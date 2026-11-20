@@ -9,6 +9,7 @@ import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.application.workspace.DefaultCommandReceiptQueryService;
 import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
@@ -42,6 +43,7 @@ import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
+import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -94,6 +96,47 @@ public final class R2dbcMembershipAcceptanceService {
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
         this.ids = ids;
         this.clock = clock;
+    }
+
+    public Mono<CommandReceipt<?>> receipt(Authentication auth, String operationId) {
+        PlatformChecks.id(operationId, "operationId");
+        var actor = identities.requireCurrentActor(auth);
+        return transactions.required(() -> actor.flatMap(current -> receipts.findByOperationId(operationId, List.of(TENANT_ACCEPT, WORKSPACE_ACCEPT))
+                .flatMap(located -> {
+                    var principal = current.actor().principal();
+                    var identity = located.identity();
+                    if (!identity.actorSubjectId().equals(principal.subjectId())) return Mono.error(missing());
+                    var range = identity.scope();
+                    var receipt = located.receipt();
+                    boolean tenantOnly = TENANT_ACCEPT.equals(identity.commandType());
+                    if (range.tenantId() == null || tenantOnly != (range.workspaceId() == null)
+                            || !(tenantOnly ? TENANT_JOIN : WORKSPACE_JOIN).equals(located.resultSchema())
+                            || receipt.status() != CommandStatusEnum.APPLIED) {
+                        return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "command-receipt"));
+                    }
+                    if (tenantOnly && receipt.value() instanceof TenantJoinResult result) {
+                        String tenantId = range.tenantId();
+                        return access.lockTenant(tenantId).flatMap(tenant -> access.lockTenantMember(tenantId, principal.subjectId())
+                                .singleOptional().flatMap(member -> receipts.lockUnchanged(located)
+                                        .then(access.tenantSnapshot(principal, tenantId, tenant, member))))
+                                .map(snapshot -> verifyReceipt(located, tenantId.equals(result.tenantId())
+                                        && tenantView(snapshot.member()).equals(result.member()), snapshot.member().version()));
+                    }
+                    if (receipt.value() instanceof JoinResult result) {
+                        var scope = new Scope(range.tenantId(), range.workspaceId());
+                        return access.lock(principal, scope).flatMap(locked -> receipts.lockUnchanged(located)
+                                        .then(access.snapshot(principal, scope, locked)))
+                                .map(snapshot -> verifyReceipt(located, scope.equals(result.scope())
+                                        && workspaceView(snapshot.member()).equals(result.member()), snapshot.member().version()));
+                    }
+                    return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "command-receipt"));
+                })));
+    }
+
+    private static CommandReceipt<?> verifyReceipt(StoredCommandReceipt stored, boolean matches, long version) {
+        var receipt = stored.receipt();
+        if (!matches || receipt.resultVersion() != version) throw denied();
+        return DefaultCommandReceiptQueryService.replay(receipt);
     }
 
     public Mono<CommandReceipt<TenantJoinResult>> acceptTenant(Authentication authentication, AcceptTenantInvitation command) {

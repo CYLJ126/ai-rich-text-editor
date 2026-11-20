@@ -140,10 +140,17 @@ class PlatformWorkspaceAssemblyIntegrationTest {
         }
 
         @Bean
+        R2dbcWorkspaceClosureService receiptQueryFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
+                com.arte.core.api.platform.CommandReceiptQueryService receipts) {
+            return PlatformServiceTestFactory.receiptQueryFixture(new PlatformAuthenticatedExecutor(identity, executor), receipts);
+        }
+
+        @Bean
         R2dbcMembershipAcceptanceService membershipAcceptanceFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                                                                      DefaultMembershipGovernanceService members) {
             var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
             var accepts = mock(R2dbcMembershipAcceptanceService.class);
+            when(accepts.receipt(nullable(Authentication.class), any())).thenReturn(Mono.empty());
             when(accepts.acceptTenant(nullable(Authentication.class), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.acceptTenantInvitation(actor, call.getArgument(1))));
             when(accepts.acceptWorkspace(nullable(Authentication.class), any())).thenAnswer(call ->
@@ -158,6 +165,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                                                                      TenantInvitationStore tenantInvitations) {
             var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
             var management = mock(R2dbcMembershipManagementService.class);
+            when(management.receipt(nullable(Authentication.class), any())).thenReturn(Mono.empty());
             when(management.capabilities(nullable(Authentication.class), any(), nullable(Scope.class))).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.capabilities(actor, call.getArgument(1), call.getArgument(2))));
             when(management.pendingInvitationCounts(nullable(Authentication.class))).thenAnswer(call ->

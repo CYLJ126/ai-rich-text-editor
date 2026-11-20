@@ -2,12 +2,16 @@ package com.arte.app.platform.persistence;
 
 import com.arte.app.api.platform.OutboxDeliveryService.Delivery;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
+import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
+import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceClosureService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
 import com.arte.app.platform.workspace.R2dbcWorkspacePolicyService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceDirectoryService;
 import com.arte.core.api.workspace.PersonalWorkspaceService;
+import com.arte.core.api.platform.CommandReceiptQueryService;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.service.platform.*;
 import com.arte.core.api.workspace.TenantGovernanceService;
@@ -49,7 +53,17 @@ final class PlatformServiceTestFactory {
                 .withBean(R2dbcWorkspaceDirectoryService.class, () -> mock(R2dbcWorkspaceDirectoryService.class))
                 .withBean(R2dbcWorkspaceWriteService.class, () -> mock(R2dbcWorkspaceWriteService.class))
                 .withBean(R2dbcWorkspacePolicyService.class, () -> mock(R2dbcWorkspacePolicyService.class))
+                .withBean(R2dbcWorkspaceClosureService.class, () -> mock(R2dbcWorkspaceClosureService.class))
+                .withBean(R2dbcMembershipAcceptanceService.class, () -> mock(R2dbcMembershipAcceptanceService.class))
+                .withBean(R2dbcMembershipManagementService.class, () -> mock(R2dbcMembershipManagementService.class))
                 .withBean(R2dbcPersonalWorkspaceService.class, () -> mock(R2dbcPersonalWorkspaceService.class));
+    }
+
+    static R2dbcWorkspaceClosureService receiptQueryFixture(PlatformAuthenticatedExecutor authenticated, CommandReceiptQueryService receipts) {
+        var lifecycle = mock(R2dbcWorkspaceClosureService.class);
+        when(lifecycle.receipt(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> receipts.get(actor, call.getArgument(1))));
+        return lifecycle;
     }
 
     static R2dbcWorkspaceDirectoryService workspaceDirectoryFixture(WorkspaceService workspaces, PlatformPersistenceExecutor executor) {

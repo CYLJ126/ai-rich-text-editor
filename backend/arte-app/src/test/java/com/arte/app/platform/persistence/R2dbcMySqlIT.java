@@ -5636,6 +5636,7 @@ class R2dbcMySqlIT {
             var transferredTenant = service.transferTenant(auth, tenant).block(DEADLINE);
             assertEquals(TenantRoleEnum.ADMIN, transferredTenant.value().currentRole());
             assertEquals(1L, transferredTenant.resultVersion());
+            assertEquals(transferredTenant.value(), service.receipt(auth, transferredTenant.operationId()).block(DEADLINE).value());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> service.removeTenant(nextAuth, removeTenant).block(DEADLINE)).getCode());
 
@@ -5647,14 +5648,22 @@ class R2dbcMySqlIT {
             assertEquals(WorkspaceRoleEnum.ADMIN, transferredSpace.value().currentRole());
             assertEquals(1L, transferredSpace.resultVersion());
             assertEquals(CommandDeliveryEnum.REPLAYED, service.transferWorkspace(auth, workspace).block(DEADLINE).delivery());
+            assertEquals(transferredSpace.value(), service.receipt(auth, transferredSpace.operationId()).block(DEADLINE).value());
 
             var removedSpace = service.removeWorkspace(nextAuth, removeSpace).block(DEADLINE);
             assertEquals(2L, removedSpace.resultVersion());
+            var removedSpaceReceipt = service.receipt(nextAuth, removedSpace.operationId()).block(DEADLINE);
+            assertNull(removedSpaceReceipt.value());
+            assertEquals(CommandDeliveryEnum.REPLAYED, removedSpaceReceipt.delivery());
+            assertEquals(removedSpace.resultVersion(), removedSpaceReceipt.resultVersion());
             assertEquals(2L, db.sql("""
                     SELECT COUNT(*) FROM arte_platform_membership_invitation WHERE tenant_id = :tenant AND state = 0
                     """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
             var removedTenant = service.removeTenant(nextAuth, removeTenant).block(DEADLINE);
             assertEquals(2L, removedTenant.resultVersion());
+            assertEquals(removedTenant.resultVersion(), service.receipt(nextAuth, removedTenant.operationId()).block(DEADLINE).resultVersion());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> service.receipt(nextAuth, transferredTenant.operationId()).block(DEADLINE)).getCode());
             assertEquals(CommandDeliveryEnum.REPLAYED, service.removeTenant(nextAuth, removeTenant).block(DEADLINE).delivery());
             assertEquals(3L, db.sql("""
                     SELECT COUNT(*) FROM arte_platform_membership_invitation WHERE tenant_id = :tenant AND state = 2 AND version = 1
@@ -5736,6 +5745,7 @@ class R2dbcMySqlIT {
             var organization = service.changeTenantRole(auth, promote).block(DEADLINE);
             assertEquals(TenantRoleEnum.ADMIN, organization.value().role());
             assertEquals(5L, organization.resultVersion());
+            assertEquals(organization.value(), service.receipt(auth, organization.operationId()).block(DEADLINE).value());
             assertEquals(TenantRoleEnum.ADMIN.getValue(), service.listTenantMembers(targetAuth, scope.tenantId(), second)
                     .block(DEADLINE).records().getFirst().role());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
@@ -5750,6 +5760,7 @@ class R2dbcMySqlIT {
             var workspace = service.changeWorkspaceRole(auth, upgrade).block(DEADLINE);
             assertEquals(WorkspaceRoleEnum.MEMBER, workspace.value().role());
             assertEquals(7L, workspace.resultVersion());
+            assertEquals(workspace.value(), service.receipt(auth, workspace.operationId()).block(DEADLINE).value());
             assertEquals(CommandDeliveryEnum.REPLAYED, service.changeWorkspaceRole(auth, upgrade).block(DEADLINE).delivery());
             assertEquals(2L, db.sql("SELECT generation FROM arte_platform_tenant_member WHERE id = :id")
                     .bind("id", tenantMember).mapValue(Long.class).one().block(DEADLINE));
@@ -5774,6 +5785,8 @@ class R2dbcMySqlIT {
                     .block(DEADLINE)).getCode());
             db.sql("UPDATE arte_platform_workspace_member SET version = 8 WHERE id = :id").bind("id", spaceMember).then().block(DEADLINE);
             assertEquals(8L, service.listWorkspaceMembers(auth, scope, second).block(DEADLINE).records().getFirst().version());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.receipt(auth, workspace.operationId()).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> service.changeWorkspaceRole(auth, upgrade).block(DEADLINE)).getCode());
             scopeSql(scope, "UPDATE arte_platform_workspace SET state = :state WHERE tenant_id = :tenant AND id = :workspace")
@@ -5891,6 +5904,13 @@ class R2dbcMySqlIT {
                     () -> service.acceptWorkspace(targetAuth, deniedInvite).block(DEADLINE)).getCode());
             assertEquals(CommandDeliveryEnum.REPLAYED, service.acceptWorkspace(targetAuth, spaceInvite).block(DEADLINE).delivery());
             assertEquals(CommandDeliveryEnum.REPLAYED, service.acceptTenant(targetAuth, tenantInvite).block(DEADLINE).delivery());
+            var joinedReceipt = service.receipt(targetAuth, joined.operationId()).block(DEADLINE);
+            assertEquals(joined.value(), joinedReceipt.value());
+            assertEquals(CommandDeliveryEnum.REPLAYED, joinedReceipt.delivery());
+            assertEquals(upgraded.value(), service.receipt(targetAuth, upgraded.operationId()).block(DEADLINE).value());
+            assertEquals(already.value(), service.receipt(targetAuth, already.operationId()).block(DEADLINE).value());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> service.receipt(auth, joined.operationId()).block(DEADLINE)).getCode());
             var remaining = management.pendingInvitationCounts(targetAuth).block(DEADLINE);
             assertEquals(0L, remaining.tenant());
             assertEquals(1L, remaining.workspace());
@@ -5904,6 +5924,12 @@ class R2dbcMySqlIT {
             assertEquals(2L, management.listMyInvitations(targetAuth, true, invitationPage, InvitationStateEnum.ACCEPTED).block(DEADLINE).total());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> management.listInvitations(targetAuth, workspaceRange, invitationPage, null).block(DEADLINE)).getCode());
+            scopeSql(scope, """
+                    UPDATE arte_platform_workspace_member SET version = version + 1
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject
+                    """).bind("subject", target).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.receipt(targetAuth, joined.operationId()).block(DEADLINE)).getCode());
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject)
                     .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", target).then())

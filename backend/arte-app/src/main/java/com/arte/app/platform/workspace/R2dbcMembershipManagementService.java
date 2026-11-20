@@ -8,6 +8,7 @@ import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.application.workspace.DefaultCommandReceiptQueryService;
 import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
 import com.arte.core.application.workspace.DefaultMembershipGovernanceService.InvitationCounts;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
@@ -47,6 +48,7 @@ import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -85,6 +87,8 @@ public final class R2dbcMembershipManagementService {
     private static final String WORKSPACE_REMOVE = "workspace:member:remove";
     private static final String TENANT_TRANSFER = "tenant:member:transfer";
     private static final String WORKSPACE_TRANSFER = "workspace:member:transfer";
+    private static final List<String> RECEIPT_TYPES = List.of(TENANT_ROLE, WORKSPACE_ROLE, TENANT_REMOVE, WORKSPACE_REMOVE,
+            TENANT_TRANSFER, WORKSPACE_TRANSFER);
     private static final String VOID = DefaultMembershipGovernanceService.VOID;
     private static final String TENANT_VIEW = "tenant:view:v1";
     private static final String WORKSPACE_VIEW = "workspace:view:v1";
@@ -321,6 +325,56 @@ public final class R2dbcMembershipManagementService {
      * @since 2026/11/20 09:17 ✾
      */
     public record MemberRow(String memberId, String subjectId, String displayName, int role, int state, long version) {
+    }
+
+    public Mono<CommandReceipt<?>> receipt(Authentication auth, String operationId) {
+        PlatformChecks.id(operationId, "operationId");
+        var actor = identities.requireCurrentActor(auth, subject -> receipts.findByOperationId(operationId, RECEIPT_TYPES)
+                .filter(located -> located.identity().actorSubjectId().equals(subject))
+                .map(located -> switch (located.receipt().value()) {
+                    case TenantMemberView view -> view.subjectId();
+                    case MemberView view -> view.subjectId();
+                    case null, default -> subject;
+                }).defaultIfEmpty(subject));
+        return transactions.required(() -> actor.flatMap(current -> receipts.findByOperationId(operationId, RECEIPT_TYPES)
+                .flatMap(located -> verifyReceipt(current, located))));
+    }
+
+    private Mono<CommandReceipt<?>> verifyReceipt(PairedActor current, StoredCommandReceipt located) {
+        var principal = current.current().actor().principal();
+        var identity = located.identity();
+        if (!identity.actorSubjectId().equals(principal.subjectId())) return Mono.error(missing());
+        var range = identity.scope();
+        var receipt = located.receipt();
+        String type = identity.commandType();
+        String schema = switch (type) {
+            case TENANT_ROLE -> DefaultMembershipGovernanceService.TENANT_MEMBER;
+            case WORKSPACE_ROLE -> DefaultMembershipGovernanceService.SPACE_MEMBER;
+            case TENANT_TRANSFER -> TENANT_VIEW;
+            case WORKSPACE_TRANSFER -> WORKSPACE_VIEW;
+            default -> VOID;
+        };
+        if (range.tenantId() == null || (range.workspaceId() == null) != type.startsWith("tenant:")
+                || !schema.equals(located.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED) return Mono.error(unavailable());
+
+        String tenant = range.tenantId();
+        var scope = range.workspaceId() == null ? null : new Scope(tenant, range.workspaceId());
+        Mono<?> manager = scope == null ? tenantManager(principal, tenant) : workspaceManager(principal, scope);
+        return manager.then(receipts.lockUnchanged(located)).flatMap(stored -> {
+            long version = receipt.resultVersion();
+            Mono<Boolean> matches = switch (receipt.value()) {
+                case TenantMemberView view when TENANT_ROLE.equals(type) && current.relatedSubject().equals(view.subjectId()) ->
+                        access.lockTenantMember(tenant, view.subjectId()).map(member -> version == view.version() && tenantView(member).equals(view));
+                case MemberView view when WORKSPACE_ROLE.equals(type) && current.relatedSubject().equals(view.subjectId()) ->
+                        access.lockWorkspaceMember(scope, view.subjectId()).map(member -> version == view.version() && workspaceView(member).equals(view));
+                case TenantView view when TENANT_TRANSFER.equals(type) -> Mono.just(tenant.equals(view.id()) && version == view.version());
+                case WorkspaceView view when WORKSPACE_TRANSFER.equals(type) -> Mono.just(scope.equals(view.scope()) && version == view.version());
+                case null -> Mono.just(VOID.equals(schema));
+                default -> Mono.error(unavailable());
+            };
+            return matches.filter(Boolean::booleanValue).switchIfEmpty(Mono.error(R2dbcMembershipManagementService::denied))
+                    .map(ignored -> DefaultCommandReceiptQueryService.replay(stored.receipt()));
+        });
     }
 
     public Mono<CommandReceipt<TenantMemberView>> changeTenantRole(Authentication auth, TenantCommands.ChangeTenantMemberRole command) {

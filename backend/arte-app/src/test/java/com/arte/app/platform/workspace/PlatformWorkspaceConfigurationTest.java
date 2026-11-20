@@ -89,6 +89,7 @@ class PlatformWorkspaceConfigurationTest {
                 .withBean(R2dbcTenantGovernanceService.class, () -> mock(R2dbcTenantGovernanceService.class))
                 .withBean(R2dbcWorkspaceDirectoryService.class, () -> mock(R2dbcWorkspaceDirectoryService.class))
                 .withBean(R2dbcWorkspaceWriteService.class, () -> mock(R2dbcWorkspaceWriteService.class))
+                .withBean(R2dbcWorkspaceClosureService.class, () -> mock(R2dbcWorkspaceClosureService.class))
                 .withBean(R2dbcMembershipAcceptanceService.class, () -> mock(R2dbcMembershipAcceptanceService.class))
                 .withBean(R2dbcMembershipManagementService.class, () -> mock(R2dbcMembershipManagementService.class))
                 .withBean(R2dbcPersonalWorkspaceService.class, () -> mock(R2dbcPersonalWorkspaceService.class))

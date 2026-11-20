@@ -16,7 +16,6 @@ import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
 import com.arte.core.spi.workspace.*;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -292,7 +291,7 @@ public class PlatformWorkspaceConfiguration {
 
     /**
      * 装配可信会话到空间公共服务的响应式适配器，供 HTTP 和其他响应式调用方使用。
-     * 调用时复制最小会话身份，订阅后在有界数据库线程核验当前身份并执行完整同步调用。
+     * 调用时复制最小会话身份，空间回执通过各命令所属服务重查当前权限。
      *
      * @param identities 将认证会话映射为可信主体并核验当前身份的 RBAC 身份提供者
      * @param executor 将同步持久化调用及事务调度到数据库工作线程的执行器
@@ -300,11 +299,12 @@ public class PlatformWorkspaceConfiguration {
      * @param tenants 组织租户治理及回执查询
      * @param directory 空间目录与显式计数的响应式查询
      * @param authorization 平台授权服务
-     * @param receipts 命令回执查询服务
      * @param policies 租户及空间政策服务
      * @param browser 公开游标与核心目录浏览之间的适配器
      * @param writes 工作区创建和改名的响应式事务
      * @param lifecycle 工作区生命周期的响应式回执查询
+     * @param acceptance 接受邀请的响应式回执查询
+     * @param membership 成员治理的响应式回执查询
      * @return 空间公共服务的响应式调用入口
      */
     @Bean
@@ -313,11 +313,12 @@ public class PlatformWorkspaceConfiguration {
                                                             R2dbcTenantGovernanceService tenants,
                                                             R2dbcWorkspaceDirectoryService directory,
                                                             @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                            CommandReceiptQueryService receipts, R2dbcWorkspacePolicyService policies,
+                                                            R2dbcWorkspacePolicyService policies,
                                                             WorkspaceDirectoryBrowser browser,
-                                                            R2dbcWorkspaceWriteService writes, ObjectProvider<R2dbcWorkspaceClosureService> lifecycle) {
-        return new ReactiveWorkspaceOperations(identities, executor, personal, tenants, directory, authorization, receipts, policies, browser,
-                writes, lifecycle.getIfAvailable());
+                                                            R2dbcWorkspaceWriteService writes, R2dbcWorkspaceClosureService lifecycle,
+                                                            R2dbcMembershipAcceptanceService acceptance, R2dbcMembershipManagementService membership) {
+        return new ReactiveWorkspaceOperations(identities, executor, personal, tenants, directory, authorization, policies, browser,
+                writes, lifecycle, acceptance, membership);
     }
 
     /**

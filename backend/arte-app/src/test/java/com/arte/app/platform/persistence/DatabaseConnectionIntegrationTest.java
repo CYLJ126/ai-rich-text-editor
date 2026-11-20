@@ -108,7 +108,7 @@ class DatabaseConnectionIntegrationTest {
 
     @Test
     void emptyDatabaseStartsRealGenerationWithoutAnyFileModelDefinitions() {
-        new ApplicationContextRunner().withUserConfiguration(
+        PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner()).withUserConfiguration(
                         com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class,
                         com.arte.app.platform.identity.PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class,
                         DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class,

@@ -145,7 +145,7 @@ class PersonalModelPublicationIntegrationTest {
     }
 
     ApplicationContextRunner realGenerationContext(boolean fileSeed) {
-        ApplicationContextRunner base = new ApplicationContextRunner().withUserConfiguration(
+        ApplicationContextRunner base = PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner()).withUserConfiguration(
                         PlatformWorkspaceConfiguration.class,
                         PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class,
                         DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class, NewAiAdmissionConfiguration.class,

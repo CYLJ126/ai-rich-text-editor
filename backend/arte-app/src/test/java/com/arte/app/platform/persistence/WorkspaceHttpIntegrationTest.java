@@ -3,6 +3,8 @@ package com.arte.app.platform.persistence;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.arte.app.platform.identity.*;
+import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
+import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.ReactiveTenantQueries;
 import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
 import com.arte.app.platform.workspace.TenantDirectoryBrowser;
@@ -34,6 +36,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
@@ -44,6 +47,10 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -76,12 +83,17 @@ class WorkspaceHttpIntegrationTest {
         var authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         var directory = PlatformServiceTestFactory.workspaceDirectoryFixture(services.workspaces(), executor, authenticated);
         var creation = PlatformServiceTestFactory.tenantGovernanceFixture(authenticated, executor, services.tenantQueries(), services.tenantGovernance());
+        var acceptance = mock(R2dbcMembershipAcceptanceService.class);
+        var membership = mock(R2dbcMembershipManagementService.class);
+        when(acceptance.receipt(nullable(Authentication.class), anyString())).thenReturn(Mono.empty());
+        when(membership.receipt(nullable(Authentication.class), anyString())).thenReturn(Mono.empty());
+        var lifecycle = PlatformServiceTestFactory.receiptQueryFixture(authenticated, services.receiptQueries());
         operations = new ReactiveWorkspaceOperations(identities, executor,
                 PlatformServiceTestFactory.personalWorkspaceFixture(authenticated, services.personal(), services.preferences()), creation, directory,
-                services.authorization(), services.receiptQueries(),
+                services.authorization(),
                 PlatformServiceTestFactory.workspacePolicyFixture(authenticated, services.policies()),
                 new WorkspaceDirectoryBrowser(directory, cursors),
-                PlatformServiceTestFactory.workspaceWriteFixture(authenticated, services.workspaces(), services.scopes()), null);
+                PlatformServiceTestFactory.workspaceWriteFixture(authenticated, services.workspaces(), services.scopes()), lifecycle, acceptance, membership);
         var proxyFactory = new AspectJProxyFactory(new WorkspaceController(operations));
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAspect(new WebAspect());

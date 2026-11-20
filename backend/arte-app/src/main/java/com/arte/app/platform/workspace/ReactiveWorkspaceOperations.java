@@ -4,8 +4,9 @@ import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.api.platform.CommandReceiptQueryService;
 import com.arte.core.api.workspace.*;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessDecision;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.VerifiedAccess;
@@ -19,10 +20,9 @@ import java.util.function.Function;
 
 /**
  * 可信会话到公共 API 的响应式适配，不实现空间领域规则。
- * 调用时复制最小会话身份。个人空间初始化、工作区创建和改名使用 R2DBC 写事务。
- * 待迁移的操作在订阅后由有界数据库线程核验身份并执行同步调用。
+ * 调用时复制最小会话身份。空间命令和回执使用 R2DBC 事务。
+ * 通用授权在订阅后由有界数据库线程核验身份并执行同步调用。
  * 不读取 UserContext，不缓存权限、不自动重试或改变 operationKey。
- * 取消订阅不能保证撤销已执行的 JDBC 命令，结果不确定时按原键查询／重试。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 18:22 ✾
@@ -34,29 +34,32 @@ public final class ReactiveWorkspaceOperations {
     private final R2dbcTenantGovernanceService tenants;
     private final R2dbcWorkspaceDirectoryService directory;
     private final AuthorizationService authorization;
-    private final CommandReceiptQueryService receipts;
     private final R2dbcWorkspacePolicyService policies;
     private final WorkspaceDirectoryBrowser browser;
     private final R2dbcWorkspaceWriteService writes;
     private final R2dbcWorkspaceClosureService lifecycle;
+    private final R2dbcMembershipAcceptanceService acceptance;
+    private final R2dbcMembershipManagementService membership;
 
     public ReactiveWorkspaceOperations(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
                                        R2dbcPersonalWorkspaceService personal, R2dbcTenantGovernanceService tenants,
                                        R2dbcWorkspaceDirectoryService directory,
                                        AuthorizationService authorization,
-                                       CommandReceiptQueryService receipts, R2dbcWorkspacePolicyService policies,
+                                       R2dbcWorkspacePolicyService policies,
                                        WorkspaceDirectoryBrowser browser, R2dbcWorkspaceWriteService writes,
-                                       R2dbcWorkspaceClosureService lifecycle) {
+                                       R2dbcWorkspaceClosureService lifecycle, R2dbcMembershipAcceptanceService acceptance,
+                                       R2dbcMembershipManagementService membership) {
         this.authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         this.personal = personal;
         this.tenants = tenants;
         this.directory = directory;
         this.authorization = authorization;
-        this.receipts = receipts;
         this.policies = policies;
         this.browser = browser;
         this.writes = writes;
         this.lifecycle = lifecycle;
+        this.acceptance = acceptance;
+        this.membership = membership;
     }
 
     public Mono<CommandReceipt<WorkspaceViews.PersonalWorkspaceView>> initializePersonal(Authentication authentication, CommandMeta meta) {
@@ -92,13 +95,14 @@ public final class ReactiveWorkspaceOperations {
     }
 
     public Mono<CommandReceipt<?>> getCommandReceipt(Authentication authentication, String operationId) {
-        var legacy = call(authentication, actor -> receipts.get(actor, operationId));
-        var fallback = lifecycle == null ? legacy : lifecycle.receipt(authentication, operationId).switchIfEmpty(legacy);
         return writes.receipt(authentication, operationId)
                 .switchIfEmpty(policies.receipt(authentication, operationId))
                 .switchIfEmpty(tenants.receipt(authentication, operationId))
                 .switchIfEmpty(personal.receipt(authentication, operationId))
-                .switchIfEmpty(fallback);
+                .switchIfEmpty(acceptance.receipt(authentication, operationId))
+                .switchIfEmpty(membership.receipt(authentication, operationId))
+                .switchIfEmpty(lifecycle.receipt(authentication, operationId))
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "command-receipt")));
     }
 
     public Mono<CommandReceipt<WorkspaceViews.PreferenceView>> updatePreference(Authentication authentication, WorkspaceCommands.UpdatePreference command) {
