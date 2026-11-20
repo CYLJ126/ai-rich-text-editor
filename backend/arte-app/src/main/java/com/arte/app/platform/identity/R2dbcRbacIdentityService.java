@@ -126,12 +126,12 @@ public final class R2dbcRbacIdentityService {
     }
 
     private Mono<Principal> lockRelated(String subject) {
-        return lockBoundAccount(subject, null, (binding, account) -> RbacIdentityProvider.principal(binding.identity(), account));
+        return boundAccount(subject, null, true, (binding, account) -> RbacIdentityProvider.principal(binding.identity(), account));
     }
 
     public Mono<Principal> requireCurrentExecutionPrincipal(ExecutionPrincipal expected) {
         return transactions.requireWritable().then(Mono.defer(() -> expected.kind() == ExecutionPrincipal.Kind.USER
-                        ? lockBoundAccount(expected.subjectId(), expected.subjectName(), (binding, account) ->
+                        ? boundAccount(expected.subjectId(), expected.subjectName(), true, (binding, account) ->
                                 RbacIdentityProvider.principal(binding.identity(), account)) : Mono.empty()))
                 .filter(principal -> expected.sameIdentityAs(principal) && principal.status() == PrincipalStatusEnum.ACTIVE)
                 .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Execution principal is no longer active")));
@@ -139,18 +139,25 @@ public final class R2dbcRbacIdentityService {
 
     /** 以稳定主体锁定已绑定的启用账户，返回锁内读取的名称供当前审批资格校验。 */
     public Mono<CurrentActor> requireCurrentExecutionActor(String subject) {
-        return transactions.requireWritable().then(lockBoundAccount(subject, null, (binding, account) -> actor(binding.identity(), account)))
+        return transactions.requireWritable().then(boundAccount(subject, null, true, (binding, account) -> actor(binding.identity(), account)))
                 .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Execution actor is no longer active")));
     }
 
-    private <T> Mono<T> lockBoundAccount(String subject, String accountName,
-                                         java.util.function.BiFunction<JdbcPrincipalIdentityStore.AccountBinding, RbacAccountReader.Account, T> map) {
+    public Mono<String> displayName(String subject) {
+        return transactions.requireActive().then(boundAccount(subject, null, false, (binding, account) ->
+                        RbacIdentityProvider.principal(binding.identity(), account).status() == PrincipalStatusEnum.ACTIVE
+                                ? Optional.of(account.name()) : Optional.<String>empty()))
+                .flatMap(Mono::justOrEmpty);
+    }
+
+    private <T> Mono<T> boundAccount(String subject, String accountName, boolean lock,
+                                     java.util.function.BiFunction<JdbcPrincipalIdentityStore.AccountBinding, RbacAccountReader.Account, T> map) {
         return database.sql("""
                         SELECT external_user_id FROM arte_platform_principal_identity WHERE subject_id = :subject AND provider = :provider
                         """).bind("subject", subject).bind("provider", JdbcPrincipalIdentityStore.PROVIDER)
-                .mapValue(String.class).one().flatMap(external -> account(Long.parseLong(external), true))
+                .mapValue(String.class).one().flatMap(external -> account(Long.parseLong(external), lock))
                 .filter(account -> accountName == null || accountName.equals(account.name()))
-                .flatMap(account -> accountBinding(account.id(), true).map(binding -> {
+                .flatMap(account -> accountBinding(account.id(), lock).map(binding -> {
                     rules.validateBinding(binding, account);
                     if (!subject.equals(binding.identity().subjectId())) {
                         throw RbacIdentityProvider.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);

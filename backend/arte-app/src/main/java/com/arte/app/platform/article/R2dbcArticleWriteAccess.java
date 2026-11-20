@@ -105,6 +105,10 @@ final class R2dbcArticleWriteAccess {
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
+    Mono<Void> requireRead(Principal principal, Target target) {
+        return workspaces.currentSnapshot(principal, target.scope()).flatMap(snapshot -> requireRead(principal, target, snapshot));
+    }
+
     Mono<Void> require(Principal principal, WorkspaceSnapshot snapshot, AccessRequest request) {
         var scope = request.scope().requireWorkspace();
         var ref = request.resource();

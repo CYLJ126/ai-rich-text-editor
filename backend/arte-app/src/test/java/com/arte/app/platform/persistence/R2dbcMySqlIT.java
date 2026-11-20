@@ -164,6 +164,7 @@ import com.arte.app.platform.ai.tool.LocalTextTools;
 import com.arte.app.platform.article.R2dbcArticleReadSessionExchange;
 import com.arte.app.platform.article.R2dbcArticleWritingSettingsCommands;
 import com.arte.app.platform.article.R2dbcArticleRevisionCommands;
+import com.arte.app.platform.article.R2dbcArticleWritingQueries;
 import com.arte.app.platform.article.R2dbcArticleSourceAuthorization;
 import com.arte.app.platform.assistant.R2dbcAssistantDispatchAccess;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
@@ -1329,9 +1330,11 @@ class R2dbcMySqlIT {
             }
         };
         var objectBeans = new StaticListableBeanFactory(Map.of("objects", objects));
-        var revisions = new R2dbcArticleRevisionCommands(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var revisions = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts,
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, Clock.systemUTC(), true, true, true, true, true, true,
                 objectBeans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, revisions);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-checkpoint-tenant", RUN + "-checkpoint-space");
@@ -1452,6 +1455,13 @@ class R2dbcMySqlIT {
             var saved = revisions.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE);
             assertEquals(article, saved.value().articleId());
             assertEquals("草稿", saved.value().name());
+            var history = queries.history(auth, target, null).block(DEADLINE);
+            assertEquals(List.of("草稿"), history.getFirst().revision().checkpointNames());
+            assertEquals(ACTOR, history.getFirst().authorName());
+            assertEquals(oldTitle, history.getFirst().revision().title());
+            assertTrue(queries.history(auth, target, 1L).block(DEADLINE).isEmpty());
+            assertEquals(original.digest(), codec.validate(queries.revision(auth, target, 1).block(DEADLINE).document()).digest());
+            assertEquals(saved.value(), queries.receipt(auth, scope, "article:revision:checkpoint", meta.operationKey()).block(DEADLINE).value());
             assertEquals(CommandDeliveryEnum.REPLAYED, revisions.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE).delivery());
             assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
                     () -> revisions.checkpoint(auth, meta, target, 1, "别名").block(DEADLINE)).getCode());
@@ -1503,6 +1513,9 @@ class R2dbcMySqlIT {
             var draftMeta = new CommandMeta(RUN + "-create-private-draft", RUN);
             var draft = revisions.createDraft(auth, draftMeta, target, "editor", 4, 4, edited).block(DEADLINE).value();
             assertEquals(0L, draft.draftRevision());
+            assertEquals(draft, queries.draft(auth, target, draft.draftId()).block(DEADLINE).draft());
+            assertEquals(draft, queries.drafts(auth, target).block(DEADLINE).getFirst().draft());
+            assertEquals(draft, queries.receipt(auth, scope, "article:draft:create", draftMeta.operationKey()).block(DEADLINE).value());
             assertEquals(CommandDeliveryEnum.REPLAYED, revisions.createDraft(auth, draftMeta, target, "editor", 4, 4, edited)
                     .block(DEADLINE).delivery());
             var publishable = revisions.createDraft(auth, new CommandMeta(RUN + "-create-publishable-draft", RUN), target,
@@ -1518,6 +1531,8 @@ class R2dbcMySqlIT {
                     () -> revisions.discardDraft(auth, new CommandMeta(RUN + "-stale-draft", RUN), target, draft.draftId(), 0).block(DEADLINE)).code());
             assertEquals("DISCARDED", revisions.discardDraft(auth, new CommandMeta(RUN + "-discard-private-draft", RUN),
                     target, draft.draftId(), 1).block(DEADLINE).value().state());
+            assertEquals(List.of(publishable.draftId()), queries.drafts(auth, target).block(DEADLINE).stream()
+                    .map(value -> value.draft().draftId()).toList());
             assertEquals(2L, db.sql("SELECT COUNT(*) FROM arte_article_canvas_link WHERE branch_id = :id")
                     .bind("id", draft.draftId()).mapValue(Long.class).one().block(DEADLINE));
             assertEquals(2L, db.sql("SELECT COUNT(*) FROM arte_article_attachment_link WHERE reference_kind = 'DRAFT' AND reference_id = :id")
@@ -1664,6 +1679,10 @@ class R2dbcMySqlIT {
                             """).bind("asset", replacement).bind("ids", List.of(publishedAsset.value().version().canvasVersionId(), copiedAsset.value().version().canvasVersionId()))
                     .mapValue(Long.class).one().block(DEADLINE));
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> queries.receipt(auth, scope, "article:revision:checkpoint", meta.operationKey()).block(DEADLINE)).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> queries.history(auth, target, null).block(DEADLINE)).code());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> revisions.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> revisions.save(auth, save).block(DEADLINE)).getCode());

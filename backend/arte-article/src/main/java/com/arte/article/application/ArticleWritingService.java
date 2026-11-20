@@ -437,11 +437,7 @@ public final class ArticleWritingService implements ArticleCommandService {
     }
 
     public CommandReceipt<?> receipt(TrustedActor actor, Scope scope, String type, String key) {
-        if (!List.of("article:create", "article:save", "article:metadata", "article:revision:restore",
-                "article:revision:checkpoint", "article:draft:create", "article:draft:save", "article:draft:commit",
-                "article:draft:discard", ArticleEditPlan.COMMAND).contains(type)) {
-            throw new IllegalArgumentException("unknown command type");
-        }
+        requireReceiptType(type);
         return tx.readOnly(() -> {
             StoredCommandReceipt stored = receipts.find(new CommandIdentity(subject(actor), scope(scope), type, key))
                     .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
@@ -464,6 +460,14 @@ public final class ArticleWritingService implements ArticleCommandService {
             }
             return stored.receipt();
         });
+    }
+
+    public static void requireReceiptType(String type) {
+        if (!List.of("article:create", "article:save", "article:metadata", "article:revision:restore",
+                "article:revision:checkpoint", "article:draft:create", "article:draft:save", "article:draft:commit",
+                "article:draft:discard", ArticleEditPlan.COMMAND).contains(type)) {
+            throw new IllegalArgumentException("unknown command type");
+        }
     }
 
     private Detail detail(TrustedActor actor, Target target) {

@@ -6,6 +6,7 @@ import com.arte.article.infrastructure.*;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleRevisionCommands;
+import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.transport.ArticleCanvasController;
 import com.arte.article.transport.ArticleWritingController;
 import com.arte.article.transport.ArticleWritingErrors;
@@ -117,7 +118,7 @@ class ArticleWritingConfiguration {
 
     @Bean
     ArticleWritingController articleWritingController(ArticleWritingService service, ArticleActorResolver actors,
-                                                      ArticleRevisionCommands revisions) {
-        return new ArticleWritingController(service, actors, revisions);
+                                                      ArticleRevisionCommands revisions, ObjectProvider<ArticleWritingQueries> queries) {
+        return new ArticleWritingController(service, actors, revisions, queries.getIfAvailable());
     }
 }

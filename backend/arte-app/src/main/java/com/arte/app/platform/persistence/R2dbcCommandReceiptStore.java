@@ -37,9 +37,17 @@ public final class R2dbcCommandReceiptStore {
     }
 
     public Mono<StoredCommandReceipt> findCurrent(CommandIdentity identity) {
-        return transactions.requireWritable().then(database.sql(SELECT + " WHERE identity_digest = :identity FOR UPDATE")
+        return transactions.requireWritable().then(find(identity, true));
+    }
+
+    public Mono<StoredCommandReceipt> find(CommandIdentity identity) {
+        return transactions.requireActive().then(find(identity, false));
+    }
+
+    private Mono<StoredCommandReceipt> find(CommandIdentity identity, boolean lock) {
+        return database.sql(SELECT + " WHERE identity_digest = :identity" + (lock ? " FOR UPDATE" : ""))
                 .bind("identity", PlatformJson.commandIdentityDigest(identity))
-                .map((row, metadata) -> read(row)).one())
+                .map((row, metadata) -> read(row)).one()
                 .doOnNext(stored -> {
                     if (!stored.identity().equals(identity)) throw new IllegalStateException("Command identity digest collision");
                 });

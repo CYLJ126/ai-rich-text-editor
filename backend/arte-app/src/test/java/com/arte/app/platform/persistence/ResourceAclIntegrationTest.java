@@ -2117,10 +2117,12 @@ class ResourceAclIntegrationTest {
                 .andExpect(jsonPath("$.data.authorLoginName").value("alice-login"))
                 .andExpect(jsonPath("$.data.updatedByLoginName").value("alice-login"))
                 .andExpect(jsonPath("$.data.document.schemaVersion").value(ArticleContracts.SCHEMA_VERSION));
-        mvc.perform(post("/arte/article/revisions/list").contextPath("/arte")
+        var historyRequest = mvc.perform(post("/arte/article/revisions/list").contextPath("/arte")
                         .contentType(MediaType.APPLICATION_JSON).content("""
                                 {"target":{"scope":%s,"articleId":"%s"}}
                                 """.formatted(scopeJson, id)))
+                .andReturn();
+        mvc.perform(asyncDispatch(historyRequest))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].revisionNo").value(1))
                 .andExpect(jsonPath("$.data[0].origin").value("CREATE"))

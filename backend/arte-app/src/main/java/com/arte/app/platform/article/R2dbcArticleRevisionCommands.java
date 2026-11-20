@@ -423,7 +423,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return ownDraft(target, value.draftId(), subject).then(replayed(stored, value));
     }
 
-    private Mono<Draft> ownDraft(Target target, String draftId, String subject) {
+    Mono<Void> requireRead(Principal principal, Target target) {
+        return access.requireRead(principal, target).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
+    }
+
+    Mono<Draft> ownDraft(Target target, String draftId, String subject) {
         ArticleContracts.resourceId(draftId);
         return scoped(target, """
                         SELECT draft_revision, base_article_version, base_revision, state, editor_instance, document_schema, canonical_json
