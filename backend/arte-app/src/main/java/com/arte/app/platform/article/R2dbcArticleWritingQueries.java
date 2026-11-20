@@ -22,6 +22,7 @@ import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
+import com.arte.article.contract.ArticleOrganization.FolderContents;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
@@ -71,6 +72,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.LongFunction;
 
 import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
@@ -100,6 +102,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private static final int FOLDER_OPTION_SCAN_BATCHES = 5;
     private static final int FOLDER_OPTION_PAGE_SIZE = 30;
     private static final int COLLECTION_BATCH = 100;
+    private static final int FOLDER_CONTENT_BATCH = 100;
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -138,6 +141,87 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     public Mono<Folder> folder(Authentication authentication, Scope scope, String folderId) {
         var target = new Target(scope, folderId);
         return authenticated(authentication, principal -> articles.folder(principal, target));
+    }
+
+    @Override
+    public Mono<FolderContents> folders(Authentication auth, Scope scope, String parentId, PageQuery page, boolean trashed) {
+        return authenticated(auth, principal -> {
+            var visible = parentId == null ? articles.folderOptionsWorkspace(principal, scope, false)
+                    .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND))
+                    : articles.requireFolderRead(principal, new Target(scope, parentId));
+            return visible.flatMap(snapshot -> {
+                int limit = Math.toIntExact(page.size());
+                long skip = (page.current() - 1) * page.size();
+                return visibleFolderPage(limit, skip, 0, new ArrayList<>(limit),
+                        offset -> folderEntries(scope, parentId, trashed, offset),
+                        rows -> articles.allowedFolders(snapshot, rows.stream().map(Folder::id).toList(), trashed)
+                                .map(ids -> rows.stream().filter(row -> ids.contains(row.id())).toList()))
+                        .flatMap(found -> trashed ? Flux.fromIterable(found).concatMap(folder -> articles.redactFolderParent(principal, folder, snapshot), 1)
+                                .collectList().map(folders -> new FolderContents(folders, List.of()))
+                                : visibleFolderPage(limit, skip, 0, new ArrayList<String>(limit),
+                                        offset -> folderArticleIds(scope, parentId, offset),
+                                        ids -> readableArticles(principal, snapshot, scope, ids).collectList())
+                                .flatMap(ids -> folderArticleSummaries(scope, ids))
+                                .map(summaries -> new FolderContents(found, summaries)));
+            });
+        });
+    }
+
+    private static <T> Mono<List<T>> visibleFolderPage(int pageSize, long skip, long offset, List<T> found,
+                                                       LongFunction<Mono<List<T>>> read, Function<List<T>, Mono<List<T>>> authorize) {
+        return read.apply(offset).flatMap(rows -> authorize.apply(rows).flatMap(visible -> {
+            int start = Math.toIntExact(Math.min(visible.size(), skip));
+            int count = Math.min(pageSize - found.size(), visible.size() - start);
+            found.addAll(visible.subList(start, start + count));
+            return rows.size() < FOLDER_CONTENT_BATCH || found.size() == pageSize ? Mono.just(found)
+                    : visibleFolderPage(pageSize, skip - start, offset + FOLDER_CONTENT_BATCH, found, read, authorize);
+        }));
+    }
+
+    private Mono<List<Folder>> folderEntries(Scope scope, String parent, boolean trashed, long offset) {
+        String condition = trashed ? "state = 'TRASHED' ORDER BY updated_at DESC, id" : "state = 'ACTIVE' AND parent_id <=> :parent ORDER BY sort_rank, id";
+        var query = database.sql("""
+                        SELECT id, parent_id, name, sort_rank, version FROM arte_article_folder
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND
+                        """ + condition + " LIMIT :limit OFFSET :offset FOR SHARE")
+                .bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("limit", FOLDER_CONTENT_BATCH).bind("offset", offset);
+        if (!trashed) query = parent == null ? query.bindNull("parent", String.class) : query.bind("parent", parent);
+        return query.map((row, metadata) -> new Folder(scope, row.get("id", String.class), row.get("parent_id", String.class),
+                row.get("name", String.class), row.get("sort_rank", Long.class), row.get("version", Long.class))).all().collectList();
+    }
+
+    private Mono<List<String>> folderArticleIds(Scope scope, String parent, long offset) {
+        var query = database.sql("""
+                        SELECT l.article_id FROM arte_article_location l JOIN arte_article_document d
+                          ON d.tenant_id = l.tenant_id AND d.workspace_id = l.workspace_id AND d.id = l.article_id
+                        WHERE l.tenant_id = :tenant AND l.workspace_id = :space AND d.state = 'ACTIVE' AND l.folder_id <=> :parent
+                        ORDER BY l.sort_rank, l.article_id LIMIT :limit OFFSET :offset FOR SHARE
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("limit", FOLDER_CONTENT_BATCH).bind("offset", offset);
+        return (parent == null ? query.bindNull("parent", String.class) : query.bind("parent", parent)).mapValue(String.class).all().collectList();
+    }
+
+    private Mono<List<Summary>> folderArticleSummaries(Scope scope, List<String> ids) {
+        if (ids.isEmpty()) return Mono.just(List.of());
+        return database.sql("""
+                        SELECT d.id, d.title, d.author_display, d.updated_by, d.version, d.current_revision, d.updated_at, r.metadata_snapshot
+                        FROM arte_article_document d LEFT JOIN arte_article_revision r ON r.tenant_id = d.tenant_id
+                          AND r.workspace_id = d.workspace_id AND r.article_id = d.id AND r.revision_no = d.current_revision
+                        WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id IN (:ids) FOR SHARE
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("ids", ids).map((row, metadata) -> {
+                    var summary = new Summary(scope, row.get("id", String.class), row.get("title", String.class), row.get("author_display", String.class),
+                            row.get("updated_by", String.class), row.get("version", Long.class), row.get("current_revision", Long.class),
+                            row.get("updated_at", Instant.class), null);
+                    String saved = row.get("metadata_snapshot", String.class);
+                    return saved == null ? summary : summary.withMetadata(ArticleJdbcStore.readRevisionMetadata(saved).metadata());
+                }).all().collectMap(Summary::articleId).map(summaries -> {
+                    if (summaries.size() != ids.size()) throw new ArticleFailure(NOT_FOUND);
+                    return ids.stream().map(summaries::get).toList();
+                });
+    }
+
+    private Flux<String> readableArticles(Principal principal, WorkspaceSnapshot snapshot, Scope scope, List<String> ids) {
+        return Flux.fromIterable(ids).concatMap(id -> articles.requireRead(principal, new Target(scope, id), snapshot).thenReturn(id)
+                .onErrorResume(ArticleFailure.class, error -> error.code() == NOT_FOUND ? Mono.empty() : Mono.error(error)), 1);
     }
 
     @Override
@@ -239,8 +323,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                         WHERE tenant_id = :tenant AND workspace_id = :space AND collection_id = :article AND active_slot = 1
                         ORDER BY sort_rank, article_id LIMIT :limit OFFSET :offset FOR SHARE
                         """).bind("limit", COLLECTION_BATCH).bind("offset", offset).mapValue(String.class).all().collectList()
-                .flatMap(rows -> Flux.fromIterable(rows).concatMap(id -> articles.requireRead(principal, new Target(scope, id), snapshot)
-                                .thenReturn(id).onErrorResume(ArticleFailure.class, error -> error.code() == NOT_FOUND ? Mono.empty() : Mono.error(error)), 1)
+                .flatMap(rows -> readableArticles(principal, snapshot, scope, rows)
                         .collectList().flatMap(allowed -> {
                             long visible = total;
                             for (String id : allowed) {

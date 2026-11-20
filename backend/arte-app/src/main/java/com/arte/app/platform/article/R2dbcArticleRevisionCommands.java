@@ -107,6 +107,8 @@ import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_RESTORE;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_READ;
@@ -322,18 +324,25 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     Mono<Folder> folder(Principal principal, Target target) {
-        return access.requireFolderRead(principal, target)
-                .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND))
+        return requireFolderRead(principal, target)
                 .flatMap(snapshot -> scoped(target, """
                         SELECT parent_id, name, sort_rank, version FROM arte_article_folder
                         WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR SHARE
                         """).map((row, metadata) -> new Folder(target.scope(), target.articleId(), row.get("parent_id", String.class),
                         row.get("name", String.class), row.get("sort_rank", Long.class), row.get("version", Long.class))).one()
                         .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                        .flatMap(folder -> folder.parentId() == null ? Mono.just(folder)
-                                : access.requireFolderRead(principal, new Target(folder.scope(), folder.parentId()), snapshot).thenReturn(folder)
-                                .onErrorResume(PlatformException.class, ignored -> Mono.just(new Folder(folder.scope(), folder.id(), null,
-                                        folder.name(), folder.rank(), folder.version())))));
+                        .flatMap(folder -> redactFolderParent(principal, folder, snapshot)));
+    }
+
+    Mono<WorkspaceSnapshot> requireFolderRead(Principal principal, Target folder) {
+        return access.requireFolderRead(principal, folder).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
+    }
+
+    Mono<Folder> redactFolderParent(Principal principal, Folder folder, WorkspaceSnapshot snapshot) {
+        if (folder.parentId() == null) return Mono.just(folder);
+        return access.requireFolderRead(principal, new Target(folder.scope(), folder.parentId()), snapshot).thenReturn(folder)
+                .onErrorResume(PlatformException.class, ignored -> Mono.just(new Folder(folder.scope(), folder.id(), null,
+                        folder.name(), folder.rank(), folder.version())));
     }
 
     Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {
@@ -342,6 +351,10 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Set<String>> allowedFolderOptions(WorkspaceSnapshot snapshot, List<String> ids) {
         return access.allowedFolderOptions(snapshot, ids);
+    }
+
+    Mono<Set<String>> allowedFolders(WorkspaceSnapshot snapshot, List<String> ids, boolean trashed) {
+        return access.allowedContainers(snapshot, ARTICLE_FOLDER, ids, Set.of(trashed ? ARTICLE_FOLDER_RESTORE : ARTICLE_FOLDER_READ));
     }
 
     Mono<Set<String>> allowedCollections(WorkspaceSnapshot snapshot, List<String> ids, boolean trashed) {

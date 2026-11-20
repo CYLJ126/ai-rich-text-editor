@@ -928,8 +928,13 @@ class R2dbcMySqlIT {
             assertTrue(changed.thread().anchorNeedsConfirmation());
             assertEquals(2L, changed.checkedRevisionNo());
             assertTrue(changed.validSegments().isEmpty());
+            var nested = queries.folders(auth, scope, folder, new PageQuery(1, 10), false).block(DEADLINE);
+            assertEquals(List.of(article), nested.articles().stream().map(ArticleWriting.Summary::articleId).toList());
+            assertEquals(2L, nested.articles().getFirst().revisionNo());
             String another = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-another-article", RUN), scope, null,
                     "Another", ResourceAclIntegrationTest.articleDocument("另一个正文"))).block(DEADLINE).value().articleId();
+            assertEquals(List.of(another), queries.folders(auth, scope, null, new PageQuery(1, 10), false).block(DEADLINE).articles().stream()
+                    .map(ArticleWriting.Summary::articleId).toList());
             var collection = service.createCollection(auth, new CommandMeta(RUN + "-article-members", RUN), scope, "Members", null, null)
                     .block(DEADLINE).value().collection();
             var container = new com.arte.article.contract.ArticleOrganization.Container(scope, collection.resource());
@@ -995,6 +1000,7 @@ class R2dbcMySqlIT {
             assertEquals(article, members.members().records().getFirst().resourceId());
             assertEquals(Map.of(another, "Another"), queries.collectionMemberTitles(auth, container, new PageQuery(2, 1)).block(DEADLINE));
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
+            assertTrue(queries.folders(auth, scope, folder, new PageQuery(1, 10), false).block(DEADLINE).articles().isEmpty());
             var remaining = queries.collectionMembers(auth, container, new PageQuery(1, 1)).block(DEADLINE);
             assertEquals(4L, remaining.membershipVersion());
             assertEquals(1L, remaining.members().total());
@@ -1118,6 +1124,17 @@ class R2dbcMySqlIT {
             var ids = new HashSet<>(page.items().stream().map(ArticleWriting.FolderOption::id).toList());
             assertTrue(ids.add(last.items().getFirst().id()));
             assertEquals(alsoAllowed, ids);
+            var rootFolders = queries.folders(auth, scope, null, new PageQuery(1, 5), false).block(DEADLINE);
+            assertEquals(5, rootFolders.folders().size());
+            assertTrue(rootFolders.articles().isEmpty());
+            assertTrue(rootFolders.folders().stream().allMatch(folder -> alsoAllowed.contains(folder.id()) && folder.parentId() == null));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> queries.folders(auth, scope, parentId, new PageQuery(1, 5), false).block(DEADLINE)).code());
+            db.sql("UPDATE arte_article_folder SET state = 'TRASHED' WHERE id = :id").bind("id", childId).then().block(DEADLINE);
+            var trashedFolders = queries.folders(auth, scope, null, new PageQuery(1, 5), true).block(DEADLINE);
+            assertEquals(List.of(childId), trashedFolders.folders().stream().map(com.arte.article.contract.ArticleOrganization.Folder::id).toList());
+            assertNull(trashedFolders.folders().getFirst().parentId());
+            assertTrue(trashedFolders.articles().isEmpty());
 
             var collectionMeta = new CommandMeta(RUN + "-create-collection", RUN);
             String cover = "https://example.com/cover.png";

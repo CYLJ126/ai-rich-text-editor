@@ -134,8 +134,8 @@ public class ArticleOrganizationController {
 
     /** 分页列出空间根目录的内容。 */
     @PostMapping("/folders/list")
-    public ResultContext<?> folders(@RequestBody FolderList body) {
-        return ResultContext.success(organization.folderContents(actors.currentActor(), body.scope(), body.parentId(), page(body.page())));
+    public Mono<ResultContext<?>> folders(Authentication authentication, @RequestBody FolderList body) {
+        return queries.folders(authentication, body.scope(), body.parentId(), page(body.page()), false).map(ResultContext::success);
     }
 
     /**
@@ -163,8 +163,8 @@ public class ArticleOrganizationController {
 
     /** 列出回收站中的目录。 */
     @PostMapping("/folders/trashed")
-    public ResultContext<?> trashedFolders(@RequestBody CollectionList body) {
-        return ResultContext.success(organization.trashedFolders(actors.currentActor(), body.scope(), page(body.page())));
+    public Mono<ResultContext<?>> trashedFolders(Authentication authentication, @RequestBody CollectionList body) {
+        return queries.folders(authentication, body.scope(), null, page(body.page()), true).map(ResultContext::success);
     }
 
     /** 复制目录及明确选中的文章。 */
