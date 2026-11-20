@@ -4,19 +4,23 @@ import com.arte.ainew.application.control.BudgetAccountQueryService;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.pojo.budget.BudgetCommands.Account;
 import com.arte.ainew.pojo.control.ControlConfiguration.Budget;
+import com.arte.ainew.pojo.model.ModelSelection;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.ai.AiControlData.BudgetPreset;
 import com.arte.app.platform.ai.AiControlData.BudgetRateOptions;
 import com.arte.app.platform.ai.AiControlData.BudgetRules;
 import com.arte.app.platform.ai.AiControlData.BudgetRulesView;
 import com.arte.app.platform.ai.AiControlData.Catalog;
+import com.arte.app.platform.ai.AiControlData.Model;
+import com.arte.app.platform.ai.AiControlData.ModelOptions;
 import com.arte.app.platform.ai.AiControlData.PolicyConnectionOptions;
 import com.arte.app.platform.ai.AiControlData.Preset;
 import com.arte.app.platform.ai.AiControlData.WorkspaceConfiguration;
+import com.arte.app.platform.ai.AiControlData.WorkspaceView;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
-import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
+import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
@@ -31,6 +35,7 @@ import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceOwnership;
@@ -45,7 +50,9 @@ import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
@@ -57,13 +64,16 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import static com.arte.core.constant.platform.PlatformActions.MODEL_READ;
 import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 
 /**
  * 使用 R2DBC 管理并核验租户、工作区的 AI 治理配置。
@@ -86,6 +96,8 @@ public final class R2dbcWorkspaceAiGovernance {
     private final PublicOutboxStore outbox;
     private final PlatformIdGenerator ids;
     private final R2dbcResourceAcl acl;
+    private final ObjectProvider<R2dbcModelAclOperations> models;
+    private final boolean publicationEnabled;
     private final PlatformJson json;
     private final ExecutionRecordCodec codec;
     private final NewAiProperties infrastructure;
@@ -95,7 +107,9 @@ public final class R2dbcWorkspaceAiGovernance {
     public R2dbcWorkspaceAiGovernance(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                       PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock,
                                       R2dbcCommandReceiptStore receipts, PublicOutboxStore outbox, PlatformIdGenerator ids,
-                                      ExecutionRecordCodec codec, NewAiProperties infrastructure) {
+                                      ExecutionRecordCodec codec, NewAiProperties infrastructure,
+                                      ObjectProvider<R2dbcModelAclOperations> models,
+                                      @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
@@ -107,6 +121,8 @@ public final class R2dbcWorkspaceAiGovernance {
         this.outbox = outbox;
         this.ids = ids;
         this.acl = new R2dbcResourceAcl(database, json, clock);
+        this.models = models;
+        this.publicationEnabled = publicationEnabled;
         this.codec = codec;
         this.infrastructure = infrastructure;
         new SecureRandom().nextBytes(cursorSecret);
@@ -137,6 +153,56 @@ public final class R2dbcWorkspaceAiGovernance {
                 requireWorkspacePolicy(actor.actor().principal(), scope).flatMap(workspace ->
                         operations.permitted(actor.accountName(), R2dbcAiConfigurationService.CATALOG_OPERATIONS)
                                 .flatMap(canRaise -> budgetRulesView(scope, workspace, canRaise)))));
+    }
+
+    public Mono<WorkspaceView> configuration(Authentication auth, Scope scope) {
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
+                requireWorkspace(actor.actor().principal(), scope, WORKSPACE_READ).flatMap(snapshot ->
+                        configurationState(scope).flatMap(state -> R2dbcModelDispatchControl.currentCatalog(database, json)
+                                .flatMap(current -> modelCandidates(snapshot, state.configuration())
+                                        .map(candidates -> configurationView(snapshot, state.configuration(), current.getT1(), current.getT2(), candidates)))))));
+    }
+
+    public Mono<ModelOptions> modelOptions(Authentication auth, Scope scope, String cursor) {
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
+                requireWorkspace(actor.actor().principal(), scope, WORKSPACE_READ).flatMap(snapshot ->
+                        configurationState(scope).flatMap(state -> R2dbcModelDispatchControl.currentCatalog(database, json)
+                                .flatMap(current -> modelCandidates(snapshot, state.configuration()).map(values -> {
+                                    String subject = actor.actor().principal().subjectId();
+                                    long revision = current.getT1();
+                                    int offset = WorkspaceAiGovernanceService.optionsOffset(json, cursorSecret, subject, scope, "models", revision, values, cursor);
+                                    int end = Math.min(offset + 100, values.size());
+                                    String next = end < values.size()
+                                            ? WorkspaceAiGovernanceService.optionsCursor(json, cursorSecret, subject, scope, "models", revision, values, end)
+                                            : null;
+                                    return new ModelOptions(values.subList(offset, end), next);
+                                }))))));
+    }
+
+    private static WorkspaceView configurationView(WorkspaceSnapshot snapshot, WorkspaceConfiguration configuration,
+                                                    long revision, Catalog catalog, List<Model> candidates) {
+        boolean canManage = DefaultRolePermissions.workspace(WORKSPACE_POLICY_WRITE, snapshot) == AccessReasonEnum.ALLOWED;
+        Preset defaults = revision == 0 ? null : new Preset(catalog.defaults().enabled(), List.of(), catalog.defaults().budgets());
+        return new WorkspaceView("DATABASE", configuration, snapshot.workspace().version(), canManage, revision == 0, revision,
+                candidates, defaults, List.of());
+    }
+
+    private Mono<List<Model>> modelCandidates(WorkspaceSnapshot snapshot, WorkspaceConfiguration configuration) {
+        if (!publicationEnabled) return Mono.just(List.of());
+        var operations = models.getIfAvailable();
+        if (operations == null) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        var scope = snapshot.workspace().scope();
+        List<ModelSelection> selections = configuration == null ? List.of() : configuration.models();
+        return operations.scopePublications(scope).flatMapMany(releases -> {
+            if (releases.size() > 256) return Flux.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+            return Flux.fromIterable(releases);
+        }).concatMap(release -> R2dbcModelAclOperations.currentModel(database, json, release.resource())
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)))
+                .flatMap(model -> acl.allows(model.descriptor(), snapshot, List.of(MODEL_READ)).filter(Boolean::booleanValue)
+                        .flatMap(allowed -> operations.lockedPublicationVersion(release).map(version ->
+                                WorkspaceAiGovernanceService.modelCandidate(model, release, ModelPublicationRuntimeAdapter.requireVersion(release, version),
+                                        snapshot.tenant().policy().rules(), snapshot.policy().rules(), selections)))), 1)
+                .sort(Comparator.comparing(Model::resourceId).thenComparing(model -> model.binding().version())).collectList().map(List::copyOf);
     }
 
     private Mono<BudgetRulesView> budgetRulesView(Scope scope, WorkspaceSnapshot workspace, boolean canRaise) {
@@ -351,8 +417,12 @@ public final class R2dbcWorkspaceAiGovernance {
     }
 
     private Mono<WorkspaceSnapshot> requireWorkspacePolicy(Principal principal, Scope scope) {
+        return requireWorkspace(principal, scope, WORKSPACE_POLICY_WRITE);
+    }
+
+    private Mono<WorkspaceSnapshot> requireWorkspace(Principal principal, Scope scope, Action action) {
         return workspaces.currentSnapshot(principal, scope).doOnNext(snapshot ->
-                requirePolicy(DefaultRolePermissions.workspace(WORKSPACE_POLICY_WRITE, snapshot)));
+                requirePolicy(DefaultRolePermissions.workspace(action, snapshot)));
     }
 
     private static void requirePolicy(AccessReasonEnum decision) {

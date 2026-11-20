@@ -459,21 +459,26 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
             }
             ModelResource model = resources.getObject().findCurrent(release.resource()).orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
             ModelResourceVersion version = runtime.getObject().version(release, true);
-            ConnectionDefinition connection = version.publication().connection();
-            List<String> restrictions = null;
-            if (tenantPolicy != null && spacePolicy != null) {
-                String protocol = connection.protocol().id();
-                String host = connection.endpoint().getHost();
-                Set<String> fields = new LinkedHashSet<>(tenantPolicy.connectionRestrictions(protocol, connection.providerId(), host));
-                fields.addAll(spacePolicy.connectionRestrictions(protocol, connection.providerId(), host));
-                restrictions = List.copyOf(fields);
-            }
-            // 门控只检查读取与目标范围；配置者无需拥有 MODEL_USE 或消费租户凭据。
-            result.add(new Model(release.resource().resourceId(), release.binding(), model.name(), model.ownership().workspaceId() == null
-                    ? ModelKind.TENANT : ModelKind.PERSONAL, version.publication().connection().definition(), version.publication().rate().definition(),
-                    selected.contains(new ModelSelection(release.resource().resourceId(), release.binding())), restrictions));
+            result.add(modelCandidate(model, release, version, tenantPolicy, spacePolicy, selected));
         }
         return result.stream().sorted(Comparator.comparing(Model::resourceId).thenComparing(model -> model.binding().version())).toList();
+    }
+
+    static Model modelCandidate(ModelResource model, ModelPublications.Release release, ModelResourceVersion version,
+                                PolicyRules tenantPolicy, PolicyRules spacePolicy, List<ModelSelection> selected) {
+        ConnectionDefinition connection = version.publication().connection();
+        List<String> restrictions = null;
+        if (tenantPolicy != null && spacePolicy != null) {
+            String protocol = connection.protocol().id();
+            String host = connection.endpoint().getHost();
+            Set<String> fields = new LinkedHashSet<>(tenantPolicy.connectionRestrictions(protocol, connection.providerId(), host));
+            fields.addAll(spacePolicy.connectionRestrictions(protocol, connection.providerId(), host));
+            restrictions = List.copyOf(fields);
+        }
+        // 门控只检查读取与目标范围；配置者无需拥有 MODEL_USE 或消费租户凭据。
+        return new Model(release.resource().resourceId(), release.binding(), model.name(), model.ownership().workspaceId() == null
+                ? ModelKind.TENANT : ModelKind.PERSONAL, connection.definition(), version.publication().rate().definition(),
+                selected.contains(new ModelSelection(release.resource().resourceId(), release.binding())), restrictions);
     }
 
     private List<BudgetPreset> caps(WorkspaceConfiguration configuration, BudgetRules rules, CatalogView current) {

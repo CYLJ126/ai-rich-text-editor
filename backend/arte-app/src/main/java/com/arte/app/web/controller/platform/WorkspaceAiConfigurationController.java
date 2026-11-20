@@ -174,7 +174,8 @@ public class WorkspaceAiConfigurationController {
 
     @PostMapping("/getConfiguration")
     public Mono<ResultContext<WorkspaceView>> get(Authentication auth, @Valid @RequestBody ScopeRequest request, Locale locale) {
-        return call(auth, locale, actor -> governance.get(actor, request.scope()));
+        return reactiveGovernance == null ? call(auth, locale, actor -> governance.get(actor, request.scope()))
+                : reactiveGovernance.configuration(auth, request.scope()).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/prepareConfiguration")
@@ -194,7 +195,9 @@ public class WorkspaceAiConfigurationController {
 
     @PostMapping("/listModelOptions")
     public Mono<ResultContext<ModelOptions>> modelOptions(Authentication auth, @Valid @RequestBody OptionsRequest request, Locale locale) {
-        return call(auth, locale, actor -> governance.modelOptions(actor, request.scope(), request.cursor()));
+        return reactiveGovernance == null ? call(auth, locale, actor -> governance.modelOptions(actor, request.scope(), request.cursor()))
+                : reactiveGovernance.modelOptions(auth, request.scope(), request.cursor())
+                        .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getBudgetRules")

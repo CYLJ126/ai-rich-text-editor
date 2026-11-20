@@ -5788,9 +5788,99 @@ class R2dbcMySqlIT {
 
     private static com.arte.app.platform.ai.R2dbcWorkspaceAiGovernance workspaceAiGovernance(PlatformJson json, Clock clock,
                                                                                             R2dbcRbacIdentityService identities) {
+        return workspaceAiGovernance(json, clock, identities, null);
+    }
+
+    private static com.arte.app.platform.ai.R2dbcWorkspaceAiGovernance workspaceAiGovernance(PlatformJson json, Clock clock,
+                    R2dbcRbacIdentityService identities, com.arte.app.platform.ai.R2dbcModelAclOperations models) {
+        var beans = new StaticListableBeanFactory(models == null ? Map.of() : Map.of("modelAclOperations", models));
         return new com.arte.app.platform.ai.R2dbcWorkspaceAiGovernance(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), new JacksonExecutionRecordCodec(), new NewAiProperties(true, null, "fixture-release", null, null));
+                () -> UUID.randomUUID().toString(), new JacksonExecutionRecordCodec(), new NewAiProperties(true, null, "fixture-release", null, null),
+                beans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), models != null);
+    }
+
+    @Test
+    void aiWorkspaceConfigurationExposesOnlyReadableExactModelVersions() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var models = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null,
+                workspaceAiGovernance(json, clock, identities, models));
+        var auth = authentication(actorCreatedAt, "user:list");
+        var locale = java.util.Locale.CHINA;
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-ai-view-tenant", RUN + "-ai-view-space");
+        var scopeRequest = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ScopeRequest(scope);
+        var optionsRequest = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.OptionsRequest(scope, null);
+        var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.MODEL, RUN + "-ai-view-model");
+        var owner = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        var key = PlatformJson.resourceKey(ref);
+        var at = Instant.parse("2026-01-01T00:00:00Z");
+        var family = DefaultModelPublicationService.family(ref);
+        var model = new ModelResource(ref, owner, "Readable model", subject, ModelResource.State.PUBLISHED, family, 1, at);
+        var root = new ResourceAccess(ref, owner, ResourceVisibilityEnum.EXPLICIT, 0);
+        var read = new ResourceGrant(RUN + "-ai-view-read", ref, new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), 0),
+                PlatformActions.MODEL_READ, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var price = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
+        var rate = new RateDefinition(new DefinitionRef("rate", RUN + "-ai-view-rate", "v1"), price, price, null);
+        var template = new ConnectionDefinition(new DefinitionRef("connection", RUN + "-ai-view-template", "v1"), "deepseek",
+                ChatCompletionsSseProtocolAdapter.DEFINITION, java.net.URI.create("https://example.com/v1"), null,
+                ConnectionDefinition.State.ENABLED, Duration.ofSeconds(2), Duration.ofSeconds(30), 4096);
+        var plan = new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-ai-view-plan", "v1"), "Fixture",
+                template.definition(), "fixture-model", Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
+                4096, rate.definition(), at, subject, 1);
+        var secret = new DefinitionRef("secret", RUN + "-ai-view-secret", "v1");
+        var connection = new ConnectionDefinition(new DefinitionRef("connection", RUN + "-ai-view-connection", "v1"), template.providerId(),
+                template.protocol(), template.endpoint(), secret, template.state(), template.connectTimeout(), template.responseTimeout(), template.maxResponseBytes());
+        var binding = new ResolvedBinding(new DefinitionRef("binding", family, "v1"), ReviewedModelPlanChecks.metadata(plan).capability(),
+                connection.definition(), plan.remoteModel(), plan.contextWindowTokens(), rate.definition());
+        var publication = new ModelPublication(ModelPublication.Source.RESOURCE, 1L, RUN, binding, connection, rate, plan.planRef(),
+                ModelDrafts.CredentialKind.PERSONAL);
+        var release = new ModelPublications.Release(ref, scope, binding.definition(), plan.planRef(), template.definition(),
+                ReviewedModelConnectionTemplates.templateDigest(template), ReviewedModelPlanChecks.digest(plan), ModelDrafts.CredentialKind.PERSONAL,
+                1, 1, 1, secret, RUN + "-ai-view-validation", 128, subject, at);
+        var credential = new ModelDrafts.Credential(ref, scope, secret, subject, "fixture", "fixture", false, 1, at);
+        var catalog = new AiControlData.Catalog(List.of(), List.of(), List.of(template),
+                List.of(new ControlConfiguration.Rate(rate.definition(), price, price)), List.of(), List.of(),
+                new AiControlData.Preset(false, List.of(), List.of()), Set.of(), List.of(plan));
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                seedRenameWorkspace(scope, subject, json).then(seedDispatchCatalog(catalog, subject, json))
+                        .then(seedModelPublication(json, model, new ModelResourceVersion(ref, publication, subject, at), release, credential))
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                                VALUES (:key, :tenant, :workspace, 'model', :id, :payload, 0)
+                                """).bind("key", key).bind("id", ref.resourceId()).bind("payload", json.write(root)).then())
+                        .then(http.get(auth, scopeRequest, locale).doOnNext(result -> {
+                            assertNull(result.getData().configuration());
+                            assertFalse(result.getData().needsImport());
+                            assertTrue(result.getData().canManage());
+                            assertTrue(result.getData().models().isEmpty());
+                        }))
+                        .then(db.sql("""
+                                INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                VALUES (:id, :key, :source, :payload, 0)
+                                """).bind("id", read.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(read))
+                                .bind("payload", json.write(read)).then())
+                        .then(http.modelOptions(auth, optionsRequest, locale).doOnNext(result -> {
+                            var option = result.getData().items().getFirst();
+                            assertEquals(ref.resourceId(), option.resourceId());
+                            assertEquals(binding.definition(), option.binding());
+                            assertEquals(rate.definition(), option.rate());
+                            assertFalse(option.enabled());
+                            assertFalse(option.policyRestrictions().isEmpty());
+                            assertNull(result.getData().nextCursor());
+                        }))
+                        .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", read.id()).then())
+                        .then(http.modelOptions(auth, optionsRequest, locale).doOnNext(result -> assertTrue(result.getData().items().isEmpty())))
+                        .then(scopeSql(scope, """
+                                SELECT COUNT(*) FROM arte_ai_workspace_configuration WHERE tenant_id = :tenant AND workspace_id = :workspace
+                                """).mapValue(Long.class).one().doOnNext(total -> assertEquals(0L, total)))
+                        .then(Mono.error(new IllegalStateException("workspace AI configuration fixture rollback")))).block(FIXTURE_DEADLINE));
+        assertEquals("workspace AI configuration fixture rollback", rollback.getMessage());
     }
 
     @Test
