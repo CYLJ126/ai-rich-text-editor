@@ -85,6 +85,7 @@ import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
+import com.arte.article.infrastructure.ArticleDeliveryStore.Candidate;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleAttachmentStore.Content;
 import com.arte.article.infrastructure.ArticleRemoteImages.Image;
@@ -1671,12 +1672,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             String operation = ids.nextId();
             return deliveryPolicies.read(scope, true).doOnNext(policy -> ArticleDeliveryService.requireDeliveryRules(
                             policy.effective(), kind, Objects.requireNonNullElse(mode, previous.mode()), previous.expiresAt(), now, false))
-                    .then(changedOne(deliveryKey(source, kind, id, """
-                            UPDATE arte_article_delivery SET published_at = CASE WHEN kind = 'PUBLICATION' THEN :now ELSE published_at END,
-                                version = :version, content_generation = :generation, mode_epoch = mode_epoch + 1, updated_at = :now
-                            WHERE tenant_id = :tenant AND workspace_id = :space AND source_kind = :sourceKind AND source_id = :source
-                              AND kind = :kind AND id = :id AND version = :expected AND state = 'ACTIVE'
-                            """).bind("now", now).bind("version", version).bind("generation", generation).bind("expected", expected)))
+                    .then(advanceDeliverySnapshot(next, expected, 1))
                     .then(writeDeliverySnapshot(principal, snapshot, next, selection))
                     .then(kind == DeliveryKind.PUBLICATION ? projections.publicDelivery(scope, id, version, now) : Mono.empty())
                     .then(audit(scope, identity.actorSubjectId(), identity.commandType(), operation, id, now, meta))
@@ -1684,6 +1680,175 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                             version, now, Map.of("resourceId", id)))))
                     .then(Mono.defer(() -> save(identity, digest, meta, operation, now, DELIVERY_RESULT, next, version)));
         });
+    }
+
+    private Mono<Void> advanceDeliverySnapshot(Delivery next, long expected, int epochDelta) {
+        return changedOne(deliveryKey(next.source(), next.kind(), next.id(), """
+                        UPDATE arte_article_delivery SET published_at = CASE WHEN kind = 'PUBLICATION' THEN :now ELSE published_at END,
+                            version = :version, content_generation = :generation, mode_epoch = mode_epoch + :epoch, updated_at = :now
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND source_kind = :sourceKind AND source_id = :source
+                          AND kind = :kind AND id = :id AND version = :expected AND state = 'ACTIVE'
+                        """).bind("now", next.updatedAt()).bind("version", next.version()).bind("generation", next.contentGeneration())
+                .bind("epoch", epochDelta).bind("expected", expected));
+    }
+
+    @Scheduled(fixedDelay = 3000)
+    public Mono<Void> followDeliveryCandidates() {
+        if (!attachmentsEnabled) return Mono.empty();
+        return Mono.defer(() -> database.sql("""
+                        SELECT delivery_id, mode_epoch, revision_no, state FROM arte_article_delivery_candidate
+                        WHERE state = 'PENDING' ORDER BY updated_at, delivery_id LIMIT 12
+                        """).map((row, metadata) -> deliveryCandidate(row)).all().collectList().flatMapMany(Flux::fromIterable)
+                .concatMap(this::processDeliveryCandidate, 1).then());
+    }
+
+    Mono<Void> processDeliveryCandidate(Candidate candidate) {
+        return transactions.readOnly(() -> followDelivery(candidate.deliveryId(), false)).flatMap(observed -> {
+            if (!observed.matches(candidate)) {
+                return transactions.required(() -> finishDeliveryCandidate(candidate, "CANCELLED").then());
+            }
+            return transactions.readOnly(() -> deliverySubmitters(observed.delivery(), candidate))
+                    .flatMap(submitters -> transactions.required(() -> applyFollowDelivery(observed, candidate, submitters)));
+        }).onErrorResume(RuntimeException.class, failure -> {
+            String state = failure instanceof ArticleFailure || failure instanceof PlatformException
+                    || failure instanceof AccessDeniedException ? "NEEDS_CONFIRMATION" : "FAILED";
+            return transactions.required(() -> finishDeliveryCandidate(candidate, state).then());
+        });
+    }
+
+    private Mono<Void> applyFollowDelivery(FollowDelivery observed, Candidate candidate, List<String> submitters) {
+        var involved = new ArrayList<>(submitters);
+        involved.add(observed.follower());
+        var delivery = observed.delivery();
+        var scope = delivery.source().scope();
+        return identities.lockCurrentSubjects(involved).flatMap(principals -> {
+            if (involved.stream().anyMatch(subject -> principals.get(subject) == null
+                    || principals.get(subject).status() != PrincipalStatusEnum.ACTIVE)) {
+                return Mono.error(new ArticleFailure(ACCESS_DENIED));
+            }
+            var follower = principals.get(observed.follower());
+            return access.currentWorkspace(follower, scope).flatMap(snapshot ->
+                    requireMatchingFollowCandidate(observed, candidate).then(Mono.defer(() -> {
+                        if (snapshot.workspace().state() != WorkspaceStateEnum.ACTIVE) return Mono.error(new ArticleFailure(NOT_FOUND));
+                        Instant now = PlatformTimes.businessNow(clock);
+                        var source = delivery.source();
+                        var selection = new ItemSelection(source.resource().resourceId(), candidate.revisionNo(), null);
+                        var kind = delivery.kind();
+                        var checks = deliveryPolicies.read(scope, true).doOnNext(policy -> ArticleDeliveryService.requireDeliveryRules(
+                                        policy.effective(), kind, DeliveryMode.FOLLOW, delivery.expiresAt(), now, false))
+                                .then(requireDeliveryChange(follower, snapshot, source, kind));
+                        return checks.thenMany(Flux.fromIterable(submitters).filter(subject -> !subject.equals(follower.subjectId()))
+                                        .concatMap(subject -> access.currentWorkspace(principals.get(subject), scope)
+                                                .flatMap(member -> previewDeliveryItem(principals.get(subject), member, source, kind, selection, true)), 1))
+                                .then(commitFollowDelivery(follower, snapshot, delivery, candidate, selection, now));
+                    })));
+        });
+    }
+
+    private Mono<Void> requireMatchingFollowCandidate(FollowDelivery observed, Candidate candidate) {
+        return followDelivery(candidate.deliveryId(), true).filter(current -> current.matches(candidate)
+                        && observed.delivery().version() == current.delivery().version()
+                        && observed.follower().equals(current.follower()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
+                .then(database.sql("""
+                                SELECT delivery_id, mode_epoch, revision_no, state FROM arte_article_delivery_candidate
+                                WHERE delivery_id = :id FOR UPDATE
+                                """).bind("id", candidate.deliveryId()).map((row, metadata) -> deliveryCandidate(row)).one())
+                .filter(candidate::equals).switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
+    }
+
+    private Mono<Void> commitFollowDelivery(Principal follower, WorkspaceSnapshot snapshot, Delivery previous, Candidate candidate,
+                                            ItemSelection selection, Instant now) {
+        long version = Math.incrementExact(previous.version());
+        ArticleContracts.version(version);
+        var source = previous.source();
+        var scope = source.scope();
+        var next = new Delivery(previous.id(), source, previous.kind(), previous.mode(), previous.state(), version,
+                Math.incrementExact(previous.contentGeneration()), previous.expiresAt(), previous.label(), now,
+                null, List.of(), false, previous.allowCopy());
+        String operation = ids.nextId();
+        String action = "article:delivery:followed";
+        return writeDeliverySnapshot(follower, snapshot, next, List.of(selection))
+                .then(advanceDeliverySnapshot(next, previous.version(), 0))
+                .then(previous.kind() == DeliveryKind.PUBLICATION ? projections.publicDelivery(scope, previous.id(), version, now) : Mono.empty())
+                .then(finishDeliveryCandidate(candidate, "APPLIED").filter(rows -> rows == 1)
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))))
+                .then(audit(scope, follower.subjectId(), action, operation, previous.id(), now, new CommandMeta(operation, operation)))
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                        action, 1, version, now, Map.of("resourceId", previous.id())))));
+    }
+
+    private Mono<List<String>> deliverySubmitters(Delivery previous, Candidate candidate) {
+        var scope = previous.source().scope();
+        String article = previous.source().resource().resourceId();
+        return database.sql("""
+                        SELECT revision_no FROM arte_article_delivery_item
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND delivery_id = :id
+                          AND content_generation = :generation AND article_id = :article AND revoked = FALSE
+                        ORDER BY position_no LIMIT 1
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("id", previous.id())
+                .bind("generation", previous.contentGeneration()).bind("article", article).mapValue(Long.class).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(since -> {
+                    long length = candidate.revisionNo() - since;
+                    if (length <= 0 || length > 100) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                    return scoped(new Target(scope, article), """
+                                    SELECT created_by, origin_kind FROM arte_article_revision
+                                    WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                                      AND revision_no > :since AND revision_no <= :until ORDER BY revision_no
+                                    """).bind("since", since).bind("until", candidate.revisionNo())
+                            .map((row, metadata) -> {
+                                if (!ArticleDeliveryService.isFollowOrigin(row.get("origin_kind", String.class))) {
+                                    throw new ArticleFailure(ACCESS_DENIED);
+                                }
+                                return row.get("created_by", String.class);
+                            }).all().collectList().filter(subjects -> subjects.size() == length)
+                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                            .map(subjects -> subjects.stream().distinct().toList());
+                });
+    }
+
+    private Mono<FollowDelivery> followDelivery(String id, boolean lock) {
+        return database.sql("""
+                        SELECT tenant_id, workspace_id, source_kind, source_id, kind, mode, state, version, content_generation,
+                               expires_at, label, updated_at, allow_copy, mode_epoch, follow_actor
+                        FROM arte_article_delivery WHERE id = :id
+                        """ + (lock ? " FOR UPDATE" : "")).bind("id", id).map((row, metadata) -> {
+                    var scope = new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class));
+                    var source = new Container(scope, new ResourceRef(scope.tenantId(), new ResourceType(row.get("source_kind", String.class)),
+                            row.get("source_id", String.class)));
+                    var delivery = new Delivery(id, source, DeliveryKind.valueOf(row.get("kind", String.class)),
+                            DeliveryMode.valueOf(row.get("mode", String.class)), row.get("state", String.class),
+                            row.get("version", Long.class), row.get("content_generation", Long.class), row.get("expires_at", Instant.class),
+                            row.get("label", String.class), row.get("updated_at", Instant.class), null, List.of(), false,
+                            Boolean.TRUE.equals(row.get("allow_copy", Boolean.class)));
+                    return new FollowDelivery(delivery, row.get("mode_epoch", Long.class), row.get("follow_actor", String.class));
+                }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private Mono<Long> finishDeliveryCandidate(Candidate candidate, String state) {
+        return database.sql("""
+                        UPDATE arte_article_delivery_candidate SET state = :state, updated_at = :now
+                        WHERE delivery_id = :id AND mode_epoch = :epoch AND revision_no = :revision AND state = 'PENDING'
+                        """).bind("state", state).bind("now", PlatformTimes.businessNow(clock)).bind("id", candidate.deliveryId())
+                .bind("epoch", candidate.epoch()).bind("revision", candidate.revisionNo()).fetch().rowsUpdated();
+    }
+
+    private static Candidate deliveryCandidate(io.r2dbc.spi.Row row) {
+        return new Candidate(row.get("delivery_id", String.class), row.get("mode_epoch", Long.class),
+                row.get("revision_no", Long.class), row.get("state", String.class));
+    }
+
+    /**
+     * 跟随任务读取的交付指针、模式代次及授权主体。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 19:36 ✾
+     */
+    private record FollowDelivery(Delivery delivery, long epoch, String follower) {
+        boolean matches(Candidate candidate) {
+            return follower != null && epoch == candidate.epoch() && delivery.mode() == DeliveryMode.FOLLOW
+                    && "ACTIVE".equals(delivery.state()) && ARTICLE.equals(delivery.source().resource().type());
+        }
     }
 
     @Override

@@ -29,7 +29,6 @@ import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.TenantStore;
 import com.arte.core.spi.workspace.WorkspaceStore;
-import org.springframework.scheduling.annotation.Scheduled;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -520,7 +519,6 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
         });
     }
 
-    @Scheduled(fixedDelay = 3000)
     public void processCandidates() {
         List<Candidate> candidates = tx.readOnly(store::pending);
         for (Candidate candidate : candidates) {
@@ -532,6 +530,11 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                 complete(candidate, "FAILED");
             }
         }
+    }
+
+    /** 判断正式修订是否允许无需人工确认地进入跟随快照。 */
+    public static boolean isFollowOrigin(String origin) {
+        return FOLLOW_ORIGINS.contains(origin);
     }
 
     private void process(Candidate candidate) {
@@ -568,7 +571,7 @@ public final class ArticleDeliveryService implements ArticleDeliveryPolicy {
                 checkSource(follower, view.source(), view.kind(), true, false);
                 Item item = checkItem(follower, view.source(), view.kind(), new ItemSelection(target.articleId(), candidate.revisionNo(), null), true);
                 for (ArticleJdbcStore.RevisionData revision : interval) {
-                    if (!FOLLOW_ORIGINS.contains(revision.view().summary().origin())) {
+                    if (!isFollowOrigin(revision.view().summary().origin())) {
                         throw new ArticleFailure(ACCESS_DENIED);
                     }
                 }

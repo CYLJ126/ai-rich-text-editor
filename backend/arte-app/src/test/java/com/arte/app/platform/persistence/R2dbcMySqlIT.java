@@ -3814,6 +3814,105 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveDeliveryFollowerAppliesCurrentCandidateAndRejectsRetiredSubmitter() {
+        var clock = Clock.fixed(Instant.parse("2026-11-20T00:00:00Z"), java.time.ZoneOffset.UTC);
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                true, true, true, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var sessions = new R2dbcArticleReadSessionExchange(db, transactions, clock);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var otherAuth = authenticationFor(TARGET);
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String other = transactions.required(() -> identity.requireCurrentActor(otherAuth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-follow-tenant", RUN + "-follow-workspace");
+        var publication = com.arte.article.contract.ArticleCollaboration.DeliveryKind.PUBLICATION;
+        var follow = com.arte.article.contract.ArticleCollaboration.DeliveryMode.FOLLOW;
+        var fixed = com.arte.article.contract.ArticleCollaboration.DeliveryMode.FIXED;
+        try {
+            var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+            String exportRules = json.write(new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(),
+                    rules.personalCredentialsAllowed(), rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(),
+                    Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE), rules.egressTypes(), rules.shareTargetKinds()));
+            var deliveryRules = new Rule(1, true, true, null, Set.of());
+            seedRenameWorkspace(scope, subject, json)
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("tenant", scope.tenantId()).bind("rules", exportRules).then())
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", exportRules).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
+                            VALUES ('TENANT', :tenant, '', 1, :rules), ('WORKSPACE', :tenant, :workspace, 1, :rules)
+                            """).bind("rules", json.write(deliveryRules)).then()).block(FIXTURE_DEADLINE);
+            String article = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-follow-article", RUN),
+                    scope, null, "初稿", ResourceAclIntegrationTest.articleDocument("初稿"))).block(DEADLINE).value().articleId();
+            var source = new Container(scope, new ResourceRef(scope.tenantId(),
+                    com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, article));
+            var selection = List.of(new com.arte.article.contract.ArticleCollaboration.ItemSelection(article, 1, null));
+            String published = service.createDelivery(auth, new CommandMeta(RUN + "-follow-public", RUN), source,
+                    publication, follow, null, "", selection, true).block(DEADLINE).receipt().value().id();
+            var state = db.sql("SELECT state FROM arte_article_delivery_candidate WHERE delivery_id = :id").bind("id", published);
+            service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-follow-revision-two", RUN), scope, article, 1,
+                    ArticleContracts.SaveReason.MANUAL_SAVE, "第二版", ResourceAclIntegrationTest.articleDocument("第二版"))).block(DEADLINE);
+            assertEquals("PENDING", state.mapValue(String.class).one().block(DEADLINE));
+            var current = new com.arte.article.infrastructure.ArticleDeliveryStore.Candidate(published, 0, 2, "PENDING");
+            Mono<Void> task = ReflectionTestUtils.invokeMethod(service, "processDeliveryCandidate", current);
+            task.block(DEADLINE);
+            assertEquals("APPLIED", state.mapValue(String.class).one().block(DEADLINE));
+            var projection = db.sql("SELECT source_version FROM arte_article_search_work WHERE kind = 'PUBLIC' AND resource_id = :id")
+                    .bind("id", published);
+            assertEquals(1L, projection.mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(2L, sessions.content(publication, published, null).block(DEADLINE).contentGeneration());
+            assertEquals("第二版", sessions.content(publication, published, null).block(DEADLINE).items().getFirst().title());
+
+            service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-follow-revision-three", RUN), scope, article, 2,
+                    ArticleContracts.SaveReason.MANUAL_SAVE, "第三版", ResourceAclIntegrationTest.articleDocument("第三版"))).block(DEADLINE);
+            scopeSql(scope, """
+                            UPDATE arte_article_revision SET created_by = :other
+                            WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article AND revision_no = 3
+                            """).bind("other", other).bind("article", article).then()
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", other).then())
+                    .block(DEADLINE);
+            var retired = new com.arte.article.infrastructure.ArticleDeliveryStore.Candidate(published, 0, 3, "PENDING");
+            task = ReflectionTestUtils.invokeMethod(service, "processDeliveryCandidate", retired);
+            task.block(DEADLINE);
+            assertEquals("NEEDS_CONFIRMATION", state.mapValue(String.class).one().block(DEADLINE));
+            assertEquals(1L, projection.mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(2L, sessions.content(publication, published, null).block(DEADLINE).items().getFirst().revisionNo());
+            service.changeDeliverySettings(auth, new CommandMeta(RUN + "-stop-following", RUN), source, publication, published,
+                    1, "setMode", fixed, List.of(), null, null).block(DEADLINE);
+            db.sql("UPDATE arte_article_delivery_candidate SET state = 'PENDING' WHERE delivery_id = :id")
+                    .bind("id", published).then().block(DEADLINE);
+            task.block(DEADLINE);
+            assertEquals("CANCELLED", state.mapValue(String.class).one().block(DEADLINE));
+            assertEquals(1L, db.sql("""
+                            SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'article:delivery:followed' AND id IN (:events)
+                            """).bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            var tenant = scope.tenantId();
+            db.sql("DELETE FROM arte_article_delivery_candidate WHERE delivery_id IN (SELECT id FROM arte_article_delivery WHERE tenant_id = :tenant)")
+                    .bind("tenant", tenant).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_delivery_policy",
+                            "arte_article_attachment_link", "arte_article_location", "arte_article_folder_membership", "arte_article_notice",
+                            "arte_article_search_work", "arte_article_search_scope", "arte_article_revision", "arte_article_document"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
+                    .then(db.sql("""
+                            DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                                (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                            """).bind("tenant", tenant).then())
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE tenant_id = :tenant").bind("tenant", tenant).then())
+                    .then(purgeWorkspaceTenant(tenant, subject))
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", other).then())
+                    .block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveDeliveryPolicyKeepsTenantCeilingAndAtomicAudit() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
@@ -10921,9 +11020,10 @@ class R2dbcMySqlIT {
     }
 
     private static Mono<Void> purgeEvents() {
-        return Flux.fromIterable(List.copyOf(EVENT_IDS))
-                .concatMap(id -> db.sql("DELETE FROM arte_platform_outbox WHERE id = :id").bind("id", id).then())
-                .then(Mono.fromRunnable(EVENT_IDS::clear));
+        var ids = List.copyOf(EVENT_IDS);
+        if (ids.isEmpty()) return Mono.empty();
+        return db.sql("DELETE FROM arte_platform_outbox WHERE id IN (:ids)").bind("ids", ids).then()
+                .doOnSuccess(ignored -> EVENT_IDS.removeAll(ids));
     }
 
     @Test
