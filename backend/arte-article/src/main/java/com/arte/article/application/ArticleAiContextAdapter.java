@@ -10,6 +10,7 @@ import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.context.ResourceSelection;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.article.contract.ArticleAi;
+import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.contract.ArticleCanvas.Branch;
 import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
@@ -80,6 +81,11 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         return reactiveSources.requireCurrentTarget(request, target, context);
     }
 
+    Mono<Void> requireCanvasTarget(ArticleCanvasAi.TargetRef target, ArticleCanvasAi.DraftRef draft, String turnId,
+                                  ArticleCanvasAiStore.Work lease, ExecutionContext context) {
+        return reactiveSources.requireCanvasTarget(target, draft, turnId, lease, context);
+    }
+
     /**
      * 固定资料的选择、解析、预览和同源事务校验。
      *
@@ -98,6 +104,9 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         Mono<Void> requireInReactiveTransaction(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context);
 
         Mono<Void> requireCurrentTarget(ArticleAi.Submit request, ResourceVersionRef target, ExecutionContext context);
+
+        Mono<Void> requireCanvasTarget(ArticleCanvasAi.TargetRef target, ArticleCanvasAi.DraftRef draft, String turnId,
+                                      ArticleCanvasAiStore.Work lease, ExecutionContext context);
     }
 
     public ArticleAiContextAdapter(ArticleJdbcStore store, AuthorizationService authorization, WorkspaceWriteGuard guard,

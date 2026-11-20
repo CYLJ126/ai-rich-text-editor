@@ -187,6 +187,9 @@ import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.contract.ArticleCanvasAi;
+import com.arte.article.contract.ArticleErrorCode;
+import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.pojo.ArticleContentLimits;
@@ -4430,6 +4433,102 @@ class R2dbcMySqlIT {
         return new ArticleAi.Submit(target, null, null, ArticleAi.Task.TITLE, "", selection, List.of(),
                 new DefinitionRef("capability", "generation", "1"), new DefinitionRef("binding", "fixture", "1"),
                 "fixture-budget", 128L, new GenerationOptions(32, null, null, List.of()), 30);
+    }
+
+    @Test
+    void canvasPreparedTargetLocksLeaseTurnAndDraftInCallerTransaction() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var beans = new StaticListableBeanFactory();
+        var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, false,
+                beans.getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
+        var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults(), true);
+        var articles = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
+                json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, clock,
+                true, true, false, true, false, false, false,
+                beans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var auth = authentication(actorCreatedAt, "user:list");
+        var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
+        var principal = ExecutionPrincipal.from(actor.principal(), ACTOR);
+        String subject = principal.subjectId();
+        var scope = new Scope(RUN + "-canvas-gate-tenant", RUN + "-canvas-gate-workspace");
+        var document = new ArticleContracts.DocumentInput(ArticleContracts.CANVAS_SCHEMA_VERSION, """
+                {"type":"doc","content":[{"type":"paragraph","attrs":{"nodeId":"canvas-anchor"}}]}
+                """);
+        var position = new ArticleCanvas.Position("INSERT_EMPTY", null, null, null, null, null, null);
+        String path = ArticleCanvasDocument.positionPathDigest(document, position);
+        String content = "<mxfile/>";
+        String digest = ContentDigests.sha256(content);
+        String draftId = RUN + "-canvas-gate-draft";
+        String operation = RUN + "-canvas-gate-command";
+        String turnId = RUN + "-canvas-gate-turn";
+        var rollback = new IllegalStateException("canvas gate fixture rollback");
+        var failure = assertThrows(IllegalStateException.class, () -> transactions.required(() -> seedRenameWorkspace(scope, subject, json)
+                .then(articles.create(auth, new ArticleContracts.Create(new CommandMeta(operation, RUN), scope, null, "画布受理", document)))
+                .flatMap(created -> {
+                    var target = new ArticleCanvasAi.TargetRef(scope, created.value().articleId(), new ArticleCanvas.Branch("FORMAL", 1, null));
+                    var draft = new ArticleCanvasAi.DraftRef(draftId, 1, "canvas-editor", digest, position);
+                    var execution = new ExecutionContext(RUN + "-canvas-gate-execution", RUN,
+                            new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(), Set.of("ai:invoke"), RUN),
+                            clock.instant().plusSeconds(600), null, null, RUN, operation);
+                    String article = target.articleId();
+                    String owner = ContentDigests.sha256(subject);
+                    String thread = RUN + "-canvas-gate-thread";
+                    String material = RUN + "-canvas-gate-material";
+                    var lease = new com.arte.article.infrastructure.ArticleCanvasAiStore.Work(turnId, subject, target, operation, 7);
+                    return scopeSql(scope, """
+                            INSERT INTO arte_article_canvas_ai_material (id, tenant_id, workspace_id, article_id, subject_id,
+                                owner_key, body_json, expires_at, created_at)
+                            VALUES (:id, :tenant, :workspace, :article, :subject, :owner, '{}', UTC_TIMESTAMP(6) + INTERVAL 1 HOUR, UTC_TIMESTAMP(6))
+                            """).bind("id", material).bind("article", article).bind("subject", subject).bind("owner", owner).then()
+                            .then(scopeSql(scope, """
+                                    INSERT INTO arte_article_canvas_ai_thread (id, tenant_id, workspace_id, article_id, subject_id,
+                                        owner_key, body_json, branch_id, version, updated_at)
+                                    VALUES (:id, :tenant, :workspace, :article, :subject, :owner, '{}', '', 0, UTC_TIMESTAMP(6))
+                                    """).bind("id", thread).bind("article", article).bind("subject", subject).bind("owner", owner).then())
+                            .then(scopeSql(scope, """
+                                    INSERT INTO arte_article_canvas_ai_turn (id, tenant_id, workspace_id, article_id, subject_id,
+                                        owner_key, body_json, thread_id, material_id, operation_key, request_digest, execution_state,
+                                        candidate_state, created_at, lease_until, fencing)
+                                    VALUES (:id, :tenant, :workspace, :article, :subject, :owner, '{}', :thread, :material, :operation,
+                                        :digest, 'SUBMITTING', 'PENDING', UTC_TIMESTAMP(6), :leaseUntil, 8)
+                                    """).bind("id", turnId).bind("article", article).bind("subject", subject).bind("owner", owner)
+                                    .bind("thread", thread).bind("material", material).bind("operation", operation).bind("digest", digest)
+                                    .bind("leaseUntil", clock.instant().plus(Duration.ofHours(1))).then())
+                            .then(scopeSql(scope, """
+                                    INSERT INTO arte_article_canvas_draft (id, tenant_id, workspace_id, article_id, subject_id,
+                                        branch_id, editor_instance, target_node, target_path_digest, base_revision, draft_version,
+                                        canvas_type, title, source_data, source_digest, pages, cover_page, updated_at)
+                                    VALUES (:id, :tenant, :workspace, :article, :subject, '', 'canvas-editor', :position, :path,
+                                        1, 1, 'drawio', 'fixture', :content, :digest, '["Page"]', 1, UTC_TIMESTAMP(6))
+                                    """).bind("id", draftId).bind("article", article).bind("subject", subject).bind("position", json.write(position))
+                                    .bind("path", path).bind("content", content).bind("digest", digest).then())
+                            .then(sources.requireCanvasTarget(target, draft, turnId, lease, execution))
+                            .then(db.sql("UPDATE arte_article_canvas_draft SET draft_version = 2 WHERE id = :id").bind("id", draftId).then())
+                            .then(assertCanvasTargetRejected(sources.requireCanvasTarget(target, draft, turnId, lease, execution), ArticleErrorCode.DRAFT_CONFLICT))
+                            .then(db.sql("UPDATE arte_article_canvas_ai_turn SET execution_state = 'CANCEL_REQUESTED' WHERE id = :id").bind("id", turnId).then())
+                            .then(assertCanvasTargetRejected(sources.requireCanvasTarget(target, draft, turnId, lease, execution), ArticleErrorCode.CANVAS_AI_BASE_CHANGED))
+                            .then(db.sql("UPDATE arte_article_canvas_ai_turn SET fencing = 9 WHERE id = :id").bind("id", turnId).then())
+                            .then(assertCanvasTargetRejected(sources.requireCanvasTarget(target, draft, turnId, lease, execution), ArticleErrorCode.OPERATION_PENDING))
+                            .then(db.sql("""
+                                    UPDATE arte_article_canvas_ai_turn
+                                    SET execution_state = 'SUBMITTING', fencing = 8, lease_until = :expired WHERE id = :id
+                                    """).bind("id", turnId).bind("expired", clock.instant().minus(Duration.ofHours(1))).then())
+                            .then(assertCanvasTargetRejected(sources.requireCanvasTarget(target, draft, turnId, lease, execution), ArticleErrorCode.OPERATION_PENDING));
+                }).then(Mono.error(rollback))).block(FIXTURE_DEADLINE));
+        assertSame(rollback, failure);
+        assertEquals(0L, countOrganizationRows("arte_article_canvas_ai_turn", "id", turnId));
+    }
+
+    private static Mono<Void> assertCanvasTargetRejected(Mono<Void> work, ArticleErrorCode expected) {
+        return work.then(Mono.<Void>error(new AssertionError("Canvas prepared target accepted: " + expected)))
+                .onErrorResume(ArticleFailure.class, failure -> {
+                    assertEquals(expected, failure.code());
+                    return Mono.empty();
+                });
     }
 
     private static ArticleEditPlan replaceParagraph(ArticleWriting.Target target, com.arte.article.contract.ArticleAi.Base base,

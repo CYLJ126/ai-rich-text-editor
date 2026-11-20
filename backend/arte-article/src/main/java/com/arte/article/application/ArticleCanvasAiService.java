@@ -595,6 +595,10 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         })).flatMap(admit -> admit ? contexts.prepare(auth, target.target(), CANVAS_ACTION, Duration.ofSeconds(material.request().timeoutSeconds()),
                 material.request().budgetRef(), material.releaseRef(), aiKey(initial.operationKey()), material.deadline(), prepared -> {
                     same(actor, prepared);
+                    if (texts.hasReactiveSources()) {
+                        return actions.submitPreparedReactive(material.preview().prepareId(), prepared,
+                                () -> texts.requireCanvasTarget(target, material.request().targetDraft(), initial.id(), lease, prepared));
+                    }
                     return actions.submitPrepared(material.preview().prepareId(), prepared, () -> commands.guarded(actor, editGates(target), () -> {
                         checkLease(lease);
                         Turn now = turn(actor, target, initial.id(), true);
@@ -812,7 +816,11 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     private static boolean settled(Turn turn) {
-        return List.of("SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED").contains(turn.executionState()) && !"VALIDATING".equals(turn.candidateState());
+        return settled(turn.executionState(), turn.candidateState());
+    }
+
+    public static boolean settled(String executionState, String candidateState) {
+        return List.of("SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED").contains(executionState) && !"VALIDATING".equals(candidateState);
     }
 
     private static String aiKey(String key) {

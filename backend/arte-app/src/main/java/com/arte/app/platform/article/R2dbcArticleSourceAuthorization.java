@@ -9,10 +9,15 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiContextAdapter.Excerpt;
+import com.arte.article.application.ArticleCanvasAiService;
+import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.contract.ArticleAi;
+import com.arte.article.contract.ArticleCanvasAi;
+import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.infrastructure.ArticleCanvasAiStore;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Material;
+import com.arte.article.infrastructure.ArticleCanvasAiStore.Work;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.exception.platform.PlatformException;
@@ -43,8 +48,11 @@ import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_BASE_CHANGED;
+import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.OPERATION_PENDING;
 import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
@@ -68,7 +76,9 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     private final R2dbcRbacIdentityService identities;
     private final R2dbcWorkspaceAccessStore workspaces;
     private final R2dbcArticleWriteAccess access;
+    private final R2dbcArticleCanvasWriteStore canvases;
     private final ObjectProvider<ArticleCanvasAiStore> canvasMaterials;
+    private final Clock clock;
 
     public R2dbcArticleSourceAuthorization(DatabaseClient database, PublicTransactionRunner transactions,
                                           R2dbcRbacIdentityService identities, PlatformJson json,
@@ -80,7 +90,9 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
         this.identities = identities;
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.access = new R2dbcArticleWriteAccess(database, workspaces, json, clock, organizationEnabled);
+        this.canvases = new R2dbcArticleCanvasWriteStore(database, json);
         this.canvasMaterials = canvasMaterials;
+        this.clock = clock;
     }
 
     @Override
@@ -209,9 +221,7 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
         return transactions.requireWritable().then(Mono.defer(() -> {
             var target = request.target();
             var scope = target.scope();
-            if (!scope.tenantId().equals(context.authorization().tenantId())
-                    || !scope.workspaceId().equals(context.authorization().workspaceId())
-                    || !target.articleId().equals(ref.resourceId())) {
+            if (!sameScope(scope, context) || !target.articleId().equals(ref.resourceId())) {
                 return Mono.error(new ArticleFailure(ACCESS_DENIED));
             }
             var actions = request.task().insertsAtCursor() ? List.of(ARTICLE_READ, ARTICLE_EDIT) : List.of(ARTICLE_READ);
@@ -253,6 +263,72 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
                 """).bind("draft", base.draftId()).bind("subject", subject).bind("draftRevision", base.draftRevision())
                 .bind("version", base.articleVersion()).bind("revision", base.revisionNo()).mapValue(String.class).one()
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(DRAFT_CONFLICT)));
+    }
+
+    @Override
+    public Mono<Void> requireCanvasTarget(ArticleCanvasAi.TargetRef target, ArticleCanvasAi.DraftRef draft, String turnId,
+                                          Work lease, ExecutionContext context) {
+        return transactions.requireWritable().then(Mono.defer(() -> {
+            if (!sameScope(target.scope(), context)) return Mono.error(new ArticleFailure(ACCESS_DENIED));
+            return identities.requireCurrentExecutionPrincipal(context.authorization().principal()).flatMap(principal -> {
+                String subject = principal.subjectId();
+                return access.requireReadAndEdit(principal, target.target())
+                        .then(Mono.defer(() -> requireCanvasTurn(target, turnId, subject, lease)))
+                        .then(Mono.defer(() -> canvasBranchContent(target, subject)))
+                        .flatMap(content -> canvases.draft(target.target(), subject, target.branch(), draft.canvasDraftId(), NOT_FOUND)
+                                .filter(current -> current.version() == draft.canvasDraftVersion()
+                                        && current.source().sourceDigest().equals(draft.sourceDigest())
+                                        && current.editor().equals(draft.editorInstance()) && current.position().equals(draft.targetNode()))
+                                .switchIfEmpty(Mono.error(() -> new ArticleFailure(DRAFT_CONFLICT)))
+                                .publishOn(Schedulers.boundedElastic()).doOnNext(current -> {
+                                    if (!ArticleCanvasDocument.positionPathDigest(content, draft.targetNode()).equals(current.path())) {
+                                        throw new ArticleFailure(CANVAS_CONFLICT);
+                                    }
+                                }).then());
+            });
+        }));
+    }
+
+    private Mono<Void> requireCanvasTurn(ArticleCanvasAi.TargetRef target, String turnId, String subject, Work lease) {
+        return article(target.scope(), target.articleId(), """
+                SELECT operation_key, execution_state, candidate_state, fencing, lease_until > :now AS lease_current
+                FROM arte_article_canvas_ai_turn
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                  AND id = :turn AND subject_id = :subject AND owner_key = :owner FOR UPDATE
+                """).bind("turn", turnId).bind("subject", subject).bind("owner", ContentDigests.sha256(subject)).bind("now", clock.instant())
+                .map((row, metadata) -> {
+                    if (lease != null) {
+                        if (!lease.turnId().equals(turnId) || !lease.subjectId().equals(subject) || !lease.target().equals(target)
+                                || !lease.operationKey().equals(row.get("operation_key", String.class))
+                                || row.get("fencing", Long.class) != lease.fencing() + 1 || !Long.valueOf(1L).equals(row.get("lease_current", Long.class))) {
+                            throw new ArticleFailure(OPERATION_PENDING);
+                        }
+                    }
+                    String state = row.get("execution_state", String.class);
+                    if ("CANCEL_REQUESTED".equals(state) || ArticleCanvasAiService.settled(state, row.get("candidate_state", String.class))) {
+                        throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
+                    }
+                    return true;
+                }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(lease == null ? NOT_FOUND : OPERATION_PENDING))).then();
+    }
+
+    private Mono<DocumentInput> canvasBranchContent(ArticleCanvasAi.TargetRef target, String subject) {
+        var query = target.branch().draftId() == null ? article(target.scope(), target.articleId(), """
+                SELECT r.document_schema, r.canonical_json FROM arte_article_document d JOIN arte_article_revision r
+                  ON r.tenant_id = d.tenant_id AND r.workspace_id = d.workspace_id AND r.article_id = d.id
+                  AND r.revision_no = d.current_revision
+                WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :article AND d.state = 'ACTIVE' FOR UPDATE
+                """) : article(target.scope(), target.articleId(), """
+                SELECT document_schema, canonical_json FROM arte_article_draft
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                  AND id = :draft AND subject_id = :subject AND state = 'EDITING' FOR UPDATE
+                """).bind("draft", target.branch().draftId()).bind("subject", subject);
+        return query.map((row, metadata) -> new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class)))
+                .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private static boolean sameScope(Scope scope, ExecutionContext context) {
+        return scope.tenantId().equals(context.authorization().tenantId()) && scope.workspaceId().equals(context.authorization().workspaceId());
     }
 
     private Mono<Void> checkLocked(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context, boolean finalCheck) {
@@ -342,7 +418,11 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     }
 
     private DatabaseClient.GenericExecuteSpec article(Scope scope, ResourceVersionRef ref, String sql) {
-        return database.sql(sql).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("article", ref.resourceId());
+        return article(scope, ref.resourceId(), sql);
+    }
+
+    private DatabaseClient.GenericExecuteSpec article(Scope scope, String articleId, String sql) {
+        return database.sql(sql).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("article", articleId);
     }
 
     private static AccessDeniedException unavailable() {
