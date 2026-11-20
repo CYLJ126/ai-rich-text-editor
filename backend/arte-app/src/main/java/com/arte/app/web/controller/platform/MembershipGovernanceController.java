@@ -6,16 +6,15 @@ import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService.MemberRow;
+import com.arte.app.platform.workspace.R2dbcMembershipManagementService.InvitationTarget;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.StrictPlatformRequest;
 import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
 import com.arte.core.enums.ResultCodeEnum;
-import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.workspace.InvitationStateEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
-import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.Tenant;
@@ -97,9 +96,6 @@ public class MembershipGovernanceController {
                 throw new IllegalArgumentException("Scope mismatch");
             }
         }
-    }
-
-    public record InvitationTarget(String subjectId, String displayName) {
     }
 
     public record InvitationRow(String invitationId, String tenantId, Scope scope, String targetSubjectId,
@@ -215,13 +211,8 @@ public class MembershipGovernanceController {
 
     @PostMapping("/findInvitationTarget")
     public Mono<ResultContext<InvitationTarget>> lookup(Authentication auth, @Valid @RequestBody Lookup request, Locale locale) {
-        return call(auth, locale, actor -> {
-            service.requireInvitationAccess(actor, request.tenantId(), request.scope());
-            String name = request.account().strip();
-            return identities.findInvitationPrincipal(name)
-                    .map(value -> new InvitationTarget(value.subjectId(), name))
-                    .orElseThrow(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "invitation-target"));
-        });
+        return membershipManagement.invitationTarget(auth, request.tenantId(), request.scope(), request.account())
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listTenantMembers")

@@ -10,6 +10,7 @@ import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.PrincipalIdentity;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.r2dbc.spi.Row;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -56,6 +57,16 @@ public final class R2dbcRbacIdentityService {
                 .flatMap(account -> resolveLocked(account, null)));
     }
 
+    /** 在已授权的邀请查询后精确匹配启用账户，并取得或建立其稳定主体。 */
+    public Mono<Principal> findInvitationPrincipal(String name) {
+        return transactions.requireWritable().then(database.sql("""
+                        SELECT id, user_name, status, create_time FROM arte_rbac_user WHERE user_name = :name FOR UPDATE
+                        """).bind("name", name).map((row, metadata) -> account(row)).one())
+                .filter(account -> account.active() && account.name().equals(name))
+                .flatMap(account -> resolveLocked(account, null)).map(current -> current.actor().principal())
+                .filter(principal -> principal.status() == PrincipalStatusEnum.ACTIVE);
+    }
+
     public Mono<PairedActor> requireCurrentActor(Authentication authentication, String relatedSubject) {
         return requireCurrentActor(authentication, ignored -> Mono.just(relatedSubject));
     }
@@ -97,9 +108,13 @@ public final class R2dbcRbacIdentityService {
 
     private Mono<RbacAccountReader.Account> account(long id, boolean lock) {
         return database.sql(ACCOUNT_SELECT + (lock ? " FOR UPDATE" : "")).bind("id", id)
-                .map((row, metadata) -> new RbacAccountReader.Account(row.get("id", Long.class), row.get("user_name", String.class),
-                        StatusEnum.DOING.getValue().toString().equals(row.get("status", String.class)) ? StatusEnum.DOING : null,
-                        row.get("create_time", LocalDateTime.class))).one();
+                .map((row, metadata) -> account(row)).one();
+    }
+
+    private static RbacAccountReader.Account account(Row row) {
+        return new RbacAccountReader.Account(row.get("id", Long.class), row.get("user_name", String.class),
+                StatusEnum.DOING.getValue().toString().equals(row.get("status", String.class)) ? StatusEnum.DOING : null,
+                row.get("create_time", LocalDateTime.class));
     }
 
     private Mono<JdbcPrincipalIdentityStore.AccountBinding> accountBinding(long id, boolean lock) {

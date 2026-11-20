@@ -64,6 +64,7 @@ import static com.arte.app.platform.workspace.R2dbcWorkspaceWriteService.writeOn
 import static com.arte.core.constant.platform.PlatformActions.TENANT_MEMBER_MANAGE;
 import static com.arte.core.constant.platform.PlatformActions.TENANT_OWNER_TRANSFER;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_MEMBER_MANAGE;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_INVITE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_OWNER_TRANSFER;
 
 /**
@@ -155,6 +156,29 @@ public final class R2dbcMembershipManagementService {
                         """).bind("subject", current.actor().principal().subjectId()).bind("pending", InvitationStateEnum.PENDING.getValue())
                 .bind("now", PlatformUtcTimes.encode(PlatformTimes.businessNow(clock))).map((row, metadata) ->
                         new InvitationCounts(row.get("tenant_count", Long.class), row.get("workspace_count", Long.class))).one()));
+    }
+
+    public Mono<InvitationTarget> invitationTarget(Authentication authentication, String tenant, Scope scope, String accountName) {
+        String name = accountName.strip();
+        var actor = identities.requireCurrentActor(authentication);
+        var allowed = transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            return scope == null ? tenantManager(principal, tenant).then() : access.currentSnapshot(principal, scope)
+                    .flatMap(snapshot -> requireAllowed(DefaultRolePermissions.workspace(WORKSPACE_INVITE, snapshot)));
+        }));
+        // 邀请权限复核后再锁目标账号，避免跨用户查询反向锁定主体。
+        return allowed.then(transactions.required(() -> identities.findInvitationPrincipal(name)
+                .map(principal -> new InvitationTarget(principal.subjectId(), name))
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "invitation-target")))));
+    }
+
+    /**
+     * 已有启用账户的邀请目标显示信息。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 09:22 ✾
+     */
+    public record InvitationTarget(String subjectId, String displayName) {
     }
 
     private Mono<PageResult<MemberRow>> members(CommandScope scope, PageQuery page) {
@@ -391,11 +415,15 @@ public final class R2dbcMembershipManagementService {
     private Mono<Void> requireWorkspaceTransfer(WorkspaceSnapshot manager) {
         Mono<Void> protectDefault = defaultWorkspace(manager).flatMap(isDefault -> isDefault
                 ? Mono.error(new PlatformException(PlatformErrorCodeEnum.POLICY_DENIED, "membership")) : Mono.empty());
-        return protectDefault.then(Mono.defer(() -> switch (DefaultRolePermissions.workspace(WORKSPACE_OWNER_TRANSFER, manager)) {
+        return protectDefault.then(Mono.defer(() -> requireAllowed(DefaultRolePermissions.workspace(WORKSPACE_OWNER_TRANSFER, manager))));
+    }
+
+    private static Mono<Void> requireAllowed(AccessReasonEnum permission) {
+        return switch (permission) {
             case ALLOWED -> Mono.empty();
             case LIFECYCLE_DENIED -> Mono.error(new PlatformException(PlatformErrorCodeEnum.SPACE_READ_ONLY, "membership"));
             default -> Mono.error(denied());
-        }));
+        };
     }
 
     private Mono<Boolean> defaultWorkspace(WorkspaceSnapshot snapshot) {

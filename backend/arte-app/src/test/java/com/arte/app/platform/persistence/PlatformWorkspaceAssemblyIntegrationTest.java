@@ -149,6 +149,14 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                     authenticated.call(call.getArgument(0), actor -> members.capabilities(actor, call.getArgument(1), call.getArgument(2))));
             when(management.pendingInvitationCounts(nullable(Authentication.class))).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), members::pendingInvitationCounts));
+            when(management.invitationTarget(nullable(Authentication.class), any(), nullable(Scope.class), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> {
+                        members.requireInvitationAccess(actor, call.getArgument(1), call.getArgument(2));
+                        String name = call.<String>getArgument(3).strip();
+                        return identity.findInvitationPrincipal(name)
+                                .map(principal -> new R2dbcMembershipManagementService.InvitationTarget(principal.subjectId(), name))
+                                .orElseThrow(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "invitation-target"));
+                    }));
             when(management.listTenantMembers(nullable(Authentication.class), any(), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.listMembers(actor, call.<String>getArgument(1), call.getArgument(2))
                             .map(view -> new R2dbcMembershipManagementService.MemberRow(view.memberId(), view.subjectId(),

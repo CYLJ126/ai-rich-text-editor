@@ -5853,6 +5853,8 @@ class R2dbcMySqlIT {
         Instant now = Instant.parse("2027-01-01T00:00:00Z");
         var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json,
                 () -> UUID.randomUUID().toString(), Clock.fixed(now, java.time.ZoneOffset.UTC), defaults, List.of());
+        var management = new R2dbcMembershipManagementService(db, transactions, identity, receipts, writes, outbox, json,
+                () -> UUID.randomUUID().toString(), Clock.fixed(now, java.time.ZoneOffset.UTC));
         var auth = authentication(actorCreatedAt, "user:list");
         var targetAuth = authenticationFor(TARGET);
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -5868,6 +5870,14 @@ class R2dbcMySqlIT {
         var reverse = new TenantCommands.InviteTenantMember(reverseMeta, reverseTenant, 0, subject, null);
         try {
             seedRenameWorkspace(scope, subject, json).then(seedWorkspaceTenant(reverseTenant, target, json)).block(FIXTURE_DEADLINE);
+            var exact = management.invitationTarget(auth, scope.tenantId(), scope, " " + TARGET + " ").block(DEADLINE);
+            assertEquals(target, exact.subjectId());
+            assertEquals(TARGET, exact.displayName());
+            assertEquals(exact, management.invitationTarget(auth, scope.tenantId(), null, TARGET).block(DEADLINE));
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () ->
+                    management.invitationTarget(auth, scope.tenantId(), null, TARGET.toUpperCase(java.util.Locale.ROOT)).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () ->
+                    management.invitationTarget(targetAuth, scope.tenantId(), scope, ACTOR).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, assertThrows(PlatformException.class, () -> writes.inviteTenantMember(auth,
                     new TenantCommands.InviteTenantMember(tenantMeta, scope.tenantId(), 0, target, now.plus(31, ChronoUnit.DAYS)))
                     .block(DEADLINE)).getCode());
