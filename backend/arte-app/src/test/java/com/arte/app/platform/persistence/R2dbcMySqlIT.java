@@ -1657,6 +1657,41 @@ class R2dbcMySqlIT {
             assertEquals(2L, settings.updateReview(auth, new CommandMeta(RUN + "-cancel-review", RUN),
                     new ArticleGovernance.UpdateReview(target, review, 1, ArticleGovernance.ReviewAction.CANCEL, null, null))
                     .block(DEADLINE).resultVersion());
+            var existingRules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+            var allowed = new HashSet<>(existingRules.allowedCreationTypes());
+            allowed.add(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER);
+            String folderPolicy = json.write(new PolicyRules(allowed, existingRules.extraCreationRoles(), existingRules.guestAiAllowed(),
+                    existingRules.personalCredentialsAllowed(), existingRules.allowedProtocols(), existingRules.allowedProviders(),
+                    existingRules.allowedDestinations(), existingRules.exportTypes(), existingRules.egressTypes(), existingRules.shareTargetKinds()));
+            db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                    .bind("tenant", scope.tenantId()).bind("rules", folderPolicy).then()
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", folderPolicy).then()).block(DEADLINE);
+            var originalFolder = service.createFolder(auth, new CommandMeta(RUN + "-folder-to-copy", RUN), scope, "来源目录", null, 7)
+                    .block(DEADLINE).value();
+            String childArticle = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-folder-child", RUN), scope,
+                    originalFolder.id(), "选定文章", ResourceAclIntegrationTest.articleDocument("固定正文"))).block(DEADLINE).value().articleId();
+            long folderVersion = queries.folder(auth, scope, originalFolder.id()).block(DEADLINE).version();
+            var selected = new com.arte.article.application.ArticleOrganizationService.CopyArticle(childArticle, 1);
+            var outside = new com.arte.article.application.ArticleOrganizationService.CopyArticle(article, 1);
+            var folderCopyMeta = new CommandMeta(RUN + "-copy-folder", RUN);
+            long articlesBeforeCopy = countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.copyFolder(auth, folderCopyMeta, scope, originalFolder.id(), folderVersion, null, "副本目录", List.of(selected, outside))
+                            .block(DEADLINE)).code());
+            assertEquals(1L, countOrganizationRows("arte_article_folder", "tenant_id", scope.tenantId()));
+            assertEquals(articlesBeforeCopy, countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId()));
+            var copiedFolder = service.copyFolder(auth, folderCopyMeta, scope, originalFolder.id(), folderVersion, null,
+                    "副本目录", List.of(selected)).block(DEADLINE);
+            assertEquals(7L, copiedFolder.value().rank());
+            assertEquals("副本目录", copiedFolder.value().name());
+            String childCopy = scopeSql(scope, """
+                    SELECT article_id FROM arte_article_location WHERE tenant_id = :tenant AND workspace_id = :workspace AND folder_id = :folder
+                    """).bind("folder", copiedFolder.value().id()).mapValue(String.class).one().block(DEADLINE);
+            assertEquals("选定文章", queries.get(auth, new ArticleWriting.Target(scope, childCopy)).block(DEADLINE).article().title());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.copyFolder(auth, folderCopyMeta, scope, originalFolder.id(), folderVersion,
+                    null, "副本目录", List.of(selected)).block(DEADLINE).delivery());
+            assertEquals(articlesBeforeCopy + 1, countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId()));
 
             scopeSql(scope, """
                     UPDATE arte_platform_workspace_member SET state = 1
@@ -1690,12 +1725,13 @@ class R2dbcMySqlIT {
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_inbox", "arte_article_writing_profile",
                             "arte_article_reference", "arte_article_maintenance", "arte_article_review",
                             "arte_article_comment", "arte_article_comment_thread", "arte_article_notice", "arte_article_search_work", "arte_article_search_scope",
-                            "arte_article_personal", "arte_article_location", "arte_article_attachment_link", "arte_article_attachment"))
+                            "arte_article_personal", "arte_article_location", "arte_article_folder_membership",
+                            "arte_article_attachment_link", "arte_article_attachment"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(db.sql("""
                             DELETE FROM arte_article_copy_decision WHERE article_id IN (SELECT id FROM arte_article_document WHERE tenant_id = :tenant)
                             """).bind("tenant", scope.tenantId()).then())
-                    .thenMany(Flux.fromIterable(List.of("arte_article_template", "arte_article_revision", "arte_article_document"))
+                    .thenMany(Flux.fromIterable(List.of("arte_article_template", "arte_article_revision", "arte_article_document", "arte_article_folder"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject))
                     .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", other).then())

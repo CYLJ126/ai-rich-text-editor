@@ -168,9 +168,10 @@ public class ArticleOrganizationController {
 
     /** 复制目录及明确选中的文章。 */
     @PostMapping("/folders/copy")
-    public ResultContext<?> copyFolder(@RequestHeader("Idempotency-Key") String key, @RequestBody FolderCopy body) {
-        return mutate(actor -> organization.copyFolder(actor, body.scope(), meta(key), body.id(), required(body.expectedVersion()),
-                body.parentId(), body.name(), list(body.articles())));
+    public Mono<ResultContext<?>> copyFolder(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                              @RequestBody FolderCopy body) {
+        return revisions.copyFolder(authentication, meta(key), body.scope(), body.id(), required(body.expectedVersion()),
+                body.parentId(), body.name(), list(body.articles())).map(ResultContext::success);
     }
 
     /** 重命名、移动、回收或恢复目录。 */

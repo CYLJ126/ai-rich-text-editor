@@ -1,6 +1,7 @@
 package com.arte.article.spi;
 
 import com.arte.article.application.ArticleOrganizationService.MoveItem;
+import com.arte.article.application.ArticleOrganizationService.CopyArticle;
 import com.arte.article.application.ArticleCollaborationService.TrashItem;
 import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
@@ -49,6 +50,9 @@ public interface ArticleRevisionCommands {
                                                    String folderId, String title, String sharingConfirmation);
 
     Mono<CommandReceipt<Folder>> createFolder(Authentication authentication, CommandMeta meta, Scope scope, String name, String parentId, long rank);
+
+    Mono<CommandReceipt<Folder>> copyFolder(Authentication authentication, CommandMeta meta, Scope scope, String folderId,
+                                           long expected, String parentId, String name, List<CopyArticle> selected);
 
     Mono<CommandReceipt<Folder>> changeFolder(Authentication authentication, CommandMeta meta, Scope scope, String folderId, long expected,
                                                String operation, String name, String parentId, Long rank, DropPlacement placement);
