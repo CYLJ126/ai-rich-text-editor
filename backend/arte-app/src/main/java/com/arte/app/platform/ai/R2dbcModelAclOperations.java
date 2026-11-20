@@ -2,6 +2,7 @@ package com.arte.app.platform.ai;
 
 import com.arte.ainew.application.model.ModelDraftChecks;
 import com.arte.ainew.application.model.DefaultModelPublicationService;
+import com.arte.ainew.application.model.ReviewedModelPlanChecks;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.model.ModelAclScope;
 import com.arte.ainew.pojo.model.ModelDrafts;
@@ -373,6 +374,25 @@ public final class R2dbcModelAclOperations {
             return Mono.empty();
         }
         var binding = DefaultModelPublicationService.binding(ref, model.version());
+        return storedManagementRelease(scope, binding).flatMap(release -> {
+            if (!ref.equals(release.resource())) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+            return checkReleaseSharing(locked, release).thenReturn(release);
+        });
+    }
+
+    public Mono<ModelPublications.Status> publicationStatus(Authentication auth, Scope scope, ResourceRef ref, DefinitionRef binding) {
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current -> {
+            var principal = current.actor().principal();
+            return workspaces.lockGovernanceScope(principal, scope).then(storedManagementRelease(scope, binding))
+                    .filter(release -> ref.equals(release.resource()))
+                    .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
+                    .flatMap(release -> workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> lockModel(scope, ref, snapshot))
+                            .flatMap(locked -> checkReleaseSharing(locked, release).then(requireModelAction(locked, MODEL_READ))
+                                    .then(Mono.defer(() -> publicationReadiness(locked, release)))));
+        }));
+    }
+
+    private Mono<ModelPublications.Release> storedManagementRelease(Scope scope, DefinitionRef binding) {
         Mono<Void> sharingChecked = sharingEnabled ? validateTenantSharing(scope.tenantId()) : Mono.empty();
         return sharingChecked.then(database.sql("""
                         SELECT binding_key, resource_key, scope_key, digest, payload FROM arte_ai_model_publication
@@ -380,16 +400,47 @@ public final class R2dbcModelAclOperations {
                         """).bind("binding", R2dbcModelDispatchEligibility.bindingKey(scope.tenantId(), binding))
                         .bind("scope", R2dbcModelDispatchEligibility.scopeKey(scope))
                         .map((row, metadata) -> R2dbcModelDispatchEligibility.release(json, scope, row)).one())
-                .flatMap(release -> {
-                    if (!scope.equals(release.scope()) || !binding.equals(release.binding()) || !ref.equals(release.resource())) {
-                        return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                .doOnNext(release -> {
+                    if (!scope.equals(release.scope()) || !binding.equals(release.binding())) {
+                        throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
                     }
-                    if (sharingEnabled && tenantModel(locked)) {
-                        return sharingPolicy(ref, true).filter(policy -> scope.equals(policy.managementScope()))
-                                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE))).thenReturn(release);
-                    }
-                    return Mono.just(release);
                 });
+    }
+
+    private Mono<Void> checkReleaseSharing(LockedModel model, ModelPublications.Release release) {
+        if (!sharingEnabled || !tenantModel(model)) return Mono.empty();
+        return sharingPolicy(release.resource(), true).filter(policy -> release.scope().equals(policy.managementScope()))
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE))).then();
+    }
+
+    private Mono<ModelPublications.Status> publicationReadiness(LockedModel locked, ModelPublications.Release release) {
+        if (locked.model().state() != ModelResource.State.PUBLISHED) {
+            return Mono.just(publicationStatus(release, "MODEL_DISABLED"));
+        }
+        var kind = tenantModel(locked) ? ModelDrafts.CredentialKind.TENANT : ModelDrafts.CredentialKind.PERSONAL;
+        return currentCredential(release.scope(), release.resource())
+                .filter(credential -> !credential.revoked() && credential.version() == release.credentialVersion()
+                        && credential.kind() == release.credentialKind() && credential.kind() == kind
+                        && new DefinitionRef("secret", credential.secret().id(), "v" + credential.version()).equals(release.secret()))
+                .flatMap(credential -> reviewedCatalog().map(current -> {
+                    var catalog = current.getT2();
+                    var plan = catalog.reviewedPlans().stream().filter(candidate -> candidate.planRef().equals(release.planRef()))
+                            .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                    if (!ReviewedModelPlanChecks.digest(plan).equals(release.planDigest())) {
+                        throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                    }
+                    var template = catalog.connections().stream().filter(candidate -> candidate.definition().equals(release.template()))
+                            .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                    if (template.state() != ConnectionDefinition.State.ENABLED || catalog.disabledConnections().contains(template.definition().id())) {
+                        return publicationStatus(release, "TEMPLATE_UNAVAILABLE");
+                    }
+                    return publicationStatus(release, ReviewedModelConnectionTemplates.templateDigest(template).equals(release.templateDigest())
+                            ? "VALID" : "TEMPLATE_STALE");
+                })).defaultIfEmpty(publicationStatus(release, "CREDENTIAL_STALE"));
+    }
+
+    private static ModelPublications.Status publicationStatus(ModelPublications.Release release, String reason) {
+        return new ModelPublications.Status(release.binding(), "VALID".equals(reason), reason, release.maxOutputTokens());
     }
 
     public Mono<ManagedSharing> managedSharing(Authentication authentication, Scope scope, ResourceRef ref) {

@@ -5955,6 +5955,15 @@ class R2dbcMySqlIT {
         String key = PlatformJson.resourceKey(ref);
         var request = new com.arte.app.web.platform.ModelResourcePayload.GetRequest(scope, ref.resourceId());
         var view = controller.get(auth, request, java.util.Locale.CHINA).map(com.arte.core.pojo.ResultContext::getData);
+        var publications = new com.arte.app.web.controller.platform.ModelPublicationController(null, null, queries);
+        var statusRequest = new com.arte.app.web.platform.ModelPublicationPayload.StatusRequest(scope, ref.resourceId(), bindingRef);
+        var status = publications.status(auth, statusRequest, java.util.Locale.CHINA).map(com.arte.core.pojo.ResultContext::getData)
+                .switchIfEmpty(Mono.error(new AssertionError("Missing model publication status")));
+        var preset = new AiControlData.Preset(false, List.of(), List.of());
+        var allowedCatalog = new AiControlData.Catalog(List.of(), List.of(), List.of(connection), List.of(), List.of(), List.of(),
+                preset, Set.of(), List.of(plan));
+        var disabledCatalog = new AiControlData.Catalog(List.of(), List.of(), List.of(connection), List.of(), List.of(), List.of(),
+                preset, Set.of(connection.definition().id()), List.of(plan));
         try {
             seedRenameWorkspace(scope, subject, json)
                     .then(seedModelPublication(json, resource, new ModelResourceVersion(ref, publication, subject, at), release, credential))
@@ -5981,12 +5990,21 @@ class R2dbcMySqlIT {
             assertEquals(true, matched.currentPublicationMatchesDraft());
             assertFalse(json.write(matched).contains("fixture-ciphertext"));
             assertNull(queries.managedDraft(auth, scope, ref, false).block(DEADLINE).currentPublicationMatchesDraft());
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    seedDispatchCatalog(allowedCatalog, subject, json)
+                            .then(status.doOnNext(active -> assertEquals(new ModelPublications.Status(bindingRef, true, "VALID", 128), active)))
+                            .then(seedDispatchCatalog(disabledCatalog, subject, json))
+                            .then(status.doOnNext(disabled -> assertEquals(new ModelPublications.Status(
+                                    bindingRef, false, "TEMPLATE_UNAVAILABLE", 128), disabled)))
+                            .then(Mono.error(new IllegalStateException("publication catalog fixture rollback")))).block(FIXTURE_DEADLINE));
+            assertEquals("publication catalog fixture rollback", rollback.getMessage());
 
             var revoked = new ModelDrafts.Credential(ref, scope, secret, subject, credential.keyId(), null, true, 2, at);
             db.sql("UPDATE arte_ai_model_credential SET payload = :payload, version = 2 WHERE resource_key = :key")
                     .bind("payload", json.write(revoked)).bind("key", key).then().block(FIXTURE_DEADLINE);
             assertEquals(new ModelDrafts.DraftView(draft,
                     new ModelDrafts.CredentialView(ref.resourceId(), "REVOKED", 2, true, "PERSONAL"), false), view.block(DEADLINE));
+            assertEquals(new ModelPublications.Status(bindingRef, false, "CREDENTIAL_STALE", 128), status.block(DEADLINE));
         } finally {
             Flux.fromIterable(List.of("arte_platform_resource_grant", "arte_platform_resource_access", "arte_ai_model_publication",
                             "arte_ai_model_version", "arte_ai_model_draft", "arte_ai_model_credential", "arte_ai_model_resource"))

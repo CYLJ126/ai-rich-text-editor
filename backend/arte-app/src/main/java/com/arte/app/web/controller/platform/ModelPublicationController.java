@@ -3,6 +3,7 @@ package com.arte.app.web.controller.platform;
 import com.arte.ainew.api.model.ModelPublicationService;
 import com.arte.ainew.pojo.model.ModelPublications;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
+import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.web.platform.ModelPublicationPayload.PublishRequest;
 import com.arte.app.web.platform.ModelPublicationPayload.StatusRequest;
 import com.arte.app.web.platform.ModelResourcePayload;
@@ -14,6 +15,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -38,10 +40,17 @@ public class ModelPublicationController {
 
     private final PlatformAuthenticatedExecutor executor;
     private final ModelPublicationService publications;
+    private final R2dbcModelAclOperations reactiveModels;
 
     public ModelPublicationController(PlatformAuthenticatedExecutor executor, ModelPublicationService publications) {
+        this(executor, publications, null);
+    }
+
+    @Autowired
+    public ModelPublicationController(PlatformAuthenticatedExecutor executor, ModelPublicationService publications, R2dbcModelAclOperations reactiveModels) {
         this.executor = executor;
         this.publications = publications;
+        this.reactiveModels = reactiveModels;
     }
 
     @PostMapping("/publishModel")
@@ -56,7 +65,10 @@ public class ModelPublicationController {
 
     @PostMapping("/getModelPublicationStatus")
     public Mono<ResultContext<ModelPublications.Status>> status(Authentication auth, @Valid @RequestBody StatusRequest request, Locale locale) {
-        return executor.call(auth, actor -> publications.status(actor, request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()), request.binding()))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
+        Mono<ModelPublications.Status> status = reactiveModels == null
+                ? executor.call(auth, actor -> publications.status(actor, request.scope(), ref, request.binding()))
+                : reactiveModels.publicationStatus(auth, request.scope(), ref, request.binding());
+        return status.map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 }
