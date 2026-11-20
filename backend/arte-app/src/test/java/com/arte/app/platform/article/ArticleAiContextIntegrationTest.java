@@ -238,7 +238,7 @@ class ArticleAiContextIntegrationTest {
         ArticleOrganizationCommands commands = new ArticleOrganizationCommands(authorization, guard, transactions, identities, receipts, outbox, audit, ids, clock);
         ArticleWritingService writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
                 transactions, identities, receipts, outbox, audit, ids, clock, null, null, null, canvasStore);
-        ArticleCanvasService canvases = new ArticleCanvasService(canvasStore, articles, writing, codec, commands, transactions, receipts, true);
+        ArticleCanvasService canvases = new ArticleCanvasService(canvasStore, articles, writing, codec, commands, transactions, true);
         ArticleCanvas.Branch branch = new ArticleCanvas.Branch(privateBranch ? "DRAFT" : "FORMAL", privateBranch ? 0 : 1, privateBranch ? "draft-a" : null);
         ArticleCanvasAi.TargetRef target = new ArticleCanvasAi.TargetRef(SCOPE, ARTICLE.articleId(), branch);
         ArticleCanvas.Position position = canvases.get(actor, new ArticleCanvas.Location(SCOPE, ARTICLE.articleId(), branch, "paragraph-a", null)).targetNode();

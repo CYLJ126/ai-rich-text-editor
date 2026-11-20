@@ -170,6 +170,7 @@ import com.arte.app.platform.assistant.R2dbcAssistantDispatchAccess;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.article.contract.ArticleWriting;
 import com.arte.article.application.ArticleDocumentCodec;
+import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.infrastructure.ArticleJdbcStore;
@@ -1640,6 +1641,9 @@ class R2dbcMySqlIT {
             assertEquals(5L, countOrganizationRows("arte_article_revision", "tenant_id", scope.tenantId()));
             var appliedCanvas = revisions.commitCanvas(auth, commitCanvasMeta, canvasCommit).block(DEADLINE);
             assertEquals(6L, appliedCanvas.value().revisionNo());
+            assertEquals(appliedCanvas, queries.canvasReceipt(auth, scope, ArticleCanvasService.COMMIT, commitCanvasMeta.operationKey()).block(DEADLINE));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> queries.canvasReceipt(auth, scope, ArticleCanvasService.SAVE_DRAFT, canvasMeta.operationKey()).block(DEADLINE)).code());
             assertEquals(CommandDeliveryEnum.REPLAYED, revisions.commitCanvas(auth, commitCanvasMeta, canvasCommit).block(DEADLINE).delivery());
             assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_article_canvas_draft WHERE id = :id").bind("id", canvasCommit.canvasDraftId())
                     .mapValue(Long.class).one().block(DEADLINE));
@@ -1654,6 +1658,7 @@ class R2dbcMySqlIT {
             var copyMeta = new CommandMeta(RUN + "-canvas-copy", RUN);
             var copied = revisions.copyCanvas(auth, copyMeta, copy).block(DEADLINE);
             assertEquals(7L, copied.value().revisionNo());
+            assertEquals(copied, queries.canvasReceipt(auth, scope, ArticleCanvasService.COPY, copyMeta.operationKey()).block(DEADLINE));
             assertNotEquals(appliedCanvas.value().version().canvasId(), copied.value().version().canvasId());
             assertEquals(appliedCanvas.value().version().sourceDigest(), copied.value().version().sourceDigest());
             assertEquals(CommandDeliveryEnum.REPLAYED, revisions.copyCanvas(auth, copyMeta, copy).block(DEADLINE).delivery());
@@ -1703,6 +1708,8 @@ class R2dbcMySqlIT {
                             """).bind("asset", replacement).bind("ids", List.of(publishedAsset.value().version().canvasVersionId(), copiedAsset.value().version().canvasVersionId()))
                     .mapValue(Long.class).one().block(DEADLINE));
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> queries.canvasReceipt(auth, scope, ArticleCanvasService.COPY, copyMeta.operationKey()).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.receipt(auth, scope, "article:revision:checkpoint", meta.operationKey()).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,

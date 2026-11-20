@@ -2,6 +2,7 @@ package com.arte.article.transport;
 
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.spi.ArticleRevisionCommands;
+import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.contract.ArticleCanvas.*;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleFailure;
@@ -41,11 +42,14 @@ public class ArticleCanvasController {
     private final ArticleCanvasService service;
     private final ArticleActorResolver actors;
     private final ArticleRevisionCommands revisions;
+    private final ArticleWritingQueries queries;
 
-    public ArticleCanvasController(ArticleCanvasService service, ArticleActorResolver actors, ArticleRevisionCommands revisions) {
+    public ArticleCanvasController(ArticleCanvasService service, ArticleActorResolver actors, ArticleRevisionCommands revisions,
+                                   ArticleWritingQueries queries) {
         this.service = service;
         this.actors = actors;
         this.revisions = revisions;
+        this.queries = queries;
     }
 
     @PostMapping("/get")
@@ -81,8 +85,8 @@ public class ArticleCanvasController {
     }
 
     @PostMapping("/receipts/get")
-    public ResultContext<?> receipt(@RequestBody ReceiptRequest input) {
-        return ResultContext.success(service.receipt(actors.currentActor(), input.scope(), input.type(), input.key()));
+    public Mono<ResultContext<?>> receipt(Authentication authentication, @RequestBody ReceiptRequest input) {
+        return queries.canvasReceipt(authentication, input.scope(), input.type(), input.key()).map(ResultContext::success);
     }
 
     @GetMapping("/source")

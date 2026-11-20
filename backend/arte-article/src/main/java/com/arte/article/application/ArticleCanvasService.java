@@ -12,9 +12,7 @@ import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.CommandReceiptStore;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -49,20 +47,19 @@ public final class ArticleCanvasService {
     private final ArticleDocumentCodec codec;
     private final ArticleOrganizationCommands commands;
     private final JdbcTransactionRunner tx;
-    private final CommandReceiptStore receipts;
     private final boolean enabled;
     private final boolean handwriting;
     private final ArticleAttachmentService attachments;
 
     public ArticleCanvasService(ArticleCanvasStore store, ArticleJdbcStore articles, ArticleWritingService writing,
                                 ArticleDocumentCodec codec, ArticleOrganizationCommands commands,
-                                JdbcTransactionRunner tx, CommandReceiptStore receipts, boolean enabled) {
-        this(store, articles, writing, codec, commands, tx, receipts, enabled, false, null);
+                                JdbcTransactionRunner tx, boolean enabled) {
+        this(store, articles, writing, codec, commands, tx, enabled, false, null);
     }
 
     public ArticleCanvasService(ArticleCanvasStore store, ArticleJdbcStore articles, ArticleWritingService writing,
                                 ArticleDocumentCodec codec, ArticleOrganizationCommands commands,
-                                JdbcTransactionRunner tx, CommandReceiptStore receipts, boolean enabled,
+                                JdbcTransactionRunner tx, boolean enabled,
                                 boolean handwriting, ArticleAttachmentService attachments) {
         this.handwriting = handwriting;
         this.attachments = attachments;
@@ -72,7 +69,6 @@ public final class ArticleCanvasService {
         this.codec = codec;
         this.commands = commands;
         this.tx = tx;
-        this.receipts = receipts;
         this.enabled = enabled;
     }
 
@@ -436,25 +432,9 @@ public final class ArticleCanvasService {
                 nodeId, version, false);
     }
 
-    public CommandReceipt<?> receipt(TrustedActor actor, Scope scope, String type, String key) {
+    public static void requireReceiptType(String type) {
         if (!List.of(SAVE_DRAFT, COMMIT, COPY).contains(type))
             throw new IllegalArgumentException("invalid canvas command");
-        return tx.readOnly(() -> {
-            var identity = new com.arte.core.pojo.platform.CommandIdentity(subject(actor),
-                    ArticleOrganizationCommands.commandScope(scope), type, key);
-            var saved = receipts.find(identity).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-            var value = saved.receipt().value();
-            if (value instanceof CommitReceipt commit) {
-                Target target = new Target(scope, commit.articleId());
-                requireRead(actor, target);
-                if (commit.draftId() != null)
-                    readBranch(actor, target, new Branch("DRAFT", commit.draftRevision(), commit.draftId()));
-            } else {
-                // 草稿写入回执通过原键重送查询，重送会复核其文章权限。
-                throw new ArticleFailure(NOT_FOUND);
-            }
-            return saved.receipt();
-        });
     }
 
     ArticleCanvasStore.Version exact(TrustedActor actor, Location location, String canvas, String version, boolean bytes) {

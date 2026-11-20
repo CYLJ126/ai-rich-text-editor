@@ -2,7 +2,9 @@ package com.arte.app.platform.article;
 
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
+import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.application.ArticleWritingService;
+import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
@@ -24,6 +26,7 @@ import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
@@ -192,10 +195,31 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<CommandReceipt<?>> receipt(Authentication authentication, Scope scope, String type, String operationKey) {
         ArticleWritingService.requireReceiptType(type);
-        return authenticated(authentication, principal ->
-                receipts.find(new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()), type, operationKey))
-                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(stored ->
-                                requireReceiptRead(principal, scope, stored.receipt().value()).thenReturn(stored.receipt())));
+        return authenticated(authentication, principal -> findReceipt(principal, scope, type, operationKey)
+                .flatMap(stored -> requireReceiptRead(principal, scope, stored.receipt().value()).thenReturn(stored.receipt())));
+    }
+
+    @Override
+    public Mono<CommandReceipt<?>> canvasReceipt(Authentication authentication, Scope scope, String type, String operationKey) {
+        ArticleCanvasService.requireReceiptType(type);
+        return authenticated(authentication, principal -> findReceipt(principal, scope, type, operationKey).flatMap(stored -> {
+            if (!(stored.receipt().value() instanceof ArticleCanvas.CommitReceipt commit)) {
+                return Mono.error(new ArticleFailure(NOT_FOUND));
+            }
+            var target = new Target(scope, commit.articleId());
+            var readable = articles.requireRead(principal, target);
+            if (commit.draftId() != null) {
+                readable = readable.then(articles.ownDraft(target, commit.draftId(), principal.subjectId())
+                        .filter(draft -> "EDITING".equals(draft.draft().state()))
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then());
+            }
+            return readable.thenReturn(stored.receipt());
+        }));
+    }
+
+    private Mono<StoredCommandReceipt> findReceipt(Principal principal, Scope scope, String type, String operationKey) {
+        return receipts.find(new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()), type, operationKey))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
     private Mono<Void> requireReceiptRead(Principal principal, Scope scope, Object value) {

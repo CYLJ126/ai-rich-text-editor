@@ -102,7 +102,7 @@ class ArticleCanvasServiceTest {
             var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
             var writing = new ArticleWritingService(articles, codec, null, access, guard, mock(ResourceRegistrationService.class),
                     tx, identities, receipts, outbox, audit, ids, clock, null, null, null, data);
-            var service = new ArticleCanvasService(data, articles, writing, codec, commands, tx, receipts, true);
+            var service = new ArticleCanvasService(data, articles, writing, codec, commands, tx, true);
             var target = new Target(new Scope("tenant", "workspace"), "article");
             articles.create(target, "文章", "author", null, now);
             var original = new DocumentInput(SCHEMA_VERSION, """
@@ -193,7 +193,7 @@ class ArticleCanvasServiceTest {
             assertEquals(CANVAS_SCHEMA_VERSION, personalDocument.schemaVersion());
             assertTrue(personalDocument.canonicalJson().contains("私有草稿文字"));
 
-            ArticleCanvasService whiteboards = new ArticleCanvasService(data, articles, writing, codec, commands, tx, receipts, true, true, null);
+            ArticleCanvasService whiteboards = new ArticleCanvasService(data, articles, writing, codec, commands, tx, true, true, null);
             Branch copiedBranch = new Branch("FORMAL", 2, null);
             Position whiteboardPosition = whiteboards.get(actor, location(other, copiedBranch, "anchor")).targetNode();
             String whiteboard = ArticleWhiteboardSource.empty();
@@ -218,7 +218,7 @@ class ArticleCanvasServiceTest {
             ScriptUtils.executeSqlScript(db.getConnection(), new ByteArrayResource(aiDdl.getBytes(StandardCharsets.UTF_8)));
             ArticleCanvasAiFlowFixture.exercise(context, tx, service, writing, commands, actor, other, clock, allowed);
 
-            var disabled = new ArticleCanvasService(data, articles, writing, codec, commands, tx, receipts, false);
+            var disabled = new ArticleCanvasService(data, articles, writing, codec, commands, tx, false);
             assertEquals("READY", disabled.preview(actor, firstLocation, fixedVersion.canvasId(),
                     fixedVersion.canvasVersionId(), 1, "thumbnail").state());
             assertEquals(CAPABILITY_NOT_READY, assertThrows(ArticleFailure.class,

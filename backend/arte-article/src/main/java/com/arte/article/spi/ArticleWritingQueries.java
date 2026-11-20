@@ -28,6 +28,7 @@ public interface ArticleWritingQueries {
     Mono<Draft> draft(Authentication authentication, Target target, String id);
     Mono<List<DraftSummary>> drafts(Authentication authentication, Target target);
     Mono<CommandReceipt<?>> receipt(Authentication authentication, Scope scope, String type, String operationKey);
+    Mono<CommandReceipt<?>> canvasReceipt(Authentication authentication, Scope scope, String type, String operationKey);
 
     /**
      * 修订元数据和当前可展示的作者名称。

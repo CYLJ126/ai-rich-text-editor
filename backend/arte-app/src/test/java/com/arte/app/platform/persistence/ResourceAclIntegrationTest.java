@@ -19,6 +19,7 @@ import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.article.spi.ArticleWritingSettingsCommands;
+import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.transport.*;
@@ -884,6 +885,7 @@ class ResourceAclIntegrationTest {
         context.registerBean(ArticleReadSessionExchange.class, () -> (id, secret) -> reactor.core.publisher.Mono.fromCallable(
                 () -> context.getBean(ArticleDeliveryService.class).exchange(id, secret)));
         context.registerBean(ArticleWritingSettingsCommands.class, () -> org.mockito.Mockito.mock(ArticleWritingSettingsCommands.class));
+        context.registerBean(ArticleWritingQueries.class, () -> org.mockito.Mockito.mock(ArticleWritingQueries.class));
         context.registerBean(ArticleRevisionCommands.class, () -> org.mockito.Mockito.mock(ArticleRevisionCommands.class));
         context.registerBean("platformAuthorizationService", AuthorizationService.class, services::authorization);
         context.registerBean(DefaultResourceAccessService.class, services::resources);
@@ -1696,6 +1698,7 @@ class ResourceAclIntegrationTest {
                     Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true")));
             context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
             context.registerBean(ArticleRevisionCommands.class, () -> org.mockito.Mockito.mock(ArticleRevisionCommands.class));
+            context.registerBean(ArticleWritingQueries.class, () -> org.mockito.Mockito.mock(ArticleWritingQueries.class));
             context.registerBean("platformAuthorizationService", AuthorizationService.class, services::authorization);
             context.registerBean(DefaultResourceAccessService.class, services::resources);
             context.registerBean(WorkspaceWriteGuard.class, services::writeGuard);

@@ -90,14 +90,15 @@ class ArticleWritingConfiguration {
                 && environment.getProperty("arte.article.canvas.handwriting.enabled", Boolean.class, false) && attachments.getIfAvailable() == null) {
             throw new IllegalStateException("手绘白板需要 AC3 附件链，请安装 AC3 表并启用 arte.article.collaboration.enabled");
         }
-        return new ArticleCanvasService(store, articles, writing, codec, commands, context.transactions(), receipts,
+        return new ArticleCanvasService(store, articles, writing, codec, commands, context.transactions(),
                 environment.getProperty("arte.article.canvas.enabled", Boolean.class, false),
                 environment.getProperty("arte.article.canvas.handwriting.enabled", Boolean.class, false), attachments.getIfAvailable());
     }
 
     @Bean
-    ArticleCanvasController articleCanvasController(ArticleCanvasService service, ArticleActorResolver actors, ArticleRevisionCommands revisions) {
-        return new ArticleCanvasController(service, actors, revisions);
+    ArticleCanvasController articleCanvasController(ArticleCanvasService service, ArticleActorResolver actors, ArticleRevisionCommands revisions,
+                                                    ArticleWritingQueries queries) {
+        return new ArticleCanvasController(service, actors, revisions, queries);
     }
 
     @Bean
