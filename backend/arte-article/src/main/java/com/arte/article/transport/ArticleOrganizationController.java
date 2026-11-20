@@ -364,9 +364,9 @@ public class ArticleOrganizationController {
 
     /** 为目录或集合建立共享规则。 */
     @PostMapping({"/sharing/batch", "/sharing/rules/create"})
-    public ResultContext<?> share(@RequestHeader("Idempotency-Key") String key, @RequestBody RuleCreate body) {
-        return mutate(actor -> sharing.create(actor, meta(key), body.container(), body.recipient(), body.mode(), body.expiresAt(),
-                required(body.expectedContainerVersion()), list(body.selected()), list(body.exclusions())));
+    public Mono<ResultContext<?>> share(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody RuleCreate body) {
+        return revisions.createSharingRule(authentication, meta(key), body.container(), body.recipient(), body.mode(), body.expiresAt(),
+                required(body.expectedContainerVersion()), list(body.selected()), list(body.exclusions())).map(ResultContext::success);
     }
 
     /** 列出目录或集合上的共享规则。 */

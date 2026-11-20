@@ -2231,6 +2231,30 @@ class R2dbcMySqlIT {
             assertEquals(2L, members.members().total());
             assertEquals(article, members.members().records().getFirst().resourceId());
             assertEquals(Map.of(another, "Another"), queries.collectionMemberTitles(auth, container, new PageQuery(2, 1)).block(DEADLINE));
+            var selections = queries.sharingPreview(auth, container, 1, selfRecipient, null).block(DEADLINE).items().stream()
+                    .map(item -> new com.arte.article.application.ArticleSharingService.Selection(item.articleId(), item.generation(),
+                            item.articleVersion(), item.aclVersion())).toList();
+            assertEquals(2, selections.size());
+            var fixed = com.arte.article.contract.ArticleOrganization.ShareMode.FIXED;
+            var shareMeta = new CommandMeta(RUN + "-share-fixed", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.createSharingRule(auth, shareMeta, container, selfRecipient, fixed, null, 3, selections, List.of()).block(DEADLINE)).code());
+            assertEquals("create rule rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.createSharingRule(auth, shareMeta, container, selfRecipient, fixed, null, 4, selections, List.of())
+                            .then(Mono.error(new IllegalStateException("create rule rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_share_rule_grant", "tenant_id", scope.tenantId()));
+            var shared = service.createSharingRule(auth, shareMeta, container, selfRecipient, fixed, null, 4, selections, List.of()).block(DEADLINE);
+            assertEquals(0L, shared.resultVersion());
+            assertTrue(shared.value().results().stream().allMatch(com.arte.article.contract.ArticleOrganization.ShareItem::shareable));
+            assertEquals(2L, countOrganizationRows("arte_article_share_rule_grant", "rule_id", shared.value().rule().id()));
+            assertEquals(CommandDeliveryEnum.REPLAYED,
+                    service.createSharingRule(auth, shareMeta, container, selfRecipient, fixed, null, 4, selections, List.of()).block(DEADLINE).delivery());
+            var autoMode = com.arte.article.contract.ArticleOrganization.ShareMode.AUTOMATIC;
+            var automatic = service.createSharingRule(auth, new CommandMeta(RUN + "-share-auto", RUN), container, selfRecipient,
+                    autoMode, null, 4, List.of(), List.of()).block(DEADLINE);
+            assertEquals(Set.of(article, another), automatic.value().rule().exclusions().stream()
+                    .map(com.arte.article.contract.ArticleOrganization.Exclusion::articleId).collect(java.util.stream.Collectors.toSet()));
+            assertTrue(automatic.value().results().isEmpty());
             var rootMove = new CommandMeta(RUN + "-move-to-root", RUN);
             assertEquals("position rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     service.changePosition(auth, rootMove, target, 2, 3, null, 5, false, null, null)
@@ -2404,10 +2428,14 @@ class R2dbcMySqlIT {
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
-                    .then(db.sql("DELETE FROM arte_article_share_rule_exclusion WHERE rule_id = :rule").bind("rule", rule).then())
+                    .then(db.sql("""
+                            DELETE exclusion FROM arte_article_share_rule_exclusion exclusion
+                            JOIN arte_article_share_rule r ON r.id = exclusion.rule_id WHERE r.tenant_id = :tenant
+                            """).bind("tenant", scope.tenantId()).then())
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_delivery_item", "arte_article_delivery",
                             "arte_article_comment", "arte_article_comment_thread",
-                            "arte_article_share_job", "arte_article_share_rule", "arte_article_collection_item", "arte_article_collection",
+                            "arte_article_share_job", "arte_article_share_rule_grant", "arte_article_share_rule",
+                            "arte_article_collection_item", "arte_article_collection",
                             "arte_article_notice", "arte_article_search_work", "arte_article_document_tag", "arte_article_tag", "arte_article_folder_membership",
                             "arte_article_location", "arte_article_revision",
                             "arte_article_document", "arte_article_folder"))

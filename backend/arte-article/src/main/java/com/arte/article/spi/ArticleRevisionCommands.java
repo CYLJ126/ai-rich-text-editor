@@ -1,5 +1,10 @@
 package com.arte.article.spi;
 
+import com.arte.article.application.ArticleSharingService.Selection;
+import com.arte.article.contract.ArticleOrganization.Exclusion;
+import com.arte.article.contract.ArticleOrganization.Recipient;
+import com.arte.article.contract.ArticleOrganization.RuleResult;
+import com.arte.article.contract.ArticleOrganization.ShareMode;
 import com.arte.article.application.ArticleOrganizationService.MoveItem;
 import com.arte.article.application.ArticleOrganizationService.CopyArticle;
 import com.arte.article.application.ArticleCollaborationService.TrashItem;
@@ -42,6 +47,7 @@ import com.arte.core.pojo.platform.Scope;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -64,6 +70,10 @@ public interface ArticleRevisionCommands {
     Mono<CommandReceipt<Void>> revokeShare(Authentication authentication, RevokeGrant command, boolean own);
 
     Mono<CommandReceipt<AccessView>> changeShareVisibility(Authentication authentication, ChangeVisibility command);
+
+    Mono<CommandReceipt<RuleResult>> createSharingRule(Authentication authentication, CommandMeta meta, Container container, Recipient recipient,
+                                                       ShareMode mode, Instant expiresAt, long expectedContainer, List<Selection> selection,
+                                                       List<Exclusion> exclusions);
 
     Mono<CommandReceipt<Folder>> createFolder(Authentication authentication, CommandMeta meta, Scope scope, String name, String parentId, long rank);
 

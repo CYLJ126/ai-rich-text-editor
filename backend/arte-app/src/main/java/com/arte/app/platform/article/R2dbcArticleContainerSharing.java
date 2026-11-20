@@ -72,7 +72,7 @@ final class R2dbcArticleContainerSharing {
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.NOT_FOUND)));
     }
 
-    Mono<List<Relation>> previewRelations(Container container) {
+    Mono<List<Relation>> relations(Container container, boolean lock) {
         String sql = ARTICLE_FOLDER.equals(container.resource().type()) ? """
                 SELECT l.article_id, COALESCE(g.generation, 0) AS generation, l.sort_rank
                 FROM arte_article_location l
@@ -85,7 +85,7 @@ final class R2dbcArticleContainerSharing {
                 WHERE tenant_id = :tenant AND workspace_id = :space AND collection_id = :id AND active_slot = 1
                 ORDER BY sort_rank, article_id LIMIT 10001
                 """;
-        return scoped(container.scope(), sql).bind("id", container.resource().resourceId())
+        return scoped(container.scope(), sql + (lock ? " FOR UPDATE" : "")).bind("id", container.resource().resourceId())
                 .map((row, metadata) -> new Relation(row.get("article_id", String.class), row.get("generation", Long.class),
                         row.get("sort_rank", Long.class))).all().collectList()
                 .filter(relations -> relations.size() <= 10000)
@@ -140,6 +140,39 @@ final class R2dbcArticleContainerSharing {
                         """).bind("kind", container.resource().type().value()).bind("container", container.resource().resourceId())
                 .map((row, metadata) -> shareRule(scope, row)).all().collectList().flatMapMany(Flux::fromIterable)
                 .concatMap(rule -> visibleRule(rule, articleReadable), 1).collectList().map(List::copyOf);
+    }
+
+    Mono<Long> activeRuleCount(Container container) {
+        return scoped(container.scope(), """
+                        SELECT id FROM arte_article_share_rule WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND container_kind = :kind AND container_id = :container AND mode <> 'REVOKED'
+                        LIMIT 100 FOR UPDATE
+                        """).bind("kind", container.resource().type().value()).bind("container", container.resource().resourceId())
+                .mapValue(String.class).all().count();
+    }
+
+    Mono<Void> insertRule(ShareRule rule, String actor) {
+        var container = rule.container();
+        var insert = scoped(container.scope(), """
+                        INSERT INTO arte_article_share_rule (id, tenant_id, workspace_id, container_kind, container_id, recipient_kind,
+                            recipient_value, mode, expires_at, version, created_by)
+                        VALUES (:id, :tenant, :space, :kind, :container, :recipientKind, :recipient, :mode, :expiry, 0, :actor)
+                        """).bind("id", rule.id()).bind("kind", container.resource().type().value())
+                .bind("container", container.resource().resourceId()).bind("recipientKind", rule.recipient().kind().name())
+                .bind("recipient", rule.recipient().value()).bind("mode", rule.mode().name()).bind("actor", actor);
+        insert = rule.expiresAt() == null ? insert.bindNull("expiry", Instant.class) : insert.bind("expiry", rule.expiresAt());
+        return insert.then().thenMany(Flux.fromIterable(rule.exclusions()).concatMap(exclusion -> database.sql("""
+                        INSERT INTO arte_article_share_rule_exclusion (rule_id, article_id, subject_id) VALUES (:rule, :article, :subject)
+                        """).bind("rule", rule.id()).bind("article", exclusion.articleId() == null ? "" : exclusion.articleId())
+                .bind("subject", exclusion.subjectId() == null ? "" : exclusion.subjectId()).then(), 1)).then();
+    }
+
+    Mono<Void> insertSource(ShareRule rule, String grant, String article, long generation) {
+        return scoped(rule.container().scope(), """
+                        INSERT INTO arte_article_share_rule_grant (grant_id, tenant_id, workspace_id, rule_id, article_id,
+                            relation_generation, enabled)
+                        VALUES (:grant, :tenant, :space, :rule, :article, :generation, TRUE)
+                        """).bind("grant", grant).bind("rule", rule.id()).bind("article", article).bind("generation", generation).then();
     }
 
     Mono<ShareRule> rule(Scope scope, String id, boolean lock) {

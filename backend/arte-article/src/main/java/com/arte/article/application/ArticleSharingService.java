@@ -241,27 +241,12 @@ public final class ArticleSharingService {
     public CommandReceipt<RuleResult> create(TrustedActor actor, CommandMeta meta, Container container, Recipient recipient,
                                              ShareMode mode, Instant expires, long expectedContainer,
                                              List<Selection> selected, List<Exclusion> exclusions) {
-        if (mode == null || mode == ShareMode.REVOKED || selected.size() > 100 || mode == ShareMode.FIXED && selected.isEmpty()) {
-            throw new IllegalArgumentException("invalid share selection");
-        }
-        ArticleContracts.version(expectedContainer);
-        List<Exclusion> omitted = normalizeExclusions(exclusions);
+        List<Exclusion> omitted = normalizeExclusions(exclusions, 100);
         List<Selection> selection = List.copyOf(selected);
-        Set<String> chosen = new LinkedHashSet<>();
-        for (Selection item : selection) {
-            if (!chosen.add(item.articleId())) {
-                throw new IllegalArgumentException("duplicate share selection");
-            }
-        }
+        List<String> fields = createFields(container, recipient, mode, expires, expectedContainer, selection, omitted);
+        Set<String> chosen = selection.stream().map(Selection::articleId).collect(java.util.stream.Collectors.toSet());
         Scope scope = container.scope();
         GrantRecipient resolved = recipient.grantRecipient(scope);
-        List<String> fields = new ArrayList<>(List.of(container.resource().type().value(), container.resource().resourceId(),
-                mode.name(), recipient.kind().name(), recipient.value(), Objects.toString(expires, ""), Long.toString(expectedContainer)));
-        for (Selection item : selection) {
-            fields.addAll(List.of(item.articleId(), Long.toString(item.generation()), Long.toString(item.articleVersion()),
-                    Long.toString(item.aclVersion())));
-        }
-        appendExclusions(fields, omitted);
         return transactions.required(() -> {
             grants.prepareSubjects(actor, subjectRecipients(recipient));
             return commands.execute(actor, scope, meta, "article:sharing:create", ArticleOrganization.RULE_RESULT, RuleResult.class, fields,
@@ -291,10 +276,31 @@ public final class ArticleSharingService {
                             results.add(deliver(actor, rule, resolved, item));
                         }
                         commands.changed(actor, scope, "article:sharing:created", operation, rule.id(), 0);
-                        // The persisted implicit exclusions may include articles invisible to the manager.
                         return new Result<>(new RuleResult(publicRule(actor, rule, true), results), 0);
                     });
         });
+    }
+
+    public static List<String> createFields(Container container, Recipient recipient, ShareMode mode, Instant expires,
+                                             long expectedContainer, List<Selection> selected, List<Exclusion> omitted) {
+        if (mode == null || mode == ShareMode.REVOKED || selected.size() > 100 || mode == ShareMode.FIXED && selected.isEmpty()) {
+            throw new IllegalArgumentException("invalid share selection");
+        }
+        ArticleContracts.version(expectedContainer);
+        Set<String> chosen = new LinkedHashSet<>();
+        for (Selection item : selected) {
+            if (!chosen.add(item.articleId())) {
+                throw new IllegalArgumentException("duplicate share selection");
+            }
+        }
+        List<String> fields = new ArrayList<>(List.of(container.resource().type().value(), container.resource().resourceId(),
+                mode.name(), recipient.kind().name(), recipient.value(), Objects.toString(expires, ""), Long.toString(expectedContainer)));
+        for (Selection item : selected) {
+            fields.addAll(List.of(item.articleId(), Long.toString(item.generation()), Long.toString(item.articleVersion()),
+                    Long.toString(item.aclVersion())));
+        }
+        appendExclusions(fields, omitted);
+        return fields;
     }
 
     public CommandReceipt<RuleResult> update(TrustedActor actor, CommandMeta meta, Container container,
@@ -572,7 +578,7 @@ public final class ArticleSharingService {
         }
     }
 
-    private static Action shareAction(Container container) {
+    public static Action shareAction(Container container) {
         if (container.resource().type().equals(ARTICLE_FOLDER)) {
             return ARTICLE_FOLDER_SHARE;
         }
@@ -598,11 +604,7 @@ public final class ArticleSharingService {
         return recipient.kind() == RecipientKind.SUBJECT ? List.of(recipient.value()) : List.of();
     }
 
-    private static List<Exclusion> normalizeExclusions(List<Exclusion> entries) {
-        return normalizeExclusions(entries, 100);
-    }
-
-    private static List<Exclusion> normalizeExclusions(List<Exclusion> entries, int maximum) {
+    public static List<Exclusion> normalizeExclusions(List<Exclusion> entries, int maximum) {
         if (entries.size() > maximum) {
             throw new IllegalArgumentException("too many share exclusions");
         }
