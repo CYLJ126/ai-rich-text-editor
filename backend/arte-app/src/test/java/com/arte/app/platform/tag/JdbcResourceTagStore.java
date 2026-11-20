@@ -23,7 +23,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 公共标签表的同库 JDBC 适配。键摘要用于约束完整身份，业务读取和删除使用原始范围与资源引用。
+ * 供 JDBC 兼容测试使用的公共标签存储，保留既有绑定键与范围条件。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/14 12:10 ✾

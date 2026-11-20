@@ -1,44 +1,38 @@
 package com.arte.app.platform.tag;
 
-import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.api.tag.ResourceTagService;
-import com.arte.core.application.tag.DefaultResourceTagService;
-import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.*;
-import com.arte.core.spi.tag.ResourceTagAdapter;
-import com.arte.core.spi.tag.TagDictionaryListener;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Qualifier;
+import io.r2dbc.spi.Connection;
+import io.r2dbc.spi.ConnectionFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
-import javax.sql.DataSource;
-import java.time.Clock;
+import org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 /**
- * 将平台标签存储和公共服务装配到同一个本地数据库事务。
+ * 使用 Boot 的 R2DBC 连接工厂核验已安装的公共标签表结构。
  *
  * @author CYLJ126 ≧◔◡◔≦
- * @since 2026/11/14 12:10 ✾
+ * @since 2026/11/20 11:14 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.platform", name = {"identity.enabled", "persistence.enabled",
-        "workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.platform", name = {"identity.enabled", "persistence.enabled", "workspace.enabled"}, havingValue = "true")
 public class PlatformTagConfiguration {
-
     @Bean
-    ResourceTagService resourceTagService(@Qualifier("appDataSource") DataSource source,
-                                          @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
-                                          @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                          @Qualifier("platformWorkspaceClock") Clock clock,
-                                          WorkspaceWriteGuard guard, IdentityProvider identities,
-                                          CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
-                                          PlatformIdGenerator ids, ObjectProvider<ResourceTagAdapter> adapters,
-                                          ObjectProvider<TagDictionaryListener> listeners) {
-        var store = new JdbcResourceTagStore(source, tx);
-        store.verifySchema();
-        return new DefaultResourceTagService(store, adapters.orderedStream().toList(), authorization, guard, tx,
-                identities, receipts, outbox, audit, ids, clock, listeners.orderedStream().toList());
+    ConnectionFactoryInitializer platformTagSchemaCheck(ConnectionFactory connectionFactory) {
+        var initializer = new ConnectionFactoryInitializer();
+        initializer.setConnectionFactory(connectionFactory);
+        initializer.setDatabasePopulator(connection -> probe(connection, """
+                SELECT id, parent_id, sort_rank, name, normalized_name, state, version, created_by, created_at, archived_at
+                FROM arte_platform_tag WHERE 1 = 0
+                """).then(Mono.defer(() -> probe(connection, """
+                SELECT binding_key, tenant_id, workspace_id, resource_type, resource_id, tag_id, bound_by, bound_at
+                FROM arte_platform_resource_tag WHERE 1 = 0
+                """))));
+        return initializer;
+    }
+
+    private static Mono<Void> probe(Connection connection, String sql) {
+        return Flux.from(connection.createStatement(sql).execute()).concatMap(result -> result.map((row, metadata) -> 1), 1).then();
     }
 }

@@ -916,7 +916,10 @@ class ResourceAclIntegrationTest {
             context.registerBean("appDataSource", javax.sql.DataSource.class, () -> source);
             context.registerBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> tx);
             context.registerBean("platformWorkspaceClock", Clock.class, () -> clock);
-            context.register(com.arte.app.platform.tag.PlatformTagConfiguration.class);
+            context.registerBean(com.arte.core.spi.tag.TagDictionaryListener.class, () -> event -> {
+                if ("tag:tree:rename".equals(event.eventType())) context.getBean(ArticleJdbcStore.class).refreshTagDictionary(event);
+            });
+            context.register(com.arte.app.platform.tag.JdbcResourceTagFixtureConfiguration.class);
         }
         if (index != null) context.registerBean(ArticleSearchIndex.class, () -> index);
         context.register(ArticleModuleConfiguration.class);

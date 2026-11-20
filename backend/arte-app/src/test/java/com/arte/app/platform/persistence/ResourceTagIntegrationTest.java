@@ -2,7 +2,7 @@ package com.arte.app.platform.persistence;
 
 import com.arte.app.platform.identity.*;
 import com.arte.app.platform.article.R2dbcArticleTagBindings;
-import com.arte.app.platform.tag.PlatformTagConfiguration;
+import com.arte.app.platform.tag.JdbcResourceTagFixtureConfiguration;
 import com.arte.app.platform.tag.R2dbcResourceTagQueries;
 import com.arte.app.platform.tag.R2dbcResourceTagCommands;
 import com.arte.app.pojo.rbac.JwtUserDto;
@@ -110,7 +110,7 @@ class ResourceTagIntegrationTest {
         context.registerBean(PlatformIdGenerator.class, () -> () -> UUID.randomUUID().toString());
         context.registerBean("modelTagAdapter", ResourceTagAdapter.class, () -> adapter(MODEL, MODEL_READ, MODEL_EDIT));
         context.registerBean("articleTagAdapter", ResourceTagAdapter.class, () -> adapter(ARTICLE, ARTICLE_READ, ARTICLE_EDIT));
-        context.register(PlatformTagConfiguration.class);
+        context.register(JdbcResourceTagFixtureConfiguration.class);
         context.refresh();
         tags = context.getBean(ResourceTagService.class);
         modelAdapter = context.getBean("modelTagAdapter", ResourceTagAdapter.class);

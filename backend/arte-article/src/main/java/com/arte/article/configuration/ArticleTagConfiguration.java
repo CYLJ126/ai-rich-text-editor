@@ -4,7 +4,6 @@ import com.arte.article.application.ArticleResourceAccess;
 import com.arte.article.application.ArticleTagAdapter;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
-import com.arte.core.spi.tag.TagDictionaryListener;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -36,10 +35,4 @@ class ArticleTagConfiguration {
         return new ArticleTagAdapter(descriptors, articles, context.transactions(), Clock.systemUTC());
     }
 
-    @Bean
-    TagDictionaryListener articleTagDictionaryListener(ArticleJdbcStore articles) {
-        return event -> {
-            if ("tag:tree:rename".equals(event.eventType())) articles.refreshTagDictionary(event);
-        };
-    }
 }
