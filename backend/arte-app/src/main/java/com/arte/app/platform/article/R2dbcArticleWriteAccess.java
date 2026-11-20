@@ -112,7 +112,7 @@ final class R2dbcArticleWriteAccess {
         return requireActions(principal, target, snapshot, actions, false);
     }
 
-    private Mono<Void> requireActions(Principal principal, Target target, WorkspaceSnapshot snapshot, List<Action> actions, boolean lock) {
+    Mono<Void> requireActions(Principal principal, Target target, WorkspaceSnapshot snapshot, List<Action> actions, boolean lock) {
         var resource = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
         return head(target, resource, lock).flatMap(head ->
                 access(head.descriptor(), lock).flatMap(acl -> grants(resource, lock).flatMap(records ->

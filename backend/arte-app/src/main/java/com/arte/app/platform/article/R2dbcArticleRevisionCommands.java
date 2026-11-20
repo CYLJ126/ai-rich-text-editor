@@ -1512,11 +1512,13 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         ArticleContracts.resourceId(id);
         ArticleContracts.version(expected);
         if (itemId != null) ArticleContracts.resourceId(itemId);
-        if (!"rotate".equals(operation) && !"setCopy".equals(operation)) {
-            throw new IllegalArgumentException("unknown delivery settings operation");
-        }
-        boolean rotate = "rotate".equals(operation);
-        String type = rotate ? "article:delivery:rotate" : "article:delivery:set-copy";
+        String type = switch (operation) {
+            case "rotate" -> "article:delivery:rotate";
+            case "setCopy" -> "article:delivery:set-copy";
+            case "setMode" -> "article:delivery:set-mode";
+            default -> throw new IllegalArgumentException("unknown delivery settings operation");
+        };
+        if ("setMode".equals(operation) && mode == null) throw new IllegalArgumentException("mode required");
         String digest = DefaultCommandExecutor.digest(
                 ArticleDeliveryService.changeFields(source, kind, id, expected, operation, mode, selection, itemId, allowCopy));
         var scope = source.scope();
@@ -1528,8 +1530,8 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     .flatMap(snapshot -> requireDeliveryChange(principal, snapshot, source, kind).thenReturn(snapshot))
                     .flatMap(snapshot -> receipts.findCurrent(identity).flatMap(stored -> replayDeliveryReceipt(stored, source, kind, id, digest, meta)
                                     .map(receipt -> new Issued(receipt, null)))
-                            .switchIfEmpty(Mono.defer(() -> applyDeliverySettings(snapshot, source, kind, id, expected,
-                                    rotate, mode, allowCopy, identity, meta, digest))));
+                            .switchIfEmpty(Mono.defer(() -> applyDeliverySettings(principal, snapshot, source, kind, id, expected,
+                                    operation, mode, allowCopy, identity, meta, digest))));
         }));
     }
 
@@ -1541,27 +1543,47 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .then(access.requireResourceAction(principal, snapshot, ref, action));
     }
 
-    private Mono<Issued> applyDeliverySettings(WorkspaceSnapshot snapshot, Container source, DeliveryKind kind, String id, long expected,
-                                               boolean rotate, DeliveryMode mode, Boolean allowCopy, CommandIdentity identity,
-                                               CommandMeta meta, String digest) {
+    private Mono<Issued> applyDeliverySettings(Principal principal, WorkspaceSnapshot snapshot, Container source, DeliveryKind kind,
+                                               String id, long expected, String operation, DeliveryMode mode, Boolean allowCopy,
+                                               CommandIdentity identity, CommandMeta meta, String digest) {
         return lockedDelivery(source, kind, id).flatMap(previous -> {
             if (previous.version() != expected || !"ACTIVE".equals(previous.state())) {
                 return Mono.error(new ArticleFailure(VERSION_CONFLICT));
             }
             Instant now = PlatformTimes.businessNow(clock);
             Mono<Void> policy = Mono.empty();
-            if (rotate || Boolean.TRUE.equals(allowCopy)) {
+            if (!("setCopy".equals(operation) && Boolean.FALSE.equals(allowCopy))) {
                 if (snapshot.workspace().state() != WorkspaceStateEnum.ACTIVE) return Mono.error(new ArticleFailure(NOT_FOUND));
-                DeliveryMode selected = rotate ? Objects.requireNonNullElse(mode, previous.mode()) : DeliveryMode.FIXED;
+                DeliveryMode selected = "setCopy".equals(operation) ? DeliveryMode.FIXED : Objects.requireNonNullElse(mode, previous.mode());
                 policy = deliveryPolicies.read(source.scope(), true).doOnNext(current -> ArticleDeliveryService.requireDeliveryRules(
                         current.effective(), kind, selected, previous.expiresAt(), now, false)).then();
             }
-            return policy.then(Mono.defer(() -> writeDeliverySettings(previous, rotate, allowCopy, identity, meta, digest, now)));
+            return policy.then(Mono.defer(() -> {
+                var checked = "setMode".equals(operation) && mode == DeliveryMode.FOLLOW
+                        ? requireFollowItem(principal, snapshot, previous) : Mono.<Void>empty();
+                return checked.then(Mono.defer(() -> writeDeliverySettings(previous, operation, mode, allowCopy, identity, meta, digest, now)));
+            }));
         });
     }
 
-    private Mono<Issued> writeDeliverySettings(Delivery previous, boolean rotate, Boolean allowCopy, CommandIdentity identity,
-                                               CommandMeta meta, String digest, Instant now) {
+    private Mono<Void> requireFollowItem(Principal principal, WorkspaceSnapshot snapshot, Delivery delivery) {
+        var source = delivery.source();
+        if (!ARTICLE.equals(source.resource().type())) return Mono.error(new IllegalArgumentException("follow requires a single article"));
+        return database.sql("""
+                        SELECT article_id, revision_no, relation_generation FROM arte_article_delivery_item
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND delivery_id = :id
+                          AND content_generation = :generation AND revoked = FALSE ORDER BY position_no LIMIT 1 FOR UPDATE
+                        """).bind("tenant", source.scope().tenantId()).bind("space", source.scope().workspaceId())
+                .bind("id", delivery.id()).bind("generation", delivery.contentGeneration())
+                .map((row, metadata) -> new ItemSelection(row.get("article_id", String.class), row.get("revision_no", Long.class),
+                        row.get("relation_generation", Long.class))).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(item -> previewDeliveryItem(principal, snapshot, source, delivery.kind(), item, true)).then();
+    }
+
+    private Mono<Issued> writeDeliverySettings(Delivery previous, String action, DeliveryMode mode, Boolean allowCopy,
+                                               CommandIdentity identity, CommandMeta meta, String digest, Instant now) {
+        boolean rotate = "rotate".equals(action);
+        boolean changeMode = "setMode".equals(action);
         var source = previous.source();
         var kind = previous.kind();
         var scope = source.scope();
@@ -1569,18 +1591,22 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         long version = Math.incrementExact(previous.version());
         ArticleContracts.version(version);
         String secret = rotate ? ArticleDeliveryService.randomSecret() : null;
-        boolean copy = rotate ? previous.allowCopy() : Boolean.TRUE.equals(allowCopy);
+        boolean copy = "setCopy".equals(action) ? Boolean.TRUE.equals(allowCopy) : previous.allowCopy();
+        DeliveryMode nextMode = changeMode ? mode : previous.mode();
+        String follower = changeMode && nextMode == DeliveryMode.FOLLOW ? identity.actorSubjectId() : null;
         String operation = ids.nextId();
-        var view = new Delivery(previous.id(), source, kind, previous.mode(), previous.state(), version, previous.contentGeneration(),
+        var view = new Delivery(previous.id(), source, kind, nextMode, previous.state(), version, previous.contentGeneration(),
                 previous.expiresAt(), previous.label(), now, null, List.of(), false, copy);
         var update = deliveryKey(source, kind, previous.id(), """
-                        UPDATE arte_article_delivery SET version = :version, mode_epoch = mode_epoch + :rotation,
+                        UPDATE arte_article_delivery SET version = :version, mode = :mode, mode_epoch = mode_epoch + :epoch,
                             credential_generation = credential_generation + :rotation, secret_digest = COALESCE(:digest, secret_digest),
-                            allow_copy = :copy, updated_at = :now
+                            allow_copy = :copy, follow_actor = CASE WHEN :changeMode = 1 THEN :follower ELSE follow_actor END, updated_at = :now
                         WHERE tenant_id = :tenant AND workspace_id = :space AND source_kind = :sourceKind AND source_id = :source
                           AND kind = :kind AND id = :id AND version = :expected AND state = 'ACTIVE'
                         """).bind("version", version).bind("rotation", rotate ? 1 : 0).bind("copy", copy)
+                .bind("mode", nextMode.name()).bind("epoch", rotate || changeMode ? 1 : 0).bind("changeMode", changeMode ? 1 : 0)
                 .bind("now", now).bind("expected", previous.version());
+        update = follower == null ? update.bindNull("follower", String.class) : update.bind("follower", follower);
         update = secret == null ? update.bindNull("digest", String.class) : update.bind("digest", ArticleDeliveryService.digest(secret));
         return changedOne(update)
                 .then(kind == DeliveryKind.PUBLICATION ? projections.publicDelivery(scope, previous.id(), version, now) : Mono.empty())
@@ -1705,7 +1731,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 ArticleDeliveryService.requireDeliveryRules(effective, kind, mode, expiresAt, PlatformTimes.businessNow(clock), true);
                 return requireDeliverySource(principal, snapshot, source, kind)
                         .thenMany(Flux.fromIterable(selection).concatMap(item ->
-                                previewDeliveryItem(principal, snapshot, source, kind, item), 1))
+                                previewDeliveryItem(principal, snapshot, source, kind, item, false), 1))
                         .collectList().map(items -> new Preview(items, effective.tenantVersion(), effective.workspaceVersion()));
             });
         }).onErrorMap(PlatformException.class, R2dbcArticleRevisionCommands::deliveryReadFailure);
@@ -1740,25 +1766,25 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return access.requireReadInSnapshot(principal, target, snapshot).thenReturn(true)
                 .onErrorResume(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
                         ? Mono.empty() : Mono.error(failure))
-                .flatMap(allowed -> headForDelivery(target))
+                .flatMap(allowed -> headForDelivery(target, false))
                 .flatMap(head -> previewDeliveryItem(principal, snapshot, source, kind,
-                                new ItemSelection(articleId, head.revision(), generation)).hasElement()
+                                new ItemSelection(articleId, head.revision(), generation), false).hasElement()
                         .onErrorReturn(ArticleFailure.class, false).onErrorReturn(PlatformException.class, false)
                         .map(eligible -> new DeliveryOption(articleId, head.revision(), generation, head.title(), eligible)));
     }
 
     private Mono<DeliveredArticle> previewDeliveryItem(Principal principal, WorkspaceSnapshot snapshot, Container source, DeliveryKind kind,
-                                                       ItemSelection item) {
+                                                       ItemSelection item, boolean lock) {
         var target = new Target(source.scope(), item.articleId());
         var action = kind == DeliveryKind.LINK ? ARTICLE_LINK_CREATE : ARTICLE_PUBLISH;
-        return access.requireActionsInSnapshot(principal, target, snapshot, List.of(ARTICLE_READ, ARTICLE_EXPORT, action))
-                .then(headForDelivery(target)).flatMap(head -> {
+        return access.requireActions(principal, target, snapshot, List.of(ARTICLE_READ, ARTICLE_EXPORT, action), lock)
+                .then(headForDelivery(target, lock)).flatMap(head -> {
                     if (!head.available()) return Mono.error(new ArticleFailure(ACCESS_DENIED));
                     var relation = ARTICLE.equals(source.resource().type()) ? Mono.<Void>empty()
-                            : sharing.relationGeneration(source, item.articleId(), false).filter(generation -> generation.equals(item.relationGeneration()))
+                            : sharing.relationGeneration(source, item.articleId(), lock).filter(generation -> generation.equals(item.relationGeneration()))
                                     .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
-                    return relation.then(revision(target, item.revisionNo(), false))
-                            .flatMap(fixed -> requireDeliveryReview(target, kind, item.revisionNo()).thenReturn(fixed))
+                    return relation.then(revision(target, item.revisionNo(), lock))
+                            .flatMap(fixed -> requireDeliveryReview(target, kind, item.revisionNo(), lock).thenReturn(fixed))
                             .publishOn(Schedulers.boundedElastic()).map(fixed -> {
                                 String canonical = fixed.content().json();
                                 ArticleDeliveryService.validatePublicContent(canonical);
@@ -1768,24 +1794,24 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 });
     }
 
-    private Mono<Void> requireDeliveryReview(Target target, DeliveryKind kind, long revision) {
+    private Mono<Void> requireDeliveryReview(Target target, DeliveryKind kind, long revision, boolean lock) {
         if (!governanceEnabled || kind != DeliveryKind.PUBLICATION) return Mono.empty();
-        return database.sql("SELECT profile_json FROM arte_article_writing_profile WHERE id = :id")
+        return database.sql("SELECT profile_json FROM arte_article_writing_profile WHERE id = :id" + (lock ? " FOR UPDATE" : ""))
                 .bind("id", ArticleGovernanceStore.profileId(target.scope(), null)).mapValue(String.class).one()
                 .filter(saved -> ArticleGovernanceStore.readProfile(saved, WorkspaceTerms.class).requireApprovedPublicRevision())
                 .flatMap(ignored -> scoped(target, """
                                 SELECT id FROM arte_article_review WHERE tenant_id = :tenant AND workspace_id = :space
                                   AND article_id = :article AND revision_no = :revision AND state = 'APPROVED' LIMIT 1
-                                """).bind("revision", revision).mapValue(String.class).one()
+                                """ + (lock ? " FOR UPDATE" : "")).bind("revision", revision).mapValue(String.class).one()
                         .switchIfEmpty(Mono.error(() -> new ArticleFailure(REVIEW_REQUIRED))))
                 .then();
     }
 
-    private Mono<DeliveryHead> headForDelivery(Target target) {
+    private Mono<DeliveryHead> headForDelivery(Target target, boolean lock) {
         return scoped(target, """
                         SELECT current_revision, title, author_display, state, access_restriction_mode
                         FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
-                        """).map((row, metadata) -> new DeliveryHead(row.get("current_revision", Long.class), row.get("title", String.class),
+                        """ + (lock ? " FOR UPDATE" : "")).map((row, metadata) -> new DeliveryHead(row.get("current_revision", Long.class), row.get("title", String.class),
                         row.get("author_display", String.class), "ACTIVE".equals(row.get("state", String.class))
                         && "UNRESTRICTED".equals(row.get("access_restriction_mode", String.class)))).one()
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));

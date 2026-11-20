@@ -3601,16 +3601,55 @@ class R2dbcMySqlIT {
                     List.of(), null, true).block(DEADLINE);
             assertTrue(enabled.receipt().value().allowCopy());
             assertTrue(sessions.content(publication, publicId, null).block(DEADLINE).allowCopy());
+            var following = com.arte.article.contract.ArticleCollaboration.DeliveryMode.FOLLOW;
+            var fixed = com.arte.article.contract.ArticleCollaboration.DeliveryMode.FIXED;
+            var followMeta = new CommandMeta(RUN + "-follow-mode", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED, assertThrows(ArticleFailure.class, () ->
+                    service.changeDeliverySettings(auth, followMeta, source, publication, publicId, 1, "setMode", following,
+                            List.of(), null, null).block(DEADLINE)).code());
+            var workspaceRules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+            var exportRules = json.write(new PolicyRules(workspaceRules.allowedCreationTypes(), workspaceRules.extraCreationRoles(),
+                    workspaceRules.guestAiAllowed(), workspaceRules.personalCredentialsAllowed(), workspaceRules.allowedProtocols(),
+                    workspaceRules.allowedProviders(), workspaceRules.allowedDestinations(), Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE),
+                    workspaceRules.egressTypes(), workspaceRules.shareTargetKinds()));
+            db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                    .bind("tenant", scope.tenantId()).bind("rules", exportRules).then()
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", exportRules).then())
+                    .then(db.sql("UPDATE arte_article_delivery_policy SET rules_json = :rules, version = 2 WHERE tenant_id = :tenant")
+                            .bind("tenant", scope.tenantId()).bind("rules", json.write(new Rule(2, true, true, rules.shareLinks(), Set.of())))
+                            .then()).block(DEADLINE);
+            var revokeItem = db.sql("UPDATE arte_article_delivery_item SET revoked = :revoked WHERE delivery_id = :id").bind("id", publicId);
+            revokeItem.bind("revoked", true).then().block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    service.changeDeliverySettings(auth, followMeta, source, publication, publicId, 1, "setMode", following,
+                            List.of(), null, null).block(DEADLINE)).code());
+            revokeItem.bind("revoked", false).then().block(DEADLINE);
+            var follow = service.changeDeliverySettings(auth, followMeta, source, publication, publicId, 1, "setMode", following,
+                    List.of(), null, null).block(DEADLINE).receipt();
+            assertEquals(following, follow.value().mode());
+            assertEquals(2L, follow.resultVersion());
+            assertEquals(1L, follow.value().contentGeneration());
+            assertEquals(subject, db.sql("SELECT follow_actor FROM arte_article_delivery WHERE id = :id")
+                    .bind("id", publicId).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.changeDeliverySettings(auth, followMeta, source, publication, publicId,
+                    1, "setMode", following, List.of(), null, null).block(DEADLINE).receipt().delivery());
+            var pinned = service.changeDeliverySettings(auth, new CommandMeta(RUN + "-fix-mode", RUN), source, publication,
+                    publicId, 2, "setMode", fixed, List.of(), null, null).block(DEADLINE).receipt();
+            assertEquals(fixed, pinned.value().mode());
+            assertTrue(pinned.value().allowCopy());
+            assertEquals(2L, db.sql("SELECT mode_epoch FROM arte_article_delivery WHERE id = :id AND follow_actor IS NULL")
+                    .bind("id", publicId).mapValue(Long.class).one().block(DEADLINE));
             assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
                     service.changeDeliverySettings(auth, copy, source, publication, publicId, 0, "setCopy", null,
                             List.of(), null, false).block(DEADLINE)).getCode());
             scopeSql(scope, """
-                            UPDATE arte_article_delivery_policy SET rules_json = :rules, version = 2
+                            UPDATE arte_article_delivery_policy SET rules_json = :rules, version = 3
                             WHERE tenant_id = :tenant AND workspace_id = :workspace AND policy_kind = 'WORKSPACE'
-                            """).bind("rules", json.write(new Rule(2, false, false, rules.shareLinks(), Set.of())))
+                            """).bind("rules", json.write(new Rule(3, false, false, rules.shareLinks(), Set.of())))
                     .then().block(DEADLINE);
             var disabled = service.changeDeliverySettings(auth, new CommandMeta(RUN + "-disable-copy", RUN), source,
-                    publication, publicId, 1, "setCopy", null, List.of(), null, false).block(DEADLINE);
+                    publication, publicId, 3, "setCopy", null, List.of(), null, false).block(DEADLINE);
             assertFalse(disabled.receipt().value().allowCopy());
             assertEquals(1L, disabled.receipt().value().contentGeneration());
             assertNull(disabled.secret());

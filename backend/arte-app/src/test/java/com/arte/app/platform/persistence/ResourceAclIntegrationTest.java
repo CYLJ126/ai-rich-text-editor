@@ -1342,6 +1342,14 @@ class ResourceAclIntegrationTest {
                             org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(Set.of())))
                     .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> fixture.deliveries().changePolicy(
                             alice, scope, call.getArgument(1), false, 0, true, false, null, Set.of())));
+            org.mockito.Mockito.when(revisions.changeDeliverySettings(org.mockito.ArgumentMatchers.isNull(),
+                            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.eq("setMode"),
+                            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.isNull(),
+                            org.mockito.ArgumentMatchers.isNull()))
+                    .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> fixture.deliveries().change(alice,
+                            call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4), call.getArgument(5),
+                            call.getArgument(6), call.getArgument(7), call.getArgument(8), null, null)));
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCollaborationController.class),
                             context.getBean(ArticleCapabilitiesController.class), publicArticles(fixture.deliveries()))
                     .setControllerAdvice(new ArticleWritingErrors()).build();
@@ -1377,16 +1385,16 @@ class ResourceAclIntegrationTest {
             String modeChangeJson = """
                     {"source":%s,"id":"%s","expectedVersion":%d,"mode":"%s"}
                     """;
-            mvc.perform(post("/arte/article/publication/setMode").contextPath("/arte")
+            var fixedRequest = mvc.perform(post("/arte/article/publication/setMode").contextPath("/arte")
                             .header("Idempotency-Key", "http-publication-set-fixed").contentType(MediaType.APPLICATION_JSON)
-                            .content(modeChangeJson.formatted(sourceJson, publication.id(), publication.version(), "FIXED")))
-                    .andExpect(status().isOk())
+                            .content(modeChangeJson.formatted(sourceJson, publication.id(), publication.version(), "FIXED"))).andReturn();
+            mvc.perform(asyncDispatch(fixedRequest)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.receipt.value.mode").value("FIXED"))
                     .andExpect(jsonPath("$.data.receipt.value.id").value(publication.id()));
-            mvc.perform(post("/arte/article/publication/setMode").contextPath("/arte")
+            var followRequest = mvc.perform(post("/arte/article/publication/setMode").contextPath("/arte")
                             .header("Idempotency-Key", "http-publication-set-follow").contentType(MediaType.APPLICATION_JSON)
-                            .content(modeChangeJson.formatted(sourceJson, publication.id(), publication.version() + 1, "FOLLOW")))
-                    .andExpect(status().isOk())
+                            .content(modeChangeJson.formatted(sourceJson, publication.id(), publication.version() + 1, "FOLLOW"))).andReturn();
+            mvc.perform(asyncDispatch(followRequest)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.receipt.value.mode").value("FOLLOW"))
                     .andExpect(jsonPath("$.data.receipt.value.id").value(publication.id()));
             var publishedRequest = mvc.perform(get("/arte/article-public/publications/" + publication.id() + "/content").contextPath("/arte")).andReturn();
