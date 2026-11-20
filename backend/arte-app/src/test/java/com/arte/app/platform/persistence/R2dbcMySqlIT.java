@@ -5809,12 +5809,21 @@ class R2dbcMySqlIT {
         var models = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
         var governance = workspaceAiGovernance(json, clock, identities, models);
+        var modelBeans = new StaticListableBeanFactory(Map.of("modelAcl", models));
+        var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions,
+                new R2dbcModelDispatchControl(db, transactions, identities, json, clock), governance,
+                modelBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), json,
+                new NewAiProperties(true, null, "fixture-release", null, null), true);
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
         var servlet = new org.springframework.mock.web.MockHttpServletRequest();
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-ai-view-tenant", RUN + "-ai-view-space");
+        var scopes = Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE);
+        Mono<com.arte.ainew.spi.auth.ExecutionPreparationAuthorizationResolver.Preparation> prepareAdmission =
+                ReflectionTestUtils.invokeMethod(admission, "prepare", ACTOR, scope, scopes);
+        assertNotNull(prepareAdmission);
         var scopeRequest = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ScopeRequest(scope);
         var optionsRequest = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.OptionsRequest(scope, null);
         var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.MODEL, RUN + "-ai-view-model");
@@ -5993,6 +6002,20 @@ class R2dbcMySqlIT {
                             assertTrue(result.allowedActions().isEmpty());
                             assertFalse(json.write(result).contains(budgetRef));
                             assertFalse(json.write(result).contains(secret.id()));
+                        }))
+                        .then(db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one())
+                        .flatMap(revision -> prepareAdmission.doOnNext(prepared -> {
+                            assertEquals(revision, prepared.catalogRevision());
+                            assertEquals(scopes, prepared.authorization().scopes());
+                            assertEquals(subject, prepared.authorization().principal().subjectId());
+                            assertEquals("workspace-ai:1", prepared.authorization().grantRef());
+                            var configuration = prepared.configuration();
+                            assertEquals("fixture-release", configuration.releaseRef());
+                            assertEquals(List.of(binding), configuration.bindings());
+                            assertEquals(List.of(budget), configuration.budgets());
+                            var grant = configuration.grants().getFirst();
+                            assertEquals(Set.of(binding.definition().id()), grant.bindingIds());
+                            assertEquals(Set.of(budgetRef), grant.budgetRefs());
                         }))
                         .then(scopeSql(scope, """
                                 SELECT COUNT(*) FROM arte_platform_audit WHERE tenant_id = :tenant AND workspace_id = :workspace

@@ -96,10 +96,12 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     private ObjectProvider<ModelGateway> modelGateways;
     private ObjectProvider<PlatformBudgetAccountAccess> budgetAccounts;
     private ObjectProvider<R2dbcModelDispatchControl> reactiveControl;
+    private ObjectProvider<R2dbcAiAdmissionPreparation> reactivePreparation;
 
     @Autowired
-    void reactiveControl(ObjectProvider<R2dbcModelDispatchControl> reactiveControl) {
+    void reactiveControl(ObjectProvider<R2dbcModelDispatchControl> reactiveControl, ObjectProvider<R2dbcAiAdmissionPreparation> reactivePreparation) {
         this.reactiveControl = reactiveControl;
+        this.reactivePreparation = reactivePreparation;
     }
 
     @Autowired
@@ -269,6 +271,8 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
 
     @Override
     public Mono<Preparation> prepare(String name, String tenantId, String workspaceId, Set<String> requested) {
+        var reactive = reactivePreparation == null ? null : reactivePreparation.getIfAvailable();
+        if (reactive != null) return reactive.prepare(name, new Scope(tenantId, workspaceId), requested);
         var scopes = Set.copyOf(requested);
         return Mono.fromCallable(() -> tx.required(() -> {
             var value = currentSnapshot(name, null, new Scope(tenantId, workspaceId), scopes, true);

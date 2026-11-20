@@ -156,7 +156,7 @@ public final class R2dbcModelDispatchControl {
         }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchControl::denied));
     }
 
-    private Mono<List<ControlConfiguration.Budget>> budgetDefinitions(Scope scope, ExecutionOwner owner) {
+    Mono<List<ControlConfiguration.Budget>> budgetDefinitions(Scope scope, ExecutionOwner owner) {
         return scope(scope, """
                 SELECT budget_ref, payload FROM arte_ai_budget_definition
                 WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :subject ORDER BY budget_ref FOR UPDATE
