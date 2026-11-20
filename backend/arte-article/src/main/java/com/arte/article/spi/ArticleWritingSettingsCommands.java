@@ -7,6 +7,8 @@ import com.arte.core.pojo.platform.Scope;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
+
 /**
  * 在响应式事务中复核空间权限，处理写作设置及个人治理通知。
  *
@@ -16,6 +18,8 @@ import reactor.core.publisher.Mono;
 public interface ArticleWritingSettingsCommands {
 
     Mono<Void> markNoticeRead(Authentication authentication, ArticleGovernance.MarkRead input);
+
+    Mono<List<ArticleGovernance.NoticeView>> inbox(Authentication authentication, Scope scope);
 
     Mono<ArticleGovernance.WritingSettings> settings(Authentication authentication, Scope scope);
 

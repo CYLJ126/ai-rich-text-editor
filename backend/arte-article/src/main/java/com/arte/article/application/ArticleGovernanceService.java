@@ -31,7 +31,6 @@ import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -440,7 +439,6 @@ public final class ArticleGovernanceService {
         }
     }
 
-    @Scheduled(fixedDelay = 60000)
     public void processMaintenanceReminders() {
         List<Maintenance> batch = tx.readOnly(() -> store.reminderCandidates(reminderCursor, commands.now()));
         reminderCursor = batch.isEmpty() ? "" : batch.getLast().target().articleId();

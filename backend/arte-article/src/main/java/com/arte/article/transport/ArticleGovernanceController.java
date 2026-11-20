@@ -129,8 +129,8 @@ public class ArticleGovernanceController {
 
     /** 查询当前用户的站内通知。 */
     @PostMapping("/inbox/list")
-    public ResultContext<?> inbox(@RequestBody Scope scope) {
-        return write(actor -> governance.inbox(actor, scope));
+    public Mono<ResultContext<?>> inbox(Authentication authentication, @RequestBody Scope scope) {
+        return settings.inbox(authentication, scope).map(ResultContext::success);
     }
 
     /** 将指定通知标记为已读。 */

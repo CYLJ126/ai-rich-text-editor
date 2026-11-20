@@ -1329,6 +1329,9 @@ class R2dbcMySqlIT {
                     SELECT id FROM arte_article_inbox WHERE article_id = :article AND recipient = :recipient AND kind = 'MENTION'
                     """).bind("article", article).bind("recipient", other).mapValue(String.class).one().block(DEADLINE);
             var markRead = new com.arte.article.contract.ArticleGovernance.MarkRead(scope, noticeId);
+            assertEquals(List.of(noticeId), settings.inbox(otherAuth, scope).block(DEADLINE).stream()
+                    .map(com.arte.article.contract.ArticleGovernance.NoticeView::id).toList());
+            assertTrue(settings.inbox(auth, scope).block(DEADLINE).isEmpty());
             var readTime = db.sql("SELECT read_at FROM arte_article_inbox WHERE id = :id AND read_at IS NOT NULL")
                     .bind("id", noticeId).mapValue(Instant.class).one();
             assertThrows(IllegalArgumentException.class, () -> settings.markNoticeRead(otherAuth,
@@ -1344,6 +1347,25 @@ class R2dbcMySqlIT {
             assertNotNull(firstReadAt);
             settings.markNoticeRead(otherAuth, markRead).block(DEADLINE);
             assertEquals(firstReadAt, readTime.block(DEADLINE));
+            assertEquals(firstReadAt, settings.inbox(otherAuth, scope).block(DEADLINE).getFirst().readAt());
+            String review = RUN + "-inbox-review";
+            String reviewNotice = ContentDigests.sha256(review);
+            scopeSql(scope, """
+                    INSERT INTO arte_article_review (id, tenant_id, workspace_id, article_id, revision_no,
+                        requester, reviewer, instruction, state, version, updated_at)
+                    VALUES (:review, :tenant, :workspace, :article, 1, :subject, :subject, '', 'PENDING', 1, UTC_TIMESTAMP(6))
+                    """).bind("review", review).bind("article", article).bind("subject", subject).then().then(scopeSql(scope, """
+                    INSERT INTO arte_article_inbox (id, tenant_id, workspace_id, article_id, recipient, kind, reference_id, created_at)
+                    VALUES (:id, :tenant, :workspace, :article, :recipient, 'REVIEW_REQUEST', :review, UTC_TIMESTAMP(6))
+                    """).bind("id", reviewNotice).bind("article", article).bind("recipient", other).bind("review", review).then()).block(DEADLINE);
+            assertEquals(List.of(noticeId), settings.inbox(otherAuth, scope).block(DEADLINE).stream()
+                    .map(com.arte.article.contract.ArticleGovernance.NoticeView::id).toList());
+            scopeSql(scope, """
+                    UPDATE arte_article_review SET reviewer = :reviewer WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :review
+                    """).bind("review", review).bind("reviewer", other).then().block(DEADLINE);
+            assertEquals(Set.of(noticeId, reviewNotice), settings.inbox(otherAuth, scope).block(DEADLINE).stream()
+                    .map(com.arte.article.contract.ArticleGovernance.NoticeView::id).collect(java.util.stream.Collectors.toSet()));
+            db.sql("DELETE FROM arte_article_inbox WHERE id = :id").bind("id", reviewNotice).then().block(DEADLINE);
 
             var reply = new CommandMeta(RUN + "-discussion-reply", RUN);
             var posted = service.replyToThread(otherAuth, reply, target, thread, 0, "回复").block(DEADLINE);
@@ -1362,6 +1384,7 @@ class R2dbcMySqlIT {
                     .bind("profile", json.write(muted)).then().block(DEADLINE);
             service.replyToThread(auth, new CommandMeta(RUN + "-discussion-muted", RUN), target, thread, 1, mention).block(DEADLINE);
             assertEquals(2L, countOrganizationRows("arte_article_inbox", "article_id", article));
+            assertTrue(settings.inbox(otherAuth, scope).block(DEADLINE).isEmpty());
             var tail = queries.notices(auth, target, null).block(DEADLINE);
             Flux.range(0, 51).concatMap(index -> scopeSql(scope, """
                     INSERT INTO arte_article_notice (tenant_id, workspace_id, article_id, kind, created_at)
@@ -1371,6 +1394,33 @@ class R2dbcMySqlIT {
             assertEquals(50, eventPage.items().size());
             assertEquals(eventPage.items().getLast().sequence(), eventPage.next());
             assertEquals(1, queries.notices(auth, target, eventPage.next()).block(DEADLINE).items().size());
+            String source = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-reminder-source", RUN), scope, null,
+                    "引用来源", ResourceAclIntegrationTest.articleDocument("来源正文"))).block(DEADLINE).value().articleId();
+            scopeSql(scope, """
+                    INSERT INTO arte_article_maintenance (tenant_id, workspace_id, article_id, owner_id, applicability,
+                        verified_revision, verified_at, due_at, version)
+                    VALUES (:tenant, :workspace, :article, :subject, '', 1, '2025-01-01', '2025-06-01', 1)
+                    """).bind("article", article).bind("subject", subject).then().then(scopeSql(scope, """
+                    INSERT INTO arte_article_reference (id, tenant_id, workspace_id, article_id, article_revision, source_id,
+                        source_revision, created_at)
+                    VALUES (:id, :tenant, :workspace, :article, 1, :source, 1, UTC_TIMESTAMP(6))
+                    """).bind("id", RUN + "-reminder-reference").bind("article", article).bind("source", source).then()).block(DEADLINE);
+            service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-reminder-revise", RUN), scope, source, 1,
+                    ArticleContracts.SaveReason.MANUAL_SAVE, "引用来源", ResourceAclIntegrationTest.articleDocument("修订正文"))).block(DEADLINE);
+            assertEquals("inbox rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    settings.inbox(auth, scope).then(Mono.error(new IllegalStateException("inbox rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(2L, countOrganizationRows("arte_article_inbox", "article_id", article));
+            var reminders = settings.inbox(auth, scope).block(DEADLINE);
+            assertEquals(Set.of("MAINTENANCE_DUE", "SOURCE_CHANGED", "COMMENT_REPLY"),
+                    reminders.stream().map(notice -> notice.kind().name()).collect(java.util.stream.Collectors.toSet()));
+            assertTrue(reminders.stream().allMatch(notice -> "批注".equals(notice.title())));
+            scopeSql(scope, """
+                    UPDATE arte_article_maintenance SET due_at = '2025-07-01'
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article
+                    """).bind("article", article).then().block(DEADLINE);
+            settings.processMaintenanceReminders().block(FIXTURE_DEADLINE);
+            assertEquals(5L, countOrganizationRows("arte_article_inbox", "article_id", article));
+            assertEquals(4, settings.inbox(auth, scope).block(DEADLINE).size());
 
             scopeSql(scope, """
                     UPDATE arte_platform_workspace_member SET state = 1
@@ -1381,12 +1431,15 @@ class R2dbcMySqlIT {
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.notices(otherAuth, target, watermark.next()).block(DEADLINE)).code());
             assertTrue(queries.feed(otherAuth, feedScope, favorites, null, null).block(DEADLINE).items().isEmpty());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> settings.inbox(otherAuth, scope).block(DEADLINE)).getCode());
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_inbox", "arte_article_writing_profile",
+                            "arte_article_reference", "arte_article_maintenance", "arte_article_review",
                             "arte_article_comment", "arte_article_comment_thread", "arte_article_notice", "arte_article_search_work", "arte_article_search_scope",
                             "arte_article_personal", "arte_article_location", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
