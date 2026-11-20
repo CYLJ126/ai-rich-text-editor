@@ -11330,6 +11330,60 @@ class R2dbcMySqlIT {
                 """).bind("run", key).bind("until", leaseUntil).mapValue(Long.class).one().block(DEADLINE);
     }
 
+    @Test
+    void nativeToolRunLeaseFencesWorkersAndPreservesWakeupDuringPark() {
+        String id = RUN + "-lease-run";
+        String key = CanonicalJson.key(id);
+        var owner = new ExecutionOwner(RUN + "-lease-tenant", RUN + "-lease-workspace", RUN + "-lease-owner");
+        var codec = new JacksonExecutionRecordCodec();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, null);
+        var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        var run = new ToolChatRun(id, owner, ToolChatRun.State.ACCEPTED, 0,
+                new ToolChatRun.Checkpoint(0, ToolChatRun.Phase.READY_MODEL, List.of()), 0, 0, null, null, now, now);
+        String snapshot = codec.encode(run);
+        try {
+            db.sql("""
+                    INSERT INTO arte_ai_tool_chat_run (run_key, owner_key, idempotency_key, submission_digest,
+                        input_digest, input_snapshot, state_digest, state_snapshot, version, deadline)
+                    VALUES (:id, :owner, :id, :id, :id, '{}', :digest, :snapshot, 0, :deadline)
+                    """).bind("id", key).bind("owner", CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                    .bind("digest", CanonicalJson.sha256(snapshot)).bind("snapshot", snapshot)
+                    .bind("deadline", now.plus(Duration.ofMinutes(10)).toEpochMilli()).then()
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_tool_chat_run_work (run_key, available_at, enabled, worker_id, lease_until, fence, signal_version)
+                            VALUES (:id, 0, TRUE, '', 0, 0, 0)
+                            """).bind("id", key).then()).block(FIXTURE_DEADLINE);
+
+            var leaseWindow = Duration.ofMinutes(1);
+            var candidates = Mono.zip(runs.claim(RUN + "-worker-a", 1, leaseWindow), runs.claim(RUN + "-worker-b", 1, leaseWindow))
+                    .map(claims -> java.util.stream.Stream.concat(claims.getT1().stream(), claims.getT2().stream())
+                            .filter(lease -> id.equals(lease.runId())).toList()).block(FIXTURE_DEADLINE);
+            assertEquals(1, candidates.size());
+            var first = candidates.getFirst();
+            assertEquals(1L, first.fence());
+            assertEquals(0L, first.signalVersion());
+
+            var renewed = runs.renew(first, leaseWindow).block(FIXTURE_DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, renewed.code());
+            assertEquals(first.fence(), renewed.value().fence());
+            assertFalse(renewed.value().until().isBefore(first.until()));
+            assertEquals(StoreOutcome.applied(run), runs.wake(owner, id).block(FIXTURE_DEADLINE));
+            assertEquals(StoreOutcome.applied(renewed.value()), runs.park(renewed.value(), leaseWindow).block(FIXTURE_DEADLINE));
+
+            var second = runs.claim(RUN + "-worker-c", 1, leaseWindow).block(FIXTURE_DEADLINE).stream()
+                    .filter(lease -> id.equals(lease.runId())).findFirst().orElseThrow();
+            assertEquals(first.fence() + 1, second.fence());
+            assertEquals(first.signalVersion() + 1, second.signalVersion());
+            assertEquals(StoreOutcome.Code.LEASE_LOST, runs.renew(first, leaseWindow).block(FIXTURE_DEADLINE).code());
+            assertEquals(StoreOutcome.Code.LEASE_LOST, runs.park(first, Duration.ZERO).block(FIXTURE_DEADLINE).code());
+            assertEquals(run, runs.find(owner, id).block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_ai_tool_chat_run_work WHERE run_key = :id").bind("id", key).then()
+                    .then(db.sql("DELETE FROM arte_ai_tool_chat_run WHERE run_key = :id").bind("id", key).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
     private Mono<Void> clearToolRun(String runId) {
         String key = CanonicalJson.key(runId);
         return db.sql("DELETE FROM arte_ai_tool_chat_budget_allocation WHERE run_key = :id").bind("id", key).then()

@@ -23,16 +23,19 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.function.Tuples;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import static com.arte.ainew.pojo.execution.StoreOutcome.Code.LEASE_LOST;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.OWNER_MISMATCH;
 import static com.arte.ainew.serialization.CanonicalJson.key;
@@ -113,8 +116,14 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
     }
 
     private ToolChatRun state(ExecutionOwner owner, StoredState stored) {
+        var run = state(stored);
+        if (!owner.equals(run.owner())) throw new IllegalStateException("Run owner mismatch");
+        return run;
+    }
+
+    private ToolChatRun state(StoredState stored) {
         var run = decode(stored.payload(), stored.digest(), ToolChatRun.class);
-        if (!stored.run().equals(key(run.runId())) || !owner.equals(run.owner()) || stored.version() != run.version()) {
+        if (!stored.run().equals(key(run.runId())) || stored.version() != run.version()) {
             throw new IllegalStateException("Run index mismatch");
         }
         return run;
@@ -246,17 +255,101 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
 
     @Override
     public Mono<List<ToolChatCommands.Lease>> claim(String workerId, int limit, Duration leaseDuration) {
-        return writes.claim(workerId, limit, leaseDuration);
+        ContractChecks.id(workerId, "Run worker");
+        ContractChecks.range(limit, "claim limit", 1, 32);
+        long millis = leaseMillis(leaseDuration);
+        // 候选按到期顺序选取，取得多个根行锁时始终按主键顺序。
+        return transactions.required(() -> budgets.databaseTime().flatMapMany(now -> database.sql("""
+                        SELECT run_key FROM arte_ai_tool_chat_run_work WHERE enabled = TRUE
+                          AND available_at <= :now AND lease_until <= :now
+                        ORDER BY available_at, run_key LIMIT :limit
+                        """).bind("now", now.toEpochMilli()).bind("limit", limit).mapValue(String.class).all())
+                .collectSortedList().flatMapMany(Flux::fromIterable)
+                .concatMap(run -> claim(run, workerId, millis), 1).collectList().map(List::copyOf));
+    }
+
+    private Mono<ToolChatCommands.Lease> claim(String run, String worker, long millis) {
+        return database.sql("""
+                SELECT run_key, owner_key, version, state_digest, state_snapshot
+                FROM arte_ai_tool_chat_run WHERE run_key = :run FOR UPDATE
+                """).bind("run", run).map((row, metadata) -> Tuples.of(row.get("owner_key", String.class), storedState(row)))
+                .one().flatMap(root -> work(run).flatMap(work -> budgets.databaseTime().flatMap(now -> {
+                    long time = now.toEpochMilli();
+                    if (!work.enabled() || work.availableAt() > time || work.leaseUntil() > time) return Mono.empty();
+                    return Mono.fromCallable(() -> state(root.getT2())).subscribeOn(Schedulers.boundedElastic()).flatMap(current -> {
+                        if (!root.getT1().equals(ownerKey(current.owner()))) throw new IllegalStateException("Run owner mismatch");
+                        if (current.state().terminal()) throw new IllegalStateException("Terminal Run has enabled work");
+                        long fence = Math.incrementExact(work.fence());
+                        Instant until = Instant.ofEpochMilli(Math.addExact(time, millis));
+                        var lease = new ToolChatCommands.Lease(current.runId(), current.owner(), worker, fence, work.signalVersion(), until);
+                        return writeOne(database.sql("""
+                                UPDATE arte_ai_tool_chat_run_work SET worker_id = :worker, lease_until = :until, fence = :fence
+                                WHERE run_key = :run
+                                """).bind("worker", worker).bind("until", until.toEpochMilli()).bind("fence", fence).bind("run", run))
+                                .thenReturn(lease);
+                    });
+                })));
     }
 
     @Override
     public Mono<StoreOutcome<ToolChatCommands.Lease>> renew(ToolChatCommands.Lease lease, Duration duration) {
-        return writes.renew(lease, duration);
+        long millis = leaseMillis(duration);
+        return useLease(lease, locked -> {
+            long until = Math.max(locked.work().leaseUntil(), Math.addExact(locked.now(), millis));
+            var renewed = new ToolChatCommands.Lease(lease.runId(), lease.owner(), lease.workerId(), lease.fence(), lease.signalVersion(),
+                    Instant.ofEpochMilli(until));
+            if (until == locked.work().leaseUntil()) return Mono.just(renewed);
+            return writeOne(database.sql("UPDATE arte_ai_tool_chat_run_work SET lease_until = :until WHERE run_key = :run")
+                    .bind("until", until).bind("run", runKey(lease.runId()))).thenReturn(renewed);
+        });
     }
 
     @Override
     public Mono<StoreOutcome<ToolChatCommands.Lease>> park(ToolChatCommands.Lease lease, Duration delay) {
-        return writes.park(lease, delay);
+        ContractChecks.require(!delay.isNegative() && delay.compareTo(Duration.ofMinutes(1)) <= 0, "Invalid Run park delay");
+        return useLease(lease, locked -> {
+            long due = locked.work().signalVersion() > lease.signalVersion() ? locked.now()
+                    : Math.min(locked.deadline(), Math.addExact(locked.now(), delay.toMillis()));
+            return writeOne(database.sql("""
+                    UPDATE arte_ai_tool_chat_run_work SET available_at = :due, worker_id = '', lease_until = 0 WHERE run_key = :run
+                    """).bind("due", due).bind("run", runKey(lease.runId()))).thenReturn(lease);
+        });
+    }
+
+    private Mono<StoreOutcome<ToolChatCommands.Lease>> useLease(ToolChatCommands.Lease lease,
+                                                               Function<LockedLease, Mono<ToolChatCommands.Lease>> operation) {
+        String run = runKey(lease.runId());
+        return transactions.required(() -> database.sql("""
+                        SELECT deadline FROM arte_ai_tool_chat_run WHERE run_key = :run AND owner_key = :owner FOR UPDATE
+                        """).bind("run", run).bind("owner", ownerKey(lease.owner())).mapValue(Long.class).one()
+                .switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
+                .flatMap(deadline -> work(run).switchIfEmpty(Mono.error(() -> rejected(LEASE_LOST)))
+                        .flatMap(work -> budgets.databaseTime().flatMap(now -> {
+                            long time = now.toEpochMilli();
+                            if (!holds(work, lease, time)) return Mono.error(() -> rejected(LEASE_LOST));
+                            return operation.apply(new LockedLease(work, deadline, time));
+                        }))).map(StoreOutcome::applied))
+                .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    private Mono<Work> work(String run) {
+        return database.sql("""
+                SELECT enabled, available_at, lease_until, worker_id, fence, signal_version
+                FROM arte_ai_tool_chat_run_work WHERE run_key = :run FOR UPDATE
+                """).bind("run", run).map((row, metadata) -> new Work(Boolean.TRUE.equals(row.get("enabled", Boolean.class)),
+                        row.get("available_at", Long.class), row.get("lease_until", Long.class), row.get("worker_id", String.class),
+                        row.get("fence", Long.class), row.get("signal_version", Long.class))).one();
+    }
+
+    private static boolean holds(Work work, ToolChatCommands.Lease lease, long now) {
+        return work.enabled() && work.fence() == lease.fence() && work.workerId().equals(lease.workerId())
+                && lease.signalVersion() <= work.signalVersion() && work.leaseUntil() > now;
+    }
+
+    private static long leaseMillis(Duration duration) {
+        ContractChecks.require(duration.compareTo(Duration.ofMillis(1)) >= 0 && duration.compareTo(Duration.ofMinutes(1)) <= 0,
+                "Run lease must be within 1 ms and 1 minute");
+        return duration.toMillis();
     }
 
     @Override
@@ -360,5 +453,23 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
      * @since 2026/11/21 05:42 ✾
      */
     private record StoredStep(String child, String digest, String payload) {
+    }
+
+    /**
+     * 根 Run 行锁下读取的待办、租约及唤醒信号。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 06:10 ✾
+     */
+    private record Work(boolean enabled, long availableAt, long leaseUntil, String workerId, long fence, long signalVersion) {
+    }
+
+    /**
+     * 写事务内复核后的工作租约及数据库时间边界。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 06:12 ✾
+     */
+    private record LockedLease(Work work, long deadline, long now) {
     }
 }
