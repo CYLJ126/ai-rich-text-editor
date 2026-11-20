@@ -5,6 +5,7 @@ import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
+import com.arte.app.platform.workspace.R2dbcMembershipManagementService.MemberRow;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.StrictPlatformRequest;
@@ -105,9 +106,6 @@ public class MembershipGovernanceController {
                                 String targetDisplayName, String targetName, Integer role, int state,
                                 Instant expiresAt, long version, String tenantName, Integer tenantType,
                                 String hostDisplayName, String inviterDisplayName, String sharingBoundary) {
-    }
-
-    public record MemberRow(String memberId, String subjectId, String displayName, int role, int state, long version) {
     }
 
     public record TenantPage(@NotBlank @Size(max = 256) String tenantId, @Min(1) Long current,
@@ -227,14 +225,14 @@ public class MembershipGovernanceController {
 
     @PostMapping("/listTenantMembers")
     public Mono<ResultContext<PageResult<MemberRow>>> tenantMembers(Authentication auth, @Valid @RequestBody TenantPage request, Locale locale) {
-        return call(auth, locale, actor -> service.listMembers(actor, request.tenantId(), page(request.current(), request.size()))
-                .map(v -> new MemberRow(v.memberId(), v.subjectId(), name(v.subjectId()), v.role().getValue(), v.state().getValue(), v.version())));
+        return membershipManagement.listTenantMembers(auth, request.tenantId(), page(request.current(), request.size()))
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listWorkspaceMembers")
     public Mono<ResultContext<PageResult<MemberRow>>> workspaceMembers(Authentication auth, @Valid @RequestBody SpacePage request, Locale locale) {
-        return call(auth, locale, actor -> service.listMembers(actor, request.scope(), page(request.current(), request.size()))
-                .map(v -> new MemberRow(v.memberId(), v.subjectId(), name(v.subjectId()), v.role().getValue(), v.state().getValue(), v.version())));
+        return membershipManagement.listWorkspaceMembers(auth, request.scope(), page(request.current(), request.size()))
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale));
     }
 
     private InvitationRow invitationRow(String id, String tenantId, Scope scope, String target, Integer role,

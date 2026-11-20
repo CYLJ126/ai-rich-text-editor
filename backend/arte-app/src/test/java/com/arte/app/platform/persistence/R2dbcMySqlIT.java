@@ -5664,6 +5664,17 @@ class R2dbcMySqlIT {
                             WHERE tenant_id = :tenant AND id = :workspace
                             """).bind("id", spaceMember).bind("subject", target).bind("digest", ContentDigests.sha256(target)).then())
                     .block(FIXTURE_DEADLINE);
+            var second = new PageQuery(2, 1);
+            var tenantMembers = service.listTenantMembers(auth, scope.tenantId(), second).block(DEADLINE);
+            assertEquals(2L, tenantMembers.total());
+            assertEquals(tenantMember, tenantMembers.records().getFirst().memberId());
+            assertEquals(TARGET, tenantMembers.records().getFirst().displayName());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    service.listTenantMembers(targetAuth, scope.tenantId(), second).block(DEADLINE)).getCode());
+            var workspaceMembers = service.listWorkspaceMembers(auth, scope, second).block(DEADLINE);
+            assertEquals(2L, workspaceMembers.total());
+            assertEquals(spaceMember, workspaceMembers.records().getFirst().memberId());
+            assertEquals(TARGET, workspaceMembers.records().getFirst().displayName());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> service.changeTenantRole(auth,
                     new TenantCommands.ChangeTenantMemberRole(tenantMeta, scope.tenantId(), tenantMember, 4, 0, TenantRoleEnum.GUEST))
                     .block(DEADLINE)).getCode());
@@ -5673,6 +5684,10 @@ class R2dbcMySqlIT {
             var organization = service.changeTenantRole(auth, promote).block(DEADLINE);
             assertEquals(TenantRoleEnum.ADMIN, organization.value().role());
             assertEquals(5L, organization.resultVersion());
+            assertEquals(TenantRoleEnum.ADMIN.getValue(), service.listTenantMembers(targetAuth, scope.tenantId(), second)
+                    .block(DEADLINE).records().getFirst().role());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    service.listWorkspaceMembers(targetAuth, scope, second).block(DEADLINE)).getCode());
             assertEquals(CommandDeliveryEnum.REPLAYED, service.changeTenantRole(auth, promote).block(DEADLINE).delivery());
             assertEquals("rollback role update", assertThrows(IllegalStateException.class,
                     () -> transactions.required(() -> service.changeWorkspaceRole(auth, upgrade)
@@ -5706,6 +5721,7 @@ class R2dbcMySqlIT {
                     new ChangeMemberRole(new CommandMeta(RUN + "-role-admin", RUN), scope, spaceMember, 7, 1, WorkspaceRoleEnum.ADMIN))
                     .block(DEADLINE)).getCode());
             db.sql("UPDATE arte_platform_workspace_member SET version = 8 WHERE id = :id").bind("id", spaceMember).then().block(DEADLINE);
+            assertEquals(8L, service.listWorkspaceMembers(auth, scope, second).block(DEADLINE).records().getFirst().version());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> service.changeWorkspaceRole(auth, upgrade).block(DEADLINE)).getCode());
         } finally {

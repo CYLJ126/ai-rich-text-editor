@@ -25,6 +25,8 @@ import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
+import com.arte.core.pojo.platform.PageQuery;
+import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
@@ -46,6 +48,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
@@ -60,7 +63,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_MEMBER_M
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_OWNER_TRANSFER;
 
 /**
- * 在同一 R2DBC 事务中复核租户和工作区成员治理权限，提交成员、授权代次和幂等回执。
+ * 在 R2DBC 事务内核验成员治理权限，查询成员列表或提交成员、授权代次与幂等回执。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 17:25 ✾
@@ -100,6 +103,46 @@ public final class R2dbcMembershipManagementService {
         this.effects = new R2dbcWorkspaceMutationEffects(database, transactions, outbox, ids, clock);
         this.ids = ids;
         this.clock = clock;
+    }
+
+    public Mono<PageResult<MemberRow>> listTenantMembers(Authentication authentication, String tenant, PageQuery page) {
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> tenantManager(current.actor().principal(), tenant)
+                .then(members(new CommandScope(tenant, null), page))));
+    }
+
+    public Mono<PageResult<MemberRow>> listWorkspaceMembers(Authentication authentication, Scope scope, PageQuery page) {
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> workspaceManager(current.actor().principal(), scope)
+                .then(members(new CommandScope(scope.tenantId(), scope.workspaceId()), page))));
+    }
+
+    private Mono<PageResult<MemberRow>> members(CommandScope scope, PageQuery page) {
+        long offset = Math.multiplyExact(page.current() - 1, page.size());
+        String range = scope.workspaceId() == null ? " FROM arte_platform_tenant_member WHERE tenant_id = :tenant"
+                : " FROM arte_platform_workspace_member WHERE tenant_id = :tenant AND workspace_id = :workspace";
+        return memberQuery("SELECT COUNT(*)" + range, scope).mapValue(Long.class).one().flatMap(total ->
+                memberQuery("SELECT id, subject_id, role, state, version" + range + " ORDER BY id LIMIT :size OFFSET :offset", scope)
+                        .bind("size", page.size()).bind("offset", offset).map((row, metadata) -> new MemberRow(row.get("id", String.class),
+                                row.get("subject_id", String.class), null, row.get("role", Integer.class),
+                                row.get("state", Integer.class), row.get("version", Long.class))).all().collectList()
+                        .flatMap(rows -> Flux.fromIterable(rows).concatMap(row -> identities.displayName(row.subjectId()).singleOptional()
+                                .map(name -> new MemberRow(row.memberId(), row.subjectId(), name.orElse(null), row.role(), row.state(), row.version())), 1)
+                                .collectList().map(visible -> new PageResult<>(page.current(), page.size(), total, visible))));
+    }
+
+    private DatabaseClient.GenericExecuteSpec memberQuery(String sql, CommandScope scope) {
+        var query = database.sql(sql).bind("tenant", scope.tenantId());
+        return scope.workspaceId() == null ? query : query.bind("workspace", scope.workspaceId());
+    }
+
+    /**
+     * 成员列表对外显示的角色、状态和当前可见的账户名称。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 09:17 ✾
+     */
+    public record MemberRow(String memberId, String subjectId, String displayName, int role, int state, long version) {
     }
 
     public Mono<CommandReceipt<TenantMemberView>> changeTenantRole(Authentication auth, TenantCommands.ChangeTenantMemberRole command) {

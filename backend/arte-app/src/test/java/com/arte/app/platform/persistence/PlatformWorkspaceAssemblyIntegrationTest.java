@@ -145,6 +145,14 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                                                                      DefaultMembershipGovernanceService members) {
             var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
             var management = mock(R2dbcMembershipManagementService.class);
+            when(management.listTenantMembers(nullable(Authentication.class), any(), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.listMembers(actor, call.<String>getArgument(1), call.getArgument(2))
+                            .map(view -> new R2dbcMembershipManagementService.MemberRow(view.memberId(), view.subjectId(),
+                                    identity.subjectName(view.subjectId()).orElse(null), view.role().getValue(), view.state().getValue(), view.version()))));
+            when(management.listWorkspaceMembers(nullable(Authentication.class), any(), any())).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.listMembers(actor, call.<Scope>getArgument(1), call.getArgument(2))
+                            .map(view -> new R2dbcMembershipManagementService.MemberRow(view.memberId(), view.subjectId(),
+                                    identity.subjectName(view.subjectId()).orElse(null), view.role().getValue(), view.state().getValue(), view.version()))));
             when(management.changeTenantRole(nullable(Authentication.class), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.changeMemberRole(actor,
                             call.<com.arte.core.pojo.workspace.TenantCommands.ChangeTenantMemberRole>getArgument(1))));
