@@ -62,12 +62,14 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
     private final PlatformPersistenceExecutor executor;
     private final ObjectProvider<MybatisPayloadPersistence> payloads;
     private final ObjectProvider<MybatisExecutionPersistence> executions;
+    private final ObjectProvider<R2dbcAssistantTrialStore> reactive;
     private final Clock clock;
 
     public PlatformAssistantExecutionAccess(JdbcAssistantStore store, JdbcTransactionRunner transactions,
                                             WorkspaceGovernanceLocks locks, AuthorizationService authorization, IdentityProvider identities,
                                             PlatformPersistenceExecutor executor, ObjectProvider<MybatisPayloadPersistence> payloads,
-                                            ObjectProvider<MybatisExecutionPersistence> executions, Clock clock) {
+                                            ObjectProvider<MybatisExecutionPersistence> executions, Clock clock,
+                                            ObjectProvider<R2dbcAssistantTrialStore> reactive) {
         this.store = store;
         this.transactions = transactions;
         this.locks = locks;
@@ -76,12 +78,14 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
         this.executor = executor;
         this.payloads = payloads;
         this.executions = executions;
+        this.reactive = reactive;
         this.clock = clock;
     }
 
     @Override
     public Mono<Prompt> resolve(ExecutionContext context, DefinitionRef profile) {
-        return executor.inTransaction(() -> published(context, profile, false));
+        var queries = reactive.getIfAvailable();
+        return queries == null ? executor.inTransaction(() -> published(context, profile, false)) : queries.resolvePublished(context, profile);
     }
 
     @Override

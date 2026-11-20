@@ -70,9 +70,10 @@ public class PlatformAssistantConfiguration {
                                                               @Qualifier("platformAuthorizationService") AuthorizationService authorization, IdentityProvider identity,
                                                               TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                                               PreferenceStore preferences, PlatformPersistenceExecutor executor, ObjectProvider<MybatisPayloadPersistence> payloads,
-                                                              ObjectProvider<MybatisExecutionPersistence> executions, @Qualifier("platformWorkspaceClock") Clock clock) {
+                                                              ObjectProvider<MybatisExecutionPersistence> executions, @Qualifier("platformWorkspaceClock") Clock clock,
+                                                              ObjectProvider<R2dbcAssistantTrialStore> reactive) {
         var locks = new WorkspaceGovernanceLocks(tx, tenants, workspaces, tenantMembers, members, preferences);
-        return new PlatformAssistantExecutionAccess(store, tx, locks, authorization, identity, executor, payloads, executions, clock);
+        return new PlatformAssistantExecutionAccess(store, tx, locks, authorization, identity, executor, payloads, executions, clock, reactive);
     }
 
     @Bean

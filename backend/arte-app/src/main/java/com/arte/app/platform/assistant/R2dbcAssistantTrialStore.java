@@ -13,7 +13,9 @@ import com.arte.ainew.pojo.assistant.Assistants.State;
 import com.arte.ainew.pojo.assistant.Assistants.Summary;
 import com.arte.ainew.pojo.assistant.Assistants.Trial;
 import com.arte.ainew.pojo.assistant.Assistants.TrialHistory;
+import com.arte.ainew.pojo.context.AssistantSource;
 import com.arte.ainew.pojo.context.ContextSnapshot;
+import com.arte.ainew.spi.assistant.AssistantContextAccess.Prompt;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.app.platform.ai.R2dbcContextSnapshotStore;
@@ -52,7 +54,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;
 import static com.arte.core.enums.ResultCodeEnum.*;
 
 /**
- * 同库响应式冻结助手试用草稿、输入与幂等凭证，支持受理前中断后的原键恢复。
+ * 同库响应式冻结助手试用输入，查询试用历史并读取会话指向的固定助手发布版本。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/20 00:37 ✾
@@ -134,41 +136,61 @@ public final class R2dbcAssistantTrialStore {
     public Mono<ConversationAssistant> conversationAssistant(ExecutionContext context, DefinitionRef profile) {
         if (profile == null || !"chat-profile".equals(profile.type())) return Mono.empty();
         var scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
-        long version = DefaultAssistantManager.parseVersion(profile.version());
         return transactions.required(() -> workspace(context).onErrorResume(AdmissionException.class, ignored -> Mono.empty()).singleOptional()
-                .flatMap(current -> database.sql("""
-                            SELECT r.assistant_id, r.state, r.version, r.created_by, p.schema_version, p.content_digest, p.display_name,
-                                   p.description, p.system_instruction, p.expected_output, p.example_prompts
-                            FROM arte_ai_assistant_resource r JOIN arte_ai_assistant_release p ON p.assistant_id = r.assistant_id
-                            WHERE r.tenant_id = :tenant AND r.workspace_id = :workspace AND r.chat_profile_id = :profile
-                              AND p.release_version = :version
-                            """ + (current.isPresent() ? " FOR SHARE" : "")).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
-                        .bind("profile", profile.id()).bind("version", version).map((row, metadata) -> {
-                            var content = content(row);
-                            if (row.get("schema_version", Integer.class) != 1
-                                    || !DefaultAssistantManager.contentDigest(content).equals(row.get("content_digest", String.class))) {
-                                throw new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "assistant-release");
-                            }
-                            var resource = descriptor(scope, row.get("assistant_id", String.class), row);
-                            return new PublishedSummary(resource, new Summary(resource.resource().resourceId(), content.displayName(),
-                                    content.description(), content.examplePrompts(), profile));
-                        }).one().flatMap(published -> {
+                .flatMap(current -> fixedRelease(scope, profile, current.isPresent()).flatMap(published -> {
                             var resource = published.resource();
-                            var available = State.ACTIVE.name().equals(resource.domainState()) && current.isPresent()
-                                    ? acl.allows(resource, current.get(), List.of(ASSISTANT_USE)).onErrorReturn(PlatformException.class, false)
-                                    : Mono.just(false);
-                            return available.map(allowed -> new ConversationAssistant(published.summary(), allowed,
+                            var content = published.content();
+                            var summary = new Summary(resource.resource().resourceId(), content.displayName(), content.description(),
+                                    content.examplePrompts(), profile);
+                            var available = current.map(workspace -> canUseRelease(resource, workspace)).orElseGet(() -> Mono.just(false));
+                            return available.map(allowed -> new ConversationAssistant(summary, allowed,
                                     State.DISABLED.name().equals(resource.domainState())));
                         })));
     }
 
+    public Mono<Prompt> resolvePublished(ExecutionContext context, DefinitionRef profile) {
+        if (profile == null || !"chat-profile".equals(profile.type())) return Mono.error(() -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
+        return transactions.required(() -> workspace(context).flatMap(workspace -> fixedRelease(workspace.workspace().scope(), profile, true)
+                .flatMap(published -> canUseRelease(published.resource(), workspace).filter(Boolean::booleanValue).map(ignored -> {
+                    var assistant = published.resource().resource().resourceId();
+                    var source = new AssistantSource(assistant, profile, null, published.draftRevision(), published.digest(),
+                            published.content().displayName(), null);
+                    return new Prompt(source, PlatformAssistantExecutionAccess.instruction(published.content()));
+                }))).switchIfEmpty(Mono.error(() -> new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE))));
+    }
+
+    private Mono<Boolean> canUseRelease(ResourceDescriptor resource, WorkspaceSnapshot workspace) {
+        return State.ACTIVE.name().equals(resource.domainState())
+                ? acl.allows(resource, workspace, List.of(ASSISTANT_USE)).onErrorReturn(PlatformException.class, false)
+                : Mono.just(false);
+    }
+
+    private Mono<PublishedRelease> fixedRelease(Scope scope, DefinitionRef profile, boolean current) {
+        return database.sql("""
+                        SELECT r.assistant_id, r.state, r.version, r.created_by, p.schema_version, p.content_digest, p.display_name,
+                               p.description, p.system_instruction, p.expected_output, p.example_prompts, p.source_draft_revision
+                        FROM arte_ai_assistant_resource r JOIN arte_ai_assistant_release p ON p.assistant_id = r.assistant_id
+                        WHERE r.tenant_id = :tenant AND r.workspace_id = :workspace AND r.chat_profile_id = :profile
+                          AND p.release_version = :version
+                        """ + (current ? " FOR SHARE" : "")).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
+                .bind("profile", profile.id()).bind("version", DefaultAssistantManager.parseVersion(profile.version())).map((row, metadata) -> {
+                    var content = content(row);
+                    String digest = row.get("content_digest", String.class);
+                    if (row.get("schema_version", Integer.class) != 1 || !DefaultAssistantManager.contentDigest(content).equals(digest)) {
+                        throw new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "assistant-release");
+                    }
+                    var resource = descriptor(scope, row.get("assistant_id", String.class), row);
+                    return new PublishedRelease(resource, content, row.get("source_draft_revision", Long.class), digest);
+                }).one();
+    }
+
     /**
-     * 会话固定助手的历史摘要与当前资源事实。
+     * 会话绑定的固定发布内容及当前助手资源事实。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/20 09:09 ✾
      */
-    private record PublishedSummary(ResourceDescriptor resource, Summary summary) {
+    private record PublishedRelease(ResourceDescriptor resource, Content content, long draftRevision, String digest) {
     }
 
     private Mono<WorkspaceSnapshot> workspace(ExecutionContext context) {

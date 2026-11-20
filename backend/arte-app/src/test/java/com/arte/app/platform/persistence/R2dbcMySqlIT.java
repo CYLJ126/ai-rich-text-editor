@@ -168,6 +168,7 @@ import com.arte.app.platform.article.R2dbcArticleWritingQueries;
 import com.arte.app.platform.article.R2dbcArticleSourceAuthorization;
 import com.arte.app.platform.assistant.R2dbcAssistantDispatchAccess;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
+import com.arte.app.platform.assistant.PlatformAssistantExecutionAccess;
 import com.arte.article.contract.ArticleWriting;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleCanvasService;
@@ -177,6 +178,7 @@ import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.core.enums.access.GrantSourceEnum;
+import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.access.GrantStateEnum;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
 import com.arte.core.enums.access.ResourceVisibilityEnum;
@@ -2761,6 +2763,8 @@ class R2dbcMySqlIT {
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var store = new R2dbcAssistantTrialStore(db, transactions, identities, json, Clock.systemUTC(),
                 new R2dbcContextSnapshotStore(db, transactions, codec), reads, reads);
+        var executionAccess = new PlatformAssistantExecutionAccess(null, null, null, null, null, null, null, null, Clock.systemUTC(),
+                new StaticListableBeanFactory(Map.of("trials", store)).getBeanProvider(R2dbcAssistantTrialStore.class));
         var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         var context = new ExecutionContext(RUN + "-trial-execution", RUN, new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(),
                 Set.of("ai:invoke"), RUN), now.plusSeconds(120), null, null, RUN, RUN + "-trial-command");
@@ -2855,7 +2859,13 @@ class R2dbcMySqlIT {
                             assertEquals(content.displayName(), published.summary().displayName());
                             assertTrue(published.available());
                             assertFalse(published.disabled());
-                            return db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", useGrantId).then()
+                            return executionAccess.resolve(context, profile).doOnNext(prompt -> {
+                                        assertEquals(profile, prompt.source().profile());
+                                        assertEquals(source.contentDigest(), prompt.source().contentDigest());
+                                        assertTrue(prompt.instruction().contains(content.systemInstruction()));
+                                        assertTrue(prompt.instruction().contains(content.expectedOutput()));
+                                    }).switchIfEmpty(Mono.error(new AssertionError("The fixed assistant prompt was not resolved")))
+                                    .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", useGrantId).then())
                                     .then(store.conversationAssistant(context, profile)).doOnNext(revoked -> {
                                         assertFalse(revoked.available());
                                         assertFalse(revoked.disabled());
@@ -2866,7 +2876,11 @@ class R2dbcMySqlIT {
                                         assertFalse(disabled.available());
                                         assertTrue(disabled.disabled());
                                         assertEquals(published.summary(), disabled.summary());
-                                    });
+                                    }).then(executionAccess.resolve(context, profile).map(prompt -> false)
+                                            .onErrorResume(AdmissionException.class, denied -> {
+                                                assertEquals(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE, denied.getResultCode());
+                                                return Mono.just(true);
+                                            })).doOnNext(denied -> assertTrue(denied, "A disabled assistant cannot resolve its execution prompt"));
                         }).switchIfEmpty(Mono.error(new AssertionError("The historical assistant summary was not returned")))
                         .then(Mono.error(new IllegalStateException("rollback trial fixture")))).block(FIXTURE_DEADLINE));
         assertEquals("rollback trial fixture", rollback.getMessage());
