@@ -3,7 +3,6 @@ package com.arte.app.api.rbac;
 
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.arte.app.pojo.rbac.UserDto;
-import com.arte.app.pojo.rbac.param.RoleParam;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.core.pojo.PageView;
 import reactor.core.publisher.Mono;
@@ -38,14 +37,6 @@ public interface UserService extends IService<UserDto> {
     Collection<String> getDepartments(UserParam user);
 
     Collection<String> getGroups(UserParam user);
-
-    /**
-     * 分配当前角色给对应用户
-     *
-     * @param param 请求参数
-     * @return 是否分配成功
-     */
-    Boolean assignRoleToUsers(RoleParam param);
 
     /**
      * 操作权限变动时，取消相关用户对应权限

@@ -332,16 +332,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
         return Collections.emptyList();
     }
 
-    @Transactional(rollbackFor = Throwable.class)
-    @Override
-    public Boolean assignRoleToUsers(RoleParam param) {
-        if (param.getAssignOrCancel()) {
-            return innerAssignRoleToUsers(param);
-        } else {
-            return cancelRoleToUsers(param);
-        }
-    }
-
     @Transactional(rollbackFor = Exception.class)
     @Override
     public void cancelOperationsToUser(Collection<String> userNames, Collection<String> operationCodes) {
@@ -364,52 +354,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
         updateWrapper.set(UserPo.COL_PASSWORD, bCryptPasswordEncoder.encode(userParam.getNewPassword()))
                 .eq(UserPo.COL_USER_NAME, userParam.getUserName());
         return update(updateWrapper);
-    }
-
-    private boolean innerAssignRoleToUsers(RoleParam param) {
-        List<String> userNames = param.getUserNames();
-        List<RbacRelationDto> relations = new ArrayList<>(userNames.size());
-        userNames.forEach(userName -> {
-            UserDto user = getByName(userName);
-            if (Objects.isNull(user)) {
-                return;
-            }
-            Set<String> existsRoles = new HashSet<>(user.getRoles());
-            if (!existsRoles.contains(param.getRoleCode())) {
-                RbacRelationDto relation = new RbacRelationDto();
-                relation.setTarget(param.getRoleCode()).setSource(userName).setBindingType(RbacRelationEnum.USER_TO_ROLE);
-                relations.add(relation);
-            }
-        });
-        // 将用户-角色的关系更新到数据库
-        if (relations.isEmpty()) return false;
-        boolean result = rbacRelationService.saveBatch(relations);
-        if (result) caches.record(CacheTypeEnum.USER);
-        return result;
-    }
-
-    private boolean cancelRoleToUsers(RoleParam param) {
-        List<String> userNames = param.getUserNames();
-        Set<String> usersToRoleToDelete = new HashSet<>(userNames.size());
-        userNames.forEach(userName -> {
-            UserDto user = getByName(userName);
-            if (Objects.isNull(user)) {
-                return;
-            }
-            Set<String> existsRoles = new HashSet<>(user.getRoles());
-            if (existsRoles.contains(param.getRoleCode())) {
-                usersToRoleToDelete.add(userName);
-            }
-        });
-        if (usersToRoleToDelete.isEmpty()) return false;
-        // 将用户-角色的关系从数据库中删除
-        QueryWrapper<RbacRelationDto> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq(RbacRelationPo.COL_TARGET, param.getRoleCode());
-        queryWrapper.in(RbacRelationPo.COL_SOURCE, usersToRoleToDelete);
-        queryWrapper.eq(RbacRelationPo.COL_BINDING_TYPE, RbacRelationEnum.USER_TO_ROLE);
-        boolean result = rbacRelationService.remove(queryWrapper);
-        if (result) caches.record(CacheTypeEnum.USER);
-        return result;
     }
 
     private static QueryWrapper<UserDto> getQueryWrapper(UserParam param) {

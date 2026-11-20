@@ -6,7 +6,6 @@ import com.arte.core.i18n.MessageUtils;
 
 import cn.hutool.core.lang.Assert;
 import com.arte.app.api.rbac.RoleService;
-import com.arte.app.api.rbac.UserService;
 import com.arte.app.api.rbac.RbacRelationService;
 import com.arte.app.common.enums.RbacRelationEnum;
 import com.arte.app.pojo.rbac.RoleDto;
@@ -43,9 +42,6 @@ public class RoleController {
 
     @Resource
     private RoleService roleService;
-
-    @Resource
-    private UserService userService;
 
     @Resource
     private RbacRelationService rbacRelationService;
@@ -94,9 +90,9 @@ public class RoleController {
 
     @PostMapping("/assignRoleToUsers")
     @PreAuthorize("@pcs.check('role:update')")
-    public ResultContext<Boolean> assignRoleToUsers(@RequestBody RoleParam param) {
+    public Mono<ResultContext<Boolean>> assignRoleToUsers(Authentication authentication, @RequestBody RoleParam param, Locale locale) {
         Assert.notBlank(param.getRoleCode(), MessageUtils.get("error.field.roleCodeRequired"));
-        return ResultContext.wrap(param, userService::assignRoleToUsers);
+        return write(() -> rbacRelationService.assignRoleToUsers(authentication.getName(), param), locale);
     }
 
     @PostMapping("/assignMenusToRole")

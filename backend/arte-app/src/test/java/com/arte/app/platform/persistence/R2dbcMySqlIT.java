@@ -550,8 +550,29 @@ class R2dbcMySqlIT {
             var alreadyRemoved = Set.copyOf(EVENT_IDS);
             assertTrue(relations.replaceBindings(ACTOR, ROLE, List.of(), roleBinding).block(DEADLINE));
             assertEquals(alreadyRemoved, EVENT_IDS);
+
+            var reverse = new RoleParam().setRoleCode(ROLE).setUserNames(List.of(ACTOR, TARGET, TARGET, RUN + "-missing"))
+                    .setAssignOrCancel(true);
+            assertTrue(relations.assignRoleToUsers(ACTOR, reverse).block(DEADLINE));
+            assertEquals(List.of(ROLE), bindingTargets(TARGET, userBinding.getValue()));
+            assertFalse(relations.assignRoleToUsers(ACTOR, reverse).block(DEADLINE));
+            reverse.setAssignOrCancel(false);
+            db.sql("UPDATE arte_rbac_role SET status = '3' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
+            assertFalse(relations.assignRoleToUsers(ACTOR, reverse).block(DEADLINE));
+            assertEquals(List.of(ROLE), bindingTargets(TARGET, userBinding.getValue()));
+            db.sql("UPDATE arte_rbac_role SET status = '1' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
+            assertEquals("reverse rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    relations.assignRoleToUsers(ACTOR, reverse).then(Mono.error(new IllegalStateException("reverse rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(List.of(ROLE), bindingTargets(ACTOR, userBinding.getValue()));
+            assertEquals(List.of(ROLE), bindingTargets(TARGET, userBinding.getValue()));
+            assertTrue(relations.assignRoleToUsers(ACTOR, reverse).block(DEADLINE));
+            assertEquals(List.of(), bindingTargets(ACTOR, userBinding.getValue()));
+            assertEquals(List.of(), bindingTargets(TARGET, userBinding.getValue()));
+            assertFalse(relations.assignRoleToUsers(ACTOR, reverse).block(DEADLINE));
         } finally {
-            clearGrants().block(FIXTURE_DEADLINE);
+            db.sql("DELETE FROM arte_rbac_relation WHERE source = :source AND target = :role AND binding_type = 'user_to_role'")
+                    .bind("source", TARGET).bind("role", ROLE).then().then(clearGrants()).block(FIXTURE_DEADLINE);
         }
     }
 

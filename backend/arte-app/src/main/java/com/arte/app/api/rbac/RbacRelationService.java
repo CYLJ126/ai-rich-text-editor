@@ -6,6 +6,7 @@ import com.arte.app.pojo.rbac.MenuDto;
 import com.arte.app.pojo.rbac.RbacRelationDto;
 import com.arte.app.pojo.rbac.RoleDto;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
+import com.arte.app.pojo.rbac.param.RoleParam;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -29,6 +30,8 @@ public interface RbacRelationService extends IService<RbacRelationDto> {
     Boolean bind(String source, List<String> targets, RbacRelationEnum type);
 
     Mono<Boolean> replaceBindings(String actor, String source, List<String> targets, RbacRelationEnum type);
+
+    Mono<Boolean> assignRoleToUsers(String actor, RoleParam param);
 
     Boolean deleteBySource(String source, RbacRelationEnum type);
 
