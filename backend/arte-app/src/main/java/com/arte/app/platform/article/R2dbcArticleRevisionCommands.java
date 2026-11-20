@@ -64,6 +64,7 @@ import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.access.DefaultResourceAccessService;
+import com.arte.core.application.access.ResourceAclSupport;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
@@ -84,6 +85,8 @@ import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
 import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
@@ -95,6 +98,8 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.platform.PageQuery;
+import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
@@ -715,6 +720,43 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var scope = container.scope();
         return access.requireShareReduction(principal, scope, container.resource())
                 .flatMap(snapshot -> sharing.rules(container, id -> sharingArticleReadable(principal, snapshot, new Target(scope, id))));
+    }
+
+    Mono<AccessView> shareAccess(Principal principal, Container container) {
+        return access.requireResourceShareAccess(principal, container.scope(), container.resource())
+                .then(access.currentResourceAccess(container.scope(), container.resource())).map(DefaultResourceAccessService::view);
+    }
+
+    Mono<PageResult<GrantView>> shareGrants(Principal principal, Container container, PageQuery page, boolean issued) {
+        var ref = container.resource();
+        return access.requireGrantView(principal, container.scope(), ref, issued)
+                .then(access.currentResourceAccess(container.scope(), ref))
+                .then(Mono.defer(() -> issued ? issuedShareGrants(principal, ref, page)
+                        : access.grantPage(ref, page).map(rows -> new PageResult<>(rows.current(), rows.size(), rows.total(),
+                                rows.records().stream().map(DefaultResourceAccessService::view).toList()))));
+    }
+
+    private Mono<PageResult<GrantView>> issuedShareGrants(Principal principal, ResourceRef ref, PageQuery page) {
+        return access.grants(ref).map(grants -> {
+            var issued = grants.stream().filter(grant -> grant.source() == GrantSourceEnum.SHARE
+                    && grant.issuedBy().equals(principal.subjectId())
+                    && !grant.sourceOperationId().startsWith(ResourceAclSupport.VISIBILITY_SOURCE)).toList();
+            var rows = issued.stream().skip(Math.multiplyExact(page.current() - 1, page.size())).limit(page.size())
+                    .map(DefaultResourceAccessService::view).toList();
+            return new PageResult<>(page.current(), page.size(), issued.size(), rows);
+        });
+    }
+
+    Mono<GrantResult> ownShareGrants(Principal principal, Container container) {
+        var scope = container.scope();
+        var ref = container.resource();
+        return access.currentWorkspace(principal, scope).flatMap(snapshot -> access.currentResourceAccess(scope, ref)
+                .flatMap(root -> access.grants(ref).map(grants -> grants.stream().filter(grant -> grant.state() == GrantStateEnum.ACTIVE
+                                && DefaultResourceAccessService.ownedBy(grant, scope, principal.subjectId(), snapshot.member().generation()))
+                        .map(DefaultResourceAccessService::view).toList())
+                        .filter(records -> !records.isEmpty())
+                        .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "resource-acl")))
+                        .map(records -> new GrantResult(records, root.aclVersion()))));
     }
 
     Mono<RuleStatus> sharingRuleStatus(Principal principal, Scope scope, String id) {

@@ -31,6 +31,9 @@ import com.arte.article.contract.ArticleSearch.Status;
 import com.arte.article.contract.ArticleSearch.TagSelection;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.api.collection.ResourceCollectionService.MemberPage;
+import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
@@ -59,6 +62,12 @@ public interface ArticleWritingQueries {
     Mono<List<ShareRule>> sharingRules(Authentication authentication, Container container);
 
     Mono<RuleStatus> sharingRuleStatus(Authentication authentication, Scope scope, String id);
+
+    Mono<AccessView> shareAccess(Authentication authentication, Container container);
+
+    Mono<PageResult<GrantView>> shareGrants(Authentication authentication, Container container, PageQuery page, boolean issued);
+
+    Mono<GrantResult> ownShareGrants(Authentication authentication, Container container);
 
     Mono<List<Summary>> trashed(Authentication authentication, Scope scope, PageQuery page);
 

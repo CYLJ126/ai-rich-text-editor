@@ -74,6 +74,9 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
@@ -329,6 +332,21 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<RuleStatus> sharingRuleStatus(Authentication authentication, Scope scope, String id) {
         return authenticated(authentication, principal -> articles.sharingRuleStatus(principal, scope, id));
+    }
+
+    @Override
+    public Mono<AccessView> shareAccess(Authentication authentication, Container container) {
+        return authenticated(authentication, principal -> articles.shareAccess(principal, container));
+    }
+
+    @Override
+    public Mono<PageResult<GrantView>> shareGrants(Authentication authentication, Container container, PageQuery page, boolean issued) {
+        return authenticated(authentication, principal -> articles.shareGrants(principal, container, page, issued));
+    }
+
+    @Override
+    public Mono<GrantResult> ownShareGrants(Authentication authentication, Container container) {
+        return authenticated(authentication, principal -> articles.ownShareGrants(principal, container));
     }
 
     private <T> Mono<T> displayRead(Authentication auth, Function<Principal, Mono<T>> read) {

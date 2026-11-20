@@ -1273,6 +1273,29 @@ class R2dbcMySqlIT {
                     queries.restriction(auth, target).block(DEADLINE));
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> queries.restriction(otherAuth, target).block(DEADLINE)).getCode());
+            var sharingTarget = new com.arte.article.contract.ArticleOrganization.Container(scope, ref);
+            assertEquals(0L, queries.shareAccess(auth, sharingTarget).block(DEADLINE).aclVersion());
+            var grantPage = queries.shareGrants(auth, sharingTarget, new PageQuery(1, 2), false).block(DEADLINE);
+            assertEquals(2, grantPage.records().size());
+            assertTrue(grantPage.total() > grantPage.records().size());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    queries.shareGrants(otherAuth, sharingTarget, new PageQuery(1, 2), false).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () ->
+                    queries.ownShareGrants(auth, sharingTarget).block(DEADLINE)).getCode());
+            var own = queries.ownShareGrants(otherAuth, sharingTarget).block(DEADLINE);
+            assertEquals(Set.of(PlatformActions.ARTICLE_READ, PlatformActions.ARTICLE_COMMENT), own.grants().stream()
+                    .map(com.arte.core.pojo.access.ResourceAccessViews.GrantView::action).collect(java.util.stream.Collectors.toSet()));
+            assertEquals(0L, own.aclVersion());
+            assertTrue(queries.shareGrants(auth, sharingTarget, new PageQuery(1, 10), true).block(DEADLINE).records().isEmpty());
+            var issued = new ResourceGrant(UUID.randomUUID().toString(), ref, grantTarget, PlatformActions.ARTICLE_READ,
+                    GrantStateEnum.ACTIVE, null, GrantSourceEnum.SHARE, RUN + "-read-issue", subject, clock.instant(), 0);
+            db.sql("""
+                    INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                    VALUES (:id, :key, :source, :payload, 0)
+                    """).bind("id", issued.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(issued))
+                    .bind("payload", json.write(issued)).then().block(DEADLINE);
+            assertEquals(List.of(issued.id()), queries.shareGrants(auth, sharingTarget, new PageQuery(1, 10), true).block(DEADLINE).records().stream()
+                    .map(com.arte.core.pojo.access.ResourceAccessViews.GrantView::id).toList());
             settings.requestAccess(otherAuth, requestAccess).block(DEADLINE);
             assertTrue(settings.inbox(auth, scope).block(DEADLINE).isEmpty());
             service.updatePersonal(otherAuth, new CommandMeta(RUN + "-feed-favorite", RUN), target, true).block(DEADLINE);
@@ -1929,6 +1952,7 @@ class R2dbcMySqlIT {
                     """);
             currentWorkspaceState.bind("state", WorkspaceStateEnum.ARCHIVED.getValue()).then().block(DEADLINE);
             assertEquals(List.of(shareStatus.rule()), queries.sharingRules(auth, folderContainer).block(DEADLINE));
+            assertEquals(ref, queries.shareAccess(auth, folderContainer).block(DEADLINE).resource());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> queries.joinPreview(auth, folderContainer).block(DEADLINE)).code());
             currentWorkspaceState.bind("state", WorkspaceStateEnum.ACTIVE.getValue()).then().block(DEADLINE);

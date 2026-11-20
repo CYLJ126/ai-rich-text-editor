@@ -253,7 +253,7 @@ public final class DefaultResourceAccessService implements ResourceAccessService
         return grant;
     }
 
-    private static boolean ownedBy(ResourceGrant grant, Scope scope, String subjectId, long generation) {
+    public static boolean ownedBy(ResourceGrant grant, Scope scope, String subjectId, long generation) {
         return grant.target() instanceof GrantTarget.Subject target && grant.source() != GrantSourceEnum.CREATION
                 && target.subjectId().equals(subjectId) && target.scope().equals(commandScope(scope))
                 && target.membershipGeneration() == generation;
@@ -803,7 +803,7 @@ public final class DefaultResourceAccessService implements ResourceAccessService
      * @param a 待转换的资源 ACL 根记录。
      * @return 包含资源引用、归属、访问模式及 ACL 版本的视图。
      */
-    private static ResourceAccessViews.AccessView view(ResourceAccess a) {
+    public static ResourceAccessViews.AccessView view(ResourceAccess a) {
         return new ResourceAccessViews.AccessView(a.resource(), a.ownership(), a.visibility(), a.aclVersion());
     }
 
@@ -813,7 +813,7 @@ public final class DefaultResourceAccessService implements ResourceAccessService
      * @param g 待转换的授权记录。
      * @return 包含授权目标、动作、状态、期限、来源及记录版本的视图。
      */
-    private static ResourceAccessViews.GrantView view(ResourceGrant g) {
+    public static ResourceAccessViews.GrantView view(ResourceGrant g) {
         GrantRecipient recipient = switch (g.target()) {
             case GrantTarget.Subject s -> new GrantRecipient.Subject(s.subjectId());
             case GrantTarget.SpaceRole s -> new GrantRecipient.SpaceRole(s.scope(), s.role());

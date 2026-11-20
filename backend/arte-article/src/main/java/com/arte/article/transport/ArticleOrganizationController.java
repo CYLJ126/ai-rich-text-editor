@@ -289,30 +289,26 @@ public class ArticleOrganizationController {
 
     /** 读取文章当前的访问范围。 */
     @PostMapping("/sharing/access")
-    public ResultContext<?> access(@RequestBody Container target) {
-        target = checked(target);
-        return ResultContext.success(acl.getShareAccess(actors.currentActor(), target.scope(), target.resource()));
+    public Mono<ResultContext<?>> access(Authentication authentication, @RequestBody Container target) {
+        return queries.shareAccess(authentication, checked(target)).map(ResultContext::success);
     }
 
     /** 分页读取可管理的文章授权。 */
     @PostMapping("/sharing/list")
-    public ResultContext<?> grants(@RequestBody GrantList body) {
-        Container target = checked(body.target());
-        return ResultContext.success(acl.listGrants(actors.currentActor(), target.scope(), target.resource(), page(body.page())));
+    public Mono<ResultContext<?>> grants(Authentication authentication, @RequestBody GrantList body) {
+        return queries.shareGrants(authentication, checked(body.target()), page(body.page()), false).map(ResultContext::success);
     }
 
     /** 查看当前用户自己的文章授权。 */
     @PostMapping("/sharing/mine")
-    public ResultContext<?> ownGrants(@RequestBody Container target) {
-        target = checked(target);
-        return ResultContext.success(acl.ownGrants(actors.currentActor(), target.scope(), target.resource()));
+    public Mono<ResultContext<?>> ownGrants(Authentication authentication, @RequestBody Container target) {
+        return queries.ownShareGrants(authentication, checked(target)).map(ResultContext::success);
     }
 
     /** 列出当前用户签发的授权。 */
     @PostMapping("/sharing/issued")
-    public ResultContext<?> issued(@RequestBody GrantList body) {
-        Container target = checked(body.target());
-        return ResultContext.success(acl.listIssuedGrants(actors.currentActor(), target.scope(), target.resource(), page(body.page())));
+    public Mono<ResultContext<?>> issued(Authentication authentication, @RequestBody GrantList body) {
+        return queries.shareGrants(authentication, checked(body.target()), page(body.page()), true).map(ResultContext::success);
     }
 
     /** 给选定接收对象授予文章权限。 */

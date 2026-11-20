@@ -22,6 +22,8 @@ import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.access.ResourceType;
 import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.platform.PageQuery;
+import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
 import io.r2dbc.spi.Row;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -43,6 +45,7 @@ import static com.arte.app.platform.persistence.PlatformJson.resourceGrantSource
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_ATTACH;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_CREATE;
@@ -146,23 +149,39 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<Long> advanceResourceAcl(Scope scope, ResourceRef resource) {
-        String key = resourceKey(resource);
-        var owner = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
-        return database.sql("""
-                        SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
-                        FROM arte_platform_resource_access WHERE resource_key = :key FOR UPDATE
-                        """).bind("key", key).map((row, metadata) -> readAccess(row, resource, owner)).one()
-                .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)))
+        return currentAcl(scope, resource)
                 .flatMap(current -> {
-                    var next = new ResourceAccess(resource, owner, current.visibility(), Math.incrementExact(current.aclVersion()));
+                    var next = new ResourceAccess(resource, current.ownership(), current.visibility(), Math.incrementExact(current.aclVersion()));
                     return database.sql("""
                                     UPDATE arte_platform_resource_access SET payload = :payload, acl_version = :next
                                     WHERE resource_key = :key AND acl_version = :expected
                                     """).bind("payload", json.write(next)).bind("next", next.aclVersion())
-                            .bind("key", key).bind("expected", current.aclVersion()).fetch().rowsUpdated()
+                            .bind("key", resourceKey(resource)).bind("expected", current.aclVersion()).fetch().rowsUpdated()
                             .filter(updated -> updated == 1).switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.VERSION_CONFLICT)))
                             .thenReturn(next.aclVersion());
                 });
+    }
+
+    Mono<ResourceAccess> currentResourceAccess(Scope scope, ResourceRef ref) {
+        String table = switch (ref.type().value()) {
+            case "article" -> "arte_article_document";
+            case "article-folder" -> "arte_article_folder";
+            case "collection" -> "arte_article_collection";
+            default -> throw rejected(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+        };
+        return scope(new Target(scope, ref.resourceId()), "SELECT id FROM " + table
+                        + " WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE")
+                .mapValue(String.class).one().switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)))
+                .then(currentAcl(scope, ref));
+    }
+
+    private Mono<ResourceAccess> currentAcl(Scope scope, ResourceRef resource) {
+        var owner = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        return database.sql("""
+                        SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
+                        FROM arte_platform_resource_access WHERE resource_key = :key FOR UPDATE
+                        """).bind("key", resourceKey(resource)).map((row, metadata) -> readAccess(row, resource, owner)).one()
+                .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
     }
 
     Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {
@@ -325,19 +344,42 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<WorkspaceSnapshot> requireShareReduction(Principal principal, Scope scope, ResourceRef resource) {
-        boolean folder = ARTICLE_FOLDER.equals(resource.type());
-        if (!folder && !COLLECTION.equals(resource.type())) return Mono.error(rejected(PlatformErrorCodeEnum.INVALID_ARGUMENT));
-        Action share = folder ? ARTICLE_FOLDER_SHARE : COLLECTION_SHARE;
+        if (!ARTICLE_FOLDER.equals(resource.type()) && !COLLECTION.equals(resource.type())) {
+            return Mono.error(rejected(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+        }
+        return requireResourceShareAccess(principal, scope, resource);
+    }
+
+    Mono<WorkspaceSnapshot> requireResourceShareAccess(Principal principal, Scope scope, ResourceRef resource) {
+        Action share = shareAction(resource.type());
         return workspaces.currentSnapshot(principal, scope).flatMap(snapshot ->
-                requireReduction(principal, snapshot, resource, RESOURCE_ACCESS_MANAGE, folder)
-                        .onErrorResume(PlatformException.class, ignored -> requireReduction(principal, snapshot, resource, share, folder)
+                requireReduction(principal, snapshot, resource, RESOURCE_ACCESS_MANAGE)
+                        .onErrorResume(PlatformException.class, ignored -> requireReduction(principal, snapshot, resource, share)
                                 .onErrorMap(PlatformException.class, denied -> rejected(PlatformErrorCodeEnum.ACCESS_DENIED)))
                         .thenReturn(snapshot));
     }
 
-    private Mono<Void> requireReduction(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource, Action action, boolean folder) {
+    Mono<WorkspaceSnapshot> requireGrantView(Principal principal, Scope scope, ResourceRef resource, boolean issued) {
+        Action action = issued ? shareAction(resource.type()) : RESOURCE_ACCESS_MANAGE;
+        return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> requireReduction(principal, snapshot, resource, action)
+                .onErrorMap(PlatformException.class, ignored -> rejected(PlatformErrorCodeEnum.ACCESS_DENIED)).thenReturn(snapshot));
+    }
+
+    Mono<WorkspaceSnapshot> currentWorkspace(Principal principal, Scope scope) {
+        return workspaces.currentSnapshot(principal, scope);
+    }
+
+    private static Action shareAction(ResourceType type) {
+        if (ARTICLE.equals(type)) return ARTICLE_SHARE;
+        if (ARTICLE_FOLDER.equals(type)) return ARTICLE_FOLDER_SHARE;
+        if (COLLECTION.equals(type)) return COLLECTION_SHARE;
+        throw rejected(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+    }
+
+    private Mono<Void> requireReduction(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource, Action action) {
         var scope = snapshot.workspace().scope();
-        if (folder) return requireFolder(principal, new Target(scope, resource.resourceId()), snapshot, List.of(action), true, true);
+        if (ARTICLE_FOLDER.equals(resource.type())) return requireFolder(principal, new Target(scope, resource.resourceId()),
+                snapshot, List.of(action), true, true);
         return require(principal, snapshot, new AccessRequest(scope, resource, action, "article-collection"), true, true);
     }
 
@@ -346,6 +388,7 @@ final class R2dbcArticleWriteAccess {
         if (ARTICLE_FOLDER.equals(resource.type())) {
             return requireFolder(principal, new Target(scope, resource.resourceId()), snapshot, List.of(ARTICLE_FOLDER_EDIT), false);
         }
+        if (!COLLECTION.equals(resource.type())) return Mono.error(rejected(PlatformErrorCodeEnum.NOT_FOUND));
         return require(principal, snapshot, new AccessRequest(scope, resource, COLLECTION_EDIT, "article-collection"), false);
     }
 
@@ -423,8 +466,24 @@ final class R2dbcArticleWriteAccess {
         return acl;
     }
 
-    private Mono<List<ResourceGrant>> grants(ResourceRef ref) {
+    Mono<List<ResourceGrant>> grants(ResourceRef ref) {
         return grants(ref, true);
+    }
+
+    Mono<PageResult<ResourceGrant>> grantPage(ResourceRef resource, PageQuery page) {
+        String key = resourceKey(resource);
+        long offset = Math.multiplyExact(page.current() - 1, page.size());
+        return database.sql("""
+                        SELECT id FROM arte_platform_resource_grant WHERE resource_key = :key ORDER BY id LIMIT :limit FOR UPDATE
+                        """).bind("key", key).bind("limit", MAX_GRANTS + 1).mapValue(String.class).all().count().flatMap(count -> {
+                    if (count > MAX_GRANTS) return Mono.error(rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                    return database.sql("""
+                                    SELECT id, resource_key, source_identity_digest, payload, version FROM arte_platform_resource_grant
+                                    WHERE resource_key = :key ORDER BY id LIMIT :limit OFFSET :offset FOR UPDATE
+                                    """).bind("key", key).bind("limit", page.size()).bind("offset", offset)
+                            .map((row, metadata) -> readGrant(row, resource)).all().collectList()
+                            .map(rows -> new PageResult<>(page.current(), page.size(), count, rows));
+                });
     }
 
     private Mono<List<ResourceGrant>> grants(ResourceRef ref, boolean lock) {

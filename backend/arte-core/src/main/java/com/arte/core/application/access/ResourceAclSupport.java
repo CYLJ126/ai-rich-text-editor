@@ -30,7 +30,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
  */
 public final class ResourceAclSupport {
 
-    static final String VISIBILITY_SOURCE = "visibility:";
+    public static final String VISIBILITY_SOURCE = "visibility:";
     private final ResourceGrantStore store;
     private final List<ResourceDescriptorProvider> descriptors;
     private final List<DomainAccessConditionProvider> conditions;
