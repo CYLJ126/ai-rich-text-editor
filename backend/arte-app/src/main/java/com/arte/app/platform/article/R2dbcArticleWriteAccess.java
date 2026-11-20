@@ -48,6 +48,8 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_CRE
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
+import static com.arte.core.constant.platform.PlatformActions.COLLECTION_CREATE;
+import static com.arte.core.constant.platform.PlatformActions.COLLECTION_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
@@ -93,6 +95,21 @@ final class R2dbcArticleWriteAccess {
     Mono<WorkspaceSnapshot> requireFolderCreate(Principal principal, Scope scope, String parentId) {
         if (!organizationEnabled) return Mono.error(rejected(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
         return requireCreate(principal, scope, parentId, ARTICLE_FOLDER_CREATE);
+    }
+
+    Mono<WorkspaceSnapshot> requireCollectionCreate(Principal principal, Scope scope) {
+        if (!organizationEnabled) return Mono.error(rejected(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
+        return requireCreate(principal, scope, null, COLLECTION_CREATE);
+    }
+
+    Mono<Void> requireCollectionRead(Principal principal, Scope scope, ResourceRef collection) {
+        return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> requireCollectionRead(principal, snapshot, collection));
+    }
+
+    Mono<Void> requireCollectionRead(Principal principal, WorkspaceSnapshot snapshot, ResourceRef collection) {
+        var scope = snapshot.workspace().scope();
+        return require(principal, snapshot, new AccessRequest(scope, collection, COLLECTION_READ, "article-collection"))
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
     Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {

@@ -22,6 +22,8 @@ import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
+import com.arte.article.contract.ArticleOrganization.CollectionView;
+import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
 import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.Draft;
@@ -46,6 +48,7 @@ import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.access.Action;
+import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
 import org.springframework.beans.factory.annotation.Value;
@@ -75,6 +78,8 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
 /**
  * 以同源 R2DBC 事务读取修订、私有草稿及历史回执，沿用文章的当前权限门控。
@@ -128,6 +133,21 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     public Mono<Folder> folder(Authentication authentication, Scope scope, String folderId) {
         var target = new Target(scope, folderId);
         return authenticated(authentication, principal -> articles.folder(principal, target));
+    }
+
+    @Override
+    public Mono<CollectionView> collection(Authentication auth, Container input) {
+        var ref = input.resource();
+        if (!COLLECTION.equals(ref.type())) return Mono.error(new IllegalArgumentException("collection resource required"));
+        var target = new Target(input.scope(), ref.resourceId());
+        return authenticated(auth, principal -> articles.requireCollectionRead(principal, input.scope(), ref)
+                .then(scoped(target, """
+                        SELECT name, description, cover_ref, version, membership_version FROM arte_article_collection
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR SHARE
+                        """).map((row, metadata) -> new CollectionView(new ResourceCollection(input.scope(), ref, ARTICLE,
+                        row.get("name", String.class), row.get("description", String.class), row.get("version", Long.class),
+                        row.get("membership_version", Long.class)), row.get("cover_ref", String.class))).one())
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))));
     }
 
     @Override

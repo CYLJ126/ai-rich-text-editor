@@ -1697,7 +1697,15 @@ class ResourceAclIntegrationTest {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("ac2-fixture",
                     Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true")));
             context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
-            context.registerBean(ArticleRevisionCommands.class, () -> org.mockito.Mockito.mock(ArticleRevisionCommands.class));
+            context.registerBean(ArticleRevisionCommands.class, () -> {
+                var revisions = org.mockito.Mockito.mock(ArticleRevisionCommands.class);
+                org.mockito.Mockito.when(revisions.createCollection(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any())).thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() ->
+                        context.getBean(ArticleCollectionService.class).create(alice, call.getArgument(2), call.getArgument(1),
+                                call.getArgument(3), call.getArgument(4), call.getArgument(5))));
+                return revisions;
+            });
             context.registerBean(ArticleWritingQueries.class, () -> org.mockito.Mockito.mock(ArticleWritingQueries.class));
             context.registerBean("platformAuthorizationService", AuthorizationService.class, services::authorization);
             context.registerBean(DefaultResourceAccessService.class, services::resources);
@@ -1721,9 +1729,10 @@ class ResourceAclIntegrationTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.folders").isEmpty())
                     .andExpect(jsonPath("$.data.articles").isEmpty());
             String scopeJson = new PlatformJson().write(scope);
-            String created = mvc.perform(post("/arte/article/collections/create").contextPath("/arte")
+            var collectionRequest = mvc.perform(post("/arte/article/collections/create").contextPath("/arte")
                             .header("Idempotency-Key", "http-collection").contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"scope\":" + scopeJson + ",\"name\":\"HTTP 集合\"}"))
+                            .content("{\"scope\":" + scopeJson + ",\"name\":\"HTTP 集合\"}")).andReturn();
+            String created = mvc.perform(asyncDispatch(collectionRequest))
                     .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
             String id = tools.jackson.databind.json.JsonMapper.builder().build().readTree(created)
                     .path("data").path("value").path("collection").path("resource").path("resourceId").asString();

@@ -1044,6 +1044,36 @@ class R2dbcMySqlIT {
             var ids = new HashSet<>(page.items().stream().map(ArticleWriting.FolderOption::id).toList());
             assertTrue(ids.add(last.items().getFirst().id()));
             assertEquals(alsoAllowed, ids);
+
+            var collectionMeta = new CommandMeta(RUN + "-create-collection", RUN);
+            String cover = "https://example.com/cover.png";
+            assertEquals("collection rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    revisions.createCollection(auth, collectionMeta, scope, "Collection", "Description", cover)
+                            .then(Mono.error(new IllegalStateException("collection rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_collection", "tenant_id", scope.tenantId()));
+            var collections = Mono.zip(revisions.createCollection(auth, collectionMeta, scope, "Collection", "Description", cover),
+                    revisions.createCollection(auth, collectionMeta, scope, "Collection", "Description", cover)).block(FIXTURE_DEADLINE);
+            var collection = collections.getT1();
+            assertEquals(collection.operationId(), collections.getT2().operationId());
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED),
+                    Set.of(collection.delivery(), collections.getT2().delivery()));
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
+                    () -> revisions.createCollection(auth, collectionMeta, scope, "Different", "Description", cover).block(DEADLINE)).getCode());
+            var ref = collection.value().collection().resource();
+            var container = new com.arte.article.contract.ArticleOrganization.Container(scope, ref);
+            assertEquals(collection.value(), queries.collection(auth, container).block(DEADLINE));
+            assertEquals(cover, collection.value().cover());
+            assertEquals(0L, collection.value().collection().membershipVersion());
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'article:collection:created'
+                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", PlatformJson.resourceKey(ref))
+                    .then().block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> queries.collection(auth, container).block(DEADLINE)).code());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> revisions.createCollection(auth, collectionMeta, scope, "Collection", "Description", cover).block(DEADLINE)).getCode());
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
@@ -1052,6 +1082,7 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
                     .then(db.sql("UPDATE arte_article_folder SET parent_id = NULL WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
                     .then(db.sql("DELETE FROM arte_article_folder WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_article_collection WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
     }

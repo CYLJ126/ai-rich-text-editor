@@ -21,6 +21,7 @@ import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
+import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
@@ -52,6 +53,7 @@ import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.access.ResourceType;
+import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -96,12 +98,14 @@ import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
 import static com.arte.article.contract.ArticleOrganization.FOLDER_RESULT;
+import static com.arte.article.application.ArticleCollectionService.COLLECTION_VIEW_RESULT;
 import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
+import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
 /**
  * 在同一 R2DBC 事务中校验文章读写权限并写入修订检查点、审计和幂等回执。
@@ -342,10 +346,69 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         insert = parentId == null ? insert.bindNull("parent", String.class) : insert.bind("parent", parentId);
         return written(insert, meta).then(Mono.defer(() -> registerCreated(target, ARTICLE_FOLDER, 0, principal, snapshot,
                         new CommandMeta(operation, meta.traceId()))))
-                .then(Mono.defer(() -> audit(target, principal.subjectId(), "article:folder:created", operation, target.articleId(), now, meta)))
-                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), "article:folder:created",
-                        1, 0, now, Map.of("resourceId", target.articleId())))))
+                .then(Mono.defer(() -> emitContainerCreation(target, identity, meta, "article:folder:created", operation, now)))
                 .then(Mono.defer(() -> save(identity, digest, meta, operation, now, FOLDER_RESULT, folder, 0)));
+    }
+
+    @Override
+    public Mono<CommandReceipt<CollectionView>> createCollection(Authentication auth, CommandMeta meta, Scope scope,
+                                                               String name, String description, String cover) {
+        String title = PlatformChecks.name(name);
+        String about = PlatformChecks.description(description);
+        String safeCover = new Metadata("", cover).cover();
+        String digest = DefaultCommandExecutor.digest(Arrays.asList(title, about, safeCover));
+        var actor = identities.requireCurrentActor(auth);
+        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), range, "article:collection:create", meta.operationKey());
+            return access.requireCollectionCreate(principal, scope).flatMap(snapshot -> receipts.findCurrent(identity)
+                    .flatMap(stored -> replayCollection(stored, meta, digest, principal, snapshot))
+                    .switchIfEmpty(Mono.defer(() -> insertCollection(identity, meta, digest, principal, snapshot, title, about, safeCover))));
+        }));
+    }
+
+    private Mono<CommandReceipt<CollectionView>> replayCollection(StoredCommandReceipt stored, CommandMeta meta, String digest,
+                                                                 Principal principal, WorkspaceSnapshot snapshot) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!COLLECTION_VIEW_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof CollectionView view) || !snapshot.workspace().scope().equals(view.collection().scope())
+                || receipt.resultVersion() != view.collection().version()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return access.requireCollectionRead(principal, snapshot, view.collection().resource()).then(replayed(stored, view));
+    }
+
+    private Mono<CommandReceipt<CollectionView>> insertCollection(CommandIdentity identity, CommandMeta meta, String digest,
+                                                                  Principal principal, WorkspaceSnapshot snapshot, String title,
+                                                                  String description, String cover) {
+        var scope = snapshot.workspace().scope();
+        var target = new Target(scope, ids.nextId());
+        var ref = new ResourceRef(scope.tenantId(), COLLECTION, target.articleId());
+        var value = new CollectionView(new ResourceCollection(scope, ref, ARTICLE, title, description, 0, 0), cover);
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        var insert = scoped(target, """
+                INSERT INTO arte_article_collection (id, tenant_id, workspace_id, name, description, cover_ref, state,
+                    version, membership_version, created_by, updated_at)
+                VALUES (:article, :tenant, :space, :name, :description, :cover, 'ACTIVE', 0, 0, :subject, :now)
+                """).bind("name", title).bind("description", description).bind("subject", principal.subjectId()).bind("now", accepted);
+        insert = cover == null ? insert.bindNull("cover", String.class) : insert.bind("cover", cover);
+        return written(insert, meta).then(Mono.defer(() -> registerCreated(target, COLLECTION, 0, principal, snapshot,
+                        new CommandMeta(operation, meta.traceId()))))
+                .then(Mono.defer(() -> emitContainerCreation(target, identity, meta, "article:collection:created", operation, accepted)))
+                .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, COLLECTION_VIEW_RESULT, value, 0)));
+    }
+
+    private Mono<Void> emitContainerCreation(Target target, CommandIdentity identity, CommandMeta meta, String type, String operation, Instant now) {
+        return audit(target, identity.actorSubjectId(), type, operation, target.articleId(), now, meta)
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), type, 1, 0, now,
+                        Map.of("resourceId", target.articleId()))))).then();
+    }
+
+    Mono<Void> requireCollectionRead(Principal principal, Scope scope, ResourceRef resource) {
+        return access.requireCollectionRead(principal, scope, resource).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));
     }
 
     @Override

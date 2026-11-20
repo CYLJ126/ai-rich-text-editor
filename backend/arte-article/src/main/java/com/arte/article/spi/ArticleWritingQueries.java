@@ -6,6 +6,8 @@ import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Discussion;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
+import com.arte.article.contract.ArticleOrganization.CollectionView;
+import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Draft;
 import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.DraftSummary;
@@ -33,6 +35,7 @@ public interface ArticleWritingQueries {
     Mono<Detail> locate(Authentication authentication, String articleId);
     Mono<Folder> folder(Authentication authentication, Scope scope, String folderId);
     Mono<FolderOptions> folderOptions(Authentication authentication, Scope scope, String cursor, boolean creating);
+    Mono<CollectionView> collection(Authentication authentication, Container target);
     Mono<List<Discussion>> threads(Authentication authentication, Target target, PageQuery page, String selectedThreadId);
     Mono<List<Comment>> replies(Authentication authentication, Target target, PageQuery page, String threadId);
     Mono<List<HistoryEntry>> history(Authentication authentication, Target target, Long before);

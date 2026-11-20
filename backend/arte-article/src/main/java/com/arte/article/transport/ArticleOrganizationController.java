@@ -216,8 +216,8 @@ public class ArticleOrganizationController {
 
     /** 读取指定集合。 */
     @PostMapping("/collections/get")
-    public ResultContext<?> collection(@RequestBody Container target) {
-        return ResultContext.success(collections.getView(actors.currentActor(), target.scope(), target.resource()));
+    public Mono<ResultContext<?>> collection(Authentication authentication, @RequestBody Container target) {
+        return queries.collection(authentication, target).map(ResultContext::success);
     }
 
     /** 分页列出空间中的集合。 */
@@ -228,8 +228,10 @@ public class ArticleOrganizationController {
 
     /** 创建空的文章集合。 */
     @PostMapping("/collections/create")
-    public ResultContext<?> createCollection(@RequestHeader("Idempotency-Key") String key, @RequestBody CollectionCreate body) {
-        return mutate(actor -> collections.create(actor, body.scope(), meta(key), body.name(), body.description(), body.cover()));
+    public Mono<ResultContext<?>> createCollection(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                                   @RequestBody CollectionCreate body) {
+        return revisions.createCollection(authentication, meta(key), body.scope(), body.name(), body.description(), body.cover())
+                .map(ResultContext::success);
     }
 
     /** 列出回收站中的集合。 */
