@@ -17,6 +17,7 @@ import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticlePrivateObjectStore;
+import com.arte.article.spi.ArticlePublicDeliveryQueries;
 import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.article.spi.ArticleWritingSettingsCommands;
 import com.arte.article.spi.ArticleWritingQueries;
@@ -896,6 +897,7 @@ class ResourceAclIntegrationTest {
         context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
         context.registerBean(ArticleReadSessionExchange.class, () -> (id, secret) -> reactor.core.publisher.Mono.fromCallable(
                 () -> context.getBean(ArticleDeliveryService.class).exchange(id, secret)));
+        context.registerBean(ArticlePublicDeliveryQueries.class, () -> publicReads(context.getBean(ArticleDeliveryService.class)));
         context.registerBean(ArticleWritingSettingsCommands.class, () -> org.mockito.Mockito.mock(ArticleWritingSettingsCommands.class));
         context.registerBean(ArticleWritingQueries.class, () -> org.mockito.Mockito.mock(ArticleWritingQueries.class));
         context.registerBean(ArticleRevisionCommands.class, () -> org.mockito.Mockito.mock(ArticleRevisionCommands.class));
@@ -1161,7 +1163,8 @@ class ResourceAclIntegrationTest {
                 DeliveryMode.FIXED, null, "", List.of(new ItemSelection(id, 1, null))).receipt().value();
         String assetUrl = "/arte/article-public/publications/" + published.id() + "/attachments/1/" + id + "/" + attachment;
         var mvc = MockMvcBuilders.standaloneSetup(publicArticles(fixture.deliveries())).build();
-        mvc.perform(get(assetUrl).contextPath("/arte").header("Range", "bytes=0-7"))
+        var rangeRequest = mvc.perform(get(assetUrl).contextPath("/arte").header("Range", "bytes=0-7")).andReturn();
+        mvc.perform(asyncDispatch(rangeRequest))
                 .andExpect(status().isPartialContent())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control", "private, no-store"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().bytes(Arrays.copyOf(png, 8)));
@@ -1170,7 +1173,7 @@ class ResourceAclIntegrationTest {
         assertArrayEquals(png, fixture.attachments().referenced(alice, target, attachment, 1, null).bytes());
         fixture.deliveries().change(alice, meta("asset-public-update"), source, DeliveryKind.PUBLICATION, published.id(),
                 published.version(), "update", null, List.of(new ItemSelection(id, 2, null)), null);
-        mvc.perform(get(assetUrl).contextPath("/arte")).andExpect(status().isConflict());
+        mvc.perform(asyncDispatch(mvc.perform(get(assetUrl).contextPath("/arte")).andReturn())).andExpect(status().isConflict());
         Export job = fixture.files().create(alice, target, meta("export-zip"), 1, ExportFormat.ZIP).value();
         fixture.files().process();
         assertEquals("READY", fixture.files().status(alice, scope, job.id()).state());
@@ -1326,6 +1329,17 @@ class ResourceAclIntegrationTest {
         String scopeJson = new PlatformJson().write(scope);
         try (AnnotationConfigApplicationContext context = articleContext(Map.of(
                 "arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true"))) {
+            var queries = context.getBean(ArticleWritingQueries.class);
+            org.mockito.Mockito.when(queries.deliveryPolicy(null, scope)).thenAnswer(ignored ->
+                    reactor.core.publisher.Mono.fromCallable(() -> fixture.deliveries().policy(alice, scope)));
+            var revisions = context.getBean(ArticleRevisionCommands.class);
+            org.mockito.Mockito.when(revisions.changeDeliveryPolicy(org.mockito.ArgumentMatchers.isNull(),
+                            org.mockito.ArgumentMatchers.any(CommandMeta.class), org.mockito.ArgumentMatchers.eq(scope),
+                            org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.eq(0L),
+                            org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.eq(false),
+                            org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(Set.of())))
+                    .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> fixture.deliveries().changePolicy(
+                            alice, scope, call.getArgument(1), false, 0, true, false, null, Set.of())));
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCollaborationController.class),
                             context.getBean(ArticleCapabilitiesController.class), publicArticles(fixture.deliveries()))
                     .setControllerAdvice(new ArticleWritingErrors()).build();
@@ -1335,21 +1349,25 @@ class ResourceAclIntegrationTest {
                     {"scope":%s,"tenant":false,"expectedVersion":0,"publicPublication":true,
                      "publicFollowLatest":false,"shareLinks":null,"remoteImageHosts":[]}
                     """.formatted(scopeJson);
-            mvc.perform(post("/arte/article/delivery/policy/update").contextPath("/arte")
+            var noTenantPolicy = mvc.perform(post("/arte/article/delivery/policy/update").contextPath("/arte")
                             .header("Idempotency-Key", "http-space-before-tenant").contentType(MediaType.APPLICATION_JSON)
-                            .content(workspacePolicyJson))
+                            .content(workspacePolicyJson)).andReturn();
+            mvc.perform(asyncDispatch(noTenantPolicy))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.code").value("TENANT_DELIVERY_POLICY_REQUIRED"))
                     .andExpect(jsonPath("$.desc").value("先切换到租户上限，进行租户政策设置"));
             fixture.deliveries().changePolicy(alice, scope, meta("http-tenant-disabled"), true, 0, false, false, null, Set.of());
-            mvc.perform(post("/arte/article/delivery/policy/update").contextPath("/arte")
+            var overTenantLimit = mvc.perform(post("/arte/article/delivery/policy/update").contextPath("/arte")
                             .header("Idempotency-Key", "http-space-over-tenant-limit").contentType(MediaType.APPLICATION_JSON)
-                            .content(workspacePolicyJson))
+                            .content(workspacePolicyJson)).andReturn();
+            mvc.perform(asyncDispatch(overTenantLimit))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("DELIVERY_POLICY_EXCEEDS_TENANT"));
             fixture.deliveries().changePolicy(alice, scope, meta("http-tenant-delivery"), true, 1, true, true, rules, Set.of());
             fixture.deliveries().changePolicy(alice, scope, meta("http-space-delivery"), false, 0, true, true, rules, Set.of());
-            mvc.perform(post("/arte/article/delivery/policy/get").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
-                    .content(scopeJson)).andExpect(status().isOk()).andExpect(jsonPath("$.data.effective.publicPublication").value(true));
+            var policyRequest = mvc.perform(post("/arte/article/delivery/policy/get").contextPath("/arte")
+                    .contentType(MediaType.APPLICATION_JSON).content(scopeJson)).andReturn();
+            mvc.perform(asyncDispatch(policyRequest)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.effective.publicPublication").value(true));
             Delivery publication = fixture.deliveries().create(alice, meta("http-publication"), container,
                             DeliveryKind.PUBLICATION, DeliveryMode.FOLLOW, null, "", List.of(new ItemSelection(id, 1, null)))
                     .receipt().value();
@@ -1369,12 +1387,13 @@ class ResourceAclIntegrationTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.receipt.value.mode").value("FOLLOW"))
                     .andExpect(jsonPath("$.data.receipt.value.id").value(publication.id()));
-            mvc.perform(get("/arte/article-public/publications/" + publication.id() + "/content").contextPath("/arte"))
+            var publishedRequest = mvc.perform(get("/arte/article-public/publications/" + publication.id() + "/content").contextPath("/arte")).andReturn();
+            mvc.perform(asyncDispatch(publishedRequest))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].revisionNo").value(1));
             var linked = fixture.deliveries().create(alice, meta("http-link"), container, DeliveryKind.LINK, DeliveryMode.FIXED,
                     now.get().plus(Duration.ofMinutes(2)), "", List.of(new ItemSelection(id, 1, null)));
             String path = "/arte/article-public/links/" + linked.receipt().value().id();
-            mvc.perform(get(path + "/content").contextPath("/arte")).andExpect(status().isNotFound());
+            mvc.perform(asyncDispatch(mvc.perform(get(path + "/content").contextPath("/arte")).andReturn())).andExpect(status().isNotFound());
             var sessionRequest = mvc.perform(post(path + "/session").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                     .content("{\"secret\":\"" + linked.secret() + "\"}")).andReturn();
             var session = mvc.perform(asyncDispatch(sessionRequest)).andExpect(status().isNoContent()).andReturn().getResponse();
@@ -1383,10 +1402,11 @@ class ResourceAclIntegrationTest {
             assertTrue(cookie.contains("Secure") && cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict")
                     && cookie.contains("Path=" + path + "/"));
             String token = cookie.substring(cookie.indexOf('=') + 1, cookie.indexOf(';'));
-            mvc.perform(get(path + "/content").contextPath("/arte").cookie(new jakarta.servlet.http.Cookie("arte_article_read", token)))
+            var readRequest = get(path + "/content").contextPath("/arte").cookie(new jakarta.servlet.http.Cookie("arte_article_read", token));
+            mvc.perform(asyncDispatch(mvc.perform(readRequest).andReturn()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].revisionNo").value(1));
             now.set(now.get().plus(Duration.ofMinutes(3)));
-            mvc.perform(get(path + "/content").contextPath("/arte").cookie(new jakarta.servlet.http.Cookie("arte_article_read", token)))
+            mvc.perform(asyncDispatch(mvc.perform(readRequest).andReturn()))
                     .andExpect(status().isNotFound());
             var expired = mvc.perform(post(path + "/session").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                     .content("{\"secret\":\"" + linked.secret() + "\"}")).andReturn();
@@ -1395,8 +1415,23 @@ class ResourceAclIntegrationTest {
     }
 
     private static ArticlePublicController publicArticles(ArticleDeliveryService deliveries) {
-        return new ArticlePublicController(deliveries, (id, secret) -> reactor.core.publisher.Mono.fromCallable(
+        return new ArticlePublicController(publicReads(deliveries), (id, secret) -> reactor.core.publisher.Mono.fromCallable(
                 () -> deliveries.exchange(id, secret)));
+    }
+
+    private static ArticlePublicDeliveryQueries publicReads(ArticleDeliveryService deliveries) {
+        return new ArticlePublicDeliveryQueries() {
+            @Override
+            public reactor.core.publisher.Mono<DeliveryContent> content(DeliveryKind kind, String id, String token) {
+                return reactor.core.publisher.Mono.fromCallable(() -> deliveries.content(kind, id, token));
+            }
+
+            @Override
+            public reactor.core.publisher.Mono<Binary> publicAttachment(DeliveryKind kind, String id, String token, long generation,
+                                                                       String articleId, String attachmentId) {
+                return reactor.core.publisher.Mono.fromCallable(() -> deliveries.publicAttachment(kind, id, token, generation, articleId, attachmentId));
+            }
+        };
     }
 
     @Test

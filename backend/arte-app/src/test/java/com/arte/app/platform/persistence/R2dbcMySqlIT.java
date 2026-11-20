@@ -175,6 +175,7 @@ import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.core.enums.access.GrantSourceEnum;
 import com.arte.core.enums.ResultCodeEnum;
@@ -1239,9 +1240,13 @@ class R2dbcMySqlIT {
         String article = RUN + "-doc";
         String folder = RUN + "-folder";
         String collection = RUN + "-collection";
+        String publication = RUN + "-publication";
+        String attachment = RUN + "-public-asset";
+        byte[] derivative = {1, 2, 3, 4};
         String secret = ArticleDeliveryService.randomSecret();
-        var sessions = new R2dbcArticleReadSessionExchange(db, transactions);
-        Instant expires = Instant.now().truncatedTo(ChronoUnit.MICROS).plusSeconds(120);
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        var sessions = new R2dbcArticleReadSessionExchange(db, transactions, Clock.fixed(now, java.time.ZoneOffset.UTC));
+        Instant expires = now.plusSeconds(120);
         try {
             db.sql("""
                             INSERT INTO arte_platform_tenant
@@ -1257,12 +1262,12 @@ class R2dbcMySqlIT {
                             INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
                             VALUES ('TENANT', :tenant, '', 1, :rules), ('WORKSPACE', :tenant, :workspace, 1, :rules)
                             """).bind("rules", new PlatformJson().write(
-                            new Rule(1, false, false, new LinkRules(Duration.ofHours(2), false, false), Set.of()))).then())
+                            new Rule(1, true, false, new LinkRules(Duration.ofHours(2), false, false), Set.of()))).then())
                     .then(scopeSql(scope, """
                             INSERT INTO arte_article_document
                                 (id, tenant_id, workspace_id, state, title, author_display, current_revision, version,
                                  created_by, updated_by, created_at, updated_at)
-                            VALUES (:article, :tenant, :workspace, 'ACTIVE', 'fixture', '', 1, 0,
+                            VALUES (:article, :tenant, :workspace, 'ACTIVE', 'fixture', 'Published writer', 1, 0,
                                     'fixture', 'fixture', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
                             """).bind("article", article).then())
                     .then(scopeSql(scope, """
@@ -1270,8 +1275,9 @@ class R2dbcMySqlIT {
                                 (tenant_id, workspace_id, article_id, revision_no, document_schema, digest_version,
                                  converter_version, canonical_json, content_digest, metadata_snapshot, origin_kind, created_by, created_at)
                             VALUES (:tenant, :workspace, :article, 1, 'fixture', 'fixture', 'fixture',
-                                    '{}', :digest, '{}', 'CREATE', 'fixture', UTC_TIMESTAMP(6))
-                            """).bind("article", article).bind("digest", "a".repeat(64)).then())
+                                    '{}', :digest, :metadata, 'CREATE', 'fixture', UTC_TIMESTAMP(6))
+                            """).bind("article", article).bind("digest", "a".repeat(64)).bind("metadata",
+                            ArticleJdbcStore.writeRevisionMetadata("Pinned revision", null)).then())
                     .then(scopeSql(scope, """
                             INSERT INTO arte_article_folder
                                 (id, tenant_id, workspace_id, name, sort_rank, state, version, created_by, updated_by, created_at, updated_at)
@@ -1299,7 +1305,23 @@ class R2dbcMySqlIT {
                                 (tenant_id, workspace_id, delivery_id, content_generation, article_id, revision_no,
                                  position_no, relation_generation, revoked)
                             VALUES (:tenant, :workspace, :id, 1, :article, 1, 0, 1, FALSE)
-                            """).bind("id", delivery).bind("article", article).then()).block(DEADLINE);
+                            """).bind("id", delivery).bind("article", article).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery (id, tenant_id, workspace_id, source_kind, source_id, kind, state, mode,
+                                mode_epoch, version, content_generation, credential_generation, allow_copy, label, owner_id, updated_at)
+                            VALUES (:id, :tenant, :workspace, 'article', :article, 'PUBLICATION', 'ACTIVE', 'FIXED',
+                                    0, 0, 3, 0, TRUE, '', 'fixture', UTC_TIMESTAMP(6))
+                            """).bind("id", publication).bind("article", article).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery_item (tenant_id, workspace_id, delivery_id, content_generation, article_id,
+                                revision_no, position_no, relation_generation, revoked)
+                            VALUES (:tenant, :workspace, :id, 3, :article, 1, 0, NULL, FALSE)
+                            """).bind("id", publication).bind("article", article).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_article_delivery_asset (delivery_id, content_generation, article_id, attachment_id, media_type, payload)
+                            VALUES (:link, 1, :article, :asset, 'image/png', :bytes), (:publication, 3, :article, :asset, 'image/png', :bytes)
+                            """).bind("link", delivery).bind("publication", publication).bind("article", article)
+                            .bind("asset", attachment).bind("bytes", java.nio.ByteBuffer.wrap(derivative)).then()).block(DEADLINE);
 
             assertThrows(ArticleFailure.class, () -> sessions.exchange(delivery, ArticleDeliveryService.randomSecret()).block(DEADLINE));
             assertEquals(0L, countOrganizationRows("arte_article_link_session", "delivery_id", delivery));
@@ -1312,12 +1334,36 @@ class R2dbcMySqlIT {
                     Long.class, delivery));
             assertEquals(expires, jdbc.queryForObject("SELECT expires_at FROM arte_article_link_session WHERE delivery_id = ?",
                     (row, index) -> row.getTimestamp(1).toInstant(), delivery));
+            assertThrows(ArticleFailure.class, () -> sessions.content(DeliveryKind.LINK, delivery, null).block(DEADLINE));
+            var linked = sessions.content(DeliveryKind.LINK, delivery, session.value()).block(DEADLINE);
+            var published = sessions.content(DeliveryKind.PUBLICATION, publication, null).block(DEADLINE);
+            assertEquals(1L, linked.contentGeneration());
+            assertEquals(3L, published.contentGeneration());
+            assertTrue(published.allowCopy());
+            assertEquals(linked.items(), published.items());
+            assertEquals("Pinned revision", linked.items().getFirst().title());
+            assertEquals("Published writer", linked.items().getFirst().author());
+            assertEquals(List.of(attachment), linked.items().getFirst().attachments());
+            assertArrayEquals(derivative, sessions.publicAttachment(DeliveryKind.LINK, delivery, session.value(), 1, article, attachment)
+                    .block(DEADLINE).bytes());
+            assertArrayEquals(derivative, sessions.publicAttachment(DeliveryKind.PUBLICATION, publication, null, 3, article, attachment)
+                    .block(DEADLINE).bytes());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    sessions.publicAttachment(DeliveryKind.LINK, delivery, session.value(), 2, article, attachment).block(DEADLINE)).code());
+            var changeCredential = db.sql("UPDATE arte_article_delivery SET credential_generation = :generation WHERE id = :id")
+                    .bind("id", delivery);
+            changeCredential.bind("generation", 3).then().block(DEADLINE);
+            assertThrows(ArticleFailure.class, () -> sessions.content(DeliveryKind.LINK, delivery, session.value()).block(DEADLINE));
+            changeCredential.bind("generation", 2).then().block(DEADLINE);
 
             scopeSql(scope, """
                     UPDATE arte_article_folder_membership SET generation = 2
                     WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article
                     """).bind("article", article).then().block(DEADLINE);
             assertThrows(ArticleFailure.class, () -> sessions.exchange(delivery, secret).block(DEADLINE));
+            assertThrows(ArticleFailure.class, () -> sessions.content(DeliveryKind.LINK, delivery, session.value()).block(DEADLINE));
+            assertThrows(ArticleFailure.class, () ->
+                    sessions.publicAttachment(DeliveryKind.LINK, delivery, session.value(), 1, article, attachment).block(DEADLINE));
             scopeSql(scope, """
                     INSERT INTO arte_article_collection (id, tenant_id, workspace_id, name, description, state,
                         version, membership_version, created_by, updated_at)
@@ -1352,6 +1398,7 @@ class R2dbcMySqlIT {
                     WHERE tenant_id = :tenant AND workspace_id = :workspace AND policy_kind = 'WORKSPACE'
                     """).then().block(DEADLINE);
             assertThrows(ArticleFailure.class, () -> sessions.exchange(delivery, secret).block(DEADLINE));
+            assertThrows(ArticleFailure.class, () -> sessions.content(DeliveryKind.PUBLICATION, publication, null).block(DEADLINE));
             scopeSql(scope, """
                     INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
                     VALUES ('WORKSPACE', :tenant, :workspace, 1, :rules)
@@ -1372,7 +1419,7 @@ class R2dbcMySqlIT {
             assertEquals(3L, countOrganizationRows("arte_article_link_session", "delivery_id", delivery));
 
             var cleanup = sessions.cleanSessions();
-            Instant cutoff = Instant.now();
+            Instant cutoff = now;
             var expiredSessions = db.sql("SELECT COUNT(*) FROM arte_article_link_session WHERE expires_at <= :cutoff")
                     .bind("cutoff", cutoff).mapValue(Long.class).one();
             assertEquals(0L, expiredSessions.block(DEADLINE), "Use an isolated database with no unrelated expired sessions");
@@ -1394,6 +1441,8 @@ class R2dbcMySqlIT {
             assertEquals(3L, countOrganizationRows("arte_article_link_session", "delivery_id", delivery));
         } finally {
             db.sql("DELETE FROM arte_article_link_session WHERE delivery_id = :id").bind("id", delivery).then()
+                    .then(db.sql("DELETE FROM arte_article_delivery_asset WHERE delivery_id IN (:ids)")
+                            .bind("ids", List.of(delivery, publication)).then())
                     .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_location",
                             "arte_article_folder_membership", "arte_article_collection_item", "arte_article_collection",
                             "arte_article_revision", "arte_article_document", "arte_article_folder",

@@ -1,8 +1,8 @@
 package com.arte.article.transport;
 
-import com.arte.article.application.ArticleDeliveryService;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.spi.ArticlePublicDeliveryQueries;
 import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.core.annotations.AnonymousAccess;
 import jakarta.servlet.http.HttpServletRequest;
@@ -32,12 +32,12 @@ public class ArticlePublicController {
 
     static final String PREFIX = "/article-public";
     private static final String COOKIE = "arte_article_read";
-    private final ArticleDeliveryService deliveries;
+    private final ArticlePublicDeliveryQueries deliveries;
     private final ArticleReadSessionExchange sessions;
     private final Map<String, Integer> attempts = new HashMap<>();
     private long minute;
 
-    public ArticlePublicController(ArticleDeliveryService deliveries, ArticleReadSessionExchange sessions) {
+    public ArticlePublicController(ArticlePublicDeliveryQueries deliveries, ArticleReadSessionExchange sessions) {
         this.deliveries = deliveries;
         this.sessions = sessions;
     }
@@ -73,13 +73,11 @@ public class ArticlePublicController {
      */
     @AnonymousAccess
     @GetMapping({"/{channel:links}/{id}/content", "/{channel:publications}/{id}/content"})
-    public ResponseEntity<?> content(@PathVariable String channel, @PathVariable String id,
-                                     @CookieValue(name = COOKIE, required = false) String token) {
-        try {
-            return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(deliveries.content(kind(channel), id, token));
-        } catch (ArticleFailure | IllegalArgumentException exception) {
-            return unavailable();
-        }
+    public Mono<ResponseEntity<?>> content(@PathVariable String channel, @PathVariable String id,
+                                           @CookieValue(name = COOKIE, required = false) String token) {
+        return Mono.defer(() -> deliveries.content(kind(channel), id, token))
+                .<ResponseEntity<?>>map(body -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(body))
+                .onErrorReturn(failure -> failure instanceof ArticleFailure || failure instanceof IllegalArgumentException, unavailable());
     }
 
     /**
@@ -88,21 +86,15 @@ public class ArticlePublicController {
     @AnonymousAccess
     @GetMapping({"/{channel:links}/{id}/attachments/{generation}/{articleId}/{attachmentId}",
             "/{channel:publications}/{id}/attachments/{generation}/{articleId}/{attachmentId}"})
-    public ResponseEntity<?> attachment(@PathVariable String channel, @PathVariable String id, @PathVariable long generation,
-                                        @PathVariable String articleId, @PathVariable String attachmentId,
-                                        @CookieValue(name = COOKIE, required = false) String token,
-                                        @RequestHeader(name = "Range", required = false) String range) {
-        try {
-            return ArticleBinaryResponse.file(deliveries.publicAttachment(kind(channel), id, token, generation, articleId, attachmentId),
-                    range, false);
-        } catch (ArticleFailure exception) {
-            if (exception.code() == VERSION_CONFLICT) {
-                return ResponseEntity.status(409).headers(ArticleBinaryResponse.privateHeaders()).build();
-            }
-            return unavailable();
-        } catch (IllegalArgumentException exception) {
-            return unavailable();
-        }
+    public Mono<ResponseEntity<?>> attachment(@PathVariable String channel, @PathVariable String id, @PathVariable long generation,
+                                               @PathVariable String articleId, @PathVariable String attachmentId,
+                                               @CookieValue(name = COOKIE, required = false) String token,
+                                               @RequestHeader(name = "Range", required = false) String range) {
+        return Mono.defer(() -> deliveries.publicAttachment(kind(channel), id, token, generation, articleId, attachmentId))
+                .<ResponseEntity<?>>map(file -> ArticleBinaryResponse.file(file, range, false))
+                .onErrorResume(ArticleFailure.class, failure -> Mono.just(failure.code() == VERSION_CONFLICT
+                        ? ResponseEntity.status(409).headers(ArticleBinaryResponse.privateHeaders()).build() : unavailable()))
+                .onErrorReturn(IllegalArgumentException.class, unavailable());
     }
 
     @ExceptionHandler({HttpMessageNotReadableException.class, ServletRequestBindingException.class})

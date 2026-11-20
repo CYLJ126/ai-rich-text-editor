@@ -6,6 +6,7 @@ import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.article.spi.ArticleReadSessionExchange;
+import com.arte.article.spi.ArticlePublicDeliveryQueries;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.transport.ArticleCollaborationController;
 import com.arte.article.transport.ArticlePublicController;
@@ -96,7 +97,7 @@ class ArticleCollaborationConfiguration {
     }
 
     @Bean
-    ArticlePublicController articlePublicController(ArticleDeliveryService deliveries, ArticleReadSessionExchange sessions) {
+    ArticlePublicController articlePublicController(ArticlePublicDeliveryQueries deliveries, ArticleReadSessionExchange sessions) {
         return new ArticlePublicController(deliveries, sessions);
     }
 }
