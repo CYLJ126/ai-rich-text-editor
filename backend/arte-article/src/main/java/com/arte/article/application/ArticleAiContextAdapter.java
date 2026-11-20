@@ -134,6 +134,10 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         return nodeId + ":" + from + ":" + to;
     }
 
+    public static String collectionRange(ArticleAi.CollectionInput collection) {
+        return ArticleCollectionQa.PREFIX + collection.collectionId() + ":" + collection.membershipVersion();
+    }
+
     /**
      * 从固定文章内容中取出的文本和来源摘要。
      *

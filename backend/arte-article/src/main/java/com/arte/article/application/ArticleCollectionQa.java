@@ -54,7 +54,7 @@ final class ArticleCollectionQa {
         List<AccessDecision> decisions = authorization.batchCheck(actor, members.stream()
                 .map(member -> new AccessRequest(scope, member, ARTICLE_EGRESS, "article-collection-qa")).toList());
         List<ResourceVersionRef> selected = new ArrayList<>();
-        String range = PREFIX + input.collectionId() + ":" + input.membershipVersion();
+        String range = ArticleAiContextAdapter.collectionRange(input);
         for (int index = 0; index < members.size() && selected.size() < LIMIT; index++) {
             if (!decisions.get(index).allowed()) {
                 continue;

@@ -143,7 +143,7 @@ public final class ArticleAiService {
         Mono<ConversationList.Window> publicWindow(TrustedActor actor, ArticleChatDirectory.Window query);
 
         Mono<SelectionInputs> selectionInputs(TrustedActor actor, Target target, Selection selection, String conversationId,
-                                              List<Reference> references, boolean includeGuidance, boolean personalGuidance);
+                                              CollectionInput collection, List<Reference> references, boolean includeGuidance, boolean personalGuidance);
     }
 
     /**
@@ -244,7 +244,7 @@ public final class ArticleAiService {
         requireTemplateTrials();
         var selected = reactiveOperations == null
                 ? database(() -> selections(actor, body.target(), body.selection(), null, null, body.references(), Task.CONTINUE, true))
-                : reactiveOperations.selectionInputs(actor, body.target(), body.selection(), null, body.references(), false, false)
+                : reactiveOperations.selectionInputs(actor, body.target(), body.selection(), null, null, body.references(), false, false)
                         .map(input -> selection(body.target(), body.selection(), Task.CONTINUE, true, input));
         return selected
                 .flatMap(fixed -> contexts.prepare(auth, body.target(), ArticleAiExecutionContext.Operation.ACTION,
@@ -754,9 +754,9 @@ public final class ArticleAiService {
     }
 
     private Mono<Fixed> selections(TrustedActor actor, Submit request, boolean prepared) {
-        if (reactiveOperations != null && request.collection() == null) {
+        if (reactiveOperations != null) {
             return reactiveOperations.selectionInputs(actor, request.target(), request.selection(), request.conversationId(),
-                            request.references(), true, Boolean.TRUE.equals(request.usePreferences()))
+                            request.collection(), request.references(), true, Boolean.TRUE.equals(request.usePreferences()))
                     .map(input -> selection(request.target(), request.selection(), request.task(), prepared, input));
         }
         return database(() -> {

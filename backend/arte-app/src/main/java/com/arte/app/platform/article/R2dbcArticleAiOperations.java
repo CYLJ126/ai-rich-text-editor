@@ -8,8 +8,10 @@ import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiService.ReactiveOperations;
 import com.arte.article.application.ArticleAiService.SelectionInputs;
+import com.arte.article.contract.ArticleAi.CollectionInput;
 import com.arte.article.contract.ArticleAi.Material;
 import com.arte.article.contract.ArticleAi.Operation;
 import com.arte.article.contract.ArticleAi.Reference;
@@ -23,8 +25,11 @@ import com.arte.article.infrastructure.ArticleAiStore.Plan;
 import com.arte.article.infrastructure.ArticleAiStore.Row;
 import com.arte.article.infrastructure.ArticleAiStore.TemplateSource;
 import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.access.AccessRequest;
+import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -42,6 +47,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -53,9 +59,14 @@ import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.SOURCE_UNAVAILABLE;
+import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EGRESS;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformActions.COLLECTION_AI_USE;
+import static com.arte.core.constant.platform.PlatformActions.COLLECTION_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
 /**
  * 使用当前文章权限登记、恢复及关联文章 AI 操作。
@@ -67,6 +78,8 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled",
         "arte.ai-new.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
 public final class R2dbcArticleAiOperations implements ReactiveOperations {
+    private static final int COLLECTION_MEMBER_PAGE_SIZE = 100;
+    private static final int COLLECTION_REFERENCE_LIMIT = 8;
     private static final String SELECT = """
             SELECT operation_key, request_digest, plan_json, invocation_id, accepted_at FROM arte_article_ai_operation
             WHERE tenant_id = :tenant AND workspace_id = :space AND subject_id = :subject
@@ -80,6 +93,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
     private final R2dbcArticleSourceAuthorization sources;
     private final R2dbcArticleChatDirectory directory;
     private final ObjectProvider<R2dbcArticleWritingSettingsCommands> writingSettings;
+    private final boolean organizationEnabled;
     private final Clock clock;
 
     public R2dbcArticleAiOperations(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
@@ -94,6 +108,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
         this.sources = sources;
         this.directory = new R2dbcArticleChatDirectory(database);
         this.writingSettings = writingSettings;
+        this.organizationEnabled = organizationEnabled;
         this.clock = clock;
     }
 
@@ -223,28 +238,87 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
 
     @Override
     public Mono<SelectionInputs> selectionInputs(TrustedActor actor, Target target, Selection selection, String conversationId,
-                                                 List<Reference> references, boolean includeGuidance, boolean personalGuidance) {
+                                                 CollectionInput collection, List<Reference> references, boolean includeGuidance, boolean personalGuidance) {
         return read(actor, target, (principal, snapshot) -> {
             Mono<Void> linkCheck = conversationId == null ? Mono.empty() : linkedArticle(principal.subjectId(), target.scope(), conversationId, false)
                     .filter(target.articleId()::equals).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
             var material = selection.material() == Material.NONE ? Mono.<String>empty()
                     : sources.selectionBase(target, selection.base(), principal.subjectId(), false);
-            return linkCheck.thenMany(Flux.fromIterable(references).concatMap(reference -> {
-                if (target.articleId().equals(reference.articleId()) && selection.material() == Material.NONE) {
-                    return Mono.error(new ArticleFailure(SOURCE_UNAVAILABLE));
-                }
-                var other = new Target(target.scope(), reference.articleId());
-                return access.requireReadInSnapshot(principal, other, snapshot).then(database.sql("""
-                                SELECT content_digest FROM arte_article_revision
-                                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
-                                """).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
-                        .bind("article", reference.articleId()).bind("revision", reference.revisionNo()).mapValue(String.class).one())
-                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                        .map(digest -> new ResourceVersionRef(ARTICLE.value(), reference.articleId(), Long.toString(reference.revisionNo()), null, null, digest));
-            }, 1)).collectList().flatMap(fixed -> material.singleOptional().flatMap(canonical ->
+            var fixed = collection == null ? articleReferences(principal, snapshot, target, selection, references)
+                    : collectionReferences(principal, snapshot, collection);
+            return linkCheck.then(fixed).flatMap(refs -> material.singleOptional().flatMap(canonical ->
                     guidance(principal, snapshot, includeGuidance, personalGuidance).singleOptional().map(guidance ->
-                            new SelectionInputs(canonical.orElse(null), List.copyOf(fixed), guidance.orElse(null)))));
+                            new SelectionInputs(canonical.orElse(null), refs, guidance.orElse(null)))));
         }).publishOn(Schedulers.boundedElastic());
+    }
+
+    private Mono<List<ResourceVersionRef>> articleReferences(Principal principal, WorkspaceSnapshot snapshot, Target target,
+                                                              Selection selection, List<Reference> references) {
+        return Flux.fromIterable(references).concatMap(reference -> {
+            if (target.articleId().equals(reference.articleId()) && selection.material() == Material.NONE) {
+                return Mono.error(new ArticleFailure(SOURCE_UNAVAILABLE));
+            }
+            var other = new Target(target.scope(), reference.articleId());
+            return access.requireReadInSnapshot(principal, other, snapshot).then(database.sql("""
+                            SELECT content_digest FROM arte_article_revision
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
+                            """).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
+                    .bind("article", reference.articleId()).bind("revision", reference.revisionNo()).mapValue(String.class).one())
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                    .map(digest -> new ResourceVersionRef(ARTICLE.value(), reference.articleId(), Long.toString(reference.revisionNo()), null, null, digest));
+        }, 1).collectList().map(List::copyOf);
+    }
+
+    private Mono<List<ResourceVersionRef>> collectionReferences(Principal principal, WorkspaceSnapshot snapshot, CollectionInput input) {
+        if (!organizationEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        var scope = snapshot.workspace().scope();
+        var resource = new ResourceRef(scope.tenantId(), COLLECTION, input.collectionId());
+        String use = "article-collection-qa";
+        return access.requireInSnapshot(principal, snapshot, new AccessRequest(scope, resource, COLLECTION_AI_USE, use))
+                .then(access.requireInSnapshot(principal, snapshot, new AccessRequest(scope, resource, COLLECTION_READ, use))
+                        .onErrorMap(R2dbcArticleAiOperations::visibilityDenied, ignored -> new ArticleFailure(NOT_FOUND)))
+                .then(database.sql("""
+                        SELECT membership_version FROM arte_article_collection
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :collection
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("collection", input.collectionId())
+                        .mapValue(Long.class).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))))
+                .flatMap(version -> version != input.membershipVersion() ? Mono.error(new ArticleFailure(VERSION_CONFLICT))
+                        : collectionMembers(principal, snapshot, input.collectionId(), 0, new ArrayList<>(COLLECTION_MEMBER_PAGE_SIZE)))
+                .flatMapMany(members -> Flux.fromIterable(members).concatMap(id -> {
+                    var member = new ResourceRef(scope.tenantId(), ARTICLE, id);
+                    return access.requireInSnapshot(principal, snapshot, new AccessRequest(scope, member, ARTICLE_EGRESS, use))
+                            .thenReturn(id).onErrorResume(R2dbcArticleAiOperations::visibilityDenied, denied -> Mono.empty())
+                            .flatMap(allowed -> database.sql("""
+                                    SELECT d.current_revision, r.content_digest FROM arte_article_document d
+                                    JOIN arte_article_revision r ON r.tenant_id = d.tenant_id AND r.workspace_id = d.workspace_id
+                                      AND r.article_id = d.id AND r.revision_no = d.current_revision
+                                    WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :article
+                                    """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("article", allowed)
+                                    .map((row, metadata) -> new ResourceVersionRef(ARTICLE.value(), allowed, Long.toString(row.get("current_revision", Long.class)),
+                                            null, ArticleAiContextAdapter.collectionRange(input), row.get("content_digest", String.class))).one());
+                }, 1)).take(COLLECTION_REFERENCE_LIMIT).collectList().filter(refs -> !refs.isEmpty())
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(SOURCE_UNAVAILABLE))).map(List::copyOf);
+    }
+
+    private Mono<List<String>> collectionMembers(Principal principal, WorkspaceSnapshot snapshot, String collection, long offset, List<String> readable) {
+        var scope = snapshot.workspace().scope();
+        return database.sql("""
+                        SELECT article_id FROM arte_article_collection_item
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND collection_id = :collection AND active_slot = 1
+                        ORDER BY sort_rank, article_id LIMIT :size OFFSET :offset
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("collection", collection)
+                .bind("size", COLLECTION_MEMBER_PAGE_SIZE).bind("offset", offset).mapValue(String.class).all().collectList()
+                .flatMap(rows -> Flux.fromIterable(rows).concatMap(id -> access.requireReadInSnapshot(principal, new Target(scope, id), snapshot)
+                                .thenReturn(id).onErrorResume(R2dbcArticleAiOperations::visibilityDenied, denied -> Mono.empty()), 1)
+                        .take(COLLECTION_MEMBER_PAGE_SIZE - readable.size()).collectList().flatMap(allowed -> {
+                            readable.addAll(allowed);
+                            if (readable.size() == COLLECTION_MEMBER_PAGE_SIZE || rows.size() < COLLECTION_MEMBER_PAGE_SIZE) return Mono.just(List.copyOf(readable));
+                            return collectionMembers(principal, snapshot, collection, offset + COLLECTION_MEMBER_PAGE_SIZE, readable);
+                        }));
+    }
+
+    private static boolean visibilityDenied(Throwable failure) {
+        return failure instanceof PlatformException denied && denied.getCode() != PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE;
     }
 
     private Mono<String> guidance(Principal principal, WorkspaceSnapshot snapshot, boolean include, boolean personal) {
