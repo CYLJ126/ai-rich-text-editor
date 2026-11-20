@@ -15,6 +15,7 @@ import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Personal;
+import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
 import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.Draft;
@@ -102,6 +103,12 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<Detail> get(Authentication authentication, Target target) {
         return authenticated(authentication, principal -> detail(principal, target));
+    }
+
+    @Override
+    public Mono<Folder> folder(Authentication authentication, Scope scope, String folderId) {
+        var target = new Target(scope, folderId);
+        return authenticated(authentication, principal -> articles.folder(principal, target));
     }
 
     @Override

@@ -3,6 +3,7 @@ package com.arte.article.spi;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleOrganization.Personal;
+import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleWriting.Draft;
 import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.DraftSummary;
@@ -26,6 +27,7 @@ public interface ArticleWritingQueries {
     Mono<Viewer> session(Authentication authentication);
     Mono<Detail> get(Authentication authentication, Target target);
     Mono<Detail> locate(Authentication authentication, String articleId);
+    Mono<Folder> folder(Authentication authentication, Scope scope, String folderId);
     Mono<List<HistoryEntry>> history(Authentication authentication, Target target, Long before);
     Mono<Revision> revision(Authentication authentication, Target target, long number);
     Mono<Draft> draft(Authentication authentication, Target target, String id);

@@ -7,12 +7,14 @@ import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleOrganization.Personal;
+import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.Scope;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
@@ -24,6 +26,8 @@ import reactor.core.publisher.Mono;
  */
 public interface ArticleRevisionCommands {
     Mono<CommandReceipt<SaveReceipt>> create(Authentication authentication, Create command);
+
+    Mono<CommandReceipt<Folder>> createFolder(Authentication authentication, CommandMeta meta, Scope scope, String name, String parentId, long rank);
 
     Mono<CommandReceipt<Checkpoint>> checkpoint(Authentication authentication, CommandMeta meta, Target target, long revisionNo, String name);
 

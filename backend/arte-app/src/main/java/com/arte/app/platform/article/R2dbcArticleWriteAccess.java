@@ -39,6 +39,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_ATTACH;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
@@ -80,24 +81,47 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<WorkspaceSnapshot> requireCreate(Principal principal, Scope scope, String folderId) {
+        return requireCreate(principal, scope, folderId, ARTICLE_CREATE);
+    }
+
+    Mono<WorkspaceSnapshot> requireFolderCreate(Principal principal, Scope scope, String parentId) {
+        if (!organizationEnabled) return Mono.error(rejected(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
+        return requireCreate(principal, scope, parentId, ARTICLE_FOLDER_CREATE);
+    }
+
+    private Mono<WorkspaceSnapshot> requireCreate(Principal principal, Scope scope, String folderId, Action action) {
         return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> {
-            var allowed = DefaultRolePermissions.workspace(ARTICLE_CREATE, snapshot);
+            var allowed = DefaultRolePermissions.workspace(action, snapshot);
             if (allowed != AccessReasonEnum.ALLOWED) return Mono.error(permissionFailure(allowed));
             if (folderId == null) return Mono.just(snapshot);
-            var folder = new Target(scope, folderId);
-            var ref = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, folderId);
-            var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
-            return scope(folder, """
-                    SELECT state, version, created_by FROM arte_article_folder
-                    WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
-                    """).map((row, metadata) -> new Head(new ResourceDescriptor(ref, ownership, row.get("state", String.class),
-                    row.get("version", Long.class), row.get("created_by", String.class)), "UNRESTRICTED")).one()
-                    .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)))
-                    .flatMap(head -> access(head.descriptor()).flatMap(acl -> grants(ref).flatMap(records ->
-                            requireAction(principal, folder, snapshot, head, acl, records, ARTICLE_FOLDER_READ)
-                                    .then(Mono.defer(() -> requireAction(principal, folder, snapshot, head, acl, records, ARTICLE_FOLDER_EDIT))))))
+            return requireFolder(principal, new Target(scope, folderId), snapshot, List.of(ARTICLE_FOLDER_READ, ARTICLE_FOLDER_EDIT))
                     .thenReturn(snapshot);
         }).onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
+    Mono<WorkspaceSnapshot> requireFolderRead(Principal principal, Target folder) {
+        if (!organizationEnabled) return Mono.error(rejected(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
+        return workspaces.currentSnapshot(principal, folder.scope()).flatMap(snapshot -> requireFolderRead(principal, folder, snapshot)
+                .thenReturn(snapshot));
+    }
+
+    Mono<Void> requireFolderRead(Principal principal, Target folder, WorkspaceSnapshot snapshot) {
+        return requireFolder(principal, folder, snapshot, List.of(ARTICLE_FOLDER_READ))
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
+    private Mono<Void> requireFolder(Principal principal, Target folder, WorkspaceSnapshot snapshot, List<Action> actions) {
+        var scope = folder.scope();
+        var ref = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, folder.articleId());
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        return scope(folder, """
+                SELECT state, version, created_by FROM arte_article_folder
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
+                """).map((row, metadata) -> new Head(new ResourceDescriptor(ref, ownership, row.get("state", String.class),
+                row.get("version", Long.class), row.get("created_by", String.class)), "UNRESTRICTED")).one()
+                .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)))
+                .flatMap(head -> access(head.descriptor()).flatMap(acl -> grants(ref).flatMap(records -> Flux.fromIterable(actions)
+                        .concatMap(action -> requireAction(principal, folder, snapshot, head, acl, records, action)).then())));
     }
 
     Mono<Void> requireRead(Principal principal, Target target, WorkspaceSnapshot snapshot) {

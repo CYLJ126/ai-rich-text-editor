@@ -340,8 +340,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Currency;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -903,6 +904,89 @@ class R2dbcMySqlIT {
                             "arte_article_notice", "arte_article_search_work", "arte_article_location", "arte_article_revision",
                             "arte_article_document", "arte_article_folder"))
                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void articleFolderCreationAndDetailRecheckPolicyAndParentVisibility() {
+        var rules = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identities = new R2dbcRbacIdentityService(db, transactions, rules);
+        var json = new PlatformJson();
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var revisions = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json,
+                () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()),
+                Clock.systemUTC(), true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, revisions, json, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-article-folder-tenant", RUN + "-article-folder-space");
+        var rootMeta = new CommandMeta(RUN + "-create-root", RUN);
+        var childMeta = new CommandMeta(RUN + "-create-child", RUN);
+        var type = com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
+        try {
+            seedRenameWorkspace(scope, subject, json).block(DEADLINE);
+            var original = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+            assertEquals(PlatformErrorCodeEnum.POLICY_DENIED, assertThrows(PlatformException.class,
+                    () -> revisions.createFolder(auth, rootMeta, scope, "Root", null, 0).block(DEADLINE)).getCode());
+            var allowed = new HashSet<>(original.allowedCreationTypes());
+            allowed.add(type);
+            String policy = json.write(new PolicyRules(allowed, original.extraCreationRoles(), original.guestAiAllowed(),
+                    original.personalCredentialsAllowed(), original.allowedProtocols(), original.allowedProviders(), original.allowedDestinations(),
+                    original.exportTypes(), original.egressTypes(), original.shareTargetKinds()));
+            db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                    .bind("tenant", scope.tenantId()).bind("rules", policy).then()
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", policy).then()).block(DEADLINE);
+
+            assertEquals("folder rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    revisions.createFolder(auth, rootMeta, scope, "Root", null, 0)
+                            .then(Mono.error(new IllegalStateException("folder rollback")))).block(DEADLINE)).getMessage());
+            for (String table : List.of("arte_article_folder", "arte_platform_resource_access", "arte_platform_command", "arte_platform_audit")) {
+                assertEquals(0L, countOrganizationRows(table, "tenant_id", scope.tenantId()));
+            }
+            var parents = Mono.zip(revisions.createFolder(auth, rootMeta, scope, "Root", null, 0),
+                    revisions.createFolder(auth, rootMeta, scope, "Root", null, 0)).block(FIXTURE_DEADLINE);
+            var parent = parents.getT1();
+            assertEquals(parent.operationId(), parents.getT2().operationId());
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED), Set.of(parent.delivery(), parents.getT2().delivery()));
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
+                    () -> revisions.createFolder(auth, rootMeta, scope, "Different", null, 0).block(DEADLINE)).getCode());
+            String parentId = parent.value().id();
+            var child = revisions.createFolder(auth, childMeta, scope, "Child", parentId, 7).block(DEADLINE);
+            String childId = child.value().id();
+            assertEquals(child.value(), queries.folder(auth, scope, childId).block(DEADLINE));
+            assertEquals(7L, child.value().rank());
+            assertEquals(4L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(4L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(2L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'article:folder:created'
+                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+
+            db.sql("UPDATE arte_article_folder SET parent_id = id WHERE id = :id").bind("id", parentId).then().block(DEADLINE);
+            assertThrows(IllegalArgumentException.class, () -> revisions.createFolder(auth, new CommandMeta(RUN + "-cycle", RUN),
+                    scope, "Cycle", parentId, 0).block(DEADLINE));
+            db.sql("UPDATE arte_article_folder SET parent_id = NULL WHERE id = :id").bind("id", parentId).then().block(DEADLINE);
+            String parentKey = PlatformJson.resourceKey(new ResourceRef(scope.tenantId(), type, parentId));
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", parentKey).then().block(DEADLINE);
+            var visibleChild = queries.folder(auth, scope, childId).block(DEADLINE);
+            assertNull(visibleChild.parentId());
+            assertEquals(child.value().id(), visibleChild.id());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> queries.folder(auth, scope, parentId).block(DEADLINE)).code());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> revisions.createFolder(auth, childMeta, scope, "Child", parentId, 7).block(DEADLINE)).getCode());
+        } finally {
+            db.sql("""
+                    DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                        (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                    """).bind("tenant", scope.tenantId()).then()
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
+                    .then(db.sql("UPDATE arte_article_folder SET parent_id = NULL WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_article_folder WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
     }

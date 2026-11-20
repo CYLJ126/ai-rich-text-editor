@@ -131,8 +131,8 @@ public class ArticleOrganizationController {
 
     /** 读取指定目录及其可见内容。 */
     @PostMapping("/folders/get")
-    public ResultContext<?> folder(@RequestBody FolderInput body) {
-        return ResultContext.success(organization.folder(actors.currentActor(), body.scope(), body.id()));
+    public Mono<ResultContext<?>> folder(Authentication authentication, @RequestBody FolderInput body) {
+        return queries.folder(authentication, body.scope(), body.id()).map(ResultContext::success);
     }
 
     /** 分页列出空间根目录的内容。 */
@@ -158,9 +158,10 @@ public class ArticleOrganizationController {
 
     /** 在指定空间或上级目录下创建目录。 */
     @PostMapping("/folders/create")
-    public ResultContext<?> createFolder(@RequestHeader("Idempotency-Key") String key, @RequestBody FolderCreate body) {
-        return mutate(actor -> organization.createFolder(actor, body.scope(), meta(key), body.name(), body.parentId(),
-                body.rank() == null ? 0 : body.rank()));
+    public Mono<ResultContext<?>> createFolder(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                               @RequestBody FolderCreate body) {
+        return revisions.createFolder(authentication, meta(key), body.scope(), body.name(), body.parentId(),
+                body.rank() == null ? 0 : body.rank()).map(ResultContext::success);
     }
 
     /** 列出回收站中的目录。 */

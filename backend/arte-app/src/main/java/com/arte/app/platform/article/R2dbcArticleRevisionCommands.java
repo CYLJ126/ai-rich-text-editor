@@ -20,6 +20,7 @@ import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Personal;
+import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
@@ -50,12 +51,14 @@ import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
 import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.access.ResourceType;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.PublicEvent;
+import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
@@ -76,6 +79,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -91,11 +95,13 @@ import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
+import static com.arte.article.contract.ArticleOrganization.FOLDER_RESULT;
 import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 
 /**
  * 在同一 R2DBC 事务中校验文章读写权限并写入修订检查点、审计和幂等回执。
@@ -204,7 +210,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return written(insert, meta).then(written(createLocation, meta))
                 .then(insertRevision(target, first, 1, subject, now, meta))
                 .then(projections.search(target, 1, now))
-                .then(Mono.defer(() -> registerCreated(target, principal, snapshot, new CommandMeta(operation, meta.traceId()))))
+                .then(Mono.defer(() -> registerCreated(target, ARTICLE, 1, principal, snapshot, new CommandMeta(operation, meta.traceId()))))
                 .then(folders.added(target, input.folderId(), subject, rules))
                 .then(bindings.bind(principal, snapshot, target, content, metadata, 1, 0, null))
                 .then(emitRevision(target, subject, "article:create", operation, 1, 1, now, meta))
@@ -212,22 +218,23 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         new SaveReceipt(target.articleId(), 1, 1, content.digest(), false), 1)));
     }
 
-    private Mono<Void> registerCreated(Target target, Principal actor, WorkspaceSnapshot snapshot, CommandMeta meta) {
+    private Mono<Void> registerCreated(Target target, ResourceType type, long resourceVersion, Principal actor,
+                                       WorkspaceSnapshot snapshot, CommandMeta meta) {
         var scope = target.scope();
         var range = new CommandScope(scope.tenantId(), scope.workspaceId());
-        var resource = new ResourceRef(scope.tenantId(), ARTICLE, target.articleId());
+        var resource = new ResourceRef(scope.tenantId(), type, target.articleId());
         var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
         var acl = new ResourceAccess(resource, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
         var identity = new CommandIdentity(actor.subjectId(), range, "resource:register", meta.operationKey());
-        String digest = DefaultCommandExecutor.digest(List.of(scope.tenantId(), scope.workspaceId(), ARTICLE.value(), target.articleId(),
-                "1", actor.subjectId(), "ACTIVE"));
+        String digest = DefaultCommandExecutor.digest(List.of(scope.tenantId(), scope.workspaceId(), type.value(), target.articleId(),
+                Long.toString(resourceVersion), actor.subjectId(), "ACTIVE"));
         String operation = ids.nextId();
         Instant accepted = PlatformTimes.businessNow(clock);
         String key = PlatformJson.resourceKey(resource);
         var insert = scoped(target, """
                 INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
                 VALUES (:key, :tenant, :space, :kind, :article, :payload, 0)
-                """).bind("key", key).bind("kind", ARTICLE.value()).bind("payload", json.write(acl));
+                """).bind("key", key).bind("kind", type.value()).bind("payload", json.write(acl));
         var recipient = new GrantTarget.Subject(actor.subjectId(), range, snapshot.member().generation());
         var workspace = snapshot.workspace();
         var bump = database.sql("""
@@ -236,7 +243,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("previous", workspace.version())
                 .bind("now", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, workspace.updatedAt())));
         return written(insert, meta)
-                .thenMany(Flux.fromIterable(DefaultResourceAccessService.initialActions(ARTICLE)).concatMap(action -> {
+                .thenMany(Flux.fromIterable(DefaultResourceAccessService.initialActions(type)).concatMap(action -> {
                     var grant = new ResourceGrant(ids.nextId(), resource, recipient, action, GrantStateEnum.ACTIVE,
                             null, GrantSourceEnum.CREATION, operation, actor.subjectId(), PlatformTimes.businessNow(clock), 0);
                     return written(database.sql("""
@@ -247,11 +254,90 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 })).then(written(bump, meta)).then(Mono.defer(() -> {
                     Instant now = PlatformTimes.businessNow(clock);
                     var event = new PublicEvent(ids.nextId(), range, "resource:registered", 1, 0, now,
-                            Map.of("resourceType", ARTICLE.value(), "resourceId", target.articleId(), "operationId", operation));
+                            Map.of("resourceType", type.value(), "resourceId", target.articleId(), "operationId", operation));
                     return outbox.append(event).then(audit(target, actor.subjectId(), "resource:registered", operation, now, meta))
                             .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, "resource:access:v1",
                                     new AccessView(resource, ownership, acl.visibility(), 0), 0))).then();
                 }));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Folder>> createFolder(Authentication authentication, CommandMeta meta, Scope scope, String name, String parentId, long rank) {
+        String label = PlatformChecks.name(name);
+        ArticleContracts.version(rank);
+        String digest = DefaultCommandExecutor.digest(Arrays.asList(label, parentId, Long.toString(rank)));
+        var actor = identities.requireCurrentActor(authentication);
+        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), range, "article:folder:create", meta.operationKey());
+            return access.requireFolderCreate(principal, scope, parentId).flatMap(snapshot -> receipts.findCurrent(identity)
+                    .flatMap(stored -> replayFolder(principal, snapshot, stored, digest, meta))
+                    .switchIfEmpty(Mono.defer(() -> checkFolderAncestors(scope, parentId, new HashSet<>())
+                            .then(Mono.defer(() -> insertFolder(identity, meta, scope, label, parentId, rank, digest, principal, snapshot))))));
+        }));
+    }
+
+    private Mono<CommandReceipt<Folder>> replayFolder(Principal principal, WorkspaceSnapshot snapshot, StoredCommandReceipt stored,
+                                                     String digest, CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!FOLDER_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof Folder folder) || !snapshot.workspace().scope().equals(folder.scope())
+                || receipt.resultVersion() != folder.version()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        var readable = access.requireFolderRead(principal, new Target(folder.scope(), folder.id()), snapshot);
+        if (folder.parentId() != null) {
+            readable = readable.then(access.requireFolderRead(principal, new Target(folder.scope(), folder.parentId()), snapshot));
+        }
+        return readable.then(replayed(stored, folder));
+    }
+
+    private Mono<Void> checkFolderAncestors(Scope scope, String parentId, Set<String> visited) {
+        if (parentId == null) return Mono.empty();
+        if (!visited.add(parentId) || visited.size() >= 32) return Mono.error(new IllegalArgumentException("invalid folder hierarchy"));
+        return scoped(new Target(scope, parentId), """
+                SELECT parent_id FROM arte_article_folder
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'ACTIVE' FOR UPDATE
+                """).map((row, metadata) -> Optional.ofNullable(row.get("parent_id", String.class))).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(parent -> checkFolderAncestors(scope, parent.orElse(null), visited));
+    }
+
+    Mono<Folder> folder(Principal principal, Target target) {
+        return access.requireFolderRead(principal, target)
+                .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND))
+                .flatMap(snapshot -> scoped(target, """
+                        SELECT parent_id, name, sort_rank, version FROM arte_article_folder
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR SHARE
+                        """).map((row, metadata) -> new Folder(target.scope(), target.articleId(), row.get("parent_id", String.class),
+                        row.get("name", String.class), row.get("sort_rank", Long.class), row.get("version", Long.class))).one()
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                        .flatMap(folder -> folder.parentId() == null ? Mono.just(folder)
+                                : access.requireFolderRead(principal, new Target(folder.scope(), folder.parentId()), snapshot).thenReturn(folder)
+                                .onErrorResume(PlatformException.class, ignored -> Mono.just(new Folder(folder.scope(), folder.id(), null,
+                                        folder.name(), folder.rank(), folder.version())))));
+    }
+
+    private Mono<CommandReceipt<Folder>> insertFolder(CommandIdentity identity, CommandMeta meta, Scope scope, String name,
+                                                     String parentId, long rank, String digest, Principal principal, WorkspaceSnapshot snapshot) {
+        var target = new Target(scope, ids.nextId());
+        var folder = new Folder(scope, target.articleId(), parentId, name, rank, 0);
+        Instant now = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        var insert = scoped(target, """
+                INSERT INTO arte_article_folder (id, tenant_id, workspace_id, parent_id, name, sort_rank, state, version,
+                    created_by, updated_by, created_at, updated_at)
+                VALUES (:article, :tenant, :space, :parent, :name, :rank, 'ACTIVE', 0, :subject, :subject, :now, :now)
+                """).bind("name", name).bind("rank", rank).bind("subject", principal.subjectId()).bind("now", now);
+        insert = parentId == null ? insert.bindNull("parent", String.class) : insert.bind("parent", parentId);
+        return written(insert, meta).then(Mono.defer(() -> registerCreated(target, ARTICLE_FOLDER, 0, principal, snapshot,
+                        new CommandMeta(operation, meta.traceId()))))
+                .then(Mono.defer(() -> audit(target, principal.subjectId(), "article:folder:created", operation, target.articleId(), now, meta)))
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), "article:folder:created",
+                        1, 0, now, Map.of("resourceId", target.articleId())))))
+                .then(Mono.defer(() -> save(identity, digest, meta, operation, now, FOLDER_RESULT, folder, 0)));
     }
 
     @Override
