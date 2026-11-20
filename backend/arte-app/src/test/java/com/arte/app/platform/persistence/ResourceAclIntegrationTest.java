@@ -814,7 +814,7 @@ class ResourceAclIntegrationTest {
                     .andExpect(jsonPath("$.data.implementationStage").value("AC4"))
                     .andExpect(jsonPath("$.data.capabilities.keywordSearch").value(true))
                     .andExpect(jsonPath("$.data.capabilities.esProjection").value(false));
-            mvc.perform(get("/arte/article-public/recent").contextPath("/arte"))
+            mvc.perform(asyncDispatch(mvc.perform(get("/arte/article-public/recent").contextPath("/arte")).andReturn()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
             var queries = context.getBean(ArticleWritingQueries.class);
             org.mockito.Mockito.when(queries.searchSql(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any()))
@@ -885,7 +885,7 @@ class ResourceAclIntegrationTest {
             mvc.perform(asyncDispatch(statusRequest)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.rebuild.activeGeneration").value("initial"))
                     .andExpect(jsonPath("$.data.indexAvailable").value(false));
-            mvc.perform(get("/arte/article-public/search").contextPath("/arte").param("keyword", "搜索"))
+            mvc.perform(asyncDispatch(mvc.perform(get("/arte/article-public/search").contextPath("/arte").param("keyword", "搜索")).andReturn()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         }
     }
@@ -906,7 +906,8 @@ class ResourceAclIntegrationTest {
         if (context.getEnvironment().getProperty("arte.article.collaboration.enabled", Boolean.class, false)) {
             context.registerBean(ArticleReadSessionExchange.class, () -> (id, secret) -> reactor.core.publisher.Mono.fromCallable(
                     () -> context.getBean(ArticleDeliveryService.class).exchange(id, secret)));
-            context.registerBean(ArticlePublicDeliveryQueries.class, () -> publicReads(context.getBean(ArticleDeliveryService.class)));
+            context.registerBean(ArticlePublicDeliveryQueries.class, () -> publicReads(context.getBean(ArticleDeliveryService.class),
+                    () -> context.getBean(ArticleSearchService.class)));
         }
         context.registerBean(ArticleWritingSettingsCommands.class, () -> org.mockito.Mockito.mock(ArticleWritingSettingsCommands.class));
         context.registerBean(ArticleWritingQueries.class, () -> org.mockito.Mockito.mock(ArticleWritingQueries.class));
@@ -1440,12 +1441,24 @@ class ResourceAclIntegrationTest {
     }
 
     private static ArticlePublicController publicArticles(ArticleDeliveryService deliveries) {
-        return new ArticlePublicController(publicReads(deliveries), (id, secret) -> reactor.core.publisher.Mono.fromCallable(
+        return new ArticlePublicController(publicReads(deliveries, () -> { throw new AssertionError("Search is not enabled"); }),
+                (id, secret) -> reactor.core.publisher.Mono.fromCallable(
                 () -> deliveries.exchange(id, secret)));
     }
 
-    private static ArticlePublicDeliveryQueries publicReads(ArticleDeliveryService deliveries) {
+    private static ArticlePublicDeliveryQueries publicReads(ArticleDeliveryService deliveries,
+                                                           java.util.function.Supplier<ArticleSearchService> search) {
         return new ArticlePublicDeliveryQueries() {
+            @Override
+            public reactor.core.publisher.Mono<ArticleSearch.PublicResults> searchPublic(String keyword, String cursor, int limit) {
+                return reactor.core.publisher.Mono.fromCallable(() -> search.get().publicQuery(keyword, cursor, limit, false));
+            }
+
+            @Override
+            public reactor.core.publisher.Mono<ArticleSearch.PublicResults> recentPublic(String cursor, int limit) {
+                return reactor.core.publisher.Mono.fromCallable(() -> search.get().recentPublications(cursor, limit));
+            }
+
             @Override
             public reactor.core.publisher.Mono<DeliveryContent> content(DeliveryKind kind, String id, String token) {
                 return reactor.core.publisher.Mono.fromCallable(() -> deliveries.content(kind, id, token));

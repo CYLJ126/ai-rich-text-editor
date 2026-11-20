@@ -1,21 +1,31 @@
 package com.arte.app.platform.article;
 
 import com.arte.article.application.ArticleDeliveryService;
+import com.arte.article.application.ArticleFeedCursor;
+import com.arte.article.application.ArticleSearchService;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.DeliveredArticle;
 import com.arte.article.contract.ArticleCollaboration.DeliveryContent;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleSearch;
+import com.arte.article.contract.ArticleSearch.PublicMatch;
+import com.arte.article.contract.ArticleSearch.PublicResults;
 import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleJdbcStore.Cursor;
+import com.arte.article.infrastructure.ArticleJdbcStore.KeywordRevision;
 import com.arte.article.spi.ArticlePublicDeliveryQueries;
 import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.enums.workspace.TenantStateEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -28,8 +38,12 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
+import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 
@@ -47,13 +61,106 @@ public final class R2dbcArticleReadSessionExchange implements ArticleReadSession
     private final PublicTransactionRunner transactions;
     private final R2dbcArticleDeliveryPolicies policies;
     private final Clock clock;
+    private final ArticleFeedCursor publicCursors;
 
+    public R2dbcArticleReadSessionExchange(DatabaseClient database, PublicTransactionRunner transactions, Clock clock) {
+        this(database, transactions, clock, false, null);
+    }
+
+    @Autowired
     public R2dbcArticleReadSessionExchange(DatabaseClient database, PublicTransactionRunner transactions,
-                                           @Qualifier("platformWorkspaceClock") Clock clock) {
+                                           @Qualifier("platformWorkspaceClock") Clock clock,
+                                           @Value("${arte.article.search.enabled:false}") boolean searchEnabled,
+                                           @Value("${arte.article.search.cursor-key:}") String cursorKey) {
         this.database = database;
         this.transactions = transactions;
         this.clock = clock;
         this.policies = new R2dbcArticleDeliveryPolicies(database);
+        this.publicCursors = new ArticleFeedCursor(searchEnabled ? cursorKey : null);
+    }
+
+    @Override
+    public Mono<PublicResults> searchPublic(String keyword, String cursor, int limit) {
+        return Mono.defer(() -> listPublic(ArticleSearch.checkedKeyword(keyword), cursor, limit));
+    }
+
+    @Override
+    public Mono<PublicResults> recentPublic(String cursor, int limit) {
+        return Mono.defer(() -> listPublic(null, cursor, limit));
+    }
+
+    private Mono<PublicResults> listPublic(String keyword, String cursor, int limit) {
+        if (limit < 1 || limit > 50) return Mono.error(new IllegalArgumentException("invalid public search limit"));
+        String binding = DefaultCommandExecutor.digest(keyword == null ? List.of("public-recent", Integer.toString(limit))
+                : List.of("public", keyword, Integer.toString(limit)));
+        var after = publicCursors.decode(cursor, binding, List.of());
+        return transactions.readOnly(() -> publicPage(keyword, binding, after, limit, 0, new ArrayList<>()));
+    }
+
+    private Mono<PublicResults> publicPage(String keyword, String binding, Cursor after, int limit, int batch, List<PublicMatch> selected) {
+        boolean recent = keyword == null;
+        int window = recent ? 50 : 20;
+        int maxBatches = recent ? 8 : 4;
+        return publicationCandidates(recent, after, window).flatMap(candidates -> {
+            if (candidates.isEmpty()) return Mono.just(new PublicResults(List.copyOf(selected), null, false));
+            return Flux.fromIterable(candidates).concatMap(position -> publicMatch(position.articleId(), keyword)
+                            .map(match -> Map.entry(position, match)), 1)
+                    .take(limit - selected.size()).collectList().flatMap(matches -> {
+                        matches.forEach(match -> selected.add(match.getValue()));
+                        boolean filled = selected.size() == limit;
+                        boolean fullBatch = candidates.size() == window;
+                        var last = filled ? matches.getLast().getKey() : candidates.getLast();
+                        if (!filled && fullBatch && batch + 1 < maxBatches) {
+                            return publicPage(keyword, binding, last, limit, batch + 1, selected);
+                        }
+                        boolean hasMore = fullBatch || filled && !last.equals(candidates.getLast());
+                        String next = hasMore ? publicCursors.encode(last, binding, List.of()) : null;
+                        return Mono.just(new PublicResults(List.copyOf(selected), next, !filled && fullBatch));
+                    });
+        });
+    }
+
+    private Mono<List<Cursor>> publicationCandidates(boolean recent, Cursor after, int limit) {
+        var sql = new StringBuilder("SELECT id, published_at FROM arte_article_delivery WHERE kind = 'PUBLICATION' AND state = 'ACTIVE'");
+        if (recent) {
+            sql.append(" AND published_at IS NOT NULL");
+            if (after != null) sql.append(" AND (published_at < :time OR (published_at = :time AND id < :after))");
+            sql.append(" ORDER BY published_at DESC, id DESC");
+        } else {
+            sql.append(" AND id > :after ORDER BY id");
+        }
+        var statement = database.sql(sql.append(" LIMIT :limit").toString()).bind("limit", limit);
+        if (!recent || after != null) statement = statement.bind("after", after == null ? "" : after.articleId());
+        if (recent && after != null) statement = statement.bind("time", after.updatedAt());
+        return statement.map((row, metadata) -> new Cursor(recent ? row.get("published_at", Instant.class) : Instant.EPOCH,
+                row.get("id", String.class))).all().collectList();
+    }
+
+    private Mono<PublicMatch> publicMatch(String publication, String keyword) {
+        return authorizedDelivery(DeliveryKind.PUBLICATION, publication, null).flatMap(delivery -> {
+            if (keyword == null) {
+                return visibleItems(delivery, null, true).singleOrEmpty().flatMap(item -> publicRevision(delivery, item, ""))
+                        .map(revision -> ArticleSearchService.publicMatch(publication, revision));
+            }
+            var normalized = keyword.toLowerCase(Locale.ROOT);
+            return visibleItems(delivery, null, false).collectList().flatMapMany(Flux::fromIterable)
+                    .concatMap(item -> publicRevision(delivery, item, keyword), 1)
+                    .filter(revision -> revision.bodyOffset() > 0 || revision.title().toLowerCase(Locale.ROOT).contains(normalized))
+                    .next().map(revision -> ArticleSearchService.publicMatch(publication, revision));
+        }).onErrorResume(ArticleFailure.class, failure -> failure.code() == NOT_FOUND || failure.code() == ACCESS_DENIED
+                ? Mono.empty() : Mono.error(failure));
+    }
+
+    private Mono<KeywordRevision> publicRevision(DeliveryRow delivery, VisibleItem item, String keyword) {
+        return database.sql("""
+                SELECT metadata_snapshot, LOCATE(LOWER(:keyword), LOWER(COALESCE(plain_text, ''))) AS matched_at,
+                       SUBSTRING(plain_text, GREATEST(1, LOCATE(LOWER(:keyword), LOWER(plain_text)) - 35), 150) AS excerpt
+                FROM arte_article_revision WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article AND revision_no = :revision
+                """).bind("keyword", keyword).bind("tenant", delivery.scope().tenantId()).bind("workspace", delivery.scope().workspaceId())
+                .bind("article", item.articleId()).bind("revision", item.revisionNo())
+                .map((row, metadata) -> new KeywordRevision(item.articleId(), item.revisionNo(),
+                        ArticleJdbcStore.readRevisionMetadata(row.get("metadata_snapshot", String.class)).title(),
+                        row.get("matched_at", Integer.class), row.get("excerpt", String.class))).one();
     }
 
     @Override

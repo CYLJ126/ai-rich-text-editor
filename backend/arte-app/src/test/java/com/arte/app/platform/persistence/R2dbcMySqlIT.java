@@ -3763,6 +3763,9 @@ class R2dbcMySqlIT {
             var content = sessions.content(publication, published.id(), null).block(DEADLINE);
             assertEquals("固定交付", content.items().getFirst().title());
             assertEquals(List.of(attachment.id()), content.items().getFirst().attachments());
+            assertEquals(1L, sessions.searchPublic("固定交付", null, 20).block(DEADLINE).items().stream()
+                    .filter(match -> published.id().equals(match.publicationId())).findFirst().orElseThrow().revisionNo());
+            assertTrue(sessions.recentPublic(null, 50).block(DEADLINE).items().stream().anyMatch(match -> published.id().equals(match.publicationId())));
             var asset = sessions.publicAttachment(publication, published.id(), null, 1, article, attachment.id()).block(DEADLINE);
             assertEquals("image/png", asset.mediaType());
             var image = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(asset.bytes()));
@@ -3788,6 +3791,8 @@ class R2dbcMySqlIT {
                             """).bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
             service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-revise-public-source", RUN), scope, article, 1,
                     ArticleContracts.SaveReason.MANUAL_SAVE, "新固定修订", ResourceAclIntegrationTest.articleDocument("新正文"))).block(DEADLINE);
+            assertFalse(sessions.searchPublic("新正文", null, 20).block(DEADLINE).items().stream()
+                    .anyMatch(match -> published.id().equals(match.publicationId())));
             var replacement = List.of(new com.arte.article.contract.ArticleCollaboration.ItemSelection(article, 2, null));
             var update = new CommandMeta(RUN + "-replace-publication", RUN);
             assertEquals("replace rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
@@ -3803,6 +3808,12 @@ class R2dbcMySqlIT {
             var newest = sessions.content(publication, published.id(), null).block(DEADLINE);
             assertEquals(2L, newest.items().getFirst().revisionNo());
             assertEquals("新固定修订", newest.items().getFirst().title());
+            var matchedSnapshot = sessions.searchPublic("新正文", null, 20).block(DEADLINE).items().stream()
+                    .filter(match -> published.id().equals(match.publicationId())).findFirst().orElseThrow();
+            assertEquals(2L, matchedSnapshot.revisionNo());
+            assertEquals("新正文", matchedSnapshot.excerpt());
+            assertFalse(sessions.searchPublic("固定交付", null, 20).block(DEADLINE).items().stream()
+                    .anyMatch(match -> published.id().equals(match.publicationId())));
             assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
                     sessions.publicAttachment(publication, published.id(), null, 1, article, attachment.id()).block(DEADLINE)).code());
             assertEquals(1L, db.sql("SELECT source_version FROM arte_article_search_work WHERE kind = 'PUBLIC' AND resource_id = :id")

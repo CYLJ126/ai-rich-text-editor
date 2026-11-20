@@ -4,6 +4,7 @@ import com.arte.ainew.spi.gateway.LocalEmbeddingModel;
 import com.arte.article.application.*;
 import com.arte.article.infrastructure.*;
 import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.spi.ArticlePublicDeliveryQueries;
 import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleSemanticIndex;
@@ -117,7 +118,7 @@ class ArticleSearchConfiguration {
     }
 
     @Bean
-    ArticlePublicSearchController articlePublicSearchController(ArticleSearchService search) {
-        return new ArticlePublicSearchController(search);
+    ArticlePublicSearchController articlePublicSearchController(ArticleSearchService search, ArticlePublicDeliveryQueries deliveries) {
+        return new ArticlePublicSearchController(search, deliveries);
     }
 }

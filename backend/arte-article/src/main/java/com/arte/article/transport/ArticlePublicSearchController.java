@@ -2,12 +2,15 @@ package com.arte.article.transport;
 
 import com.arte.article.application.ArticleSearchService;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleSearch.PublicResults;
 import com.arte.core.annotations.AnonymousAccess;
+import com.arte.article.spi.ArticlePublicDeliveryQueries;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
 
 import static com.arte.article.contract.ArticleContracts.PUBLIC_HTTP_PREFIX;
 
@@ -18,9 +21,11 @@ import static com.arte.article.contract.ArticleContracts.PUBLIC_HTTP_PREFIX;
 @RequestMapping(PUBLIC_HTTP_PREFIX)
 public class ArticlePublicSearchController {
     private final ArticleSearchService search;
+    private final ArticlePublicDeliveryQueries deliveries;
 
-    public ArticlePublicSearchController(ArticleSearchService search) {
+    public ArticlePublicSearchController(ArticleSearchService search, ArticlePublicDeliveryQueries deliveries) {
         this.search = search;
+        this.deliveries = deliveries;
     }
 
     /**
@@ -28,16 +33,10 @@ public class ArticlePublicSearchController {
      */
     @AnonymousAccess
     @GetMapping("/search")
-    public ResponseEntity<?> search(@RequestParam String keyword, @RequestParam(required = false) String cursor,
+    public Mono<ResponseEntity<?>> search(@RequestParam String keyword, @RequestParam(required = false) String cursor,
                                     @RequestParam(defaultValue = "20") int limit, @RequestParam(defaultValue = "false") boolean indexed) {
-        try {
-            return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders())
-                    .body(search.publicQuery(keyword, cursor, limit, indexed));
-        } catch (IllegalArgumentException failure) {
-            return ResponseEntity.badRequest().headers(ArticleBinaryResponse.privateHeaders()).build();
-        } catch (ArticleFailure failure) {
-            return ResponseEntity.status(503).headers(ArticleBinaryResponse.privateHeaders()).build();
-        }
+        return response(Mono.defer(() -> search.usesPublicIndex(indexed) ? Mono.just(search.publicQuery(keyword, cursor, limit, true))
+                : deliveries.searchPublic(keyword, cursor, limit)));
     }
 
     /**
@@ -45,15 +44,14 @@ public class ArticlePublicSearchController {
      */
     @AnonymousAccess
     @GetMapping("/recent")
-    public ResponseEntity<?> recent(@RequestParam(required = false) String cursor,
+    public Mono<ResponseEntity<?>> recent(@RequestParam(required = false) String cursor,
                                     @RequestParam(defaultValue = "20") int limit) {
-        try {
-            return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders())
-                    .body(search.recentPublications(cursor, limit));
-        } catch (IllegalArgumentException failure) {
-            return ResponseEntity.badRequest().headers(ArticleBinaryResponse.privateHeaders()).build();
-        } catch (ArticleFailure failure) {
-            return ResponseEntity.status(503).headers(ArticleBinaryResponse.privateHeaders()).build();
-        }
+        return response(Mono.defer(() -> deliveries.recentPublic(cursor, limit)));
+    }
+
+    private static Mono<ResponseEntity<?>> response(Mono<PublicResults> result) {
+        return result.<ResponseEntity<?>>map(value -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(value))
+                .onErrorResume(IllegalArgumentException.class, failure -> Mono.just(ResponseEntity.badRequest().headers(ArticleBinaryResponse.privateHeaders()).build()))
+                .onErrorResume(ArticleFailure.class, failure -> Mono.just(ResponseEntity.status(503).headers(ArticleBinaryResponse.privateHeaders()).build()));
     }
 }

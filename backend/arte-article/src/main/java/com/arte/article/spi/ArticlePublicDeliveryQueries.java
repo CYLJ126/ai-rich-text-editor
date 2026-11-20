@@ -3,6 +3,7 @@ package com.arte.article.spi;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.DeliveryContent;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
+import com.arte.article.contract.ArticleSearch.PublicResults;
 import reactor.core.publisher.Mono;
 
 /**
@@ -12,6 +13,10 @@ import reactor.core.publisher.Mono;
  * @since 2026/11/20 17:27 ✾
  */
 public interface ArticlePublicDeliveryQueries {
+    Mono<PublicResults> searchPublic(String keyword, String cursor, int limit);
+
+    Mono<PublicResults> recentPublic(String cursor, int limit);
+
     Mono<DeliveryContent> content(DeliveryKind kind, String id, String token);
 
     Mono<Binary> publicAttachment(DeliveryKind kind, String id, String token, long generation,
