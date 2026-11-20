@@ -333,8 +333,12 @@ public final class DefaultModelDraftService implements ModelDraftService {
     }
 
     public static String associatedData(Credential credential) {
-        String base = associatedData(credential.resource(), credential.scope(), credential.responsibleSubjectId(), credential.version());
-        return credential.kind() == CredentialKind.PERSONAL ? base : DefaultCommandExecutor.digest(List.of("tenant-credential-v1", base));
+        return associatedData(credential.resource(), credential.scope(), credential.responsibleSubjectId(), credential.version(), credential.kind());
+    }
+
+    public static String associatedData(ResourceRef ref, Scope scope, String responsible, long version, CredentialKind kind) {
+        String base = associatedData(ref, scope, responsible, version);
+        return kind == CredentialKind.PERSONAL ? base : DefaultCommandExecutor.digest(List.of("tenant-credential-v1", base));
     }
 
     @Override
@@ -370,8 +374,7 @@ public final class DefaultModelDraftService implements ModelDraftService {
                     check((old == null ? 0 : old.version()) == expected);
                     String responsible = actor.principal().subjectId();
                     long next = Math.incrementExact(expected);
-                    String aad = associatedData(ref, scope, responsible, next);
-                    String encrypted = cipher.encrypt(token, kind == CredentialKind.PERSONAL ? aad : DefaultCommandExecutor.digest(List.of("tenant-credential-v1", aad)));
+                    String encrypted = cipher.encrypt(token, associatedData(ref, scope, responsible, next, kind));
                     Credential value = new Credential(ref, scope, old == null ? new DefinitionRef("secret", "model-resource-" + ids.nextId(), "v1") : old.secret(),
                             responsible, cipher.activeKeyId(), encrypted, false, next, PlatformTimes.businessNow(clock), kind);
                     check(store.saveCredential(value, expected));

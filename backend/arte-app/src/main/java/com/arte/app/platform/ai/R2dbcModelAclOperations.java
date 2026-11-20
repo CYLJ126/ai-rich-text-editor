@@ -15,6 +15,7 @@ import com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind;
 import com.arte.ainew.pojo.model.ModelResourceVersion;
 import com.arte.ainew.pojo.model.ModelSharingPolicy;
 import com.arte.ainew.pojo.model.ReviewedModelPlan;
+import com.arte.ainew.spi.credential.ConnectionCredentialResolver.BearerCredential;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
@@ -542,6 +543,66 @@ public final class R2dbcModelAclOperations {
                     }
                     return credential;
                 }).one();
+    }
+
+    public Mono<CommandReceipt<ModelDrafts.CredentialView>> replaceCredential(Authentication auth, CommandMeta meta, Scope scope, ResourceRef ref,
+            long expected, String token, ModelDrafts.CredentialKind requestedKind, ModelCredentialCipher cipher, ModelGateway gateway) {
+        new BearerCredential(token);
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current -> {
+            var principal = current.actor().principal();
+            String subject = principal.subjectId();
+            var identity = new CommandIdentity(subject, new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "model:credential:replace", meta.operationKey());
+            return workspaces.lockGovernanceScope(principal, scope)
+                    .then(currentModel(database, json, ref).filter(model -> scope.equals(model.managementScope())))
+                    .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
+                    .flatMap(model -> {
+                        var requiredKind = model.ownership().workspaceId() == null ? ModelDrafts.CredentialKind.TENANT : ModelDrafts.CredentialKind.PERSONAL;
+                        var kind = requestedKind == null ? requiredKind : requestedKind;
+                        String fingerprint = cipher.fingerprint(token);
+                        String digest = DefaultCommandExecutor.digest(kind == ModelDrafts.CredentialKind.PERSONAL
+                                ? List.of(ref.resourceId(), Long.toString(expected), fingerprint)
+                                : List.of(ref.resourceId(), Long.toString(expected), fingerprint, kind.name()));
+                        var editable = workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> lockModel(scope, ref, snapshot))
+                                .flatMap(locked -> requireModelAction(locked, MODEL_EDIT).thenReturn(locked));
+                        return receipts.findCurrent(identity)
+                                .flatMap(stored -> replayCredential(stored, digest, meta, ref).flatMap(receipt ->
+                                        editable.then(responsibleCredential(scope, ref, subject)).thenReturn(receipt)))
+                                .switchIfEmpty(Mono.defer(() -> editable.flatMap(locked -> {
+                                    if (kind != requiredKind) return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+                                    return currentDraft(scope, ref).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
+                                            .flatMap(draft -> requireReviewedPlan(locked.snapshot(), draft.settings(), gateway))
+                                            .then(currentCredential(scope, ref).singleOptional())
+                                            .flatMap(old -> writeCredentialReplacement(identity, digest, ref, scope, expected, token, kind,
+                                                    cipher, old.orElse(null)));
+                                })));
+                    });
+        }));
+    }
+
+    private Mono<CommandReceipt<ModelDrafts.CredentialView>> writeCredentialReplacement(CommandIdentity identity, String digest, ResourceRef ref,
+            Scope scope, long expected, String token, ModelDrafts.CredentialKind kind, ModelCredentialCipher cipher, ModelDrafts.Credential old) {
+        String subject = identity.actorSubjectId();
+        if (old != null && !subject.equals(old.responsibleSubjectId())) {
+            return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+        }
+        if ((old == null ? 0 : old.version()) != expected) {
+            return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+        }
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        long version = Math.incrementExact(expected);
+        String ciphertext = cipher.encrypt(token, DefaultModelDraftService.associatedData(ref, scope, subject, version, kind));
+        var secret = old == null ? new DefinitionRef("secret", "model-resource-" + ids.nextId(), "v1") : old.secret();
+        var credential = new ModelDrafts.Credential(ref, scope, secret, subject, cipher.activeKeyId(), ciphertext,
+                false, version, PlatformTimes.businessNow(clock), kind);
+        var write = old == null ? inserted(database.sql("""
+                        INSERT INTO arte_ai_model_credential (resource_key, version, payload) VALUES (:key, :version, :payload)
+                        """).bind("key", resourceKey(ref)).bind("version", version).bind("payload", json.write(credential)))
+                : updateCredential(credential, expected);
+        return write.then(Mono.defer(() -> acl.appendChange(identity, "model:credential:replaced", operation,
+                        PlatformTimes.businessNow(clock), version, ids, outbox, Map.of("resourceId", ref.resourceId(), "operationId", operation))))
+                .then(Mono.defer(() -> saveReceipt(identity, CREDENTIAL_RESULT, digest, operation, accepted, credentialView(credential, subject), version)));
     }
 
     public Mono<CommandReceipt<ModelDrafts.CredentialView>> revokeCredential(Authentication auth, CommandMeta meta, Scope scope,

@@ -57,7 +57,7 @@ public class ModelDraftController {
     private final ModelResourceService models;
     private final ModelConnectionValidator validator;
     private final R2dbcModelAclOperations reactiveModels;
-    private final ModelCredentialCipher cursorCipher;
+    private final ModelCredentialCipher credentialCipher;
     private final ObjectProvider<ModelGateway> gateways;
     private final boolean publicationEnabled;
 
@@ -67,20 +67,20 @@ public class ModelDraftController {
 
     @Autowired
     public ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator,
-                                R2dbcModelAclOperations reactiveModels, ModelCredentialCipher cursorCipher, ObjectProvider<ModelGateway> gateways,
+                                R2dbcModelAclOperations reactiveModels, ModelCredentialCipher credentialCipher, ObjectProvider<ModelGateway> gateways,
                                 @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
-        this(executor, service, validator, null, reactiveModels, cursorCipher, gateways, publicationEnabled);
+        this(executor, service, validator, null, reactiveModels, credentialCipher, gateways, publicationEnabled);
     }
 
     private ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator,
-                                 ModelResourceService models, R2dbcModelAclOperations reactiveModels, ModelCredentialCipher cursorCipher,
+                                 ModelResourceService models, R2dbcModelAclOperations reactiveModels, ModelCredentialCipher credentialCipher,
                                  ObjectProvider<ModelGateway> gateways, boolean publicationEnabled) {
         this.executor = executor;
         this.service = service;
         this.models = models;
         this.validator = validator;
         this.reactiveModels = reactiveModels;
-        this.cursorCipher = cursorCipher;
+        this.credentialCipher = credentialCipher;
         this.gateways = gateways;
         this.publicationEnabled = publicationEnabled;
     }
@@ -92,7 +92,7 @@ public class ModelDraftController {
     public Mono<ResultContext<ModelListView>> list(Authentication auth, @Valid @RequestBody ListRequest request, Locale locale) {
         var filter = new ModelListFilter(request.search(), request.modelKind(), request.state());
         if (reactiveModels != null) {
-            return reactiveModels.managedModels(auth, request.scope(), request.cursor(), request.size(), filter, cursorCipher)
+            return reactiveModels.managedModels(auth, request.scope(), request.cursor(), request.size(), filter, credentialCipher)
                     .map(page -> new ModelListView(page.records().stream().map(model -> ModelResourcePayload.Resource.from(model.resource())
                             .withActions(model.actions())).toList(), page.nextCursor()))
                     .map(value -> ok(value, locale));
@@ -149,10 +149,18 @@ public class ModelDraftController {
     @PostMapping("/replaceModelCredential")
     public Mono<ResultContext<CommandReceipt<CredentialView>>> replace(Authentication auth, @Valid @RequestBody CredentialRequest request,
                                                                        @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return executor.call(auth, actor -> request.credentialKind() == null
-                ? service.replaceCredential(actor, meta(key, http), request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()), request.expectedVersion(), request.token())
-                : service.replaceCredential(actor, meta(key, http), request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()),
-                request.expectedVersion(), request.token(), CredentialKind.valueOf(request.credentialKind()))).map(v -> ok(v, locale));
+        var scope = request.scope();
+        var ref = ModelResourcePayload.ref(scope, request.resourceId());
+        var command = meta(key, http);
+        var kind = request.credentialKind() == null ? null : CredentialKind.valueOf(request.credentialKind());
+        if (reactiveModels != null) {
+            return reactiveModels.replaceCredential(auth, command, scope, ref, request.expectedVersion(), request.token(), kind,
+                    credentialCipher, gateways.getIfAvailable()).map(value -> ok(value, locale));
+        }
+        return executor.call(auth, actor -> kind == null
+                ? service.replaceCredential(actor, command, scope, ref, request.expectedVersion(), request.token())
+                : service.replaceCredential(actor, command, scope, ref, request.expectedVersion(), request.token(), kind))
+                .map(value -> ok(value, locale));
     }
 
     /**

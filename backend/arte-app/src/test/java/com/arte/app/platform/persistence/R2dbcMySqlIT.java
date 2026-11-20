@@ -7,6 +7,7 @@ import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.assistant.DefaultAssistantManager;
 import com.arte.ainew.application.support.TextInputs;
 import com.arte.ainew.application.control.BudgetAccountQueryService;
+import com.arte.ainew.application.model.DefaultModelDraftService;
 import com.arte.ainew.application.model.DefaultModelPublicationService;
 import com.arte.ainew.application.model.ReviewedModelPlanChecks;
 import com.arte.ainew.application.support.AdmissionException;
@@ -5593,7 +5594,10 @@ class R2dbcMySqlIT {
                 .thenAnswer(call -> ContentDigests.sha256("reviewed-plan-cursor-" + call.<String>getArgument(0)));
         var gateways = new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class);
         var plansHttp = new com.arte.app.web.controller.platform.ReviewedModelPlanController(models, cipher, gateways);
-        var writer = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, models, cipher, gateways, false);
+        var credentialCipher = new com.arte.app.platform.ai.Sm4ModelCredentialCipher(
+                new com.arte.app.platform.ai.ModelManagementProperties(true, "fixture", "fixture",
+                        Map.of("fixture", java.util.Base64.getEncoder().encodeToString(new byte[16]))));
+        var writer = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, models, credentialCipher, gateways, false);
         var draftSettings = new com.arte.app.web.platform.ModelDraftPayload.DraftSettings(plans.get(1).planRef(), 4096L, 128);
         var saveRequest = new com.arte.app.web.platform.ModelDraftPayload.SaveRequest(scope, ref.resourceId(), 0L, "Reviewed draft", draftSettings);
         var save = writer.save(auth, saveRequest, RUN + "-reviewed-draft", new org.springframework.mock.web.MockHttpServletRequest(), java.util.Locale.CHINA)
@@ -5601,6 +5605,15 @@ class R2dbcMySqlIT {
                 .switchIfEmpty(Mono.error(new AssertionError("Missing model draft receipt")));
         var firstPlans = new com.arte.app.web.platform.ModelPublicationPayload.OptionsRequest(scope, ref.resourceId(), null, 1);
         var locale = java.util.Locale.CHINA;
+        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        String firstToken = "initial-provider-fixture";
+        String secondToken = "rotated-provider-fixture";
+        var firstCredential = new com.arte.app.web.platform.ModelDraftPayload.CredentialRequest(scope, ref.resourceId(), 0L, firstToken, null);
+        var secondCredential = new com.arte.app.web.platform.ModelDraftPayload.CredentialRequest(scope, ref.resourceId(), 1L, secondToken, "PERSONAL");
+        var createCredential = writer.replace(auth, firstCredential, RUN + "-create-credential", servlet, locale)
+                .map(com.arte.core.pojo.ResultContext::getData).switchIfEmpty(Mono.error(new AssertionError("Missing initial credential receipt")));
+        var rotateCredential = writer.replace(auth, secondCredential, RUN + "-rotate-credential", servlet, locale)
+                .map(com.arte.core.pojo.ResultContext::getData).switchIfEmpty(Mono.error(new AssertionError("Missing rotated credential receipt")));
         var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
         String allowed = json.write(new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(), true,
                 Set.of(protocol.id()), Set.of("deepseek"), Set.of("example.com", "example.org"),
@@ -5653,6 +5666,27 @@ class R2dbcMySqlIT {
                                             assertEquals(applied.value(), replay.value());
                                         }));
                             }))
+                            .then(createCredential.flatMap(first -> {
+                                assertEquals(new ModelDrafts.CredentialView(ref.resourceId(), "CONFIGURED", 1, true, "PERSONAL"), first.value());
+                                return rotateCredential.flatMap(rotated -> {
+                                    assertEquals(2L, rotated.resultVersion());
+                                    assertFalse(json.write(rotated).contains(secondToken));
+                                    return db.sql("SELECT payload FROM arte_ai_model_credential WHERE resource_key = :key").bind("key", modelKey)
+                                            .mapValue(String.class).one().switchIfEmpty(Mono.error(new AssertionError("Missing encrypted credential")))
+                                            .doOnNext(payload -> {
+                                                assertFalse(payload.contains(firstToken));
+                                                assertFalse(payload.contains(secondToken));
+                                                var encrypted = json.read(payload, ModelDrafts.Credential.class);
+                                                assertEquals(2L, encrypted.version());
+                                                assertEquals(secondToken, credentialCipher.decrypt(encrypted, DefaultModelDraftService.associatedData(encrypted)));
+                                            })
+                                            .then(createCredential.doOnNext(replayed -> {
+                                                assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+                                                assertEquals(first.operationId(), replayed.operationId());
+                                                assertEquals(first.value(), replayed.value());
+                                            }));
+                                });
+                            }))
                             .then(plansHttp.options(auth, firstPlans, locale)
                                     .switchIfEmpty(Mono.error(new AssertionError("Missing first reviewed-plan page"))))
                             .flatMap(firstPage -> {
@@ -5681,6 +5715,7 @@ class R2dbcMySqlIT {
                             .then(Mono.error(new IllegalStateException("catalog fixture rollback")))).block(FIXTURE_DEADLINE));
             assertEquals("catalog fixture rollback", rollback.getMessage());
             assertEquals(0L, countOrganizationRows("arte_ai_model_draft", "resource_key", modelKey));
+            assertEquals(0L, countOrganizationRows("arte_ai_model_credential", "resource_key", modelKey));
             assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject).block(FIXTURE_DEADLINE);
