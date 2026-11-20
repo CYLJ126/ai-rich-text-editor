@@ -1,6 +1,5 @@
 package com.arte.article.transport;
 
-import com.arte.article.application.ArticleCollectionService;
 import com.arte.article.application.ArticleOrganizationService;
 import com.arte.article.application.ArticleSharingService;
 import com.arte.article.application.ArticleWritingService;
@@ -46,7 +45,6 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 public class ArticleOrganizationController {
 
     private final ArticleOrganizationService organization;
-    private final ArticleCollectionService collections;
     private final ArticleSharingService sharing;
     private final ArticleWritingService writing;
     private final ResourceAccessService acl;
@@ -55,12 +53,11 @@ public class ArticleOrganizationController {
     private final ArticleWritingQueries queries;
     private final ArticleRevisionCommands revisions;
 
-    public ArticleOrganizationController(ArticleOrganizationService organization, ArticleCollectionService collections,
+    public ArticleOrganizationController(ArticleOrganizationService organization,
                                          ArticleSharingService sharing, ArticleWritingService writing, ResourceAccessService acl,
                                          ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries,
                                          ArticleRevisionCommands revisions) {
         this.organization = organization;
-        this.collections = collections;
         this.sharing = sharing;
         this.writing = writing;
         this.acl = acl;
@@ -242,9 +239,11 @@ public class ArticleOrganizationController {
 
     /** 复制文章集合。 */
     @PostMapping("/collections/copy")
-    public ResultContext<?> copyCollection(@RequestHeader("Idempotency-Key") String key, @RequestBody CollectionCopy body) {
-        return mutate(actor -> collections.copy(actor, body.target(), meta(key), required(body.expectedVersion()),
-                required(body.expectedMembershipVersion()), body.name(), body.description(), body.cover(), list(body.articleIds())));
+    public Mono<ResultContext<?>> copyCollection(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                                 @RequestBody CollectionCopy body) {
+        return revisions.copyCollection(authentication, meta(key), body.target(), required(body.expectedVersion()),
+                required(body.expectedMembershipVersion()), body.name(), body.description(), body.cover(), list(body.articleIds()))
+                .map(ResultContext::success);
     }
 
     /** 重命名、回收或恢复集合。 */

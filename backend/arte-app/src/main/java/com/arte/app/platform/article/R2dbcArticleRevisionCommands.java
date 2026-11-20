@@ -380,7 +380,51 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             var identity = new CommandIdentity(principal.subjectId(), range, "article:collection:create", meta.operationKey());
             return access.requireCollectionCreate(principal, scope).flatMap(snapshot -> receipts.findCurrent(identity)
                     .flatMap(stored -> replayCollection(stored, meta, digest, principal, snapshot))
-                    .switchIfEmpty(Mono.defer(() -> insertCollection(identity, meta, digest, principal, snapshot, title, about, safeCover))));
+                    .switchIfEmpty(Mono.defer(() -> insertCollection(identity, meta, digest, principal, snapshot, title, about, safeCover,
+                            "article:collection:created", List.of()))));
+        }));
+    }
+
+    @Override
+    public Mono<CommandReceipt<CollectionView>> copyCollection(Authentication auth, CommandMeta meta, Container source, long version,
+                                                             long membershipVersion, String name, String description, String cover, List<String> selection) {
+        var ref = source.resource();
+        var scope = source.scope();
+        if (!COLLECTION.equals(ref.type())) return Mono.error(new IllegalArgumentException("collection resource required"));
+        PlatformChecks.version(version, "version");
+        PlatformChecks.version(membershipVersion, "membershipVersion");
+        if (selection.size() > 98 || Set.copyOf(selection).size() != selection.size()) {
+            return Mono.error(new IllegalArgumentException("invalid copy selection"));
+        }
+        String title = PlatformChecks.name(name);
+        String about = PlatformChecks.description(description);
+        String safeCover = new Metadata("", cover).cover();
+        List<String> fields = new ArrayList<>(Arrays.asList(ref.resourceId(), Long.toString(version), Long.toString(membershipVersion), title, about, safeCover));
+        fields.addAll(selection);
+        String digest = DefaultCommandExecutor.digest(fields);
+        var members = selection.stream().map(id -> {
+            ArticleContracts.resourceId(id);
+            return new ResourceRef(scope.tenantId(), ARTICLE, id);
+        }).toList();
+        var actor = identities.requireCurrentActor(auth);
+        var target = new Target(scope, ref.resourceId());
+        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), range, "article:collection:copy", meta.operationKey());
+            return access.requireCollectionRead(principal, scope, ref).flatMap(snapshot -> access.requireCollectionCreate(snapshot)
+                    .thenMany(Flux.fromIterable(members).concatMap(member -> access.requireRead(principal, new Target(scope, member.resourceId()), snapshot), 1))
+                    .then(receipts.findCurrent(identity)).flatMap(stored -> replayCollection(stored, meta, digest, principal, snapshot))
+                    .switchIfEmpty(Mono.defer(() -> currentCollection(target, ref).flatMap(collection -> {
+                        var value = collection.view().collection();
+                        if (value.version() != version || value.membershipVersion() != membershipVersion) {
+                            return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                        }
+                        return selectedRelations(target, members).flatMap(selected -> selected.size() == members.size()
+                                ? insertCollection(identity, meta, digest, principal, snapshot, title, about, safeCover, "article:collection:copied",
+                                        selected.stream().map(row -> new ResourceRef(scope.tenantId(), ARTICLE, row.articleId())).toList())
+                                : Mono.error(new ArticleFailure(VERSION_CONFLICT)));
+                    }))));
         }));
     }
 
@@ -403,11 +447,12 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<CommandReceipt<CollectionView>> insertCollection(CommandIdentity identity, CommandMeta meta, String digest,
                                                                   Principal principal, WorkspaceSnapshot snapshot, String title,
-                                                                  String description, String cover) {
+                                                                  String description, String cover, String event, List<ResourceRef> members) {
         var scope = snapshot.workspace().scope();
         var target = new Target(scope, ids.nextId());
         var ref = new ResourceRef(scope.tenantId(), COLLECTION, target.articleId());
-        var value = new CollectionView(new ResourceCollection(scope, ref, ARTICLE, title, description, 0, 0), cover);
+        long membershipVersion = members.isEmpty() ? 0 : 1;
+        var value = new CollectionView(new ResourceCollection(scope, ref, ARTICLE, title, description, 0, membershipVersion), cover);
         Instant accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
         var insert = scoped(target, """
@@ -416,9 +461,12 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 VALUES (:article, :tenant, :space, :name, :description, :cover, 'ACTIVE', 0, 0, :subject, :now)
                 """).bind("name", title).bind("description", description).bind("subject", principal.subjectId()).bind("now", accepted);
         insert = cover == null ? insert.bindNull("cover", String.class) : insert.bind("cover", cover);
+        var copyMembers = members.isEmpty() ? Mono.<Void>empty() : Mono.defer(() -> addCollectionMembers(target, members, meta,
+                principal.subjectId(), accepted, List.of()).then(advanceCollectionMembers(target, 0, 1, meta)));
         return written(insert, meta).then(Mono.defer(() -> registerCreated(target, COLLECTION, 0, principal, snapshot,
                         new CommandMeta(operation, meta.traceId()))))
-                .then(Mono.defer(() -> emitContainer(target, identity, meta, "article:collection:created", operation, 0, accepted)))
+                .then(copyMembers)
+                .then(Mono.defer(() -> emitContainer(target, identity, meta, event, operation, 0, accepted)))
                 .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, COLLECTION_VIEW_RESULT, value, 0)));
     }
 
@@ -571,13 +619,9 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 String operation = ids.nextId();
                 if (actual.isEmpty()) return save(identity, digest, meta, operation, accepted, COLLECTION_RESULT, collection, collection.membershipVersion());
                 long next = Math.incrementExact(collection.membershipVersion());
-                var advance = scoped(target, """
-                        UPDATE arte_article_collection SET membership_version = :next
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND membership_version = :expected
-                        """).bind("next", next).bind("expected", collection.membershipVersion());
                 var rules = change.operation() == CollectionMemberOperation.ADD
                         ? sharing.confirm(target.scope(), COLLECTION, target.articleId(), identity.actorSubjectId(), confirmation) : Mono.just(List.<R2dbcArticleContainerSharing.Rule>of());
-                return rules.flatMap(currentRules -> written(advance, meta).then(Mono.defer(() -> switch (change.operation()) {
+                return rules.flatMap(currentRules -> advanceCollectionMembers(target, collection.membershipVersion(), next, meta).then(Mono.defer(() -> switch (change.operation()) {
                     case ADD -> addCollectionMembers(target, actual, meta, identity.actorSubjectId(), accepted, currentRules);
                     case REMOVE -> removeCollectionMembers(target, actual, identity, meta, snapshot, operation, accepted);
                     case REORDER -> reorderCollectionMembers(target, actual, existing);
@@ -587,6 +631,13 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                         collection.description(), collection.version(), next), next)));
             });
         });
+    }
+
+    private Mono<Void> advanceCollectionMembers(Target target, long expected, long next, CommandMeta meta) {
+        return written(scoped(target, """
+                UPDATE arte_article_collection SET membership_version = :next
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND membership_version = :expected
+                """).bind("next", next).bind("expected", expected), meta);
     }
 
     private Mono<List<CollectionRelation>> selectedRelations(Target target, List<ResourceRef> members) {

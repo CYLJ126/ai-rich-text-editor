@@ -103,6 +103,11 @@ final class R2dbcArticleWriteAccess {
         return requireCreate(principal, scope, null, COLLECTION_CREATE);
     }
 
+    Mono<Void> requireCollectionCreate(WorkspaceSnapshot snapshot) {
+        var decision = DefaultRolePermissions.workspace(COLLECTION_CREATE, snapshot);
+        return decision == AccessReasonEnum.ALLOWED ? Mono.empty() : Mono.error(permissionFailure(decision));
+    }
+
     Mono<WorkspaceSnapshot> requireCollectionRead(Principal principal, Scope scope, ResourceRef collection) {
         return requireCollectionAction(principal, scope, collection, COLLECTION_READ);
     }

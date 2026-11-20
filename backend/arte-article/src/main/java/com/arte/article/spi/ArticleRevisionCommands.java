@@ -22,6 +22,8 @@ import com.arte.core.pojo.platform.Scope;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
+
 /**
  * 在响应式事务中写入正式文章修订和私有草稿。
  *
@@ -35,6 +37,9 @@ public interface ArticleRevisionCommands {
 
     Mono<CommandReceipt<CollectionView>> createCollection(Authentication authentication, CommandMeta meta, Scope scope,
                                                            String name, String description, String cover);
+
+    Mono<CommandReceipt<CollectionView>> copyCollection(Authentication authentication, CommandMeta meta, Container source, long version,
+                                                         long membershipVersion, String name, String description, String cover, List<String> selection);
 
     Mono<CommandReceipt<CollectionView>> updateCollection(Authentication authentication, CommandMeta meta, Container target,
                                                            long expected, String name, String description, String cover, String operation);

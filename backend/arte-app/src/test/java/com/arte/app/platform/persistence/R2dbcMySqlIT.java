@@ -973,6 +973,22 @@ class R2dbcMySqlIT {
                     SELECT COUNT(*) FROM arte_article_share_job WHERE rule_id = :rule AND article_id = :article
                       AND relation_generation = 2 AND rule_version = 2
                     """).bind("rule", collectionRule).bind("article", another).mapValue(Long.class).one().block(DEADLINE));
+            var copyMeta = new CommandMeta(RUN + "-copy-collection", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> service.copyCollection(auth, copyMeta, container, 0, 3, "Copy", "", null, List.of(another, article)).block(DEADLINE)).code());
+            assertEquals("collection copy rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.copyCollection(auth, copyMeta, container, 0, 4, "Copy", "", null, List.of(another, article))
+                            .then(Mono.error(new IllegalStateException("collection copy rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(1L, countOrganizationRows("arte_article_collection", "tenant_id", scope.tenantId()));
+            var copied = service.copyCollection(auth, copyMeta, container, 0, 4, "Copy", "", null, List.of(another, article)).block(DEADLINE);
+            var copyTarget = new com.arte.article.contract.ArticleOrganization.Container(scope, copied.value().collection().resource());
+            var copiedMembers = queries.collectionMembers(auth, copyTarget, new PageQuery(1, 10)).block(DEADLINE);
+            assertEquals(1L, copiedMembers.membershipVersion());
+            assertEquals(0L, copied.resultVersion());
+            assertEquals(List.of(firstRef, secondRef), copiedMembers.members().records());
+            assertEquals(3L, countOrganizationRows("arte_article_share_job", "rule_id", collectionRule));
+            assertEquals(copied.operationId(), service.copyCollection(auth, copyMeta, container, 0, 4, "Copy", "", null,
+                    List.of(another, article)).block(DEADLINE).operationId());
             var members = queries.collectionMembers(auth, container, new PageQuery(1, 1)).block(DEADLINE);
             assertEquals(4L, members.membershipVersion());
             assertEquals(2L, members.members().total());
@@ -984,6 +1000,9 @@ class R2dbcMySqlIT {
             assertEquals(1L, remaining.members().total());
             assertEquals(another, remaining.members().records().getFirst().resourceId());
             assertEquals(Map.of(another, "Another"), queries.collectionMemberTitles(auth, container, new PageQuery(1, 10)).block(DEADLINE));
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.copyCollection(auth, copyMeta, container, 0, 4, "Copy", "", null, List.of(another, article))
+                            .block(DEADLINE)).getCode());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.threads(auth, target, new PageQuery(1, 20), null).block(DEADLINE)).code());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> service.create(auth, command).block(DEADLINE)).getCode());
