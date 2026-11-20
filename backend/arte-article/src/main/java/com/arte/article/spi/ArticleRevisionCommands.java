@@ -45,6 +45,9 @@ import java.util.List;
 public interface ArticleRevisionCommands {
     Mono<CommandReceipt<SaveReceipt>> create(Authentication authentication, Create command);
 
+    Mono<CommandReceipt<SaveReceipt>> copyArticle(Authentication authentication, CommandMeta meta, Target source, long revision,
+                                                   String folderId, String title, String sharingConfirmation);
+
     Mono<CommandReceipt<Folder>> createFolder(Authentication authentication, CommandMeta meta, Scope scope, String name, String parentId, long rank);
 
     Mono<CommandReceipt<Folder>> changeFolder(Authentication authentication, CommandMeta meta, Scope scope, String folderId, long expected,

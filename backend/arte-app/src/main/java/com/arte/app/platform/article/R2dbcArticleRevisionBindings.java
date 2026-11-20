@@ -46,7 +46,13 @@ final class R2dbcArticleRevisionBindings {
                     Metadata metadata, long revision, long inheritedRevision, DraftReceipt sourceDraft) {
         return bindContent(principal, snapshot, target, content, null, revision, inheritedRevision,
                         sourceDraft == null ? null : sourceDraft.draftId(), sourceDraft == null ? null : sourceDraft.draftRevision())
-                .then(Mono.defer(() -> bindCover(principal, snapshot, target, metadata.coverAttachmentId(), revision, inheritedRevision)));
+                .then(Mono.defer(() -> bindCover(principal, snapshot, target, metadata.coverAttachmentId(), revision, target, inheritedRevision)));
+    }
+
+    Mono<Void> bindCopy(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content, Metadata metadata,
+                        Target source, long sourceRevision) {
+        return bindAttachments(principal, snapshot, target, content, null, 1, 0, null, null)
+                .then(Mono.defer(() -> bindCover(principal, snapshot, target, metadata.coverAttachmentId(), 1, source, sourceRevision)));
     }
 
     Mono<Void> bindDraft(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content,
@@ -56,8 +62,15 @@ final class R2dbcArticleRevisionBindings {
 
     private Mono<Void> bindContent(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content,
                                    String draft, long version, long inheritedRevision, String inheritedDraft, Long previousDraftVersion) {
-        return Mono.defer(() -> {
-            Mono<Void> attachments = !attachmentsEnabled ? Mono.empty() : Flux.fromIterable(ArticleAttachmentService.locatedReferences(content.json()))
+        return bindAttachments(principal, snapshot, target, content, draft, version, inheritedRevision, inheritedDraft, previousDraftVersion)
+                .thenMany(Flux.defer(() -> Flux.fromIterable(ArticleCanvasDocument.bindings(content)))
+                        .concatMap(ref -> bindCanvas(target, ref, draft == null ? "" : draft, version,
+                                inheritedRevision, inheritedDraft, previousDraftVersion))).then();
+    }
+
+    private Mono<Void> bindAttachments(Principal principal, WorkspaceSnapshot snapshot, Target target, Document content,
+                                       String draft, long version, long inheritedRevision, String inheritedDraft, Long previousDraftVersion) {
+        return Mono.defer(() -> !attachmentsEnabled ? Mono.empty() : Flux.fromIterable(ArticleAttachmentService.locatedReferences(content.json()))
                     .sort(Comparator.comparing(item -> item.reference().attachmentId()))
                     .concatMap(item -> attachment(target, item.reference().attachmentId()).flatMap(stored -> {
                         if (!"READY".equals(stored.descriptor().domainState())) {
@@ -69,15 +82,12 @@ final class R2dbcArticleRevisionBindings {
                         var descriptor = stored.descriptor();
                         return linkAttachment(principal, snapshot, target, descriptor, draft == null ? "REVISION" : "DRAFT",
                                 draft == null ? target.articleId() : draft, item.reference().nodeId(), version,
-                                inheritedRevision, inheritedDraft, previousDraftVersion);
-                    })).then();
-            return attachments.thenMany(Flux.defer(() -> Flux.fromIterable(ArticleCanvasDocument.bindings(content)))
-                            .concatMap(ref -> bindCanvas(target, ref, draft == null ? "" : draft, version,
-                                    inheritedRevision, inheritedDraft, previousDraftVersion))).then();
-        });
+                                target, inheritedRevision, inheritedDraft, previousDraftVersion);
+                    })).then());
     }
 
-    private Mono<Void> bindCover(Principal principal, WorkspaceSnapshot snapshot, Target target, String id, long revision, long inheritedRevision) {
+    private Mono<Void> bindCover(Principal principal, WorkspaceSnapshot snapshot, Target target, String id, long revision,
+                                 Target inheritedTarget, long inheritedRevision) {
         if (id == null) return Mono.empty();
         if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
         return attachment(target, id).flatMap(stored -> {
@@ -85,7 +95,7 @@ final class R2dbcArticleRevisionBindings {
                 return Mono.error(new ArticleFailure(INVALID_DOCUMENT));
             }
             return linkAttachment(principal, snapshot, target, stored.descriptor(), "COVER", target.articleId(),
-                    "cover", revision, inheritedRevision, null, null);
+                    "cover", revision, inheritedTarget, inheritedRevision, null, null);
         });
     }
 
@@ -101,12 +111,12 @@ final class R2dbcArticleRevisionBindings {
     }
 
     private Mono<Void> linkAttachment(Principal principal, WorkspaceSnapshot snapshot, Target target, ResourceDescriptor attachment,
-                                      String kind, String reference, String node, long revision, long inheritedRevision,
+                                      String kind, String reference, String node, long revision, Target inheritedTarget, long inheritedRevision,
                                       String inheritedDraft, Long previousDraftVersion) {
         String id = attachment.resource().resourceId();
         var formalKind = "COVER".equals(kind) ? "COVER" : "REVISION";
         var inherited = inheritedRevision <= 0 ? Mono.just(false)
-                : attachmentLinked(target, id, formalKind, target.articleId(), inheritedRevision);
+                : attachmentLinked(inheritedTarget, id, formalKind, inheritedTarget.articleId(), inheritedRevision);
         return inherited.flatMap(allowed -> allowed || previousDraftVersion == null ? Mono.just(allowed)
                         : attachmentLinked(target, id, "DRAFT", inheritedDraft, previousDraftVersion))
                 .flatMap(allowed -> allowed ? Mono.empty() : access.requireAttachment(principal, target, snapshot, attachment))

@@ -340,13 +340,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
             return revisions.create(authentication, creation).flatMap(created -> {
                 var value = created.value();
                 var target = new Target(scope, value.articleId());
-                return database.sql("""
-                                INSERT INTO arte_article_copy_decision (article_id, template_id, source_id, revision_no, source_digest,
-                                    decision, audience, approved_by, approved_at)
-                                VALUES (:article, :template, :source, :revision, :digest, 'COPY_APPROVED', 'TARGET_ACL', :actor, :approved)
-                                """).bind("article", target.articleId()).bind("template", template.id()).bind("source", source.target().articleId())
-                        .bind("revision", source.revisionNo()).bind("digest", reusable.digest()).bind("actor", identity.actorSubjectId())
-                        .bind("approved", PlatformTimes.businessNow(clock)).then()
+                return revisions.recordCopyDecision(target, template.id(), source.target(), source.revisionNo(), reusable.digest(), identity.actorSubjectId())
                         .then(Mono.defer(() -> emitChange(target, identity, operation, "article:template:copied", accepted, value.articleVersion())))
                         .then(Mono.defer(() -> storeReceipt(identity, digest, operation, SAVE_RESULT_SCHEMA, value, value.articleVersion(), accepted, meta)));
             });

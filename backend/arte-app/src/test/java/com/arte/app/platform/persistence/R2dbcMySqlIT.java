@@ -1531,6 +1531,43 @@ class R2dbcMySqlIT {
             assertEquals(CommandDeliveryEnum.REPLAYED, settings.useTemplate(auth, copyMeta, copyInput).block(DEADLINE).delivery());
             assertEquals(1L, countOrganizationRows("arte_article_copy_decision", "template_id", templateId));
             assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", copied.operationId()));
+            String cover = RUN + "-copy-cover";
+            var copiedMetadata = new ArticleWriting.Metadata("固定摘要", null, "note", cover);
+            scopeSql(scope, """
+                    INSERT INTO arte_article_attachment (id, tenant_id, workspace_id, owner_id, file_name, media_type, byte_size,
+                        digest, state, version, expires_at, created_at)
+                    VALUES (:id, :tenant, :workspace, :owner, 'cover.png', 'image/png', 10, :digest, 'READY', 1, '2030-01-01', UTC_TIMESTAMP(6))
+                    """).bind("id", cover).bind("owner", subject).bind("digest", "f".repeat(64)).then().then(scopeSql(scope, """
+                    UPDATE arte_article_revision SET metadata_snapshot = :metadata WHERE tenant_id = :tenant AND workspace_id = :workspace
+                      AND article_id = :source AND revision_no = 1
+                    """).bind("source", source).bind("metadata", com.arte.article.infrastructure.ArticleJdbcStore
+                    .writeRevisionMetadata("引用来源", copiedMetadata)).then()).then(scopeSql(scope, """
+                    INSERT INTO arte_article_attachment_link (tenant_id, workspace_id, article_id, attachment_id, reference_kind,
+                        reference_id, reference_version, node_id)
+                    VALUES (:tenant, :workspace, :source, :attachment, 'COVER', :source, 1, 'cover')
+                    """).bind("source", source).bind("attachment", cover).then()).block(DEADLINE);
+            var articleCopyMeta = new CommandMeta(RUN + "-article-copy", RUN);
+            sourceRestriction.bind("mode", "DENY_LIST").then().block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED, assertThrows(ArticleFailure.class, () ->
+                    service.copyArticle(auth, articleCopyMeta, sourceTarget, 1, null, null, null).block(DEADLINE)).code());
+            sourceRestriction.bind("mode", "UNRESTRICTED").then().block(DEADLINE);
+            assertEquals("article copy rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.copyArticle(auth, articleCopyMeta, sourceTarget, 1, null, null, null)
+                            .then(Mono.error(new IllegalStateException("article copy rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(3L, countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId()));
+            var articleCopy = service.copyArticle(auth, articleCopyMeta, sourceTarget, 1, null, null, null).block(DEADLINE);
+            String articleCopyId = articleCopy.value().articleId();
+            var copiedDetail = queries.get(auth, new ArticleWriting.Target(scope, articleCopyId)).block(DEADLINE);
+            assertEquals(copiedMetadata, copiedDetail.metadata());
+            assertEquals("引用来源", copiedDetail.article().title());
+            assertEquals("COPY", db.sql("SELECT origin_kind FROM arte_article_revision WHERE article_id = :id")
+                    .bind("id", articleCopyId).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(source, db.sql("SELECT JSON_UNQUOTE(JSON_EXTRACT(origin_ref, '$.articleId')) FROM arte_article_revision WHERE article_id = :id")
+                    .bind("id", articleCopyId).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(1L, countOrganizationRows("arte_article_attachment_link", "article_id", articleCopyId));
+            assertEquals(1L, countOrganizationRows("arte_article_copy_decision", "article_id", articleCopyId));
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.copyArticle(auth, articleCopyMeta, sourceTarget, 1,
+                    null, null, null).block(DEADLINE).delivery());
             var expired = settings.maintenance(auth, target).block(DEADLINE);
             assertEquals(ArticleGovernance.MaintenanceState.EXPIRED, expired.state());
             assertTrue(expired.sourceChanged());
@@ -1653,7 +1690,7 @@ class R2dbcMySqlIT {
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_inbox", "arte_article_writing_profile",
                             "arte_article_reference", "arte_article_maintenance", "arte_article_review",
                             "arte_article_comment", "arte_article_comment_thread", "arte_article_notice", "arte_article_search_work", "arte_article_search_scope",
-                            "arte_article_personal", "arte_article_location"))
+                            "arte_article_personal", "arte_article_location", "arte_article_attachment_link", "arte_article_attachment"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(db.sql("""
                             DELETE FROM arte_article_copy_decision WHERE article_id IN (SELECT id FROM arte_article_document WHERE tenant_id = :tenant)

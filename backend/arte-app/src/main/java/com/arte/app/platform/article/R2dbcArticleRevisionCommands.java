@@ -1,11 +1,11 @@
 package com.arte.app.platform.article;
-
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.article.application.ArticleAnchors;
+import com.arte.article.application.ArticleAttachmentService;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCollaborationService;
 import com.arte.article.application.ArticleCollaborationService.TrashItem;
@@ -128,6 +128,7 @@ import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleCollaboration.COMMENT_RESULT;
@@ -149,6 +150,8 @@ import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_RESTORE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
@@ -263,17 +266,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         Instant now = PlatformTimes.businessNow(clock);
         var metadata = new Metadata("", null);
         var first = new RevisionChange(input.title(), metadata, content, "CREATE", null);
-        var insert = scoped(target, """
-                INSERT INTO arte_article_document (id, tenant_id, workspace_id, state, title, author_display, current_revision, version,
-                    created_by, updated_by, created_at, updated_at)
-                VALUES (:article, :tenant, :space, 'ACTIVE', :title, :subject, 1, 1, :subject, :subject, :now, :now)
-                """).bind("title", input.title()).bind("subject", subject).bind("now", now);
-        var createLocation = scoped(target, """
-                INSERT INTO arte_article_location (tenant_id, workspace_id, article_id, folder_id, sort_rank, version, updated_at)
-                VALUES (:tenant, :space, :article, :folder, 0, 0, :now)
-                """).bind("now", now);
-        createLocation = input.folderId() == null ? createLocation.bindNull("folder", String.class) : createLocation.bind("folder", input.folderId());
-        return written(insert, meta).then(written(createLocation, meta))
+        return insertArticle(target, input.title(), input.folderId(), subject, now, meta)
                 .then(insertRevision(target, first, 1, subject, now, meta))
                 .then(projections.search(target, 1, now))
                 .then(Mono.defer(() -> registerCreated(target, ARTICLE, 1, principal, snapshot, new CommandMeta(operation, meta.traceId()))))
@@ -282,6 +275,94 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .then(emitRevision(target, subject, "article:create", operation, 1, 1, now, meta))
                 .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, SAVE_RESULT_SCHEMA,
                         new SaveReceipt(target.articleId(), 1, 1, content.digest(), false), 1)));
+    }
+
+    private Mono<Void> insertArticle(Target target, String title, String folderId, String subject, Instant now, CommandMeta meta) {
+        var insert = scoped(target, """
+                INSERT INTO arte_article_document (id, tenant_id, workspace_id, state, title, author_display, current_revision, version,
+                    created_by, updated_by, created_at, updated_at)
+                VALUES (:article, :tenant, :space, 'ACTIVE', :title, :subject, 1, 1, :subject, :subject, :now, :now)
+                """).bind("title", title).bind("subject", subject).bind("now", now);
+        var createLocation = scoped(target, """
+                INSERT INTO arte_article_location (tenant_id, workspace_id, article_id, folder_id, sort_rank, version, updated_at)
+                VALUES (:tenant, :space, :article, :folder, 0, 0, :now)
+                """).bind("now", now);
+        createLocation = folderId == null ? createLocation.bindNull("folder", String.class) : createLocation.bind("folder", folderId);
+        return written(insert, meta).then(written(createLocation, meta));
+    }
+
+    @Override
+    public Mono<CommandReceipt<SaveReceipt>> copyArticle(Authentication authentication, CommandMeta meta, Target source, long sourceRevision,
+                                                        String folderId, String title, String confirmation) {
+        ArticleContracts.version(sourceRevision);
+        if (title != null && title.length() > 500) return Mono.error(new IllegalArgumentException("title too long"));
+        var scope = source.scope();
+        String digest = DefaultCommandExecutor.digest(Arrays.asList(source.articleId(), Long.toString(sourceRevision), folderId, title, confirmation));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:copy", meta.operationKey());
+            var actions = governanceEnabled ? List.of(ARTICLE_READ, ARTICLE_EXPORT) : List.of(ARTICLE_READ);
+            return access.requireActions(principal, source, actions).then(access.requireCreate(principal, scope, folderId))
+                    .flatMap(snapshot -> receipts.findCurrent(identity).flatMap(saved -> {
+                        var receipt = savedSave(saved, digest, meta);
+                        return access.requireRead(principal, new Target(scope, receipt.articleId()), snapshot).then(replayed(saved, receipt));
+                    }).switchIfEmpty(Mono.defer(() -> sharing.confirm(scope, ARTICLE_FOLDER, folderId, principal.subjectId(), confirmation)
+                            .flatMap(rules -> revision(source, sourceRevision).flatMap(original -> requirePropagation(source)
+                                    .then(Mono.defer(() -> copyArticle(source, sourceRevision, folderId, title, original, principal,
+                                            snapshot, rules, identity, digest, meta))))))));
+        }));
+    }
+
+    private Mono<Void> requirePropagation(Target source) {
+        if (!governanceEnabled) return Mono.empty();
+        return scoped(source, """
+                        SELECT access_restriction_mode FROM arte_article_document
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
+                        """).mapValue(String.class).one().filter("UNRESTRICTED"::equals)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(PROPAGATION_DENIED))).then();
+    }
+
+    private Mono<CommandReceipt<SaveReceipt>> copyArticle(Target source, long sourceRevision, String folderId, String title,
+                                                         Revision original, Principal principal, WorkspaceSnapshot snapshot,
+                                                         List<R2dbcArticleContainerSharing.Rule> rules, CommandIdentity identity,
+                                                         String digest, CommandMeta meta) {
+        var content = codec.copy(new DocumentInput(original.content().schemaVersion(), original.content().json()));
+        String chosenTitle = title == null ? original.snapshot().title() : title;
+        var metadata = original.snapshot().metadata();
+        var first = new RevisionChange(chosenTitle, metadata, content, "COPY", sourceRevision, source.articleId());
+        var target = new Target(source.scope(), ids.nextId());
+        String subject = principal.subjectId();
+        var accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        boolean attachmentExport = !governanceEnabled && attachmentsEnabled
+                && (metadata.coverAttachmentId() != null || !ArticleAttachmentService.locatedReferences(content.json()).isEmpty());
+        var export = attachmentExport ? access.requireActions(principal, source, List.of(ARTICLE_EXPORT)).then() : Mono.<Void>empty();
+        return export.then(insertArticle(target, chosenTitle, folderId, subject, accepted, meta))
+                .then(insertRevision(target, first, 1, subject, accepted, meta))
+                .then(projections.search(target, 1, accepted))
+                .then(Mono.defer(() -> registerCreated(target, ARTICLE, 1, principal, snapshot, new CommandMeta(operation, meta.traceId()))))
+                .then(bindings.bindCopy(principal, snapshot, target, content, metadata, source, sourceRevision))
+                .then(sharing.addedToFolder(target, folderId, subject, rules))
+                .then(Mono.defer(() -> governanceEnabled
+                        ? recordCopyDecision(target, null, source, sourceRevision, original.content().digest(), subject) : Mono.empty()))
+                .then(Mono.defer(() -> outbox.append(new ArticleRevisionCommitted(target.scope(), target.articleId(), 1, 1)
+                        .toPublicEvent(ids.nextId(), accepted))))
+                .then(Mono.defer(() -> audit(target, subject, "article:copied", operation, target.articleId(), accepted, meta)))
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), "article:copied", 1, 1, accepted,
+                        Map.of("resourceId", target.articleId())))))
+                .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, SAVE_RESULT_SCHEMA,
+                        new SaveReceipt(target.articleId(), 1, 1, content.digest(), false), 1)));
+    }
+
+    Mono<Void> recordCopyDecision(Target target, String template, Target source, long revision, String digest, String subject) {
+        var insert = database.sql("""
+                        INSERT INTO arte_article_copy_decision (article_id, template_id, source_id, revision_no, source_digest,
+                            decision, audience, approved_by, approved_at)
+                        VALUES (:article, :template, :source, :revision, :digest, 'COPY_APPROVED', 'TARGET_ACL', :actor, :approved)
+                        """).bind("article", target.articleId()).bind("source", source.articleId()).bind("revision", revision)
+                .bind("digest", digest).bind("actor", subject).bind("approved", PlatformTimes.businessNow(clock));
+        return (template == null ? insert.bindNull("template", String.class) : insert.bind("template", template)).then();
     }
 
     private Mono<Void> registerCreated(Target target, ResourceType type, long resourceVersion, Principal actor,
@@ -2529,8 +2610,13 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .bind("digest", content.digest()).bind("metadata", ArticleJdbcStore.writeRevisionMetadata(candidate.title(), candidate.metadata()))
                 .bind("kind", candidate.origin()).bind("subject", author).bind("now", now);
         insert = content.plainText() == null ? insert.bindNull("text", String.class) : insert.bind("text", content.plainText());
-        insert = candidate.sourceRevision() == null ? insert.bindNull("source", String.class)
-                : insert.bind("source", json.write(Map.of("revisionNo", candidate.sourceRevision())));
+        if (candidate.sourceRevision() == null) {
+            insert = insert.bindNull("source", String.class);
+        } else {
+            var origin = candidate.sourceArticleId() == null ? Map.of("revisionNo", candidate.sourceRevision())
+                    : Map.of("articleId", candidate.sourceArticleId(), "revisionNo", candidate.sourceRevision());
+            insert = insert.bind("source", json.write(origin));
+        }
         return written(insert, meta);
     }
 
@@ -2648,6 +2734,9 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/19 17:56 ✾
      */
-    private record RevisionChange(String title, Metadata metadata, Document content, String origin, Long sourceRevision) {
+    private record RevisionChange(String title, Metadata metadata, Document content, String origin, Long sourceRevision, String sourceArticleId) {
+        private RevisionChange(String title, Metadata metadata, Document content, String origin, Long sourceRevision) {
+            this(title, metadata, content, origin, sourceRevision, null);
+        }
     }
 }

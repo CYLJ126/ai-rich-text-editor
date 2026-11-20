@@ -198,9 +198,10 @@ public class ArticleOrganizationController {
 
     /** 复制指定文章修订。 */
     @PostMapping("/articles/copy")
-    public ResultContext<?> copy(@RequestHeader("Idempotency-Key") String key, @RequestBody CopyInput body) {
-        return mutate(actor -> organization.copy(actor, body.source(), meta(key), required(body.revisionNo()),
-                body.folderId(), body.title(), body.sharingConfirmation()));
+    public Mono<ResultContext<?>> copy(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                        @RequestBody CopyInput body) {
+        return revisions.copyArticle(authentication, meta(key), body.source(), required(body.revisionNo()),
+                body.folderId(), body.title(), body.sharingConfirmation()).map(ResultContext::success);
     }
 
     /** 批量调整文章的目录位置。 */
