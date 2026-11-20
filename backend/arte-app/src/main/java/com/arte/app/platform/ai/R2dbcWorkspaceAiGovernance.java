@@ -47,6 +47,7 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.PolicyRules;
+import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -67,6 +68,7 @@ import java.time.Clock;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -86,6 +88,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 public final class R2dbcWorkspaceAiGovernance {
     private static final String UPDATE_RULES = "workspace:ai:rules:update";
     private static final String RULES_SCHEMA = "workspace:ai:rules:v1";
+    private static final String VIEW_SCHEMA = "workspace:ai:view:v2";
 
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
@@ -160,7 +163,99 @@ public final class R2dbcWorkspaceAiGovernance {
                 requireWorkspace(actor.actor().principal(), scope, WORKSPACE_READ).flatMap(snapshot ->
                         configurationState(scope).flatMap(state -> R2dbcModelDispatchControl.currentCatalog(database, json)
                                 .flatMap(current -> modelCandidates(snapshot, state.configuration())
-                                        .map(candidates -> configurationView(snapshot, state.configuration(), current.getT1(), current.getT2(), candidates)))))));
+                                        .map(candidates -> configurationView(snapshot, snapshot.workspace().version(), state.configuration(),
+                                                current.getT1(), current.getT2(), candidates)))))));
+    }
+
+    public Mono<CommandReceipt<WorkspaceView>> prepareConfiguration(Authentication auth, CommandMeta meta, Scope scope,
+                                                                    long expectedWorkspaceVersion, long expectedTemplateVersion) {
+        String digest = DefaultCommandExecutor.digest(List.of(Long.toString(expectedWorkspaceVersion), Long.toString(expectedTemplateVersion)));
+        return changeConfiguration(auth, meta, scope, "workspace:ai:prepare", digest, (identity, snapshot) ->
+                configurationState(scope).flatMap(state -> R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current -> {
+                    long revision = current.getT1();
+                    if (state.configuration() != null || snapshot.workspace().version() != expectedWorkspaceVersion
+                            || revision == 0 || revision != expectedTemplateVersion) {
+                        return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+                    }
+                    var catalog = current.getT2();
+                    var configuration = new WorkspaceConfiguration(scope, catalog.defaults().enabled(), List.of(), revision, 0);
+                    var rules = new BudgetRules(scope, catalog.defaults().budgets(), 0);
+                    var persist = writeOne(scopeSql(scope, """
+                            INSERT INTO arte_ai_workspace_configuration (tenant_id, workspace_id, payload, version)
+                            VALUES (:tenant, :workspace, :payload, 0)
+                            """).bind("payload", json.write(configuration))).then(writeOne(scopeSql(scope, """
+                            INSERT INTO arte_ai_workspace_budget_rule (tenant_id, workspace_id, payload, version)
+                            VALUES (:tenant, :workspace, :payload, 0)
+                            """).bind("payload", json.write(rules))));
+                    return modelCandidates(snapshot, configuration).flatMap(candidates ->
+                            saveConfiguration(identity, digest, snapshot, configuration, revision, catalog, candidates, persist,
+                                    "workspace:ai:prepared", Map.of("templateVersion", Long.toString(revision))));
+                })));
+    }
+
+    public Mono<CommandReceipt<WorkspaceView>> updateConfiguration(Authentication auth, CommandMeta meta, Scope scope,
+                                                                   long expectedWorkspaceVersion, long expectedVersion,
+                                                                   boolean enabled, List<ModelSelection> selections) {
+        var proposed = new WorkspaceConfiguration(scope, enabled, selections, 1, 0);
+        String digest = DefaultCommandExecutor.digest(List.of(Long.toString(expectedWorkspaceVersion), Long.toString(expectedVersion), json.write(proposed)));
+        return changeConfiguration(auth, meta, scope, "workspace:ai:update", digest, (identity, snapshot) ->
+                configurationState(scope).flatMap(state -> {
+                    var old = state.configuration();
+                    if (old == null) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                    if (old.version() != expectedVersion || snapshot.workspace().version() != expectedWorkspaceVersion) {
+                        return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+                    }
+                    var configuration = new WorkspaceConfiguration(scope, enabled, proposed.models(), old.templateVersion(), Math.incrementExact(old.version()));
+                    return R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
+                            modelCandidates(snapshot, configuration).flatMap(candidates -> {
+                                var available = candidates.stream().map(model -> new ModelSelection(model.resourceId(), model.binding())).collect(Collectors.toSet());
+                                if (!available.containsAll(configuration.models())) return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+                                var persist = writeOne(scopeSql(scope, """
+                                        UPDATE arte_ai_workspace_configuration SET payload = :payload, version = :version
+                                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND version = :expected
+                                        """).bind("payload", json.write(configuration)).bind("version", configuration.version()).bind("expected", expectedVersion));
+                                return saveConfiguration(identity, digest, snapshot, configuration, current.getT1(), current.getT2(),
+                                        candidates, persist, "workspace:ai:updated", Map.of());
+                            }));
+                }));
+    }
+
+    private Mono<CommandReceipt<WorkspaceView>> changeConfiguration(Authentication auth, CommandMeta meta, Scope scope, String action, String digest,
+            BiFunction<CommandIdentity, WorkspaceSnapshot, Mono<CommandReceipt<WorkspaceView>>> change) {
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor ->
+                requireWorkspacePolicy(actor.actor().principal(), scope).flatMap(snapshot -> {
+                    var identity = new CommandIdentity(actor.actor().principal().subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                            action, meta.operationKey());
+                    return receipts.findCurrent(identity).flatMap(stored -> {
+                        if (!digest.equals(stored.requestDigest())) {
+                            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+                        }
+                        var receipt = stored.receipt();
+                        if (!VIEW_SCHEMA.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                                || !(receipt.value() instanceof WorkspaceView saved) || saved.configuration() == null
+                                || !scope.equals(saved.configuration().scope()) || saved.configuration().version() != receipt.resultVersion()) {
+                            return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                        }
+                        return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
+                                saved, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+                    }).switchIfEmpty(Mono.defer(() -> change.apply(identity, snapshot)));
+                })));
+    }
+
+    private Mono<CommandReceipt<WorkspaceView>> saveConfiguration(CommandIdentity identity, String digest, WorkspaceSnapshot snapshot,
+            WorkspaceConfiguration configuration, long revision, Catalog catalog, List<Model> candidates,
+            Mono<Void> persist, String event, Map<String, String> attributes) {
+        var old = snapshot.workspace();
+        String operation = ids.nextId();
+        var accepted = PlatformTimes.businessNow(clock);
+        var metadata = new java.util.HashMap<>(attributes);
+        metadata.put("workspaceEpoch", Long.toString(Math.incrementExact(old.authEpoch())));
+        metadata.put("operationId", operation);
+        var view = configurationView(snapshot, Math.incrementExact(old.version()), configuration, revision, catalog, candidates);
+        return persist.then(advanceWorkspace(old))
+                .then(Mono.defer(() -> acl.appendChange(identity, event, operation, PlatformTimes.businessNow(clock),
+                        configuration.version(), ids, outbox, metadata)))
+                .then(Mono.defer(() -> acl.saveApplied(receipts, identity, VIEW_SCHEMA, digest, operation, accepted, view, configuration.version())));
     }
 
     public Mono<ModelOptions> modelOptions(Authentication auth, Scope scope, String cursor) {
@@ -179,11 +274,11 @@ public final class R2dbcWorkspaceAiGovernance {
                                 }))))));
     }
 
-    private static WorkspaceView configurationView(WorkspaceSnapshot snapshot, WorkspaceConfiguration configuration,
+    private static WorkspaceView configurationView(WorkspaceSnapshot snapshot, long workspaceVersion, WorkspaceConfiguration configuration,
                                                     long revision, Catalog catalog, List<Model> candidates) {
         boolean canManage = DefaultRolePermissions.workspace(WORKSPACE_POLICY_WRITE, snapshot) == AccessReasonEnum.ALLOWED;
         Preset defaults = revision == 0 ? null : new Preset(catalog.defaults().enabled(), List.of(), catalog.defaults().budgets());
-        return new WorkspaceView("DATABASE", configuration, snapshot.workspace().version(), canManage, revision == 0, revision,
+        return new WorkspaceView("DATABASE", configuration, workspaceVersion, canManage, revision == 0, revision,
                 candidates, defaults, List.of());
     }
 
@@ -273,16 +368,19 @@ public final class R2dbcWorkspaceAiGovernance {
                         WHERE tenant_id = :tenant AND workspace_id = :workspace AND version = :expected
                         """).bind("payload", json.write(proposed)).bind("version", proposed.version()).bind("expected", expectedRuleVersion))
                 .then(adjustExistingAccounts(scope, proposed.rules()))
-                .then(writeOne(scopeSql(scope, """
-                        UPDATE arte_platform_workspace SET version = :version, auth_epoch = :epoch, updated_at = :time
-                        WHERE tenant_id = :tenant AND id = :workspace AND version = :expected
-                        """).bind("version", workspaceVersion).bind("epoch", epoch).bind("expected", old.version())
-                        .bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, old.updatedAt())))))
+                .then(advanceWorkspace(old))
                 .then(Mono.defer(() -> acl.appendChange(identity, "workspace:ai:rules:updated", operation, PlatformTimes.businessNow(clock),
                         proposed.version(), ids, outbox, Map.of("workspaceEpoch", Long.toString(epoch), "operationId", operation))))
                 .then(Mono.defer(() -> acl.saveApplied(receipts, identity, RULES_SCHEMA, digest, operation, accepted,
                         new BudgetRulesView(scope, proposed, workspaceVersion, true, canRaise,
                                 WorkspaceAiGovernanceService.approvedCaps(template, catalog.defaults().budgets(), proposed)), proposed.version())));
+    }
+
+    private Mono<Void> advanceWorkspace(Workspace old) {
+        return writeOne(scopeSql(old.scope(), """
+                UPDATE arte_platform_workspace SET version = version + 1, auth_epoch = auth_epoch + 1, updated_at = :time
+                WHERE tenant_id = :tenant AND id = :workspace AND version = :expected
+                """).bind("expected", old.version()).bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, old.updatedAt()))));
     }
 
     private Mono<Void> adjustExistingAccounts(Scope scope, List<BudgetPreset> rules) {

@@ -5801,7 +5801,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void aiWorkspaceConfigurationExposesOnlyReadableExactModelVersions() {
+    void aiWorkspaceConfigurationWritesAndReplaysWithExactModelAuthority() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
@@ -5812,6 +5812,7 @@ class R2dbcMySqlIT {
                 workspaceAiGovernance(json, clock, identities, models));
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
+        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-ai-view-tenant", RUN + "-ai-view-space");
         var scopeRequest = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ScopeRequest(scope);
@@ -5844,9 +5845,13 @@ class R2dbcMySqlIT {
                 ReviewedModelConnectionTemplates.templateDigest(template), ReviewedModelPlanChecks.digest(plan), ModelDrafts.CredentialKind.PERSONAL,
                 1, 1, 1, secret, RUN + "-ai-view-validation", 128, subject, at);
         var credential = new ModelDrafts.Credential(ref, scope, secret, subject, "fixture", "fixture", false, 1, at);
+        var cap = new AiControlData.BudgetPreset(rate.definition(), price);
         var catalog = new AiControlData.Catalog(List.of(), List.of(), List.of(template),
                 List.of(new ControlConfiguration.Rate(rate.definition(), price, price)), List.of(), List.of(),
-                new AiControlData.Preset(false, List.of(), List.of()), Set.of(), List.of(plan));
+                new AiControlData.Preset(false, List.of(), List.of(cap)), Set.of(), List.of(plan));
+        var selection = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelSelectionFields(ref.resourceId(), binding.definition());
+        var updateRequest = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.UpdateRequest(scope, 1L, 0L, true, List.of(selection));
+        var update = http.update(auth, updateRequest, RUN + "-ai-view-update", servlet, locale).map(result -> result.getData());
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 seedRenameWorkspace(scope, subject, json).then(seedDispatchCatalog(catalog, subject, json))
                         .then(seedModelPublication(json, model, new ModelResourceVersion(ref, publication, subject, at), release, credential))
@@ -5874,11 +5879,53 @@ class R2dbcMySqlIT {
                             assertFalse(option.policyRestrictions().isEmpty());
                             assertNull(result.getData().nextCursor());
                         }))
-                        .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", read.id()).then())
-                        .then(http.modelOptions(auth, optionsRequest, locale).doOnNext(result -> assertTrue(result.getData().items().isEmpty())))
                         .then(scopeSql(scope, """
                                 SELECT COUNT(*) FROM arte_ai_workspace_configuration WHERE tenant_id = :tenant AND workspace_id = :workspace
                                 """).mapValue(Long.class).one().doOnNext(total -> assertEquals(0L, total)))
+                        .then(db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one())
+                        .flatMap(templateVersion -> {
+                            var request = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.PrepareRequest(scope, 0L, templateVersion);
+                            var prepare = http.prepare(auth, request, RUN + "-ai-view-prepare", servlet, locale).map(result -> result.getData());
+                            return prepare.flatMap(prepared -> {
+                                assertEquals(CommandDeliveryEnum.APPLIED, prepared.delivery());
+                                assertEquals(0L, prepared.resultVersion());
+                                assertEquals(1L, prepared.value().workspaceVersion());
+                                assertEquals(templateVersion, prepared.value().configuration().templateVersion());
+                                assertFalse(prepared.value().configuration().enabled());
+                                assertTrue(prepared.value().configuration().models().isEmpty());
+                                return update.doOnNext(changed -> {
+                                    assertEquals(CommandDeliveryEnum.APPLIED, changed.delivery());
+                                    assertEquals(1L, changed.resultVersion());
+                                    assertEquals(2L, changed.value().workspaceVersion());
+                                    assertTrue(changed.value().configuration().enabled());
+                                    assertTrue(changed.value().models().getFirst().enabled());
+                                }).then(prepare.doOnNext(replayed -> {
+                                    assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+                                    assertEquals(prepared.operationId(), replayed.operationId());
+                                    assertEquals(prepared.value(), replayed.value());
+                                }));
+                            });
+                        })
+                        .then(http.budgetRules(auth, scopeRequest, locale).doOnNext(result -> {
+                            assertEquals(0L, result.getData().configuration().version());
+                            assertEquals(List.of(cap), result.getData().configuration().rules());
+                        }))
+                        .then(scopeSql(scope, """
+                                SELECT COUNT(*) FROM arte_ai_budget_definition WHERE tenant_id = :tenant AND workspace_id = :workspace
+                                """).mapValue(Long.class).one().doOnNext(total -> assertEquals(0L, total)))
+                        .then(scopeSql(scope, """
+                                SELECT COUNT(*) FROM arte_platform_audit WHERE tenant_id = :tenant AND workspace_id = :workspace
+                                AND action IN ('workspace:ai:prepared', 'workspace:ai:updated')
+                                """).mapValue(Long.class).one().doOnNext(total -> assertEquals(2L, total)))
+                        .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", read.id()).then())
+                        .then(http.modelOptions(auth, optionsRequest, locale).doOnNext(result -> assertTrue(result.getData().items().isEmpty())))
+                        .then(http.update(auth, new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.UpdateRequest(
+                                        scope, 2L, 1L, true, List.of(selection)), RUN + "-ai-view-revoked", servlet, locale)
+                                .flatMap(unexpected -> Mono.error(new AssertionError("Expected model selection to require current read permission")))
+                                .onErrorResume(PlatformException.class, failure -> {
+                                    assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());
+                                    return Mono.empty();
+                                }))
                         .then(Mono.error(new IllegalStateException("workspace AI configuration fixture rollback")))).block(FIXTURE_DEADLINE));
         assertEquals("workspace AI configuration fixture rollback", rollback.getMessage());
     }

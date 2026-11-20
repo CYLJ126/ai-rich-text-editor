@@ -181,16 +181,22 @@ public class WorkspaceAiConfigurationController {
     @PostMapping("/prepareConfiguration")
     public Mono<ResultContext<CommandReceipt<WorkspaceView>>> prepare(Authentication auth, @Valid @RequestBody PrepareRequest request,
                                                                       @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return call(auth, locale, actor -> governance.prepare(actor, new CommandMeta(key, PlatformHttpContext.traceId(http)),
-                request.scope(), request.expectedWorkspaceVersion(), request.expectedTemplateVersion()));
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        return reactiveGovernance == null ? call(auth, locale, actor -> governance.prepare(actor, meta,
+                request.scope(), request.expectedWorkspaceVersion(), request.expectedTemplateVersion()))
+                : reactiveGovernance.prepareConfiguration(auth, meta, request.scope(), request.expectedWorkspaceVersion(), request.expectedTemplateVersion())
+                        .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/updateConfiguration")
     public Mono<ResultContext<CommandReceipt<WorkspaceView>>> update(Authentication auth, @Valid @RequestBody UpdateRequest request,
                                                                      @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return call(auth, locale, actor -> governance.update(actor, new CommandMeta(key, PlatformHttpContext.traceId(http)), request.scope(),
-                request.expectedWorkspaceVersion(), request.expectedVersion(), request.enabled(),
-                request.models().stream().map(model -> new ModelSelection(model.resourceId(), model.binding())).toList()));
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        var selections = request.models().stream().map(model -> new ModelSelection(model.resourceId(), model.binding())).toList();
+        return reactiveGovernance == null ? call(auth, locale, actor -> governance.update(actor, meta, request.scope(),
+                request.expectedWorkspaceVersion(), request.expectedVersion(), request.enabled(), selections))
+                : reactiveGovernance.updateConfiguration(auth, meta, request.scope(), request.expectedWorkspaceVersion(), request.expectedVersion(),
+                        request.enabled(), selections).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listModelOptions")
