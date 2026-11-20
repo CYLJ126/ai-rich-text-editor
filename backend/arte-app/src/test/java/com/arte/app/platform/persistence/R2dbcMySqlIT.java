@@ -363,6 +363,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -6103,6 +6104,65 @@ class R2dbcMySqlIT {
         assertEquals("workspace AI configuration fixture rollback", rollback.getMessage());
         assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_account WHERE id_key = :id")
                 .bind("id", DatabaseAiControlService.hash(budgetRef)).mapValue(Long.class).one().block(DEADLINE));
+    }
+
+    @Test
+    void preparedActionTicketsKeepOwnerAndRollBackFailedComparison() {
+        var codec = new JacksonExecutionRecordCodec();
+        var initialTime = Instant.parse("2026-01-01T00:00:00Z");
+        var initial = new com.arte.app.platform.ai.R2dbcPreparedActionTicketStore(db, transactions, codec, Clock.fixed(initialTime, ZoneOffset.UTC));
+        var later = new com.arte.app.platform.ai.R2dbcPreparedActionTicketStore(db, transactions, codec,
+                Clock.fixed(initialTime.plusSeconds(2), ZoneOffset.UTC));
+        var owner = new ExecutionOwner(RUN + "-action-tenant", RUN + "-action-space", RUN + "-action-owner");
+        var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-action-other");
+        var action = new DefinitionRef("action", RUN + "-action", "v1");
+        var binding = new DefinitionRef("binding", RUN + "-action-binding", "v1");
+        var capability = new DefinitionRef("capability", RUN + "-action-cap", "v1");
+        var messages = List.of(new ChatMessage("action-user", ChatMessage.Role.USER, List.of(new ChatMessage.Text("预览输入")), List.of(), null));
+        java.util.function.Supplier<com.arte.ainew.spi.persistence.PreparedActionTicketStore.Pending> pending = () -> {
+            var snapshot = new ContextSnapshot(UUID.randomUUID().toString(), null, binding, messages, List.of(),
+                    new ContextBudget(4096, 1024, 128, 0), TextInputs.estimatedTokens(messages), true, TextInputs.TOKENIZER, List.of(),
+                    TextInputs.contentDigest(messages), initialTime, initialTime.plusSeconds(600), null);
+            var active = new com.arte.ainew.api.entry.ActionConfigurations.Active(
+                    com.arte.ainew.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT, action, null, true);
+            var plan = new com.arte.ainew.spi.persistence.PreparedActionTicketStore.Plan(active, capability, binding,
+                    RUN + "-action-budget", RUN, new ExecutionOptions(initialTime.plusSeconds(60), 1, 8192, 0, 0, null),
+                    snapshot.contentDigest(), new DefinitionRef("schema", RUN + "-action-output", "v1"), 1024, false, null);
+            return new com.arte.ainew.spi.persistence.PreparedActionTicketStore.Pending(snapshot, plan);
+        };
+        var expired = pending.get();
+        var accepted = pending.get();
+        var candidate = pending.get();
+        var baseline = pending.get();
+        var expiry = initialTime.plusSeconds(60);
+        String claimedKey = com.arte.ainew.spi.persistence.PreparedActionTicketStore.operationHash(RUN + "-action-claim");
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                initial.save(owner, initialTime.plusSeconds(1), List.of(expired, accepted))
+                        .then(db.sql("UPDATE arte_ai_action_preparation SET operation_hash = :operation, snapshot_json = NULL WHERE prepare_id = :id")
+                                .bind("operation", claimedKey).bind("id", accepted.snapshot().snapshotId()).then())
+                        .then(later.save(owner, expiry, List.of(candidate, baseline)))
+                        .then(later.find(owner, expired.snapshot().snapshotId())
+                                .flatMap(unexpected -> Mono.error(new AssertionError("Expired and unused ticket must be pruned"))))
+                        .then(later.find(owner, accepted.snapshot().snapshotId()).switchIfEmpty(Mono.error(new AssertionError("Missing claimed ticket")))
+                                .doOnNext(ticket -> {
+                                    assertEquals(claimedKey, ticket.operationHash());
+                                    assertNull(ticket.snapshot());
+                                }))
+                        .then(later.find(other, candidate.snapshot().snapshotId())
+                                .flatMap(unexpected -> Mono.error(new AssertionError("Other owner must not read the preview"))))
+                        .then(later.find(owner, candidate.snapshot().snapshotId()).switchIfEmpty(Mono.error(new AssertionError("Missing candidate preview")))
+                                .doOnNext(ticket -> {
+                                    assertEquals(expiry, ticket.expiry());
+                                    assertEquals(candidate.plan(), ticket.plan());
+                                    assertEquals(candidate.snapshot(), ticket.snapshot());
+                                }))
+                        .then(later.find(owner, baseline.snapshot().snapshotId()).switchIfEmpty(Mono.error(new AssertionError("Missing baseline preview")))
+                                .doOnNext(ticket -> assertEquals(baseline.plan(), ticket.plan())))
+                        .then(Mono.error(new IllegalStateException("prepared action ticket fixture rollback")))).block(FIXTURE_DEADLINE));
+        assertEquals("prepared action ticket fixture rollback", rollback.getMessage());
+        assertThrows(org.springframework.dao.DuplicateKeyException.class, () ->
+                later.save(owner, expiry, List.of(candidate, candidate)).block(FIXTURE_DEADLINE));
+        assertNull(later.find(owner, candidate.snapshot().snapshotId()).block(DEADLINE));
     }
 
     @Test

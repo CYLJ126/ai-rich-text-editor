@@ -1,13 +1,11 @@
 package com.arte.ainew.persistence.jdbc;
 
-import com.arte.ainew.api.entry.ActionConfigurations.Active;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.pojo.execution.ExecutionOptions;
-import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ainew.spi.persistence.PreparedActionTicketStore.Plan;
+import com.arte.ainew.spi.persistence.PreparedActionTicketStore.Ticket;
 import com.arte.core.pojo.platform.ExecutionOwner;
-import com.arte.core.pojo.reference.DefinitionRef;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -17,6 +15,8 @@ import java.util.Optional;
 
 import static com.arte.core.enums.ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID;
 import static com.arte.core.enums.ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT;
+import static com.arte.ainew.spi.persistence.PreparedActionTicketStore.operationHash;
+import static com.arte.ainew.spi.persistence.PreparedActionTicketStore.ownerHash;
 
 /**
  * Action 受理准备 JDBC 持久化
@@ -29,31 +29,6 @@ public final class JdbcPreparedActionStore {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final JdbcTemplate jdbc;
     private final ExecutionRecordCodec codec;
-
-    public enum Purpose {TEMPLATE_TRIAL}
-
-    public record Plan(Active action, DefinitionRef capability, DefinitionRef binding, String budgetRef,
-                       String releaseRef,
-                       ExecutionOptions options, String contentDigest, DefinitionRef schema, int maxCharacters,
-                       boolean repeat,
-                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Integer candidateCount,
-                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Purpose purpose,
-                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String variantDigest) {
-
-        public Plan(Active action, DefinitionRef capability, DefinitionRef binding, String budgetRef, String releaseRef,
-                    ExecutionOptions options, String contentDigest, DefinitionRef schema, int maxCharacters, boolean repeat,
-                    Integer candidateCount) {
-            this(action, capability, binding, budgetRef, releaseRef, options, contentDigest, schema, maxCharacters, repeat,
-                    candidateCount, null, null);
-        }
-
-        public boolean trial() {
-            return purpose == Purpose.TEMPLATE_TRIAL;
-        }
-    }
-
-    public record Ticket(Plan plan, Instant expiry, String operationHash, ContextSnapshot snapshot) {
-    }
 
     public JdbcPreparedActionStore(DataSource source, ExecutionRecordCodec codec) {
         this.jdbc = new JdbcTemplate(source);
@@ -109,14 +84,7 @@ public final class JdbcPreparedActionStore {
                 operationHash(operationKey), id, ownerHash(owner));
     }
 
-    public static String operationHash(String operationKey) {
-        return CanonicalJson.key("action-operation", operationKey);
-    }
-
     private record Claim(Instant expiry, String operationHash) {
     }
 
-    private static String ownerHash(ExecutionOwner owner) {
-        return CanonicalJson.key("action-preparation", owner.tenantId(), owner.workspaceId(), owner.subjectId());
-    }
 }

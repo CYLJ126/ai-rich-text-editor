@@ -92,13 +92,14 @@ public class PlatformActionConfiguration {
                                                 ExecutionStore executions, ExecutionRecordCodec codec, ExecutionResultStore results,
                                                 ContextSnapshotStore snapshots,
                                                 @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
-                                                @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock) {
+                                                @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
+                                                ObjectProvider<R2dbcPreparedActionTicketStore> reactiveTickets) {
         var actions = java.util.stream.Stream.concat(definitions.orderedStream(),
                 registrations.orderedStream().map(WritingActionRegistration::action)).toList();
         return new DefaultPreparedActionService(actions, configurations, new JdbcPreparedActionStore(source, codec),
                 authorization, bindings, policies, properties.limits(), catalog, egress.getIfAvailable(), gateway.getIfAvailable(), budgets,
                 guard, coordinator,
-                control, executions, results, snapshots, transactions, scheduler, clock);
+                control, executions, results, snapshots, transactions, scheduler, clock).reactiveTickets(reactiveTickets.getIfAvailable());
     }
 
     @Bean

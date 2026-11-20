@@ -20,9 +20,11 @@ import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.control.ExecutionPolicies;
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore;
-import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore.Plan;
-import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore.Purpose;
-import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore.Ticket;
+import com.arte.ainew.spi.persistence.PreparedActionTicketStore;
+import com.arte.ainew.spi.persistence.PreparedActionTicketStore.Pending;
+import com.arte.ainew.spi.persistence.PreparedActionTicketStore.Plan;
+import com.arte.ainew.spi.persistence.PreparedActionTicketStore.Purpose;
+import com.arte.ainew.spi.persistence.PreparedActionTicketStore.Ticket;
 import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.context.ContextBudget;
@@ -92,6 +94,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
     private final JdbcTransactionRunner transactions;
     private final Scheduler scheduler;
     private final Clock clock;
+    private PreparedActionTicketStore reactiveTickets;
 
     public DefaultPreparedActionService(List<WritingActionDefinition> definitions, ActionConfigurationService configurations,
                                         JdbcPreparedActionStore tickets, AdmissionAuthorization authorization, BindingManager bindings,
@@ -122,6 +125,11 @@ public final class DefaultPreparedActionService implements PreparedActionService
         this.transactions = transactions;
         this.scheduler = scheduler;
         this.clock = clock;
+    }
+
+    public DefaultPreparedActionService reactiveTickets(PreparedActionTicketStore reactiveTickets) {
+        this.reactiveTickets = reactiveTickets;
+        return this;
     }
 
     @Override
@@ -226,13 +234,13 @@ public final class DefaultPreparedActionService implements PreparedActionService
                         var basePlan = new Plan(system, intent.capability(), binding.definition(), current.budgetRef(), current.releaseRef(),
                                 options, baseline.contentDigest(), definition.outputSchema(), maxCharacters, false, candidateCount, purpose,
                                 variantDigest(ActionTemplateTrial.Kind.SYSTEM_DEFAULT, system, baseline, effective));
-                        return guarded.then(guardPreview(basePlan, baseline, current, binding)).then(Mono.fromCallable(() ->
-                                transactions.required(() -> {
-                                    var candidatePreview = insertPreview(current, expiry, candidate, plan);
-                                    var baselinePreview = insertPreview(current, expiry, baseline, basePlan);
-                                    return new ActionTemplateTrial.Comparison(candidate(candidatePreview, candidate, plan.variantDigest(), effective, intent),
-                                            candidate(baselinePreview, baseline, basePlan.variantDigest(), effective, intent), maximum);
-                                })).subscribeOn(scheduler));
+                        return guarded.then(guardPreview(basePlan, baseline, current, binding)).then(Mono.defer(() -> {
+                            var comparison = new ActionTemplateTrial.Comparison(
+                                    candidate(preview(expiry, candidate, plan), candidate, plan.variantDigest(), effective, intent),
+                                    candidate(preview(expiry, baseline, basePlan), baseline, basePlan.variantDigest(), effective, intent), maximum);
+                            return persistPreviews(current, expiry, List.of(new Pending(candidate, plan), new Pending(baseline, basePlan)))
+                                    .thenReturn(comparison);
+                        }));
                     });
         });
     }
@@ -336,15 +344,27 @@ public final class DefaultPreparedActionService implements PreparedActionService
     }
 
     private Mono<Preview> savePreview(ExecutionContext context, Instant expiry, ContextSnapshot snapshot, Plan plan) {
-        return Mono.fromCallable(() -> transactions.required(() -> insertPreview(context, expiry, snapshot, plan))).subscribeOn(scheduler);
+        return Mono.defer(() -> {
+            var preview = preview(expiry, snapshot, plan);
+            return persistPreviews(context, expiry, List.of(new Pending(snapshot, plan))).thenReturn(preview);
+        });
     }
 
-    private Preview insertPreview(ExecutionContext context, Instant expiry, ContextSnapshot snapshot, Plan plan) {
-        var now = clock.instant();
-        if (!expiry.isAfter(now)) throw new AdmissionException(AI_CONTEXT_EXPIRED_OR_INVALID);
+    private Mono<Void> persistPreviews(ExecutionContext context, Instant expiry, List<Pending> pending) {
         var owner = ExecutionOwners.from(context);
-        tickets.pruneExpired(now);
-        tickets.insert(owner, snapshot, expiry, plan);
+        if (reactiveTickets != null) return reactiveTickets.save(owner, expiry, pending);
+        return Mono.fromRunnable(() -> transactions.required(() -> {
+            for (var item : pending) {
+                var now = clock.instant();
+                if (!expiry.isAfter(now)) throw new AdmissionException(AI_CONTEXT_EXPIRED_OR_INVALID);
+                tickets.pruneExpired(now);
+                tickets.insert(owner, item.snapshot(), expiry, item.plan());
+            }
+            return null;
+        })).subscribeOn(scheduler).then();
+    }
+
+    private static Preview preview(Instant expiry, ContextSnapshot snapshot, Plan plan) {
         return new Preview(snapshot.snapshotId(), expiry, plan.action(), plan.contentDigest(), PreparedWritingContext.preview(snapshot),
                 snapshot.truncations(), snapshot.inputTokens(), plan.options().spendLimit().maximum());
     }
@@ -395,12 +415,13 @@ public final class DefaultPreparedActionService implements PreparedActionService
     }
 
     private Mono<Ticket> ticket(ExecutionOwner owner, String prepareId) {
-        return Mono.fromCallable(() -> tickets.find(owner, prepareId).orElse(null)).subscribeOn(scheduler);
+        return reactiveTickets == null ? Mono.fromCallable(() -> tickets.find(owner, prepareId).orElse(null)).subscribeOn(scheduler)
+                : reactiveTickets.find(owner, prepareId);
     }
 
     private Mono<AcceptedExecution> accepted(String prepareId, ExecutionContext context, Ticket ticket) {
         String key = context.idempotencyKey();
-        if (ticket.operationHash() != null && !ticket.operationHash().equals(JdbcPreparedActionStore.operationHash(key)))
+        if (ticket.operationHash() != null && !ticket.operationHash().equals(PreparedActionTicketStore.operationHash(key)))
             return Mono.error(new AdmissionException(AI_IDEMPOTENCY_CONFLICT));
         return executions.findAccepted(ExecutionOwners.from(context), ticket.plan().capability().id(), key).flatMap(invocation -> {
             if (!prepareId.equals(invocation.contextSnapshotId())
