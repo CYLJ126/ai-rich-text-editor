@@ -13,6 +13,7 @@ import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Lifecycle;
 import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
+import com.arte.article.contract.ArticleSearch.Rebuild;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.Positions;
@@ -93,6 +94,9 @@ public interface ArticleRevisionCommands {
     Mono<CommandReceipt<LifecycleBatch>> trashArticles(Authentication authentication, CommandMeta meta, Scope scope, List<TrashItem> items);
 
     Mono<CommandReceipt<Lifecycle>> restoreArticle(Authentication authentication, CommandMeta meta, Target target, long expected, String folderId);
+
+    Mono<CommandReceipt<Rebuild>> manageProjection(Authentication authentication, CommandMeta meta, Scope scope, String action,
+                                                  long expected, boolean indexAvailable);
 
     Mono<CommandReceipt<DraftReceipt>> createDraft(Authentication authentication, CommandMeta meta, Target target, String editorInstance,
                                                   long baseVersion, long baseRevision, DocumentInput document);

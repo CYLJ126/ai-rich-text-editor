@@ -31,6 +31,7 @@ import com.arte.article.contract.ArticleContracts.Save;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleSearch.Rebuild;
 import com.arte.article.contract.ArticleGovernance.NoticeKind;
 import com.arte.article.contract.ArticleGovernance.Profile;
 import com.arte.article.contract.ArticleOrganization.Personal;
@@ -68,6 +69,7 @@ import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalKindEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
+import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.GrantTarget;
@@ -124,6 +126,7 @@ import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
+import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
@@ -131,6 +134,7 @@ import static com.arte.article.contract.ArticleCollaboration.COMMENT_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.THREAD_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.TRASH_BATCH_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.TRASH_RESULT;
+import static com.arte.article.contract.ArticleSearch.REBUILD_RESULT;
 import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
 import static com.arte.article.contract.ArticleOrganization.POSITION_RESULT;
 import static com.arte.article.contract.ArticleOrganization.POSITIONS_RESULT;
@@ -1003,9 +1007,14 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     private Mono<Void> emitContainer(Target target, CommandIdentity identity, CommandMeta meta, String type, String operation, long version, Instant now) {
-        return audit(target, identity.actorSubjectId(), type, operation, target.articleId(), now, meta)
+        return emitChange(target.scope(), target.articleId(), identity, meta, type, operation, version, now);
+    }
+
+    private Mono<Void> emitChange(Scope scope, String resourceId, CommandIdentity identity, CommandMeta meta, String type, String operation,
+                                  long version, Instant now) {
+        return audit(scope, identity.actorSubjectId(), type, operation, resourceId, now, meta)
                 .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), type, 1, version, now,
-                        Map.of("resourceId", target.articleId()))))).then();
+                        Map.of("resourceId", resourceId))))).then();
     }
 
     @Override
@@ -1491,6 +1500,52 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var receipt = stored.receipt();
         if (!PERSONAL_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
                 || !(receipt.value() instanceof Personal value) || !target.articleId().equals(value.articleId())) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return replayed(stored, value);
+    }
+
+    @Override
+    public Mono<CommandReceipt<Rebuild>> manageProjection(Authentication auth, CommandMeta meta, Scope scope, String action,
+                                                         long expected, boolean indexAvailable) {
+        if (!indexAvailable) return Mono.error(new ArticleFailure(INDEX_NOT_READY));
+        boolean activeRequired = switch (action) {
+            case "start", "resume" -> true;
+            case "pause", "cancel" -> false;
+            default -> throw new IllegalArgumentException("unknown rebuild action");
+        };
+        String type = "article:search:rebuild:" + action;
+        String digest = DefaultCommandExecutor.digest(List.of(Long.toString(expected)));
+        var actor = identities.requireCurrentActor(auth);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    type, meta.operationKey());
+            return access.requireWorkspaceAction(principal, scope, WORKSPACE_RESOURCE_GOVERN)
+                    .flatMap(snapshot -> receipts.findCurrent(identity)
+                            .flatMap(stored -> replayRebuild(stored, digest, meta, scope, identity))
+                            .switchIfEmpty(Mono.defer(() -> {
+                                if (activeRequired && snapshot.workspace().state() != WorkspaceStateEnum.ACTIVE) {
+                                    return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                                }
+                                Instant now = PlatformTimes.businessNow(clock);
+                                String operation = ids.nextId();
+                                String generation = "start".equals(action) ? ids.nextId() : null;
+                                return projections.manage(scope, action, generation, expected, now).flatMap(rebuild ->
+                                        emitChange(scope, scope.workspaceId(), identity, meta, type, operation, rebuild.version(), now)
+                                                .then(Mono.defer(() -> save(identity, digest, meta, operation, now, REBUILD_RESULT,
+                                                        rebuild, rebuild.version()))));
+                            })));
+        }));
+    }
+
+    private static Mono<CommandReceipt<Rebuild>> replayRebuild(StoredCommandReceipt stored, String digest, CommandMeta meta,
+                                                               Scope scope, CommandIdentity identity) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!stored.identity().equals(identity) || !REBUILD_RESULT.equals(stored.resultSchema())
+                || receipt.status() != CommandStatusEnum.APPLIED || !(receipt.value() instanceof Rebuild value) || !scope.equals(value.scope())
+                || receipt.resultVersion() != value.version()) {
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
         }
         return replayed(stored, value);
@@ -2497,12 +2552,16 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     private Mono<Void> audit(Target target, String subject, String action, String operation, String reason, Instant now, CommandMeta meta) {
+        return audit(target.scope(), subject, action, operation, reason, now, meta);
+    }
+
+    private Mono<Void> audit(Scope scope, String subject, String action, String operation, String reason, Instant now, CommandMeta meta) {
         return written(database.sql("""
                 INSERT INTO arte_platform_audit
                     (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason, occurred_sec, occurred_nano)
                 VALUES (:id, :actor, :tenant, :space, :action, :operation, :reason, :sec, :nano)
-                """).bind("id", ids.nextId()).bind("actor", subject).bind("tenant", target.scope().tenantId())
-                .bind("space", target.scope().workspaceId()).bind("action", action).bind("operation", operation).bind("reason", reason)
+                """).bind("id", ids.nextId()).bind("actor", subject).bind("tenant", scope.tenantId())
+                .bind("space", scope.workspaceId()).bind("action", action).bind("operation", operation).bind("reason", reason)
                 .bind("sec", now.getEpochSecond()).bind("nano", now.getNano()), meta);
     }
 

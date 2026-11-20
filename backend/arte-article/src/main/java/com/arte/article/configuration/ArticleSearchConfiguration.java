@@ -5,6 +5,7 @@ import com.arte.article.application.*;
 import com.arte.article.infrastructure.*;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleSearchIndex;
+import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleSemanticIndex;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.transport.ArticlePublicSearchController;
@@ -111,8 +112,8 @@ class ArticleSearchConfiguration {
 
     @Bean
     ArticleSearchController articleSearchController(ArticleSearchService search, ArticleProjectionService projection,
-                                                    ArticleActorResolver actors, ArticlePersistenceContext context, ArticleWritingQueries queries) {
-        return new ArticleSearchController(search, projection, actors, context.transactions(), queries);
+                                                    ArticleActorResolver actors, ArticleWritingQueries queries, ArticleRevisionCommands commands) {
+        return new ArticleSearchController(search, projection, actors, queries, commands);
     }
 
     @Bean

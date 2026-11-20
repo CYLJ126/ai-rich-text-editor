@@ -872,20 +872,42 @@ class R2dbcMySqlIT {
             scopeSql(scope, """
                     UPDATE arte_article_search_work SET state = 'FAILED', applied_version = 1, error_code = 'fixture'
                     WHERE tenant_id = :tenant AND workspace_id = :workspace AND resource_id = :article
-                    """).bind("article", article).then().then(scopeSql(scope, """
-                            INSERT INTO arte_article_search_scope (tenant_id, workspace_id, active_generation, build_generation, state,
-                                version, phase, after_id, indexed_count, attempts, run_at, fencing)
-                            VALUES (:tenant, :workspace, 'initial', 'fixture-generation', 'BUILDING', 1, 'PRIVATE', '', 2, 0, UTC_TIMESTAMP(6), 0)
-                            """).then()).block(DEADLINE);
-            var projectionStatus = queries.projectionStatus(auth, scope, true).block(DEADLINE);
-            assertEquals("BUILDING", projectionStatus.rebuild().state());
-            assertEquals("fixture-generation", projectionStatus.rebuild().buildGeneration());
-            assertEquals(2L, projectionStatus.rebuild().indexedCount());
-            assertEquals(0L, projectionStatus.pending());
-            assertEquals(1L, projectionStatus.failed());
-            assertEquals(1L, projectionStatus.indexed());
-            assertNull(projectionStatus.oldestPendingAt());
-            assertTrue(projectionStatus.indexAvailable());
+                    """).bind("article", article).then().block(DEADLINE);
+            var failedProjection = queries.projectionStatus(auth, scope, true).block(DEADLINE);
+            assertEquals(0L, failedProjection.pending());
+            assertEquals(1L, failedProjection.failed());
+            assertEquals(1L, failedProjection.indexed());
+            assertNull(failedProjection.oldestPendingAt());
+            assertTrue(failedProjection.indexAvailable());
+            var startProjection = new CommandMeta(RUN + "-article-project-start", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> service.manageProjection(auth, startProjection, scope, "start", 0, false).block(DEADLINE)).code());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.manageProjection(otherAuth, startProjection, scope, "start", 0, true).block(DEADLINE)).getCode());
+            assertEquals("projection rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.manageProjection(auth, startProjection, scope, "start", 0, true)
+                            .then(Mono.error(new IllegalStateException("projection rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(failedProjection, queries.projectionStatus(auth, scope, true).block(DEADLINE));
+            var started = service.manageProjection(auth, startProjection, scope, "start", 0, true).block(DEADLINE);
+            assertEquals("BUILDING", started.value().state());
+            assertNotNull(started.value().buildGeneration());
+            assertEquals(1L, started.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.manageProjection(auth, startProjection, scope, "start", 0, true).block(DEADLINE).delivery());
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", started.operationId()));
+            assertEquals(1L, queries.projectionStatus(auth, scope, true).block(DEADLINE).pending());
+
+            var pauseProjection = new CommandMeta(RUN + "-article-project-pause", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> service.manageProjection(auth, pauseProjection, scope, "pause", 0, true).block(DEADLINE)).code());
+            assertEquals("PAUSED", service.manageProjection(auth, pauseProjection, scope, "pause", 1, true).block(DEADLINE).value().state());
+            var resumed = service.manageProjection(auth, new CommandMeta(RUN + "-article-project-resume", RUN), scope, "resume", 2, true).block(DEADLINE);
+            assertEquals("BUILDING", resumed.value().state());
+            assertEquals(started.value().buildGeneration(), resumed.value().buildGeneration());
+            assertEquals(3L, resumed.resultVersion());
+            var cancelled = service.manageProjection(auth, new CommandMeta(RUN + "-article-project-cancel", RUN), scope, "cancel", 3, true).block(DEADLINE);
+            assertEquals("CANCELLED", cancelled.value().state());
+            assertNull(cancelled.value().buildGeneration());
+            assertEquals(cancelled.value(), queries.projectionStatus(auth, scope, true).block(DEADLINE).rebuild());
             String mention = "@{" + other + "} @{" + other + "} @{" + subject + "} @{unknown-subject}";
             assertEquals("discussion rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     service.createThread(auth, create, target, anchor, mention)

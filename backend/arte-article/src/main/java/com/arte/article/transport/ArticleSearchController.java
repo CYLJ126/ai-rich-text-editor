@@ -2,17 +2,15 @@ package com.arte.article.transport;
 
 import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.application.ArticleSearchService;
-import com.arte.article.contract.ArticleSearch;
 import com.arte.article.contract.ArticleSearch.AuthorsQuery;
 import com.arte.article.contract.ArticleSearch.Query;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -34,16 +32,16 @@ public class ArticleSearchController {
     private final ArticleSearchService search;
     private final ArticleProjectionService projection;
     private final ArticleActorResolver actors;
-    private final JdbcTransactionRunner tx;
     private final ArticleWritingQueries queries;
+    private final ArticleRevisionCommands commands;
 
     public ArticleSearchController(ArticleSearchService search, ArticleProjectionService projection,
-                                   ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries) {
+                                   ArticleActorResolver actors, ArticleWritingQueries queries, ArticleRevisionCommands commands) {
         this.search = search;
         this.projection = projection;
         this.actors = actors;
-        this.tx = tx;
         this.queries = queries;
+        this.commands = commands;
     }
 
     /**
@@ -80,10 +78,10 @@ public class ArticleSearchController {
 
     /** 发起指定空间的索引重建。 */
     @PostMapping("/search/rebuild")
-    public ResponseEntity<?> rebuild(@RequestBody RebuildCommand body, @RequestHeader("Idempotency-Key") String key) {
-        CommandReceipt<ArticleSearch.Rebuild> receipt = tx.required(() -> projection.manage(actors.currentActorInTransaction(), body.scope(),
-                new CommandMeta(key, UUID.randomUUID().toString()), body.action(), body.expectedVersion()));
-        return ResponseEntity.accepted().body(ResultContext.success(receipt));
+    public Mono<ResponseEntity<?>> rebuild(Authentication authentication, @RequestBody RebuildCommand body, @RequestHeader("Idempotency-Key") String key) {
+        return commands.manageProjection(authentication, new CommandMeta(key, UUID.randomUUID().toString()), body.scope(), body.action(),
+                        body.expectedVersion(), projection.available())
+                .map(receipt -> ResponseEntity.accepted().body(ResultContext.success(receipt)));
     }
 
     /** 按序号读取正文修订或检索变更通知。 */

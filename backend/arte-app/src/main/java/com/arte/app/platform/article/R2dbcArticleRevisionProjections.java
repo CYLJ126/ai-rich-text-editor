@@ -1,8 +1,11 @@
 package com.arte.app.platform.article;
 
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleSearch.Rebuild;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
+import io.r2dbc.spi.Row;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -10,6 +13,9 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+
+import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
+import static com.arte.article.infrastructure.ArticleSearchStore.INITIAL_GENERATION;
 
 /**
  * 随正式修订提交检索、语义投影、变更通知和跟随交付的数据库工作项。
@@ -50,6 +56,78 @@ final class R2dbcArticleRevisionProjections {
     Mono<Void> lifecycle(Target target, long version, Instant now) {
         if (!searchEnabled) return Mono.empty();
         return semantic(target, version, now).then(metadata(target, version, now)).then(notice(target, "LIFECYCLE", now));
+    }
+
+    Mono<Rebuild> manage(Scope scope, String action, String generation, long expected, Instant now) {
+        return rebuild(scope).flatMap(current -> {
+            boolean valid = switch (action) {
+                case "start" -> current.buildGeneration() == null;
+                case "pause" -> current.buildGeneration() != null && current.state().equals("BUILDING");
+                case "resume" -> current.buildGeneration() != null && List.of("PAUSED", "FAILED").contains(current.state());
+                case "cancel" -> current.buildGeneration() != null;
+                default -> throw new IllegalArgumentException("unknown rebuild action");
+            };
+            if (!valid || current.version() != expected) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+            Mono<Void> write = switch (action) {
+                case "start" -> start(scope, current, generation, now);
+                case "pause" -> transition(scope, expected, "PAUSED", now);
+                case "resume" -> transition(scope, expected, "BUILDING", now);
+                case "cancel" -> transition(scope, expected, "CANCELLED", now);
+                default -> throw new IllegalArgumentException("unknown rebuild action");
+            };
+            if ("start".equals(action) || "resume".equals(action)) {
+                write = write.then(scoped(scope, """
+                        UPDATE arte_article_search_work SET state = 'PENDING', attempts = 0, run_at = :now, error_code = NULL
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND state = 'FAILED'
+                        """).bind("now", now).then());
+            }
+            return write.then(Mono.defer(() -> rebuild(scope)));
+        });
+    }
+
+    private Mono<Rebuild> rebuild(Scope scope) {
+        return scoped(scope, """
+                        SELECT state, active_generation, build_generation, version, phase, indexed_count, error_code
+                        FROM arte_article_search_scope WHERE tenant_id = :tenant AND workspace_id = :space FOR UPDATE
+                        """).map((row, metadata) -> rebuildRow(scope, row)).one().defaultIfEmpty(initial(scope));
+    }
+
+    static Rebuild rebuildRow(Scope scope, Row row) {
+        String state = row.get("state", String.class);
+        return state == null ? initial(scope)
+                : new Rebuild(scope, state, row.get("active_generation", String.class), row.get("build_generation", String.class),
+                row.get("version", Long.class), row.get("phase", String.class), row.get("indexed_count", Long.class), row.get("error_code", String.class));
+    }
+
+    private static Rebuild initial(Scope scope) {
+        return new Rebuild(scope, "READY", INITIAL_GENERATION, null, 0, "PRIVATE", 0, null);
+    }
+
+    private Mono<Void> start(Scope scope, Rebuild current, String generation, Instant now) {
+        var statement = current.version() == 0 ? scoped(scope, """
+                INSERT INTO arte_article_search_scope (tenant_id, workspace_id, active_generation, build_generation, state,
+                    version, phase, after_id, indexed_count, attempts, run_at, fencing)
+                VALUES (:tenant, :space, :active, :build, 'BUILDING', 1, 'PRIVATE', '', 0, 0, :now, 0)
+                """).bind("active", current.activeGeneration()) : scoped(scope, """
+                UPDATE arte_article_search_scope SET build_generation = :build, state = 'BUILDING', version = version + 1,
+                    phase = 'PRIVATE', after_id = '', indexed_count = 0, attempts = 0, run_at = :now, lease_until = NULL, error_code = NULL
+                WHERE tenant_id = :tenant AND workspace_id = :space AND version = :expected
+                """).bind("expected", current.version());
+        return rebuildWrite(statement.bind("build", generation).bind("now", now));
+    }
+
+    private Mono<Void> transition(Scope scope, long expected, String state, Instant now) {
+        return rebuildWrite(scoped(scope, """
+                UPDATE arte_article_search_scope SET state = :state, version = version + 1, lease_until = NULL,
+                    run_at = :now, attempts = 0, error_code = NULL,
+                    build_generation = CASE WHEN :state = 'CANCELLED' THEN NULL ELSE build_generation END
+                WHERE tenant_id = :tenant AND workspace_id = :space AND version = :expected
+                """).bind("state", state).bind("now", now).bind("expected", expected));
+    }
+
+    private static Mono<Void> rebuildWrite(DatabaseClient.GenericExecuteSpec statement) {
+        return statement.fetch().rowsUpdated().filter(changed -> changed == 1)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
     }
 
     private Mono<Void> enqueue(String kind, Scope scope, String id, long version, Instant now) {
@@ -127,7 +205,11 @@ final class R2dbcArticleRevisionProjections {
     }
 
     private DatabaseClient.GenericExecuteSpec scoped(Target target, String sql) {
-        return database.sql(sql).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId()).bind("article", target.articleId());
+        return scoped(target.scope(), sql).bind("article", target.articleId());
+    }
+
+    private DatabaseClient.GenericExecuteSpec scoped(Scope scope, String sql) {
+        return database.sql(sql).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId());
     }
 
     /**
