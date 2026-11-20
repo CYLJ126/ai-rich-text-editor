@@ -203,7 +203,7 @@ class TenantModelSharingIntegrationTest {
     }
 
     ApplicationContextRunner context() {
-        return f.context().withUserConfiguration(PlatformModelSharingConfiguration.class, ModelSharingStartupSafety.class)
+        return f.context().withUserConfiguration(PlatformModelSharingConfiguration.class, ModelSharingStartupSafety.class, JdbcModelSharingFixture.class)
                 .withPropertyValues("arte.ai-new-model-sharing.enabled=true");
     }
 
@@ -423,7 +423,8 @@ class TenantModelSharingIntegrationTest {
             String origin = "http://127.0.0.1:" + server.port();
             f.f.f.allowOrigins(origin);
             f.useLoopbackSeed(origin, false);
-            ApplicationContextRunner runner = f.realGenerationContext().withUserConfiguration(PlatformModelSharingConfiguration.class, ModelSharingStartupSafety.class)
+            ApplicationContextRunner runner = f.realGenerationContext().withUserConfiguration(PlatformModelSharingConfiguration.class,
+                            ModelSharingStartupSafety.class, JdbcModelSharingFixture.class)
                     .withPropertyValues("arte.ai-new-model-sharing.enabled=true");
             runner.run(c -> {
                 assertNull(c.getStartupFailure());
@@ -480,7 +481,7 @@ class TenantModelSharingIntegrationTest {
             reactor.core.scheduler.Scheduler scheduler = reactor.core.scheduler.Schedulers.newBoundedElastic(2, 32, "tenant-sharing-http");
             com.arte.app.platform.identity.PlatformAuthenticatedExecutor executor = new com.arte.app.platform.identity.PlatformAuthenticatedExecutor(
                     c.getBean(com.arte.app.platform.identity.RbacIdentityProvider.class), new PlatformPersistenceExecutor(scheduler, f.f.f.f.tx));
-            try (ManagementHttpHarness http = new ManagementHttpHarness(new com.arte.app.web.controller.platform.ModelSharingController(executor, c.getBean(DefaultModelSharingService.class)))) {
+            try (ManagementHttpHarness http = new ManagementHttpHarness(JdbcModelSharingFixture.controller(executor, c.getBean(DefaultModelSharingService.class)))) {
                 org.springframework.security.core.Authentication auth = ManagementHttpHarness.login(f.f.f.f.jdbc, 1, "alice");
                 Map<String, Object> request = Map.of("scope", f.f.scope, "resourceId", f.model.resource().resourceId(), "expectedVersion", 0, "workspaceIds", List.of(target.workspaceId()));
                 String json = f.f.f.f.json.write(request);

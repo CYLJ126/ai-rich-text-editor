@@ -120,7 +120,7 @@ class ModelConfigurationBrowserAcceptanceTest {
         String origin = "http://127.0.0.1:" + provider.port();
         fixture.f.f.allowOrigins(origin);
         try {
-            fixture.realGenerationContext(false).withUserConfiguration(PlatformModelSharingConfiguration.class, ModelSharingStartupSafety.class)
+            fixture.realGenerationContext(false).withUserConfiguration(PlatformModelSharingConfiguration.class, ModelSharingStartupSafety.class, JdbcModelSharingFixture.class)
                     .withPropertyValues("arte.ai-new-model-sharing.enabled=true").run(context -> {
                         assertNull(context.getStartupFailure());
                         fixture.policy(context, "127.0.0.1", true);
@@ -145,7 +145,7 @@ class ModelConfigurationBrowserAcceptanceTest {
                                 new ModelPublicationController(executor, context.getBean(ModelPublicationService.class)),
                                 new ReviewedModelPlanController(executor, context.getBean(ModelDraftService.class)),
                                 new ModelUsagePreparationController(executor, context.getBean(ModelUsagePreparationService.class)),
-                                new ModelSharingController(executor, context.getBean(DefaultModelSharingService.class)),
+                                JdbcModelSharingFixture.controller(executor, context.getBean(DefaultModelSharingService.class)),
                                 new WorkspaceController(context.getBean(ReactiveWorkspaceOperations.class)),
                                 new WorkspaceAiConfigurationController(context.getBean(DatabaseAiControlService.class), context.getBean(RbacIdentityProvider.class), persistence, context.getBean(WorkspaceAiGovernanceService.class)),
                                 new NewAiConfigurationController(context.getBean(ChatConfigurationQueryService.class), aiHttp, context.getBean(NewAiProperties.class)),

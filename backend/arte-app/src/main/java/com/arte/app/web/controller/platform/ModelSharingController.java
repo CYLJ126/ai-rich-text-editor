@@ -1,10 +1,8 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.ainew.application.model.DefaultModelSharingService;
 import com.arte.ainew.pojo.model.ModelDrafts;
 import com.arte.ainew.pojo.model.ModelSharingPolicy;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
-import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.ModelResourcePayload;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.PlatformHttpViews;
@@ -18,7 +16,6 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -41,22 +38,9 @@ import java.util.Set;
 @ConditionalOnProperty(prefix = "arte.ai-new-model-sharing", name = "enabled", havingValue = "true")
 public class ModelSharingController {
 
-    private final PlatformAuthenticatedExecutor executor;
-    private final DefaultModelSharingService sharing;
     private final R2dbcModelAclOperations queries;
 
-    public ModelSharingController(PlatformAuthenticatedExecutor executor, DefaultModelSharingService sharing) {
-        this(executor, sharing, null);
-    }
-
-    @Autowired
     public ModelSharingController(R2dbcModelAclOperations queries) {
-        this(null, null, queries);
-    }
-
-    public ModelSharingController(PlatformAuthenticatedExecutor executor, DefaultModelSharingService sharing, R2dbcModelAclOperations queries) {
-        this.executor = executor;
-        this.sharing = sharing;
         this.queries = queries;
     }
 
@@ -111,19 +95,15 @@ public class ModelSharingController {
     @PostMapping("/listTenantModelMembers")
     public Mono<ResultContext<PageResult<Member>>> members(Authentication auth, @Valid @RequestBody Members request, Locale locale) {
         var page = new PageQuery(request.current(), 100);
-        var result = queries == null ? executor.call(auth, actor -> sharing.members(actor, request.scope(), page))
-                : queries.sharingMembers(auth, request.scope(), page);
-        return result.map(values -> ok(PlatformHttpViews.page(values,
+        return queries.sharingMembers(auth, request.scope(), page).map(values -> ok(PlatformHttpViews.page(values,
                 value -> new Member(value.subjectId(), value.role().name(), value.state().name())), locale));
     }
 
     @PostMapping("/getModelSharing")
     public Mono<ResultContext<View>> get(Authentication auth, @Valid @RequestBody Get request, Locale locale) {
         var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
-        var result = queries == null ? executor.call(auth, actor -> new View(Policy.from(sharing.get(actor, request.scope(), ref)),
-                sharing.credential(actor, request.scope(), ref), sharing.mayManageScopes(actor, request.scope(), ref)))
-                : queries.managedSharing(auth, request.scope(), ref).map(value -> new View(Policy.from(value.policy()), value.credential(), value.mayManageScopes()));
-        return result.map(value -> ok(value, locale));
+        return queries.managedSharing(auth, request.scope(), ref)
+                .map(value -> ok(new View(Policy.from(value.policy()), value.credential(), value.mayManageScopes()), locale));
     }
 
     @PostMapping("/updateModelUseScopes")
@@ -132,9 +112,8 @@ public class ModelSharingController {
         Set<String> targets = unique(request.workspaceIds());
         var meta = meta(key, http);
         var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
-        var result = queries == null ? executor.call(auth, actor -> sharing.scopes(actor, meta, request.scope(), ref, request.expectedVersion(), targets))
-                : queries.updateUseScopes(auth, meta, request.scope(), ref, request.expectedVersion(), targets);
-        return result.map(receipt -> ok(PlatformHttpViews.receipt(receipt, Policy::from), locale));
+        return queries.updateUseScopes(auth, meta, request.scope(), ref, request.expectedVersion(), targets)
+                .map(receipt -> ok(PlatformHttpViews.receipt(receipt, Policy::from), locale));
     }
 
     @PostMapping("/updateModelCredentialConsumers")
@@ -143,9 +122,7 @@ public class ModelSharingController {
         Set<String> targets = unique(request.subjectIds());
         var meta = meta(key, http);
         var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
-        var result = queries == null ? executor.call(auth, actor -> sharing.consumers(actor, meta, request.scope(), ref,
-                request.expectedVersion(), request.credentialVersion(), targets))
-                : queries.updateCredentialConsumers(auth, meta, request.scope(), ref, request.expectedVersion(), request.credentialVersion(), targets);
-        return result.map(receipt -> ok(PlatformHttpViews.receipt(receipt, Policy::from), locale));
+        return queries.updateCredentialConsumers(auth, meta, request.scope(), ref, request.expectedVersion(), request.credentialVersion(), targets)
+                .map(receipt -> ok(PlatformHttpViews.receipt(receipt, Policy::from), locale));
     }
 }

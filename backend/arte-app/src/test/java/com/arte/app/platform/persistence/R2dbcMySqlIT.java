@@ -5485,7 +5485,7 @@ class R2dbcMySqlIT {
             String modelKey = PlatformJson.resourceKey(tenantRef);
             assertEquals(8L, countOrganizationRows("arte_platform_resource_grant", "resource_key", modelKey));
             assertEquals(1L, countOrganizationRows("arte_ai_model_use_scope", "resource_key", modelKey));
-            var sharingHttp = new com.arte.app.web.controller.platform.ModelSharingController(null, null, queries);
+            var sharingHttp = new com.arte.app.web.controller.platform.ModelSharingController(queries);
             var target = new com.arte.app.web.controller.platform.ModelSharingController.Get(scope, tenantRef.resourceId());
             var sharing = sharingHttp.get(auth, target, locale).block(DEADLINE).getData();
             assertEquals(List.of(scope.workspaceId()), sharing.policy().workspaceIds());
