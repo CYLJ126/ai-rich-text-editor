@@ -71,6 +71,7 @@ import com.arte.ainew.pojo.model.ModelAccessProof;
 import com.arte.ainew.pojo.model.ModelPublication;
 import com.arte.ainew.pojo.model.ModelPublications;
 import com.arte.ainew.pojo.model.ModelResource;
+import com.arte.ainew.pojo.model.ModelSharingPolicy;
 import com.arte.ainew.pojo.model.ModelResourceVersion;
 import com.arte.ainew.pojo.model.ModelSelection;
 import com.arte.ainew.pojo.model.ReviewedModelPlan;
@@ -5537,6 +5538,86 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_rbac_relation WHERE source = :account AND binding_type = 'user_to_operation' AND target = 'tenantModel:create'")
                             .bind("account", ACTOR).then())
                     .then(purgeWorkspaceTenant(tenantId, subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void modelSharingConsumersUseCurrentCredentialAndMembershipGeneration() {
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var json = new PlatformJson();
+        var queries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var consumerAuth = authenticationFor(TARGET);
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String consumer = transactions.required(() -> identities.requireCurrentActor(consumerAuth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-consumer-tenant", RUN + "-consumer-space");
+        var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.MODEL, RUN + "-consumer-model");
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.TENANT, scope.tenantId(), null);
+        var at = Instant.parse("2026-01-01T00:00:00Z");
+        var model = new ModelResource(ref, ownership, "Consumer fixture", subject, ModelResource.State.DRAFT, null, 0, at, scope);
+        var root = new ResourceAccess(ref, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
+        var grant = new ResourceGrant(RUN + "-consumer-editor", ref, new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), null), 0),
+                PlatformActions.MODEL_EDIT, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var secret = new DefinitionRef("secret", RUN + "-consumer-secret-id", "v1");
+        var credential = new ModelDrafts.Credential(ref, scope, secret, subject, "fixture-cipher-key", "fixture-ciphertext", false, 1, at,
+                ModelDrafts.CredentialKind.TENANT);
+        String key = PlatformJson.resourceKey(ref);
+        var http = new com.arte.app.web.controller.platform.ModelSharingController(queries);
+        var accepted = new com.arte.app.web.controller.platform.ModelSharingController.UpdateConsumers(scope, ref.resourceId(), 0L, 1L, List.of(consumer));
+        var stale = new com.arte.app.web.controller.platform.ModelSharingController.UpdateConsumers(scope, ref.resourceId(), 0L, 2L, List.of(consumer));
+        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        var locale = java.util.Locale.CHINA;
+        var operation = RUN + "-credential-consumers";
+        var saved = db.sql("SELECT payload FROM arte_ai_model_sharing WHERE resource_key = :key").bind("key", key).mapValue(String.class).one()
+                .map(payload -> json.read(payload, ModelSharingPolicy.class));
+        try {
+            seedRenameWorkspace(scope, subject, json).then(db.sql("""
+                            INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
+                            VALUES (:id, :tenant, :subject, 2, 0, 7, 0)
+                            """).bind("id", RUN + "-consumer-member").bind("tenant", scope.tenantId()).bind("subject", consumer).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
+                            VALUES (:key, :tenant, :model, :workspace, :payload, 0)
+                            """).bind("key", key).bind("model", ref.resourceId()).bind("payload", json.write(model)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                            VALUES (:key, :tenant, NULL, 'model', :model, :payload, 0)
+                            """).bind("key", key).bind("tenant", scope.tenantId()).bind("model", ref.resourceId()).bind("payload", json.write(root)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                            VALUES (:id, :key, :grantKey, :payload, 0)
+                            """).bind("id", grant.id()).bind("key", key).bind("grantKey", PlatformJson.resourceGrantSourceKey(grant))
+                            .bind("payload", json.write(grant)).then())
+                    .then(db.sql("INSERT INTO arte_ai_model_sharing (resource_key, tenant_id, payload, version) VALUES (:key, :tenant, :payload, 0)")
+                            .bind("key", key).bind("tenant", scope.tenantId()).bind("payload", json.write(ModelSharingPolicy.initial(model))).then())
+                    .then(scopeSql(scope, "INSERT INTO arte_ai_model_use_scope (resource_key, tenant_id, workspace_id) VALUES (:key, :tenant, :workspace)")
+                            .bind("key", key).then())
+                    .then(db.sql("INSERT INTO arte_ai_model_credential (resource_key, payload, version) VALUES (:key, :payload, 1)")
+                            .bind("key", key).bind("payload", json.write(credential)).then()).block(FIXTURE_DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () ->
+                    http.consumers(auth, stale, operation, servlet, locale).block(DEADLINE)).getCode());
+            assertEquals("consumer rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    http.consumers(auth, accepted, operation, servlet, locale).then(Mono.error(new IllegalStateException("consumer rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(ModelSharingPolicy.initial(model), saved.block(DEADLINE));
+            var notice = http.consumers(auth, accepted, operation, servlet, locale).block(DEADLINE).getData();
+            assertEquals(List.of(consumer), notice.value().subjectIds());
+            assertEquals(1L, notice.resultVersion());
+            assertEquals(Map.of(consumer, 7L), saved.block(DEADLINE).consumers());
+            assertEquals(CommandDeliveryEnum.REPLAYED, http.consumers(auth, accepted, operation, servlet, locale).block(DEADLINE).getData().delivery());
+            var revoked = new ModelDrafts.Credential(ref, scope, secret, subject, "fixture-cipher-key", null, true, 2, at, ModelDrafts.CredentialKind.TENANT);
+            db.sql("UPDATE arte_ai_model_credential SET payload = :payload, version = 2 WHERE resource_key = :key")
+                    .bind("payload", json.write(revoked)).bind("key", key).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    http.consumers(auth, accepted, operation, servlet, locale).block(DEADLINE)).getCode());
+        } finally {
+            Flux.fromIterable(List.of("arte_platform_resource_grant", "arte_platform_resource_access", "arte_ai_model_use_scope", "arte_ai_model_sharing",
+                            "arte_ai_model_credential", "arte_ai_model_resource"))
+                    .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE resource_key = :key").bind("key", key).then(), 1)
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
     }
 

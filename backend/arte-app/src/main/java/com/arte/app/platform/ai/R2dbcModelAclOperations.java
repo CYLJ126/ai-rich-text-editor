@@ -207,6 +207,48 @@ public final class R2dbcModelAclOperations {
         }));
     }
 
+    public Mono<CommandReceipt<ModelSharingPolicy>> updateCredentialConsumers(Authentication auth, CommandMeta meta, Scope scope,
+            ResourceRef ref, long expected, long credentialVersion, Set<String> subjects) {
+        if (subjects.size() > 256 || credentialVersion < 1) return Mono.error(modelSharingError(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+        var ordered = subjects.stream().sorted().toList();
+        var fields = new ArrayList<>(List.of(ref.resourceId(), Long.toString(expected)));
+        fields.addAll(ordered);
+        fields.add(Long.toString(credentialVersion));
+        String digest = DefaultCommandExecutor.digest(fields);
+        return transactions.required(() -> identities.requireCurrentActorAndLockSubjects(auth, ordered).flatMap(current -> {
+            var principal = current.actor().actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "model:credential-consumers", meta.operationKey());
+            return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> lockModel(scope, ref, snapshot))
+                    .filter(R2dbcModelAclOperations::tenantModel).switchIfEmpty(Mono.error(() -> modelSharingError(PlatformErrorCodeEnum.NOT_FOUND)))
+                    .flatMap(locked -> requireModelAction(locked, MODEL_EDIT).then(Mono.defer(() -> currentCredential(scope, ref)))
+                            .switchIfEmpty(Mono.error(() -> modelSharingError(PlatformErrorCodeEnum.NOT_FOUND)))
+                            .filter(credential -> credential.kind() == ModelDrafts.CredentialKind.TENANT && !credential.revoked()
+                                    && credential.responsibleSubjectId().equals(principal.subjectId()))
+                            .switchIfEmpty(Mono.error(() -> modelSharingError(PlatformErrorCodeEnum.ACCESS_DENIED)))
+                            .flatMap(credential -> changeSharing(locked, identity, meta, expected, digest, old -> {
+                                if (credential.version() != credentialVersion) return Mono.error(modelSharingError(PlatformErrorCodeEnum.VERSION_CONFLICT));
+                                return consumerGenerations(scope.tenantId(), ordered).map(members -> new ModelSharingPolicy(ref, scope,
+                                        old.workspaceIds(), credentialVersion, members, Math.incrementExact(old.version())));
+                            })));
+        }));
+    }
+
+    private Mono<Map<String, Long>> consumerGenerations(String tenant, List<String> subjects) {
+        if (subjects.isEmpty()) return Mono.just(Map.of());
+        return database.sql("""
+                        SELECT tenant_id, subject_id, state, generation FROM arte_platform_tenant_member
+                        WHERE tenant_id = :tenant AND subject_id IN (:subjects) ORDER BY subject_id FOR UPDATE
+                        """).bind("tenant", tenant).bind("subjects", subjects).map((row, metadata) -> {
+                    if (!tenant.equals(row.get("tenant_id", String.class))) throw modelSharingError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                    if (!MembershipStateEnum.ACTIVE.getValue().equals(row.get("state", Integer.class))) {
+                        throw modelSharingError(PlatformErrorCodeEnum.ACCESS_DENIED);
+                    }
+                    return Map.entry(row.get("subject_id", String.class), row.get("generation", Long.class));
+                }).all().collectMap(Map.Entry::getKey, Map.Entry::getValue).flatMap(members ->
+                        members.keySet().containsAll(subjects) ? Mono.just(members) : Mono.error(modelSharingError(PlatformErrorCodeEnum.NOT_FOUND)));
+    }
+
     private Mono<CommandReceipt<ModelSharingPolicy>> changeSharing(LockedModel locked, CommandIdentity identity, CommandMeta meta,
             long expected, String digest, Function<ModelSharingPolicy, Mono<ModelSharingPolicy>> change) {
         var ref = locked.model().resource();
@@ -257,15 +299,21 @@ public final class R2dbcModelAclOperations {
     }
 
     private Mono<ModelDrafts.CredentialView> credentialView(Scope scope, ResourceRef ref, String subject) {
+        return currentCredential(scope, ref).map(credential -> new ModelDrafts.CredentialView(ref.resourceId(),
+                        credential.revoked() ? "REVOKED" : "CONFIGURED", credential.version(), credential.responsibleSubjectId().equals(subject),
+                        credential.kind().name()))
+                .defaultIfEmpty(new ModelDrafts.CredentialView(ref.resourceId(), "MISSING", 0, false, "TENANT"));
+    }
+
+    private Mono<ModelDrafts.Credential> currentCredential(Scope scope, ResourceRef ref) {
         return database.sql("SELECT payload, version FROM arte_ai_model_credential WHERE resource_key = :key FOR UPDATE")
                 .bind("key", resourceKey(ref)).map((row, metadata) -> {
                     var credential = json.read(row.get("payload", String.class), ModelDrafts.Credential.class);
                     if (!ref.equals(credential.resource()) || !scope.equals(credential.scope()) || credential.version() != row.get("version", Long.class)) {
                         throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
                     }
-                    return new ModelDrafts.CredentialView(ref.resourceId(), credential.revoked() ? "REVOKED" : "CONFIGURED", credential.version(),
-                            credential.responsibleSubjectId().equals(subject), credential.kind().name());
-                }).one().defaultIfEmpty(new ModelDrafts.CredentialView(ref.resourceId(), "MISSING", 0, false, "TENANT"));
+                    return credential;
+                }).one();
     }
 
     public Mono<PageResult<TenantMembership>> sharingMembers(Authentication authentication, Scope scope, PageQuery page) {

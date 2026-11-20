@@ -50,6 +50,10 @@ public class ModelSharingController {
     }
 
     @Autowired
+    public ModelSharingController(R2dbcModelAclOperations queries) {
+        this(null, null, queries);
+    }
+
     public ModelSharingController(PlatformAuthenticatedExecutor executor, DefaultModelSharingService sharing, R2dbcModelAclOperations queries) {
         this.executor = executor;
         this.sharing = sharing;
@@ -137,7 +141,11 @@ public class ModelSharingController {
     public Mono<ResultContext<CommandReceipt<Policy>>> consumers(Authentication auth, @Valid @RequestBody UpdateConsumers request,
                                                                  @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         Set<String> targets = unique(request.subjectIds());
-        return executor.call(auth, actor -> PlatformHttpViews.receipt(sharing.consumers(actor, meta(key, http), request.scope(),
-                ModelResourcePayload.ref(request.scope(), request.resourceId()), request.expectedVersion(), request.credentialVersion(), targets), Policy::from)).map(v -> ok(v, locale));
+        var meta = meta(key, http);
+        var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
+        var result = queries == null ? executor.call(auth, actor -> sharing.consumers(actor, meta, request.scope(), ref,
+                request.expectedVersion(), request.credentialVersion(), targets))
+                : queries.updateCredentialConsumers(auth, meta, request.scope(), ref, request.expectedVersion(), request.credentialVersion(), targets);
+        return result.map(receipt -> ok(PlatformHttpViews.receipt(receipt, Policy::from), locale));
     }
 }
