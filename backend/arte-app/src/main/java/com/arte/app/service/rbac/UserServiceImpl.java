@@ -22,9 +22,11 @@ import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.UserContext;
 import com.arte.core.pojo.UserOnlineInfo;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import io.r2dbc.spi.Row;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
@@ -72,6 +74,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
 
     @Resource
     private DatabaseClient databaseClient;
+
+    @Resource
+    private PublicTransactionRunner publicTransactionRunner;
 
     @Transactional(rollbackFor = Exception.class)
     @Override
@@ -142,21 +147,23 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
                         FROM arte_rbac_user WHERE user_name = :name LIMIT 2
                         """)
                 .bind("name", name)
-                .map((row, metadata) -> {
-                    var user = new UserDto();
-                    user.setId(row.get("id", Long.class));
-                    user.setUserName(row.get("user_name", String.class));
-                    user.setStatus(StatusEnum.fromValue(Integer.parseInt(row.get("status", String.class))));
-                    user.setMobile(row.get("mobile", String.class));
-                    user.setEmail(row.get("email", String.class));
-                    user.setDescription(row.get("description", String.class));
-                    user.setRowVersion(row.get("row_version", Integer.class));
-                    user.setCreateBy(row.get("create_by", String.class));
-                    user.setCreateTime(row.get("create_time", LocalDateTime.class));
-                    user.setUpdateBy(row.get("update_by", String.class));
-                    user.setUpdateTime(row.get("update_time", LocalDateTime.class));
-                    return user;
-                }).one().flatMap(this::loadDisplayRelations);
+                .map((row, metadata) -> displayUser(row)).one().flatMap(this::loadDisplayRelations);
+    }
+
+    private static UserDto displayUser(Row row) {
+        var user = new UserDto();
+        user.setId(row.get("id", Long.class));
+        user.setUserName(row.get("user_name", String.class));
+        user.setStatus(StatusEnum.fromValue(Integer.parseInt(row.get("status", String.class))));
+        user.setMobile(row.get("mobile", String.class));
+        user.setEmail(row.get("email", String.class));
+        user.setDescription(row.get("description", String.class));
+        user.setRowVersion(row.get("row_version", Integer.class));
+        user.setCreateBy(row.get("create_by", String.class));
+        user.setCreateTime(row.get("create_time", LocalDateTime.class));
+        user.setUpdateBy(row.get("update_by", String.class));
+        user.setUpdateTime(row.get("update_time", LocalDateTime.class));
+        return user;
     }
 
     private Mono<UserDto> loadDisplayRelations(UserDto user) {
@@ -188,8 +195,61 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
     }
 
     @Override
-    public PageView<UserDto> selectUsers(UserParam param) {
-        return this.page(param, getQueryWrapper(param));
+    public Mono<PageView<UserDto>> selectUsers(UserParam param, boolean includeAssignment, Locale locale) {
+        long current = param.getCurrent(), size = param.getSize();
+        if (current < 1 || size < 1) return Mono.error(new IllegalArgumentException("invalid page bounds"));
+        long offset = Math.multiplyExact(current - 1, size);
+        var filters = new LinkedHashMap<String, Object>();
+        addUserFilter(filters, "u.id = :id", param.getId());
+        addUserFilter(filters, "u.user_name = :name", param.getUserName());
+        addUserFilter(filters, "u.mobile = :mobile", param.getMobile());
+        addUserFilter(filters, "u.email = :email", param.getEmail());
+        addUserFilter(filters, "u.status = :status", param.getStatus() == null ? null : param.getStatus().getValue().toString());
+        addUserFilter(filters, "u.create_by = :creator", param.getCreateBy());
+        addUserFilter(filters, "u.create_time >= :floor", param.getCreateTimeFloor());
+        addUserFilter(filters, "u.create_time <= :ceil", param.getCreateTimeCeil());
+        String from = " FROM arte_rbac_user u";
+        if (!filters.isEmpty()) from += " WHERE " + String.join(" AND ", filters.keySet());
+
+        String assignment = includeAssignment ? """
+                , EXISTS (SELECT 1 FROM arte_rbac_relation r WHERE r.target = :target AND r.binding_type = :relation
+                            AND r.source = u.user_name AND BINARY r.source = BINARY u.user_name) AS assigned
+                """ : "";
+        var records = bindUserFilters(databaseClient.sql("""
+                SELECT u.id, u.user_name, u.status, u.mobile, u.email, u.description, u.row_version,
+                       u.create_by, u.create_time, u.update_by, u.update_time
+                """ + assignment + from + " ORDER BY u.id LIMIT :size OFFSET :offset"), filters)
+                .bind("size", size).bind("offset", offset);
+        if (includeAssignment) {
+            records = records.bind("target", param.getTarget()).bind("relation", param.getRelationType().getValue());
+        }
+        var page = records.map((row, metadata) -> {
+            var user = displayUser(row);
+            if (includeAssignment && Long.valueOf(1).equals(row.get("assigned", Long.class))) user.setAssigned(true);
+            return user;
+        }).all().collectList();
+        var count = bindUserFilters(databaseClient.sql("SELECT COUNT(*)" + from), filters).mapValue(Long.class).one();
+        return publicTransactionRunner.readOnly(() -> count.flatMap(total ->
+                (total <= offset ? Mono.just(List.<UserDto>of()) : page).map(rows -> {
+                    var result = new PageView<UserDto>(locale);
+                    result.setCurrent(current);
+                    result.setSize(size);
+                    result.setTotal(total);
+                    result.setRecords(rows);
+                    return result;
+                })));
+    }
+
+    private static void addUserFilter(Map<String, Object> filters, String predicate, Object value) {
+        if (value != null && (!(value instanceof String text) || CharSequenceUtil.isNotBlank(text))) filters.put(predicate, value);
+    }
+
+    private static DatabaseClient.GenericExecuteSpec bindUserFilters(DatabaseClient.GenericExecuteSpec query, Map<String, Object> filters) {
+        for (var filter : filters.entrySet()) {
+            String predicate = filter.getKey();
+            query = query.bind(predicate.substring(predicate.indexOf(':') + 1), filter.getValue());
+        }
+        return query;
     }
 
     /**

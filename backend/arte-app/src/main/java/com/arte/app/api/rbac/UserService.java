@@ -9,6 +9,7 @@ import com.arte.core.pojo.PageView;
 import reactor.core.publisher.Mono;
 
 import java.util.Collection;
+import java.util.Locale;
 
 /**
  * @author zhangsc
@@ -26,7 +27,7 @@ public interface UserService extends IService<UserDto> {
 
     UserDto getByName(String name);
 
-    PageView<UserDto> selectUsers(UserParam userParam);
+    Mono<PageView<UserDto>> selectUsers(UserParam userParam, boolean includeAssignment, Locale locale);
 
     Collection<String> getMenus(UserParam userParam);
 

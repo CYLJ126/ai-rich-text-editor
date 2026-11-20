@@ -253,6 +253,7 @@ import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
 import com.arte.app.pojo.rbac.param.RoleParam;
+import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.app.service.base.SummaryServiceImpl;
 import com.arte.app.service.home.WebsiteInfoServiceImpl;
 import com.arte.app.service.rbac.MenuOperationServiceImpl;
@@ -476,6 +477,7 @@ class R2dbcMySqlIT {
         var users = new UserServiceImpl();
         ReflectionTestUtils.setField(users, "databaseClient", db);
         ReflectionTestUtils.setField(users, "caches", caches);
+        ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         try {
             db.sql("""
                             INSERT INTO arte_rbac_role (role_code, role_name, status, create_by, update_by, row_version)
@@ -553,6 +555,33 @@ class R2dbcMySqlIT {
             assertEquals(List.of(menuCode + ":view"), user.getMenuOperations());
             assertNull(user.getPassword());
             assertNull(users.getDisplayByName(RUN + "-missing").block(DEADLINE));
+
+            var list = new UserParam().setStatus(StatusEnum.DOING).setTarget(activeRole)
+                    .setRelationType(com.arte.app.common.enums.RbacRelationEnum.USER_TO_ROLE);
+            list.setCreateBy(RUN);
+            list.setSize(1);
+            var firstPage = users.selectUsers(list, true, java.util.Locale.CHINA).block(DEADLINE);
+            assertEquals(2L, firstPage.getTotal());
+            assertEquals(ACTOR, firstPage.getFirst().getUserName());
+            assertNull(firstPage.getFirst().getAssigned());
+            assertNull(firstPage.getFirst().getPassword());
+            list.setCurrent(2);
+            var secondPage = users.selectUsers(list, true, java.util.Locale.CHINA).block(DEADLINE);
+            assertEquals(2L, secondPage.getTotal());
+            assertEquals(2L, secondPage.getCurrent());
+            assertEquals(TARGET, secondPage.getFirst().getUserName());
+            assertEquals(Boolean.TRUE, secondPage.getFirst().getAssigned());
+            list.setCurrent(3);
+            assertTrue(users.selectUsers(list, true, java.util.Locale.CHINA).block(DEADLINE).isEmpty());
+            var exact = new UserParam().setId(user.getId()).setUserName(TARGET).setMobile(user.getMobile()).setEmail(user.getEmail());
+            exact.setCreateTimeFloor(user.getCreateTime());
+            exact.setCreateTimeCeil(user.getCreateTime());
+            var exactPage = users.selectUsers(exact, false, java.util.Locale.US).block(DEADLINE);
+            assertEquals(1L, exactPage.getTotal());
+            assertEquals(user.getId(), exactPage.getFirst().getId());
+            assertNull(exactPage.getFirst().getAssigned());
+            assertTrue(users.selectUsers(exact.setStatus(StatusEnum.CLOSED), false, java.util.Locale.US).block(DEADLINE).isEmpty());
+
         } finally {
             db.sql("DELETE FROM arte_rbac_menu_operation WHERE menu_code IN (:first, :second)")
                     .bind("first", menuCode).bind("second", otherMenuCode).then()

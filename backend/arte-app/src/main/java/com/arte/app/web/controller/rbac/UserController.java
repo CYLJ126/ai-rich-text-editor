@@ -3,10 +3,8 @@ package com.arte.app.web.controller.rbac;
 import com.arte.core.i18n.MessageUtils;
 
 import cn.hutool.core.lang.Assert;
-import com.arte.app.api.rbac.RbacRelationService;
 import com.arte.app.api.rbac.UserService;
 import com.arte.app.platform.identity.R2dbcRbacAccountService;
-import com.arte.app.pojo.rbac.RbacRelationPo;
 import com.arte.app.pojo.rbac.UserDto;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.core.pojo.PageView;
@@ -21,8 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 
-import java.util.Set;
-import java.util.stream.Collectors;
+import java.util.Locale;
 
 /**
  * 用户相关 Controller
@@ -37,9 +34,6 @@ public class UserController {
 
     @Resource
     private UserService userService;
-
-    @Resource
-    private RbacRelationService rbacRelationService;
 
     @Resource
     private R2dbcRbacAccountService r2dbcAccounts;
@@ -75,24 +69,16 @@ public class UserController {
 
     @PostMapping("/listUser")
     @PreAuthorize("@pcs.check('user:list')")
-    public PageView<UserDto> listUser(@RequestBody UserParam param) {
-        return userService.selectUsers(param);
+    public Mono<PageView<UserDto>> listUser(@RequestBody UserParam param, Locale locale) {
+        return userService.selectUsers(param, false, locale);
     }
 
     @PostMapping("/listUserByTarget")
     @PreAuthorize("@pcs.check('user:list')")
-    public PageView<UserDto> listUserByTarget(@RequestBody UserParam param) {
+    public Mono<PageView<UserDto>> listUserByTarget(@RequestBody UserParam param, Locale locale) {
         Assert.notBlank(param.getTarget(), MessageUtils.get("error.field.bindTargetRequired"));
         Assert.notNull(param.getRelationType(), MessageUtils.get("error.field.relationTypeRequired"));
-        Set<String> existedUsernames = rbacRelationService.listByTarget(param.getTarget(), param.getRelationType())
-                .stream().map(RbacRelationPo::getSource).collect(Collectors.toSet());
-        PageView<UserDto> pageView = userService.selectUsers(param);
-        pageView.getRecords().forEach(user -> {
-            if (existedUsernames.contains(user.getUserName())) {
-                user.setAssigned(true);
-            }
-        });
-        return pageView;
+        return userService.selectUsers(param, true, locale);
     }
 
     @PostMapping("/assignRolesToUser")
