@@ -61,6 +61,8 @@ public interface ArticleRevisionCommands {
     Mono<CommandReceipt<Attachment>> createAttachmentTicket(Authentication authentication, CommandMeta meta, Scope scope,
                                                            String name, String mediaType, long size, String digest);
 
+    Mono<CommandReceipt<Attachment>> retireAttachment(Authentication authentication, CommandMeta meta, Scope scope, String id, long expectedVersion);
+
     Mono<CommandReceipt<SaveReceipt>> create(Authentication authentication, Create command);
 
     Mono<CommandReceipt<SaveReceipt>> copyArticle(Authentication authentication, CommandMeta meta, Target source, long revision,

@@ -2506,7 +2506,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void attachmentTicketCommitsPrivateAclReceiptAndManifestTogether() {
+    void attachmentTicketAndRetirementCommitPrivateAclAndStorageEffectsTogether() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
         var provider = new RbacIdentityProvider(null, null, null,
@@ -2563,11 +2563,42 @@ class R2dbcMySqlIT {
             var large = service.createAttachmentTicket(auth, new CommandMeta(RUN + "-large-attachment-ticket", RUN), scope, "large.png", "image/png",
                     com.arte.article.application.ArticleAttachmentService.INLINE_BYTES + 1, digest).block(DEADLINE);
             assertEquals(large.acceptedAt().plusSeconds(3600), large.value().expiresAt());
+            String largeId = large.value().id();
+            db.sql("""
+                    UPDATE arte_article_attachment SET state = 'READY', storage_state = 'EXTERNAL_PARTS', version = 1 WHERE id = :id
+                    """).bind("id", largeId).then().then(db.sql("""
+                            INSERT INTO arte_article_attachment_part (attachment_id, part_no, digest, payload)
+                            VALUES (:id, 0, :digest, NULL)
+                            """).bind("id", largeId).bind("digest", digest).then()).block(DEADLINE);
+            var retire = new CommandMeta(RUN + "-retire-large-attachment", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.retireAttachment(auth, retire, scope, largeId, 0).block(DEADLINE)).code());
+            assertEquals("retire rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.retireAttachment(auth, retire, scope, largeId, 1)
+                            .then(Mono.error(new IllegalStateException("retire rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(1L, countOrganizationRows("arte_article_attachment_part", "attachment_id", largeId));
+            assertEquals("READY", jdbc.queryForObject("SELECT state FROM arte_article_attachment WHERE id = ?", String.class, largeId));
+            var retired = service.retireAttachment(auth, retire, scope, largeId, 1).block(DEADLINE);
+            assertEquals("RETIRED", retired.value().state());
+            assertEquals(2L, retired.resultVersion());
+            assertEquals(0L, countOrganizationRows("arte_article_attachment_part", "attachment_id", largeId));
+            assertEquals("DELETE_PARTS", jdbc.queryForObject("SELECT storage_state FROM arte_article_attachment WHERE id = ?", String.class, largeId));
+            assertEquals(retired.acceptedAt().plusSeconds(120), db.sql("SELECT storage_retry_at FROM arte_article_attachment WHERE id = :id")
+                    .bind("id", largeId).mapValue(Instant.class).one().block(DEADLINE));
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.retireAttachment(auth, retire, scope, largeId, 1).block(DEADLINE).delivery());
+            assertEquals("RETIRED", service.retireAttachment(auth, new CommandMeta(RUN + "-retire-open-attachment", RUN), scope, ticket.value().id(), 0)
+                    .block(DEADLINE).value().state());
+            assertEquals("UPLOADING", service.createAttachmentTicket(auth, meta, scope, "image.png", "image/png", 3, digest)
+                    .block(DEADLINE).value().state());
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
+                    .then(db.sql("""
+                            DELETE FROM arte_article_attachment_part WHERE attachment_id IN
+                                (SELECT id FROM arte_article_attachment WHERE tenant_id = :tenant)
+                            """).bind("tenant", scope.tenantId()).then())
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_attachment"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);

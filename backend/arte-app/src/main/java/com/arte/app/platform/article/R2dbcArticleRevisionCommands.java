@@ -195,6 +195,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_CREATE;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_RESTORE;
@@ -489,10 +490,69 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         .bind("digest", digest).bind("expires", expiresAt).bind("accepted", accepted), meta)
                 .then(Mono.defer(() -> registerCreated(target, ARTICLE_ATTACHMENT, 0, ticket.state(), principal, snapshot,
                         new CommandMeta(operation, meta.traceId()))))
-                .then(Mono.defer(() -> audit(target, principal.subjectId(), identity.commandType(), operation, ticket.id(), accepted, meta)))
-                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), identity.commandType(), 1, 0, accepted,
-                        Map.of("resourceId", ticket.id())))))
-                .then(Mono.defer(() -> save(identity, request, meta, operation, accepted, ATTACHMENT_RESULT, ticket, 0)));
+                .then(Mono.defer(() -> saveAttachmentCommand(target, identity, request, meta, operation, accepted, ticket, identity.commandType())));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Attachment>> retireAttachment(Authentication authentication, CommandMeta meta, Scope scope, String id, long expectedVersion) {
+        if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        ArticleContracts.version(expectedVersion);
+        var target = new Target(scope, id);
+        var ref = new ResourceRef(scope.tenantId(), ARTICLE_ATTACHMENT, id);
+        String request = DefaultCommandExecutor.digest(List.of(id, Long.toString(expectedVersion)));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
+            var principal = actor.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:attachment:retire", meta.operationKey());
+            return access.requireWorkspaceAction(principal, scope, WORKSPACE_READ).flatMap(snapshot ->
+                    receipts.findCurrent(identity).flatMap(stored -> replayAttachment(stored, request, meta, scope, principal))
+                            .switchIfEmpty(Mono.defer(() -> access.requireResourceAction(principal, snapshot, ref, ARTICLE_ATTACHMENT_DELETE)
+                                    .then(ownedAttachment(principal, target)).filter(value -> value.version() == expectedVersion)
+                                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
+                                    .flatMap(value -> applyAttachmentRetirement(principal, target, value, identity, request, meta)))));
+        }));
+    }
+
+    private Mono<CommandReceipt<Attachment>> applyAttachmentRetirement(Principal principal, Target target, Attachment attachment,
+                                                                       CommandIdentity identity, String request, CommandMeta meta) {
+        var accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        return database.sql("SELECT attachment_id FROM arte_article_attachment_link WHERE attachment_id = :id LIMIT 1 FOR UPDATE")
+                .bind("id", attachment.id()).mapValue(String.class).one().hasElement().flatMap(referenced -> {
+                    if (referenced) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                    return scoped(target, """
+                                    SELECT storage_state FROM arte_article_attachment
+                                    WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'READY' FOR UPDATE
+                                    """).mapValue(String.class).one().map(state -> state.endsWith("_PARTS")).defaultIfEmpty(false)
+                            .flatMap(parts -> retireAttachmentRow(principal, target, attachment.version(), accepted)
+                                    .then(Mono.defer(() -> parts ? database.sql("""
+                                                    DELETE FROM arte_article_attachment_part WHERE attachment_id = :id
+                                                    """).bind("id", attachment.id()).then() : Mono.empty())));
+                }).then(ownedAttachment(principal, target)).flatMap(retired ->
+                        saveAttachmentCommand(target, identity, request, meta, operation, accepted, retired, "article:attachment:retired"));
+    }
+
+    private Mono<Void> retireAttachmentRow(Principal principal, Target target, long expectedVersion, Instant now) {
+        return scoped(target, """
+                        UPDATE arte_article_attachment SET state = 'RETIRED', version = version + 1, payload = NULL,
+                            retired_at = :now, retired_by = :actor,
+                            storage_retry_at = CASE WHEN storage_state IN ('PENDING', 'EXTERNAL', 'PENDING_PARTS', 'EXTERNAL_PARTS')
+                                THEN :retryAt ELSE NULL END,
+                            storage_state = CASE WHEN storage_state IN ('PENDING', 'EXTERNAL') THEN 'DELETE_PENDING'
+                                WHEN storage_state IN ('PENDING_PARTS', 'EXTERNAL_PARTS') THEN 'DELETE_PARTS' ELSE 'LOCAL' END
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND version = :version
+                          AND state IN ('READY', 'UPLOADING')
+                        """).bind("now", now).bind("actor", principal.subjectId()).bind("retryAt", now.plusSeconds(120))
+                .bind("version", expectedVersion).fetch().rowsUpdated().filter(updated -> updated == 1)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
+    }
+
+    private Mono<CommandReceipt<Attachment>> saveAttachmentCommand(Target target, CommandIdentity identity, String request, CommandMeta meta,
+                                                                   String operation, Instant accepted, Attachment attachment, String event) {
+        return audit(target, identity.actorSubjectId(), event, operation, attachment.id(), accepted, meta)
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event, 1, attachment.version(), accepted,
+                        Map.of("resourceId", attachment.id())))))
+                .then(Mono.defer(() -> save(identity, request, meta, operation, accepted, ATTACHMENT_RESULT, attachment, attachment.version())));
     }
 
     private Mono<CommandReceipt<Attachment>> replayAttachment(StoredCommandReceipt stored, String request, CommandMeta meta, Scope scope,

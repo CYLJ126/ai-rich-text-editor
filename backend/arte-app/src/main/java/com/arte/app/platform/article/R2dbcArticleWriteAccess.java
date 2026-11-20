@@ -65,6 +65,7 @@ import static com.arte.core.constant.platform.PlatformActions.COLLECTION_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 
@@ -469,6 +470,14 @@ final class R2dbcArticleWriteAccess {
         Mono<Head> resource;
         if (ARTICLE.equals(ref.type())) {
             resource = head(target, ref, lock);
+        } else if (ARTICLE_ATTACHMENT.equals(ref.type())) {
+            var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+            resource = scope(target, """
+                    SELECT state, version, owner_id FROM arte_article_attachment
+                    WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                    """ + locking(lock)).map((row, metadata) -> new Head(new ResourceDescriptor(ref, ownership, row.get("state", String.class),
+                    row.get("version", Long.class), row.get("owner_id", String.class)), "UNRESTRICTED")).one()
+                    .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
         } else if (COLLECTION.equals(ref.type()) && organizationEnabled) {
             var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
             resource = scope(target, """

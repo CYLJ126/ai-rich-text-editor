@@ -329,8 +329,8 @@ public class ArticleCollaborationController {
 
     /** 停用指定文章附件。 */
     @PostMapping("/attachments/retire")
-    public ResultContext<?> retire(@RequestHeader("Idempotency-Key") String key, @RequestBody RetireAttachment body) {
-        return mutate(actor -> attachments.retire(actor, body.scope(), meta(key), body.id(), body.expectedVersion()));
+    public Mono<ResultContext<?>> retire(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody RetireAttachment body) {
+        return revisions.retireAttachment(authentication, meta(key), body.scope(), body.id(), body.expectedVersion()).map(ResultContext::success);
     }
 
     /** 按正文引用读取授权附件。 */
