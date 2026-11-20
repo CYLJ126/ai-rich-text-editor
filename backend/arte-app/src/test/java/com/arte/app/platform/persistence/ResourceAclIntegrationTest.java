@@ -2137,8 +2137,9 @@ class ResourceAclIntegrationTest {
                         .header("Idempotency-Key", "http-invalid").contentType(MediaType.APPLICATION_JSON)
                         .content(input.replace("\"paragraph\"", "\"unknownNode\"")))
                 .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("INVALID_DOCUMENT"));
-        mvc.perform(post("/arte/article/folders/creationOptions").contextPath("/arte")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"scope\":" + scopeJson + "}"))
+        var foldersRequest = mvc.perform(post("/arte/article/folders/creationOptions").contextPath("/arte")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"scope\":" + scopeJson + "}")).andReturn();
+        mvc.perform(asyncDispatch(foldersRequest))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
         assertEquals(1, count("arte_article_document"));
     }

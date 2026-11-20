@@ -320,6 +320,14 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                         folder.name(), folder.rank(), folder.version())))));
     }
 
+    Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {
+        return access.folderOptionsWorkspace(principal, scope, creating);
+    }
+
+    Mono<Set<String>> allowedFolderOptions(WorkspaceSnapshot snapshot, List<String> ids) {
+        return access.allowedFolderOptions(snapshot, ids);
+    }
+
     private Mono<CommandReceipt<Folder>> insertFolder(CommandIdentity identity, CommandMeta meta, Scope scope, String name,
                                                      String parentId, long rank, String digest, Principal principal, WorkspaceSnapshot snapshot) {
         var target = new Target(scope, ids.nextId());

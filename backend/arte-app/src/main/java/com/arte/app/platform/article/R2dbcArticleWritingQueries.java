@@ -5,6 +5,7 @@ import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCanvasService;
+import com.arte.article.application.ArticleFeedCursor;
 import com.arte.article.application.ArticleWhiteboardSource;
 import com.arte.article.application.ArticleWritingService;
 import com.arte.article.contract.ArticleCanvas;
@@ -21,6 +22,8 @@ import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.Draft;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.DraftSummary;
+import com.arte.article.contract.ArticleWriting.FolderOption;
+import com.arte.article.contract.ArticleWriting.FolderOptions;
 import com.arte.article.contract.ArticleWriting.Revision;
 import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Summary;
@@ -28,6 +31,8 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.spi.ArticleWritingQueries;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
@@ -48,12 +53,14 @@ import reactor.core.scheduler.Schedulers;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
 import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
+import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
@@ -74,6 +81,9 @@ import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MA
 public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private static final List<Action> DETAIL_ACTIONS = List.of(ARTICLE_EDIT, ARTICLE_COMMENT, ARTICLE_SHARE, RESOURCE_ACCESS_MANAGE,
             ARTICLE_EXPORT, ARTICLE_DELETE);
+    private static final int FOLDER_OPTION_BATCH = 50;
+    private static final int FOLDER_OPTION_SCAN_BATCHES = 5;
+    private static final int FOLDER_OPTION_PAGE_SIZE = 30;
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -81,6 +91,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private final R2dbcArticleRevisionCommands articles;
     private final R2dbcArticleCanvasWriteStore canvases;
     private final boolean canvasEnabled;
+    private final ArticleFeedCursor folderCursors = new ArticleFeedCursor();
 
     public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
@@ -109,6 +120,47 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     public Mono<Folder> folder(Authentication authentication, Scope scope, String folderId) {
         var target = new Target(scope, folderId);
         return authenticated(authentication, principal -> articles.folder(principal, target));
+    }
+
+    @Override
+    public Mono<FolderOptions> folderOptions(Authentication authentication, Scope scope, String cursor, boolean creating) {
+        return authenticated(authentication, principal -> articles.folderOptionsWorkspace(principal, scope, creating)
+                .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(ACCESS_DENIED))
+                .flatMap(snapshot -> {
+                    String subject = (creating ? "create:" : "move:") + principal.subjectId();
+                    var decoded = folderCursors.decode(cursor, subject, List.of(scope));
+                    return folderOptions(snapshot, subject, decoded == null ? "" : decoded.articleId(),
+                            new ArrayList<>(FOLDER_OPTION_PAGE_SIZE), FOLDER_OPTION_SCAN_BATCHES);
+                }));
+    }
+
+    private Mono<FolderOptions> folderOptions(WorkspaceSnapshot snapshot, String subject, String after, List<FolderOption> found, int batches) {
+        var scope = snapshot.workspace().scope();
+        return database.sql("""
+                        SELECT id, name FROM arte_article_folder WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND state = 'ACTIVE' AND id > :after ORDER BY id LIMIT :limit FOR SHARE
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("after", after)
+                .bind("limit", FOLDER_OPTION_BATCH).map((row, metadata) -> new FolderOption(row.get("id", String.class), row.get("name", String.class)))
+                .all().collectList().flatMap(rows -> articles.allowedFolderOptions(snapshot, rows.stream().map(FolderOption::id).toList())
+                        .flatMap(visible -> {
+                            for (int index = 0; index < rows.size(); index++) {
+                                var row = rows.get(index);
+                                if (!visible.contains(row.id())) continue;
+                                found.add(row);
+                                if (found.size() == FOLDER_OPTION_PAGE_SIZE) {
+                                    boolean canContinue = index + 1 < rows.size() || rows.size() == FOLDER_OPTION_BATCH;
+                                    return Mono.just(new FolderOptions(found, canContinue ? folderCursor(scope, subject, row.id()) : null));
+                                }
+                            }
+                            if (rows.size() < FOLDER_OPTION_BATCH) return Mono.just(new FolderOptions(found, null));
+                            String last = rows.getLast().id();
+                            return batches == 1 ? Mono.just(new FolderOptions(found, folderCursor(scope, subject, last)))
+                                    : folderOptions(snapshot, subject, last, found, batches - 1);
+                        }));
+    }
+
+    private String folderCursor(Scope scope, String subject, String id) {
+        return folderCursors.encode(new ArticleJdbcStore.Cursor(Instant.EPOCH, id), subject, List.of(scope));
     }
 
     @Override

@@ -23,13 +23,13 @@ import java.util.List;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 20:44 ✾
  */
-final class ArticleFeedCursor {
+public final class ArticleFeedCursor {
 
     private static final long TTL_SECONDS = 600;
     private final SecureRandom random = new SecureRandom();
     private final SecretKeySpec key;
 
-    ArticleFeedCursor() {
+    public ArticleFeedCursor() {
         this(null);
     }
 
@@ -47,7 +47,7 @@ final class ArticleFeedCursor {
         key = new SecretKeySpec(bytes, "AES");
     }
 
-    String encode(Cursor cursor, String subject, List<Scope> filters) {
+    public String encode(Cursor cursor, String subject, List<Scope> filters) {
         return encode(cursor.updatedAt().toString(), cursor.articleId(), subject, filters);
     }
 
@@ -105,7 +105,7 @@ final class ArticleFeedCursor {
         }
     }
 
-    Cursor decode(String encoded, String subject, List<Scope> filters) {
+    public Cursor decode(String encoded, String subject, List<Scope> filters) {
         if (encoded == null) {
             return null;
         }

@@ -7,6 +7,7 @@ import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleWriting.Draft;
 import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.DraftSummary;
+import com.arte.article.contract.ArticleWriting.FolderOptions;
 import com.arte.article.contract.ArticleWriting.Revision;
 import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Target;
@@ -28,6 +29,7 @@ public interface ArticleWritingQueries {
     Mono<Detail> get(Authentication authentication, Target target);
     Mono<Detail> locate(Authentication authentication, String articleId);
     Mono<Folder> folder(Authentication authentication, Scope scope, String folderId);
+    Mono<FolderOptions> folderOptions(Authentication authentication, Scope scope, String cursor, boolean creating);
     Mono<List<HistoryEntry>> history(Authentication authentication, Target target, Long before);
     Mono<Revision> revision(Authentication authentication, Target target, long number);
     Mono<Draft> draft(Authentication authentication, Target target, String id);

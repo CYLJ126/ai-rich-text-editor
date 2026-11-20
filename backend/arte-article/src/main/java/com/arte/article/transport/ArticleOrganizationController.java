@@ -152,8 +152,8 @@ public class ArticleOrganizationController {
 
     /** 列出可作为目标的目录。 */
     @PostMapping("/folders/destinations")
-    public ResultContext<?> destinations(@RequestBody FolderDestination body) {
-        return ResultContext.success(writing.destinationFolders(actors.currentActor(), body.scope(), body.cursor(), false));
+    public Mono<ResultContext<?>> destinations(Authentication authentication, @RequestBody FolderDestination body) {
+        return queries.folderOptions(authentication, body.scope(), body.cursor(), false).map(ResultContext::success);
     }
 
     /** 在指定空间或上级目录下创建目录。 */

@@ -959,6 +959,8 @@ class R2dbcMySqlIT {
             String childId = child.value().id();
             assertEquals(child.value(), queries.folder(auth, scope, childId).block(DEADLINE));
             assertEquals(7L, child.value().rank());
+            assertEquals(Set.of(parentId, childId), queries.folderOptions(auth, scope, null, true).block(DEADLINE).items().stream()
+                    .map(ArticleWriting.FolderOption::id).collect(java.util.stream.Collectors.toSet()));
             assertEquals(4L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
             assertEquals(4L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
             assertEquals(2L, db.sql("""
@@ -979,6 +981,31 @@ class R2dbcMySqlIT {
                     () -> queries.folder(auth, scope, parentId).block(DEADLINE)).code());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> revisions.createFolder(auth, childMeta, scope, "Child", parentId, 7).block(DEADLINE)).getCode());
+
+            var alsoAllowed = Flux.range(1, 30).concatMap(i -> revisions.createFolder(auth, new CommandMeta(RUN + "-option-" + i, RUN),
+                            scope, "Option " + i, null, 0).map(receipt -> receipt.value().id()))
+                    .collect(java.util.stream.Collectors.toCollection(HashSet::new)).block(FIXTURE_DEADLINE);
+            alsoAllowed.add(childId);
+            scopeSql(scope, """
+                    INSERT INTO arte_article_folder (id, tenant_id, workspace_id, name, sort_rank, state, version, created_by, updated_by, created_at, updated_at)
+                    WITH RECURSIVE seq (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 250)
+                    SELECT CONCAT(:prefix, LPAD(n, 4, '0')), :tenant, :workspace, 'Hidden', n, 'ACTIVE', 0,
+                           :subject, :subject, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) FROM seq
+                    """).bind("prefix", "000-" + RUN + "-").bind("subject", subject).then().block(DEADLINE);
+            var scanned = queries.folderOptions(auth, scope, null, true).block(DEADLINE);
+            assertTrue(scanned.items().isEmpty());
+            assertNotNull(scanned.nextCursor());
+            assertThrows(IllegalArgumentException.class,
+                    () -> queries.folderOptions(auth, scope, scanned.nextCursor(), false).block(DEADLINE));
+            var page = queries.folderOptions(auth, scope, scanned.nextCursor(), true).block(DEADLINE);
+            assertEquals(30, page.items().size());
+            assertNotNull(page.nextCursor());
+            var last = queries.folderOptions(auth, scope, page.nextCursor(), true).block(DEADLINE);
+            assertEquals(1, last.items().size());
+            assertNull(last.nextCursor());
+            var ids = new HashSet<>(page.items().stream().map(ArticleWriting.FolderOption::id).toList());
+            assertTrue(ids.add(last.items().getFirst().id()));
+            assertEquals(alsoAllowed, ids);
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN

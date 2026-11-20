@@ -22,14 +22,19 @@ import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
+import io.r2dbc.spi.Row;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -42,6 +47,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
@@ -87,6 +93,56 @@ final class R2dbcArticleWriteAccess {
     Mono<WorkspaceSnapshot> requireFolderCreate(Principal principal, Scope scope, String parentId) {
         if (!organizationEnabled) return Mono.error(rejected(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
         return requireCreate(principal, scope, parentId, ARTICLE_FOLDER_CREATE);
+    }
+
+    Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {
+        var action = creating ? ARTICLE_CREATE : WORKSPACE_READ;
+        return workspaces.currentSnapshot(principal, scope).filter(snapshot -> DefaultRolePermissions.workspace(action, snapshot) == AccessReasonEnum.ALLOWED)
+                .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.ACCESS_DENIED)));
+    }
+
+    Mono<Set<String>> allowedFolderOptions(WorkspaceSnapshot snapshot, List<String> folderIds) {
+        if (folderIds.isEmpty() || ResourceAclSupport.policy(ARTICLE_FOLDER_EDIT, snapshot, false) != AccessReasonEnum.ALLOWED) {
+            return Mono.just(Set.of());
+        }
+        var scope = snapshot.workspace().scope();
+        var owner = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        Map<String, ResourceRef> refs = folderIds.stream().map(id -> new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, id))
+                .collect(Collectors.toMap(PlatformJson::resourceKey, ref -> ref));
+        return database.sql("""
+                        SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
+                        FROM arte_platform_resource_access WHERE resource_key IN (:keys) FOR SHARE
+                        """).bind("keys", List.copyOf(refs.keySet())).map((row, metadata) -> {
+                    try {
+                        return Optional.of(readAccess(row, refs.get(row.get("resource_key", String.class)), owner));
+                    } catch (RuntimeException rejected) {
+                        return Optional.<ResourceAccess>empty();
+                    }
+                }).all().filter(Optional::isPresent).map(Optional::orElseThrow)
+                .collectMap(acl -> resourceKey(acl.resource())).flatMap(roots -> folderGrants(snapshot, roots));
+    }
+
+    private Mono<Set<String>> folderGrants(WorkspaceSnapshot snapshot, Map<String, ResourceAccess> roots) {
+        if (roots.isEmpty()) return Mono.just(Set.of());
+        Instant now = clock.instant();
+        return database.sql("""
+                        SELECT id, resource_key, source_identity_digest, payload, version FROM (
+                            SELECT id, resource_key, source_identity_digest, payload, version,
+                                   ROW_NUMBER() OVER (PARTITION BY resource_key ORDER BY id) AS position_in_resource
+                            FROM arte_platform_resource_grant WHERE resource_key IN (:keys)
+                        ) folder_grant WHERE position_in_resource <= :limit
+                        """).bind("keys", List.copyOf(roots.keySet())).bind("limit", MAX_GRANTS + 1)
+                .map((row, metadata) -> {
+                    String key = row.get("resource_key", String.class);
+                    var acl = roots.get(key);
+                    try {
+                        var grant = readGrant(row, acl.resource());
+                        boolean matches = grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, acl, snapshot, now);
+                        return new FolderGrant(acl.resource().resourceId(), matches ? grant.action() : null, true);
+                    } catch (RuntimeException rejected) {
+                        return new FolderGrant(acl.resource().resourceId(), null, false);
+                    }
+                }).all().collect(FolderGrantAccumulator::new, FolderGrantAccumulator::accept).map(FolderGrantAccumulator::allowed);
     }
 
     private Mono<WorkspaceSnapshot> requireCreate(Principal principal, Scope scope, String folderId, Action action) {
@@ -190,19 +246,22 @@ final class R2dbcArticleWriteAccess {
         return database.sql("""
                 SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
                 FROM arte_platform_resource_access WHERE resource_key = :key FOR UPDATE
-                """).bind("key", resourceKey(ref)).map((row, metadata) -> {
-            var acl = json.read(row.get("payload", String.class), ResourceAccess.class);
-            if (!acl.resource().equals(ref) || !acl.ownership().equals(descriptor.ownership())
-                    || !resourceKey(ref).equals(row.get("resource_key", String.class))
-                    || !ref.tenantId().equals(row.get("tenant_id", String.class))
-                    || !ref.type().value().equals(row.get("resource_type", String.class))
-                    || !ref.resourceId().equals(row.get("resource_id", String.class))
-                    || !Objects.equals(acl.ownership().workspaceId(), row.get("workspace_id", String.class))
-                    || acl.aclVersion() != row.get("acl_version", Long.class)) {
-                throw rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-            }
-            return acl;
-        }).one().switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
+                """).bind("key", resourceKey(ref)).map((row, metadata) -> readAccess(row, ref, descriptor.ownership()))
+                .one().switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)));
+    }
+
+    private ResourceAccess readAccess(Row row, ResourceRef ref, ResourceOwnership ownership) {
+        var acl = json.read(row.get("payload", String.class), ResourceAccess.class);
+        if (!acl.resource().equals(ref) || !acl.ownership().equals(ownership)
+                || !resourceKey(ref).equals(row.get("resource_key", String.class))
+                || !ref.tenantId().equals(row.get("tenant_id", String.class))
+                || !ref.type().value().equals(row.get("resource_type", String.class))
+                || !ref.resourceId().equals(row.get("resource_id", String.class))
+                || !Objects.equals(acl.ownership().workspaceId(), row.get("workspace_id", String.class))
+                || acl.aclVersion() != row.get("acl_version", Long.class)) {
+            throw rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+        }
+        return acl;
     }
 
     private Mono<List<ResourceGrant>> grants(ResourceRef ref) {
@@ -210,17 +269,54 @@ final class R2dbcArticleWriteAccess {
         return database.sql("""
                 SELECT id, resource_key, source_identity_digest, payload, version FROM arte_platform_resource_grant
                 WHERE resource_key = :key ORDER BY id LIMIT :limit FOR UPDATE
-                """).bind("key", key).bind("limit", MAX_GRANTS + 1).map((row, metadata) -> {
-            var grant = json.read(row.get("payload", String.class), ResourceGrant.class);
-            if (!ref.equals(grant.resource()) || !key.equals(row.get("resource_key", String.class))
-                    || !grant.id().equals(row.get("id", String.class))
-                    || !resourceGrantSourceKey(grant).equals(row.get("source_identity_digest", String.class))
-                    || grant.version() != row.get("version", Long.class)) {
-                throw rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-            }
-            return grant;
-        }).all().collectList().flatMap(records -> records.size() <= MAX_GRANTS ? Mono.just(records)
+                """).bind("key", key).bind("limit", MAX_GRANTS + 1).map((row, metadata) -> readGrant(row, ref))
+                .all().collectList().flatMap(records -> records.size() <= MAX_GRANTS ? Mono.just(records)
                 : Mono.error(rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
+    }
+
+    private ResourceGrant readGrant(Row row, ResourceRef ref) {
+        var grant = json.read(row.get("payload", String.class), ResourceGrant.class);
+        if (!ref.equals(grant.resource()) || !resourceKey(ref).equals(row.get("resource_key", String.class))
+                || !grant.id().equals(row.get("id", String.class))
+                || !resourceGrantSourceKey(grant).equals(row.get("source_identity_digest", String.class))
+                || grant.version() != row.get("version", Long.class)) {
+            throw rejected(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+        }
+        return grant;
+    }
+
+    /**
+     * 目录候选授权对单条动作、数据完整性和数量上限的取样。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 10:00 ✾
+     */
+    private record FolderGrant(String folderId, Action action, boolean valid) { }
+
+    /**
+     * 收集候选目录的读写授权，仅保留每个目录的计数和命中的动作。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 10:00 ✾
+     */
+    private static final class FolderGrantAccumulator {
+        private final Map<String, Integer> counts = new HashMap<>();
+        private final Set<String> readable = new HashSet<>();
+        private final Set<String> editable = new HashSet<>();
+        private final Set<String> invalid = new HashSet<>();
+
+        void accept(FolderGrant grant) {
+            String id = grant.folderId();
+            if (!grant.valid() || counts.merge(id, 1, Integer::sum) > MAX_GRANTS) invalid.add(id);
+            if (ARTICLE_FOLDER_READ.equals(grant.action())) readable.add(id);
+            if (ARTICLE_FOLDER_EDIT.equals(grant.action())) editable.add(id);
+        }
+
+        Set<String> allowed() {
+            readable.retainAll(editable);
+            readable.removeAll(invalid);
+            return readable;
+        }
     }
 
     private Mono<Void> requireAction(Principal principal, Target target, WorkspaceSnapshot snapshot, Head head,

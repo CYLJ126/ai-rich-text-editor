@@ -113,8 +113,9 @@ public class ArticleWritingController {
 
     /** 分页列出可用于新建文章的目录。 */
     @PostMapping("/folders/creationOptions")
-    public ResultContext<?> creationFolders(@RequestBody FolderOptionsInput body) {
-        return ResultContext.success(service.creationFolders(actors.currentActor(), body.scope(), body.cursor()));
+    public Mono<ResultContext<?>> creationFolders(Authentication authentication, @RequestBody FolderOptionsInput body) {
+        return queries == null ? Mono.just(ResultContext.success(service.creationFolders(actors.currentActor(), body.scope(), body.cursor())))
+                : queries.folderOptions(authentication, body.scope(), body.cursor(), true).map(ResultContext::success);
     }
 
     /** 按当前基准版本保存正式正文。 */
