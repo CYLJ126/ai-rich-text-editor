@@ -127,6 +127,16 @@ public final class ArticleAiService {
         Mono<TemplateSource> saveTemplateSource(String sourceId, TemplateSource source, ExecutionContext context);
 
         Mono<TemplateSource> templateSource(TrustedActor actor, String sourceId);
+
+        Mono<Void> requireRead(TrustedActor actor, Target target);
+
+        Mono<Void> link(TrustedActor actor, Target target, String conversation);
+
+        Mono<List<String>> conversationIds(TrustedActor actor, Target target);
+
+        Mono<String> linkedArticle(TrustedActor actor, Scope scope, String conversation);
+
+        Mono<String> articleTitle(TrustedActor actor, Target target);
     }
 
     public ArticleAiService reactiveOperations(ReactiveOperations store) {
@@ -364,14 +374,17 @@ public final class ArticleAiService {
         ContractChecks.id(key, "operationKey");
         Target target = request.target();
         String aiKey = ContentDigests.key("article-conversation", target.articleId(), key);
-        return database(() -> writing.get(actor, target)).then(contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.CHAT,
+        return requireReadable(actor, target).then(contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.CHAT,
                 READ_TIMEOUT, null, properties.releaseRef(), aiKey, current ->
-                        conversations.create("文章会话", request.chatProfile(), List.of(), current).flatMap(conversation ->
-                                database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target)), () -> {
-                                    sameActor(actor, current);
-                                    operations.link(subject(actor), target, conversation.conversationId(), clock.instant());
-                                    return new ConversationLink(conversation.conversationId(), target, conversation.title(), conversation.chatProfile());
-                                }))))));
+                        conversations.create("文章会话", request.chatProfile(), List.of(), current).flatMap(conversation -> {
+                            sameActor(actor, current);
+                            var directoryLink = reactiveOperations == null ? database(() -> tx.required(() ->
+                                    guard.inCurrentTransaction(actor, List.of(read(target)), () -> {
+                                        operations.link(subject(actor), target, conversation.conversationId(), clock.instant());
+                                        return Boolean.TRUE;
+                                    }))).then() : reactiveOperations.link(actor, target, conversation.conversationId());
+                            return directoryLink.thenReturn(new ConversationLink(conversation.conversationId(), target, conversation.title(), conversation.chatProfile()));
+                        })));
     }
 
     public Mono<ConversationLink> createPublicConversation(TrustedActor actor, Authentication auth,
@@ -379,7 +392,7 @@ public final class ArticleAiService {
         ContractChecks.id(key, "operationKey");
         Target target = request.target();
         String aiKey = ContentDigests.key("article-public-conversation", target.articleId(), key);
-        return database(() -> writing.get(actor, target)).then(contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.CHAT,
+        return requireReadable(actor, target).then(contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.CHAT,
                 READ_TIMEOUT, null, properties.releaseRef(), aiKey, current -> {
                     sameActor(actor, current);
                     return commands.createLinked(request.title(), CanonicalJson.digest(request), request.settings(), session, current,
@@ -412,10 +425,11 @@ public final class ArticleAiService {
     }
 
     public Mono<List<ConversationLink>> conversations(TrustedActor actor, Authentication auth, Target target) {
-        return database(() -> {
+        var linked = reactiveOperations == null ? database(() -> {
             writing.get(actor, target);
             return operations.conversations(subject(actor), target);
-        }).flatMap(ids -> readContext(auth, target, true, current -> {
+        }) : reactiveOperations.conversationIds(actor, target);
+        return linked.flatMap(ids -> readContext(auth, target, true, current -> {
             sameActor(actor, current);
             return Flux.fromIterable(ids).concatMap(id -> conversations.find(id, current)
                     .map(value -> new ConversationLink(id, target, value.title(), value.chatProfile()))
@@ -426,18 +440,24 @@ public final class ArticleAiService {
 
     public Mono<ConversationLink> origin(TrustedActor actor, Authentication auth, Scope scope, String id) {
         ContractChecks.id(id, "conversationId");
-        return database(() -> operations.linkedArticle(subject(actor), scope, id, false))
-                .flatMap(Mono::justOrEmpty).flatMap(articleId -> {
+        var linked = reactiveOperations == null ? database(() -> operations.linkedArticle(subject(actor), scope, id, false).orElse(null))
+                : reactiveOperations.linkedArticle(actor, scope, id);
+        return linked.flatMap(articleId -> {
                     Target target = new Target(scope, articleId);
                     return readContext(auth, target, true, current -> {
                         sameActor(actor, current);
-                        return conversations.find(id, current).flatMap(conversation -> database(() -> {
-                            ArticleWriting.Detail article = writing.get(actor, target);
-                            return new ConversationLink(id, target, article.article().title(), conversation.chatProfile());
-                        }));
+                        return conversations.find(id, current).flatMap(conversation -> {
+                            var title = reactiveOperations == null ? database(() -> writing.get(actor, target).article().title())
+                                    : reactiveOperations.articleTitle(actor, target);
+                            return title.map(value -> new ConversationLink(id, target, value, conversation.chatProfile()));
+                        });
                     });
                 }).onErrorResume(ArticleFailure.class, error -> error.code() == NOT_FOUND || error.code() == ACCESS_DENIED
                         ? Mono.empty() : Mono.error(error));
+    }
+
+    private Mono<Void> requireReadable(TrustedActor actor, Target target) {
+        return reactiveOperations == null ? database(() -> writing.get(actor, target)).then() : reactiveOperations.requireRead(actor, target);
     }
 
     public Mono<List<Operation>> recent(TrustedActor actor, Target target) {

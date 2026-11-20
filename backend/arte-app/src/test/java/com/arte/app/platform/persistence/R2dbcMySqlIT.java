@@ -4621,12 +4621,25 @@ class R2dbcMySqlIT {
             assertEquals(saved, operations.templateSource(actor, sourceId).block(DEADLINE));
             db.sql("UPDATE arte_article_ai_preparation SET expires_ms = 1 WHERE id = :id").bind("id", sourceKey).then().block(DEADLINE);
             assertNull(operations.templateSource(actor, sourceId).block(DEADLINE));
+
+            String conversation = RUN + "-article-linked-chat";
+            operations.requireRead(actor, target).block(DEADLINE);
+            operations.link(actor, target, conversation).block(DEADLINE);
+            operations.link(actor, target, conversation).block(DEADLINE);
+            assertEquals(List.of(conversation), operations.conversationIds(actor, target).block(DEADLINE));
+            assertEquals(target.articleId(), operations.linkedArticle(actor, scope, conversation).block(DEADLINE));
+            assertEquals("文章 AI 操作", operations.articleTitle(actor, target).block(DEADLINE));
+            assertNull(operations.linkedArticle(actor, new Scope(scope.tenantId(), RUN + "-wrong-conversation-space"), conversation).block(DEADLINE));
+            String missing = RUN + "-rolled-back-chat-link";
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    operations.link(actor, target, missing).then(Mono.error(rollback))).block(DEADLINE)));
+            assertNull(operations.linkedArticle(actor, scope, missing).block(DEADLINE));
         } finally {
             var preparationKeys = preparationKey == null ? List.of(sourceKey, expiredKey) : List.of(sourceKey, expiredKey, preparationKey);
             db.sql("DELETE FROM arte_article_ai_preparation WHERE id IN (:ids)").bind("ids", preparationKeys).then().block(DEADLINE);
             String tenant = scope.tenantId();
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
-                    .bind("tenant", tenant).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_ai_operation",
+                    .bind("tenant", tenant).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_ai_operation", "arte_article_ai_conversation",
                             "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);

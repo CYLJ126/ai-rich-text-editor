@@ -17,6 +17,7 @@ import com.arte.article.infrastructure.ArticleAiStore.Plan;
 import com.arte.article.infrastructure.ArticleAiStore.Row;
 import com.arte.article.infrastructure.ArticleAiStore.TemplateSource;
 import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -197,6 +198,57 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
                 .publishOn(Schedulers.boundedElastic()).map(ArticleAiStore::decodeTemplateSource));
     }
 
+    @Override
+    public Mono<Void> requireRead(TrustedActor actor, Target target) {
+        return read(actor, target, Mono::empty);
+    }
+
+    @Override
+    public Mono<Void> link(TrustedActor actor, Target target, String conversation) {
+        return write(actor, principal -> {
+            String subject = principal.subjectId();
+            return access.requireRead(principal, target).then(scoped(subject, target.scope(), """
+                            INSERT INTO arte_article_ai_conversation (id, tenant_id, workspace_id, subject_id, article_id, conversation_id, created_at)
+                            VALUES (:id, :tenant, :space, :subject, :article, :conversation, :created)
+                            ON DUPLICATE KEY UPDATE id = id
+                            """).bind("id", ArticleAiStore.scopedId(subject, target.scope(), conversation))
+                    .bind("article", target.articleId()).bind("conversation", conversation).bind("created", clock.instant()).then())
+                    .then(linkedArticle(subject, target.scope(), conversation, true)).filter(target.articleId()::equals)
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(IDEMPOTENCY_CONFLICT))).then();
+        });
+    }
+
+    @Override
+    public Mono<List<String>> conversationIds(TrustedActor actor, Target target) {
+        return read(actor, target, () -> scoped(actor.principal().subjectId(), target.scope(), """
+                SELECT conversation_id FROM arte_article_ai_conversation
+                WHERE tenant_id = :tenant AND workspace_id = :space AND subject_id = :subject AND article_id = :article
+                ORDER BY created_at DESC, conversation_id DESC LIMIT 50
+                """).bind("article", target.articleId()).mapValue(String.class).all().collectList());
+    }
+
+    @Override
+    public Mono<String> linkedArticle(TrustedActor actor, Scope scope, String conversation) {
+        return transactions.readOnly(() -> snapshotPrincipal(actor).flatMap(principal -> linkedArticle(principal.subjectId(), scope, conversation, false)));
+    }
+
+    private Mono<String> linkedArticle(String subject, Scope scope, String conversation, boolean current) {
+        return scoped(subject, scope, """
+                SELECT article_id FROM arte_article_ai_conversation
+                WHERE tenant_id = :tenant AND workspace_id = :space AND subject_id = :subject AND id = :id AND conversation_id = :conversation
+                """ + (current ? " FOR UPDATE" : "")).bind("id", ArticleAiStore.scopedId(subject, scope, conversation))
+                .bind("conversation", conversation).mapValue(String.class).one();
+    }
+
+    @Override
+    public Mono<String> articleTitle(TrustedActor actor, Target target) {
+        var scope = target.scope();
+        return read(actor, target, () -> database.sql("""
+                SELECT title FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("article", target.articleId())
+                .mapValue(String.class).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))));
+    }
+
     private Mono<Void> insertPreparation(String key, Instant expiry, Supplier<String> payload) {
         long now = clock.instant().toEpochMilli();
         return Mono.fromCallable(payload::get).subscribeOn(Schedulers.boundedElastic()).flatMap(encoded -> database.sql("""
@@ -216,7 +268,8 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
         return transactions.readOnly(() -> snapshotPrincipal(actor)
                 .flatMap(principal -> workspaces.displaySnapshot(principal, target.scope())
                         .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                        .flatMap(snapshot -> access.requireReadInSnapshot(principal, target, snapshot).then(Mono.defer(work)))));
+                        .flatMap(snapshot -> access.requireReadInSnapshot(principal, target, snapshot)))
+                .onErrorMap(PlatformException.class, denied -> new ArticleFailure(NOT_FOUND)).then(Mono.defer(work)));
     }
 
     private Mono<Principal> snapshotPrincipal(TrustedActor actor) {
