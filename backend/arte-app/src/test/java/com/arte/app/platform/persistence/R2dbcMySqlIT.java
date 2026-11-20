@@ -11064,12 +11064,11 @@ class R2dbcMySqlIT {
         var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var json = new PlatformJson();
-        var environment = new MockEnvironment().withProperty("arte.article.writing.enabled", "true");
-        var article = org.mockito.Mockito.mock(com.arte.core.spi.workspace.WorkspaceClosureInspector.class);
-        org.mockito.Mockito.when(article.domain()).thenReturn("article");
-        var retention = new R2dbcWorkspaceRetentionChecks(db, json, environment, new StaticListableBeanFactory(), List.of(article));
+        var environment = closureArticleEnvironment();
+        var retention = new R2dbcWorkspaceRetentionChecks(db, json, environment, new StaticListableBeanFactory(), List.of());
         var service = workspaceClosureService(identity, json, clock, retention);
-        var missing = new R2dbcWorkspaceRetentionChecks(db, json, environment, new StaticListableBeanFactory(), List.of());
+        var missing = new R2dbcWorkspaceRetentionChecks(db, json, closureArticleEnvironment().withProperty("arte.article.search.enabled", "false"),
+                new StaticListableBeanFactory(), List.of());
         var withoutArticle = workspaceClosureService(identity, json, clock, missing);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -11093,7 +11092,6 @@ class R2dbcMySqlIT {
             assertEquals(0L, preview.retainedResources().get("article:articles"), () -> preview.blockers().toString());
             assertEquals(1L, preview.retainedResources().get("ai:accounts"), () -> preview.blockers().toString());
             assertTrue(preview.blockers().contains(new ClosureBlocker("ai", "retention", "BUDGET_HELD", true)));
-            org.mockito.Mockito.verify(article, org.mockito.Mockito.never()).inspect(scope);
             assertTrue(withoutArticle.preview(auth, scope).block(DEADLINE).blockers()
                     .contains(new ClosureBlocker("article", "retention", "PARTICIPANT_UNAVAILABLE", false)));
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
@@ -11105,6 +11103,12 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", accountKey).then()
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(DEADLINE);
         }
+    }
+
+    private static MockEnvironment closureArticleEnvironment() {
+        return new MockEnvironment().withProperty("arte.article.writing.enabled", "true")
+                .withProperty("arte.article.organization.enabled", "true").withProperty("arte.article.collaboration.enabled", "true")
+                .withProperty("arte.article.search.enabled", "true");
     }
 
     @Test
@@ -11187,10 +11191,7 @@ class R2dbcMySqlIT {
         var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var json = new PlatformJson();
-        var article = org.mockito.Mockito.mock(com.arte.core.spi.workspace.WorkspaceClosureInspector.class);
-        org.mockito.Mockito.when(article.domain()).thenReturn("article");
-        var retention = new R2dbcWorkspaceRetentionChecks(db, json, new MockEnvironment().withProperty("arte.article.writing.enabled", "true"),
-                new StaticListableBeanFactory(), List.of(article));
+        var retention = new R2dbcWorkspaceRetentionChecks(db, json, closureArticleEnvironment(), new StaticListableBeanFactory(), List.of());
         var original = workspaceClosureService(identity, json, clock, retention);
         var replacement = workspaceClosureService(identity, json, later, retention);
         var auth = authentication(actorCreatedAt, "user:list");

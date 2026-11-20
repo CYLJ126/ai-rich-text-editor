@@ -806,7 +806,7 @@ class ResourceAclIntegrationTest {
         try (AnnotationConfigApplicationContext context = articleContext(Map.of(
                 "arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true",
                 "arte.article.collaboration.enabled", "true", "arte.article.search.enabled", "true"))) {
-            assertEquals("article", context.getBean(ArticleWorkspaceClosureInspector.class).domain());
+            assertTrue(context.getBeansOfType(ArticleWorkspaceClosureInspector.class).isEmpty());
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleSearchController.class),
                             context.getBean(ArticleCapabilitiesController.class), context.getBean(ArticlePublicSearchController.class))
                     .setControllerAdvice(new ArticleWritingErrors()).build();

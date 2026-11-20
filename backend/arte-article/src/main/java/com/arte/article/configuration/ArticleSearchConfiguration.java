@@ -107,11 +107,6 @@ class ArticleSearchConfiguration {
     }
 
     @Bean
-    ArticleWorkspaceClosureInspector articleWorkspaceClosureInspector(ArticlePersistenceContext context) {
-        return new ArticleWorkspaceClosureInspector(context);
-    }
-
-    @Bean
     ArticleSearchController articleSearchController(ArticleSearchService search, ArticleProjectionService projection,
                                                     ArticleActorResolver actors, ArticleWritingQueries queries, ArticleRevisionCommands commands) {
         return new ArticleSearchController(search, projection, actors, queries, commands);

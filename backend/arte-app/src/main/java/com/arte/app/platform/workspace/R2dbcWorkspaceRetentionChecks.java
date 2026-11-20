@@ -64,12 +64,16 @@ public final class R2dbcWorkspaceRetentionChecks {
                                          ListableBeanFactory beans, List<WorkspaceClosureInspector> installed) {
         this.database = database;
         this.json = json;
+        this.articleRequired = environment.getProperty("arte.article.writing.enabled", Boolean.class, false);
         var configured = new HashSet<String>();
+        if (articleRequired && List.of("organization", "collaboration", "search").stream()
+                .allMatch(feature -> environment.getProperty("arte.article." + feature + ".enabled", Boolean.class, false))) {
+            configured.add("article");
+        }
         for (var inspector : installed) {
             if (!configured.add(inspector.domain())) throw new IllegalArgumentException("Duplicate closure domain");
         }
         this.installedDomains = Set.copyOf(configured);
-        this.articleRequired = environment.getProperty("arte.article.writing.enabled", Boolean.class, false);
         this.aiEnabled = environment.getProperty("arte.ai-new.enabled", Boolean.class, false);
         String aiSource = environment.getProperty("arte.ai-new.data-source-bean", "appDataSource");
         this.aiSourceBlocker = "appDataSource".equals(aiSource) ? null
