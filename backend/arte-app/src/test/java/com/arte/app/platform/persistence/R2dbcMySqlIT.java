@@ -683,6 +683,70 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveLoginReadsCommittedCredentialsAndActivePermissionsFromOneSnapshot() {
+        var users = new UserServiceImpl();
+        ReflectionTestUtils.setField(users, "databaseClient", db);
+        ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
+        var source = context.getBean(DataSource.class);
+        var jdbc = new JdbcTemplate(source);
+        var caller = new TransactionTemplate(new JdbcTransactionManager(source));
+        try {
+            db.sql("""
+                            INSERT INTO arte_rbac_role (role_code, role_name, status, create_by, update_by)
+                            VALUES (:role, :role, '1', :actor, :actor)
+                            """).bind("role", ROLE).bind("actor", ACTOR).then()
+                    .then(grant(ACTOR, "user_to_role", ROLE))
+                    .then(grant(ROLE, "role_to_operation", "tag:list"))
+                    .block(DEADLINE);
+            caller.executeWithoutResult(transaction -> {
+                jdbc.update("UPDATE arte_rbac_user SET password = 'fixture-uncommitted', status = '3' WHERE id = ?", actorId);
+                var details = (JwtUserDto) users.loadUserByUsername(ACTOR);
+                assertEquals("unused", details.getPassword());
+                assertTrue(details.isEnabled());
+                assertEquals(actorId, details.userOnlineInfo().getId());
+                assertEquals(actorCreatedAt, details.userOnlineInfo().getAccountCreatedAt());
+                assertEquals(ACTOR + "@test.invalid", details.userOnlineInfo().getEmail());
+                assertEquals(List.of(ROLE), details.userOnlineInfo().getRoles());
+                assertEquals(Set.of("tag:list", "user:delete"), new HashSet<>(details.userOnlineInfo().getMenuOperations()));
+                assertEquals("fixture-uncommitted", jdbc.queryForObject(
+                        "SELECT password FROM arte_rbac_user WHERE id = ?", String.class, actorId));
+                transaction.setRollbackOnly();
+            });
+            db.sql("UPDATE arte_rbac_role SET status = '3' WHERE role_code = :role")
+                    .bind("role", ROLE).then().block(DEADLINE);
+            var current = (JwtUserDto) users.readLoginDetails(ACTOR).block(DEADLINE);
+            assertEquals(Set.of("user:delete"), new HashSet<>(current.userOnlineInfo().getMenuOperations()));
+            assertTrue(current.userOnlineInfo().getRoles().isEmpty());
+        } finally {
+            clearGrants().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void reactiveLoginRejectsMissingInactiveAndIncompleteCredentials() {
+        var users = new UserServiceImpl();
+        ReflectionTestUtils.setField(users, "databaseClient", db);
+        ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
+        var rejected = org.springframework.security.core.userdetails.UsernameNotFoundException.class;
+        assertThrows(rejected, () -> new UserServiceImpl().loadUserByUsername(" "));
+        assertThrows(rejected, () -> users.readLoginDetails(RUN + "-missing").block(DEADLINE));
+        assertThrows(rejected, () -> users.readLoginDetails(ACTOR + "' OR '1'='1").block(DEADLINE));
+        try {
+            for (String unavailableStatus : List.of("0", "2", "3", "9")) {
+                db.sql("UPDATE arte_rbac_user SET status = :status WHERE id = :id").bind("status", unavailableStatus)
+                        .bind("id", actorId).then().block(DEADLINE);
+                assertThrows(rejected, () -> users.readLoginDetails(ACTOR).block(DEADLINE));
+            }
+            db.sql("UPDATE arte_rbac_user SET status = '1', password = ' ' WHERE id = :id").bind("id", actorId)
+                    .then().block(DEADLINE);
+            assertThrows(rejected, () -> users.readLoginDetails(ACTOR).block(DEADLINE));
+        } finally {
+            db.sql("UPDATE arte_rbac_user SET status = '1', password = 'unused' WHERE id = :id").bind("id", actorId)
+                    .then().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactivePasswordWriteRequiresTheCurrentVerifiedAccountAndCommitsInvalidation() {
         var users = new UserServiceImpl();
         var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);

@@ -17,12 +17,6 @@ import java.util.List;
 public interface UserMapper extends BaseMapper<UserDto>, AutoCloseable {
 
     /**
-     * 登录专用查询：一次读取当前账号资料和密码，不使用账号或 MyBatis 查询缓存。
-     * 由登录服务暂停外层路由事务后调用，避免沿用其他库的已绑定连接。
-     */
-    List<UserDto> selectLoginByName(@Param("name") String name);
-
-    /**
      * 身份核验只读取账户主键、名称、状态和创建时间，不加载密码或权限集合。
      * 每次执行 SQL，并清理当前会话查询缓存，避免停用／改名后继续使用旧快照。
      */

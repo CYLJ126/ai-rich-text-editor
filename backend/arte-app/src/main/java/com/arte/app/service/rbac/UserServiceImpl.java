@@ -1,10 +1,7 @@
 package com.arte.app.service.rbac;
 
-import cn.hutool.core.bean.BeanUtil;
-import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.text.CharSequenceUtil;
 import com.arte.app.api.rbac.RbacRelationService;
-import com.arte.app.api.rbac.RoleService;
 import com.arte.app.api.rbac.UserService;
 import com.arte.app.common.enums.RbacRelationEnum;
 import com.arte.app.common.enums.TagTypeEnum;
@@ -13,7 +10,6 @@ import com.arte.app.mapper.rbac.UserMapper;
 import com.arte.app.pojo.BaseDto;
 import com.arte.app.pojo.rbac.*;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
-import com.arte.app.pojo.rbac.param.RoleParam;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
@@ -34,8 +30,6 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.reactive.TransactionSynchronization;
 import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 import reactor.core.publisher.Flux;
@@ -61,9 +55,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
 
     @Resource
     private RbacRelationService rbacRelationService;
-
-    @Resource
-    private RoleService roleService;
 
     @Resource
     private RbacCaches caches;
@@ -176,6 +167,15 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
     }
 
     private Mono<UserDto> loadDisplayRelations(UserDto user) {
+        return readUserRelations(user.getUserName()).map(relations -> {
+            user.setMenuOperations(List.copyOf(relations.getOrDefault(RbacRelationEnum.USER_TO_OPERATION.getValue(), List.of())));
+            user.setRoles(new ArrayList<>(relations.getOrDefault(RbacRelationEnum.USER_TO_ROLE.getValue(), List.of())));
+            user.setMenus(List.copyOf(relations.getOrDefault(RbacRelationEnum.USER_TO_MENU.getValue(), List.of())));
+            return user;
+        });
+    }
+
+    private Mono<Map<String, Collection<String>>> readUserRelations(String name) {
         return databaseClient.sql("""
                         SELECT 'user_to_operation' AS kind, target
                         FROM arte_rbac_relation
@@ -192,15 +192,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
                         WHERE rr.source = :name AND rr.binding_type = 'user_to_menu' AND m.status = 1
                         ORDER BY kind, target
                         """)
-                .bind("name", user.getUserName())
+                .bind("name", name)
                 .map((row, metadata) -> Map.entry(row.get("kind", String.class), row.get("target", String.class)))
-                .all().collectMultimap(Map.Entry::getKey, Map.Entry::getValue)
-                .map(relations -> {
-                    user.setMenuOperations(List.copyOf(relations.getOrDefault(RbacRelationEnum.USER_TO_OPERATION.getValue(), List.of())));
-                    user.setRoles(new ArrayList<>(relations.getOrDefault(RbacRelationEnum.USER_TO_ROLE.getValue(), List.of())));
-                    user.setMenus(List.copyOf(relations.getOrDefault(RbacRelationEnum.USER_TO_MENU.getValue(), List.of())));
-                    return user;
-                });
+                .all().collectMultimap(Map.Entry::getKey, Map.Entry::getValue);
     }
 
     @Override
@@ -261,84 +255,50 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
         return query;
     }
 
-    /**
-     * 读取当前账号和密码，沿用既有 RBAC 权限服务。
-     * 登录期间暂停外层路由事务，避免已绑定的其他库连接覆盖 Mapper 的 app 路由。
-     */
     @Override
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public @NonNull UserDetails loadUserByUsername(@NonNull String username) throws UsernameNotFoundException {
-        // 暂停外层路由事务，让 Mapper 切面在获取连接前选择 app 库。
+        // Servlet AuthenticationManager 的同步接口在 R6 切换。
+        return Objects.requireNonNull(readLoginDetails(username).block());
+    }
+
+    public Mono<UserDetails> readLoginDetails(String username) {
         if (CharSequenceUtil.isBlank(username)) {
-            throw new UsernameNotFoundException("Account unavailable");
+            return Mono.error(() -> new UsernameNotFoundException("Account unavailable"));
         }
-        var rows = baseMapper.selectLoginByName(username);
-        if (rows.size() != 1) {
-            throw new UsernameNotFoundException("Account unavailable");
-        }
-        // 状态、创建记录和密码来自同一次数据库查询，不能从权限缓存中取密码。
-        UserDto userDto = rows.getFirst();
-        if (userDto.getId() == null || userDto.getId() <= 0 || CharSequenceUtil.isBlank(userDto.getUserName())
-                || !StatusEnum.isNormal(userDto.getStatus()) || userDto.getCreateTime() == null
-                || CharSequenceUtil.isBlank(userDto.getPassword())) {
-            throw new UsernameNotFoundException("Account unavailable");
-        }
-        var cached = getByName(userDto.getUserName());
-        // 数据库记录与缓存记录一致性校验
-        if (cached == null || !Objects.equals(cached.getId(), userDto.getId())) {
-            throw new UsernameNotFoundException("Account identity changed");
-        }
-        UserOnlineInfo userOnlineInfo = new UserOnlineInfo();
-        UserParam userParam = new UserParam();
-        BeanUtil.copyProperties(userDto, userOnlineInfo, "status");
-        BeanUtil.copyProperties(userDto, userParam);
-        userOnlineInfo.setStatus(userDto.getStatus());
-        userOnlineInfo.setAccountCreatedAt(userDto.getCreateTime());
-        userOnlineInfo.setRoles(getRoles(userParam));
-        userOnlineInfo.setMenus(getMenus(userParam));
-        userOnlineInfo.setMenuOperations(getAuthorities(userParam));
-        userOnlineInfo.setDepartments(getDepartments(userParam));
-        userOnlineInfo.setGroups(getGroups(userParam));
-        return new JwtUserDto(userOnlineInfo);
+        return publicTransactionRunner.readOnly(() -> databaseClient.sql("""
+                        SELECT id, user_name, create_time, password, mobile, email, status
+                        FROM arte_rbac_user WHERE user_name = :name LIMIT 2
+                        """).bind("name", username)
+                .map((row, metadata) -> new UserOnlineInfo().setId(row.get("id", Long.class))
+                        .setUserName(row.get("user_name", String.class)).setAccountCreatedAt(row.get("create_time", LocalDateTime.class))
+                        .setPassword(row.get("password", String.class)).setMobile(row.get("mobile", String.class))
+                        .setEmail(row.get("email", String.class))
+                        .setStatus("1".equals(row.get("status", String.class)) ? StatusEnum.DOING : null))
+                .all().collectList().filter(matches -> matches.size() == 1).map(List::getFirst)
+                .filter(account -> account.getId() != null && account.getId() > 0 && account.getAccountCreatedAt() != null
+                        && account.getStatus() == StatusEnum.DOING && CharSequenceUtil.isNotBlank(account.getUserName())
+                        && CharSequenceUtil.isNotBlank(account.getPassword()))
+                .switchIfEmpty(Mono.error(() -> new UsernameNotFoundException("Account unavailable")))
+                .flatMap(this::loadLoginPermissions));
     }
 
-    @Override
-    public Collection<String> getMenus(UserParam userParam) {
-        UserDto user = getByName(userParam.getUserName());
-        return user == null ? Collections.emptySet() : user.getMenus();
-    }
-
-    @Override
-    public Collection<String> getAuthorities(UserParam userParam) {
-        UserDto user = getByName(userParam.getUserName());
-        if (user == null) return Collections.emptySet();
-        Set<String> menuOperations = new HashSet<>(user.getMenuOperations());
-        if (CollUtil.isNotEmpty(user.getRoles())) {
-            // 添加角色权限
-            user.getRoles().forEach(role -> {
-                RbacRelationParam rbacRelationParam = new RbacRelationParam();
-                rbacRelationParam.setSource(role);
-                rbacRelationParam.setBindingType(RbacRelationEnum.ROLE_TO_OPERATION);
-                menuOperations.addAll(roleService.getAuthorities(new RoleParam().setRoleCode(role)));
-            });
-        }
-        return menuOperations;
-    }
-
-    @Override
-    public Collection<String> getRoles(UserParam userParam) {
-        UserDto user = getByName(userParam.getUserName());
-        return user == null ? Collections.emptySet() : user.getRoles();
-    }
-
-    @Override
-    public Collection<String> getDepartments(UserParam user) {
-        return Collections.emptyList();
-    }
-
-    @Override
-    public Collection<String> getGroups(UserParam user) {
-        return Collections.emptyList();
+    private Mono<UserDetails> loadLoginPermissions(UserOnlineInfo account) {
+        return readUserRelations(account.getUserName()).flatMap(relations -> databaseClient.sql("""
+                        SELECT DISTINCT grants.target
+                        FROM arte_rbac_relation membership
+                        JOIN arte_rbac_role active_role ON active_role.role_code = membership.target AND active_role.status = '1'
+                        JOIN arte_rbac_relation grants
+                          ON grants.source = active_role.role_code AND grants.binding_type = 'role_to_operation'
+                        WHERE membership.source = :name AND membership.binding_type = 'user_to_role'
+                        """).bind("name", account.getUserName()).mapValue(String.class).all().collectList().map(inherited -> {
+            var permissions = new HashSet<>(relations.getOrDefault(RbacRelationEnum.USER_TO_OPERATION.getValue(), List.of()));
+            permissions.addAll(inherited);
+            account.setMenuOperations(permissions)
+                    .setMenus(List.copyOf(relations.getOrDefault(RbacRelationEnum.USER_TO_MENU.getValue(), List.of())))
+                    .setRoles(List.copyOf(relations.getOrDefault(RbacRelationEnum.USER_TO_ROLE.getValue(), List.of())))
+                    .setDepartments(List.of()).setGroups(List.of());
+            return new JwtUserDto(account);
+        }));
     }
 
     @Override

@@ -2,15 +2,10 @@ package com.arte.app.platform.identity;
 
 import com.arte.app.config.MybatisPlusConfig;
 import com.arte.app.mapper.rbac.UserMapper;
-import com.arte.app.pojo.rbac.JwtUserDto;
-import com.arte.app.pojo.rbac.UserDto;
-import com.arte.app.pojo.rbac.param.UserParam;
-import com.arte.app.service.rbac.UserServiceImpl;
 import com.arte.core.enums.StatusEnum;
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
-import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
@@ -18,19 +13,11 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.security.core.userdetails.UserDetailsService;
-import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
-import org.springframework.transaction.interceptor.TransactionInterceptor;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.time.LocalDateTime;
-import java.util.Collection;
-import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -121,33 +108,7 @@ class RbacAccountReaderTest {
     }
 
     @Test
-    void loginXmlReadsCurrentCredentialsAndProfileWithoutSessionCache() {
-        runner.run(context -> {
-            var source = context.getBean("appDataSource", DataSource.class);
-            var users = context.getBean(DefaultUserConsumer.class).users;
-            var jdbc = new JdbcTemplate(source);
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
-            tx.executeWithoutResult(status -> {
-                jdbc.update("UPDATE arte_rbac_user SET mobile='new-mobile',email='new-email' WHERE id=1");
-                var first = users.selectLoginByName("alice").getFirst();
-                assertEquals("sensitive-hash", first.getPassword());
-                assertEquals("new-mobile", first.getMobile());
-                assertEquals("new-email", first.getEmail());
-                assertEquals(LocalDateTime.of(2026, 10, 10, 10, 0), first.getCreateTime());
-                // 绕过 MyBatis 更新，让登录 SQL 自身承担查询缓存失效。
-                jdbc.update("UPDATE arte_rbac_user SET password='changed-hash',status=3 WHERE id=1");
-                var second = users.selectLoginByName("alice").getFirst();
-                assertEquals("changed-hash", second.getPassword());
-                assertEquals(StatusEnum.CLOSED, second.getStatus());
-                assertTrue(users.selectLoginByName("alice' OR '1'='1").isEmpty());
-                assertNull(users.selectIdentityById(1).getFirst().getPassword());
-                status.setRollbackOnly();
-            });
-        });
-    }
-
-    @Test
-    void longAccountIdSupportsMapperCrudLockedReadAndLogin() {
+    void longAccountIdSupportsMapperCrudAndLockedRead() {
         runner.run(context -> {
             long id = Long.MAX_VALUE;
             var app = context.getBean("appDataSource", DataSource.class);
@@ -159,11 +120,6 @@ class RbacAccountReaderTest {
             assertEquals(id, reader.findById(id).orElseThrow().id());
             new TransactionTemplate(new DataSourceTransactionManager(app)).executeWithoutResult(status ->
                     assertEquals(id, reader.findCurrentById(id).orElseThrow().id()));
-            var service = new LoginUserService(id);
-            ReflectionTestUtils.setField(service, "baseMapper", users);
-            var session = ((JwtUserDto) service.loadUserByUsername("large-account")).userOnlineInfo();
-            assertEquals(id, session.getId());
-            assertEquals("large-hash", session.getPassword());
             var source = context.getBean("appDataSource", DataSource.class);
             new TransactionTemplate(new DataSourceTransactionManager(source)).executeWithoutResult(status -> {
                 assertEquals(1, users.deleteById(id));
@@ -171,39 +127,6 @@ class RbacAccountReaderTest {
                 status.setRollbackOnly();
             });
             assertEquals(id, users.selectById(id).getId());
-        });
-    }
-
-    @Test
-    void loginReadsCommittedCredentialsAndRestoresTheCallerTransaction() {
-        runner.run(context -> {
-            var app = context.getBean("appDataSource", DataSource.class);
-            var users = context.getBean(DefaultUserConsumer.class).users;
-            var jdbc = new JdbcTemplate(app);
-            var manager = new DataSourceTransactionManager(app);
-            var tx = new TransactionTemplate(manager);
-            var service = new LoginUserService();
-            ReflectionTestUtils.setField(service, "baseMapper", users);
-            var proxyFactory = new ProxyFactory();
-            proxyFactory.setTarget(service);
-            proxyFactory.setInterfaces(UserDetailsService.class);
-            proxyFactory.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
-            var login = (UserDetailsService) proxyFactory.getProxy();
-            tx.executeWithoutResult(status -> {
-                var connection = DataSourceUtils.getConnection(app);
-                jdbc.update("UPDATE arte_rbac_user SET password='pending-hash' WHERE id=1");
-                assertEquals("pending-hash", users.selectLoginByName("alice").getFirst().getPassword());
-
-                var details = (JwtUserDto) login.loadUserByUsername("alice");
-                assertEquals("sensitive-hash", details.getPassword());
-                assertEquals("tag:list", details.getAuthorities().iterator().next().getAuthority());
-
-                assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-                assertSame(connection, DataSourceUtils.getConnection(app));
-                assertEquals("pending-hash", jdbc.queryForObject(
-                        "SELECT password FROM arte_rbac_user WHERE id=1", String.class));
-                status.setRollbackOnly();
-            });
         });
     }
 
@@ -263,54 +186,6 @@ class RbacAccountReaderTest {
             jdbc.update("INSERT INTO arte_rbac_user(id,user_name,status,create_time,password) "
                     + "VALUES(1,'alice',?,'2026-10-10 10:00:00','sensitive-hash')", status);
             return source;
-        }
-    }
-
-    /**
-     * 只替代权限缓存，登录方法、Mapper、事务通知和单数据源均使用实际装配。
-     */
-    private static class LoginUserService extends UserServiceImpl {
-        private final long accountId;
-
-        LoginUserService() {
-            this(1L);
-        }
-
-        LoginUserService(long accountId) {
-            this.accountId = accountId;
-        }
-
-        @Override
-        public UserDto getByName(String name) {
-            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
-            var cached = new UserDto();
-            cached.setId(accountId);
-            return cached;
-        }
-
-        @Override
-        public Collection<String> getRoles(UserParam user) {
-            return List.of("USER");
-        }
-
-        @Override
-        public Collection<String> getMenus(UserParam user) {
-            return List.of("HomePage");
-        }
-
-        @Override
-        public Collection<String> getAuthorities(UserParam user) {
-            return List.of("tag:list");
-        }
-
-        @Override
-        public Collection<String> getDepartments(UserParam user) {
-            return List.of();
-        }
-
-        @Override
-        public Collection<String> getGroups(UserParam user) {
-            return List.of();
         }
     }
 

@@ -8,7 +8,6 @@ import com.arte.core.pojo.PageView;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
-import java.util.Collection;
 import java.util.Locale;
 
 /**
@@ -28,16 +27,6 @@ public interface UserService extends IService<UserDto> {
     UserDto getByName(String name);
 
     Mono<PageView<UserDto>> selectUsers(UserParam userParam, boolean includeAssignment, Locale locale);
-
-    Collection<String> getMenus(UserParam userParam);
-
-    Collection<String> getAuthorities(UserParam user);
-
-    Collection<String> getRoles(UserParam user);
-
-    Collection<String> getDepartments(UserParam user);
-
-    Collection<String> getGroups(UserParam user);
 
     /**
      * 更改密码

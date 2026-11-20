@@ -36,20 +36,6 @@
         , user_name, status, create_time
     </sql>
 
-    <!-- 登录额外读取当前密码和个人资料，普通身份核验仍不加载密码。 -->
-    <resultMap id="loginAccount" type="com.arte.app.pojo.rbac.UserDto"
-               extends="identityAccount" autoMapping="false">
-        <result property="password" column="password" jdbcType="VARCHAR"/>
-        <result property="mobile" column="mobile" jdbcType="VARCHAR"/>
-        <result property="email" column="email" jdbcType="VARCHAR"/>
-    </resultMap>
-
-    <select id="selectLoginByName" resultMap="loginAccount" useCache="false" flushCache="true">
-        SELECT<include refid="identityColumns"/>, password, mobile, email
-        FROM arte_rbac_user
-        WHERE user_name = #{name}
-    </select>
-
     <!-- 每次执行 SQL 并清理会话查询缓存，避免使用停用／改名之前的账号快照。 -->
     <select id="selectIdentityByName" resultMap="identityAccount" useCache="false" flushCache="true">
         SELECT
