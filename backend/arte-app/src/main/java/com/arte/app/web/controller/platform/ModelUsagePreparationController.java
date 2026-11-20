@@ -78,7 +78,9 @@ public class ModelUsagePreparationController {
     public Mono<ResultContext<CommandReceipt<ModelUsagePreparation>>> prepare(Authentication auth, @Valid @RequestBody Request request,
                                                                               @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         CommandMeta meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
-        return executor.call(auth, actor -> preparation.prepare(actor, meta, request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()), request.binding()))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
+        var receipt = reactive == null ? executor.call(auth, actor -> preparation.prepare(actor, meta, request.scope(), ref, request.binding()))
+                : reactive.prepare(auth, meta, request.scope(), ref, request.binding());
+        return receipt.map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 }

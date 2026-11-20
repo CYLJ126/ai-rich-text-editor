@@ -430,7 +430,7 @@ public final class R2dbcWorkspaceAiGovernance {
                 });
     }
 
-    private Mono<Void> registerAccount(Account account) {
+    Mono<Void> registerAccount(Account account) {
         var ref = BudgetAccountQueryService.accountRef(account);
         var owner = account.owner();
         var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, owner.tenantId(), owner.workspaceId());

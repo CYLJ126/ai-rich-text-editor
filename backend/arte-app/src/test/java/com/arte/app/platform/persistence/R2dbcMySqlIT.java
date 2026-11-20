@@ -5801,7 +5801,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void aiWorkspaceConfigurationAndPersonalModelStatusUseCurrentAuthority() {
+    void aiPersonalModelBudgetPreparationUsesCurrentAuthorityAndReplays() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
@@ -5859,20 +5859,23 @@ class R2dbcMySqlIT {
         var gatewayBeans = new StaticListableBeanFactory(Map.of("gateway", gateway));
         var codec = new JacksonExecutionRecordCodec();
         var usage = new com.arte.app.platform.ai.R2dbcModelUsagePreparation(db, transactions, identities, governance, models,
-                json, codec, gatewayBeans.getBeanProvider(ModelGateway.class), clock);
+                json, codec, gatewayBeans.getBeanProvider(ModelGateway.class), clock,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString());
         var usageBeans = new StaticListableBeanFactory(Map.of("usage", usage));
         var usageHttp = new com.arte.app.web.controller.platform.ModelUsagePreparationController(null, null,
                 usageBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelUsagePreparation.class));
         var usageRequest = new com.arte.app.web.platform.ModelUsagePreparationPayload.Request(scope, ref.resourceId(), binding.definition());
         var status = usageHttp.status(auth, usageRequest, locale).map(result -> result.getData());
+        var prepareBudget = usageHttp.prepare(auth, usageRequest, RUN + "-ai-view-prepare-budget", servlet, locale).map(result -> result.getData());
         var base = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
         var allowModel = new PolicyRules(base.allowedCreationTypes(), base.extraCreationRoles(), base.guestAiAllowed(), true,
                 Set.of(template.protocol().id()), Set.of(template.providerId()), Set.of(template.endpoint().getHost()),
                 base.exportTypes(), base.egressTypes(), base.shareTargetKinds());
         var budgetOwner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), subject);
-        var budget = new ControlConfiguration.Budget(RUN + "-ai-view-budget", budgetOwner, price, rate.definition());
+        String budgetRef = "ws-budget-" + DatabaseAiControlService.hash(scope.tenantId(), scope.workspaceId(), subject, rate.definition().id(), rate.definition().version());
+        var budget = new ControlConfiguration.Budget(budgetRef, budgetOwner, price, rate.definition());
         var zero = new Money(BigDecimal.ZERO, price.currency());
-        var account = new BudgetCommands.Account(budget.budgetRef(), budgetOwner, price, zero, zero, rate.definition(), 0);
+        var account = new BudgetCommands.Account(budgetRef, budgetOwner, price, zero, zero, rate.definition(), 0);
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 seedRenameWorkspace(scope, subject, json).then(seedDispatchCatalog(catalog, subject, json))
                         .then(seedModelPublication(json, model, new ModelResourceVersion(ref, publication, subject, at), release, credential))
@@ -5955,19 +5958,29 @@ class R2dbcMySqlIT {
                             assertEquals(List.of("PREPARE_OWN_BUDGET"), current.allowedActions());
                             assertEquals(price, current.approvedLimit());
                         }))
-                        .then(scopeSql(scope, """
-                                INSERT INTO arte_ai_budget_definition (budget_ref, tenant_id, workspace_id, subject_id, payload, version)
-                                VALUES (:budget, :tenant, :workspace, :subject, :payload, 0)
-                                """).bind("budget", budget.budgetRef()).bind("subject", subject).bind("payload", json.write(budget)).then())
-                        .then(db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :snapshot)")
-                                .bind("id", DatabaseAiControlService.hash(account.budgetRef()))
-                                .bind("owner", DatabaseAiControlService.hash(scope.tenantId(), scope.workspaceId(), subject))
-                                .bind("snapshot", codec.encode(account)).then())
-                        .then(status.doOnNext(current -> {
-                            assertEquals("READY", current.reason());
-                            assertEquals(com.arte.ainew.pojo.model.ModelUsagePreparation.State.READY, current.state());
-                            assertEquals(List.of(account.budgetRef()), current.budgetRefs());
+                        .then(prepareBudget.flatMap(applied -> {
+                            assertEquals(CommandDeliveryEnum.APPLIED, applied.delivery());
+                            assertEquals(com.arte.ainew.pojo.model.ModelUsagePreparation.State.READY, applied.value().state());
+                            assertEquals(List.of(budgetRef), applied.value().budgetRefs());
+                            return status.doOnNext(current -> assertEquals(applied.value(), current))
+                                    .then(prepareBudget.doOnNext(replayed -> {
+                                        assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+                                        assertEquals(applied.operationId(), replayed.operationId());
+                                        assertEquals(applied.value(), replayed.value());
+                                    })).then(db.sql("""
+                                            SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id = :operation AND action = 'model:usage:prepared'
+                                            """).bind("operation", applied.operationId()).mapValue(Long.class).one().doOnNext(total -> assertEquals(1L, total)));
                         }))
+                        .then(db.sql("SELECT payload FROM arte_ai_budget_definition WHERE budget_ref = :budget")
+                                .bind("budget", budgetRef).mapValue(String.class).one().switchIfEmpty(Mono.error(new AssertionError("Missing budget definition")))
+                                .doOnNext(payload -> assertEquals(budget, json.read(payload, ControlConfiguration.Budget.class))))
+                        .then(db.sql("SELECT workspace_snapshot FROM arte_ai_account WHERE id_key = :id")
+                                .bind("id", DatabaseAiControlService.hash(budgetRef)).mapValue(String.class).one()
+                                .switchIfEmpty(Mono.error(new AssertionError("Missing ledger account")))
+                                .doOnNext(payload -> assertEquals(account, codec.decode(payload, BudgetCommands.Account.class))))
+                        .then(db.sql("SELECT acl_version FROM arte_platform_resource_access WHERE resource_key = :key")
+                                .bind("key", PlatformJson.resourceKey(BudgetAccountQueryService.accountRef(account))).mapValue(Long.class).one()
+                                .switchIfEmpty(Mono.error(new AssertionError("Missing account ACL root"))).doOnNext(value -> assertEquals(0L, value)))
                         .then(scopeSql(scope, """
                                 SELECT COUNT(*) FROM arte_platform_audit WHERE tenant_id = :tenant AND workspace_id = :workspace
                                 AND action IN ('workspace:ai:prepared', 'workspace:ai:updated')
@@ -5981,8 +5994,16 @@ class R2dbcMySqlIT {
                                     assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());
                                     return Mono.empty();
                                 }))
+                        .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", use.id()).then())
+                        .then(prepareBudget.flatMap(unexpected -> Mono.error(new AssertionError("Expected revoked model use to block replay")))
+                                .onErrorResume(PlatformException.class, failure -> {
+                                    assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());
+                                    return Mono.empty();
+                                }))
                         .then(Mono.error(new IllegalStateException("workspace AI configuration fixture rollback")))).block(FIXTURE_DEADLINE));
         assertEquals("workspace AI configuration fixture rollback", rollback.getMessage());
+        assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_account WHERE id_key = :id")
+                .bind("id", DatabaseAiControlService.hash(budgetRef)).mapValue(Long.class).one().block(DEADLINE));
     }
 
     @Test
