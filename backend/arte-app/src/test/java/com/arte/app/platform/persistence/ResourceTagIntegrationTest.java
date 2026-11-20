@@ -2,6 +2,7 @@ package com.arte.app.platform.persistence;
 
 import com.arte.app.platform.identity.*;
 import com.arte.app.platform.tag.PlatformTagConfiguration;
+import com.arte.app.platform.tag.R2dbcResourceTagQueries;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.web.advice.PlatformExceptionHandler;
 import com.arte.app.web.controller.platform.ResourceTagController;
@@ -60,6 +61,10 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -320,6 +325,7 @@ class ResourceTagIntegrationTest {
             var executor = new PlatformAuthenticatedExecutor(identities, new PlatformPersistenceExecutor(scheduler.delegate, fixture.tx));
             webContext.setParent(context);
             webContext.registerBean(PlatformAuthenticatedExecutor.class, () -> executor);
+            webContext.registerBean(R2dbcResourceTagQueries.class, () -> queryFixture(executor, tags));
             webContext.register(ResourceTagController.class);
             webContext.refresh();
             var mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
@@ -355,6 +361,19 @@ class ResourceTagIntegrationTest {
             restoreBody.put("targetParentId", null);
             http(mvc, "tree/restore", mapper.writeValueAsString(restoreBody), "http-restore", "alice", 200);
         }
+    }
+
+    static R2dbcResourceTagQueries queryFixture(PlatformAuthenticatedExecutor executor, ResourceTagService tags) {
+        var queries = mock(R2dbcResourceTagQueries.class);
+        when(queries.list(any(), any(), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                tags.list(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3))));
+        when(queries.search(any(), any(), any(), anyBoolean(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                tags.search(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4))));
+        when(queries.get(any(), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                tags.get(actor, call.getArgument(1), call.getArgument(2))));
+        when(queries.listArchived(any(), any(), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                tags.listArchived(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3))));
+        return queries;
     }
 
     private MvcResult http(MockMvc mvc, String action, String body, String key, String user, int status) throws Exception {

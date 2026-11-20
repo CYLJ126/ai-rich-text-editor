@@ -5489,6 +5489,60 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void resourceTagTreeReadsPathsAndRevalidatesArchiveAuthorization() {
+        var rules = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+        var identities = new R2dbcRbacIdentityService(db, transactions, rules);
+        var json = new PlatformJson();
+        var tags = new com.arte.app.platform.tag.R2dbcResourceTagQueries(db, transactions, identities, json, Clock.systemUTC());
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-tag-tenant", RUN + "-tag-space");
+        String root = RUN + "-tag-root";
+        String plain = RUN + "-tag-plain";
+        String child = RUN + "-tag-child";
+        String archive = RUN + "-tag-archive";
+        var page = new PageQuery(1, 10);
+        try {
+            seedRenameWorkspace(scope, subject, json).then(scopeSql(scope, """
+                    INSERT INTO arte_platform_tag (tenant_id, workspace_id, id, parent_id, sort_rank, name, normalized_name, state,
+                        version, created_by, created_at, archived_at)
+                    VALUES (:tenant, :workspace, :root, NULL, 2, 'Root', 'root', 'ACTIVE', 1, :actor, '2026-01-01', NULL),
+                           (:tenant, :workspace, :plain, NULL, 1, 'Other', 'other', 'ACTIVE', 0, :actor, '2026-01-01', NULL),
+                           (:tenant, :workspace, :child, :root, 1, 'Budget_%', 'budget_%', 'ACTIVE', 1, :actor, '2026-01-01', NULL),
+                           (:tenant, :workspace, :archive, :root, 3, 'Past', 'past', 'ARCHIVED', 2, :actor, '2026-01-01', '2026-02-01')
+                    """).bind("root", root).bind("plain", plain).bind("child", child).bind("archive", archive).bind("actor", subject).then())
+                    .block(DEADLINE);
+            var roots = tags.list(auth, scope, null, new PageQuery(2, 1)).block(DEADLINE);
+            assertEquals(2L, roots.total());
+            assertEquals(root, roots.records().getFirst().id());
+            assertTrue(roots.records().getFirst().hasChildren());
+            var childView = tags.list(auth, scope, root, page).block(DEADLINE).records().getFirst();
+            assertEquals(child, childView.id());
+            assertEquals(List.of(root), childView.path().stream().map(com.arte.core.pojo.tag.ResourceTags.PathItem::id).toList());
+            assertEquals(List.of(childView), tags.search(auth, scope, "_%", false, page).block(DEADLINE).records());
+            assertEquals(childView, tags.get(auth, scope, child).block(DEADLINE));
+            assertEquals(3L, tags.search(auth, scope, null, false, page).block(DEADLINE).total());
+            assertEquals(4L, tags.search(auth, scope, null, true, page).block(DEADLINE).total());
+            assertEquals(archive, tags.listArchived(auth, scope, "ＰＡＳＴ", page).block(DEADLINE).records().getFirst().id());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () -> tags.list(auth, scope, archive, page)
+                    .block(DEADLINE)).getCode());
+            scopeSql(scope, "UPDATE arte_platform_workspace_member SET role = :member WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .bind("member", WorkspaceRoleEnum.MEMBER.getValue()).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> tags.listArchived(auth, scope, null, page)
+                    .block(DEADLINE)).getCode());
+            assertEquals(4L, tags.search(auth, scope, null, true, page).block(DEADLINE).total());
+            scopeSql(scope, "UPDATE arte_platform_workspace_member SET state = 1 WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () -> tags.get(auth, scope, child).block(DEADLINE)).getCode());
+        } finally {
+            scopeSql(scope, "UPDATE arte_platform_tag SET parent_id = NULL WHERE tenant_id = :tenant AND workspace_id = :workspace").then()
+                    .then(scopeSql(scope, "DELETE FROM arte_platform_tag WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void tenantGovernanceLocksPermissionsAndCommitsTenantAuditOutboxAndReceiptTogether() {
         var source = context.getBean(DataSource.class);
         var accounts = new RbacAccountReader(source, new RbacAccountMapperConfiguration().identityUserMapper(source));

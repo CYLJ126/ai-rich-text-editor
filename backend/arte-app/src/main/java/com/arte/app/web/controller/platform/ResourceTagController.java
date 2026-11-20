@@ -1,6 +1,7 @@
 package com.arte.app.web.controller.platform;
 
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
+import com.arte.app.platform.tag.R2dbcResourceTagQueries;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.core.api.tag.ResourceTagService;
 import com.arte.core.pojo.ResultContext;
@@ -37,31 +38,33 @@ public class ResourceTagController {
 
     private final PlatformAuthenticatedExecutor executor;
     private final ResourceTagService tags;
+    private final R2dbcResourceTagQueries queries;
 
-    public ResourceTagController(PlatformAuthenticatedExecutor executor, ResourceTagService tags) {
+    public ResourceTagController(PlatformAuthenticatedExecutor executor, ResourceTagService tags, R2dbcResourceTagQueries queries) {
         this.executor = executor;
         this.tags = tags;
+        this.queries = queries;
     }
 
     @PostMapping("/tree/list")
     public Mono<ResultContext<PageResult<Node>>> list(Authentication auth, @Valid @RequestBody TreeList request) {
-        return call(auth, actor -> tags.list(actor, request.scope(), request.parentId(), page(request.page())));
+        return queries.list(auth, request.scope(), request.parentId(), page(request.page())).map(ResultContext::success);
     }
 
     @PostMapping("/tree/search")
     public Mono<ResultContext<PageResult<Node>>> search(Authentication auth, @Valid @RequestBody TreeSearch request) {
-        return call(auth, actor -> tags.search(actor, request.scope(), request.term(),
-                Boolean.TRUE.equals(request.includeArchived()), page(request.page())));
+        return queries.search(auth, request.scope(), request.term(), Boolean.TRUE.equals(request.includeArchived()), page(request.page()))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/tree/get")
     public Mono<ResultContext<Node>> get(Authentication auth, @Valid @RequestBody TagRequest request) {
-        return call(auth, actor -> tags.get(actor, request.scope(), request.tagId()));
+        return queries.get(auth, request.scope(), request.tagId()).map(ResultContext::success);
     }
 
     @PostMapping("/tree/listArchived")
     public Mono<ResultContext<PageResult<Node>>> archived(Authentication auth, @Valid @RequestBody ArchivedSearch request) {
-        return call(auth, actor -> tags.listArchived(actor, request.scope(), request.term(), page(request.page())));
+        return queries.listArchived(auth, request.scope(), request.term(), page(request.page())).map(ResultContext::success);
     }
 
     @PostMapping("/tree/create")

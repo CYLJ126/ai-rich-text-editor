@@ -489,7 +489,7 @@ public final class DefaultResourceTagService implements ResourceTagService {
         PlatformChecks.version(version, "expectedVersion");
     }
 
-    private static String normalize(String name) {
+    public static String normalize(String name) {
         return PlatformChecks.name(Normalizer.normalize(PlatformChecks.name(name), Normalizer.Form.NFKC)
                 .toLowerCase(Locale.ROOT));
     }
