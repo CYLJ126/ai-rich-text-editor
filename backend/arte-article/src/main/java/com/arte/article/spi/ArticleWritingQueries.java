@@ -2,6 +2,7 @@ package com.arte.article.spi;
 
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
+import com.arte.article.application.ArticleSharingService.RuleStatus;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Discussion;
@@ -13,6 +14,7 @@ import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.FolderContents;
 import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.Restriction;
+import com.arte.article.contract.ArticleOrganization.ShareRule;
 import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
@@ -53,6 +55,10 @@ public interface ArticleWritingQueries {
     Mono<Restriction> restriction(Authentication authentication, Target target);
 
     Mono<JoinPreview> joinPreview(Authentication authentication, Container container);
+
+    Mono<List<ShareRule>> sharingRules(Authentication authentication, Container container);
+
+    Mono<RuleStatus> sharingRuleStatus(Authentication authentication, Scope scope, String id);
 
     Mono<List<Summary>> trashed(Authentication authentication, Scope scope, PageQuery page);
 

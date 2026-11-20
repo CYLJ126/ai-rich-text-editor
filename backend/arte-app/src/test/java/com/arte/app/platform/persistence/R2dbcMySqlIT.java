@@ -1866,7 +1866,8 @@ class R2dbcMySqlIT {
                             VALUES (:key, :tenant, :workspace, :type, :folder, :payload, 0)
                             """).bind("key", folderKey).bind("type", folderType.value()).bind("folder", folder).bind("payload", json.write(folderAcl)).then())
                     .thenMany(Flux.just(com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ,
-                                    com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT).concatMap(action -> {
+                                    com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT,
+                                    com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_SHARE).concatMap(action -> {
                                 var grant = new ResourceGrant(UUID.randomUUID().toString(), ref, recipient, action, GrantStateEnum.ACTIVE, null,
                                         GrantSourceEnum.CREATION, RUN, subject, Instant.now(), 0);
                                 return db.sql("""
@@ -1883,7 +1884,8 @@ class R2dbcMySqlIT {
                     .block(FIXTURE_DEADLINE);
             var queries = new R2dbcArticleWritingQueries(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json), service,
                     json, false);
-            var join = queries.joinPreview(auth, new com.arte.article.contract.ArticleOrganization.Container(scope, ref)).block(DEADLINE);
+            var folderContainer = new com.arte.article.contract.ArticleOrganization.Container(scope, ref);
+            var join = queries.joinPreview(auth, folderContainer).block(DEADLINE);
             assertEquals(confirmation, join.confirmation());
             assertEquals(List.of(new com.arte.article.contract.ArticleOrganization.Recipient(
                     com.arte.article.contract.ArticleOrganization.RecipientKind.SPACE, "")), join.recipients());
@@ -1911,6 +1913,26 @@ class R2dbcMySqlIT {
                     SELECT COUNT(*) FROM arte_article_share_job WHERE article_id = :article AND rule_id = :rule
                       AND rule_version = 3 AND relation_generation = 0 AND state = 'PENDING'
                     """).bind("article", article).bind("rule", rule).mapValue(Long.class).one().block(DEADLINE));
+            db.sql("""
+                    INSERT INTO arte_article_share_rule_exclusion (rule_id, article_id, subject_id)
+                    VALUES (:rule, :article, ''), (:rule, 'missing-article', '')
+                    """).bind("rule", rule).bind("article", article).then().block(DEADLINE);
+            var shareStatus = queries.sharingRuleStatus(auth, scope, rule).block(DEADLINE);
+            assertEquals(3L, shareStatus.rule().version());
+            assertEquals(List.of(new com.arte.article.contract.ArticleOrganization.Exclusion(article, null)), shareStatus.rule().exclusions());
+            assertEquals(List.of(shareStatus.rule()), queries.sharingRules(auth, folderContainer).block(DEADLINE));
+            assertEquals(List.of(article), shareStatus.attempts().stream()
+                    .map(com.arte.article.application.ArticleSharingService.ShareJobStatus::articleId).toList());
+            assertEquals("PENDING", shareStatus.attempts().getFirst().state());
+            var currentWorkspaceState = scopeSql(scope, """
+                    UPDATE arte_platform_workspace SET state = :state WHERE tenant_id = :tenant AND id = :workspace
+                    """);
+            currentWorkspaceState.bind("state", WorkspaceStateEnum.ARCHIVED.getValue()).then().block(DEADLINE);
+            assertEquals(List.of(shareStatus.rule()), queries.sharingRules(auth, folderContainer).block(DEADLINE));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> queries.joinPreview(auth, folderContainer).block(DEADLINE)).code());
+            currentWorkspaceState.bind("state", WorkspaceStateEnum.ACTIVE.getValue()).then().block(DEADLINE);
+            db.sql("DELETE FROM arte_article_share_rule_exclusion WHERE rule_id = :rule").bind("rule", rule).then().block(DEADLINE);
             assertEquals(1L, db.sql("SELECT version FROM arte_article_folder WHERE id = :id").bind("id", folder).mapValue(Long.class).one().block(DEADLINE));
             assertEquals(5L, scopeSql(scope, "SELECT auth_epoch FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace")
                     .mapValue(Long.class).one().block(DEADLINE));
@@ -2240,6 +2262,7 @@ class R2dbcMySqlIT {
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
+                    .then(db.sql("DELETE FROM arte_article_share_rule_exclusion WHERE rule_id = :rule").bind("rule", rule).then())
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_delivery_item", "arte_article_delivery",
                             "arte_article_comment", "arte_article_comment_thread",
                             "arte_article_share_job", "arte_article_share_rule", "arte_article_collection_item", "arte_article_collection",

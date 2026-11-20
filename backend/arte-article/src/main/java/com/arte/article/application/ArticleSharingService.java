@@ -49,6 +49,10 @@ public final class ArticleSharingService {
     private static final Set<PlatformErrorCodeEnum> ITEM_DENIALS = Set.of(PlatformErrorCodeEnum.ACCESS_DENIED,
             PlatformErrorCodeEnum.NOT_FOUND, PlatformErrorCodeEnum.POLICY_DENIED, PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED,
             PlatformErrorCodeEnum.SPACE_READ_ONLY, PlatformErrorCodeEnum.UNAUTHENTICATED);
+
+    public static boolean isItemDenial(PlatformException failure) {
+        return ITEM_DENIALS.contains(failure.getCode());
+    }
     private final ArticleOrganizationStore organization;
     private final ArticleSharingStore store;
     private final ArticleJdbcStore articles;

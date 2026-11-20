@@ -48,9 +48,12 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.COLLECTION_SHARE;
+import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
@@ -259,6 +262,11 @@ final class R2dbcArticleWriteAccess {
     }
 
     private Mono<Void> requireFolder(Principal principal, Target folder, WorkspaceSnapshot snapshot, List<Action> actions, boolean lock) {
+        return requireFolder(principal, folder, snapshot, actions, lock, false);
+    }
+
+    private Mono<Void> requireFolder(Principal principal, Target folder, WorkspaceSnapshot snapshot, List<Action> actions,
+                                     boolean lock, boolean reducing) {
         var scope = folder.scope();
         var ref = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, folder.articleId());
         var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
@@ -269,7 +277,7 @@ final class R2dbcArticleWriteAccess {
                 row.get("version", Long.class), row.get("created_by", String.class)), "UNRESTRICTED")).one()
                 .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)))
                 .flatMap(head -> access(head.descriptor(), lock).flatMap(acl -> grants(ref, lock).flatMap(records -> Flux.fromIterable(actions)
-                        .concatMap(action -> requireAction(principal, folder, snapshot, head, acl, records, action, lock)).then())));
+                        .concatMap(action -> requireAction(principal, folder, snapshot, head, acl, records, action, lock, reducing)).then())));
     }
 
     Mono<Void> requireRead(Principal principal, Target target, WorkspaceSnapshot snapshot) {
@@ -316,6 +324,23 @@ final class R2dbcArticleWriteAccess {
         return require(principal, snapshot, request, true);
     }
 
+    Mono<WorkspaceSnapshot> requireShareReduction(Principal principal, Scope scope, ResourceRef resource) {
+        boolean folder = ARTICLE_FOLDER.equals(resource.type());
+        if (!folder && !COLLECTION.equals(resource.type())) return Mono.error(rejected(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+        Action share = folder ? ARTICLE_FOLDER_SHARE : COLLECTION_SHARE;
+        return workspaces.currentSnapshot(principal, scope).flatMap(snapshot ->
+                requireReduction(principal, snapshot, resource, RESOURCE_ACCESS_MANAGE, folder)
+                        .onErrorResume(PlatformException.class, ignored -> requireReduction(principal, snapshot, resource, share, folder)
+                                .onErrorMap(PlatformException.class, denied -> rejected(PlatformErrorCodeEnum.ACCESS_DENIED)))
+                        .thenReturn(snapshot));
+    }
+
+    private Mono<Void> requireReduction(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource, Action action, boolean folder) {
+        var scope = snapshot.workspace().scope();
+        if (folder) return requireFolder(principal, new Target(scope, resource.resourceId()), snapshot, List.of(action), true, true);
+        return require(principal, snapshot, new AccessRequest(scope, resource, action, "article-collection"), true, true);
+    }
+
     Mono<Void> requireContainerEditInSnapshot(Principal principal, WorkspaceSnapshot snapshot, ResourceRef resource) {
         var scope = snapshot.workspace().scope();
         if (ARTICLE_FOLDER.equals(resource.type())) {
@@ -325,6 +350,10 @@ final class R2dbcArticleWriteAccess {
     }
 
     private Mono<Void> require(Principal principal, WorkspaceSnapshot snapshot, AccessRequest request, boolean lock) {
+        return require(principal, snapshot, request, lock, false);
+    }
+
+    private Mono<Void> require(Principal principal, WorkspaceSnapshot snapshot, AccessRequest request, boolean lock, boolean reducing) {
         var scope = request.scope().requireWorkspace();
         var ref = request.resource();
         var target = new Target(scope, ref.resourceId());
@@ -344,7 +373,7 @@ final class R2dbcArticleWriteAccess {
             return Mono.error(rejected(PlatformErrorCodeEnum.NOT_FOUND));
         }
         return resource.flatMap(head -> access(head.descriptor(), lock).flatMap(acl -> grants(ref, lock)
-                .flatMap(records -> requireAction(principal, target, snapshot, head, acl, records, request.action(), lock))));
+                .flatMap(records -> requireAction(principal, target, snapshot, head, acl, records, request.action(), lock, reducing))));
     }
 
     Mono<Void> requireAttachment(Principal principal, Target target, WorkspaceSnapshot snapshot, ResourceDescriptor attachment) {
@@ -464,7 +493,12 @@ final class R2dbcArticleWriteAccess {
 
     private Mono<Void> requireAction(Principal principal, Target target, WorkspaceSnapshot snapshot, Head head,
                                      ResourceAccess acl, List<ResourceGrant> grants, Action action, boolean lock) {
-        var policy = ResourceAclSupport.policy(action, snapshot, false);
+        return requireAction(principal, target, snapshot, head, acl, grants, action, lock, false);
+    }
+
+    private Mono<Void> requireAction(Principal principal, Target target, WorkspaceSnapshot snapshot, Head head,
+                                     ResourceAccess acl, List<ResourceGrant> grants, Action action, boolean lock, boolean reducing) {
+        var policy = ResourceAclSupport.policy(action, snapshot, reducing);
         if (policy != AccessReasonEnum.ALLOWED) {
             return Mono.error(permissionFailure(policy));
         }

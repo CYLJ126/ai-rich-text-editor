@@ -10,6 +10,7 @@ import com.arte.article.application.ArticleFeedCursor;
 import com.arte.article.application.ArticleFeedCursor.CatalogCursor;
 import com.arte.article.application.ArticleTagAdapter;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
+import com.arte.article.application.ArticleSharingService.RuleStatus;
 import com.arte.article.application.ArticleWhiteboardSource;
 import com.arte.article.application.ArticleWritingService;
 import com.arte.article.configuration.ArticleTagConfiguration;
@@ -36,6 +37,7 @@ import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.FolderContents;
 import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.Restriction;
+import com.arte.article.contract.ArticleOrganization.ShareRule;
 import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
@@ -317,6 +319,16 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<JoinPreview> joinPreview(Authentication authentication, Container container) {
         return displayRead(authentication, principal -> articles.joinPreview(principal, container));
+    }
+
+    @Override
+    public Mono<List<ShareRule>> sharingRules(Authentication authentication, Container container) {
+        return authenticated(authentication, principal -> articles.sharingRules(principal, container));
+    }
+
+    @Override
+    public Mono<RuleStatus> sharingRuleStatus(Authentication authentication, Scope scope, String id) {
+        return authenticated(authentication, principal -> articles.sharingRuleStatus(principal, scope, id));
     }
 
     private <T> Mono<T> displayRead(Authentication auth, Function<Principal, Mono<T>> read) {

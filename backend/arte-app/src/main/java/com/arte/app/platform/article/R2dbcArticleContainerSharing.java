@@ -2,15 +2,23 @@ package com.arte.app.platform.article;
 
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
+import com.arte.article.application.ArticleSharingService.RuleStatus;
+import com.arte.article.application.ArticleSharingService.ShareJobStatus;
+import com.arte.article.contract.ArticleOrganization.Container;
+import com.arte.article.contract.ArticleOrganization.Exclusion;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Recipient;
 import com.arte.article.contract.ArticleOrganization.RecipientKind;
+import com.arte.article.contract.ArticleOrganization.ShareMode;
+import com.arte.article.contract.ArticleOrganization.ShareRule;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.pojo.access.ResourceType;
+import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.spi.platform.PlatformIdGenerator;
+import io.r2dbc.spi.Row;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -19,6 +27,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * 复核目录或集合的自动共享确认值，并在成员写入事务登记共享任务。
@@ -70,6 +79,69 @@ final class R2dbcArticleContainerSharing {
             fields.add(Long.toString(rule.version()));
         }
         return DefaultCommandExecutor.digest(fields);
+    }
+
+    Mono<List<ShareRule>> rules(Container container, Function<String, Mono<Boolean>> articleReadable) {
+        var scope = container.scope();
+        return scoped(scope, """
+                        SELECT id, container_kind, container_id, recipient_kind, recipient_value, mode, expires_at, version
+                        FROM arte_article_share_rule WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND container_kind = :kind AND container_id = :container AND mode <> 'REVOKED'
+                        ORDER BY id FOR UPDATE
+                        """).bind("kind", container.resource().type().value()).bind("container", container.resource().resourceId())
+                .map((row, metadata) -> shareRule(scope, row)).all().collectList().flatMapMany(Flux::fromIterable)
+                .concatMap(rule -> visibleRule(rule, articleReadable), 1).collectList().map(List::copyOf);
+    }
+
+    Mono<ShareRule> rule(Scope scope, String id, boolean lock) {
+        return scoped(scope, """
+                        SELECT id, container_kind, container_id, recipient_kind, recipient_value, mode, expires_at, version
+                        FROM arte_article_share_rule WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id
+                        """ + (lock ? " FOR UPDATE" : "")).bind("id", id).map((row, metadata) -> shareRule(scope, row)).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.NOT_FOUND)));
+    }
+
+    Mono<RuleStatus> status(ShareRule observed, Function<String, Mono<Boolean>> articleReadable) {
+        var scope = observed.container().scope();
+        return rule(scope, observed.id(), true).filter(current -> current.container().equals(observed.container()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.NOT_FOUND)))
+                .flatMap(current -> visibleRule(current, articleReadable).flatMap(visible -> scoped(scope, """
+                                SELECT article_id, state, reason, accepted_at FROM arte_article_share_job
+                                WHERE tenant_id = :tenant AND workspace_id = :space AND rule_id = :rule
+                                ORDER BY accepted_at DESC, id DESC LIMIT 100
+                                """).bind("rule", visible.id()).map((row, metadata) -> new ShareJobStatus(row.get("article_id", String.class),
+                                row.get("state", String.class), row.get("reason", String.class), row.get("accepted_at", Instant.class)))
+                        .all().collectList().flatMapMany(Flux::fromIterable).concatMap(job -> articleReadable.apply(job.articleId())
+                                .filter(Boolean::booleanValue).map(allowed -> job), 1).collectList()
+                        .map(jobs -> new RuleStatus(visible, List.copyOf(jobs)))));
+    }
+
+    private Mono<ShareRule> visibleRule(ShareRule rule, Function<String, Mono<Boolean>> articleReadable) {
+        return database.sql("""
+                        SELECT article_id, subject_id FROM arte_article_share_rule_exclusion
+                        WHERE rule_id = :rule ORDER BY article_id, subject_id FOR UPDATE
+                        """).bind("rule", rule.id()).map((row, metadata) ->
+                        new Exclusion(optionalSlot(row.get("article_id", String.class)), optionalSlot(row.get("subject_id", String.class))))
+                .all().collectList().flatMapMany(Flux::fromIterable).concatMap(exclusion ->
+                        exclusion.articleId() == null ? Mono.just(exclusion)
+                                : articleReadable.apply(exclusion.articleId()).filter(Boolean::booleanValue).map(allowed -> exclusion), 1)
+                .collectList().map(visible -> new ShareRule(rule.id(), rule.container(), rule.recipient(), rule.mode(), rule.expiresAt(),
+                        rule.version(), List.copyOf(visible)));
+    }
+
+    private static ShareRule shareRule(Scope scope, Row row) {
+        var ref = new ResourceRef(scope.tenantId(), new ResourceType(row.get("container_kind", String.class)), row.get("container_id", String.class));
+        return new ShareRule(row.get("id", String.class), new Container(scope, ref),
+                new Recipient(RecipientKind.valueOf(row.get("recipient_kind", String.class)), row.get("recipient_value", String.class)),
+                ShareMode.valueOf(row.get("mode", String.class)), row.get("expires_at", Instant.class), row.get("version", Long.class), List.of());
+    }
+
+    private static String optionalSlot(String value) {
+        return value.isEmpty() ? null : value;
+    }
+
+    private DatabaseClient.GenericExecuteSpec scoped(Scope scope, String sql) {
+        return database.sql(sql).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId());
     }
 
     Mono<Void> addedToFolder(Target target, String folder, String subject, List<Rule> rules) {

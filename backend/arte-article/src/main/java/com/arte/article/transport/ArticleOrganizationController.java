@@ -375,8 +375,8 @@ public class ArticleOrganizationController {
 
     /** 列出目录或集合上的共享规则。 */
     @PostMapping("/sharing/rules/list")
-    public ResultContext<?> rules(@RequestBody Container container) {
-        return ResultContext.success(sharing.rules(actors.currentActor(), container));
+    public Mono<ResultContext<?>> rules(Authentication authentication, @RequestBody Container container) {
+        return queries.sharingRules(authentication, container).map(ResultContext::success);
     }
 
     /** 预览加入共享容器后新增的阅读权限。 */
@@ -387,8 +387,8 @@ public class ArticleOrganizationController {
 
     /** 查询共享规则及后台处理状态。 */
     @PostMapping("/sharing/rules/status")
-    public ResultContext<?> rule(@RequestBody RuleStatus body) {
-        return ResultContext.success(sharing.status(actors.currentActor(), body.scope(), body.id()));
+    public Mono<ResultContext<?>> rule(Authentication authentication, @RequestBody RuleStatus body) {
+        return queries.sharingRuleStatus(authentication, body.scope(), body.id()).map(ResultContext::success);
     }
 
     /** 更新或撤回共享规则。 */

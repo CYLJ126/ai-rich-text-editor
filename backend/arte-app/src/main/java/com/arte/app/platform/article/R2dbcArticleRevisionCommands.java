@@ -17,6 +17,8 @@ import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.application.ArticleOrganizationService;
 import com.arte.article.application.ArticleOrganizationService.CopyArticle;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
+import com.arte.article.application.ArticleSharingService.RuleStatus;
+import com.arte.article.application.ArticleSharingService;
 import com.arte.article.application.ArticleOrganizationService.MoveItem;
 import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.contract.ArticleContracts;
@@ -41,6 +43,7 @@ import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.Positions;
 import com.arte.article.contract.ArticleOrganization.Restriction;
 import com.arte.article.contract.ArticleOrganization.RestrictionMode;
+import com.arte.article.contract.ArticleOrganization.ShareRule;
 import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.DropPlacement;
@@ -706,6 +709,24 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         .then(sharing.joinPreview(scope, resource.type(), resource.resourceId(), principal.subjectId())))
                 .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND))
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    Mono<List<ShareRule>> sharingRules(Principal principal, Container container) {
+        var scope = container.scope();
+        return access.requireShareReduction(principal, scope, container.resource())
+                .flatMap(snapshot -> sharing.rules(container, id -> sharingArticleReadable(principal, snapshot, new Target(scope, id))));
+    }
+
+    Mono<RuleStatus> sharingRuleStatus(Principal principal, Scope scope, String id) {
+        ArticleContracts.resourceId(id);
+        return sharing.rule(scope, id, false).flatMap(observed -> access.requireShareReduction(principal, scope, observed.container().resource())
+                .flatMap(snapshot -> sharing.status(observed, article -> sharingArticleReadable(principal, snapshot, new Target(scope, article)))));
+    }
+
+    private Mono<Boolean> sharingArticleReadable(Principal principal, WorkspaceSnapshot snapshot, Target target) {
+        return access.requireRead(principal, target, snapshot).thenReturn(true)
+                .onErrorResume(PlatformException.class, failure -> ArticleSharingService.isItemDenial(failure)
+                        ? Mono.just(false) : Mono.error(failure));
     }
 
     Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {
