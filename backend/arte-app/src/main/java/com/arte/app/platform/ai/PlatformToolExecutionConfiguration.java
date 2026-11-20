@@ -49,13 +49,23 @@ import java.util.function.Supplier;
 public class PlatformToolExecutionConfiguration {
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-tool-chat", name = "enabled", havingValue = "true")
-    ToolChatAccess toolChatAccess(PlatformToolManagementAccess platform, ToolInvocationAccess controls) {
-        return (current, cancelling) -> cancelling
-                ? controls.authorizeOwner(ExecutionOwners.from(current), current, ToolInvocationAccess.Operation.CANCEL)
+    ToolChatAccess toolChatAccess(PlatformToolManagementAccess platform, ToolInvocationAccess controls,
+                                 ObjectProvider<R2dbcToolUseAuthorization> reactiveTools) {
+        var reactive = reactiveTools.getIfAvailable();
+        var scopes = Set.of("ai:invoke");
+        return (current, cancelling) -> {
+            if (cancelling) {
+                return controls.authorizeOwner(ExecutionOwners.from(current), current, ToolInvocationAccess.Operation.CANCEL)
                         .map(permit -> toolChatPermit(current, permit::requireInCurrentTransaction,
-                                permit.supportsReactiveTransaction() ? permit::requireInReactiveTransaction : null))
-                : platform.authorizeUse(current).map(permit -> toolChatPermit(current,
-                        () -> permit.requireInCurrentTransaction(Set.of("ai:invoke")), null));
+                                permit.supportsReactiveTransaction() ? permit::requireInReactiveTransaction : null));
+            }
+            if (reactive != null) {
+                return reactive.authorize(current, null, scopes).map(ignored -> toolChatPermit(current,
+                        () -> platform.requireUseInCurrentTransaction(current, scopes), () -> reactive.require(current, null, scopes).then()));
+            }
+            return platform.authorizeUse(current).map(permit -> toolChatPermit(current,
+                    () -> permit.requireInCurrentTransaction(scopes), null));
+        };
     }
 
     private static ToolChatAccess.Permit toolChatPermit(ExecutionContext current, Runnable synchronous, Supplier<Mono<Void>> reactive) {

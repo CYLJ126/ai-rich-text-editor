@@ -221,14 +221,26 @@ public final class ToolChatService {
                     var check = ToolChatAdmissionChecks.of(fixed, current, policy.intersect(ExecutionPolicies.from(properties.limits())).maxOutputBytes(), clock);
                     return modelGuard.authorize(check).flatMap(modelPermit -> access.authorize(current, false)
                             .switchIfEmpty(Mono.error(new org.springframework.security.access.AccessDeniedException("Run access denied")))
-                            .flatMap(permit -> runs.acceptChat(fixed, turn, version, actual -> {
-                                // 并发同意图的另一候选已胜出时，退回已有 replay 链路，为获胜的固定计划重新准备许可。
-                                if (!actual.equals(fixed)) throw new AdmissionException(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT);
-                                modelPermit.requireInCurrentTransaction(check.request());
-                                permit.requireInCurrentTransaction(actual);
-                            })));
+                            .flatMap(permit -> {
+                                if (runs.supportsReactiveAdmission() && modelPermit.supportsReactiveAdmission() && permit.supportsReactiveTransaction()) {
+                                    return runs.acceptChatReactive(fixed, turn, version, actual -> Mono.defer(() -> {
+                                        requireFixedPlan(fixed, actual);
+                                        return modelPermit.requireInReactiveTransaction(check.request()).then(permit.requireInReactiveTransaction(actual));
+                                    }));
+                                }
+                                return runs.acceptChat(fixed, turn, version, actual -> {
+                                    requireFixedPlan(fixed, actual);
+                                    modelPermit.requireInCurrentTransaction(check.request());
+                                    permit.requireInCurrentTransaction(actual);
+                                });
+                            }));
                 })
                 .flatMap(ToolChatService::applied).map(run -> new AcceptedExecution(run.runId(), AcceptedExecution.Kind.RUN, run.acceptedAt()));
+    }
+
+    private static void requireFixedPlan(ToolChatRunSnapshot fixed, ToolChatRunSnapshot actual) {
+        // 并发的候选先提交时，为获胜的固定计划重新准备许可。
+        if (!actual.equals(fixed)) throw new AdmissionException(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT);
     }
 
     /**

@@ -100,6 +100,7 @@ import com.arte.ainew.pojo.tool.ToolChatBudgetAllocation;
 import com.arte.ainew.pojo.tool.ToolChatBudgetPlan;
 import com.arte.ainew.pojo.tool.ToolChatCommands;
 import com.arte.ainew.pojo.tool.ToolChatRun;
+import com.arte.ainew.pojo.tool.ToolChatRunEvent;
 import com.arte.ainew.pojo.tool.ToolChatRunSnapshot;
 import com.arte.ainew.pojo.tool.ToolChatStep;
 import com.arte.ainew.pojo.tool.ToolAdmissionInput;
@@ -11039,7 +11040,7 @@ class R2dbcMySqlIT {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
         var nativeOutbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
         var service = new R2dbcToolDispatchPreparation(db, transactions, codec, nativeOutbox, budgets, properties);
-        var nativeRuns = new R2dbcToolChatRunStore(db, transactions, codec, budgets, null);
+        var nativeRuns = new R2dbcToolChatRunStore(db, transactions, codec, budgets, null, java.util.Optional.of(nativeOutbox), false);
         String suffix = RUN + "-prepare-" + scenario;
         var owner = new ExecutionOwner(suffix + "-tenant", suffix + "-space", suffix + "-subject");
         String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
@@ -11214,7 +11215,7 @@ class R2dbcMySqlIT {
         assertEquals(List.of(), runs.steps(other, runId).block(DEADLINE));
         assertEquals(frozen.budgetPlan().limits(), runs.budgets(owner, runId).block(DEADLINE).stream().map(ToolChatBudget::limit).toList());
         var link = new com.arte.ainew.pojo.tool.ToolChatLink(runId, RUN + "-run-conversation", RUN + "-run-turn", 1, null);
-        var event = com.arte.ainew.pojo.tool.ToolChatRunEvent.of(run);
+        var event = ToolChatRunEvent.of(run);
         db.sql("""
                         INSERT INTO arte_ai_tool_chat_link (run_key, conversation_id, turn_id, conversation_version, request_digest)
                         VALUES (:run, :conversation, :turn, 1, :digest)
@@ -11337,7 +11338,7 @@ class R2dbcMySqlIT {
         var owner = new ExecutionOwner(RUN + "-lease-tenant", RUN + "-lease-workspace", RUN + "-lease-owner");
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, null);
+        var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, null, java.util.Optional.empty(), false);
         var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         var run = new ToolChatRun(id, owner, ToolChatRun.State.ACCEPTED, 0,
                 new ToolChatRun.Checkpoint(0, ToolChatRun.Phase.READY_MODEL, List.of()), 0, 0, null, null, now, now);
@@ -11382,6 +11383,103 @@ class R2dbcMySqlIT {
             db.sql("DELETE FROM arte_ai_tool_chat_run_work WHERE run_key = :id").bind("id", key).then()
                     .then(db.sql("DELETE FROM arte_ai_tool_chat_run WHERE run_key = :id").bind("id", key).then()).block(FIXTURE_DEADLINE);
         }
+    }
+
+    @Test
+    void nativeToolRunAdmissionCommitsChatGateAndBudgetTogether() {
+        String id = RUN + "-new-run";
+        String runKey = CanonicalJson.key(id);
+        String conversationId = RUN + "-run-chat";
+        String conversationKey = CanonicalJson.key(conversationId);
+        String turnId = RUN + "-run-turn";
+        String turnKey = CanonicalJson.key(turnId);
+        String commandKey = CanonicalJson.key(id, "chat-command");
+        var owner = new ExecutionOwner(RUN + "-tenant", RUN + "-workspace", RUN + "-subject");
+        var codec = new JacksonExecutionRecordCodec();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, null, java.util.Optional.of(aiOutbox(newAiExecutionProperties())), true);
+        var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        var conversation = new Conversation(conversationId, owner, "Run 聊天", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
+        var snapshot = newToolRunInput(id, owner, now);
+        var turn = Turn.typed(turnId, conversationId, 1, null, null, snapshot.initialContext().messages().getLast(),
+                List.of(com.arte.ainew.pojo.conversation.AnswerCandidate.run(id)), null, 0, now, now);
+        var actor = snapshot.context();
+        var command = new ChatCommands.Registered(conversationId, AcceptedExecution.Kind.RUN, null, CanonicalJson.key(id), id, turnId,
+                actor.idempotencyKey(), actor.releaseRef(), actor.deadline());
+        try {
+            db.sql("""
+                    INSERT INTO arte_ai_conversation (id_key, owner_key, version_no, workspace_snapshot)
+                    VALUES (:id, :owner, 0, :payload)
+                    """).bind("id", conversationKey).bind("owner", CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                    .bind("payload", codec.encode(conversation)).then().then(db.sql("""
+                            INSERT INTO arte_ai_chat_command (command_key, conversation_key, active_key, execution_key, operation_key,
+                                expires_ms, registered_ms, state, payload)
+                            VALUES (:id, :conversation, :conversation, :execution, :operation, :deadline, :time, 'PENDING', :payload)
+                            """).bind("id", commandKey).bind("conversation", conversationKey).bind("execution", runKey)
+                    .bind("operation", actor.idempotencyKey()).bind("deadline", actor.deadline().toEpochMilli())
+                    .bind("time", now.toEpochMilli()).bind("payload", codec.encode(command)).then()).block(FIXTURE_DEADLINE);
+
+            var admit = runs.acceptChatReactive(snapshot, turn, 0, ignored -> transactions.requireWritable());
+            var aborted = new IllegalStateException("fixture rollback after root Run admission");
+            assertSame(aborted, assertThrows(IllegalStateException.class, () -> transactions.required(() -> admit
+                    .doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code())).then(Mono.error(aborted))).block(FIXTURE_DEADLINE)));
+            assertNull(runs.find(owner, id).block(DEADLINE));
+            assertEquals("PENDING", db.sql("SELECT state FROM arte_ai_chat_command WHERE command_key = :id")
+                    .bind("id", commandKey).mapValue(String.class).one().block(DEADLINE));
+
+            var accepted = admit.block(FIXTURE_DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, accepted.code());
+            assertEquals(snapshot, runs.snapshot(owner, id).block(DEADLINE));
+            assertEquals(turnId, runs.link(owner, id).block(DEADLINE).turnId());
+            assertEquals(snapshot.budgetPlan().limits(), runs.budgets(owner, id).block(DEADLINE).stream().map(ToolChatBudget::limit).toList());
+            assertEquals(List.of(ToolChatRunEvent.of(accepted.value())), runs.events(owner, id, 0, 2).block(DEADLINE));
+            assertEquals(1L, countOrganizationRows("arte_ai_outbox", "invocation_key", runKey));
+            assertEquals("TOOL_CHAT_RUN", db.sql("""
+                    SELECT active_kind FROM arte_ai_conversation WHERE id_key = :id AND version_no = 1 AND active_invocation = :run
+                    """).bind("id", conversationKey).bind("run", runKey).mapValue(String.class).one().block(DEADLINE));
+            assertEquals("ACCEPTED", db.sql("SELECT state FROM arte_ai_chat_command WHERE command_key = :id AND active_key IS NULL")
+                    .bind("id", commandKey).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(StoreOutcome.replayed(accepted.value()), admit.block(FIXTURE_DEADLINE));
+            assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT,
+                    runs.acceptReactive(snapshot, ignored -> transactions.requireWritable()).block(FIXTURE_DEADLINE).code());
+        } finally {
+            db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", runKey).then().then(clearToolRun(id))
+                    .then(db.sql("DELETE FROM arte_ai_chat_command WHERE command_key = :id").bind("id", commandKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_turn WHERE id_key = :id").bind("id", turnKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private static ToolChatRunSnapshot newToolRunInput(String id, ExecutionOwner owner, Instant now) {
+        var deadline = now.plus(Duration.ofMinutes(30));
+        var actor = new ExecutionContext(id, RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER),
+                owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN), deadline, null, null, RUN, id + "-admit");
+        var local = new LocalTextTools(Clock.systemUTC());
+        var revision = local.revision();
+        var tool = revision.tool();
+        var configuration = tool.defaultConfiguration();
+        var binding = new ToolBindingResolution(new DefinitionRef("binding", "fixture-local", "p1-" + "a".repeat(64)),
+                new DefinitionRef("binding", "fixture-local", "r1"), owner, revision, "b".repeat(64), configuration,
+                ToolCatalogDigests.configuration(configuration), tool.defaultPolicy(), Set.of(), Map.of());
+        var schema = local.definitions().schemas().stream().filter(value -> value.definition().equals(tool.inputSchema())).findFirst().orElseThrow();
+        var tools = new ToolSetSnapshot(owner, List.of(new ToolSetSnapshot.Entry("tool_0", binding, tool.defaultPolicy(), schema)));
+        var capability = new CapabilityDescriptor(new DefinitionRef("capability", "fixture-generation", "1"), CapabilityDescriptor.Kind.GENERATION,
+                new DefinitionRef("schema", "generation-request", "1"), new DefinitionRef("schema", "model-result", "1"),
+                Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING, CapabilityDescriptor.Feature.TOOL_CALLS),
+                CapabilityDescriptor.SideEffect.READ_ONLY, CapabilityDescriptor.Availability.EXECUTABLE);
+        var model = new ResolvedBinding(new DefinitionRef("binding", "fixture-generation", "1"), capability,
+                new DefinitionRef("connection", "fixture-generation", "1"), "fixture", 8192L, new DefinitionRef("rate", "fixture-generation", "1"));
+        var initial = new ContextSnapshot(id + "-context", null, model.definition(), List.of(new ChatMessage(id + "-message", ChatMessage.Role.USER,
+                List.of(new ChatMessage.Text("Tool input")), List.of(), null)), List.of(), new ContextBudget(8192, 4096, 1024, 1024),
+                10, true, "fixture", List.of(), "0".repeat(64), now, deadline);
+        var zero = new Money(BigDecimal.ZERO, Currency.getInstance("CNY"));
+        var plan = new ToolChatBudgetPlan(List.of(new Money(BigDecimal.ONE, zero.currency())), List.of(
+                new ToolChatBudgetPlan.Selection(model.definition(), capability.definition(), CapabilityDescriptor.Kind.GENERATION,
+                        DispatchPreparationStore.BillingMode.CHARGE, id + "-account", model.rate(), new ToolChatBudgetPlan.ModelPrice(zero, zero)),
+                new ToolChatBudgetPlan.Selection(binding.definition(), tool.capability(), CapabilityDescriptor.Kind.TOOL,
+                        DispatchPreparationStore.BillingMode.FREE, null, null, null)));
+        return new ToolChatRunSnapshot(actor, initial, model, new GenerationOptions(128, null, null, List.of()), tools,
+                new ToolChatRunSnapshot.Limits(Duration.ofMinutes(30), 3, 5, 1), now, plan);
     }
 
     private Mono<Void> clearToolRun(String runId) {

@@ -63,6 +63,20 @@ public interface ToolChatRunStore {
                                                Turn turn, long expectedConversationVersion,
                                                Consumer<ToolChatRunSnapshot> authorization);
 
+    default boolean supportsReactiveAdmission() {
+        return false;
+    }
+
+    default Mono<StoreOutcome<ToolChatRun>> acceptReactive(ToolChatRunSnapshot snapshot,
+                                                          Function<ToolChatRunSnapshot, Mono<Void>> authorization) {
+        return Mono.error(new UnsupportedOperationException("Reactive Run admission is required"));
+    }
+
+    default Mono<StoreOutcome<ToolChatRun>> acceptChatReactive(ToolChatRunSnapshot snapshot, Turn turn, long expectedConversationVersion,
+                                                              Function<ToolChatRunSnapshot, Mono<Void>> authorization) {
+        return Mono.error(new UnsupportedOperationException("Reactive Run chat admission is required"));
+    }
+
     Mono<ToolChatLink> link(ExecutionOwner owner, String runId);
 
     /**
