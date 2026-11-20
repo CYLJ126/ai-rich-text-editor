@@ -20,6 +20,7 @@ import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -186,17 +187,9 @@ public final class R2dbcModelDispatchEligibility {
     }
 
     private Mono<ModelResource> model(ResourceRef ref) {
-        return database.sql("""
-                SELECT resource_key, tenant_id, resource_id, workspace_id, payload, version
-                FROM arte_ai_model_resource WHERE resource_key = :key FOR UPDATE
-                """).bind("key", resourceKey(ref)).map((row, metadata) -> {
-            var model = json.read(row.get("payload", String.class), ModelResource.class);
-            if (!ref.equals(model.resource()) || !resourceKey(ref).equals(row.get("resource_key", String.class))
-                    || !ref.tenantId().equals(row.get("tenant_id", String.class)) || !ref.resourceId().equals(row.get("resource_id", String.class))
-                    || !model.managementScope().workspaceId().equals(row.get("workspace_id", String.class))
-                    || model.version() != row.get("version", Long.class)) throw unavailable();
-            return model;
-        }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::unavailable));
+        return R2dbcModelAclQueries.currentModel(database, json, ref)
+                .onErrorMap(PlatformException.class, failure -> unavailable())
+                .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::unavailable));
     }
 
     private Mono<LockedModel> requireCurrent(LockedControl control, ModelResource model, ModelPublications.Release release,

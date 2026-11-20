@@ -10,6 +10,7 @@ import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceGrant;
+import com.arte.core.pojo.access.ResourceRef;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
 
@@ -47,6 +48,15 @@ public final class R2dbcResourceAcl {
                 || actions.stream().anyMatch(action -> ResourceAclSupport.policy(action, snapshot, false) != AccessReasonEnum.ALLOWED)) {
             return Mono.just(false);
         }
+        return currentAccess(descriptor).flatMap(acl -> currentGrants(ref).map(grants -> {
+            var now = clock.instant();
+            return actions.stream().allMatch(action -> grants.stream().anyMatch(grant -> action.equals(grant.action())
+                    && grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, acl, snapshot, now)));
+        })).defaultIfEmpty(false);
+    }
+
+    public Mono<ResourceAccess> currentAccess(ResourceDescriptor descriptor) {
+        var ref = descriptor.resource();
         String key = resourceKey(ref);
         return database.sql("""
                 SELECT resource_key, tenant_id, workspace_id, resource_id, resource_type, acl_version, payload
@@ -59,7 +69,12 @@ public final class R2dbcResourceAcl {
                     || !Objects.equals(acl.ownership().workspaceId(), row.get("workspace_id", String.class))
                     || acl.aclVersion() != row.get("acl_version", Long.class)) throw unavailable();
             return acl;
-        }).one().flatMap(acl -> database.sql("""
+        }).one();
+    }
+
+    public Mono<List<ResourceGrant>> currentGrants(ResourceRef ref) {
+        String key = resourceKey(ref);
+        return database.sql("""
                 SELECT id, resource_key, source_identity_digest, payload, version FROM arte_platform_resource_grant
                 WHERE resource_key = :key ORDER BY id LIMIT :limit FOR UPDATE
                 """).bind("key", key).bind("limit", MAX_GRANTS + 1).map((row, metadata) -> {
@@ -70,10 +85,8 @@ public final class R2dbcResourceAcl {
             return grant;
         }).all().collectList().map(grants -> {
             if (grants.size() > MAX_GRANTS) throw unavailable();
-            var now = clock.instant();
-            return actions.stream().allMatch(action -> grants.stream().anyMatch(grant -> action.equals(grant.action())
-                    && grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, acl, snapshot, now)));
-        })).defaultIfEmpty(false);
+            return List.copyOf(grants);
+        });
     }
 
     private static PlatformException unavailable() {

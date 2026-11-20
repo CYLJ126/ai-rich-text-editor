@@ -1,5 +1,6 @@
 package com.arte.app.web.controller.platform;
 
+import com.arte.app.platform.ai.R2dbcModelAclQueries;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.PlatformHttpViews;
@@ -18,6 +19,8 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.access.AccessDecision;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceAccessCommands;
+import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -42,6 +45,7 @@ import java.util.Set;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
+import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 
 /**
  * 公共资源 ACL 查询、授权及展示检查；复用公共应用服务，不实现另一套权限算法。
@@ -61,21 +65,24 @@ public class ResourceAccessController {
     private final AuthorizationService authorization;
     private final ObjectProvider<ArticleRevisionCommands> articles;
     private final ObjectProvider<ArticleWritingQueries> articleQueries;
+    private final ObjectProvider<R2dbcModelAclQueries> modelQueries;
 
     public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization) {
-        this(executor, resources, authorization, null, null);
+        this(executor, resources, authorization, null, null, null);
     }
 
     @Autowired
     public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                    ObjectProvider<ArticleRevisionCommands> articles, ObjectProvider<ArticleWritingQueries> articleQueries) {
+                                    ObjectProvider<ArticleRevisionCommands> articles, ObjectProvider<ArticleWritingQueries> articleQueries,
+                                    ObjectProvider<R2dbcModelAclQueries> modelQueries) {
         this.executor = executor;
         this.resources = resources;
         this.authorization = authorization;
         this.articles = articles;
         this.articleQueries = articleQueries;
+        this.modelQueries = modelQueries;
     }
 
     /**
@@ -85,9 +92,16 @@ public class ResourceAccessController {
     public Mono<ResultContext<Access>> getResourceAccess(Authentication auth, @Valid @RequestBody GetRequest request, Locale locale) {
         var scope = request.target().scope();
         var ref = request.target().ref();
-        var queries = articleQueries(ref);
-        var result = queries == null ? executor.call(auth, actor -> resources.getAccess(actor, scope, ref))
-                : queries.managedResourceAccess(auth, new Container(scope, ref));
+        var article = articleQueries(ref);
+        var model = modelQueries(ref);
+        Mono<AccessView> result;
+        if (article != null) {
+            result = article.managedResourceAccess(auth, new Container(scope, ref));
+        } else if (model != null) {
+            result = model.get(auth, scope, ref);
+        } else {
+            result = executor.call(auth, actor -> resources.getAccess(actor, scope, ref));
+        }
         return result.map(Access::from)
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
@@ -100,9 +114,16 @@ public class ResourceAccessController {
         var scope = request.target().scope();
         var ref = request.target().ref();
         var page = new PageQuery(request.current(), request.size());
-        var queries = articleQueries(ref);
-        var result = queries == null ? executor.call(auth, actor -> resources.listGrants(actor, scope, ref, page))
-                : queries.shareGrants(auth, new Container(scope, ref), page, false);
+        var article = articleQueries(ref);
+        var model = modelQueries(ref);
+        Mono<PageResult<GrantView>> result;
+        if (article != null) {
+            result = article.shareGrants(auth, new Container(scope, ref), page, false);
+        } else if (model != null) {
+            result = model.list(auth, scope, ref, page);
+        } else {
+            result = executor.call(auth, actor -> resources.listGrants(actor, scope, ref, page));
+        }
         return result.map(value -> PlatformHttpViews.page(value, Grant::from))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
@@ -188,6 +209,10 @@ public class ResourceAccessController {
 
     private ArticleWritingQueries articleQueries(ResourceRef ref) {
         return articleQueries != null && articleResource(ref) ? articleQueries.getIfAvailable() : null;
+    }
+
+    private R2dbcModelAclQueries modelQueries(ResourceRef ref) {
+        return modelQueries != null && MODEL.equals(ref.type()) ? modelQueries.getIfAvailable() : null;
     }
 
     private static boolean articleResource(ResourceRef ref) {

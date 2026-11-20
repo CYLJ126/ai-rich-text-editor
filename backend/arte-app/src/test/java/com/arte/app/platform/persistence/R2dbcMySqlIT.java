@@ -1991,7 +1991,7 @@ class R2dbcMySqlIT {
             var resourceBeans = new StaticListableBeanFactory();
             resourceBeans.addBean("articleQueries", queries);
             var resourceController = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null,
-                    resourceBeans.getBeanProvider(com.arte.article.spi.ArticleWritingQueries.class));
+                    resourceBeans.getBeanProvider(com.arte.article.spi.ArticleWritingQueries.class), null);
             var httpTarget = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, folderType.value(), folder);
             var getAccess = new com.arte.app.web.platform.ResourceAccessPayload.GetRequest(httpTarget);
             var listGrants = new com.arte.app.web.platform.ResourceAccessPayload.ListRequest(httpTarget, 1L, 2L);
@@ -3035,6 +3035,24 @@ class R2dbcMySqlIT {
         var acl = new ResourceAccess(ref, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
         var grant = new ResourceGrant(RUN + "-model-grant", ref, new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), 0),
                 com.arte.core.constant.platform.PlatformActions.MODEL_USE, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var manage = new ResourceGrant(RUN + "-model-manage", ref, grant.target(),
+                com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var tenantRef = new ResourceRef(scope.tenantId(), ref.type(), RUN + "-tenant-model");
+        var tenantOwnership = new ResourceOwnership(ResourceOwnershipTypeEnum.TENANT, scope.tenantId(), null);
+        var tenantResource = new ModelResource(tenantRef, tenantOwnership, "Tenant fixture", subject, ModelResource.State.DRAFT, null, 0, at, scope);
+        var tenantAcl = new ResourceAccess(tenantRef, tenantOwnership, ResourceVisibilityEnum.EXPLICIT, 0);
+        var tenantManage = new ResourceGrant(RUN + "-tenant-model-manage", tenantRef,
+                new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), null), 0),
+                com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var managedQueries = new com.arte.app.platform.ai.R2dbcModelAclQueries(db, transactions, identities, json, Clock.systemUTC());
+        var aclBeans = new StaticListableBeanFactory(Map.of("modelAclQueries", managedQueries));
+        var http = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null, null,
+                aclBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclQueries.class));
+        var modelTarget = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, ref.type().value(), ref.resourceId());
+        var getRequest = new com.arte.app.web.platform.ResourceAccessPayload.GetRequest(modelTarget);
+        var listRequest = new com.arte.app.web.platform.ResourceAccessPayload.ListRequest(modelTarget, 2L, 1L);
+        var authentication = authentication(actorCreatedAt, "user:list");
+        var locale = java.util.Locale.CHINA;
         var base = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
         var allowed = new PolicyRules(base.allowedCreationTypes(), base.extraCreationRoles(), base.guestAiAllowed(), base.personalCredentialsAllowed(),
                 Set.of(template.protocol().id()), Set.of(template.providerId()), Set.of(template.endpoint().getHost()),
@@ -3075,6 +3093,37 @@ class R2dbcMySqlIT {
                                 VALUES (:id, :key, :source, :payload, 0)
                                 """).bind("id", grant.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(grant))
                                 .bind("payload", json.write(grant)).then())
+                        .then(http.getResourceAccess(authentication, getRequest, locale).doOnNext(unexpected -> fail("Model use cannot read ACL management"))
+                                .onErrorResume(PlatformException.class, failure -> {
+                                    assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());
+                                    return Mono.empty();
+                                }))
+                        .then(db.sql("""
+                                INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                VALUES (:id, :key, :source, :payload, 0)
+                                """).bind("id", manage.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(manage))
+                                .bind("payload", json.write(manage)).then())
+                        .then(http.getResourceAccess(authentication, getRequest, locale).doOnNext(result -> assertEquals(ownership, result.getData().ownership())))
+                        .then(http.listResourceGrants(authentication, listRequest, locale).doOnNext(result -> {
+                            assertEquals(2L, result.getData().total());
+                            assertEquals(manage.id(), result.getData().records().getFirst().id());
+                        }))
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
+                                VALUES (:key, :tenant, :resource, :workspace, :payload, 0)
+                                """).bind("key", PlatformJson.resourceKey(tenantRef)).bind("resource", tenantRef.resourceId())
+                                .bind("payload", json.write(tenantResource)).then())
+                        .then(db.sql("""
+                                INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                                VALUES (:key, :tenant, NULL, 'model', :id, :payload, 0)
+                                """).bind("tenant", scope.tenantId()).bind("key", PlatformJson.resourceKey(tenantRef)).bind("id", tenantRef.resourceId())
+                                .bind("payload", json.write(tenantAcl)).then())
+                        .then(db.sql("""
+                                INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                VALUES (:id, :key, :source, :payload, 0)
+                                """).bind("id", tenantManage.id()).bind("key", PlatformJson.resourceKey(tenantRef))
+                                .bind("source", PlatformJson.resourceGrantSourceKey(tenantManage)).bind("payload", json.write(tenantManage)).then())
+                        .then(managedQueries.get(authentication, scope, tenantRef).doOnNext(result -> assertEquals(tenantOwnership, result.ownership())))
                         .then(check.switchIfEmpty(Mono.error(new AssertionError("No qualified publication"))).doOnNext(value -> assertEquals(publication, value)))
                         .then(db.sql("UPDATE arte_ai_model_credential SET payload = :payload, version = 2 WHERE resource_key = :key")
                                 .bind("payload", json.write(revoked)).bind("key", resourceKey).then())
