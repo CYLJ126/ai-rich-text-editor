@@ -143,7 +143,7 @@ class ModelConfigurationBrowserAcceptanceTest {
                                 new ModelDraftController(executor, context.getBean(ModelDraftService.class), context.getBean(ModelConnectionValidator.class), context.getBean(ModelResourceService.class)),
                                 new ModelPublicationController(executor, context.getBean(ModelPublicationService.class)),
                                 new ReviewedModelPlanController(executor, context.getBean(ModelDraftService.class)),
-                                new ModelUsagePreparationController(executor, context.getBean(ModelUsagePreparationService.class)),
+                                JdbcModelManagementFixture.usageController(executor, context.getBean(ModelUsagePreparationService.class)),
                                 JdbcModelSharingFixture.controller(executor, context.getBean(DefaultModelSharingService.class)),
                                 new WorkspaceController(context.getBean(ReactiveWorkspaceOperations.class)),
                                 new WorkspaceAiConfigurationController(context.getBean(DatabaseAiControlService.class), context.getBean(RbacIdentityProvider.class), persistence, context.getBean(WorkspaceAiGovernanceService.class)),

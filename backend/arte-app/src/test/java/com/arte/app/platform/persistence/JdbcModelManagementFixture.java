@@ -3,7 +3,9 @@ package com.arte.app.platform.persistence;
 import com.arte.ainew.api.model.ModelAclMigrationService;
 import com.arte.ainew.api.model.ModelDraftService;
 import com.arte.ainew.api.model.ModelResourceService;
+import com.arte.ainew.api.model.ModelUsagePreparationService;
 import com.arte.ainew.application.model.DefaultModelDraftService;
+import com.arte.ainew.application.model.DefaultModelPublicationService;
 import com.arte.ainew.application.model.DefaultModelResourceService;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelAclScopeStore;
@@ -15,9 +17,16 @@ import com.arte.ainew.spi.model.ReviewedModelPlanSource;
 import com.arte.ainew.spi.model.ModelPublicationSource;
 import com.arte.ainew.spi.model.ModelResourceStore;
 import com.arte.ainew.spi.model.ModelSharingStore;
+import com.arte.app.platform.ai.DatabaseAiControlService;
+import com.arte.app.platform.ai.DatabaseModelUsagePreparationService;
+import com.arte.app.platform.ai.ModelPublicationRuntimeAdapter;
 import com.arte.app.platform.ai.PlatformModelAclMigrationService;
+import com.arte.app.platform.ai.R2dbcModelUsagePreparation;
+import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
+import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
+import com.arte.app.web.controller.platform.ModelUsagePreparationController;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.access.ResourceRegistrationService;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
@@ -42,6 +51,10 @@ import org.springframework.context.annotation.Bean;
 import javax.sql.DataSource;
 import java.time.Clock;
 import java.util.Set;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 为旧 H2 模型管理契约提供 JDBC 夹具，保留已关闭命令的回归覆盖。
@@ -104,5 +117,27 @@ class JdbcModelManagementFixture {
                                         CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
         return new DefaultModelDraftService(models, store, publications::getIfAvailable, templates, cipher, plans, gateway::getIfAvailable, tx, identity, tenants, workspaces, tenantMembers,
                 members, preferences, authorization, receipts, outbox, audit, ids, clock);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "arte.ai-new-model-publication", name = "enabled", havingValue = "true")
+    DatabaseModelUsagePreparationService modelUsagePreparationService(DatabaseAiControlService control, WorkspaceAiGovernanceService governance,
+            DefaultModelPublicationService publications, ModelPublicationRuntimeAdapter runtime, ModelPublicationStore releases, ModelResourceStore models,
+            @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions, IdentityProvider identity, CommandReceiptStore receipts,
+            JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
+        return new DatabaseModelUsagePreparationService(control, governance, publications, runtime, releases, models,
+                authorization, transactions, identity, receipts, outbox, audit, ids, clock);
+    }
+
+    static ModelUsagePreparationController usageController(PlatformAuthenticatedExecutor executor, ModelUsagePreparationService preparation) {
+        var service = mock(R2dbcModelUsagePreparation.class);
+        when(service.status(any(), any(), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                preparation.status(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3))));
+        when(service.checks(any(), any(), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                preparation.checks(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3))));
+        when(service.prepare(any(), any(), any(), any(), any())).thenAnswer(call -> executor.call(call.getArgument(0), actor ->
+                preparation.prepare(actor, call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4))));
+        return new ModelUsagePreparationController(service);
     }
 }

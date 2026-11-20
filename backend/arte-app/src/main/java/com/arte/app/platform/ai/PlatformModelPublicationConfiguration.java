@@ -80,18 +80,6 @@ public class PlatformModelPublicationConfiguration {
     }
 
     @Bean
-    DatabaseModelUsagePreparationService modelUsagePreparationService(DatabaseAiControlService control, WorkspaceAiGovernanceService governance,
-                                                                      DefaultModelPublicationService publications, ModelPublicationRuntimeAdapter runtime,
-                                                                      ModelPublicationStore releases, ModelResourceStore models,
-                                                                      @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                                      @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
-                                                                      IdentityProvider identity, CommandReceiptStore receipts, JdbcOutboxStore outbox,
-                                                                      AuditSink audit, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock) {
-        return new DatabaseModelUsagePreparationService(control, governance, publications, runtime, releases, models,
-                authorization, tx, identity, receipts, outbox, audit, ids, clock);
-    }
-
-    @Bean
     ModelPublicationCredentialResolver modelPublicationCredentialResolver(NewAiGenerationProperties generation, ObjectProvider<ExecutionReadStore> executions,
                                                                           ModelPublicationStore releases, ModelResourceStore models, ModelDraftStore drafts,
                                                                           ModelCredentialCipher cipher, DefaultModelPublicationService publications,

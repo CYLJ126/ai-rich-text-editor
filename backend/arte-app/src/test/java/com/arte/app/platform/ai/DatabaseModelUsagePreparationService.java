@@ -30,7 +30,7 @@ import static com.arte.ainew.pojo.model.ModelUsageChecks.Condition.*;
 import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**
- * DATABASE 模型使用准备。公共父范围门控串行化预算准备、撤权、政策修改和模型停用；
+ * JDBC 模型使用准备回归夹具。公共父范围门控串行化预算准备、撤权、政策修改和模型停用；
  * 模型资格、单费率账户、审计、Outbox 及成功回执在同一物理事务内提交，不调用供应商。
  *
  * @author CYLJ126 ≧◔◡◔≦

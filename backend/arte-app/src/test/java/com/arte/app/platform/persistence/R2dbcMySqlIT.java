@@ -5861,9 +5861,7 @@ class R2dbcMySqlIT {
         var usage = new com.arte.app.platform.ai.R2dbcModelUsagePreparation(db, transactions, identities, governance, models,
                 json, codec, gatewayBeans.getBeanProvider(ModelGateway.class), clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString());
-        var usageBeans = new StaticListableBeanFactory(Map.of("usage", usage));
-        var usageHttp = new com.arte.app.web.controller.platform.ModelUsagePreparationController(null, null,
-                usageBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelUsagePreparation.class));
+        var usageHttp = new com.arte.app.web.controller.platform.ModelUsagePreparationController(usage);
         var usageRequest = new com.arte.app.web.platform.ModelUsagePreparationPayload.Request(scope, ref.resourceId(), binding.definition());
         var status = usageHttp.status(auth, usageRequest, locale).map(result -> result.getData());
         var checks = usageHttp.checks(auth, usageRequest, locale).map(result -> result.getData());

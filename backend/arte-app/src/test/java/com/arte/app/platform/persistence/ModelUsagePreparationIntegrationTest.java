@@ -12,7 +12,6 @@ import com.arte.ainew.pojo.model.ModelUsagePreparation;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseModelUsagePreparationService;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
-import com.arte.app.web.controller.platform.ModelUsagePreparationController;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
@@ -379,7 +378,7 @@ class ModelUsagePreparationIntegrationTest {
             prepare(c);
             removeAccounts();
             var executor = c.getBean(PlatformAuthenticatedExecutor.class);
-            try (var http = new ManagementHttpHarness(new ModelUsagePreparationController(executor, service(c)))) {
+            try (var http = new ManagementHttpHarness(JdbcModelManagementFixture.usageController(executor, service(c)))) {
                 var auth = ManagementHttpHarness.login(jdbc(), 1, "alice");
                 Map<String, Object> request = Map.of("scope", scope(), "resourceId", f.model.resource().resourceId(), "binding", binding());
                 String prefix = "/ai-new/model-resource/";

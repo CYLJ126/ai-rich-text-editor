@@ -94,7 +94,7 @@ class PersonalModelBrowserAcceptanceTest {
                         new ModelDraftController(executor, c.getBean(ModelDraftService.class), c.getBean(ModelConnectionValidator.class), c.getBean(ModelResourceService.class)),
                         new ModelPublicationController(executor, c.getBean(ModelPublicationService.class)),
                         new ReviewedModelPlanController(executor, c.getBean(com.arte.ainew.api.model.ModelDraftService.class)),
-                        new ModelUsagePreparationController(executor, c.getBean(ModelUsagePreparationService.class)),
+                        JdbcModelManagementFixture.usageController(executor, c.getBean(ModelUsagePreparationService.class)),
                         new NewAiConfigurationController(c.getBean(ChatConfigurationQueryService.class), aiHttp, c.getBean(NewAiProperties.class)),
                         new NewAiBudgetController(c.getBean(BudgetAccountQueryService.class), aiHttp, c.getBean(NewAiProperties.class)),
                         new ResourceAccessController(executor, services.resources(), c.getBean("platformAuthorizationService", AuthorizationService.class)),
