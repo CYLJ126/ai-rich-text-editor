@@ -1234,13 +1234,20 @@ class ResourceAclIntegrationTest {
         final String operationId;
         try (var context = articleContext(Map.of("arte.article.writing.enabled", "true",
                 "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true"), null, () -> bob)) {
+            var revisions = context.getBean(ArticleRevisionCommands.class);
+            org.mockito.Mockito.when(revisions.copyPublication(org.mockito.ArgumentMatchers.isNull(),
+                            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(destination),
+                            org.mockito.ArgumentMatchers.eq(publication.id()), org.mockito.ArgumentMatchers.eq(1L),
+                            org.mockito.ArgumentMatchers.eq(id)))
+                    .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> tx.required(() ->
+                            fixture.files().copyPublication(bob, destination, call.getArgument(1), publication.id(), 1, id))));
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCollaborationController.class))
                     .setControllerAdvice(new ArticleWritingErrors()).build();
             var request = new ArticleCollaborationController.PublicationCopy(destination, publication.id(), 1, id);
-            var response = mvc.perform(post("/arte/article/publication/copy").contextPath("/arte")
+            var copyRequest = mvc.perform(post("/arte/article/publication/copy").contextPath("/arte")
                             .header("Idempotency-Key", "copy-public").contentType(MediaType.APPLICATION_JSON)
-                            .content(new PlatformJson().write(request)))
-                    .andExpect(status().isOk()).andReturn().getResponse();
+                            .content(new PlatformJson().write(request))).andReturn();
+            var response = mvc.perform(asyncDispatch(copyRequest)).andExpect(status().isOk()).andReturn().getResponse();
             var payload = tools.jackson.databind.json.JsonMapper.builder().build().readTree(response.getContentAsByteArray());
             copiedId = payload.path("data").path("value").path("articleId").asString();
             operationId = payload.path("data").path("operationId").asString();

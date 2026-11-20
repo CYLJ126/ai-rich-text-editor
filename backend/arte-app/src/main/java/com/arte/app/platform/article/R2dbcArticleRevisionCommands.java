@@ -123,6 +123,7 @@ import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalKindEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
+import com.arte.core.enums.workspace.TenantStateEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessRequest;
@@ -1676,6 +1677,117 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     @Override
+    public Mono<CommandReceipt<SaveReceipt>> copyPublication(Authentication authentication, CommandMeta meta, Scope destination,
+                                                              String publicationId, long generation, String articleId) {
+        ArticleContracts.resourceId(publicationId);
+        ArticleContracts.resourceId(articleId);
+        if (generation < 1) throw new IllegalArgumentException("content generation required");
+        String digest = DefaultCommandExecutor.digest(List.of(publicationId, Long.toString(generation), articleId));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var range = new CommandScope(destination.tenantId(), destination.workspaceId());
+            var identity = new CommandIdentity(principal.subjectId(), range, "article:publication:copy", meta.operationKey());
+            return storedDelivery(publicationId, false).map(StoredDelivery::delivery)
+                    .filter(delivery -> delivery.kind() == DeliveryKind.PUBLICATION)
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(observed -> {
+                        var source = observed.source().scope();
+                        return access.lockDeliveryCopyScopes(principal, source, destination)
+                                .then(access.requireWorkspaceAction(principal, destination, ARTICLE_CREATE)).flatMap(snapshot ->
+                                        receipts.findCurrent(identity).flatMap(stored -> {
+                                            var result = savedSave(stored, digest, meta);
+                                            return access.requireRead(principal, new Target(destination, result.articleId()), snapshot)
+                                                    .then(replayed(stored, result));
+                                        }).switchIfEmpty(Mono.defer(() -> publicCopySnapshot(publicationId, source, generation, articleId)
+                                                .flatMap(copy -> applyPublicationCopy(authentication, destination, meta, copy, identity, digest)))));
+                    });
+        }));
+    }
+
+    private Mono<PublicCopySnapshot> publicCopySnapshot(String publicationId, Scope source, long generation, String articleId) {
+        return storedDelivery(publicationId, true).map(StoredDelivery::delivery)
+                .filter(delivery -> delivery.kind() == DeliveryKind.PUBLICATION && "ACTIVE".equals(delivery.state())
+                        && delivery.allowCopy() && ARTICLE.equals(delivery.source().resource().type())
+                        && source.equals(delivery.source().scope()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(delivery -> {
+                    if (delivery.contentGeneration() != generation || !articleId.equals(delivery.source().resource().resourceId())) {
+                        return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                    }
+                    var target = new Target(source, articleId);
+                    return requirePublicCopyScope(source)
+                            .then(deliveryPolicies.read(source, true).doOnNext(policy -> ArticleDeliveryService.requireDeliveryRules(
+                                    policy.effective(), DeliveryKind.PUBLICATION, DeliveryMode.FIXED, null, PlatformTimes.businessNow(clock), false)))
+                            .then(headForDelivery(target, true).filter(DeliveryHead::available)
+                                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))))
+                            .then(scoped(target, """
+                                    SELECT revision_no FROM arte_article_delivery_item
+                                    WHERE tenant_id = :tenant AND workspace_id = :space AND delivery_id = :id
+                                      AND content_generation = :generation AND article_id = :article AND revoked = FALSE LIMIT 1 FOR UPDATE
+                                    """).bind("id", delivery.id()).bind("generation", generation).mapValue(Long.class).one())
+                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                            .flatMap(number -> revision(target, number).map(fixed -> new PublicCopySnapshot(delivery, number, fixed)));
+                });
+    }
+
+    private Mono<Void> requirePublicCopyScope(Scope scope) {
+        return database.sql("""
+                        SELECT 1 FROM arte_platform_workspace workspace JOIN arte_platform_tenant tenant ON tenant.id = workspace.tenant_id
+                        WHERE workspace.tenant_id = :tenant AND workspace.id = :space
+                          AND tenant.state = :tenantState AND workspace.state IN (:workspaceStates)
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId())
+                .bind("tenantState", TenantStateEnum.ACTIVE.getValue())
+                .bind("workspaceStates", List.of(WorkspaceStateEnum.ACTIVE.getValue(), WorkspaceStateEnum.ARCHIVED.getValue()))
+                .mapValue(Integer.class).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
+    }
+
+    private Mono<CommandReceipt<SaveReceipt>> applyPublicationCopy(Authentication authentication, Scope destination, CommandMeta meta,
+            PublicCopySnapshot copy, CommandIdentity identity, String digest) {
+        String operation = ids.nextId();
+        Instant accepted = PlatformTimes.businessNow(clock);
+        var origin = copy.delivery();
+        String original = origin.source().resource().resourceId();
+        String canonical = copy.fixed().content().json();
+        return Mono.fromCallable(() -> ArticleFileExchangeService.attachmentIds(canonical)).subscribeOn(Schedulers.boundedElastic())
+                .flatMapMany(Flux::fromIterable).concatMap(id -> database.sql("""
+                                SELECT media_type, payload FROM arte_article_delivery_asset
+                                WHERE delivery_id = :id AND content_generation = :generation AND article_id = :article AND attachment_id = :asset
+                                """).bind("id", origin.id()).bind("generation", origin.contentGeneration())
+                        .bind("article", original).bind("asset", id).map((row, metadata) -> new Binary(
+                                "article-image", row.get("media_type", String.class), row.get("payload", byte[].class))).one()
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                        .flatMap(asset -> storePackagedAttachment(authentication, destination,
+                                ArticleFileExchangeService.derived(operation, "asset/" + id, meta), asset.name(),
+                                asset.mediaType(), asset.bytes()).map(replacement -> Map.entry(id, replacement))), 1)
+                .collectMap(Map.Entry::getKey, Map.Entry::getValue).publishOn(Schedulers.boundedElastic())
+                .flatMap(attachments -> create(authentication, new Create(ArticleFileExchangeService.derived(operation, "create", meta),
+                        destination, null, copy.fixed().snapshot().title(), ArticleFileExchangeService.remapImport(canonical, attachments))))
+                .map(CommandReceipt::value)
+                .flatMap(saved -> {
+                    var target = new Target(destination, saved.articleId());
+                    String action = "article:publication:copied";
+                    return written(scoped(target, """
+                                    INSERT INTO arte_article_public_copy_source (tenant_id, workspace_id, article_id, publication_id,
+                                        source_article_id, content_generation, source_revision)
+                                    VALUES (:tenant, :space, :article, :publication, :original, :generation, :revision)
+                                    """).bind("publication", origin.id()).bind("original", original)
+                            .bind("generation", origin.contentGeneration()).bind("revision", copy.revision()), meta)
+                            .then(audit(target, identity.actorSubjectId(), action, operation, saved.articleId(), accepted, meta))
+                            .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), action, 1,
+                                    saved.articleVersion(), accepted, Map.of("resourceId", saved.articleId())))))
+                            .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, SAVE_RESULT_SCHEMA,
+                                    saved, saved.articleVersion())));
+                });
+    }
+
+    /**
+     * 公开另存使用的交付指针及固定修订。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 20:05 ✾
+     */
+    private record PublicCopySnapshot(Delivery delivery, long revision, Revision fixed) {
+    }
+
+    @Override
     public Mono<Issued> createDelivery(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, DeliveryMode mode,
                                       Instant expiresAt, String label, List<ItemSelection> selection, boolean allowCopy) {
         if (allowCopy) ArticleDeliveryService.requireSinglePublication(source, kind);
@@ -1871,7 +1983,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     Mono<Void> processDeliveryCandidate(Candidate candidate) {
-        return transactions.readOnly(() -> followDelivery(candidate.deliveryId(), false)).flatMap(observed -> {
+        return transactions.readOnly(() -> storedDelivery(candidate.deliveryId(), false)).flatMap(observed -> {
             if (!observed.matches(candidate)) {
                 return transactions.required(() -> finishDeliveryCandidate(candidate, "CANCELLED").then());
             }
@@ -1884,7 +1996,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         });
     }
 
-    private Mono<Void> applyFollowDelivery(FollowDelivery observed, Candidate candidate, List<String> submitters) {
+    private Mono<Void> applyFollowDelivery(StoredDelivery observed, Candidate candidate, List<String> submitters) {
         var involved = new ArrayList<>(submitters);
         involved.add(observed.follower());
         var delivery = observed.delivery();
@@ -1913,8 +2025,8 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         });
     }
 
-    private Mono<Void> requireMatchingFollowCandidate(FollowDelivery observed, Candidate candidate) {
-        return followDelivery(candidate.deliveryId(), true).filter(current -> current.matches(candidate)
+    private Mono<Void> requireMatchingFollowCandidate(StoredDelivery observed, Candidate candidate) {
+        return storedDelivery(candidate.deliveryId(), true).filter(current -> current.matches(candidate)
                         && observed.delivery().version() == current.delivery().version()
                         && observed.follower().equals(current.follower()))
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
@@ -1975,7 +2087,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 });
     }
 
-    private Mono<FollowDelivery> followDelivery(String id, boolean lock) {
+    private Mono<StoredDelivery> storedDelivery(String id, boolean lock) {
         return database.sql("""
                         SELECT tenant_id, workspace_id, source_kind, source_id, kind, mode, state, version, content_generation,
                                expires_at, label, updated_at, allow_copy, mode_epoch, follow_actor
@@ -1989,7 +2101,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                             row.get("version", Long.class), row.get("content_generation", Long.class), row.get("expires_at", Instant.class),
                             row.get("label", String.class), row.get("updated_at", Instant.class), null, List.of(), false,
                             Boolean.TRUE.equals(row.get("allow_copy", Boolean.class)));
-                    return new FollowDelivery(delivery, row.get("mode_epoch", Long.class), row.get("follow_actor", String.class));
+                    return new StoredDelivery(delivery, row.get("mode_epoch", Long.class), row.get("follow_actor", String.class));
                 }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
@@ -2007,12 +2119,12 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     /**
-     * 跟随任务读取的交付指针、模式代次及授权主体。
+     * 交付指针、模式代次及跟随主体。
      *
      * @author CYLJ126 ≧◔◡◔≦
-     * @since 2026/11/20 19:36 ✾
+     * @since 2026/11/20 20:05 ✾
      */
-    private record FollowDelivery(Delivery delivery, long epoch, String follower) {
+    private record StoredDelivery(Delivery delivery, long epoch, String follower) {
         boolean matches(Candidate candidate) {
             return follower != null && epoch == candidate.epoch() && delivery.mode() == DeliveryMode.FOLLOW
                     && "ACTIVE".equals(delivery.state()) && ARTICLE.equals(delivery.source().resource().type());

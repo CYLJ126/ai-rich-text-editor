@@ -380,6 +380,10 @@ final class R2dbcArticleWriteAccess {
                 .onErrorMap(PlatformException.class, ignored -> rejected(PlatformErrorCodeEnum.ACCESS_DENIED)).thenReturn(snapshot));
     }
 
+    Mono<Void> lockDeliveryCopyScopes(Principal principal, Scope source, Scope destination) {
+        return workspaces.lockGovernanceScopes(principal, List.of(source, destination));
+    }
+
     Mono<WorkspaceSnapshot> currentWorkspace(Principal principal, Scope scope) {
         return workspaces.currentSnapshot(principal, scope);
     }

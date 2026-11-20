@@ -4150,6 +4150,129 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactivePublicCopyUsesFixedPublicContentAndDestinationPrivateAssets() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var reader = authenticationFor(TARGET);
+        String authorSubject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String readerSubject = transactions.required(() -> identity.requireCurrentActor(reader)).block(DEADLINE).actor().principal().subjectId();
+        String tenant = RUN + "-copy-tenant";
+        var source = new Scope(tenant, RUN + "-copy-source");
+        var destination = new Scope(tenant, RUN + "-copy-target");
+        var publication = com.arte.article.contract.ArticleCollaboration.DeliveryKind.PUBLICATION;
+        byte[] png = java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH1sAAAAASUVORK5CYII=");
+        try {
+            var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(tenant).rules();
+            var allowed = new HashSet<>(rules.allowedCreationTypes());
+            allowed.add(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT);
+            String policy = json.write(new PolicyRules(allowed, rules.extraCreationRoles(), rules.guestAiAllowed(),
+                    rules.personalCredentialsAllowed(), rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(),
+                    Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE), rules.egressTypes(), rules.shareTargetKinds()));
+            seedWorkspaceTenant(tenant, authorSubject, json)
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_tenant_member (id, tenant_id, subject_id, role, state, generation, version)
+                            VALUES (:id, :tenant, :subject, 2, 0, 0, 0)
+                            """).bind("id", RUN + "-copy-reader-tm").bind("tenant", tenant).bind("subject", readerSubject).then())
+                    .then(seedDirectoryWorkspace(source, authorSubject, json, actorCreatedAt))
+                    .then(seedDirectoryWorkspace(destination, readerSubject, json, actorCreatedAt))
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("tenant", tenant).bind("rules", policy).then())
+                    .then(db.sql("UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("tenant", tenant).bind("rules", policy).then())
+                    .then(scopeSql(source, """
+                            INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
+                            VALUES ('TENANT', :tenant, '', 1, :rules), ('WORKSPACE', :tenant, :workspace, 1, :rules)
+                            """).bind("rules", json.write(new Rule(1, true, false, null, Set.of()))).then()).block(FIXTURE_DEADLINE);
+            assertEquals(0L, scopeSql(source, """
+                            SELECT COUNT(*) FROM arte_platform_workspace_member WHERE tenant_id = :tenant AND workspace_id = :workspace
+                              AND subject_id = :reader
+                            """).bind("reader", readerSubject).mapValue(Long.class).one().block(DEADLINE));
+            var fileMeta = new CommandMeta(RUN + "-copy-image", RUN);
+            var asset = service.createAttachmentTicket(auth, fileMeta, source, "tiny.png", "image/png", png.length,
+                    ContentDigests.sha256(png)).block(DEADLINE).value();
+            service.completeAttachment(auth, fileMeta, source, asset.id(), new java.io.ByteArrayInputStream(png), png.length).block(DEADLINE);
+            var document = new ArticleContracts.DocumentInput(ArticleContracts.SCHEMA_VERSION, """
+                    {"type":"doc","content":[{"type":"paragraph","attrs":{"nodeId":"p-image"}},
+                    {"type":"image","attrs":{"nodeId":"media-image","attachmentId":"%s"}}]}
+                    """.formatted(asset.id()));
+            String original = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-copy-article", RUN),
+                    source, null, "公开固定标题", document)).block(DEADLINE).value().articleId();
+            var container = new Container(source, new ResourceRef(tenant,
+                    com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, original));
+            String published = service.createDelivery(auth, new CommandMeta(RUN + "-enable-copy", RUN), container, publication,
+                    com.arte.article.contract.ArticleCollaboration.DeliveryMode.FIXED, null, "",
+                    List.of(new com.arte.article.contract.ArticleCollaboration.ItemSelection(original, 1, null)), true)
+                    .block(DEADLINE).receipt().value().id();
+            service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-unpublished-head", RUN), source, original, 1,
+                    ArticleContracts.SaveReason.MANUAL_SAVE, "未公开的修订", ResourceAclIntegrationTest.articleDocument("内部正文")))
+                    .block(DEADLINE);
+            var meta = new CommandMeta(RUN + "-copy-publication", RUN);
+            assertEquals("copy rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.copyPublication(reader, meta, destination, published, 1, original)
+                            .then(Mono.error(new IllegalStateException("copy rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_public_copy_source", "workspace_id", destination.workspaceId()));
+            assertEquals(0L, countOrganizationRows("arte_article_attachment", "workspace_id", destination.workspaceId()));
+            assertEquals(0L, countOrganizationRows("arte_article_document", "workspace_id", destination.workspaceId()));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.copyPublication(reader, meta, destination, published, 2, original).block(DEADLINE)).code());
+
+            var copied = service.copyPublication(reader, meta, destination, published, 1, original).block(DEADLINE);
+            var target = new ArticleWriting.Target(destination, copied.value().articleId());
+            var loaded = queries.get(reader, target).block(DEADLINE);
+            assertEquals("公开固定标题", loaded.article().title());
+            assertFalse(loaded.document().canonicalJson().contains(asset.id()));
+            String privateId = scopeSql(destination, """
+                            SELECT attachment_id FROM arte_article_attachment_link WHERE tenant_id = :tenant AND workspace_id = :workspace
+                              AND article_id = :article
+                            """).bind("article", target.articleId()).mapValue(String.class).one().block(DEADLINE);
+            assertNotEquals(asset.id(), privateId);
+            var privateFile = queries.attachmentDownload(reader, destination, privateId, target.articleId(), 1L, null).block(DEADLINE);
+            assertEquals("image/png", privateFile.mediaType());
+            assertEquals(1L, scopeSql(destination, """
+                            SELECT COUNT(*) FROM arte_article_public_copy_source WHERE tenant_id = :tenant AND workspace_id = :workspace
+                              AND article_id = :copy AND publication_id = :publication AND source_article_id = :original
+                              AND content_generation = 1 AND source_revision = 1
+                            """).bind("copy", target.articleId()).bind("publication", published).bind("original", original)
+                    .mapValue(Long.class).one().block(DEADLINE));
+            service.changeDeliverySettings(auth, new CommandMeta(RUN + "-disable-copy", RUN), container, publication, published,
+                    0, "setCopy", null, List.of(), null, false).block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    service.copyPublication(reader, new CommandMeta(RUN + "-new-copy", RUN), destination, published, 1, original)
+                            .block(DEADLINE)).code());
+            var replay = service.copyPublication(reader, meta, destination, published, 1, original).block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
+            assertEquals(copied.value(), replay.value());
+            assertEquals(1L, countOrganizationRows("arte_article_public_copy_source", "workspace_id", destination.workspaceId()));
+        } finally {
+            db.sql("DELETE FROM arte_article_delivery_asset WHERE delivery_id IN (SELECT id FROM arte_article_delivery WHERE tenant_id = :tenant)")
+                    .bind("tenant", tenant).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_article_public_copy_source", "arte_article_delivery_item", "arte_article_delivery",
+                            "arte_article_delivery_policy", "arte_article_attachment_link", "arte_article_location", "arte_article_folder_membership",
+                            "arte_article_notice", "arte_article_revision", "arte_article_document", "arte_article_attachment"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
+                    .then(db.sql("""
+                            DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                                (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                            """).bind("tenant", tenant).then())
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE tenant_id = :tenant").bind("tenant", tenant).then())
+                    .then(purgeWorkspaceTenant(tenant, authorSubject))
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", readerSubject).then())
+                    .block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveDeliveryPolicyKeepsTenantCeilingAndAtomicAudit() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

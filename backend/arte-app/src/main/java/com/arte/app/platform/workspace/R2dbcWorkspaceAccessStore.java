@@ -34,6 +34,8 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -83,6 +85,19 @@ public final class R2dbcWorkspaceAccessStore {
      */
     public Mono<Void> lockGovernanceScope(Principal principal, Scope scope) {
         return lock(principal, scope).then();
+    }
+
+    /** 按全局顺序锁定多个父范围及成员事实，供跨空间事务复核。 */
+    public Mono<Void> lockGovernanceScopes(Principal principal, Collection<Scope> scopes) {
+        var ordered = scopes.stream().distinct().sorted(Comparator.comparing(Scope::tenantId).thenComparing(Scope::workspaceId)).toList();
+        var tenants = ordered.stream().map(Scope::tenantId).distinct().toList();
+        var subject = principal.subjectId();
+        return transactions.requireWritable()
+                .thenMany(Flux.fromIterable(tenants).concatMap(this::lockTenant, 1))
+                .thenMany(Flux.fromIterable(ordered).concatMap(this::lockWorkspace, 1))
+                .thenMany(Flux.fromIterable(tenants).concatMap(tenant -> lockTenantMember(tenant, subject), 1))
+                .thenMany(Flux.fromIterable(ordered).concatMap(scope -> lockWorkspaceMember(scope, subject), 1))
+                .then();
     }
 
     Mono<LockedWorkspace> lock(Principal principal, Scope scope) {

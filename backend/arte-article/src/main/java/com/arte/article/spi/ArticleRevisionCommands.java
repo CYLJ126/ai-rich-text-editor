@@ -83,6 +83,9 @@ public interface ArticleRevisionCommands {
     Mono<CommandReceipt<SaveReceipt>> importArticle(Authentication authentication, CommandMeta meta, Scope scope, ExportFormat format,
                                                      byte[] bytes, String digest, String title, String folder, String sharingConfirmation);
 
+    Mono<CommandReceipt<SaveReceipt>> copyPublication(Authentication authentication, CommandMeta meta, Scope destination,
+                                                       String publicationId, long generation, String articleId);
+
     Mono<Issued> createDelivery(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, DeliveryMode mode,
                                 Instant expiresAt, String label, List<ItemSelection> selection, boolean allowCopy);
 

@@ -6,7 +6,6 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleRemoteImages;
-import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
@@ -14,8 +13,6 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.ResponseEntity;
@@ -30,7 +27,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 
 import static com.arte.article.contract.ArticleCollaboration.*;
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
@@ -48,20 +44,12 @@ import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 @PreAuthorize("isAuthenticated()")
 public class ArticleCollaborationController {
 
-    private final ArticleFileExchangeService files;
     private final ArticleRemoteImages remote;
-    private final ArticleActorResolver actors;
-    private final JdbcTransactionRunner tx;
     private final ArticleWritingQueries queries;
     private final ArticleRevisionCommands revisions;
 
-    public ArticleCollaborationController(ArticleFileExchangeService files, ArticleRemoteImages remote,
-                                          ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries,
-                                          ArticleRevisionCommands revisions) {
-        this.files = files;
+    public ArticleCollaborationController(ArticleRemoteImages remote, ArticleWritingQueries queries, ArticleRevisionCommands revisions) {
         this.remote = remote;
-        this.actors = actors;
-        this.tx = tx;
         this.queries = queries;
         this.revisions = revisions;
     }
@@ -397,8 +385,10 @@ public class ArticleCollaborationController {
     }
 
     @PostMapping("/publication/copy")
-    public ResultContext<?> copyPublication(@RequestHeader("Idempotency-Key") String key, @RequestBody PublicationCopy body) {
-        return mutate(actor -> files.copyPublication(actor, body.scope(), meta(key), body.publicationId(), body.generation(), body.articleId()));
+    public Mono<ResultContext<?>> copyPublication(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                                 @RequestBody PublicationCopy body) {
+        return revisions.copyPublication(authentication, meta(key), body.scope(), body.publicationId(), body.generation(), body.articleId())
+                .map(ResultContext::success);
     }
 
     public record BatchMarkdownExport(Scope scope, List<ArticleFileExchangeService.ExportSelection> items) {
@@ -502,10 +492,6 @@ public class ArticleCollaborationController {
         return revisions.changeDeliveryPolicy(authentication, meta(key), body.scope(), body.tenant(), body.expectedVersion(),
                 body.publicPublication(), body.publicFollowLatest(), body.shareLinks(),
                 body.remoteImageHosts() == null ? Set.of() : body.remoteImageHosts()).map(ResultContext::success);
-    }
-
-    private ResultContext<?> mutate(Function<TrustedActor, ?> command) {
-        return ResultContext.success(tx.required(() -> command.apply(actors.currentActorInTransaction())));
     }
 
     private static DeliveryKind kind(String channel) {

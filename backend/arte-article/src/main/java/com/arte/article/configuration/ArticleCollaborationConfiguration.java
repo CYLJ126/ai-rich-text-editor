@@ -2,7 +2,6 @@ package com.arte.article.configuration;
 
 import com.arte.article.application.*;
 import com.arte.article.infrastructure.*;
-import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.article.spi.ArticleReadSessionExchange;
@@ -88,11 +87,9 @@ class ArticleCollaborationConfiguration {
     }
 
     @Bean
-    ArticleCollaborationController articleCollaborationController(ArticleFileExchangeService files, ArticleRemoteImages remote,
-                                                                  ArticleActorResolver actors,
-                                                                  ArticlePersistenceContext context, ArticleWritingQueries queries,
-                                                                  ArticleRevisionCommands revisions) {
-        return new ArticleCollaborationController(files, remote, actors, context.transactions(), queries, revisions);
+    ArticleCollaborationController articleCollaborationController(ArticleRemoteImages remote,
+                                                                    ArticleWritingQueries queries, ArticleRevisionCommands revisions) {
+        return new ArticleCollaborationController(remote, queries, revisions);
     }
 
     @Bean
