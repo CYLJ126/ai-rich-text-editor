@@ -12,6 +12,7 @@ import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.Save;
@@ -530,6 +531,16 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
+    Mono<R2dbcWhiteboardAssets.Download> linkedCanvasAsset(Target target, ArticleWhiteboardSource.Asset asset, String kind,
+                                                          String reference, long version) {
+        return attachmentsEnabled ? whiteboardAssets.linkedDownload(target, asset, kind, reference, version)
+                : Mono.error(new ArticleFailure(NOT_FOUND));
+    }
+
+    Mono<Binary> downloadCanvasAsset(R2dbcWhiteboardAssets.Download download) {
+        return whiteboardAssets.download(download);
+    }
+
     @Override
     public Mono<CommandReceipt<ArticleCanvas.DraftReceipt>> saveCanvasDraft(Authentication authentication, CommandMeta meta,
                                                                            ArticleCanvas.SaveDraft original) {
@@ -577,7 +588,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         }));
     }
 
-    private Mono<java.util.Optional<Draft>> editableBranch(Target target, ArticleCanvas.Branch branch, String subject) {
+    Mono<java.util.Optional<Draft>> editableBranch(Target target, ArticleCanvas.Branch branch, String subject) {
         if (branch.draftId() == null) return Mono.just(java.util.Optional.empty());
         return ownDraft(target, branch.draftId(), subject).filter(draft -> "EDITING".equals(draft.draft().state()))
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).singleOptional();

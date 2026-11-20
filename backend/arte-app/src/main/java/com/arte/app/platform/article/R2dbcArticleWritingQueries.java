@@ -5,8 +5,10 @@ import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCanvasService;
+import com.arte.article.application.ArticleWhiteboardSource;
 import com.arte.article.application.ArticleWritingService;
 import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
@@ -40,7 +42,9 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -269,6 +273,76 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                     ArticleCanvasService.checkPreview(version.view(), page, size);
                     return canvases.preview(versionId, page, size).defaultIfEmpty(new ArticleCanvas.Preview("PENDING", null));
                 }));
+    }
+
+    @Override
+    public Mono<Binary> canvasSource(Authentication authentication, ArticleCanvas.Location location, String canvasId, String versionId,
+                                     boolean nativeFormat) {
+        var target = location.target();
+        return inArticle(authentication, target, principal -> articles.exactCanvasVersion(location, canvasId, versionId,
+                        principal.subjectId(), true).flatMap(version -> {
+                    var source = canvasSource(version);
+                    if (!nativeFormat || !"whiteboard".equals(source.canvasType())) {
+                        return Mono.just(new CanvasSourceDownload(source, List.of()));
+                    }
+                    return Flux.fromIterable(ArticleWhiteboardSource.validate(source.source()))
+                            .concatMap(asset -> articles.linkedCanvasAsset(target, asset, "CANVAS_VERSION", versionId, version.number()), 1)
+                            .collectList().map(assets -> new CanvasSourceDownload(source, assets));
+                })).flatMap(download -> {
+                    var source = download.source();
+                    if (!nativeFormat || !"whiteboard".equals(source.canvasType())) {
+                        return Mono.just(canvasFile(source, false, source.source().getBytes(StandardCharsets.UTF_8)));
+                    }
+                    return Flux.fromIterable(download.assets()).concatMap(asset -> articles.downloadCanvasAsset(asset)
+                                    .map(file -> Map.entry(asset.snapshot().asset().fileId(), file)), 1)
+                            .collectMap(Map.Entry::getKey, Map.Entry::getValue).publishOn(Schedulers.parallel())
+                            .map(files -> canvasFile(source, true, ArticleCanvasService.nativeWhiteboard(source,
+                                    download.assets().stream().map(asset -> asset.snapshot().asset()).toList(), files::get)));
+                });
+    }
+
+    @Override
+    public Mono<Binary> canvasAsset(Authentication authentication, ArticleCanvas.Location location, String canvasId, String versionId, String fileId) {
+        var target = location.target();
+        return inArticle(authentication, target, principal -> {
+            String subject = principal.subjectId();
+            if (location.canvasDraftId() != null) {
+                return articles.editableBranch(target, location.branch(), subject)
+                        .then(canvases.readDraft(target, subject, location.branch(), location.canvasDraftId()))
+                        .flatMap(draft -> articles.linkedCanvasAsset(target, canvasAsset(draft.source().source(), fileId),
+                                "CANVAS_DRAFT", location.canvasDraftId(), draft.version()));
+            }
+            return articles.exactCanvasVersion(location, canvasId, versionId, subject, true)
+                    .filter(version -> "whiteboard".equals(version.view().canvasType()))
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                    .flatMap(version -> articles.linkedCanvasAsset(target, canvasAsset(version.source(), fileId),
+                            "CANVAS_VERSION", versionId, version.number()));
+        }).flatMap(articles::downloadCanvasAsset);
+    }
+
+    private static ArticleWhiteboardSource.Asset canvasAsset(String source, String fileId) {
+        return ArticleWhiteboardSource.validate(source).stream().filter(asset -> asset.fileId().equals(fileId)).findFirst()
+                .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+    }
+
+    private static ArticleCanvas.Source canvasSource(ArticleCanvasStore.Version version) {
+        var view = version.view();
+        return new ArticleCanvas.Source(view.canvasType(), view.title(), version.source(), view.sourceDigest(), view.coverPage());
+    }
+
+    private static Binary canvasFile(ArticleCanvas.Source source, boolean nativeWhiteboard, byte[] bytes) {
+        String name = source.title().replaceAll("[\\p{Cntrl}/\\\\]", "_").strip();
+        String extension = "drawio".equals(source.canvasType()) ? ".drawio" : nativeWhiteboard ? ".excalidraw" : ".json";
+        return new Binary((name.isEmpty() ? "canvas" : name) + extension, "application/octet-stream", bytes);
+    }
+
+    /**
+     * 固定画布源和同一事务授权的下载素材。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 09:00 ✾
+     */
+    private record CanvasSourceDownload(ArticleCanvas.Source source, List<R2dbcWhiteboardAssets.Download> assets) {
     }
 
     @Override

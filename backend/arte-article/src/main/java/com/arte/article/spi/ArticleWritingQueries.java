@@ -1,6 +1,7 @@
 package com.arte.article.spi;
 
 import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleWriting.Draft;
 import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.DraftSummary;
@@ -32,6 +33,8 @@ public interface ArticleWritingQueries {
     Mono<ArticleCanvas.Detail> canvasDetail(Authentication authentication, ArticleCanvas.Location location);
     Mono<ArticleCanvas.Preview> canvasPreview(Authentication authentication, ArticleCanvas.Location location, String canvasId,
                                                String versionId, int page, String size);
+    Mono<Binary> canvasSource(Authentication authentication, ArticleCanvas.Location location, String canvasId, String versionId, boolean nativeFormat);
+    Mono<Binary> canvasAsset(Authentication authentication, ArticleCanvas.Location location, String canvasId, String versionId, String fileId);
     Mono<CommandReceipt<?>> canvasReceipt(Authentication authentication, Scope scope, String type, String operationKey);
 
     /**

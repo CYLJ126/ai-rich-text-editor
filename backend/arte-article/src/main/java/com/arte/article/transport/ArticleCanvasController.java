@@ -1,13 +1,11 @@
 package com.arte.article.transport;
 
-import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.contract.ArticleCanvas.*;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.spi.ArticleActorResolver;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.Scope;
@@ -19,7 +17,6 @@ import reactor.core.publisher.Mono;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.UUID;
 
@@ -39,15 +36,10 @@ import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 public class ArticleCanvasController {
 
     private static final int MAX_PREVIEW_BYTES = 8 * 1024 * 1024;
-    private final ArticleCanvasService service;
-    private final ArticleActorResolver actors;
     private final ArticleRevisionCommands revisions;
     private final ArticleWritingQueries queries;
 
-    public ArticleCanvasController(ArticleCanvasService service, ArticleActorResolver actors, ArticleRevisionCommands revisions,
-                                   ArticleWritingQueries queries) {
-        this.service = service;
-        this.actors = actors;
+    public ArticleCanvasController(ArticleRevisionCommands revisions, ArticleWritingQueries queries) {
         this.revisions = revisions;
         this.queries = queries;
     }
@@ -90,7 +82,7 @@ public class ArticleCanvasController {
     }
 
     @GetMapping("/source")
-    public ResponseEntity<byte[]> source(@RequestParam String tenantId, @RequestParam String workspaceId,
+    public Mono<ResponseEntity<byte[]>> source(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId,
                                          @RequestParam String articleId, @RequestParam long revisionNo,
                                          @RequestParam(required = false) String draftId, @RequestParam String nodeId,
                                          @RequestParam String canvasId, @RequestParam String canvasVersionId,
@@ -99,26 +91,20 @@ public class ArticleCanvasController {
             throw new IllegalArgumentException("invalid canvas source format");
         }
         Location location = location(tenantId, workspaceId, articleId, revisionNo, draftId, nodeId);
-        Source source = service.source(actors.currentActor(), location,
-                canvasId, canvasVersionId);
-        boolean diagram = "drawio".equals(source.canvasType());
-        String name = source.title().replaceAll("[\\p{Cntrl}/\\\\]", "_").strip();
-        boolean nativeWhiteboard = "whiteboard".equals(source.canvasType()) && "native".equals(format);
-        return ArticleBinaryResponse.file(new Binary((name.isEmpty() ? "canvas" : name) + (diagram ? ".drawio" : nativeWhiteboard ? ".excalidraw" : ".json"),
-                "application/octet-stream", "native".equals(format) ? service.nativeSource(actors.currentActor(), location, canvasId, canvasVersionId)
-                : source.source().getBytes(StandardCharsets.UTF_8)), null, true);
+        return queries.canvasSource(authentication, location, canvasId, canvasVersionId, "native".equals(format))
+                .map(file -> ArticleBinaryResponse.file(file, null, true));
     }
 
     @GetMapping("/asset")
-    public ResponseEntity<byte[]> asset(@RequestParam String tenantId, @RequestParam String workspaceId,
+    public Mono<ResponseEntity<byte[]>> asset(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId,
                                         @RequestParam String articleId, @RequestParam long revisionNo,
                                         @RequestParam(required = false) String draftId, @RequestParam(required = false) String nodeId,
                                         @RequestParam(required = false) String canvasDraftId,
                                         @RequestParam(required = false) String canvasId, @RequestParam(required = false) String canvasVersionId, @RequestParam String fileId) {
         Location at = new Location(new Scope(tenantId, workspaceId), articleId,
                 new Branch(draftId == null ? "FORMAL" : "DRAFT", revisionNo, draftId), nodeId, canvasDraftId);
-        return ArticleBinaryResponse.file(service.asset(actors.currentActor(),
-                at, canvasId, canvasVersionId, fileId), null, false);
+        return queries.canvasAsset(authentication, at, canvasId, canvasVersionId, fileId)
+                .map(file -> ArticleBinaryResponse.file(file, null, false));
     }
 
     @GetMapping("/preview")

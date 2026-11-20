@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.function.Function;
 
 import static com.arte.article.application.ArticleOrganizationCommands.request;
 import static com.arte.article.contract.ArticleErrorCode.*;
@@ -194,6 +195,11 @@ public final class ArticleCanvasService {
         if (!"whiteboard".equals(source.canvasType())) {
             return source.source().getBytes(StandardCharsets.UTF_8);
         }
+        return nativeWhiteboard(source, ArticleWhiteboardSource.validate(source.source()),
+                file -> asset(actor, location, canvasId, versionId, file));
+    }
+
+    public static byte[] nativeWhiteboard(Source source, List<ArticleWhiteboardSource.Asset> assets, Function<String, Binary> load) {
         JsonNode root = JSON.readTree(source.source());
         ObjectNode nativeFile = JSON.createObjectNode();
         nativeFile.put("type", "excalidraw");
@@ -202,8 +208,8 @@ public final class ArticleCanvasService {
         nativeFile.set("elements", root.path("scene").path("elements"));
         nativeFile.set("appState", root.path("scene").path("appState"));
         ObjectNode files = JSON.createObjectNode();
-        for (ArticleWhiteboardSource.Asset item : ArticleWhiteboardSource.validate(source.source())) {
-            Binary binary = asset(actor, location, canvasId, versionId, item.fileId());
+        for (ArticleWhiteboardSource.Asset item : assets) {
+            Binary binary = load.apply(item.fileId());
             ObjectNode file = JSON.createObjectNode();
             file.put("id", item.fileId());
             file.put("mimeType", binary.mediaType());

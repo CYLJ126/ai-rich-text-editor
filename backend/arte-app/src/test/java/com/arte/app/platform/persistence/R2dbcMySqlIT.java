@@ -1681,6 +1681,9 @@ class R2dbcMySqlIT {
             assertNull(fixedDetail.source());
             String previewCanvas = fixedDetail.version().canvasId();
             String previewVersion = fixedDetail.version().canvasVersionId();
+            var drawioDownload = queries.canvasSource(auth, location, previewCanvas, previewVersion, true).block(DEADLINE);
+            assertTrue(drawioDownload.name().endsWith(".drawio"));
+            assertEquals(fixedDetail.version().sourceDigest(), CanonicalJson.sha256(new String(drawioDownload.bytes(), java.nio.charset.StandardCharsets.UTF_8)));
             assertEquals("PENDING", queries.canvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail").block(DEADLINE).state());
             revisions.putCanvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail", new byte[0]).block(DEADLINE);
             var failedPreview = queries.canvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail").block(DEADLINE);
@@ -1727,12 +1730,15 @@ class R2dbcMySqlIT {
             assertEquals(replacement, db.sql("""
                             SELECT attachment_id FROM arte_article_attachment_link WHERE reference_kind = 'CANVAS_DRAFT' AND reference_id = :id
                             """).bind("id", assetDraft.value().canvasDraftId()).mapValue(String.class).one().block(DEADLINE));
+            var assetDraftLocation = new ArticleCanvas.Location(scope, article, branch, null, assetDraft.value().canvasDraftId());
+            assertArrayEquals(pixels, queries.canvasAsset(auth, assetDraftLocation, null, null, "asset").block(DEADLINE).bytes());
+            assertEquals(2, reads.get());
             var commitAsset = new com.arte.article.contract.ArticleCanvas.Commit(scope, article, branch, position,
                     assetDraft.value().canvasDraftId(), 1, 1L, null);
             var publishAssetMeta = new CommandMeta(RUN + "-publish-asset-canvas", RUN);
             var publishedAsset = revisions.commitCanvas(auth, publishAssetMeta, commitAsset).block(DEADLINE);
             assertEquals(8L, publishedAsset.value().revisionNo());
-            assertEquals(2, reads.get());
+            assertEquals(3, reads.get());
             assertEquals(CommandDeliveryEnum.REPLAYED, revisions.commitCanvas(auth, publishAssetMeta, commitAsset).block(DEADLINE).delivery());
             db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", attach.id()).then().block(DEADLINE);
             var assetBranch = new com.arte.article.contract.ArticleCanvas.Branch("FORMAL", 8, null);
@@ -1742,7 +1748,21 @@ class R2dbcMySqlIT {
             var copiedAsset = revisions.copyCanvas(auth, copyAssetMeta, copyAsset).block(DEADLINE);
             assertEquals(9L, copiedAsset.value().revisionNo());
             assertEquals(CommandDeliveryEnum.REPLAYED, revisions.copyCanvas(auth, copyAssetMeta, copyAsset).block(DEADLINE).delivery());
-            assertEquals(3, reads.get());
+            assertEquals(4, reads.get());
+            var assetCanvas = publishedAsset.value().version();
+            var canonicalWhiteboard = queries.canvasSource(auth, assetLocation, assetCanvas.canvasId(), assetCanvas.canvasVersionId(), false).block(DEADLINE);
+            assertTrue(canonicalWhiteboard.name().endsWith(".json"));
+            assertEquals(4, reads.get());
+            var nativeWhiteboard = queries.canvasSource(auth, assetLocation, assetCanvas.canvasId(), assetCanvas.canvasVersionId(), true).block(DEADLINE);
+            assertTrue(nativeWhiteboard.name().endsWith(".excalidraw"));
+            String dataUrl = canvasJson.readTree(nativeWhiteboard.bytes()).path("files").path("asset").path("dataURL").asString();
+            assertEquals("data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(pixels), dataUrl);
+            var linkedAsset = queries.canvasAsset(auth, assetLocation, assetCanvas.canvasId(), assetCanvas.canvasVersionId(), "asset").block(DEADLINE);
+            assertEquals("image/png", linkedAsset.mediaType());
+            assertArrayEquals(pixels, linkedAsset.bytes());
+            assertEquals(6, reads.get());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> queries.canvasAsset(auth, assetLocation, assetCanvas.canvasId(), assetCanvas.canvasVersionId(), "missing").block(DEADLINE)).code());
             assertEquals(2L, db.sql("""
                             SELECT COUNT(*) FROM arte_article_attachment_link WHERE reference_kind = 'CANVAS_VERSION'
                              AND attachment_id = :asset AND reference_id IN (:ids)
@@ -1757,6 +1777,9 @@ class R2dbcMySqlIT {
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> queries.canvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail").block(DEADLINE)).code());
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> queries.canvasSource(auth, assetLocation, assetCanvas.canvasId(), assetCanvas.canvasVersionId(), true).block(DEADLINE)).code());
+            assertEquals(6, reads.get());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> revisions.validateCanvasSource(auth, target, branch, badSource).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,

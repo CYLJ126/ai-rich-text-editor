@@ -2,6 +2,7 @@ package com.arte.app.platform.article;
 
 import com.arte.article.application.ArticleAttachmentService;
 import com.arte.article.application.ArticleWhiteboardSource.Asset;
+import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticlePrivateObjectStore;
@@ -66,6 +67,21 @@ final class R2dbcWhiteboardAssets {
                 });
     }
 
+    Mono<Download> linkedDownload(Target target, Asset asset, String kind, String reference, long version) {
+        return scoped(target, """
+                        SELECT attachment_id FROM arte_article_attachment_link WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND article_id = :article AND reference_kind = :kind AND reference_id = :reference
+                          AND reference_version = :version AND attachment_id = :attachment LIMIT 1
+                        """).bind("kind", kind).bind("reference", reference).bind("version", version).bind("attachment", asset.attachmentId())
+                .mapValue(String.class).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .then(Mono.defer(() -> lockAsset(target, asset, true))).flatMap(row -> readParts(asset, row.storage())
+                        .map(parts -> new Download(row.name(), new Snapshot(asset, row.descriptor().version(), row.storage(), row.payload(), parts))));
+    }
+
+    Mono<Binary> download(Download download) {
+        return bytes(download.snapshot()).map(payload -> new Binary(download.name(), download.snapshot().asset().mediaType(), payload));
+    }
+
     Mono<Void> bind(Principal principal, WorkspaceSnapshot workspace, Target article, Target inherited,
                     String kind, String id, long version, List<Proof> proofs) {
         return Flux.fromIterable(proofs).concatMap(proof -> lockAsset(article, proof.asset(), false).flatMap(row -> {
@@ -87,7 +103,7 @@ final class R2dbcWhiteboardAssets {
 
     private Mono<AssetRow> lockAsset(Target target, Asset asset, boolean payload) {
         return database.sql("""
-                        SELECT owner_id, media_type, byte_size, digest, version, storage_state, %s AS bytes
+                        SELECT owner_id, file_name, media_type, byte_size, digest, version, storage_state, %s AS bytes
                         FROM arte_article_attachment WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id AND state = 'READY' FOR UPDATE
                         """.formatted(payload ? "payload" : "NULL")).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
                 .bind("id", asset.attachmentId()).map((row, metadata) -> {
@@ -98,7 +114,8 @@ final class R2dbcWhiteboardAssets {
                     var descriptor = new ResourceDescriptor(new ResourceRef(target.scope().tenantId(), ARTICLE_ATTACHMENT, asset.attachmentId()),
                             new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, target.scope().tenantId(), target.scope().workspaceId()),
                             "READY", row.get("version", Long.class), row.get("owner_id", String.class));
-                    return new AssetRow(descriptor, row.get("storage_state", String.class), payload ? row.get("bytes", byte[].class) : null);
+                    return new AssetRow(descriptor, row.get("file_name", String.class), row.get("storage_state", String.class),
+                            payload ? row.get("bytes", byte[].class) : null);
                 }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
@@ -190,7 +207,7 @@ final class R2dbcWhiteboardAssets {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/19 21:16 ✾
      */
-    private record AssetRow(ResourceDescriptor descriptor, String storage, byte[] payload) {
+    private record AssetRow(ResourceDescriptor descriptor, String name, String storage, byte[] payload) {
     }
 
     /**
@@ -203,6 +220,15 @@ final class R2dbcWhiteboardAssets {
         boolean usesObjectStore() {
             return "EXTERNAL".equals(storage) || parts.stream().anyMatch(part -> part.payload() == null);
         }
+    }
+
+    /**
+     * 固定画布附件的文件名和事务内读取的字节索引。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 08:59 ✾
+     */
+    record Download(String name, Snapshot snapshot) {
     }
 
     /**
