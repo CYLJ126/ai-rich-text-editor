@@ -1630,6 +1630,63 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     @Override
+    public Mono<Issued> updateDelivery(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind,
+                                      String id, long expected, DeliveryMode mode, List<ItemSelection> selection, String itemId) {
+        ArticleContracts.resourceId(id);
+        ArticleContracts.version(expected);
+        if (itemId != null) ArticleContracts.resourceId(itemId);
+        ArticleDeliveryService.validateSelection(source, DeliveryMode.FIXED, selection);
+        String command = "article:delivery:update";
+        String digest = DefaultCommandExecutor.digest(
+                ArticleDeliveryService.changeFields(source, kind, id, expected, "update", mode, selection, itemId, null));
+        var scope = source.scope();
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    command, meta.operationKey());
+            return access.currentWorkspace(principal, scope)
+                    .flatMap(snapshot -> requireDeliveryChange(principal, snapshot, source, kind).thenReturn(snapshot))
+                    .flatMap(snapshot -> receipts.findCurrent(identity).flatMap(stored -> replayDeliveryReceipt(stored, source, kind, id, digest, meta))
+                            .switchIfEmpty(Mono.defer(() -> applyDeliveryUpdate(principal, snapshot, source, kind, id, expected,
+                                    mode, selection, identity, meta, digest))))
+                    .map(receipt -> new Issued(receipt, null));
+        }));
+    }
+
+    private Mono<CommandReceipt<Delivery>> applyDeliveryUpdate(Principal principal, WorkspaceSnapshot snapshot, Container source,
+            DeliveryKind kind, String id, long expected, DeliveryMode mode, List<ItemSelection> selection,
+            CommandIdentity identity, CommandMeta meta, String digest) {
+        return lockedDelivery(source, kind, id).flatMap(previous -> {
+            if (previous.version() != expected || !"ACTIVE".equals(previous.state())) {
+                return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+            }
+            if (snapshot.workspace().state() != WorkspaceStateEnum.ACTIVE) return Mono.error(new ArticleFailure(NOT_FOUND));
+            Instant now = PlatformTimes.businessNow(clock);
+            var scope = source.scope();
+            long version = Math.incrementExact(expected);
+            ArticleContracts.version(version);
+            long generation = Math.incrementExact(previous.contentGeneration());
+            var next = new Delivery(id, source, kind, previous.mode(), previous.state(), version, generation, previous.expiresAt(),
+                    previous.label(), now, null, List.of(), false, previous.allowCopy());
+            String operation = ids.nextId();
+            return deliveryPolicies.read(scope, true).doOnNext(policy -> ArticleDeliveryService.requireDeliveryRules(
+                            policy.effective(), kind, Objects.requireNonNullElse(mode, previous.mode()), previous.expiresAt(), now, false))
+                    .then(changedOne(deliveryKey(source, kind, id, """
+                            UPDATE arte_article_delivery SET published_at = CASE WHEN kind = 'PUBLICATION' THEN :now ELSE published_at END,
+                                version = :version, content_generation = :generation, mode_epoch = mode_epoch + 1, updated_at = :now
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND source_kind = :sourceKind AND source_id = :source
+                              AND kind = :kind AND id = :id AND version = :expected AND state = 'ACTIVE'
+                            """).bind("now", now).bind("version", version).bind("generation", generation).bind("expected", expected)))
+                    .then(writeDeliverySnapshot(principal, snapshot, next, selection))
+                    .then(kind == DeliveryKind.PUBLICATION ? projections.publicDelivery(scope, id, version, now) : Mono.empty())
+                    .then(audit(scope, identity.actorSubjectId(), identity.commandType(), operation, id, now, meta))
+                    .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), identity.commandType(), 1,
+                            version, now, Map.of("resourceId", id)))))
+                    .then(Mono.defer(() -> save(identity, digest, meta, operation, now, DELIVERY_RESULT, next, version)));
+        });
+    }
+
+    @Override
     public Mono<Issued> changeDeliverySettings(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, String id,
                                                long expected, String operation, DeliveryMode mode, List<ItemSelection> selection,
                                                String itemId, Boolean allowCopy) {

@@ -3671,7 +3671,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void reactiveDeliveryCreationPublishesAuthorizedSnapshotDerivativesAndOneTimeSecret() throws java.io.IOException {
+    void reactiveDeliveryWritesPublishAndReplaceAuthorizedSnapshots() throws java.io.IOException {
         var clock = Clock.fixed(Instant.parse("2026-11-20T00:00:00Z"), java.time.ZoneOffset.UTC);
         var json = new PlatformJson();
         var provider = new RbacIdentityProvider(null, null, null,
@@ -3763,6 +3763,37 @@ class R2dbcMySqlIT {
             assertEquals(2L, db.sql("""
                             SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'article:delivery:created' AND id IN (:events)
                             """).bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+            service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-revise-public-source", RUN), scope, article, 1,
+                    ArticleContracts.SaveReason.MANUAL_SAVE, "新固定修订", ResourceAclIntegrationTest.articleDocument("新正文"))).block(DEADLINE);
+            var replacement = List.of(new com.arte.article.contract.ArticleCollaboration.ItemSelection(article, 2, null));
+            var update = new CommandMeta(RUN + "-replace-publication", RUN);
+            assertEquals("replace rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.updateDelivery(auth, update, source, publication, published.id(), 0, null, replacement, null)
+                            .then(Mono.error(new IllegalStateException("replace rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(1L, sessions.content(publication, published.id(), null).block(DEADLINE).contentGeneration());
+            assertArrayEquals(asset.bytes(), sessions.publicAttachment(publication, published.id(), null, 1, article, attachment.id())
+                    .block(DEADLINE).bytes());
+            var updated = service.updateDelivery(auth, update, source, publication, published.id(), 0, null, replacement, null)
+                    .block(DEADLINE).receipt();
+            assertEquals(2L, updated.value().contentGeneration());
+            assertTrue(updated.value().allowCopy());
+            var newest = sessions.content(publication, published.id(), null).block(DEADLINE);
+            assertEquals(2L, newest.items().getFirst().revisionNo());
+            assertEquals("新固定修订", newest.items().getFirst().title());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    sessions.publicAttachment(publication, published.id(), null, 1, article, attachment.id()).block(DEADLINE)).code());
+            assertEquals(1L, db.sql("SELECT source_version FROM arte_article_search_work WHERE kind = 'PUBLIC' AND resource_id = :id")
+                    .bind("id", published.id()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.updateDelivery(auth, update, source, publication, published.id(), 0,
+                    null, replacement, null).block(DEADLINE).receipt().delivery());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.updateDelivery(auth, new CommandMeta(RUN + "-stale-update", RUN), source, publication,
+                            published.id(), 0, null, replacement, null).block(DEADLINE)).code());
+            service.updateDelivery(auth, new CommandMeta(RUN + "-replace-link", RUN), source, link, shareId, 0, null,
+                    replacement, null).block(DEADLINE);
+            var readWithOldSession = sessions.content(link, shareId, session.value()).block(DEADLINE);
+            assertEquals(2L, readWithOldSession.contentGeneration());
+            assertEquals(2L, readWithOldSession.items().getFirst().revisionNo());
         } finally {
             var tenant = scope.tenantId();
             db.sql("DELETE FROM arte_article_link_session WHERE delivery_id IN (SELECT id FROM arte_article_delivery WHERE tenant_id = :tenant)")

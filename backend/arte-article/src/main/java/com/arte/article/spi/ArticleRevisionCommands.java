@@ -73,6 +73,9 @@ public interface ArticleRevisionCommands {
     Mono<Issued> createDelivery(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, DeliveryMode mode,
                                 Instant expiresAt, String label, List<ItemSelection> selection, boolean allowCopy);
 
+    Mono<Issued> updateDelivery(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, String id,
+                                long expected, DeliveryMode mode, List<ItemSelection> selection, String itemId);
+
     Mono<Issued> changeDeliverySettings(Authentication authentication, CommandMeta meta, Container source, DeliveryKind kind, String id,
                                         long expected, String operation, DeliveryMode mode, List<ItemSelection> selection,
                                         String itemId, Boolean allowCopy);

@@ -48,7 +48,6 @@ import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 @PreAuthorize("isAuthenticated()")
 public class ArticleCollaborationController {
 
-    private final ArticleDeliveryService deliveries;
     private final ArticleFileExchangeService files;
     private final ArticleRemoteImages remote;
     private final ArticleActorResolver actors;
@@ -56,10 +55,9 @@ public class ArticleCollaborationController {
     private final ArticleWritingQueries queries;
     private final ArticleRevisionCommands revisions;
 
-    public ArticleCollaborationController(ArticleDeliveryService deliveries, ArticleFileExchangeService files, ArticleRemoteImages remote,
+    public ArticleCollaborationController(ArticleFileExchangeService files, ArticleRemoteImages remote,
                                           ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries,
                                           ArticleRevisionCommands revisions) {
-        this.deliveries = deliveries;
         this.files = files;
         this.remote = remote;
         this.actors = actors;
@@ -461,13 +459,13 @@ public class ArticleCollaborationController {
                 .map(issued -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(ResultContext.success(issued)));
     }
 
-    /** 更新交付内容、凭据或状态。 */
-    @PostMapping({"/{channel:publication}/{operation:update}", "/sharing/{channel:links}/{operation:update}"})
-    public ResponseEntity<ResultContext<?>> changeDelivery(@PathVariable String channel, @PathVariable String operation,
-                                                           @RequestHeader("Idempotency-Key") String key, @RequestBody DeliveryChange body) {
-        ResultContext<?> result = mutate(actor -> deliveries.change(actor, meta(key), body.source(), kind(channel), body.id(),
-                body.expectedVersion(), operation, body.mode(), list(body.items()), body.itemId(), body.allowCopy()));
-        return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(result);
+    /** 以选定修订替换当前交付快照。 */
+    @PostMapping({"/{channel:publication}/update", "/sharing/{channel:links}/update"})
+    public Mono<ResponseEntity<ResultContext<?>>> updateDelivery(Authentication authentication, @PathVariable String channel,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody DeliveryChange body) {
+        return revisions.updateDelivery(authentication, meta(key), body.source(), kind(channel), body.id(),
+                        body.expectedVersion(), body.mode(), list(body.items()), body.itemId())
+                .map(issued -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(ResultContext.success(issued)));
     }
 
     /** 更新跟随模式、分享凭据或公开发布的复制许可。 */
