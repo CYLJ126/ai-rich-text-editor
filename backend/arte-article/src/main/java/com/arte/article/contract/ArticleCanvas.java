@@ -164,6 +164,15 @@ public final class ArticleCanvas {
                          String draftEditorInstance, List<DraftSummary> drafts, boolean editable) {
     }
 
+    /**
+     * 固定画布版本的静态预览状态和已生成的 PNG。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 08:55 ✾
+     */
+    public record Preview(String state, byte[] png) {
+    }
+
     public record CommitReceipt(String articleId, long articleVersion, long revisionNo, String draftId,
                                 Long draftRevision, String nodeId, VersionView version, boolean unchanged) {
     }

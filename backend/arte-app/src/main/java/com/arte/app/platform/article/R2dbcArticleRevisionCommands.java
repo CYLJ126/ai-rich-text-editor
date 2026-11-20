@@ -18,6 +18,7 @@ import com.arte.article.contract.ArticleContracts.Save;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
 import com.arte.article.contract.ArticleWriting.Draft;
@@ -492,6 +493,41 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private boolean canvasSourceEnabled(ArticleCanvas.Source source) {
         return canvasEnabled && (!"whiteboard".equals(source.canvasType()) || handwritingEnabled);
+    }
+
+    @Override
+    public Mono<Void> putCanvasPreview(Authentication authentication, ArticleCanvas.Location location, String canvasId, String versionId,
+                                       int page, String size, byte[] supplied) {
+        if (!canvasEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        var actor = identities.requireCurrentActor(authentication);
+        var target = location.target();
+        var normalized = supplied.length == 0 ? Mono.just(supplied)
+                : Mono.fromCallable(() -> ArticleCanvasService.previewPng(supplied, size)).subscribeOn(Schedulers.parallel());
+        return transactions.required(() -> actor.flatMap(current -> readableActions(current.actor().principal(), target, List.of(ARTICLE_EDIT)))
+                        .filter(actions -> actions.contains(ARTICLE_EDIT))
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED))).then())
+                .then(normalized)
+                .flatMap(png -> transactions.required(() -> actor.flatMap(current -> {
+                    var principal = current.actor().principal();
+                    return access.requireReadAndEdit(principal, target)
+                            .then(exactCanvasVersion(location, canvasId, versionId, principal.subjectId(), false))
+                            .flatMap(version -> {
+                                ArticleCanvasService.checkPreview(version.view(), page, size);
+                                return canvasStore.savePreview(versionId, page, size, png, PlatformTimes.businessNow(clock));
+                            });
+                })));
+    }
+
+    Mono<ArticleCanvasStore.Version> exactCanvasVersion(ArticleCanvas.Location location, String canvasId, String versionId,
+                                                       String subject, boolean includeSource) {
+        var target = location.target();
+        var branch = location.branch();
+        return editableBranch(target, branch, subject)
+                .filter(draft -> draft.isEmpty() || draft.get().draft().draftRevision() == branch.revisionNo())
+                .flatMap(ignored -> canvasStore.linked(target, branch, location.nodeId(), versionId))
+                .filter(Boolean::booleanValue).flatMap(ignored -> canvasStore.version(target, versionId, includeSource))
+                .filter(version -> version.view().canvasId().equals(canvasId))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
     @Override

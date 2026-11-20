@@ -1679,6 +1679,22 @@ class R2dbcMySqlIT {
             assertEquals(appliedCanvas.value().version(), fixedDetail.version());
             assertEquals(appliedCanvas.value().nodeId(), fixedDetail.targetNode().nodeId());
             assertNull(fixedDetail.source());
+            String previewCanvas = fixedDetail.version().canvasId();
+            String previewVersion = fixedDetail.version().canvasVersionId();
+            assertEquals("PENDING", queries.canvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail").block(DEADLINE).state());
+            revisions.putCanvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail", new byte[0]).block(DEADLINE);
+            var failedPreview = queries.canvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail").block(DEADLINE);
+            assertEquals("FAILED", failedPreview.state());
+            assertNull(failedPreview.png());
+            Mono.when(revisions.putCanvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail", pixels),
+                    revisions.putCanvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail", new byte[0])).block(DEADLINE);
+            var readyPreview = queries.canvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail").block(DEADLINE);
+            assertEquals("READY", readyPreview.state());
+            assertEquals(1, javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(readyPreview.png())).getWidth());
+            revisions.putCanvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail", new byte[0]).block(DEADLINE);
+            assertArrayEquals(readyPreview.png(), queries.canvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail").block(DEADLINE).png());
+            assertThrows(IllegalArgumentException.class,
+                    () -> queries.canvasPreview(auth, location, previewCanvas, previewVersion, 2, "thumbnail").block(DEADLINE));
             var copy = new com.arte.article.contract.ArticleCanvas.Copy(location, scope, article, sourceBranch, position);
             var copyMeta = new CommandMeta(RUN + "-canvas-copy", RUN);
             var copied = revisions.copyCanvas(auth, copyMeta, copy).block(DEADLINE);
@@ -1738,6 +1754,8 @@ class R2dbcMySqlIT {
                             """).bind("article", article).bind("node", appliedCanvas.value().nodeId()).then().block(DEADLINE);
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND,
                     assertThrows(ArticleFailure.class, () -> queries.canvasDetail(auth, location).block(DEADLINE)).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> queries.canvasPreview(auth, location, previewCanvas, previewVersion, 1, "thumbnail").block(DEADLINE)).code());
             db.sql("UPDATE arte_article_folder_membership SET generation = 2 WHERE article_id = :article").bind("article", article).then().block(DEADLINE);
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
                     () -> revisions.validateCanvasSource(auth, target, branch, badSource).block(DEADLINE)).code());
@@ -1763,6 +1781,10 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key IN (:key, :attachment)").bind("key", key)
                             .bind("attachment", attachmentKey).then())
                     .then(db.sql("DELETE FROM arte_article_delivery_candidate WHERE delivery_id = :id").bind("id", delivery).then())
+                    .then(db.sql("""
+                            DELETE p FROM arte_article_canvas_preview p JOIN arte_article_canvas_version v ON v.id = p.canvas_version_id
+                            JOIN arte_article_canvas c ON c.id = v.canvas_id WHERE c.tenant_id = :tenant AND c.article_id = :article
+                            """).bind("tenant", scope.tenantId()).bind("article", article).then())
                     .then(db.sql("DELETE FROM arte_article_canvas_link WHERE article_id = :id").bind("id", article).then())
                     .then(db.sql("""
                             DELETE v FROM arte_article_canvas_version v JOIN arte_article_canvas c ON c.id = v.canvas_id WHERE c.tenant_id = :tenant

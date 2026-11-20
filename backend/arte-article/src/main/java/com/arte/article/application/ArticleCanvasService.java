@@ -219,12 +219,11 @@ public final class ArticleCanvasService {
         return bytes;
     }
 
-    public ArticleCanvasStore.Preview preview(TrustedActor actor, Location location, String canvasId, String versionId,
-                                              int page, String size) {
+    public Preview preview(TrustedActor actor, Location location, String canvasId, String versionId, int page, String size) {
         return tx.readOnly(() -> {
             var version = exact(actor, location, canvasId, versionId, false).view();
             checkPreview(version, page, size);
-            return store.preview(versionId, page, size).orElse(new ArticleCanvasStore.Preview("PENDING", null));
+            return store.preview(versionId, page, size).orElse(new Preview("PENDING", null));
         });
     }
 
@@ -236,7 +235,7 @@ public final class ArticleCanvasService {
         if (!commands.allows(actor, target.scope(), ArticleCollaborationService.ref(target), ARTICLE_EDIT)) {
             throw new ArticleFailure(ACCESS_DENIED);
         }
-        byte[] png = supplied.length == 0 ? null : ArticleCanvasPreview.png(supplied, size);
+        byte[] png = supplied.length == 0 ? null : previewPng(supplied, size);
         commands.guarded(actor, editGates(target), () -> {
             var version = exact(actor, location, canvasId, versionId, false).view();
             checkPreview(version, page, size);
@@ -249,7 +248,11 @@ public final class ArticleCanvasService {
         });
     }
 
-    private static void checkPreview(VersionView version, int page, String size) {
+    public static byte[] previewPng(byte[] bytes, String size) {
+        return ArticleCanvasPreview.png(bytes, size);
+    }
+
+    public static void checkPreview(VersionView version, int page, String size) {
         if (page < 1 || page > version.pages().size() || !List.of("thumbnail", "large").contains(size)) {
             throw new IllegalArgumentException("invalid preview request");
         }

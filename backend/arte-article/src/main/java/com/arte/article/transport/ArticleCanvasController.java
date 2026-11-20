@@ -122,30 +122,30 @@ public class ArticleCanvasController {
     }
 
     @GetMapping("/preview")
-    public ResponseEntity<byte[]> preview(@RequestParam String tenantId, @RequestParam String workspaceId,
+    public Mono<ResponseEntity<byte[]>> preview(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId,
                                           @RequestParam String articleId, @RequestParam long revisionNo,
                                           @RequestParam(required = false) String draftId, @RequestParam String nodeId,
                                           @RequestParam String canvasId, @RequestParam String canvasVersionId,
                                           @RequestParam int page, @RequestParam String size) {
-        var preview = service.preview(actors.currentActor(), location(tenantId, workspaceId, articleId, revisionNo, draftId, nodeId),
-                canvasId, canvasVersionId, page, size);
-        if ("FAILED".equals(preview.state())) throw new ArticleFailure(CANVAS_PREVIEW_FAILED);
-        if (preview.png() == null)
-            return ResponseEntity.accepted().header("Retry-After", "3").header("Cache-Control", "no-store").build();
-        return ArticleBinaryResponse.file(new Binary("canvas.png", "image/png", preview.png()), null, false);
+        return queries.canvasPreview(authentication, location(tenantId, workspaceId, articleId, revisionNo, draftId, nodeId),
+                canvasId, canvasVersionId, page, size).map(preview -> {
+            if ("FAILED".equals(preview.state())) throw new ArticleFailure(CANVAS_PREVIEW_FAILED);
+            if (preview.png() == null)
+                return ResponseEntity.accepted().header("Retry-After", "3").header("Cache-Control", "no-store").build();
+            return ArticleBinaryResponse.file(new Binary("canvas.png", "image/png", preview.png()), null, false);
+        });
     }
 
     @PostMapping(path = "/previews/retry", consumes = "application/octet-stream")
-    public ResultContext<?> preview(@RequestParam String tenantId, @RequestParam String workspaceId,
+    public Mono<ResultContext<?>> preview(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId,
                                     @RequestParam String articleId, @RequestParam long revisionNo,
                                     @RequestParam(required = false) String draftId, @RequestParam String nodeId,
                                     @RequestParam String canvasId, @RequestParam String canvasVersionId,
                                     @RequestParam int page, @RequestParam String size, HttpServletRequest request) throws IOException {
         byte[] png = request.getInputStream().readNBytes(MAX_PREVIEW_BYTES + 1);
         if (png.length > MAX_PREVIEW_BYTES) throw new ArticleFailure(LIMIT_EXCEEDED);
-        service.putPreview(actors.currentActor(), location(tenantId, workspaceId, articleId, revisionNo, draftId, nodeId),
-                canvasId, canvasVersionId, page, size, png);
-        return ResultContext.success();
+        return revisions.putCanvasPreview(authentication, location(tenantId, workspaceId, articleId, revisionNo, draftId, nodeId),
+                canvasId, canvasVersionId, page, size, png).then(Mono.fromSupplier(ResultContext::success));
     }
 
     private static Location location(String tenant, String workspace, String article, long revision, String draft, String node) {

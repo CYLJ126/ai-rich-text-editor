@@ -15,6 +15,7 @@ import java.util.List;
 
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.infrastructure.ArticleCanvasStore.RENDERER_VERSION;
 
 /**
  * 在文章事务内读取画布、锁定草稿、写入版本并绑定分支。
@@ -94,6 +95,40 @@ final class R2dbcArticleCanvasWriteStore {
                           AND branch_id = :branch AND branch_revision = :revision AND node_id = :node AND canvas_version_id = :version
                         """).bind("branch", branch.key()).bind("revision", branch.revisionNo()).bind("node", node)
                 .bind("version", canvasVersion).mapValue(String.class).one().hasElement();
+    }
+
+    Mono<ArticleCanvas.Preview> preview(String version, int page, String size) {
+        return previewKey("""
+                        SELECT state, png FROM arte_article_canvas_preview WHERE canvas_version_id = :version
+                          AND page_no = :page AND size_kind = :size AND renderer_version = :renderer
+                        """, version, page, size)
+                .map((row, metadata) -> new ArticleCanvas.Preview(row.get("state", String.class), row.get("png", byte[].class))).one();
+    }
+
+    Mono<Void> savePreview(String version, int page, String size, byte[] png, Instant time) {
+        return database.sql("SELECT id FROM arte_article_canvas_version WHERE id = :id FOR UPDATE").bind("id", version)
+                .mapValue(String.class).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .then(previewKey("""
+                        SELECT state FROM arte_article_canvas_preview WHERE canvas_version_id = :version
+                          AND page_no = :page AND size_kind = :size AND renderer_version = :renderer FOR UPDATE
+                        """, version, page, size).mapValue(String.class).one().singleOptional())
+                .flatMap(current -> {
+                    if (current.filter("READY"::equals).isPresent()) return Mono.empty();
+                    String sql = current.isPresent() ? """
+                            UPDATE arte_article_canvas_preview SET png = :png, state = :state, updated_at = :now
+                            WHERE canvas_version_id = :version AND page_no = :page AND size_kind = :size AND renderer_version = :renderer
+                            """ : """
+                            INSERT INTO arte_article_canvas_preview (canvas_version_id, page_no, size_kind, renderer_version, png, state, updated_at)
+                            VALUES (:version, :page, :size, :renderer, :png, :state, :now)
+                            """;
+                    boolean ready = png.length != 0;
+                    var statement = previewKey(sql, version, page, size).bind("state", ready ? "READY" : "FAILED").bind("now", time);
+                    return (ready ? statement.bind("png", png) : statement.bindNull("png", byte[].class)).then();
+                });
+    }
+
+    private DatabaseClient.GenericExecuteSpec previewKey(String sql, String version, int page, String size) {
+        return database.sql(sql).bind("version", version).bind("page", page).bind("size", size).bind("renderer", RENDERER_VERSION);
     }
 
     Mono<Long> nextVersion(Target target, String canvasId) {

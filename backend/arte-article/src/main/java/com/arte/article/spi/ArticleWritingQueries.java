@@ -30,6 +30,8 @@ public interface ArticleWritingQueries {
     Mono<List<DraftSummary>> drafts(Authentication authentication, Target target);
     Mono<CommandReceipt<?>> receipt(Authentication authentication, Scope scope, String type, String operationKey);
     Mono<ArticleCanvas.Detail> canvasDetail(Authentication authentication, ArticleCanvas.Location location);
+    Mono<ArticleCanvas.Preview> canvasPreview(Authentication authentication, ArticleCanvas.Location location, String canvasId,
+                                               String versionId, int page, String size);
     Mono<CommandReceipt<?>> canvasReceipt(Authentication authentication, Scope scope, String type, String operationKey);
 
     /**

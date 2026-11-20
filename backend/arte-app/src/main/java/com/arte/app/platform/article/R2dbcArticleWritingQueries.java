@@ -262,6 +262,16 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     @Override
+    public Mono<ArticleCanvas.Preview> canvasPreview(Authentication authentication, ArticleCanvas.Location location, String canvasId,
+                                                     String versionId, int page, String size) {
+        return inArticle(authentication, location.target(), principal ->
+                articles.exactCanvasVersion(location, canvasId, versionId, principal.subjectId(), false).flatMap(version -> {
+                    ArticleCanvasService.checkPreview(version.view(), page, size);
+                    return canvases.preview(versionId, page, size).defaultIfEmpty(new ArticleCanvas.Preview("PENDING", null));
+                }));
+    }
+
+    @Override
     public Mono<CommandReceipt<?>> canvasReceipt(Authentication authentication, Scope scope, String type, String operationKey) {
         ArticleCanvasService.requireReceiptType(type);
         return authenticated(authentication, principal -> findReceipt(principal, scope, type, operationKey).flatMap(stored -> {

@@ -45,9 +45,6 @@ public final class ArticleCanvasStore {
     public record Version(VersionView view, long number, String source) {
     }
 
-    public record Preview(String state, byte[] png) {
-    }
-
     public List<DraftSummary> drafts(Target target, String branch, String subject) {
         return jdbc.query("SELECT id,target_node,base_revision,draft_version,source_digest,updated_at,canvas_type,title"
                         + DRAFTS + " AND branch_id=? AND subject_id=? ORDER BY updated_at DESC,id DESC LIMIT 50",
