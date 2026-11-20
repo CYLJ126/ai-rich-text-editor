@@ -20,6 +20,8 @@ import com.arte.article.contract.ArticleOrganization.Position;
 import com.arte.article.contract.ArticleOrganization.Positions;
 import com.arte.article.contract.ArticleOrganization.Tags;
 import com.arte.article.contract.ArticleOrganization.Folder;
+import com.arte.article.contract.ArticleOrganization.Restriction;
+import com.arte.article.contract.ArticleOrganization.RestrictionMode;
 import com.arte.article.contract.ArticleOrganization.DropPlacement;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
@@ -48,6 +50,9 @@ public interface ArticleRevisionCommands {
 
     Mono<CommandReceipt<SaveReceipt>> copyArticle(Authentication authentication, CommandMeta meta, Target source, long revision,
                                                    String folderId, String title, String sharingConfirmation);
+
+    Mono<CommandReceipt<Restriction>> restrict(Authentication authentication, CommandMeta meta, Target target, RestrictionMode mode,
+                                                List<String> subjects, long expected, long expectedAcl);
 
     Mono<CommandReceipt<Folder>> createFolder(Authentication authentication, CommandMeta meta, Scope scope, String name, String parentId, long rank);
 

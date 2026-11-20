@@ -1740,6 +1740,43 @@ class R2dbcMySqlIT {
             var reachable = queries.detachedCatalog(otherAuth, null, 30).block(DEADLINE);
             assertTrue(reachable.folders().isEmpty());
             assertTrue(reachable.articles().isEmpty());
+            var beforeRestriction = queries.restriction(auth, target).block(DEADLINE);
+            var restrictionMeta = new CommandMeta(RUN + "-restrict-article", RUN);
+            var restrictionMode = com.arte.article.contract.ArticleOrganization.RestrictionMode.DENY_LIST;
+            var allowList = com.arte.article.contract.ArticleOrganization.RestrictionMode.ALLOW_LIST;
+            assertEquals(com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED, assertThrows(ArticleFailure.class, () ->
+                    service.restrict(auth, restrictionMeta, target, restrictionMode, List.of(subject),
+                            beforeRestriction.articleVersion(), beforeRestriction.aclVersion()).block(DEADLINE)).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED, assertThrows(ArticleFailure.class, () ->
+                    service.restrict(auth, restrictionMeta, target, allowList, List.of(other),
+                            beforeRestriction.articleVersion(), beforeRestriction.aclVersion()).block(DEADLINE)).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    service.restrict(auth, restrictionMeta, target, restrictionMode, List.of("nonexistent-restriction-subject"),
+                            beforeRestriction.articleVersion(), beforeRestriction.aclVersion()).block(DEADLINE)).code());
+            assertEquals("restriction rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.restrict(auth, restrictionMeta, target, restrictionMode, List.of(other),
+                                    beforeRestriction.articleVersion(), beforeRestriction.aclVersion())
+                            .then(Mono.error(new IllegalStateException("restriction rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(beforeRestriction, queries.restriction(auth, target).block(DEADLINE));
+            var restricted = service.restrict(auth, restrictionMeta, target, restrictionMode, List.of(other, other),
+                    beforeRestriction.articleVersion(), beforeRestriction.aclVersion()).block(DEADLINE);
+            assertEquals(List.of(other), restricted.value().subjects());
+            assertEquals(beforeRestriction.articleVersion() + 1, restricted.value().articleVersion());
+            assertEquals(beforeRestriction.aclVersion() + 1, restricted.value().aclVersion());
+            assertEquals(restricted.value(), queries.restriction(auth, target).block(DEADLINE));
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.restrict(auth, restrictionMeta, target, restrictionMode, List.of(other),
+                    beforeRestriction.articleVersion(), beforeRestriction.aclVersion()).block(DEADLINE).delivery());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    queries.get(otherAuth, target).block(DEADLINE)).code());
+            var clearMode = com.arte.article.contract.ArticleOrganization.RestrictionMode.UNRESTRICTED;
+            var cleared = service.restrict(auth, new CommandMeta(RUN + "-clear-article-restriction", RUN), target, clearMode, List.of(),
+                    restricted.value().articleVersion(), restricted.value().aclVersion()).block(DEADLINE);
+            assertTrue(cleared.value().subjects().isEmpty());
+            assertEquals(article, queries.get(otherAuth, target).block(DEADLINE).article().articleId());
+            var noop = service.restrict(auth, new CommandMeta(RUN + "-noop-article-restriction", RUN), target, clearMode, List.of(),
+                    cleared.value().articleVersion(), cleared.value().aclVersion()).block(DEADLINE);
+            assertEquals(cleared.value(), noop.value());
+            assertEquals(0L, countOrganizationRows("arte_platform_audit", "operation_id", noop.operationId()));
 
             scopeSql(scope, """
                     UPDATE arte_platform_workspace_member SET state = 1

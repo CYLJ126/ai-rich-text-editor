@@ -72,6 +72,7 @@ import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalKindEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
+import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessRequest;
@@ -132,6 +133,7 @@ import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
+import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
 import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleCollaboration.COMMENT_RESULT;
@@ -571,6 +573,116 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                 WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article ORDER BY subject_id FOR UPDATE
                                 """).mapValue(String.class).all().collectList().map(subjects -> new Restriction(current.articleId(),
                                 current.mode(), List.copyOf(subjects), current.articleVersion(), current.aclVersion())));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Restriction>> restrict(Authentication authentication, CommandMeta meta, Target target, RestrictionMode mode,
+                                                       List<String> subjects, long expected, long expectedAcl) {
+        Objects.requireNonNull(mode);
+        ArticleContracts.version(expected);
+        ArticleContracts.version(expectedAcl);
+        if (subjects.size() > 100 || mode == RestrictionMode.UNRESTRICTED && !subjects.isEmpty()) {
+            return Mono.error(new IllegalArgumentException("invalid restriction list"));
+        }
+        var selected = subjects.stream().distinct().sorted().toList();
+        selected.forEach(subject -> PlatformChecks.id(subject, "subject"));
+        var fields = new ArrayList<>(List.of(target.articleId(), mode.name(), Long.toString(expected), Long.toString(expectedAcl)));
+        fields.addAll(selected);
+        String digest = DefaultCommandExecutor.digest(fields);
+        var scope = target.scope();
+        return transactions.required(() -> identities.requireCurrentActorAndLockSubjects(authentication, selected).flatMap(actors -> {
+            var principal = actors.actor().actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:restriction:update", meta.operationKey());
+            return access.requireActions(principal, target, List.of(RESOURCE_ACCESS_MANAGE, ARTICLE_READ)).flatMap(snapshot ->
+                    receipts.findCurrent(identity).flatMap(stored -> replayRestriction(stored, target, digest, meta))
+                            .switchIfEmpty(Mono.defer(() -> lockedRestriction(target)
+                                    .filter(current -> current.articleVersion() == expected && current.aclVersion() == expectedAcl)
+                                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
+                                    .flatMap(current -> verifyRestrictionChange(target, mode, selected, principal, actors.principals())
+                                            .then(Mono.defer(() -> saveRestriction(target, mode, selected, current, snapshot, identity, digest, meta)))))));
+        }));
+    }
+
+    private Mono<CommandReceipt<Restriction>> replayRestriction(StoredCommandReceipt stored, Target target, String digest, CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        var receipt = stored.receipt();
+        if (!RESTRICTION_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof Restriction value) || !value.articleId().equals(target.articleId())
+                || value.articleVersion() != receipt.resultVersion()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return replayed(stored, value);
+    }
+
+    private Mono<Void> verifyRestrictionChange(Target target, RestrictionMode mode, List<String> subjects, Principal principal,
+                                                Map<String, Principal> principals) {
+        Mono<Void> delivery = attachmentsEnabled && mode != RestrictionMode.UNRESTRICTED ? scoped(target, """
+                        SELECT d.id FROM arte_article_delivery d JOIN arte_article_delivery_item i
+                          ON i.delivery_id = d.id AND i.content_generation = d.content_generation
+                        WHERE i.tenant_id = :tenant AND i.workspace_id = :space AND i.article_id = :article AND i.revoked = FALSE
+                          AND d.state = 'ACTIVE' AND (d.expires_at IS NULL OR d.expires_at > :now) LIMIT 1 FOR UPDATE
+                        """).bind("now", PlatformTimes.businessNow(clock)).mapValue(String.class).one().hasElement()
+                .flatMap(active -> active ? Mono.error(new ArticleFailure(VERSION_CONFLICT)) : Mono.empty()) : Mono.empty();
+        return delivery.then(Mono.defer(() -> {
+            if (mode == RestrictionMode.DENY_LIST && subjects.contains(principal.subjectId())) {
+                return Mono.error(new ArticleFailure(ACCESS_DENIED));
+            }
+            return verifyRestrictionMembers(target.scope(), subjects).then(Mono.defer(() -> {
+                if (mode != RestrictionMode.ALLOW_LIST) return Mono.empty();
+                return Flux.fromIterable(subjects).<Principal>handle((subject, sink) -> {
+                            var candidate = principals.get(subject);
+                            if (candidate != null && candidate.status() == PrincipalStatusEnum.ACTIVE) sink.next(candidate);
+                        }).concatMap(candidate -> access.requireActions(candidate, target, List.of(ARTICLE_READ, RESOURCE_ACCESS_MANAGE))
+                                .thenReturn(true).onErrorReturn(PlatformException.class, false), 1)
+                        .any(Boolean::booleanValue).flatMap(allowed -> allowed ? Mono.empty() : Mono.error(new ArticleFailure(ACCESS_DENIED)));
+            }));
+        }));
+    }
+
+    private Mono<Void> verifyRestrictionMembers(Scope scope, List<String> subjects) {
+        if (subjects.isEmpty()) return Mono.empty();
+        return database.sql("""
+                        SELECT subject_id FROM arte_platform_workspace_member
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND state = :active AND subject_id IN (:subjects)
+                        ORDER BY subject_id FOR UPDATE
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("active", MembershipStateEnum.ACTIVE.getValue())
+                .bind("subjects", subjects).mapValue(String.class).all().count()
+                .filter(count -> count == subjects.size()).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
+    }
+
+    private Mono<CommandReceipt<Restriction>> saveRestriction(Target target, RestrictionMode mode, List<String> selected, Restriction current,
+                                                               WorkspaceSnapshot snapshot, CommandIdentity identity, String digest, CommandMeta meta) {
+        var accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        if (current.mode() == mode && current.subjects().equals(selected)) {
+            return save(identity, digest, meta, operation, accepted, RESTRICTION_RESULT, current, current.articleVersion());
+        }
+        long version = Math.incrementExact(current.articleVersion());
+        long aclVersion = Math.incrementExact(current.aclVersion());
+        ArticleContracts.version(version);
+        ArticleContracts.version(aclVersion);
+        String event = "article:restriction:changed";
+        var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        return scoped(target, """
+                        DELETE FROM arte_article_access_restriction_subject
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                        """).then().thenMany(Flux.fromIterable(selected).concatMap(subject -> written(scoped(target, """
+                                INSERT INTO arte_article_access_restriction_subject (tenant_id, workspace_id, article_id, subject_id)
+                                VALUES (:tenant, :space, :article, :subject)
+                                """).bind("subject", subject), meta), 1))
+                .then(written(scoped(target, """
+                        UPDATE arte_article_document SET access_restriction_mode = :mode, version = :next
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND version = :expected
+                        """).bind("mode", mode.name()).bind("next", version).bind("expected", current.articleVersion()), meta))
+                .then(Mono.defer(() -> resourceSourceChanged(target, ref, identity, meta, snapshot, operation, accepted)))
+                .then(Mono.defer(() -> audit(target, identity.actorSubjectId(), event, operation, target.articleId(), accepted, meta)))
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event, 1, version, accepted,
+                        Map.of("resourceId", target.articleId())))))
+                .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, RESTRICTION_RESULT,
+                        new Restriction(target.articleId(), mode, selected, version, aclVersion), version)));
     }
 
     Mono<Map<Scope, Mono<WorkspaceSnapshot>>> displayWorkspaces(Principal principal, Set<Scope> scopes) {
@@ -1288,12 +1400,12 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         WHERE tenant_id = :tenant AND workspace_id = :space AND container_kind = :kind AND container_id = :article
                           AND mode = 'AUTOMATIC'
                         """).bind("kind", ref.type().value()).fetch().rowsUpdated().filter(count -> count > 0)
-                .flatMap(ignored -> containerSourceChanged(target, ref, identity, meta, snapshot, operation, now));
+                .flatMap(ignored -> resourceSourceChanged(target, ref, identity, meta, snapshot, operation, now));
     }
 
-    private Mono<Void> containerSourceChanged(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
+    private Mono<Void> resourceSourceChanged(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
                                               WorkspaceSnapshot snapshot, String operation, Instant now) {
-        return access.advanceContainerAcl(target.scope(), ref).flatMap(aclVersion ->
+        return access.advanceResourceAcl(target.scope(), ref).flatMap(aclVersion ->
                         bumpWorkspaceAccess(snapshot, meta)
                                 .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), "resource:source-changed",
                                         1, aclVersion, now, Map.of("resourceType", ref.type().value(), "resourceId", target.articleId(), "operationId", operation)))))
@@ -1418,7 +1530,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         SELECT id FROM arte_article_share_rule WHERE tenant_id = :tenant AND workspace_id = :space
                           AND container_kind = :kind AND container_id = :article AND mode = 'AUTOMATIC' LIMIT 1 FOR UPDATE
                         """).bind("kind", ref.type().value()).mapValue(String.class).one()
-                .flatMap(ignored -> containerSourceChanged(target, ref, identity, meta, snapshot, operation, now)).then();
+                .flatMap(ignored -> resourceSourceChanged(target, ref, identity, meta, snapshot, operation, now)).then();
     }
 
     private Mono<Void> reorderCollectionMembers(Target target, List<ResourceRef> actual, List<CollectionRelation> original) {
@@ -1796,7 +1908,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             return changeArticleState(target, true, expected, principal.subjectId(), now)
                     .then(projections.lifecycle(target, version, now))
                     .then(projections.revokeArticleDelivery(target, now))
-                    .then(Mono.defer(() -> containerSourceChanged(target, ref, identity, meta, snapshot, operation, now)))
+                    .then(Mono.defer(() -> resourceSourceChanged(target, ref, identity, meta, snapshot, operation, now)))
                     .then(Mono.defer(() -> emitContainer(target, identity, meta, "article:trashed", operation, version, now)))
                     .thenReturn(new Lifecycle(target, "TRASHED", version));
         }));
@@ -1844,7 +1956,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             return changeArticleState(target, false, expected, principal.subjectId(), now)
                     .then(projections.lifecycle(target, version, now))
                     .then(restoreArticlePosition(target, folder, now, meta))
-                    .then(Mono.defer(() -> containerSourceChanged(target, ref, identity, meta, snapshot, operation, now)))
+                    .then(Mono.defer(() -> resourceSourceChanged(target, ref, identity, meta, snapshot, operation, now)))
                     .then(Mono.defer(() -> emitContainer(target, identity, meta, "article:restored", operation, version, now)))
                     .then(Mono.defer(() -> save(identity, digest, meta, operation, now, TRASH_RESULT,
                             new Lifecycle(target, "ACTIVE", version), version)));

@@ -141,7 +141,7 @@ final class R2dbcArticleWriteAccess {
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
-    Mono<Long> advanceContainerAcl(Scope scope, ResourceRef resource) {
+    Mono<Long> advanceResourceAcl(Scope scope, ResourceRef resource) {
         String key = resourceKey(resource);
         var owner = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
         return database.sql("""

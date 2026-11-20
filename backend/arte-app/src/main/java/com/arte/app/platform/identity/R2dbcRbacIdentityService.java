@@ -17,11 +17,16 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -72,9 +77,7 @@ public final class R2dbcRbacIdentityService {
     }
 
     public Mono<PairedActor> requireCurrentActor(Authentication authentication, Function<String, Mono<String>> relatedLookup) {
-        return withSnapshot(authentication, snapshot -> transactions.requireWritable().then(authenticatedAccount(snapshot, false))
-                .flatMap(account -> accountBinding(account.id(), false).map(binding -> binding.identity().subjectId())
-                        .switchIfEmpty(Mono.fromSupplier(() -> rules.candidate(account))))
+        return withSnapshot(authentication, snapshot -> observedSubject(snapshot)
                 .flatMap(subject -> relatedLookup.apply(subject).flatMap(relatedSubject -> {
                     // 先根据稳定主体顺序规划，取得账户锁后复核绑定，避免与 JDBC 主体门控交叉等待。
                     var actor = authenticatedAccount(snapshot, true).flatMap(account -> resolveLocked(account, subject));
@@ -86,6 +89,29 @@ public final class R2dbcRbacIdentityService {
                             ? actor.flatMap(current -> related.map(principal -> new PairedActor(current, relatedSubject, principal)))
                             : related.flatMap(principal -> actor.map(current -> new PairedActor(current, relatedSubject, principal)));
                 })));
+    }
+
+    public Mono<ActorAndSubjects> requireCurrentActorAndLockSubjects(Authentication authentication, Collection<String> related) {
+        List<String> ordered = related.stream().distinct().sorted().toList();
+        return withSnapshot(authentication, snapshot -> observedSubject(snapshot).flatMap(subject ->
+                lockRelatedSubjects(ordered.stream().filter(value -> value.compareTo(subject) < 0).toList()).flatMap(before ->
+                        authenticatedAccount(snapshot, true).flatMap(account -> resolveLocked(account, subject)).flatMap(actor ->
+                                lockRelatedSubjects(ordered.stream().filter(value -> value.compareTo(subject) > 0).toList()).map(after -> {
+                                    var principals = new HashMap<>(before);
+                                    principals.put(subject, actor.actor().principal());
+                                    principals.putAll(after);
+                                    return new ActorAndSubjects(actor, Map.copyOf(principals));
+                                })))));
+    }
+
+    private Mono<String> observedSubject(Authentication snapshot) {
+        return transactions.requireWritable().then(authenticatedAccount(snapshot, false))
+                .flatMap(account -> accountBinding(account.id(), false).map(binding -> binding.identity().subjectId())
+                        .switchIfEmpty(Mono.fromSupplier(() -> rules.candidate(account))));
+    }
+
+    private Mono<Map<String, Principal>> lockRelatedSubjects(List<String> subjects) {
+        return Flux.fromIterable(subjects).concatMap(this::lockRelated, 1).collectMap(Principal::subjectId);
     }
 
     private <T> Mono<T> withSnapshot(Authentication authentication, Function<Authentication, Mono<T>> work) {
@@ -224,5 +250,14 @@ public final class R2dbcRbacIdentityService {
      * @since 2026/11/19 17:01 ✾
      */
     public record PairedActor(CurrentActor current, String relatedSubject, Optional<Principal> related) {
+    }
+
+    /**
+     * 已按稳定标识顺序锁定的当前操作者和关联主体。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 13:40 ✾
+     */
+    public record ActorAndSubjects(CurrentActor actor, Map<String, Principal> principals) {
     }
 }

@@ -353,9 +353,10 @@ public class ArticleOrganizationController {
 
     /** 设置或取消文章访问限制。 */
     @PostMapping("/sharing/restrictions/update")
-    public ResultContext<?> restrict(@RequestHeader("Idempotency-Key") String key, @RequestBody RestrictionInput body) {
-        return mutate(actor -> organization.restrict(actor, body.target(), meta(key), body.mode(), list(body.subjects()),
-                required(body.expectedArticleVersion()), required(body.expectedAclVersion())));
+    public Mono<ResultContext<?>> restrict(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                            @RequestBody RestrictionInput body) {
+        return revisions.restrict(authentication, meta(key), body.target(), body.mode(), list(body.subjects()),
+                required(body.expectedArticleVersion()), required(body.expectedAclVersion())).map(ResultContext::success);
     }
 
     /** 预览共享规则会影响的文章和接收对象。 */
