@@ -221,8 +221,10 @@ public class WorkspaceAiConfigurationController {
     public Mono<ResultContext<CommandReceipt<AiCatalogPayload.View>>> initializeCatalog(Authentication auth,
                                                                                         @RequestHeader("Idempotency-Key") String key,
                                                                                         HttpServletRequest http, Locale locale) {
-        return call(auth, locale, actor -> AiCatalogPayload.View.receipt(service.initializeCatalog(actor,
-                new CommandMeta(key, PlatformHttpContext.traceId(http)))));
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        return reactiveConfig == null ? call(auth, locale, actor -> AiCatalogPayload.View.receipt(service.initializeCatalog(actor, meta)))
+                : reactiveConfig.initializeCatalog(auth, meta).map(AiCatalogPayload.View::receipt)
+                        .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     public record ConnectionFields(
@@ -260,9 +262,11 @@ public class WorkspaceAiConfigurationController {
                                                                                            @Valid @RequestBody ConnectionRequest request,
                                                                                            @RequestHeader("Idempotency-Key") String key,
                                                                                            HttpServletRequest http, Locale locale) {
-        return call(auth, locale, actor -> AiConnectionPayload.View.receipt(service.publishConnection(actor,
-                new CommandMeta(key, PlatformHttpContext.traceId(http)), request.expectedVersion(),
-                request.settings().settings()), service.allowedConnectionOrigins()));
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        var settings = request.settings().settings();
+        return reactiveConfig == null ? call(auth, locale, actor -> AiConnectionPayload.View.receipt(service.publishConnection(actor, meta,
+                request.expectedVersion(), settings), service.allowedConnectionOrigins()))
+                : connectionReceipt(reactiveConfig.publishConnection(auth, meta, request.expectedVersion(), settings), locale);
     }
 
     @PostMapping("/setConnectionEnabled")
@@ -270,9 +274,15 @@ public class WorkspaceAiConfigurationController {
     public Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> connectionState(Authentication auth,
                                                                                          @Valid @RequestBody ConnectionStateRequest request,
                                                                                          @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return call(auth, locale, actor -> AiConnectionPayload.View.receipt(service.setConnectionEnabled(actor,
-                new CommandMeta(key, PlatformHttpContext.traceId(http)), request.expectedVersion(), request.id(),
-                request.enabled()), service.allowedConnectionOrigins()));
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        return reactiveConfig == null ? call(auth, locale, actor -> AiConnectionPayload.View.receipt(service.setConnectionEnabled(actor, meta,
+                request.expectedVersion(), request.id(), request.enabled()), service.allowedConnectionOrigins()))
+                : connectionReceipt(reactiveConfig.setConnectionEnabled(auth, meta, request.expectedVersion(), request.id(), request.enabled()), locale);
+    }
+
+    private Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> connectionReceipt(Mono<CommandReceipt<CatalogView>> pending, Locale locale) {
+        return pending.flatMap(receipt -> reactiveConfig.connectionOrigins().map(origins -> AiConnectionPayload.View.receipt(receipt, origins)))
+                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     public record DefaultPolicyRequest(@NotNull @Min(0) Long expectedCatalogVersion, @NotNull Boolean enabled,

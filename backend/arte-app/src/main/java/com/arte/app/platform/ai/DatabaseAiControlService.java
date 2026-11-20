@@ -528,6 +528,10 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     }
 
     private void validate(Catalog catalog, Preset preset) {
+        validateCatalog(catalog, preset, infrastructure);
+    }
+
+    static void validateCatalog(Catalog catalog, Preset preset, NewAiProperties infrastructure) {
         for (ReviewedModelPlan plan : catalog.reviewedPlans()) {
             if (catalog.connections().stream().noneMatch(connection -> connection.definition().equals(plan.connection()))
                     || catalog.rates().stream().noneMatch(rate -> rate.definition().equals(plan.rate()) && rate.toolPerCall() == null)) {

@@ -5552,6 +5552,71 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void aiCatalogConnectionCommandsPublishImmutableRevisionsAndReplay() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
+                () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null));
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        var locale = java.util.Locale.CHINA;
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String id = RUN + "-published-connection";
+        var settings = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionFields(id, "deepseek",
+                java.net.URI.create("https://example.com/v1"), 2, 20, 4096);
+        try {
+            grant(ACTOR, "user_to_operation", "aiConfiguration:manage").block(DEADLINE);
+            var initial = http.catalog(auth, locale).block(DEADLINE).getData();
+            var initialized = initial.version() == 0
+                    ? http.initializeCatalog(auth, RUN + "-initialize-catalog", servlet, locale).map(result -> {
+                        var prepared = result.getData();
+                        assertEquals(1L, prepared.resultVersion());
+                        assertTrue(prepared.value().catalog().connections().isEmpty());
+                        return prepared.resultVersion();
+                    }) : Mono.just(initial.version());
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
+                            .bind("payload", json.write(List.of("https://example.com"))).then().then(initialized)
+                            .flatMap(version -> {
+                                var request = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionRequest(version, settings);
+                                var publish = http.publishConnection(auth, request, RUN + "-publish-connection", servlet, locale)
+                                        .map(com.arte.core.pojo.ResultContext::getData);
+                                return publish.flatMap(first -> {
+                                    assertEquals(version + 1, first.resultVersion());
+                                    var connection = first.value().connections().stream().filter(value -> value.reference().id().equals(id)).findFirst().orElseThrow();
+                                    assertEquals(new DefinitionRef("connection", id, "db-v" + (version + 1)), connection.reference());
+                                    assertEquals("ENABLED", connection.state());
+                                    var disable = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionStateRequest(
+                                            first.resultVersion(), id, false);
+                                    return http.connectionState(auth, disable, RUN + "-disable-connection", servlet, locale).flatMap(disabled -> {
+                                        assertEquals(version + 2, disabled.getData().resultVersion());
+                                        assertEquals("DISABLED", disabled.getData().value().connections().stream()
+                                                .filter(value -> value.reference().equals(connection.reference())).findFirst().orElseThrow().state());
+                                        return publish.doOnNext(replayed -> {
+                                            assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+                                            assertEquals(first.operationId(), replayed.operationId());
+                                            assertEquals(first.value(), replayed.value());
+                                        }).then(db.sql("""
+                                                SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id = :operation
+                                                  AND action = 'ai:catalog:published' AND tenant_id IS NULL AND workspace_id IS NULL
+                                                """).bind("operation", first.operationId()).mapValue(Long.class).one()
+                                                .doOnNext(total -> assertEquals(1L, total)));
+                                    });
+                                });
+                            })
+                            .then(Mono.error(new IllegalStateException("catalog connection fixture rollback")))).block(FIXTURE_DEADLINE));
+            assertEquals("catalog connection fixture rollback", rollback.getMessage());
+            assertEquals(initial, http.catalog(auth, locale).block(DEADLINE).getData());
+        } finally {
+            db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void aiCatalogAdministrationReadsCurrentRevisionAndRedactsCredentials() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
@@ -5559,7 +5624,7 @@ class R2dbcMySqlIT {
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, clock);
+                () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null));
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
@@ -5625,7 +5690,7 @@ class R2dbcMySqlIT {
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, clock);
+                () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null));
         var controller = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
