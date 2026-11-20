@@ -19,6 +19,8 @@ import com.arte.app.pojo.rbac.param.RoleParam;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.PageView;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.r2dbc.spi.Row;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -46,9 +48,47 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
     @Resource
     private DatabaseClient databaseClient;
 
+    @Resource
+    private PublicTransactionRunner publicTransactionRunner;
+
+    private static final String ROLE_COLUMNS = "id, role_code, role_name, status, description, row_version, create_by, create_time, update_by, update_time";
+
     @Override
-    public PageView<RoleDto> selectRoles(RoleParam param) {
-        return this.page(param, getQueryWrapper(param));
+    public Mono<PageView<RoleDto>> selectRoles(RoleParam param, Locale locale) {
+        long current = param.getCurrent(), size = param.getSize();
+        if (current < 1 || size < 1) return Mono.error(new IllegalArgumentException("invalid page bounds"));
+        long offset = Math.multiplyExact(current - 1, size);
+        var bindings = new LinkedHashMap<String, Object>();
+        String from = roleFilters(param, bindings);
+        var count = databaseClient.sql("SELECT COUNT(*)" + from).bindValues(bindings).mapValue(Long.class).one();
+        var page = databaseClient.sql("SELECT " + ROLE_COLUMNS + from + " ORDER BY id LIMIT :size OFFSET :offset")
+                .bindValues(bindings).bind("size", size).bind("offset", offset).map((row, metadata) -> displayRole(row)).all().collectList();
+        return publicTransactionRunner.readOnly(() -> count.flatMap(total ->
+                (total <= offset ? Mono.just(List.<RoleDto>of()) : page).map(rows -> {
+                    var result = new PageView<RoleDto>(locale);
+                    result.setCurrent(current);
+                    result.setSize(size);
+                    result.setTotal(total);
+                    result.setRecords(rows);
+                    return result;
+                })));
+    }
+
+    @Override
+    public Mono<PageView<RoleDto>> listRolesByUser(String userName, Locale locale) {
+        return publicTransactionRunner.readOnly(() -> databaseClient.sql("""
+                        SELECT user_name FROM arte_rbac_user WHERE user_name = :name LIMIT 2
+                        """).bind("name", userName).mapValue(String.class).one()
+                .switchIfEmpty(Mono.error(() -> new IllegalStateException("Account unavailable")))
+                .flatMap(name -> databaseClient.sql("SELECT " + ROLE_COLUMNS + """
+                                , (rb.status = '1' AND EXISTS (SELECT 1 FROM arte_rbac_relation r
+                                    WHERE r.source = :name AND r.binding_type = 'user_to_role' AND r.target = rb.role_code)) AS assigned
+                                FROM arte_rbac_role rb ORDER BY id
+                                """).bind("name", name).map((row, metadata) -> {
+                            var item = displayRole(row);
+                            if (Long.valueOf(1).equals(row.get("assigned", Long.class))) item.setAssigned(true);
+                            return item;
+                        }).all().collectList().map(rows -> PageView.success(rows, locale))));
     }
 
     @Override
@@ -82,12 +122,14 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
     }
 
     private Mono<RoleDto> readRole(RoleParam param) {
-        var sql = new StringBuilder("""
-                SELECT id, role_code, role_name, status, description, row_version,
-                       create_by, create_time, update_by, update_time
-                FROM arte_rbac_role WHERE 1=1
-                """);
         var bindings = new LinkedHashMap<String, Object>();
+        String from = roleFilters(param, bindings);
+        return databaseClient.sql("SELECT " + ROLE_COLUMNS + from + " LIMIT 2").bindValues(bindings)
+                .map((row, metadata) -> displayRole(row)).one().flatMap(this::loadDisplayRelations);
+    }
+
+    private static String roleFilters(RoleParam param, Map<String, Object> bindings) {
+        var sql = new StringBuilder(" FROM arte_rbac_role WHERE 1 = 1");
         if (param.getId() != null) {
             sql.append(" AND id = :id");
             bindings.put("id", param.getId());
@@ -116,20 +158,22 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
             sql.append(" AND create_time <= :createTimeCeil");
             bindings.put("createTimeCeil", param.getCreateTimeCeil());
         }
-        return databaseClient.sql(sql.append(" LIMIT 2").toString()).bindValues(bindings).map((row, metadata) -> {
-            var role = new RoleDto();
-            role.setId(row.get("id", Integer.class));
-            role.setRoleCode(row.get("role_code", String.class));
-            role.setRoleName(row.get("role_name", String.class));
-            role.setStatus(StatusEnum.fromValue(Integer.parseInt(row.get("status", String.class))));
-            role.setDescription(row.get("description", String.class));
-            role.setRowVersion(row.get("row_version", Integer.class));
-            role.setCreateBy(row.get("create_by", String.class));
-            role.setCreateTime(row.get("create_time", LocalDateTime.class));
-            role.setUpdateBy(row.get("update_by", String.class));
-            role.setUpdateTime(row.get("update_time", LocalDateTime.class));
-            return role;
-        }).one().flatMap(this::loadDisplayRelations);
+        return sql.toString();
+    }
+
+    private static RoleDto displayRole(Row row) {
+        var role = new RoleDto();
+        role.setId(row.get("id", Integer.class));
+        role.setRoleCode(row.get("role_code", String.class));
+        role.setRoleName(row.get("role_name", String.class));
+        role.setStatus(StatusEnum.fromValue(Integer.parseInt(row.get("status", String.class))));
+        role.setDescription(row.get("description", String.class));
+        role.setRowVersion(row.get("row_version", Integer.class));
+        role.setCreateBy(row.get("create_by", String.class));
+        role.setCreateTime(row.get("create_time", LocalDateTime.class));
+        role.setUpdateBy(row.get("update_by", String.class));
+        role.setUpdateTime(row.get("update_time", LocalDateTime.class));
+        return role;
     }
 
     private Mono<RoleDto> loadDisplayRelations(RoleDto role) {

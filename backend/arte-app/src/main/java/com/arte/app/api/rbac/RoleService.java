@@ -8,6 +8,7 @@ import com.arte.app.pojo.rbac.param.RoleParam;
 import com.arte.core.pojo.PageView;
 
 import java.util.Collection;
+import java.util.Locale;
 
 /**
  * <p>
@@ -19,7 +20,9 @@ import java.util.Collection;
  */
 public interface RoleService extends IService<RoleDto> {
 
-    PageView<RoleDto> selectRoles(RoleParam param);
+    Mono<PageView<RoleDto>> selectRoles(RoleParam param, Locale locale);
+
+    Mono<PageView<RoleDto>> listRolesByUser(String userName, Locale locale);
 
     RoleDto getRole(RoleParam param);
 

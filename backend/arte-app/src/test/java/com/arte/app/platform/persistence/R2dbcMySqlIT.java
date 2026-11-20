@@ -468,6 +468,7 @@ class R2dbcMySqlIT {
         var roles = new RoleServiceImpl();
         ReflectionTestUtils.setField(roles, "databaseClient", db);
         ReflectionTestUtils.setField(roles, "caches", caches);
+        ReflectionTestUtils.setField(roles, "publicTransactionRunner", transactions);
         var operations = new MenuOperationServiceImpl();
         ReflectionTestUtils.setField(operations, "databaseClient", db);
         ReflectionTestUtils.setField(operations, "caches", caches);
@@ -523,6 +524,20 @@ class R2dbcMySqlIT {
             assertEquals(role.getMenus(), filteredRole.getMenus());
             assertEquals(role.getMenuOperations(), filteredRole.getMenuOperations());
             assertNull(roles.getDisplayByCode(roleFilter.setStatus(StatusEnum.DOING)).block(DEADLINE));
+
+            var rolesPageFilter = new RoleParam();
+            rolesPageFilter.setCreateBy(RUN);
+            rolesPageFilter.setSize(1);
+            var rolePage = roles.selectRoles(rolesPageFilter, java.util.Locale.US).block(DEADLINE);
+            assertEquals(2L, rolePage.getTotal());
+            assertEquals(roleCode, rolePage.getFirst().getRoleCode());
+            rolesPageFilter.setCurrent(2);
+            assertEquals(activeRole, roles.selectRoles(rolesPageFilter, java.util.Locale.US).block(DEADLINE).getFirst().getRoleCode());
+            assertTrue(roles.selectRoles(rolesPageFilter.setStatus(StatusEnum.CLOSED), java.util.Locale.US).block(DEADLINE).isEmpty());
+            var assignedRoles = roles.listRolesByUser(TARGET, java.util.Locale.US).block(DEADLINE);
+            assertEquals(Boolean.TRUE, assignedRoles.stream().filter(item -> activeRole.equals(item.getRoleCode())).findFirst().orElseThrow().getAssigned());
+            assertNull(assignedRoles.stream().filter(item -> roleCode.equals(item.getRoleCode())).findFirst().orElseThrow().getAssigned());
+            assertThrows(IllegalStateException.class, () -> roles.listRolesByUser(RUN + "-missing", java.util.Locale.US).block(DEADLINE));
 
             var operation = operations.getMenuOperation(new MenuOperationParam().setMenuCodes(Set.of(menuCode))
                     .setOperationCode("view")).block(DEADLINE);
