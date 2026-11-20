@@ -35,6 +35,7 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.Workspace;
+import com.arte.core.pojo.workspace.VerifiedScope;
 import com.arte.core.pojo.workspace.WorkspaceMembership;
 import com.arte.core.pojo.workspace.WorkspacePolicy;
 import com.arte.core.pojo.workspace.Tenant;
@@ -135,6 +136,19 @@ public final class R2dbcWorkspaceWriteService {
         this.provisioning = List.copyOf(provisioning);
         this.ids = ids;
         this.clock = clock;
+    }
+
+    public Mono<WorkspaceView> get(Authentication authentication, Scope scope) {
+        return readSnapshot(authentication, scope).map(WorkspaceViewMapper::workspace);
+    }
+
+    public Mono<VerifiedScope> verifyScope(Authentication authentication, Scope scope) {
+        return readSnapshot(authentication, scope).map(WorkspaceSnapshot::verified);
+    }
+
+    private Mono<WorkspaceSnapshot> readSnapshot(Authentication authentication, Scope scope) {
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> access.currentSnapshot(current.actor().principal(), scope)));
     }
 
     public Mono<CommandReceipt<WorkspaceView>> create(Authentication authentication, CreateWorkspace command) {

@@ -4,7 +4,6 @@ import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.api.workspace.ScopeResolver;
 import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalKindEnum;
@@ -13,7 +12,6 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -52,8 +50,7 @@ class ReactiveWorkspaceOperationsTest {
     private ReactiveWorkspaceOperations operations(reactor.core.scheduler.Scheduler scheduler) {
         var executor = new PlatformPersistenceExecutor(scheduler, interfaceMock(JdbcTransactionRunner.class));
         return new ReactiveWorkspaceOperations(identities, executor, mock(R2dbcPersonalWorkspaceService.class),
-                workspaces, interfaceMock(ScopeResolver.class),
-                interfaceMock(AuthorizationService.class), interfaceMock(WorkspaceWriteGuard.class),
+                workspaces, interfaceMock(AuthorizationService.class),
                 interfaceMock(com.arte.core.api.platform.CommandReceiptQueryService.class), mock(R2dbcWorkspacePolicyService.class),
                 new WorkspaceDirectoryBrowser(interfaceMock(WorkspaceService.class),
                         interfaceMock(com.arte.app.platform.persistence.WorkspaceCursorStore.class), executor),

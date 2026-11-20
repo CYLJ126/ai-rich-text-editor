@@ -11,13 +11,11 @@ import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.VerifiedAccess;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.*;
-import com.arte.core.spi.access.WorkspaceWriteGuard;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 /**
  * 可信会话到公共 API 的响应式适配，不实现空间领域规则。
@@ -34,9 +32,7 @@ public final class ReactiveWorkspaceOperations {
     private final PlatformAuthenticatedExecutor authenticated;
     private final R2dbcPersonalWorkspaceService personal;
     private final WorkspaceService workspaces;
-    private final ScopeResolver scopes;
     private final AuthorizationService authorization;
-    private final WorkspaceWriteGuard guard;
     private final CommandReceiptQueryService receipts;
     private final R2dbcWorkspacePolicyService policies;
     private final WorkspaceDirectoryBrowser browser;
@@ -45,16 +41,14 @@ public final class ReactiveWorkspaceOperations {
 
     public ReactiveWorkspaceOperations(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
                                        R2dbcPersonalWorkspaceService personal, WorkspaceService workspaces,
-                                       ScopeResolver scopes, AuthorizationService authorization, WorkspaceWriteGuard guard,
+                                       AuthorizationService authorization,
                                        CommandReceiptQueryService receipts, R2dbcWorkspacePolicyService policies,
                                        WorkspaceDirectoryBrowser browser, R2dbcWorkspaceWriteService writes,
                                        R2dbcWorkspaceClosureService lifecycle) {
         this.authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         this.personal = personal;
         this.workspaces = workspaces;
-        this.scopes = scopes;
         this.authorization = authorization;
-        this.guard = guard;
         this.receipts = receipts;
         this.policies = policies;
         this.browser = browser;
@@ -79,7 +73,7 @@ public final class ReactiveWorkspaceOperations {
     }
 
     public Mono<WorkspaceViews.WorkspaceView> get(Authentication authentication, Scope scope) {
-        return call(authentication, actor -> workspaces.get(actor, scope));
+        return writes.get(authentication, scope);
     }
 
     public Mono<CommandReceipt<WorkspaceViews.WorkspaceView>> create(Authentication authentication, WorkspaceCommands.CreateWorkspace command) {
@@ -127,7 +121,7 @@ public final class ReactiveWorkspaceOperations {
     }
 
     public Mono<VerifiedScope> verifyScope(Authentication authentication, Scope scope) {
-        return call(authentication, actor -> scopes.verify(actor, scope));
+        return writes.verifyScope(authentication, scope);
     }
 
     public Mono<AccessDecision> check(Authentication authentication, AccessRequest request) {
@@ -143,28 +137,7 @@ public final class ReactiveWorkspaceOperations {
         return call(authentication, actor -> authorization.batchCheck(actor, snapshot));
     }
 
-    /**
-     * 组合业务数据库写入：整个 work 加入物理 app 库事务，同线程门控、当前读和提交。
-     * work 仅执行同步本地操作，不能返回 Publisher、切线程、block 或等待网络。
-     * Mono<Void>／空返回值仍正常完成事务；回调失败整体回滚。
-     */
-    public <T> Mono<T> inWorkspaceTransaction(Authentication authentication, List<AccessRequest> requests, Supplier<T> work) {
-        var targets = List.copyOf(requests);
-        return schedule(authentication, actor -> guard.inCurrentTransaction(actor, targets, () -> {
-            T result = work.get();
-            if (result instanceof org.reactivestreams.Publisher<?> || result instanceof java.util.concurrent.CompletionStage<?>) {
-                throw new IllegalArgumentException("Workspace transaction callback must finish synchronously");
-            }
-            return result;
-        }), true);
-    }
-
     private <T> Mono<T> call(Authentication authentication, Function<TrustedActor, T> work) {
-        // 普通命令由 core 自己开启事务；不在读查询外增加长事务。
-        return schedule(authentication, work, false);
-    }
-
-    private <T> Mono<T> schedule(Authentication authentication, Function<TrustedActor, T> work, boolean transaction) {
-        return transaction ? authenticated.inTransaction(authentication, work) : authenticated.call(authentication, work);
+        return authenticated.call(authentication, work);
     }
 }

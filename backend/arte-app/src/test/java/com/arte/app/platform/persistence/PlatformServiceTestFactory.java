@@ -78,8 +78,13 @@ final class PlatformServiceTestFactory {
         return reactive;
     }
 
-    static R2dbcWorkspaceWriteService workspaceWriteFixture(PlatformAuthenticatedExecutor authenticated, WorkspaceService workspaces) {
+    static R2dbcWorkspaceWriteService workspaceWriteFixture(PlatformAuthenticatedExecutor authenticated, WorkspaceService workspaces,
+            com.arte.core.api.workspace.ScopeResolver scopes) {
         var writes = mock(R2dbcWorkspaceWriteService.class);
+        when(writes.get(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> workspaces.get(actor, call.getArgument(1))));
+        when(writes.verifyScope(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> scopes.verify(actor, call.getArgument(1))));
         when(writes.create(nullable(Authentication.class), any())).thenAnswer(call ->
                 authenticated.call(call.getArgument(0), actor -> workspaces.create(actor, call.getArgument(1))));
         when(writes.rename(nullable(Authentication.class), any())).thenAnswer(call ->

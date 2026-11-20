@@ -300,10 +300,7 @@ public class PlatformWorkspaceConfiguration {
      * @param executor 将同步持久化调用及事务调度到数据库工作线程的执行器
      * @param personal 个人租户及默认空间的响应式初始化服务
      * @param workspaces 空间目录和基础管理服务
-     * @param preferences 当前主体的空间偏好服务
-     * @param scopes 空间范围验证服务
      * @param authorization 平台授权服务
-     * @param guard 实际事务内的空间写入最终门控
      * @param receipts 命令回执查询服务
      * @param policies 租户及空间政策服务
      * @param browser 公开游标与核心目录浏览之间的适配器
@@ -314,12 +311,11 @@ public class PlatformWorkspaceConfiguration {
     @Bean
     ReactiveWorkspaceOperations reactiveWorkspaceOperations(RbacIdentityProvider identities,
                                                             PlatformPersistenceExecutor executor, R2dbcPersonalWorkspaceService personal, WorkspaceService workspaces,
-                                                            ScopeResolver scopes,
-                                                            @Qualifier("platformAuthorizationService") AuthorizationService authorization, WorkspaceWriteGuard guard,
+                                                            @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                             CommandReceiptQueryService receipts, R2dbcWorkspacePolicyService policies,
                                                             WorkspaceDirectoryBrowser browser,
                                                             R2dbcWorkspaceWriteService writes, ObjectProvider<R2dbcWorkspaceClosureService> lifecycle) {
-        return new ReactiveWorkspaceOperations(identities, executor, personal, workspaces, scopes, authorization, guard, receipts, policies, browser,
+        return new ReactiveWorkspaceOperations(identities, executor, personal, workspaces, authorization, receipts, policies, browser,
                 writes, lifecycle.getIfAvailable());
     }
 

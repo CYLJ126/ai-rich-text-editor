@@ -102,9 +102,10 @@ class PlatformWorkspaceAssemblyIntegrationTest {
         @Bean
         R2dbcWorkspaceWriteService workspaceWriteFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                                                            WorkspaceService workspaces, DefaultMembershipGovernanceService members,
+                                                           com.arte.core.api.workspace.ScopeResolver scopes,
                                                            org.springframework.beans.factory.ObjectProvider<com.arte.core.application.workspace.DefaultWorkspaceLifecycleService> lifecycle) {
             var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
-            var writes = PlatformServiceTestFactory.workspaceWriteFixture(authenticated, workspaces);
+            var writes = PlatformServiceTestFactory.workspaceWriteFixture(authenticated, workspaces, scopes);
             when(writes.leave(nullable(Authentication.class), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.leave(actor, call.getArgument(1))));
             when(writes.declineTenantInvitation(nullable(Authentication.class), any())).thenAnswer(call ->
@@ -278,32 +279,6 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                     java.sql.Timestamp.valueOf("2026-10-10 10:00:00"));
             assertThrows(PlatformException.class, () -> api.get(login(2, "bob"), scope).block(WAIT));
             assertEquals(1, fixture.count("workspace"));
-        });
-    }
-
-    @Test
-    void composedWritesCommitTogetherAndCallbackFailureRollsBack() {
-        context().run(c -> {
-            var api = c.getBean(ReactiveWorkspaceOperations.class);
-            var auth = login(1, "alice");
-            var scope = api.initializePersonal(auth, meta("init")).block(WAIT).value().workspace().scope();
-            fixture.jdbc.execute("CREATE TABLE assembly_business(id INT PRIMARY KEY, value_text VARCHAR(32))");
-            String thread = api.inWorkspaceTransaction(auth, List.of(read(scope)), () -> {
-                assertTrue(c.getBean(JdbcPublicTransactionRunner.class).isTransactionActive());
-                fixture.jdbc.update("INSERT INTO assembly_business VALUES(1,'committed')");
-                return Thread.currentThread().getName();
-            }).block(WAIT);
-            assertTrue(thread.startsWith("platform-persistence-"));
-            assertThrows(IllegalStateException.class, () -> api.inWorkspaceTransaction(auth, List.of(read(scope)), () -> {
-                fixture.jdbc.update("INSERT INTO assembly_business VALUES(2,'rolled-back')");
-                throw new IllegalStateException("failure");
-            }).block(WAIT));
-            assertEquals(1, fixture.jdbc.queryForObject("SELECT COUNT(*) FROM assembly_business", Integer.class));
-            assertThrows(IllegalArgumentException.class, () -> api.inWorkspaceTransaction(auth, List.of(read(scope)), () -> {
-                fixture.jdbc.update("INSERT INTO assembly_business VALUES(3,'async-invalid')");
-                return Mono.just("wrong-boundary");
-            }).block(WAIT));
-            assertEquals(1, fixture.jdbc.queryForObject("SELECT COUNT(*) FROM assembly_business", Integer.class));
         });
     }
 

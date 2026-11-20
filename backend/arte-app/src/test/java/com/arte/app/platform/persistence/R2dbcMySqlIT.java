@@ -5028,6 +5028,8 @@ class R2dbcMySqlIT {
             assertEquals(1, calls.get());
             var scope = first.value().scope();
             assertEquals(tenant, scope.tenantId());
+            assertEquals(first.value(), service.get(auth, scope).block(DEADLINE));
+            assertEquals(scope, service.verifyScope(auth, scope).block(DEADLINE).scope());
             var inherited = scopeSql(scope, """
                     SELECT policy.rules AS workspace_rules, parent.rules AS tenant_rules,
                            policy.policy_schema_version, policy.role_preset_version FROM arte_platform_workspace_member member
@@ -5066,6 +5068,9 @@ class R2dbcMySqlIT {
 
             scopeSql(scope, "UPDATE arte_platform_workspace_member SET state = 1 WHERE tenant_id = :tenant AND workspace_id = :workspace")
                     .then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () -> service.get(auth, scope).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND,
+                    assertThrows(PlatformException.class, () -> service.verifyScope(auth, scope).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND,
                     assertThrows(PlatformException.class, () -> service.create(auth, command).block(DEADLINE)).getCode());
         } finally {
