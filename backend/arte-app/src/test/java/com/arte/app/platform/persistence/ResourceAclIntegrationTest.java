@@ -1752,8 +1752,12 @@ class ResourceAclIntegrationTest {
                     context.getBean(ArticleCapabilitiesController.class)).setControllerAdvice(new ArticleWritingErrors()).build();
             mvc.perform(get("/arte/article/capabilities").contextPath("/arte"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.implementationStage").value("AC2"));
-            mvc.perform(post("/arte/article/folders/detached").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"limit\":30}"))
+            var queries = context.getBean(ArticleWritingQueries.class);
+            org.mockito.Mockito.when(queries.detachedCatalog(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.isNull(),
+                    org.mockito.ArgumentMatchers.eq(30))).thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() ->
+                            context.getBean(ArticleOrganizationService.class).detachedCatalog(alice, call.getArgument(1), call.getArgument(2))));
+            mvc.perform(asyncDispatch(mvc.perform(post("/arte/article/folders/detached").contextPath("/arte")
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"limit\":30}")).andReturn()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.folders").isEmpty())
                     .andExpect(jsonPath("$.data.articles").isEmpty());
             String scopeJson = new PlatformJson().write(scope);

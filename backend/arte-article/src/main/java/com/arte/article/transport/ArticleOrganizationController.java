@@ -141,9 +141,9 @@ public class ArticleOrganizationController {
      * 列出空间目录树之外、当前用户可以直接打开的目录和文章。
      */
     @PostMapping("/folders/detached")
-    public ResultContext<?> detachedFolders(@RequestBody DetachedCatalogInput body) {
-        return ResultContext.success(organization.detachedCatalog(actors.currentActor(), body.cursor(),
-                body.limit() == null ? 30 : body.limit()));
+    public Mono<ResultContext<?>> detachedFolders(Authentication authentication, @RequestBody DetachedCatalogInput body) {
+        return queries.detachedCatalog(authentication, body.cursor(), body.limit() == null ? 30 : body.limit())
+                .map(ResultContext::success);
     }
 
     /** 列出可作为目标的目录。 */

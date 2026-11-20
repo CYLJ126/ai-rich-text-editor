@@ -243,23 +243,32 @@ final class R2dbcArticleWriteAccess {
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
+    Mono<Void> requireFolderReadInSnapshot(Principal principal, Target folder, WorkspaceSnapshot snapshot) {
+        return requireFolder(principal, folder, snapshot, List.of(ARTICLE_FOLDER_READ), false)
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
     Mono<Void> requireEditableFolder(Principal principal, Target folder, WorkspaceSnapshot snapshot) {
         return requireFolder(principal, folder, snapshot, List.of(ARTICLE_FOLDER_READ, ARTICLE_FOLDER_EDIT))
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
     private Mono<Void> requireFolder(Principal principal, Target folder, WorkspaceSnapshot snapshot, List<Action> actions) {
+        return requireFolder(principal, folder, snapshot, actions, true);
+    }
+
+    private Mono<Void> requireFolder(Principal principal, Target folder, WorkspaceSnapshot snapshot, List<Action> actions, boolean lock) {
         var scope = folder.scope();
         var ref = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, folder.articleId());
         var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
         return scope(folder, """
                 SELECT state, version, created_by FROM arte_article_folder
-                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
-                """).map((row, metadata) -> new Head(new ResourceDescriptor(ref, ownership, row.get("state", String.class),
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                """ + locking(lock)).map((row, metadata) -> new Head(new ResourceDescriptor(ref, ownership, row.get("state", String.class),
                 row.get("version", Long.class), row.get("created_by", String.class)), "UNRESTRICTED")).one()
                 .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)))
-                .flatMap(head -> access(head.descriptor()).flatMap(acl -> grants(ref).flatMap(records -> Flux.fromIterable(actions)
-                        .concatMap(action -> requireAction(principal, folder, snapshot, head, acl, records, action)).then())));
+                .flatMap(head -> access(head.descriptor(), lock).flatMap(acl -> grants(ref, lock).flatMap(records -> Flux.fromIterable(actions)
+                        .concatMap(action -> requireAction(principal, folder, snapshot, head, acl, records, action, lock)).then())));
     }
 
     Mono<Void> requireRead(Principal principal, Target target, WorkspaceSnapshot snapshot) {

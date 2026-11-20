@@ -75,15 +75,15 @@ public final class ArticleFeedCursor {
         return new String(Base64.getUrlDecoder().decode(fields[0]), StandardCharsets.UTF_8);
     }
 
-    record CatalogCursor(boolean articles, String id) {
+    public record CatalogCursor(boolean articles, String id) {
     }
 
-    String encodeCatalog(CatalogCursor cursor, String subject) {
+    public String encodeCatalog(CatalogCursor cursor, String subject) {
         String position = (cursor.articles() ? "articles:" : "folders:") + cursor.id();
         return encode(position, "catalog", "detached-catalog:" + subject, List.of());
     }
 
-    CatalogCursor decodeCatalog(String encoded, String subject) {
+    public CatalogCursor decodeCatalog(String encoded, String subject) {
         if (encoded == null) {
             return new CatalogCursor(false, "");
         }

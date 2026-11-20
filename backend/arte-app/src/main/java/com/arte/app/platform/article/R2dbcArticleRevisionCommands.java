@@ -558,6 +558,10 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return access.requireReadInSnapshot(principal, target, snapshot);
     }
 
+    Mono<Void> requireFolderReadInSnapshot(Principal principal, Target target, WorkspaceSnapshot snapshot) {
+        return access.requireFolderReadInSnapshot(principal, target, snapshot);
+    }
+
     Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {
         return access.folderOptionsWorkspace(principal, scope, creating);
     }

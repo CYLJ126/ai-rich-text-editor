@@ -6,6 +6,7 @@ import com.arte.article.contract.ArticleCollaboration.Comment;
 import com.arte.article.contract.ArticleCollaboration.Discussion;
 import com.arte.article.contract.ArticleContracts.HomeQuery;
 import com.arte.article.contract.ArticleOrganization.FeedView;
+import com.arte.article.contract.ArticleOrganization.DetachedCatalogPage;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.FolderContents;
@@ -44,6 +45,8 @@ import java.util.Map;
  */
 public interface ArticleWritingQueries {
     Mono<Feed> feed(Authentication authentication, HomeQuery query, FeedView view, String tag, TagSelection selection);
+
+    Mono<DetachedCatalogPage> detachedCatalog(Authentication authentication, String cursor, int limit);
 
     Mono<List<Summary>> trashed(Authentication authentication, Scope scope, PageQuery page);
 

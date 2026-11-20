@@ -1692,6 +1692,38 @@ class R2dbcMySqlIT {
             assertEquals(CommandDeliveryEnum.REPLAYED, service.copyFolder(auth, folderCopyMeta, scope, originalFolder.id(), folderVersion,
                     null, "副本目录", List.of(selected)).block(DEADLINE).delivery());
             assertEquals(articlesBeforeCopy + 1, countOrganizationRows("arte_article_document", "tenant_id", scope.tenantId()));
+            var sharedFolder = service.createFolder(auth, new CommandMeta(RUN + "-direct-folder", RUN), scope, "单独授权目录",
+                    originalFolder.id(), 0).block(DEADLINE).value();
+            var folderType = com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
+            var articleType = com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+            var directGrants = List.of(
+                    new ResourceGrant(UUID.randomUUID().toString(), new ResourceRef(scope.tenantId(), folderType, sharedFolder.id()), grantTarget,
+                            PlatformActions.ARTICLE_FOLDER_READ, GrantStateEnum.ACTIVE, null, GrantSourceEnum.MANAGEMENT, RUN, subject, clock.instant(), 0),
+                    new ResourceGrant(UUID.randomUUID().toString(), new ResourceRef(scope.tenantId(), articleType, childArticle), grantTarget,
+                            PlatformActions.ARTICLE_READ, GrantStateEnum.ACTIVE, null, GrantSourceEnum.MANAGEMENT, RUN, subject, clock.instant(), 0));
+            Flux.fromIterable(directGrants).concatMap(grant -> db.sql("""
+                    INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                    VALUES (:id, :key, :source, :payload, 0)
+                    """).bind("id", grant.id()).bind("key", PlatformJson.resourceKey(grant.resource()))
+                    .bind("source", PlatformJson.resourceGrantSourceKey(grant)).bind("payload", json.write(grant)).then(), 1).then().block(DEADLINE);
+            var detachedFolder = queries.detachedCatalog(otherAuth, null, 1).block(DEADLINE);
+            assertEquals(sharedFolder.id(), detachedFolder.folders().getFirst().id());
+            assertNull(detachedFolder.folders().getFirst().parentId());
+            assertNotNull(detachedFolder.nextCursor());
+            assertThrows(IllegalArgumentException.class, () -> queries.detachedCatalog(auth, detachedFolder.nextCursor(), 30).block(DEADLINE));
+            var detachedArticle = queries.detachedCatalog(otherAuth, detachedFolder.nextCursor(), 30).block(DEADLINE);
+            assertEquals(List.of(childArticle), detachedArticle.articles().stream().map(ArticleWriting.Summary::articleId).toList());
+            assertTrue(detachedArticle.folders().isEmpty());
+            var parentGrant = new ResourceGrant(UUID.randomUUID().toString(), new ResourceRef(scope.tenantId(), folderType, originalFolder.id()),
+                    grantTarget, PlatformActions.ARTICLE_FOLDER_READ, GrantStateEnum.ACTIVE, null, GrantSourceEnum.MANAGEMENT, RUN, subject, clock.instant(), 0);
+            db.sql("""
+                    INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                    VALUES (:id, :key, :source, :payload, 0)
+                    """).bind("id", parentGrant.id()).bind("key", PlatformJson.resourceKey(parentGrant.resource()))
+                    .bind("source", PlatformJson.resourceGrantSourceKey(parentGrant)).bind("payload", json.write(parentGrant)).then().block(DEADLINE);
+            var reachable = queries.detachedCatalog(otherAuth, null, 30).block(DEADLINE);
+            assertTrue(reachable.folders().isEmpty());
+            assertTrue(reachable.articles().isEmpty());
 
             scopeSql(scope, """
                     UPDATE arte_platform_workspace_member SET state = 1
@@ -1731,6 +1763,9 @@ class R2dbcMySqlIT {
                     .then(db.sql("""
                             DELETE FROM arte_article_copy_decision WHERE article_id IN (SELECT id FROM arte_article_document WHERE tenant_id = :tenant)
                             """).bind("tenant", scope.tenantId()).then())
+                    .then(scopeSql(scope, """
+                            DELETE FROM arte_article_folder WHERE tenant_id = :tenant AND workspace_id = :workspace AND parent_id IS NOT NULL
+                            """).then())
                     .thenMany(Flux.fromIterable(List.of("arte_article_template", "arte_article_revision", "arte_article_document", "arte_article_folder"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject))

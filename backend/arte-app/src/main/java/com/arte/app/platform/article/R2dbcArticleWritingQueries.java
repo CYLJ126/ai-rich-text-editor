@@ -7,6 +7,7 @@ import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.application.ArticleFeedCursor;
+import com.arte.article.application.ArticleFeedCursor.CatalogCursor;
 import com.arte.article.application.ArticleTagAdapter;
 import com.arte.article.application.ArticleWhiteboardSource;
 import com.arte.article.application.ArticleWritingService;
@@ -28,6 +29,7 @@ import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.FeedView;
+import com.arte.article.contract.ArticleOrganization.DetachedCatalogPage;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.FolderContents;
@@ -48,6 +50,7 @@ import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleOrganizationStore.CatalogCandidate;
 import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.api.collection.ResourceCollectionService.MemberPage;
@@ -69,6 +72,7 @@ import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.platform.PlatformChecks;
 import io.r2dbc.spi.Row;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -128,6 +132,8 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private static final int TRASH_BATCH = 100;
     private static final int FEED_BATCH = 100;
     private static final int FEED_SCAN_BATCHES = 10;
+    private static final int CATALOG_BATCH = 100;
+    private static final int CATALOG_SCAN_BATCHES = 5;
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -139,6 +145,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private final boolean publicTags;
     private final ArticleFeedCursor folderCursors = new ArticleFeedCursor();
     private final ArticleFeedCursor feedCursors = new ArticleFeedCursor();
+    private final ArticleFeedCursor catalogCursors = new ArticleFeedCursor();
 
     public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json, boolean canvasEnabled) {
@@ -282,7 +289,11 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     private Mono<Feed> feedResult(List<Summary> selected, String next) {
-        if (selected.isEmpty()) return Mono.just(new Feed(List.of(), next));
+        return withRevisionMetadata(selected).map(items -> new Feed(items, next));
+    }
+
+    private Mono<List<Summary>> withRevisionMetadata(List<Summary> selected) {
+        if (selected.isEmpty()) return Mono.just(List.of());
         return database.sql("""
                         SELECT article_id, metadata_snapshot FROM arte_article_revision
                         WHERE (tenant_id, workspace_id, article_id, revision_no) IN (:revisions)
@@ -291,10 +302,113 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                 .map((row, metadata) -> Map.entry(row.get("article_id", String.class),
                         ArticleJdbcStore.readRevisionMetadata(row.get("metadata_snapshot", String.class))))
                 .all().collectMap(Map.Entry::getKey, Map.Entry::getValue)
-                .map(metadata -> new Feed(selected.stream().map(item -> {
+                .map(metadata -> selected.stream().map(item -> {
                     var revision = metadata.get(item.articleId());
                     return revision == null || revision.metadata() == null ? item : item.withMetadata(revision.metadata());
-                }).toList(), next));
+                }).toList());
+    }
+
+    @Override
+    public Mono<DetachedCatalogPage> detachedCatalog(Authentication auth, String cursor, int limit) {
+        PlatformChecks.require(limit >= 1 && limit <= CATALOG_BATCH, "invalid catalog page size");
+        return transactions.required(() -> identities.requireCurrentActor(auth)).flatMap(current -> {
+            var principal = current.actor().principal();
+            return transactions.readOnly(() -> identities.displayName(principal.subjectId())
+                    .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Article actor is no longer active")))
+                    .then(Mono.defer(() -> catalogPage(principal, catalogCursors.decodeCatalog(cursor, principal.subjectId()), limit,
+                            CATALOG_SCAN_BATCHES, new ArrayList<>(), new ArrayList<>()))));
+        });
+    }
+
+    private Mono<DetachedCatalogPage> catalogPage(Principal principal, CatalogCursor cursor, int limit, int batches,
+                                                  List<Folder> folders, List<Summary> summaries) {
+        boolean articlePhase = cursor.articles();
+        return catalogCandidates(cursor).flatMap(rows -> {
+            var scopes = rows.stream().map(CatalogCandidate::scope).collect(Collectors.toUnmodifiableSet());
+            int remaining = limit - folders.size() - summaries.size();
+            return articles.displayWorkspaces(principal, scopes).flatMap(snapshots -> Flux.fromIterable(rows)
+                    .concatMap(candidate -> snapshots.getOrDefault(candidate.scope(), Mono.empty())
+                            .flatMap(snapshot -> detached(principal, candidate, snapshot, articlePhase)).filter(Boolean::booleanValue)
+                            .map(allowed -> candidate).onErrorResume(PlatformException.class, failure ->
+                                    failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
+                                            ? Mono.error(new ArticleFailure(AUTHORITY_UNAVAILABLE)) : Mono.empty()), 1)
+                    .take(remaining).collectList()).flatMap(visible -> Flux.fromIterable(visible).concatMap(candidate -> {
+                        var target = new Target(candidate.scope(), candidate.id());
+                        return articlePhase ? catalogSummary(target).doOnNext(summaries::add).then()
+                                : catalogFolder(target).doOnNext(folders::add).then();
+                    }, 1).then(Mono.defer(() -> {
+                        boolean filled = visible.size() == remaining;
+                        boolean shortBatch = rows.size() < CATALOG_BATCH;
+                        if (articlePhase && shortBatch && (!filled || visible.getLast().equals(rows.getLast()))) {
+                            return catalogResult(folders, summaries, null);
+                        }
+                        String after = filled ? visible.getLast().id() : rows.isEmpty() ? cursor.id() : rows.getLast().id();
+                        var next = !filled && shortBatch ? new CatalogCursor(true, "") : new CatalogCursor(articlePhase, after);
+                        if (filled || batches == 1) {
+                            return catalogResult(folders, summaries, catalogCursors.encodeCatalog(next, principal.subjectId()));
+                        }
+                        return catalogPage(principal, next, limit, batches - 1, folders, summaries);
+                    })));
+        });
+    }
+
+    private Mono<List<CatalogCandidate>> catalogCandidates(CatalogCursor cursor) {
+        String sql = cursor.articles() ? """
+                SELECT d.tenant_id, d.workspace_id, d.id, l.folder_id AS parent_id, l.article_id AS placed_id
+                FROM arte_article_document d LEFT JOIN arte_article_location l ON l.tenant_id = d.tenant_id
+                  AND l.workspace_id = d.workspace_id AND l.article_id = d.id
+                WHERE d.id > :after AND d.state = 'ACTIVE' ORDER BY d.id LIMIT :limit
+                """ : """
+                SELECT tenant_id, workspace_id, id, parent_id, id AS placed_id FROM arte_article_folder
+                WHERE id > :after AND state = 'ACTIVE' ORDER BY id LIMIT :limit
+                """;
+        return database.sql(sql).bind("after", cursor.id()).bind("limit", CATALOG_BATCH).map((row, metadata) ->
+                new CatalogCandidate(new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)),
+                        row.get("id", String.class), row.get("parent_id", String.class), row.get("placed_id", String.class) != null))
+                .all().collectList();
+    }
+
+    private Mono<Boolean> detached(Principal principal, CatalogCandidate candidate, WorkspaceSnapshot snapshot, boolean articlePhase) {
+        var target = new Target(candidate.scope(), candidate.id());
+        var read = articlePhase ? articles.requireReadInSnapshot(principal, target, snapshot)
+                : articles.requireFolderReadInSnapshot(principal, target, snapshot);
+        return catalogAllowed(read).flatMap(readable -> {
+            if (!readable) return Mono.just(false);
+            if (!candidate.placed()) return Mono.just(true);
+            if (candidate.parentId() == null) {
+                return Mono.just(DefaultRolePermissions.workspace(WORKSPACE_READ, snapshot) != AccessReasonEnum.ALLOWED);
+            }
+            return catalogAllowed(articles.requireFolderReadInSnapshot(principal, new Target(candidate.scope(), candidate.parentId()), snapshot))
+                    .map(parentReadable -> !parentReadable);
+        });
+    }
+
+    private static Mono<Boolean> catalogAllowed(Mono<Void> permission) {
+        return permission.thenReturn(true).onErrorResume(PlatformException.class, failure ->
+                failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE ? Mono.error(failure) : Mono.just(false));
+    }
+
+    private Mono<Folder> catalogFolder(Target target) {
+        return scoped(target, """
+                        SELECT name, sort_rank, version FROM arte_article_folder
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                        """).map((row, metadata) -> new Folder(target.scope(), target.articleId(), null, row.get("name", String.class),
+                        row.get("sort_rank", Long.class), row.get("version", Long.class)))
+                .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private Mono<Summary> catalogSummary(Target target) {
+        return scoped(target, """
+                        SELECT title, author_display, updated_by, version, current_revision, updated_at FROM arte_article_document
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                        """).map((row, metadata) -> new Summary(target.scope(), target.articleId(), row.get("title", String.class),
+                        row.get("author_display", String.class), row.get("updated_by", String.class), row.get("version", Long.class),
+                        row.get("current_revision", Long.class), row.get("updated_at", Instant.class), null))
+                .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private Mono<DetachedCatalogPage> catalogResult(List<Folder> folders, List<Summary> summaries, String next) {
+        return withRevisionMetadata(summaries).map(items -> new DetachedCatalogPage(List.copyOf(folders), items, next));
     }
 
     /**
