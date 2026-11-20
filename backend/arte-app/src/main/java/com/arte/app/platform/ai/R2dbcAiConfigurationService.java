@@ -4,9 +4,12 @@ import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
+import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.app.platform.ai.AiControlData.BudgetPreset;
 import com.arte.app.platform.ai.AiControlData.Catalog;
 import com.arte.app.platform.ai.AiControlData.CatalogView;
 import com.arte.app.platform.ai.AiControlData.EgressPolicyView;
+import com.arte.app.platform.ai.AiControlData.Preset;
 import com.arte.app.platform.ai.DatabaseAiControlService.ConfigurationCapabilities;
 import com.arte.app.platform.ai.DatabaseAiControlService.ConnectionSettings;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
@@ -30,6 +33,7 @@ import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
@@ -47,7 +51,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 
 import static com.arte.app.platform.ai.DatabaseAiControlService.MANAGE_EGRESS;
 
@@ -75,11 +79,12 @@ public final class R2dbcAiConfigurationService {
     private final PlatformJson json;
     private final Clock clock;
     private final NewAiProperties infrastructure;
+    private final ObjectProvider<ModelGateway> gateways;
 
     public R2dbcAiConfigurationService(DatabaseClient database, PublicTransactionRunner transactions,
                                         R2dbcRbacIdentityService identities, R2dbcCommandReceiptStore receipts,
                                         PublicOutboxStore outbox, PlatformIdGenerator ids, PlatformJson json,
-                                        @Qualifier("platformWorkspaceClock") Clock clock, NewAiProperties infrastructure) {
+                                        @Qualifier("platformWorkspaceClock") Clock clock, NewAiProperties infrastructure, ObjectProvider<ModelGateway> gateways) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
@@ -91,6 +96,7 @@ public final class R2dbcAiConfigurationService {
         this.json = json;
         this.clock = clock;
         this.infrastructure = infrastructure;
+        this.gateways = gateways;
     }
 
     public Mono<ConfigurationCapabilities> capabilities(Authentication auth) {
@@ -112,27 +118,24 @@ public final class R2dbcAiConfigurationService {
     }
 
     public Mono<CommandReceipt<CatalogView>> initializeCatalog(Authentication auth, CommandMeta meta) {
-        return changeCatalog(auth, meta, 0, "ai:catalog:initialize", "empty-v1", old -> Mono.just(Catalog.empty()));
+        return changeCatalog(auth, meta, 0, "ai:catalog:initialize", "empty-v1", (old, subject) -> Mono.just(Catalog.empty()));
     }
 
     public Mono<CommandReceipt<CatalogView>> publishConnection(Authentication auth, CommandMeta meta, long expected, ConnectionSettings settings) {
-        return changeCatalog(auth, meta, expected, "ai:connection:publish", settings.toString(), old ->
-                R2dbcModelDispatchEligibility.currentEgress(database, json).map(policy -> {
-                    if (!HttpEgressPolicy.allows(policy.origins().stream().map(URI::create).toList(), settings.endpoint())) {
-                        throw new IllegalArgumentException("Connection origin is not permitted by platform egress policy");
-                    }
+        return changeCatalog(auth, meta, expected, "ai:connection:publish", settings.toString(), (old, subject) ->
+                requireConnectionOrigin(settings.endpoint()).then(Mono.fromSupplier(() -> {
                     var connections = new ArrayList<>(old.connections());
                     connections.add(new ConnectionDefinition(new DefinitionRef("connection", settings.id(), "db-v" + Math.incrementExact(expected)),
                             settings.providerId(), ChatCompletionsSseProtocolAdapter.DEFINITION, settings.endpoint(), null, ConnectionDefinition.State.ENABLED,
                             Duration.ofSeconds(settings.connectTimeoutSeconds()), Duration.ofSeconds(settings.responseTimeoutSeconds()), settings.maxResponseBytes()));
                     return new Catalog(old.capabilities(), old.bindings(), connections, old.rates(), old.legacyGrants(), old.legacyBudgets(),
                             old.defaults(), old.disabledConnections(), old.reviewedPlans());
-                }));
+                })));
     }
 
     public Mono<CommandReceipt<CatalogView>> setConnectionEnabled(Authentication auth, CommandMeta meta, long expected, String id, boolean enabled) {
         PlatformChecks.id(id, "connectionId");
-        return changeCatalog(auth, meta, expected, "ai:connection:state", id + ":" + enabled, old -> {
+        return changeCatalog(auth, meta, expected, "ai:connection:state", id + ":" + enabled, (old, subject) -> {
             if (old.connections().stream().noneMatch(connection -> connection.definition().id().equals(id))) {
                 return Mono.error(new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "connection"));
             }
@@ -144,12 +147,36 @@ public final class R2dbcAiConfigurationService {
         });
     }
 
+    public Mono<CommandReceipt<CatalogView>> publishModelPlan(Authentication auth, CommandMeta meta, long expected, ReviewedModelSettings settings) {
+        return changeCatalog(auth, meta, expected, "ai:model-plan:publish", json.write(settings), (old, subject) -> {
+            var connection = DatabaseAiControlService.reviewedConnection(old, settings);
+            return requireConnectionOrigin(connection.endpoint()).then(Mono.fromSupplier(() ->
+                    DatabaseAiControlService.appendReviewedPlan(old, expected, settings, connection, subject,
+                            PlatformTimes.businessNow(clock), gateways.getIfAvailable())));
+        });
+    }
+
+    public Mono<CommandReceipt<CatalogView>> updateDefaultAiPolicy(Authentication auth, CommandMeta meta, long expected,
+                                                                  boolean enabled, List<BudgetPreset> rateCaps) {
+        var defaults = new Preset(enabled, List.of(), rateCaps);
+        return changeCatalog(auth, meta, expected, "ai:default-policy:update", DatabaseAiControlService.canonical(defaults), (old, subject) ->
+                Mono.just(new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
+                        defaults, old.disabledConnections(), old.reviewedPlans())));
+    }
+
+    private Mono<Void> requireConnectionOrigin(URI endpoint) {
+        return R2dbcModelDispatchEligibility.currentEgress(database, json)
+                .filter(policy -> HttpEgressPolicy.allows(policy.origins().stream().map(URI::create).toList(), endpoint))
+                .switchIfEmpty(Mono.error(() -> new IllegalArgumentException("Connection origin is not permitted by platform egress policy")))
+                .then();
+    }
+
     public Mono<List<String>> connectionOrigins() {
         return R2dbcModelDispatchEligibility.storedEgress(database, json, false).map(EgressPolicyView::origins);
     }
 
     private Mono<CommandReceipt<CatalogView>> changeCatalog(Authentication auth, CommandMeta meta, long expected, String action, String intent,
-                                                            Function<Catalog, Mono<Catalog>> change) {
+                                                            BiFunction<Catalog, String, Mono<Catalog>> change) {
         if (expected < 0) throw new IllegalArgumentException("Invalid catalog version");
         String digest = DefaultCommandExecutor.digest(List.of(Long.toString(expected), intent));
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(actor -> {
@@ -159,7 +186,8 @@ public final class R2dbcAiConfigurationService {
                     .flatMap(locked -> receipts.findCurrent(identity).flatMap(stored -> replayCatalog(stored, digest, meta))
                             .switchIfEmpty(Mono.defer(() -> {
                                 if (locked != expected) return Mono.error(catalogError(PlatformErrorCodeEnum.VERSION_CONFLICT));
-                                return currentCatalog().flatMap(view -> change.apply(view.catalog() == null ? Catalog.empty() : view.catalog()))
+                                return currentCatalog().flatMap(view ->
+                                                change.apply(view.catalog() == null ? Catalog.empty() : view.catalog(), identity.actorSubjectId()))
                                         .flatMap(next -> appendCatalog(identity, digest, expected, next));
                             })));
         }));

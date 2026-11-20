@@ -60,6 +60,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.*;
 
 import static com.arte.app.platform.ai.AiControlData.*;
@@ -817,7 +818,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         }
     }
 
-    private static String canonical(Preset preset) {
+    static String canonical(Preset preset) {
         var values = new ArrayList<String>();
         values.add(Boolean.toString(preset.enabled()));
         preset.bindings().stream().sorted(Comparator.comparing(DefinitionRef::id).thenComparing(DefinitionRef::version)).forEach(r -> {
@@ -982,52 +983,62 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
      */
     public CommandReceipt<CatalogView> publishModelPlan(TrustedActor actor, CommandMeta meta, long expected, ReviewedModelSettings settings) {
         return changeCatalog(actor, meta, expected, "ai:model-plan:publish", json.write(settings), old -> {
-            ConnectionDefinition connection = old.connections().stream().filter(c -> c.definition().equals(settings.connection()))
-                    .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown reviewed connection"));
-            if (old.disabledConnections().contains(connection.definition().id()) || connection.state() != ConnectionDefinition.State.ENABLED
-                    || !"deepseek".equals(connection.providerId()) || !ChatCompletionsSseProtocolAdapter.DEFINITION.equals(connection.protocol())) {
-                throw new IllegalArgumentException("Reviewed connection is disabled or unsupported");
-            }
+            var connection = reviewedConnection(old, settings);
             requireConnectionOrigin(connection.endpoint());
-            String family = "reviewed-" + settings.id();
-            List<ReviewedModelPlan> familyPlans = old.reviewedPlans().stream().filter(plan -> plan.planRef().id().equals(family)).toList();
-            ReviewedModelPlan previous = familyPlans.isEmpty() ? null : familyPlans.getLast();
-            Set<CapabilityDescriptor.Feature> features = new HashSet<>(Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING));
-            if (settings.usageReporting()) {
-                features.add(CapabilityDescriptor.Feature.USAGE_REPORTING);
-            }
-            if (settings.toolCalls()) {
-                features.add(CapabilityDescriptor.Feature.TOOL_CALLS);
-            }
-            List<ControlConfiguration.Rate> rates = new ArrayList<>(old.rates());
-            Currency currency = Currency.getInstance(settings.currency());
-            Money input = new Money(new BigDecimal(settings.inputPerMillion()), currency);
-            Money output = new Money(new BigDecimal(settings.outputPerMillion()), currency);
-            ControlConfiguration.Rate priorRate = previous == null ? null : rates.stream().filter(rate -> rate.definition().equals(previous.rate())).findFirst().orElseThrow();
-            boolean unchangedPrice = previous != null && previous.remoteModel().equals(settings.remoteModel())
-                    && priorRate.inputPerMillion().equals(input) && priorRate.outputPerMillion().equals(output);
-            DefinitionRef rateRef;
-            if (unchangedPrice) {
-                rateRef = previous.rate();
-            } else {
-                long rateVersion = rates.stream().filter(rate -> rate.definition().id().equals(family)).count() + 1;
-                rateRef = new DefinitionRef("rate", family, "v" + rateVersion);
-                rates.add(new ControlConfiguration.Rate(rateRef, input, output));
-            }
-            ReviewedModelPlan plan = new ReviewedModelPlan(new DefinitionRef("model-plan", family, "v" + (familyPlans.size() + 1)),
-                    settings.remoteModel(), settings.connection(), settings.remoteModel(), features, settings.contextWindowTokens(), rateRef,
-                    PlatformTimes.businessNow(clock), actor.principal().subjectId(), Math.incrementExact(expected));
-            ModelGateway gateway = modelGateways == null ? null : modelGateways.getIfAvailable();
-            ResolvedBinding metadata = ReviewedModelPlanChecks.metadata(plan);
-            if (gateway == null || !gateway.supportsTextChat(metadata, connection)
-                    || settings.toolCalls() && !gateway.supportsToolChat(metadata, connection)) {
-                throw new IllegalArgumentException("Reviewed capabilities are not supported by the model adapter");
-            }
-            List<ReviewedModelPlan> plans = new ArrayList<>(old.reviewedPlans());
-            plans.add(plan);
-            return new Catalog(old.capabilities(), old.bindings(), old.connections(), rates, old.legacyGrants(), old.legacyBudgets(),
-                    old.defaults(), old.disabledConnections(), plans);
+            var gateway = modelGateways == null ? null : modelGateways.getIfAvailable();
+            return appendReviewedPlan(old, expected, settings, connection, actor.principal().subjectId(), PlatformTimes.businessNow(clock), gateway);
         });
+    }
+
+    static ConnectionDefinition reviewedConnection(Catalog catalog, ReviewedModelSettings settings) {
+        ConnectionDefinition connection = catalog.connections().stream().filter(c -> c.definition().equals(settings.connection()))
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown reviewed connection"));
+        if (catalog.disabledConnections().contains(connection.definition().id()) || connection.state() != ConnectionDefinition.State.ENABLED
+                || !"deepseek".equals(connection.providerId()) || !ChatCompletionsSseProtocolAdapter.DEFINITION.equals(connection.protocol())) {
+            throw new IllegalArgumentException("Reviewed connection is disabled or unsupported");
+        }
+        return connection;
+    }
+
+    static Catalog appendReviewedPlan(Catalog old, long expected, ReviewedModelSettings settings, ConnectionDefinition connection,
+                                      String subject, Instant publishedAt, ModelGateway gateway) {
+        String family = "reviewed-" + settings.id();
+        List<ReviewedModelPlan> familyPlans = old.reviewedPlans().stream().filter(plan -> plan.planRef().id().equals(family)).toList();
+        ReviewedModelPlan previous = familyPlans.isEmpty() ? null : familyPlans.getLast();
+        Set<CapabilityDescriptor.Feature> features = new HashSet<>(Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING));
+        if (settings.usageReporting()) {
+            features.add(CapabilityDescriptor.Feature.USAGE_REPORTING);
+        }
+        if (settings.toolCalls()) {
+            features.add(CapabilityDescriptor.Feature.TOOL_CALLS);
+        }
+        List<ControlConfiguration.Rate> rates = new ArrayList<>(old.rates());
+        Currency currency = Currency.getInstance(settings.currency());
+        Money input = new Money(new BigDecimal(settings.inputPerMillion()), currency);
+        Money output = new Money(new BigDecimal(settings.outputPerMillion()), currency);
+        ControlConfiguration.Rate priorRate = previous == null ? null : rates.stream().filter(rate -> rate.definition().equals(previous.rate())).findFirst().orElseThrow();
+        boolean unchangedPrice = previous != null && previous.remoteModel().equals(settings.remoteModel())
+                && priorRate.inputPerMillion().equals(input) && priorRate.outputPerMillion().equals(output);
+        DefinitionRef rateRef;
+        if (unchangedPrice) {
+            rateRef = previous.rate();
+        } else {
+            long rateVersion = rates.stream().filter(rate -> rate.definition().id().equals(family)).count() + 1;
+            rateRef = new DefinitionRef("rate", family, "v" + rateVersion);
+            rates.add(new ControlConfiguration.Rate(rateRef, input, output));
+        }
+        ReviewedModelPlan plan = new ReviewedModelPlan(new DefinitionRef("model-plan", family, "v" + (familyPlans.size() + 1)),
+                settings.remoteModel(), settings.connection(), settings.remoteModel(), features, settings.contextWindowTokens(), rateRef,
+                publishedAt, subject, Math.incrementExact(expected));
+        ResolvedBinding metadata = ReviewedModelPlanChecks.metadata(plan);
+        if (gateway == null || !gateway.supportsTextChat(metadata, connection)
+                || settings.toolCalls() && !gateway.supportsToolChat(metadata, connection)) {
+            throw new IllegalArgumentException("Reviewed capabilities are not supported by the model adapter");
+        }
+        List<ReviewedModelPlan> plans = new ArrayList<>(old.reviewedPlans());
+        plans.add(plan);
+        return new Catalog(old.capabilities(), old.bindings(), old.connections(), rates, old.legacyGrants(), old.legacyBudgets(),
+                old.defaults(), old.disabledConnections(), plans);
     }
 
     /**

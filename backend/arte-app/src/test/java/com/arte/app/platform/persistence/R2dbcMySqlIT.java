@@ -5552,14 +5552,17 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void aiCatalogConnectionCommandsPublishImmutableRevisionsAndReplay() {
+    void aiCatalogCommandsPublishImmutableRevisionsAndReplay() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var gateway = org.mockito.Mockito.mock(ModelGateway.class);
+        org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null));
+                () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null),
+                new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class));
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service);
         var auth = authentication(actorCreatedAt, "user:list");
         var servlet = new org.springframework.mock.web.MockHttpServletRequest();
@@ -5590,10 +5593,35 @@ class R2dbcMySqlIT {
                                     var connection = first.value().connections().stream().filter(value -> value.reference().id().equals(id)).findFirst().orElseThrow();
                                     assertEquals(new DefinitionRef("connection", id, "db-v" + (version + 1)), connection.reference());
                                     assertEquals("ENABLED", connection.state());
-                                    var disable = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionStateRequest(
-                                            first.resultVersion(), id, false);
-                                    return http.connectionState(auth, disable, RUN + "-disable-connection", servlet, locale).flatMap(disabled -> {
-                                        assertEquals(version + 2, disabled.getData().resultVersion());
+                                    var planSettings = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanFields(
+                                            RUN + "-reviewed-connection", connection.reference(), "fixture-model", 4096L, "CNY", "0.01234", "0.03", true, false);
+                                    var revision = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanRequest(
+                                            first.resultVersion(), planSettings);
+                                    return http.publishModelPlan(auth, revision, RUN + "-review-plan", servlet, locale).flatMap(updated -> {
+                                        var firstPlan = updated.getData().value().plans().getLast();
+                                        assertEquals("v1", firstPlan.planRef().version());
+                                        assertEquals("0.01234", firstPlan.inputPerMillion());
+                                        var revise = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanRequest(
+                                                updated.getData().resultVersion(), planSettings);
+                                        return http.publishModelPlan(auth, revise, RUN + "-revise-plan", servlet, locale).flatMap(changed -> {
+                                            var nextPlan = changed.getData().value().plans().getLast();
+                                            assertEquals("v2", nextPlan.planRef().version());
+                                            assertEquals(firstPlan.rate(), nextPlan.rate());
+                                            var cap = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.DefaultRateCap(nextPlan.rate(),
+                                                    new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.DefaultBudgetLimit("100", "CNY"));
+                                            var defaults = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.DefaultPolicyRequest(
+                                                    changed.getData().resultVersion(), true, List.of(cap));
+                                            return http.updateDefaultAiPolicy(auth, defaults, RUN + "-default-ai-policy", servlet, locale);
+                                        });
+                                    }).flatMap(defaults -> {
+                                        assertEquals(version + 4, defaults.getData().resultVersion());
+                                        assertTrue(defaults.getData().value().catalog().defaults().enabled());
+                                        assertEquals(1, defaults.getData().value().catalog().defaults().rateCaps().size());
+                                        var disable = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionStateRequest(
+                                                defaults.getData().resultVersion(), id, false);
+                                        return http.connectionState(auth, disable, RUN + "-disable-connection", servlet, locale);
+                                    }).flatMap(disabled -> {
+                                        assertEquals(version + 5, disabled.getData().resultVersion());
                                         assertEquals("DISABLED", disabled.getData().value().connections().stream()
                                                 .filter(value -> value.reference().equals(connection.reference())).findFirst().orElseThrow().state());
                                         return publish.doOnNext(replayed -> {
@@ -5624,7 +5652,8 @@ class R2dbcMySqlIT {
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null));
+                () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null),
+                new StaticListableBeanFactory().getBeanProvider(ModelGateway.class));
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
@@ -5690,7 +5719,8 @@ class R2dbcMySqlIT {
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null));
+                () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null),
+                new StaticListableBeanFactory().getBeanProvider(ModelGateway.class));
         var controller = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;

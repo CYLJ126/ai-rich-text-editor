@@ -308,9 +308,12 @@ public class WorkspaceAiConfigurationController {
                                                                                             @RequestHeader("Idempotency-Key") String key,
                                                                                             HttpServletRequest http,
                                                                                             Locale locale) {
-        return call(auth, locale, actor -> AiCatalogPayload.View.receipt(service.updateDefaultAiPolicy(actor,
-                new CommandMeta(key, PlatformHttpContext.traceId(http)), request.expectedCatalogVersion(), request.enabled(),
-                request.rateCaps().stream().map(DefaultRateCap::preset).toList())));
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        var caps = request.rateCaps().stream().map(DefaultRateCap::preset).toList();
+        return reactiveConfig == null ? call(auth, locale, actor -> AiCatalogPayload.View.receipt(service.updateDefaultAiPolicy(actor, meta,
+                request.expectedCatalogVersion(), request.enabled(), caps)))
+                : reactiveConfig.updateDefaultAiPolicy(auth, meta, request.expectedCatalogVersion(), request.enabled(), caps)
+                        .map(AiCatalogPayload.View::receipt).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     public record ModelPlanFields(@NotBlank String id,
@@ -347,7 +350,10 @@ public class WorkspaceAiConfigurationController {
                                                                                          @RequestHeader("Idempotency-Key") String key,
                                                                                          HttpServletRequest http,
                                                                                          Locale locale) {
-        return call(auth, locale, actor -> AiModelPlanPayload.View.receipt(service.publishModelPlan(actor,
-                new CommandMeta(key, PlatformHttpContext.traceId(http)), request.expectedVersion(), request.settings().settings())));
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        var settings = request.settings().settings();
+        return reactiveConfig == null ? call(auth, locale, actor -> AiModelPlanPayload.View.receipt(service.publishModelPlan(actor, meta,
+                request.expectedVersion(), settings))) : reactiveConfig.publishModelPlan(auth, meta, request.expectedVersion(), settings)
+                .map(AiModelPlanPayload.View::receipt).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 }
