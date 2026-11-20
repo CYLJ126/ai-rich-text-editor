@@ -252,6 +252,8 @@ import com.arte.app.pojo.base.SummaryDto;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
+import com.arte.app.pojo.rbac.param.MenuParam;
+import com.arte.app.pojo.rbac.param.RbacRelationParam;
 import com.arte.app.pojo.rbac.param.RoleParam;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.app.service.base.SummaryServiceImpl;
@@ -475,6 +477,7 @@ class R2dbcMySqlIT {
         var menus = new MenuServiceImpl();
         ReflectionTestUtils.setField(menus, "databaseClient", db);
         ReflectionTestUtils.setField(menus, "caches", caches);
+        ReflectionTestUtils.setField(menus, "publicTransactionRunner", transactions);
         var users = new UserServiceImpl();
         ReflectionTestUtils.setField(users, "databaseClient", db);
         ReflectionTestUtils.setField(users, "caches", caches);
@@ -561,6 +564,26 @@ class R2dbcMySqlIT {
             assertEquals(StatusEnum.DOING, menu.getStatus());
             assertNull(menu.getFatherId());
             assertNull(menus.getDisplayByCode(RUN + "-missing").block(DEADLINE));
+            var exactMenu = new MenuParam().setMenuName(menuCode).setMenuUrl("/").setStatus(StatusEnum.DOING).setShowFlag(YesOrNoEnum.NO);
+            exactMenu.setId(menu.getId());
+            assertEquals(menu.getId(), menus.getDisplay(exactMenu).block(DEADLINE).getId());
+            assertEquals(menu.getId(), menus.getDisplay(exactMenu.setMenuCode(menuCode).setStatus(StatusEnum.CLOSED)).block(DEADLINE).getId());
+            exactMenu.setMenuCode(null).setStatus(StatusEnum.DOING);
+            exactMenu.setSize(1);
+            var menuPage = menus.selectMenus(exactMenu, java.util.Locale.US).block(DEADLINE);
+            assertEquals(1L, menuPage.getTotal());
+            assertEquals(menuCode, menuPage.getFirst().getMenuCode());
+            exactMenu.setCurrent(2);
+            assertTrue(menus.selectMenus(exactMenu, java.util.Locale.US).block(DEADLINE).isEmpty());
+
+            var assignment = new RbacRelationParam().setSource(ACTOR)
+                    .setBindingType(com.arte.app.common.enums.RbacRelationEnum.USER_TO_MENU);
+            var unassigned = menus.listMenusBySource(assignment, java.util.Locale.US).block(DEADLINE);
+            assertTrue(unassigned.stream().filter(item -> menuCode.equals(item.getMenuCode())).allMatch(item -> item.getAssigned() == null));
+            grant(ACTOR, "user_to_menu", menuCode).block(DEADLINE);
+            var assigned = menus.listMenusBySource(assignment, java.util.Locale.US).block(DEADLINE);
+            assertEquals(Boolean.TRUE, assigned.stream().filter(item -> menuCode.equals(item.getMenuCode())).findFirst().orElseThrow().getAssigned());
+            assertEquals(Boolean.FALSE, assigned.stream().filter(item -> otherMenuCode.equals(item.getMenuCode())).findFirst().orElseThrow().getAssigned());
 
             var user = users.getDisplayByName(TARGET).block(DEADLINE);
             assertNotNull(user);

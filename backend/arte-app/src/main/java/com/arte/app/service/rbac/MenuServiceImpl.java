@@ -14,10 +14,13 @@ import com.arte.app.pojo.rbac.MenuDto;
 import com.arte.app.pojo.rbac.MenuPo;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
 import com.arte.app.pojo.rbac.param.MenuParam;
+import com.arte.app.pojo.rbac.param.RbacRelationParam;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.enums.YesOrNoEnum;
 import com.arte.core.pojo.PageView;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.r2dbc.spi.Row;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -50,6 +53,14 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
 
     @Resource
     private DatabaseClient databaseClient;
+
+    @Resource
+    private PublicTransactionRunner publicTransactionRunner;
+
+    private static final String DISPLAY_COLUMNS = """
+            id, menu_code, menu_name, icon, menu_url, father_id, order_id, status,
+            description, show_flag, row_version, create_by, create_time, update_by, update_time
+            """;
 
     @Override
     public List<MenuDto> listRecursive(MenuDto param) {
@@ -128,38 +139,97 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
     @Override
     public Mono<MenuDto> getDisplayByCode(String menuCode) {
         if (CharSequenceUtil.isBlank(menuCode)) return Mono.empty();
-        var source = databaseClient.sql("""
-                        SELECT id, menu_code, menu_name, icon, menu_url, father_id, order_id, status,
-                               description, show_flag, row_version, create_by, create_time, update_by, update_time
-                        FROM arte_rbac_menu WHERE menu_code = :code ORDER BY order_id LIMIT 2
-                        """)
-                .bind("code", menuCode)
-                .map((row, metadata) -> {
-                    var menu = new MenuDto();
-                    menu.setId(row.get("id", Integer.class));
-                    menu.setMenuCode(row.get("menu_code", String.class));
-                    menu.setMenuName(row.get("menu_name", String.class));
-                    menu.setIcon(row.get("icon", String.class));
-                    menu.setMenuUrl(row.get("menu_url", String.class));
-                    menu.setFatherId(row.get("father_id", Integer.class));
-                    menu.setOrderId(row.get("order_id", Integer.class));
-                    menu.setStatus(StatusEnum.fromValue(row.get("status", Integer.class)));
-                    menu.setDescription(row.get("description", String.class));
-                    menu.setShowFlag(YesOrNoEnum.fromValue(Integer.parseInt(row.get("show_flag", String.class))));
-                    menu.setRowVersion(row.get("row_version", Integer.class));
-                    menu.setCreateBy(row.get("create_by", String.class));
-                    menu.setCreateTime(row.get("create_time", LocalDateTime.class));
-                    menu.setUpdateBy(row.get("update_by", String.class));
-                    menu.setUpdateTime(row.get("update_time", LocalDateTime.class));
-                    return menu;
-                }).one();
+        var source = databaseClient.sql("SELECT " + DISPLAY_COLUMNS + """
+                        FROM arte_rbac_menu WHERE menu_code = :code ORDER BY order_id, id LIMIT 2
+                        """).bind("code", menuCode).map((row, metadata) -> displayMenu(row)).one();
         return caches.read(CacheTypeEnum.MENU, menuCode, MenuDto.class, source);
     }
 
     @Override
-    public PageView<MenuDto> selectMenus(MenuParam param) {
-        QueryWrapper<MenuDto> queryWrapper = getQueryWrapper(param);
-        return this.page(param, queryWrapper);
+    public Mono<MenuDto> getDisplay(MenuParam param) {
+        if (CharSequenceUtil.isNotBlank(param.getMenuCode())) return getDisplayByCode(param.getMenuCode());
+        var bindings = new LinkedHashMap<String, Object>();
+        String from = menuFilters(param, bindings);
+        return databaseClient.sql("SELECT " + DISPLAY_COLUMNS + from + " ORDER BY order_id, id LIMIT 2")
+                .bindValues(bindings).map((row, metadata) -> displayMenu(row)).one();
+    }
+
+    @Override
+    public Mono<PageView<MenuDto>> selectMenus(MenuParam param, Locale locale) {
+        long current = param.getCurrent(), size = param.getSize();
+        if (current < 1 || size < 1) return Mono.error(new IllegalArgumentException("invalid page bounds"));
+        long offset = Math.multiplyExact(current - 1, size);
+        var bindings = new LinkedHashMap<String, Object>();
+        String from = menuFilters(param, bindings);
+        var count = databaseClient.sql("SELECT COUNT(*)" + from).bindValues(bindings).mapValue(Long.class).one();
+        var page = databaseClient.sql("SELECT " + DISPLAY_COLUMNS + from + " ORDER BY order_id, id LIMIT :size OFFSET :offset")
+                .bindValues(bindings).bind("size", size).bind("offset", offset).map((row, metadata) -> displayMenu(row)).all().collectList();
+        return publicTransactionRunner.readOnly(() -> count.flatMap(total ->
+                (total <= offset ? Mono.just(List.<MenuDto>of()) : page).map(rows -> {
+                    var result = new PageView<MenuDto>(locale);
+                    result.setCurrent(current);
+                    result.setSize(size);
+                    result.setTotal(total);
+                    result.setRecords(rows);
+                    return result;
+                })));
+    }
+
+    @Override
+    public Mono<PageView<MenuDto>> listMenusBySource(RbacRelationParam param, Locale locale) {
+        Mono<Set<String>> assignments = param.getSource() == null || param.getBindingType() == null ? Mono.just(Set.of())
+                : databaseClient.sql("""
+                        SELECT target FROM arte_rbac_relation WHERE source = :source AND binding_type = :type
+                        """).bind("source", param.getSource()).bind("type", param.getBindingType().getValue()).mapValue(String.class)
+                        .all().collect(Collectors.toSet());
+        return publicTransactionRunner.readOnly(() -> assignments.flatMap(assigned ->
+                databaseClient.sql("SELECT " + DISPLAY_COLUMNS + " FROM arte_rbac_menu ORDER BY id").map((row, metadata) -> {
+                    var item = displayMenu(row);
+                    if (!assigned.isEmpty()) item.setAssigned(assigned.contains(item.getMenuCode()));
+                    return item;
+                }).all().collectList().map(rows -> PageView.success(rows, locale))));
+    }
+
+    private static String menuFilters(MenuParam param, Map<String, Object> bindings) {
+        var sql = new StringBuilder(" FROM arte_rbac_menu WHERE 1 = 1");
+        appendFilter(sql, bindings, "id = :id", "id", param.getId());
+        appendFilter(sql, bindings, "menu_code = :code", "code", param.getMenuCode());
+        appendFilter(sql, bindings, "menu_name = :name", "name", param.getMenuName());
+        appendFilter(sql, bindings, "menu_url = :url", "url", param.getMenuUrl());
+        appendFilter(sql, bindings, "father_id = :father", "father", param.getFatherId());
+        appendFilter(sql, bindings, "status = :status", "status", param.getStatus() == null ? null : param.getStatus().getValue());
+        appendFilter(sql, bindings, "show_flag = :show", "show", param.getShowFlag() == null ? null : param.getShowFlag().getValue().toString());
+        appendFilter(sql, bindings, "create_by = :creator", "creator", param.getCreateBy());
+        appendFilter(sql, bindings, "create_time >= :floor", "floor", param.getCreateTimeFloor());
+        appendFilter(sql, bindings, "create_time <= :ceil", "ceil", param.getCreateTimeCeil());
+        return sql.toString();
+    }
+
+    private static void appendFilter(StringBuilder sql, Map<String, Object> bindings, String predicate, String parameter, Object value) {
+        if (value != null && (!(value instanceof String text) || CharSequenceUtil.isNotBlank(text))) {
+            sql.append(" AND ").append(predicate);
+            bindings.put(parameter, value);
+        }
+    }
+
+    private static MenuDto displayMenu(Row row) {
+        var menu = new MenuDto();
+        menu.setId(row.get("id", Integer.class));
+        menu.setMenuCode(row.get("menu_code", String.class));
+        menu.setMenuName(row.get("menu_name", String.class));
+        menu.setIcon(row.get("icon", String.class));
+        menu.setMenuUrl(row.get("menu_url", String.class));
+        menu.setFatherId(row.get("father_id", Integer.class));
+        menu.setOrderId(row.get("order_id", Integer.class));
+        menu.setStatus(StatusEnum.fromValue(row.get("status", Integer.class)));
+        menu.setDescription(row.get("description", String.class));
+        menu.setShowFlag(YesOrNoEnum.fromValue(Integer.parseInt(row.get("show_flag", String.class))));
+        menu.setRowVersion(row.get("row_version", Integer.class));
+        menu.setCreateBy(row.get("create_by", String.class));
+        menu.setCreateTime(row.get("create_time", LocalDateTime.class));
+        menu.setUpdateBy(row.get("update_by", String.class));
+        menu.setUpdateTime(row.get("update_time", LocalDateTime.class));
+        return menu;
     }
 
     private static QueryWrapper<MenuDto> getQueryWrapper(MenuParam param) {

@@ -5,12 +5,10 @@ import com.arte.core.i18n.MessageUtils;
 
 import cn.hutool.core.lang.Assert;
 import com.arte.app.api.rbac.MenuService;
-import com.arte.app.api.rbac.RbacRelationService;
 import com.arte.app.pojo.rbac.MenuDto;
-import com.arte.app.pojo.rbac.RbacRelationDto;
-import com.arte.app.pojo.rbac.RbacRelationPo;
 import com.arte.app.pojo.rbac.param.MenuParam;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
+import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
 import jakarta.annotation.Resource;
@@ -22,8 +20,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-import java.util.Set;
-import java.util.stream.Collectors;
+import java.util.Locale;
 
 /**
  * <p>
@@ -40,9 +37,6 @@ public class MenuController {
 
     @Resource
     private MenuService menuService;
-
-    @Resource
-    private RbacRelationService rbacRelationService;
 
     @PostMapping("/listRecursiveMenus")
     @PreAuthorize("@pcs.check('menu:list')")
@@ -74,8 +68,10 @@ public class MenuController {
 
     @PostMapping("/getMenu")
     @PreAuthorize("@pcs.check('menu:list')")
-    public ResultContext<MenuDto> getMenu(@RequestBody MenuParam param) {
-        return ResultContext.wrap(param, menuService::getMenu);
+    public Mono<ResultContext<MenuDto>> getMenu(@RequestBody MenuParam param, Locale locale) {
+        return menuService.getDisplay(param).map(menu -> ResultContext.success(menu, ResultCodeEnum.SUCCESS, locale))
+                .defaultIfEmpty(ResultContext.success(null, ResultCodeEnum.SUCCESS, locale))
+                .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 
     @PostMapping("/getMenuByCode")
@@ -88,19 +84,13 @@ public class MenuController {
 
     @PostMapping("/listMenu")
     @PreAuthorize("@pcs.check('menu:list')")
-    public PageView<MenuDto> listMenu(@RequestBody MenuParam param) {
-        return menuService.selectMenus(param);
+    public Mono<PageView<MenuDto>> listMenu(@RequestBody MenuParam param, Locale locale) {
+        return menuService.selectMenus(param, locale);
     }
 
     @PostMapping("/listMenusBySource")
     @PreAuthorize("@pcs.check('menu:list')")
-    public PageView<MenuDto> listMenusBySource(@RequestBody RbacRelationParam param) {
-        List<RbacRelationDto> hasAssigned = rbacRelationService.listBySource(param.getSource(), param.getBindingType());
-        List<MenuDto> allMenus = menuService.list();
-        if (!hasAssigned.isEmpty()) {
-            Set<String> hasAssignedSet = hasAssigned.stream().map(RbacRelationPo::getTarget).collect(Collectors.toSet());
-            allMenus.forEach(menu -> menu.setAssigned(hasAssignedSet.contains(menu.getMenuCode())));
-        }
-        return PageView.success(allMenus);
+    public Mono<PageView<MenuDto>> listMenusBySource(@RequestBody RbacRelationParam param, Locale locale) {
+        return menuService.listMenusBySource(param, locale);
     }
 }
