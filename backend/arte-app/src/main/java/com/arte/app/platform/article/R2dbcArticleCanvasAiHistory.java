@@ -1,0 +1,126 @@
+package com.arte.app.platform.article;
+
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.article.application.ArticleCanvasAiService.ReactiveHistory;
+import com.arte.article.contract.ArticleCanvasAi.Query;
+import com.arte.article.contract.ArticleCanvasAi.TargetRef;
+import com.arte.article.contract.ArticleCanvasAi.Turn;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.infrastructure.ArticleCanvasAiStore;
+import com.arte.article.infrastructure.ArticleCanvasAiStore.Thread;
+import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.ContentDigests;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import reactor.util.function.Tuples;
+
+import java.time.Clock;
+import java.util.List;
+import java.util.function.Supplier;
+
+import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+
+/**
+ * 响应式读取画布 AI 历史，校验文章、稳定主体及正式或私有分支归属。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/21 07:42 ✾
+ */
+@Component
+@ConditionalOnProperty(name = {"arte.article.ai-context.enabled", "arte.ai-new.enabled",
+        "arte.ai-new-execution.enabled", "arte.ai-new-action.enabled"}, havingValue = "true")
+public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
+    private final DatabaseClient database;
+    private final PublicTransactionRunner transactions;
+    private final R2dbcRbacIdentityService identities;
+    private final R2dbcWorkspaceAccessStore workspaces;
+    private final R2dbcArticleWriteAccess access;
+
+    public R2dbcArticleCanvasAiHistory(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                      PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock,
+                                      @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled) {
+        this.database = database;
+        this.transactions = transactions;
+        this.identities = identities;
+        this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.access = new R2dbcArticleWriteAccess(database, workspaces, json, clock, organizationEnabled);
+    }
+
+    @Override
+    public Mono<List<Thread>> threads(TrustedActor actor, Query query, int limit) {
+        var target = query.target();
+        var cursor = ArticleCanvasAiStore.cursor(query.cursor());
+        String subject = actor.principal().subjectId();
+        return read(actor, target, () -> owned(target, subject, """
+                        SELECT id, body_json FROM arte_article_canvas_ai_thread WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND article_id = :article AND subject_id = :subject AND owner_key = :owner AND branch_id = :branch
+                          AND (updated_at < :at OR (updated_at = :at AND id < :before)) ORDER BY updated_at DESC, id DESC LIMIT :limit
+                        """).bind("branch", target.branch().key()).bind("at", cursor.at()).bind("before", cursor.id()).bind("limit", limit)
+                .map((row, metadata) -> Tuples.of(row.get("id", String.class), row.get("body_json", String.class))).all()
+                .publishOn(Schedulers.boundedElastic()).map(row -> {
+                    var thread = ArticleCanvasAiStore.decodeThread(row.getT2());
+                    if (!thread.id().equals(row.getT1()) || !subject.equals(thread.subjectId())
+                            || !target.target().equals(thread.target().target()) || !target.branch().key().equals(thread.target().branch().key())) {
+                        throw new IllegalStateException("Canvas AI thread identity mismatch");
+                    }
+                    return thread;
+                }).collectList().map(List::copyOf));
+    }
+
+    @Override
+    public Mono<List<Turn>> turns(TrustedActor actor, Query query, int limit) {
+        var target = query.target();
+        var cursor = ArticleCanvasAiStore.cursor(query.cursor());
+        String subject = actor.principal().subjectId();
+        return read(actor, target, () -> threadExists(target, subject, query.threadId()).then(Mono.defer(() -> owned(target, subject, """
+                        SELECT id, body_json FROM arte_article_canvas_ai_turn WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND article_id = :article AND subject_id = :subject AND owner_key = :owner AND thread_id = :thread
+                          AND (created_at < :at OR (created_at = :at AND id < :before)) ORDER BY created_at DESC, id DESC LIMIT :limit
+                        """).bind("thread", query.threadId()).bind("at", cursor.at()).bind("before", cursor.id()).bind("limit", limit)
+                .map((row, metadata) -> Tuples.of(row.get("id", String.class), row.get("body_json", String.class))).all()
+                .publishOn(Schedulers.boundedElastic()).map(row -> {
+                    var turn = ArticleCanvasAiStore.decodeTurn(row.getT2());
+                    if (!turn.id().equals(row.getT1()) || !query.threadId().equals(turn.threadId())) {
+                        throw new IllegalStateException("Canvas AI turn identity mismatch");
+                    }
+                    return turn;
+                }).collectList().map(List::copyOf))));
+    }
+
+    private Mono<Void> threadExists(TargetRef target, String subject, String id) {
+        if (id == null) return Mono.error(new ArticleFailure(NOT_FOUND));
+        return owned(target, subject, """
+                SELECT body_json FROM arte_article_canvas_ai_thread WHERE tenant_id = :tenant AND workspace_id = :space
+                  AND article_id = :article AND subject_id = :subject AND owner_key = :owner AND branch_id = :branch AND id = :id
+                """).bind("branch", target.branch().key()).bind("id", id).mapValue(String.class).one()
+                .publishOn(Schedulers.boundedElastic()).map(ArticleCanvasAiStore::decodeThread)
+                .filter(thread -> id.equals(thread.id()) && subject.equals(thread.subjectId())
+                        && target.target().equals(thread.target().target()) && target.branch().key().equals(thread.target().branch().key()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
+    }
+
+    private <T> Mono<T> read(TrustedActor actor, TargetRef target, Supplier<Mono<T>> query) {
+        return transactions.readOnly(() -> identities.findExecutionActorInSnapshot(actor.principal().subjectId())
+                .map(current -> current.actor().principal()).filter(actor.principal()::equals)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                .flatMap(principal -> workspaces.displaySnapshot(principal, target.scope())
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                        .flatMap(snapshot -> access.requireReadInSnapshot(principal, target.target(), snapshot)))
+                .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND)).then(Mono.defer(query)));
+    }
+
+    private DatabaseClient.GenericExecuteSpec owned(TargetRef target, String subject, String sql) {
+        return database.sql(sql).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
+                .bind("article", target.articleId()).bind("subject", subject).bind("owner", ContentDigests.sha256(subject));
+    }
+}

@@ -161,7 +161,9 @@ class ArticleCanvasAiConfiguration {
                                                   PreparedActionService actions, ExecutionControl control, ArticlePersistenceContext persistence,
                                                   ObjectProvider<ArticleOrganizationCommands> existing, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                   WorkspaceWriteGuard guard, IdentityProvider identities, CommandReceiptStore receipts, JdbcOutboxStore outbox,
-                                                  AuditSink audit, PlatformIdGenerator ids, NewAiProperties properties, @Value("${arte.article.canvas.ai.enabled:false}") boolean enabled) {
+                                                  AuditSink audit, PlatformIdGenerator ids, NewAiProperties properties,
+                                                  ObjectProvider<ArticleCanvasAiService.ReactiveHistory> history,
+                                                  @Value("${arte.article.canvas.ai.enabled:false}") boolean enabled) {
         Clock clock = Clock.systemUTC();
         ArticleOrganizationCommands commands = existing.getIfAvailable(() -> new ArticleOrganizationCommands(authorization, guard,
                 persistence.transactions(), identities, receipts, outbox, audit, ids, clock));
@@ -169,7 +171,8 @@ class ArticleCanvasAiConfiguration {
         if (enabled && !records.available()) {
             throw new IllegalStateException("请先执行 arte-article-ac11-b2-canvas-ddl-mysql.sql");
         }
-        return new ArticleCanvasAiService(records, canvases, writing, texts, commands, persistence.transactions(), contexts, actions, control, properties, clock, enabled);
+        return new ArticleCanvasAiService(records, canvases, writing, texts, commands, persistence.transactions(), contexts, actions, control,
+                properties, clock, enabled).reactiveHistory(history.getIfAvailable());
     }
 
     @Bean

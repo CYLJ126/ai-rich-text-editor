@@ -90,6 +90,14 @@ public final class ArticleCanvasAiStore {
         return JSON.readValue(body, Material.class);
     }
 
+    public static Thread decodeThread(String body) {
+        return JSON.readValue(body, Thread.class);
+    }
+
+    public static Turn decodeTurn(String body) {
+        return JSON.readValue(body, Turn.class);
+    }
+
     public Optional<Thread> thread(ArticleCanvasAi.TargetRef target, String subject, String id, boolean lock) {
         return get("thread", target, subject, id, lock, Thread.class);
     }
@@ -188,10 +196,16 @@ public final class ArticleCanvasAiStore {
                 subject, ContentDigests.sha256(subject), threadId, Timestamp.from(cursor.at()), Timestamp.from(cursor.at()), cursor.id(), limit);
     }
 
-    private record Cursor(Instant at, String id) {
+    /**
+     * 画布 AI 历史列表的排他时间与标识游标。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 07:42 ✾
+     */
+    public record Cursor(Instant at, String id) {
     }
 
-    private static Cursor cursor(String encoded) {
+    public static Cursor cursor(String encoded) {
         if (encoded == null) {
             return new Cursor(Instant.parse("9999-01-01T00:00:00Z"), "~");
         }

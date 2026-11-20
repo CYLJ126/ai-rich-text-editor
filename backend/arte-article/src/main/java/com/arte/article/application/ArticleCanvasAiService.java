@@ -100,6 +100,25 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     public record CandidateView(Candidate candidate, boolean stale, DraftRef targetDraft) {
     }
 
+    /**
+     * 画布 AI 会话及轮次的响应式历史查询。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 07:42 ✾
+     */
+    public interface ReactiveHistory {
+        Mono<List<ArticleCanvasAiStore.Thread>> threads(TrustedActor actor, Query query, int limit);
+
+        Mono<List<Turn>> turns(TrustedActor actor, Query query, int limit);
+    }
+
+    private ReactiveHistory reactiveHistory;
+
+    public ArticleCanvasAiService reactiveHistory(ReactiveHistory history) {
+        this.reactiveHistory = history;
+        return this;
+    }
+
     public record Page<T>(List<T> records, String nextCursor) {
     }
 
@@ -425,21 +444,25 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<Page<ArticleCanvasAiStore.Thread>> threads(TrustedActor actor, Query query) {
-        return database(() -> {
+        int size = limit(query.limit());
+        var lookup = reactiveHistory == null ? database(() -> {
             requireRead(actor, query.target());
-            int size = limit(query.limit());
-            List<ArticleCanvasAiStore.Thread> values = records.threads(query.target(), subject(actor), query.cursor(), size + 1);
+            return records.threads(query.target(), subject(actor), query.cursor(), size + 1);
+        }) : reactiveHistory.threads(actor, query, size + 1);
+        return lookup.map(values -> {
             List<ArticleCanvasAiStore.Thread> page = values.stream().limit(size).toList();
             return new Page<>(page, values.size() > size ? ArticleCanvasAiStore.cursor(page.getLast().updatedAt(), page.getLast().id()) : null);
         });
     }
 
     public Mono<Page<Turn>> turns(TrustedActor actor, Query query) {
-        return database(() -> {
+        int size = limit(query.limit());
+        var lookup = reactiveHistory == null ? database(() -> {
             requireRead(actor, query.target());
             thread(actor, query.target(), query.threadId(), false);
-            int size = limit(query.limit());
-            List<Turn> values = records.turns(query.target(), subject(actor), query.threadId(), query.cursor(), size + 1);
+            return records.turns(query.target(), subject(actor), query.threadId(), query.cursor(), size + 1);
+        }) : reactiveHistory.turns(actor, query, size + 1);
+        return lookup.map(values -> {
             List<Turn> page = values.stream().limit(size).toList();
             return new Page<>(page, values.size() > size ? ArticleCanvasAiStore.cursor(page.getLast().createdAt(), page.getLast().id()) : null);
         });
