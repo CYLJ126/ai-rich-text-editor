@@ -1,0 +1,88 @@
+package com.arte.app.platform.persistence;
+
+import com.arte.ainew.api.model.ModelAclMigrationService;
+import com.arte.ainew.api.model.ModelResourceService;
+import com.arte.ainew.application.model.DefaultModelResourceService;
+import com.arte.ainew.spi.model.ModelAclScopeStore;
+import com.arte.ainew.spi.model.ModelPublicationSource;
+import com.arte.ainew.spi.model.ModelResourceStore;
+import com.arte.ainew.spi.model.ModelSharingStore;
+import com.arte.app.platform.ai.PlatformModelAclMigrationService;
+import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.app.platform.identity.RbacToolPermissionReader;
+import com.arte.core.api.access.AuthorizationService;
+import com.arte.core.api.access.ResourceRegistrationService;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.spi.platform.AuditSink;
+import com.arte.core.spi.platform.CommandReceiptStore;
+import com.arte.core.spi.platform.IdentityProvider;
+import com.arte.core.spi.platform.JdbcOutboxStore;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.PlatformIdGenerator;
+import com.arte.core.spi.workspace.PreferenceStore;
+import com.arte.core.spi.workspace.TenantMembershipStore;
+import com.arte.core.spi.workspace.TenantStore;
+import com.arte.core.spi.workspace.WorkspaceMembershipStore;
+import com.arte.core.spi.workspace.WorkspaceStore;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+
+import javax.sql.DataSource;
+import java.time.Clock;
+import java.util.Set;
+
+/**
+ * 为旧 H2 模型管理契约提供 JDBC 夹具，保留已关闭命令的回归覆盖。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/20 22:54 ✾
+ */
+@TestConfiguration(proxyBeanMethods = false)
+class JdbcModelManagementFixture {
+    @Bean
+    ModelPublicationSource modelPublicationSource() {
+        // 实际模型通过审核方案及验证记录发布，旧认领发布入口保持关闭。
+        return (actor, scope, source, revision, binding) -> {
+            throw new PlatformException(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED, "model-source");
+        };
+    }
+
+    @Bean
+    ModelResourceService modelResourceService(ModelResourceStore store, ModelPublicationSource publications,
+                                              @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
+                                              IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces,
+                                              TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
+                                              PreferenceStore preferences, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+                                              ResourceRegistrationService registration, CommandReceiptStore receipts,
+                                              JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+                                              @Qualifier("platformWorkspaceClock") Clock clock, ObjectProvider<ModelSharingStore> sharing,
+                                              RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource source) {
+        DefaultModelResourceService service = new DefaultModelResourceService(store, publications, tx, identity, tenants,
+                workspaces, tenantMembers, members, preferences, authorization, registration, receipts, outbox, audit, ids, clock);
+        service.sharing(sharing.getIfAvailable());
+        RbacToolPermissionReader permissions = new RbacToolPermissionReader(source);
+        service.tenantCreation(actor -> {
+            String name = identities.currentSubjectName(actor.principal().subjectId()).orElseThrow(() ->
+                    new PlatformException(PlatformErrorCodeEnum.UNAUTHENTICATED, "tenant-model"));
+            Set<String> current = permissions.current(name);
+            if (!current.contains("tenantModel:create") && !current.contains("aiConfiguration:manage") && !current.contains("admin")) {
+                throw new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "tenant-model");
+            }
+        });
+        return service;
+    }
+
+    @Bean
+    ModelAclMigrationService modelAclMigrationService(ModelAclScopeStore scopes, RbacIdentityProvider identities,
+                                                      @Qualifier("appDataSource") DataSource source,
+                                                      @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
+                                                      @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+                                                      TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
+                                                      WorkspaceMembershipStore members, PreferenceStore preferences) {
+        return new PlatformModelAclMigrationService(scopes, identities, new RbacToolPermissionReader(source),
+                tx, authorization, tenants, workspaces, tenantMembers, members, preferences);
+    }
+}

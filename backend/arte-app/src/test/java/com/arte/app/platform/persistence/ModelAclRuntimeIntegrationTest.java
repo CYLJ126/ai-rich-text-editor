@@ -83,7 +83,7 @@ class ModelAclRuntimeIntegrationTest {
     }
 
     org.springframework.boot.test.context.runner.ApplicationContextRunner context() {
-        return f.context().withUserConfiguration(PlatformModelResourceConfiguration.class, PlatformModelAclConfiguration.class);
+        return f.context().withUserConfiguration(PlatformModelResourceConfiguration.class, PlatformModelAclConfiguration.class, JdbcModelManagementFixture.class);
     }
 
     ModelResource prepare(ApplicationContext c) {

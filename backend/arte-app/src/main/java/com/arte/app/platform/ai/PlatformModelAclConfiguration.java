@@ -1,11 +1,8 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.api.model.ModelAclMigrationService;
 import com.arte.ainew.spi.model.ModelAclAccess;
 import com.arte.ainew.spi.model.ModelAclScopeStore;
 import com.arte.ainew.spi.model.ModelResourceStore;
-import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
@@ -17,7 +14,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import reactor.core.scheduler.Scheduler;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 
 /**
@@ -40,16 +36,5 @@ public class PlatformModelAclConfiguration {
                                   ObjectProvider<com.arte.ainew.spi.model.ModelPublicationRuntime> personal) {
         return new PlatformModelAclAccess(scopes, models, identity, tx, authorization, tenants, workspaces, tenantMembers, members, preferences, scheduler, clock)
                 .resourceRuntime(personal::getIfAvailable);
-    }
-
-    @Bean
-    ModelAclMigrationService modelAclMigrationService(ModelAclScopeStore scopes, RbacIdentityProvider identities,
-                                                      @Qualifier("appDataSource") DataSource source,
-                                                      @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
-                                                      @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                      TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
-                                                      WorkspaceMembershipStore members, PreferenceStore preferences) {
-        return new PlatformModelAclMigrationService(scopes, identities, new RbacToolPermissionReader(source),
-                tx, authorization, tenants, workspaces, tenantMembers, members, preferences);
     }
 }

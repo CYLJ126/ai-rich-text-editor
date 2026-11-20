@@ -456,8 +456,7 @@ class ModelResourceIntegrationTest {
             assertNull(c.getStartupFailure());
             assertEquals(1, c.getBeansOfType(com.arte.core.spi.access.ResourceDescriptorProvider.class).size());
             assertEquals(1, c.getBeansOfType(com.arte.core.spi.access.DomainAccessConditionProvider.class).size());
-            var created = c.getBean(ModelResourceService.class).create(f.actor, new ModelResourceCommands.Create(meta("spring-model"), scope, "Spring model")).value();
-            assertEquals(ModelResource.State.DRAFT, created.state());
+            assertTrue(c.getBeansOfType(ModelResourceService.class).isEmpty());
         });
     }
 
