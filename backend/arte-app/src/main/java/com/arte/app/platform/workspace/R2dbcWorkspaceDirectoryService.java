@@ -6,6 +6,8 @@ import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnaps
 import com.arte.core.application.workspace.WorkspaceViewMapper;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.platform.PageQuery;
+import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -27,6 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * 用当前主体、成员资格和策略批量验证工作区目录候选。
@@ -63,10 +66,51 @@ public final class R2dbcWorkspaceDirectoryService {
         if (after != null && query.tenantId() != null && !query.tenantId().equals(after.scope().tenantId())) {
             return Mono.error(new IllegalArgumentException("browse boundary outside tenant"));
         }
-        return transactions.readOnly(() -> identities.displayName(actor.principal().subjectId())
-                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "workspace-directory")))
-                .flatMap(ignored -> defaultScope(actor.principal()).flatMap(defaultScope -> scan(actor.principal(), query,
-                        after, defaultScope, 0, 0, System.nanoTime(), new ArrayList<>()))));
+        var principal = actor.principal();
+        return readDirectory(principal, () -> defaultScope(principal).flatMap(defaultScope -> scan(principal, query,
+                after, defaultScope, 0, 0, System.nanoTime(), new ArrayList<>())));
+    }
+
+    public Mono<PageResult<WorkspaceSummary>> listAccessible(Authentication authentication, PageQuery query) {
+        long offset = Math.multiplyExact(query.current() - 1, query.size());
+        return directoryActor(authentication).flatMap(actor -> {
+            var principal = actor.principal();
+            List<WorkspaceSummary> records = new ArrayList<>();
+            return readDirectory(principal, () -> defaultScope(principal))
+                    .flatMap(scope -> scanAll(principal, null, 0, offset, query.size(), scope, records))
+                    .map(total -> new PageResult<>(query.current(), query.size(), total, records));
+        });
+    }
+
+    public Mono<Long> countAccessible(Authentication authentication) {
+        return directoryActor(authentication).flatMap(actor ->
+                scanAll(actor.principal(), null, 0, 0, 0, Optional.empty(), new ArrayList<>()));
+    }
+
+    private <T> Mono<T> readDirectory(Principal principal, Supplier<Mono<T>> read) {
+        return transactions.readOnly(() -> identities.displayName(principal.subjectId())
+                        .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "workspace-directory")))
+                        .then(Mono.defer(read)))
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcWorkspaceDirectoryService::unavailable);
+    }
+
+    private Mono<Long> scanAll(Principal principal, WorkspaceCandidateKey after, long total, long offset,
+                               long size, Optional<Scope> defaultScope, List<WorkspaceSummary> records) {
+        return readDirectory(principal, () -> access.workspaceCandidates(principal, null, after, 100).flatMap(page -> {
+            if (page.records().isEmpty()) return Mono.just(new ScanProgress(total, null, true));
+            verifyOrder(page.records(), after, null);
+            return access.directoryWorkspaces(principal, page.records()).map(visible -> {
+                long count = total;
+                for (var key : page.records()) {
+                    var snapshot = visible.get(key.scope());
+                    if (snapshot == null) continue;
+                    if (count >= offset && records.size() < size) records.add(summary(snapshot, defaultScope));
+                    count = Math.incrementExact(count);
+                }
+                return new ScanProgress(count, page.records().getLast(), page.exhausted());
+            });
+        })).flatMap(progress -> progress.exhausted() ? Mono.just(progress.total())
+                : scanAll(principal, progress.after(), progress.total(), offset, size, defaultScope, records));
     }
 
     private Mono<Optional<Scope>> defaultScope(Principal principal) {
@@ -88,14 +132,7 @@ public final class R2dbcWorkspaceDirectoryService {
         int limit = Math.min(desired, budget.maxCandidates() - processed);
         return access.workspaceCandidates(principal, query.tenantId(), after, limit).flatMap(page -> {
             if (page.records().isEmpty()) return Mono.just(new WorkspaceBrowseResult(records, null, true));
-            var previous = after;
-            for (var key : page.records()) {
-                if ((previous != null && key.compareTo(previous) <= 0)
-                        || (query.tenantId() != null && !query.tenantId().equals(key.scope().tenantId()))) {
-                    throw unavailable(null);
-                }
-                previous = key;
-            }
+            verifyOrder(page.records(), after, query.tenantId());
             return access.directoryWorkspaces(principal, page.records()).flatMap(visible -> {
                 int consumed = 0;
                 for (var key : page.records()) {
@@ -113,7 +150,16 @@ public final class R2dbcWorkspaceDirectoryService {
                 if (exhausted || records.size() == query.size()) return Mono.just(new WorkspaceBrowseResult(records, boundary, exhausted));
                 return scan(principal, query, boundary, defaultScope, batches + 1, processed + consumed, started, records);
             });
-        }).onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcWorkspaceDirectoryService::unavailable);
+        });
+    }
+
+    private static void verifyOrder(List<WorkspaceCandidateKey> keys, WorkspaceCandidateKey previous, String tenantId) {
+        for (var key : keys) {
+            if ((previous != null && key.compareTo(previous) <= 0) || (tenantId != null && !tenantId.equals(key.scope().tenantId()))) {
+                throw unavailable(null);
+            }
+            previous = key;
+        }
     }
 
     private static WorkspaceSummary summary(WorkspaceSnapshot snapshot, Optional<Scope> defaultScope) {
@@ -126,5 +172,14 @@ public final class R2dbcWorkspaceDirectoryService {
         var error = new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "workspace-directory");
         if (cause != null) error.initCause(cause);
         return error;
+    }
+
+    /**
+     * 全量目录扫描已计入的可见记录及下一批边界。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 08:42 ✾
+     */
+    private record ScanProgress(long total, WorkspaceCandidateKey after, boolean exhausted) {
     }
 }

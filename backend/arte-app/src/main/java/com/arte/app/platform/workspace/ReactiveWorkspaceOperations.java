@@ -31,7 +31,7 @@ public final class ReactiveWorkspaceOperations {
 
     private final PlatformAuthenticatedExecutor authenticated;
     private final R2dbcPersonalWorkspaceService personal;
-    private final WorkspaceService workspaces;
+    private final R2dbcWorkspaceDirectoryService directory;
     private final AuthorizationService authorization;
     private final CommandReceiptQueryService receipts;
     private final R2dbcWorkspacePolicyService policies;
@@ -40,14 +40,14 @@ public final class ReactiveWorkspaceOperations {
     private final R2dbcWorkspaceClosureService lifecycle;
 
     public ReactiveWorkspaceOperations(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
-                                       R2dbcPersonalWorkspaceService personal, WorkspaceService workspaces,
+                                       R2dbcPersonalWorkspaceService personal, R2dbcWorkspaceDirectoryService directory,
                                        AuthorizationService authorization,
                                        CommandReceiptQueryService receipts, R2dbcWorkspacePolicyService policies,
                                        WorkspaceDirectoryBrowser browser, R2dbcWorkspaceWriteService writes,
                                        R2dbcWorkspaceClosureService lifecycle) {
         this.authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         this.personal = personal;
-        this.workspaces = workspaces;
+        this.directory = directory;
         this.authorization = authorization;
         this.receipts = receipts;
         this.policies = policies;
@@ -61,7 +61,7 @@ public final class ReactiveWorkspaceOperations {
     }
 
     public Mono<PageResult<WorkspaceViews.WorkspaceSummary>> listAccessible(Authentication authentication, PageQuery query) {
-        return call(authentication, actor -> workspaces.listAccessible(actor, query));
+        return directory.listAccessible(authentication, query);
     }
 
     public Mono<WorkspaceDirectoryBrowser.Page> browseAccessible(Authentication authentication, String token, WorkspaceBrowseQuery query) {
@@ -69,7 +69,7 @@ public final class ReactiveWorkspaceOperations {
     }
 
     public Mono<Long> countAccessible(Authentication authentication) {
-        return call(authentication, workspaces::countAccessible);
+        return directory.countAccessible(authentication);
     }
 
     public Mono<WorkspaceViews.WorkspaceView> get(Authentication authentication, Scope scope) {

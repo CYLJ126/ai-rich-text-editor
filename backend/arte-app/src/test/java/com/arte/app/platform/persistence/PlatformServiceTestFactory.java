@@ -58,6 +58,18 @@ final class PlatformServiceTestFactory {
         return directory;
     }
 
+    static R2dbcWorkspaceDirectoryService workspaceDirectoryFixture(WorkspaceService workspaces, PlatformPersistenceExecutor executor,
+                                                                     PlatformAuthenticatedExecutor authenticated) {
+        var directory = workspaceDirectoryFixture(workspaces, executor);
+        when(directory.directoryActor(nullable(Authentication.class))).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), java.util.function.Function.identity()));
+        when(directory.listAccessible(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> workspaces.listAccessible(actor, call.getArgument(1))));
+        when(directory.countAccessible(nullable(Authentication.class))).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), workspaces::countAccessible));
+        return directory;
+    }
+
     static R2dbcWorkspacePolicyService workspacePolicyFixture(PlatformAuthenticatedExecutor authenticated,
             com.arte.core.api.workspace.WorkspacePolicyService policies) {
         var reactive = mock(R2dbcWorkspacePolicyService.class);

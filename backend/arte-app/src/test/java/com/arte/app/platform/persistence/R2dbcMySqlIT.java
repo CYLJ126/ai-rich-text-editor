@@ -4687,6 +4687,45 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void workspaceListAndCountScanMultipleBatchesAndCountOnlyCurrentMembers() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var rules = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var directory = new R2dbcWorkspaceDirectoryService(db, transactions, identity, json, clock,
+                new PlatformWorkspaceProperties(true, new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1))));
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = directory.directoryActor(auth).block(DEADLINE).principal().subjectId();
+        var tenant = RUN + "-workspace-list";
+        var scopes = IntStream.range(0, 104).mapToObj(index -> new Scope(tenant, RUN + "-list-%03d".formatted(index))).toList();
+        try {
+            seedWorkspaceTenant(tenant, subject, json).thenMany(Flux.fromIterable(scopes))
+                    .concatMap(scope -> seedDirectoryWorkspace(scope, subject, json, LocalDateTime.of(2025, 1, 1, 0, 0)))
+                    .then(db.sql("""
+                            UPDATE arte_platform_workspace_member SET state = 1
+                            WHERE tenant_id = :tenant AND workspace_id IN (:invisible)
+                            """).bind("tenant", tenant)
+                            .bind("invisible", List.of(scopes.getFirst().workspaceId(), scopes.get(99).workspaceId(), scopes.get(100).workspaceId())).then())
+                    .block(FIXTURE_DEADLINE);
+            assertEquals(101L, directory.countAccessible(auth).block(DEADLINE));
+            var page = directory.listAccessible(auth, new PageQuery(50, 2)).block(DEADLINE);
+            assertEquals(101L, page.total());
+            assertEquals(List.of(scopes.get(101), scopes.get(102)), page.records().stream().map(WorkspaceSummary::scope).toList());
+            var next = directory.listAccessible(auth, new PageQuery(51, 2)).block(DEADLINE);
+            assertEquals(List.of(scopes.getLast()), next.records().stream().map(WorkspaceSummary::scope).toList());
+            scopeSql(scopes.getLast(), "DELETE FROM arte_platform_workspace_policy WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, assertThrows(PlatformException.class,
+                    () -> directory.countAccessible(auth).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, assertThrows(PlatformException.class,
+                    () -> directory.listAccessible(auth, new PageQuery(1, 1)).block(DEADLINE)).getCode());
+        } finally {
+            purgeWorkspaceTenant(tenant, subject).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void workspaceDirectoryUsesCompositeKeysAndCurrentCapabilitiesBetweenPages() {
         String redisUrl = System.getenv("ARTE_R3_TEST_REDIS_URL");
         assumeTrue(redisUrl != null, "Requires the isolated Redis instance");

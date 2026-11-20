@@ -74,11 +74,9 @@ class WorkspaceHttpIntegrationTest {
         var services = fixture.services;
         var executor = new PlatformPersistenceExecutor(scheduler, fixture.tx);
         var authenticated = new PlatformAuthenticatedExecutor(identities, executor);
-        var directory = PlatformServiceTestFactory.workspaceDirectoryFixture(services.workspaces(), executor);
-        org.mockito.Mockito.when(directory.directoryActor(org.mockito.ArgumentMatchers.nullable(Authentication.class))).thenAnswer(call ->
-                authenticated.call(call.getArgument(0), java.util.function.Function.identity()));
+        var directory = PlatformServiceTestFactory.workspaceDirectoryFixture(services.workspaces(), executor, authenticated);
         operations = new ReactiveWorkspaceOperations(identities, executor,
-                PlatformServiceTestFactory.personalWorkspaceFixture(authenticated, services.personal(), services.preferences()), services.workspaces(),
+                PlatformServiceTestFactory.personalWorkspaceFixture(authenticated, services.personal(), services.preferences()), directory,
                 services.authorization(), services.receiptQueries(),
                 PlatformServiceTestFactory.workspacePolicyFixture(authenticated, services.policies()),
                 new WorkspaceDirectoryBrowser(directory, cursors),

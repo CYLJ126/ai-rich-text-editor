@@ -169,10 +169,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
         R2dbcWorkspaceDirectoryService workspaceDirectoryFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                                                                  WorkspaceService workspaces) {
             var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
-            var directory = PlatformServiceTestFactory.workspaceDirectoryFixture(workspaces, executor);
-            when(directory.directoryActor(nullable(Authentication.class))).thenAnswer(call ->
-                    authenticated.call(call.getArgument(0), java.util.function.Function.identity()));
-            return directory;
+            return PlatformServiceTestFactory.workspaceDirectoryFixture(workspaces, executor, authenticated);
         }
 
         @Bean
