@@ -3,21 +3,18 @@ package com.arte.app.platform.ai;
 import com.arte.ainew.spi.model.ModelSharingStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataAccessException;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
 
-import javax.sql.DataSource;
-import java.sql.Connection;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
-import java.util.HashSet;
-import java.util.Locale;
-import java.util.Set;
+import java.time.Duration;
+import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 
 /**
- * 已登记租户模型不能关闭范围及凭据用途门控；启动只检查，不自动迁移。
+ * 在启动时检查租户模型的共享表及门控状态，防止已有登记绕过共享策略。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/01 19:25 ✾
@@ -26,36 +23,40 @@ import java.util.Set;
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
 public final class ModelSharingStartupSafety implements SmartInitializingSingleton {
 
-    private final DataSource source;
+    private final DatabaseClient database;
     private final ObjectProvider<ModelSharingStore> sharing;
 
-    public ModelSharingStartupSafety(@Qualifier("appDataSource") DataSource source, ObjectProvider<ModelSharingStore> sharing) {
-        this.source = source;
+    public ModelSharingStartupSafety(DatabaseClient database, ObjectProvider<ModelSharingStore> sharing) {
+        this.database = database;
         this.sharing = sharing;
     }
 
     @Override
     public void afterSingletonsInstantiated() {
-        try (Connection connection = source.getConnection()) {
-            Set<String> tables = new HashSet<>();
-            try (ResultSet rows = connection.getMetaData().getTables(connection.getCatalog(), connection.getSchema(), null, new String[]{"TABLE"})) {
-                while (rows.next()) {
-                    tables.add(rows.getString("TABLE_NAME").toLowerCase(Locale.ROOT));
-                }
-            }
-            boolean enabled = sharing.getIfAvailable() != null;
-            if (enabled && (!tables.contains("arte_ai_model_sharing") || !tables.contains("arte_ai_model_use_scope"))) {
-                throw new IllegalStateException("Tenant model sharing schema is required");
-            }
-            if (tables.contains("arte_ai_model_sharing")) {
-                try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery("SELECT resource_key FROM arte_ai_model_sharing LIMIT 1")) {
-                    if (rows.next() && !enabled) {
-                        throw new IllegalStateException("Stored tenant models require enabled sharing gates");
+        boolean enabled = sharing.getIfAvailable() != null;
+        database.sql("""
+                        SELECT LOWER(table_name)
+                        FROM information_schema.tables
+                        WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'
+                          AND LOWER(table_name) IN ('arte_ai_model_sharing', 'arte_ai_model_use_scope')
+                        """)
+                .mapValue(String.class).all().collect(Collectors.toSet())
+                .flatMap(tables -> {
+                    boolean sharingTable = tables.contains("arte_ai_model_sharing");
+                    if (enabled && !(sharingTable && tables.contains("arte_ai_model_use_scope"))) {
+                        return Mono.error(new IllegalStateException("Tenant model sharing schema is required"));
                     }
-                }
-            }
-        } catch (SQLException failure) {
-            throw new IllegalStateException("Cannot establish tenant model sharing authority", failure);
-        }
+                    if (!sharingTable) {
+                        return Mono.empty();
+                    }
+                    return database.sql("SELECT resource_key FROM arte_ai_model_sharing LIMIT 1")
+                            .mapValue(String.class).one()
+                            .filter(key -> !enabled)
+                            .flatMap(key -> Mono.error(new IllegalStateException("Stored tenant models require enabled sharing gates")));
+                })
+                .timeout(Duration.ofSeconds(30))
+                .onErrorMap(failure -> failure instanceof DataAccessException || failure instanceof TimeoutException,
+                        failure -> new IllegalStateException("Cannot establish tenant model sharing authority", failure))
+                .block();
     }
 }

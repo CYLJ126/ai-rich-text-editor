@@ -40,7 +40,6 @@ import com.arte.ainew.web.NewAiHttpContext;
 import com.arte.ainew.web.controller.NewAiBudgetController;
 import com.arte.ainew.web.controller.NewAiConfigurationController;
 import com.arte.app.platform.ai.DatabaseAiControlService;
-import com.arte.app.platform.ai.ModelSharingStartupSafety;
 import com.arte.app.platform.ai.PlatformModelSharingConfiguration;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
@@ -120,7 +119,7 @@ class ModelConfigurationBrowserAcceptanceTest {
         String origin = "http://127.0.0.1:" + provider.port();
         fixture.f.f.allowOrigins(origin);
         try {
-            fixture.realGenerationContext(false).withUserConfiguration(PlatformModelSharingConfiguration.class, ModelSharingStartupSafety.class, JdbcModelSharingFixture.class)
+            fixture.realGenerationContext(false).withUserConfiguration(PlatformModelSharingConfiguration.class, JdbcModelSharingFixture.class)
                     .withPropertyValues("arte.ai-new-model-sharing.enabled=true").run(context -> {
                         assertNull(context.getStartupFailure());
                         fixture.policy(context, "127.0.0.1", true);

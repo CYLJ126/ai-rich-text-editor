@@ -5597,6 +5597,14 @@ class R2dbcMySqlIT {
                             .bind("key", key).then())
                     .then(db.sql("INSERT INTO arte_ai_model_credential (resource_key, payload, version) VALUES (:key, :payload, 1)")
                             .bind("key", key).bind("payload", json.write(credential)).then()).block(FIXTURE_DEADLINE);
+            var enabledSharing = new StaticListableBeanFactory(Map.of("sharing",
+                    org.mockito.Mockito.mock(com.arte.ainew.spi.model.ModelSharingStore.class)));
+            new com.arte.app.platform.ai.ModelSharingStartupSafety(db,
+                    enabledSharing.getBeanProvider(com.arte.ainew.spi.model.ModelSharingStore.class)).afterSingletonsInstantiated();
+            var disabledSharing = new com.arte.app.platform.ai.ModelSharingStartupSafety(db,
+                    new StaticListableBeanFactory().getBeanProvider(com.arte.ainew.spi.model.ModelSharingStore.class));
+            assertEquals("Stored tenant models require enabled sharing gates",
+                    assertThrows(IllegalStateException.class, disabledSharing::afterSingletonsInstantiated).getMessage());
             assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () ->
                     http.consumers(auth, stale, operation, servlet, locale).block(DEADLINE)).getCode());
             assertEquals("consumer rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->

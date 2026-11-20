@@ -27,7 +27,6 @@ import com.arte.ainew.spi.control.AiResourceEntitlementService;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.app.platform.ai.DatabaseAiControlService;
-import com.arte.app.platform.ai.ModelSharingStartupSafety;
 import com.arte.app.platform.ai.PlatformModelSharingConfiguration;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.core.api.access.ResourceAccessService;
@@ -203,7 +202,7 @@ class TenantModelSharingIntegrationTest {
     }
 
     ApplicationContextRunner context() {
-        return f.context().withUserConfiguration(PlatformModelSharingConfiguration.class, ModelSharingStartupSafety.class, JdbcModelSharingFixture.class)
+        return f.context().withUserConfiguration(PlatformModelSharingConfiguration.class, JdbcModelSharingFixture.class)
                 .withPropertyValues("arte.ai-new-model-sharing.enabled=true");
     }
 
@@ -349,12 +348,11 @@ class TenantModelSharingIntegrationTest {
     }
 
     @Test
-    void corruptUseIndexFailsClosedAndStoredTenantModelCannotDisableSharingOnRestart() {
+    void corruptUseIndexFailsClosed() {
         context().run(c -> {
             prepare(c);
             scopes(c, 0, Set.of(target.workspaceId()));
         });
-        f.context().withUserConfiguration(ModelSharingStartupSafety.class).run(c -> assertNotNull(c.getStartupFailure()));
         context().run(c -> {
             assertNull(c.getStartupFailure());
             f.f.f.f.jdbc.update("DELETE FROM arte_ai_model_use_scope WHERE workspace_id=?", target.workspaceId());
@@ -424,7 +422,7 @@ class TenantModelSharingIntegrationTest {
             f.f.f.allowOrigins(origin);
             f.useLoopbackSeed(origin, false);
             ApplicationContextRunner runner = f.realGenerationContext().withUserConfiguration(PlatformModelSharingConfiguration.class,
-                            ModelSharingStartupSafety.class, JdbcModelSharingFixture.class)
+                            JdbcModelSharingFixture.class)
                     .withPropertyValues("arte.ai-new-model-sharing.enabled=true");
             runner.run(c -> {
                 assertNull(c.getStartupFailure());
