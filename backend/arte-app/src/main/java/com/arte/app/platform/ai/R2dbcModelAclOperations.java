@@ -23,6 +23,8 @@ import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.Action;
+import com.arte.core.pojo.access.AccessDecision;
+import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.GrantRecipient;
 import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.ResourceAccess;
@@ -43,6 +45,7 @@ import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
+import com.arte.core.pojo.platform.AuthorizationVersions;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -71,6 +74,7 @@ import static com.arte.core.constant.platform.PlatformActions.MODEL_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
 import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RESOURCE_GOVERN;
+import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 
 /**
  * 在当前主体治理门控内读取和变更模型 ACL。
@@ -124,6 +128,72 @@ public final class R2dbcModelAclOperations {
         });
     }
 
+    public Mono<List<AccessDecision>> check(Authentication authentication, List<AccessRequest> requests) {
+        var inputs = List.copyOf(requests);
+        if (inputs.isEmpty() || inputs.size() > 100 || inputs.stream().anyMatch(request -> !MODEL.equals(request.resource().type()))) {
+            return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+        }
+        var scopes = inputs.stream().map(request -> request.scope().requireWorkspace()).collect(Collectors.toUnmodifiableSet());
+        return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {
+            var principal = current.actor().principal();
+            return transactions.readOnly(() -> identities.displayName(principal.subjectId())
+                    .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.UNAUTHENTICATED)))
+                    .then(workspaces.displayWorkspaces(principal, scopes, false))
+                    .flatMapMany(facts -> Flux.fromIterable(inputs)
+                            .concatMap(request -> prepareDecision(request, facts.getOrDefault(request.scope().requireWorkspace(), Mono.empty())), 1))
+                    .collectList().map(List::copyOf));
+        });
+    }
+
+    private Mono<AccessDecision> prepareDecision(AccessRequest request, Mono<WorkspaceSnapshot> facts) {
+        var action = request.action();
+        var definition = ACTIONS.find(action);
+        if (definition.isEmpty()) return Mono.just(denied(AccessReasonEnum.UNKNOWN_ACTION));
+        if (!definition.orElseThrow().resourceTypes().contains(MODEL)) return Mono.just(denied(AccessReasonEnum.ACTION_NOT_GRANTED));
+        var scope = request.scope().requireWorkspace();
+        var ref = request.resource();
+        return facts.flatMap(snapshot -> model(database, json, ref, false).filter(model -> inScope(scope, model)).flatMap(model ->
+                        acl.access(model.descriptor(), false).flatMap(root -> checkDecision(model, root, snapshot, action))))
+                .switchIfEmpty(Mono.fromSupplier(() -> denied(AccessReasonEnum.NOT_FOUND)))
+                .onErrorResume(PlatformException.class, failure -> Mono.just(denied(switch (failure.getCode()) {
+                    case UNAUTHENTICATED, ACCESS_DENIED -> AccessReasonEnum.SUBJECT_INACTIVE;
+                    case TENANT_INACTIVE -> AccessReasonEnum.TENANT_INACTIVE;
+                    case NOT_FOUND -> AccessReasonEnum.NOT_FOUND;
+                    case SPACE_CLOSING, SPACE_READ_ONLY -> AccessReasonEnum.LIFECYCLE_DENIED;
+                    default -> AccessReasonEnum.AUTHORITY_UNAVAILABLE;
+                })))
+                .onErrorResume(failure -> Mono.just(denied(AccessReasonEnum.AUTHORITY_UNAVAILABLE)));
+    }
+
+    private Mono<AccessDecision> checkDecision(ModelResource model, ResourceAccess root, WorkspaceSnapshot snapshot, Action action) {
+        var policy = ResourceAclSupport.policy(action, snapshot, false);
+        if (policy != AccessReasonEnum.ALLOWED) return Mono.just(denied(policy));
+        return acl.grants(root.resource(), false).flatMap(grants -> {
+            if (!allowed(root, snapshot, grants, action)) {
+                return Mono.just(denied(AccessReasonEnum.ACTION_NOT_GRANTED));
+            }
+            if (!MODEL_USE.equals(action)) return Mono.just(verified(model, root, snapshot));
+            if (model.state() != ModelResource.State.PUBLISHED) return Mono.just(denied(AccessReasonEnum.DOMAIN_DENIED));
+            if (model.ownership().workspaceId() == null) {
+                return modelScopeAllows(model, snapshot.workspace().scope(), false)
+                        .map(allowed -> allowed ? verified(model, root, snapshot) : denied(AccessReasonEnum.DOMAIN_DENIED));
+            }
+            return Mono.just(verified(model, root, snapshot));
+        });
+    }
+
+    private AccessDecision verified(ModelResource model, ResourceAccess root, WorkspaceSnapshot snapshot) {
+        var previous = snapshot.verified().versions();
+        var versions = new AuthorizationVersions(previous.tenantEpoch(), previous.workspaceEpoch(), previous.tenantMembershipGeneration(),
+                previous.tenantMembershipVersion(), previous.workspaceMembershipGeneration(), previous.workspaceMembershipVersion(),
+                root.aclVersion(), model.version());
+        return new AccessDecision(true, AccessReasonEnum.ALLOWED, versions, clock.instant());
+    }
+
+    private AccessDecision denied(AccessReasonEnum reason) {
+        return new AccessDecision(false, reason, null, clock.instant());
+    }
+
     private <T> Mono<T> withManagedAcl(Authentication authentication, Scope scope, ResourceRef ref,
                                        BiFunction<ResourceAccess, List<ResourceGrant>, T> result) {
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current ->
@@ -146,9 +216,14 @@ public final class R2dbcModelAclOperations {
     }
 
     private Mono<ModelResource> scopedModel(Scope scope, ResourceRef ref) {
-        return currentModel(database, json, ref).filter(model -> scope.tenantId().equals(model.ownership().tenantId())
-                        && (model.ownership().workspaceId() == null || model.ownership().workspaceId().equals(scope.workspaceId())))
+        return currentModel(database, json, ref).filter(model -> inScope(scope, model))
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)));
+    }
+
+    private static boolean inScope(Scope scope, ModelResource model) {
+        var ownership = model.ownership();
+        return scope.tenantId().equals(ownership.tenantId())
+                && (ownership.workspaceId() == null || ownership.workspaceId().equals(scope.workspaceId()));
     }
 
     private Mono<ResourceAccess> currentAccess(ModelResource model) {
@@ -212,12 +287,17 @@ public final class R2dbcModelAclOperations {
     }
 
     private Mono<Void> requireModelUseScope(ModelResource model, Scope scope) {
+        return modelScopeAllows(model, scope, true).flatMap(allowed ->
+                allowed ? Mono.empty() : Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED)));
+    }
+
+    private Mono<Boolean> modelScopeAllows(ModelResource model, Scope scope, boolean lock) {
         if (!sharingEnabled) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
         var ref = model.resource();
         String key = resourceKey(ref);
         return database.sql("""
-                        SELECT resource_key, tenant_id, payload, version FROM arte_ai_model_sharing WHERE resource_key = :key FOR UPDATE
-                        """).bind("key", key).map((row, metadata) -> {
+                        SELECT resource_key, tenant_id, payload, version FROM arte_ai_model_sharing WHERE resource_key = :key
+                        """ + (lock ? " FOR UPDATE" : "")).bind("key", key).map((row, metadata) -> {
             var policy = json.read(row.get("payload", String.class), ModelSharingPolicy.class);
             if (!ref.equals(policy.resource()) || !key.equals(row.get("resource_key", String.class))
                     || !scope.tenantId().equals(row.get("tenant_id", String.class)) || policy.version() != row.get("version", Long.class)) {
@@ -226,15 +306,15 @@ public final class R2dbcModelAclOperations {
             return policy;
         }).one().switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)))
                 .flatMap(policy -> database.sql("""
-                                SELECT tenant_id, workspace_id FROM arte_ai_model_use_scope WHERE resource_key = :key ORDER BY workspace_id FOR UPDATE
-                                """).bind("key", key).map((row, metadata) ->
+                                SELECT tenant_id, workspace_id FROM arte_ai_model_use_scope WHERE resource_key = :key ORDER BY workspace_id
+                                """ + (lock ? " FOR UPDATE" : "")).bind("key", key).map((row, metadata) ->
                                 new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)))
-                        .all().collectList().flatMap(scopes -> {
+                        .all().collectList().map(scopes -> {
                             if (scopes.stream().anyMatch(indexed -> !scope.tenantId().equals(indexed.tenantId()))
                                     || !scopes.stream().map(Scope::workspaceId).collect(Collectors.toSet()).equals(policy.workspaceIds())) {
-                                return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                                throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
                             }
-                            return policy.workspaceIds().contains(scope.workspaceId()) ? Mono.empty() : Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+                            return policy.workspaceIds().contains(scope.workspaceId());
                         }));
     }
 
@@ -439,11 +519,15 @@ public final class R2dbcModelAclOperations {
     }
 
     static Mono<ModelResource> currentModel(DatabaseClient database, PlatformJson json, ResourceRef ref) {
+        return model(database, json, ref, true);
+    }
+
+    private static Mono<ModelResource> model(DatabaseClient database, PlatformJson json, ResourceRef ref, boolean lock) {
         String key = resourceKey(ref);
         return database.sql("""
                         SELECT resource_key, tenant_id, resource_id, workspace_id, payload, version
-                        FROM arte_ai_model_resource WHERE resource_key = :key FOR UPDATE
-                        """).bind("key", key).map((row, metadata) -> {
+                        FROM arte_ai_model_resource WHERE resource_key = :key
+                        """ + (lock ? " FOR UPDATE" : "")).bind("key", key).map((row, metadata) -> {
             var model = json.read(row.get("payload", String.class), ModelResource.class);
             if (!ref.equals(model.resource()) || !key.equals(row.get("resource_key", String.class))
                     || !ref.tenantId().equals(row.get("tenant_id", String.class)) || !ref.resourceId().equals(row.get("resource_id", String.class))

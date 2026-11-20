@@ -2990,6 +2990,67 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void modelDisplayAccessChecksUseOneSnapshotAndPreserveBatchOrder() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-model-check-t", RUN + "-model-check-w");
+        var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.MODEL, RUN + "-model-check");
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        var model = new ModelResource(ref, ownership, "Display fixture", subject, ModelResource.State.PUBLISHED, RUN + "-check-family", 1, Instant.now());
+        var root = new ResourceAccess(ref, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
+        var use = com.arte.core.constant.platform.PlatformActions.MODEL_USE;
+        var grant = new ResourceGrant(RUN + "-model-check-use", ref, new GrantTarget.Subject(subject,
+                new CommandScope(scope.tenantId(), scope.workspaceId()), 0), use, GrantStateEnum.ACTIVE, null,
+                GrantSourceEnum.CREATION, RUN, subject, Instant.now(), 0);
+        String key = PlatformJson.resourceKey(ref);
+        var acl = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
+        var beans = new StaticListableBeanFactory(Map.of("modelAclOperations", acl));
+        var controller = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null, null,
+                beans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class));
+        var target = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, ref.type().value(), ref.resourceId());
+        var missingTarget = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, ref.type().value(), RUN + "-missing-model-check");
+        var allowed = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(target, use.value());
+        var unknown = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(target, "model:unknown");
+        var ungranted = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(target, "model:edit");
+        var missing = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(missingTarget, use.value());
+        var batch = new com.arte.app.web.platform.ResourceAccessPayload.BatchRequest(List.of(unknown, allowed, missing, ungranted, allowed));
+        try {
+            seedRenameWorkspace(scope, subject, json).then(scopeSql(scope, """
+                            INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
+                            VALUES (:key, :tenant, :id, :workspace, :payload, 1)
+                            """).bind("key", key).bind("id", ref.resourceId()).bind("payload", json.write(model)).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                            VALUES (:key, :tenant, :workspace, 'model', :id, :payload, 0)
+                            """).bind("key", key).bind("id", ref.resourceId()).bind("payload", json.write(root)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                            VALUES (:id, :key, :source, :payload, 0)
+                            """).bind("id", grant.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(grant))
+                            .bind("payload", json.write(grant)).then()).block(FIXTURE_DEADLINE);
+            var locale = java.util.Locale.CHINA;
+            assertTrue(controller.checkResourceAccess(auth, allowed, locale).block(DEADLINE).getData().allowed());
+            var checks = controller.batchCheckResourceAccess(auth, batch, locale).block(DEADLINE).getData();
+            assertEquals(List.of("UNKNOWN_ACTION", "ALLOWED", "NOT_FOUND", "ACTION_NOT_GRANTED", "ALLOWED"),
+                    checks.stream().map(com.arte.app.web.platform.ResourceAccessPayload.CheckResult::reason).toList());
+            db.sql("UPDATE arte_platform_resource_access SET acl_version = 1 WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, assertThrows(PlatformException.class, () ->
+                    controller.batchCheckResourceAccess(auth, batch, locale).block(DEADLINE)).getCode());
+        } finally {
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then()
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :key").bind("key", key).then())
+                    .then(db.sql("DELETE FROM arte_ai_model_resource WHERE resource_key = :key").bind("key", key).then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void modelDispatchRechecksPublicationCredentialAndAclInCallerTransaction() {
         var provider = new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());

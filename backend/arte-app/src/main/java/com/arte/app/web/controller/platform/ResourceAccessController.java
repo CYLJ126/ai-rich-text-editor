@@ -201,7 +201,10 @@ public class ResourceAccessController {
     @PostMapping("/checkResourceAccess")
     public Mono<ResultContext<CheckResult>> checkResourceAccess(Authentication auth, @Valid @RequestBody CheckRequest request, Locale locale) {
         AccessRequest target = request.request();
-        return executor.call(auth, actor -> CheckResult.from(request, authorization.check(actor, target)))
+        var model = modelAcl(target.resource());
+        var decision = model == null ? executor.call(auth, actor -> authorization.check(actor, target))
+                : model.check(auth, List.of(target)).map(List::getFirst);
+        return decision.map(value -> CheckResult.from(request, value))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
@@ -211,17 +214,22 @@ public class ResourceAccessController {
     @PostMapping("/batchCheckResourceAccess")
     public Mono<ResultContext<List<CheckResult>>> batchCheckResourceAccess(Authentication auth, @Valid @RequestBody BatchRequest request, Locale locale) {
         List<AccessRequest> targets = request.requests().stream().map(CheckRequest::request).toList();
-        return executor.call(auth, actor -> {
-            List<AccessDecision> decisions = authorization.batchCheck(actor, targets);
-            if (decisions.size() != targets.size()) {
-                throw new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "resource-access");
-            }
-            List<CheckResult> results = new ArrayList<>();
-            for (int i = 0; i < decisions.size(); i++) {
-                results.add(CheckResult.from(request.requests().get(i), decisions.get(i)));
-            }
-            return List.copyOf(results);
-        }).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        var model = !targets.isEmpty() && targets.stream().allMatch(target -> MODEL.equals(target.resource().type()))
+                ? modelAcl(targets.getFirst().resource()) : null;
+        var decisions = model == null ? executor.call(auth, actor -> authorization.batchCheck(actor, targets)) : model.check(auth, targets);
+        return decisions.map(values -> checked(request.requests(), values))
+                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+    }
+
+    private static List<CheckResult> checked(List<CheckRequest> requests, List<AccessDecision> decisions) {
+        if (decisions.size() != requests.size()) {
+            throw new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "resource-access");
+        }
+        List<CheckResult> results = new ArrayList<>();
+        for (int i = 0; i < decisions.size(); i++) {
+            results.add(CheckResult.from(requests.get(i), decisions.get(i)));
+        }
+        return List.copyOf(results);
     }
 
     private static CommandMeta meta(String key, HttpServletRequest request) {

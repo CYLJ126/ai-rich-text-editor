@@ -69,12 +69,16 @@ public final class R2dbcResourceAcl {
     }
 
     public Mono<ResourceAccess> currentAccess(ResourceDescriptor descriptor) {
+        return access(descriptor, true);
+    }
+
+    public Mono<ResourceAccess> access(ResourceDescriptor descriptor, boolean lock) {
         var ref = descriptor.resource();
         String key = resourceKey(ref);
         return database.sql("""
                 SELECT resource_key, tenant_id, workspace_id, resource_id, resource_type, acl_version, payload
-                FROM arte_platform_resource_access WHERE resource_key = :key FOR UPDATE
-                """).bind("key", key).map((row, metadata) -> {
+                FROM arte_platform_resource_access WHERE resource_key = :key
+                """ + (lock ? " FOR UPDATE" : "")).bind("key", key).map((row, metadata) -> {
             var acl = json.read(row.get("payload", String.class), ResourceAccess.class);
             if (!ref.equals(acl.resource()) || !descriptor.ownership().equals(acl.ownership()) || !key.equals(row.get("resource_key", String.class))
                     || !ref.tenantId().equals(row.get("tenant_id", String.class)) || !ref.resourceId().equals(row.get("resource_id", String.class))
@@ -86,11 +90,15 @@ public final class R2dbcResourceAcl {
     }
 
     public Mono<List<ResourceGrant>> currentGrants(ResourceRef ref) {
+        return grants(ref, true);
+    }
+
+    public Mono<List<ResourceGrant>> grants(ResourceRef ref, boolean lock) {
         String key = resourceKey(ref);
         return database.sql("""
                 SELECT id, resource_key, source_identity_digest, payload, version FROM arte_platform_resource_grant
-                WHERE resource_key = :key ORDER BY id LIMIT :limit FOR UPDATE
-                """).bind("key", key).bind("limit", MAX_GRANTS + 1).map((row, metadata) -> grant(ref, key, row))
+                WHERE resource_key = :key ORDER BY id LIMIT :limit
+                """ + (lock ? " FOR UPDATE" : "")).bind("key", key).bind("limit", MAX_GRANTS + 1).map((row, metadata) -> grant(ref, key, row))
                 .all().collectList().map(grants -> {
             if (grants.size() > MAX_GRANTS) throw unavailable();
             return List.copyOf(grants);
