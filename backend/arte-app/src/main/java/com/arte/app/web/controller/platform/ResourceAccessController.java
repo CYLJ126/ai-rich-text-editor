@@ -149,11 +149,14 @@ public class ResourceAccessController {
                 request.expectedAclVersion(), request.recipient().recipient(request.target().scope()), ResourceAccessPayload.actionSet(request.actions()), request.expiresAt());
         var article = articleCommands(command.resource());
         var model = modelAcl(command.resource());
+        var budget = budgetAcl(command.resource());
         Mono<CommandReceipt<ResourceAccessViews.GrantResult>> receipt;
         if (article != null) {
             receipt = article.grantShare(auth, command);
         } else if (model != null) {
             receipt = model.grant(auth, command);
+        } else if (budget != null) {
+            receipt = budget.grant(auth, command);
         } else {
             receipt = executor.call(auth, actor -> resources.grant(actor, command));
         }

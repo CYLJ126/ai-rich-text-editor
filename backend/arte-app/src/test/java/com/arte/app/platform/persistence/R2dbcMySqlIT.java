@@ -5687,7 +5687,9 @@ class R2dbcMySqlIT {
         var rules = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
         var identity = new R2dbcRbacIdentityService(db, transactions, rules);
         var components = new StaticListableBeanFactory();
-        var authorization = new R2dbcBudgetReviewAuthorization(db, transactions, identity, budgets, clock);
+        var authorization = new R2dbcBudgetReviewAuthorization(db, transactions, identity, budgets, clock,
+                new R2dbcCommandReceiptStore(db, transactions, new PlatformJson()), context.getBean(PublicOutboxStore.class),
+                () -> UUID.randomUUID().toString());
         components.addBean("budgetReviewAuthorization", authorization);
         var store = new R2dbcReconciliationStore(db, transactions, codec, budgets, legacy, components.getBeanProvider(R2dbcBudgetReviewAuthorization.class));
         var current = transactions.required(() -> identity.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
@@ -5850,6 +5852,27 @@ class R2dbcMySqlIT {
             var pageGrants = managedController.listResourceGrants(manageAuth, requestGrants, locale).block(DEADLINE).getData();
             assertEquals(2L, pageGrants.total());
             assertEquals(1, pageGrants.records().size());
+            var assignMeta = new CommandMeta(RUN + "-budget-assign-primary", RUN);
+            var assign = new com.arte.core.pojo.access.ResourceAccessCommands.GrantResource(assignMeta, workspace, ref, 0,
+                    new com.arte.core.pojo.access.GrantRecipient.Subject(reviewer.subjectId()), Set.of(grant.action()), null);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> authorization.grant(manageAuth,
+                    new com.arte.core.pojo.access.ResourceAccessCommands.GrantResource(assignMeta, workspace, ref, 0,
+                            new com.arte.core.pojo.access.GrantRecipient.Space(workspace), Set.of(grant.action()), null)).block(DEADLINE)).getCode());
+            assertEquals("assignment rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    authorization.grant(manageAuth, assign).then(Mono.error(new IllegalStateException("assignment rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(0L, authorization.managedAccess(manageAuth, workspace, ref).block(DEADLINE).aclVersion());
+            var assignedReceipt = authorization.grant(manageAuth, assign).block(DEADLINE);
+            assertEquals(1L, assignedReceipt.resultVersion());
+            String currentReviewerGrant = assignedReceipt.value().grants().getFirst().id();
+            assertEquals(CommandDeliveryEnum.REPLAYED, authorization.grant(manageAuth, assign).block(DEADLINE).delivery());
+            var updatedGrants = authorization.managedGrants(manageAuth, workspace, ref, new PageQuery(1, 10)).block(DEADLINE);
+            assertEquals(3L, updatedGrants.total());
+            assertTrue(updatedGrants.records().stream().anyMatch(saved -> saved.id().equals(grant.id()) && saved.state() == GrantStateEnum.REVOKED));
+            assertEquals(List.of(currentReviewerGrant), updatedGrants.records().stream()
+                    .filter(saved -> saved.action().equals(grant.action()) && saved.state() == GrantStateEnum.ACTIVE)
+                    .map(com.arte.core.pojo.access.ResourceAccessViews.GrantView::id).toList());
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", assignedReceipt.operationId()));
             workspaceState.bind("state", WorkspaceStateEnum.CLOSING.getValue()).then().block(DEADLINE);
             var page = store.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE);
             assertEquals(legacy.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE), page);
@@ -5892,7 +5915,7 @@ class R2dbcMySqlIT {
             assertEquals(StoreOutcome.Code.REPLAYED, store.confirmReconciliation(confirm, permit).block(DEADLINE).code());
             assertNull(store.reconciliationReceipt(outsider, execution, receiptKey).block(DEADLINE));
             assertEquals(0L, store.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE).total());
-            db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", grant.id()).then().block(DEADLINE);
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", currentReviewerGrant).then().block(DEADLINE);
             assertThrows(AccessDeniedException.class, () -> authorization.authorize(ref, reviewScope, true).block(DEADLINE));
             assertThrows(AccessDeniedException.class, () -> store.confirmReconciliation(confirm, permit).block(DEADLINE));
             assertThrows(AccessDeniedException.class, () -> store.reconciliationReceipt(permit, execution, receiptKey).block(DEADLINE));
@@ -5908,9 +5931,9 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_tool_price_guard WHERE rate_key = :key").bind("key", CanonicalJson.key(rate.toString())).then())
                     .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", accountKey).then())
                     .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", handlingAccountKey).then())
-                    .then(db.sql("DELETE FROM arte_platform_audit WHERE operation_id = :id").bind("id", execution).then())
-                    .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", grant.id()).then())
-                    .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", manager.id()).then())
+                    .then(db.sql("DELETE FROM arte_platform_audit WHERE tenant_id = :tenant").bind("tenant", workspace.tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_platform_command WHERE tenant_id = :tenant").bind("tenant", workspace.tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", resourceKey).then())
                     .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", handlingKey).then())
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :id").bind("id", resourceKey).then())
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :id").bind("id", handlingKey).then())
@@ -5922,7 +5945,7 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_platform_tenant WHERE id = :id").bind("id", workspace.tenantId()).then())
                     .then(directPermission == 0 ? db.sql("""
                             DELETE FROM arte_rbac_relation WHERE source = :actor AND binding_type = 'user_to_operation' AND target = 'ai:budget:admin'
-                            """).bind("actor", ACTOR).then() : Mono.empty()).block(DEADLINE);
+                            """).bind("actor", ACTOR).then() : Mono.empty()).then(purgeEvents()).block(DEADLINE);
         }
     }
 

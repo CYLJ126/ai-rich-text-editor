@@ -7,7 +7,6 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
-import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.access.DefaultActionRegistry;
 import com.arte.core.application.access.DefaultResourceAccessService;
@@ -42,7 +41,6 @@ import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.platform.AuthorizationVersions;
@@ -249,7 +247,7 @@ public final class R2dbcModelAclOperations {
                     "resource:grant", meta.operationKey());
             return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> scopedModel(scope, ref).flatMap(model ->
                     currentAccess(model).flatMap(root -> acl.currentGrants(ref).flatMap(grants -> grantPermission(model, root, snapshot, grants, requested)
-                            .flatMap(manager -> receipts.findCurrent(identity).flatMap(saved -> replayGrant(saved, ref, digest, meta))
+                            .flatMap(manager -> receipts.findCurrent(identity).flatMap(saved -> R2dbcResourceAcl.replayGrant(saved, ref, digest, meta))
                                     .switchIfEmpty(Mono.defer(() -> {
                                         if (root.aclVersion() != command.expectedAclVersion()) {
                                             return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
@@ -332,20 +330,6 @@ public final class R2dbcModelAclOperations {
                 publishChange(root, snapshot, identity, "resource:granted", operation, at, version)
                         .then(Mono.defer(() -> saveReceipt(identity, "resource:grant:v1", digest, operation, at,
                                 new GrantResult(List.copyOf(grants), version), version)))));
-    }
-
-    private static Mono<CommandReceipt<GrantResult>> replayGrant(StoredCommandReceipt stored, ResourceRef ref, String digest, CommandMeta meta) {
-        if (!stored.requestDigest().equals(digest)) {
-            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
-        }
-        var receipt = stored.receipt();
-        if (!"resource:grant:v1".equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
-                || !(receipt.value() instanceof GrantResult value) || receipt.resultVersion() != value.aclVersion()
-                || value.grants().stream().anyMatch(grant -> !ref.equals(grant.resource()))) {
-            return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
-        }
-        return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, value,
-                receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
     }
 
     public Mono<CommandReceipt<AccessView>> changeVisibility(Authentication authentication, ChangeVisibility command) {
@@ -477,45 +461,12 @@ public final class R2dbcModelAclOperations {
 
     private Mono<Void> publishChange(ResourceAccess root, WorkspaceSnapshot snapshot, CommandIdentity identity, String event,
                                      String operation, Instant at, long version) {
-        var scope = identity.scope();
-        var resource = root.resource();
-        return bumpAuthorizationEpoch(root, snapshot).then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), scope,
-                        event, 1, version, at, Map.of("resourceType", resource.type().value(), "resourceId", resource.resourceId(), "operationId", operation)))))
-                .then(Mono.defer(() -> database.sql("""
-                        INSERT INTO arte_platform_audit (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason, occurred_sec, occurred_nano)
-                        VALUES (:id, :actor, :tenant, :workspace, :action, :operation, '', :seconds, :nanos)
-                        """).bind("id", ids.nextId()).bind("actor", identity.actorSubjectId()).bind("tenant", scope.tenantId())
-                        .bind("workspace", scope.workspaceId()).bind("action", event).bind("operation", operation)
-                        .bind("seconds", at.getEpochSecond()).bind("nanos", at.getNano()).then()));
-    }
-
-    private Mono<Void> bumpAuthorizationEpoch(ResourceAccess root, WorkspaceSnapshot snapshot) {
-        DatabaseClient.GenericExecuteSpec update;
-        if (root.ownership().workspaceId() == null) {
-            var tenant = snapshot.tenant().tenant();
-            update = database.sql("""
-                            UPDATE arte_platform_tenant SET version = version + 1, auth_epoch = auth_epoch + 1, updated_at = :time
-                            WHERE id = :tenant AND version = :current
-                            """).bind("tenant", tenant.id()).bind("current", tenant.version())
-                    .bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, tenant.updatedAt())));
-        } else {
-            var workspace = snapshot.workspace();
-            update = database.sql("""
-                            UPDATE arte_platform_workspace SET version = version + 1, auth_epoch = auth_epoch + 1, updated_at = :time
-                            WHERE tenant_id = :tenant AND id = :workspace AND version = :current
-                            """).bind("tenant", workspace.scope().tenantId()).bind("workspace", workspace.scope().workspaceId())
-                    .bind("current", workspace.version()).bind("time", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, workspace.updatedAt())));
-        }
-        return update.fetch().rowsUpdated().filter(changed -> changed == 1)
-                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT))).then();
+        return acl.publishChange(root, snapshot, identity, event, operation, at, version, ids, outbox);
     }
 
     private <T> Mono<CommandReceipt<T>> saveReceipt(CommandIdentity identity, String schema, String digest, String operation, Instant at,
                                                     T result, long version) {
-        var saved = new CommandReceipt<>(operation, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED, result, version,
-                at, PlatformTimes.notBefore(clock, at));
-        return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, schema, saved, 0)).filter(Boolean::booleanValue)
-                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT))).thenReturn(saved);
+        return acl.saveApplied(receipts, identity, schema, digest, operation, at, result, version);
     }
 
     static Mono<ModelResource> currentModel(DatabaseClient database, PlatformJson json, ResourceRef ref) {

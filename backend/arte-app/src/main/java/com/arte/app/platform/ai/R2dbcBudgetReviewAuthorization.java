@@ -11,11 +11,13 @@ import com.arte.ainew.spi.auth.BudgetReconciliationAccess;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.core.application.access.ResourceAclSupport;
 import com.arte.core.application.access.DefaultResourceAccessService;
 import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.access.GrantSourceEnum;
@@ -24,17 +26,26 @@ import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceAccess;
+import com.arte.core.pojo.access.Action;
+import com.arte.core.pojo.access.GrantRecipient;
+import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
 import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
 import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.CommandIdentity;
+import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.PlatformIdGenerator;
+import com.arte.core.spi.platform.PublicOutboxStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
@@ -42,10 +53,12 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -79,9 +92,13 @@ public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliatio
     private final R2dbcResourceAcl acl;
     private final PlatformJson json;
     private final Clock clock;
+    private final R2dbcCommandReceiptStore receipts;
+    private final PublicOutboxStore outbox;
+    private final PlatformIdGenerator ids;
 
     public R2dbcBudgetReviewAuthorization(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
-                                          R2dbcBudgetSettlementService budgets, @Qualifier("newAiClock") Clock clock) {
+                                          R2dbcBudgetSettlementService budgets, @Qualifier("newAiClock") Clock clock,
+                                          R2dbcCommandReceiptStore receipts, PublicOutboxStore outbox, PlatformIdGenerator ids) {
         this.database = database;
         this.identities = identities;
         this.budgets = budgets;
@@ -91,6 +108,9 @@ public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliatio
         this.transactions = transactions;
         this.acl = new R2dbcResourceAcl(database, json, clock);
         this.clock = clock;
+        this.receipts = receipts;
+        this.outbox = outbox;
+        this.ids = ids;
     }
 
     @Override
@@ -176,17 +196,61 @@ public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliatio
                                           BiFunction<ResourceAccess, List<ResourceGrant>, T> result) {
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current ->
                 workspace.currentSnapshot(current.actor().principal(), scope).flatMap(snapshot -> currentManagedAccount(scope, ref)
-                        .flatMap(root -> {
-                            var policy = ResourceAclSupport.policy(BUDGET_ACCOUNT_ASSIGN_RECONCILER, snapshot, false);
-                            if (policy == AccessReasonEnum.LIFECYCLE_DENIED) return Mono.error(error(PlatformErrorCodeEnum.SPACE_READ_ONLY));
-                            return acl.currentGrants(ref).map(grants -> {
-                                var now = clock.instant();
-                                boolean permitted = grants.stream().anyMatch(grant -> BUDGET_ACCOUNT_ASSIGN_RECONCILER.equals(grant.action())
-                                        && grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, root, snapshot, now));
-                                if (!permitted) throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
-                                return result.apply(root, grants);
-                            });
-                        }))));
+                        .flatMap(root -> requireAssignments(root, snapshot).map(grants -> result.apply(root, grants))))));
+    }
+
+    private Mono<List<ResourceGrant>> requireAssignments(ResourceAccess root, WorkspaceSnapshot snapshot) {
+        var policy = ResourceAclSupport.policy(BUDGET_ACCOUNT_ASSIGN_RECONCILER, snapshot, false);
+        if (policy == AccessReasonEnum.LIFECYCLE_DENIED) return Mono.error(error(PlatformErrorCodeEnum.SPACE_READ_ONLY));
+        return acl.currentGrants(root.resource()).filter(grants -> {
+            var now = clock.instant();
+            return grants.stream().anyMatch(grant -> BUDGET_ACCOUNT_ASSIGN_RECONCILER.equals(grant.action())
+                    && grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, root, snapshot, now));
+        }).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED)));
+    }
+
+    public Mono<CommandReceipt<GrantResult>> grant(Authentication authentication, GrantResource command) {
+        if (!Set.of(BUDGET_ACCOUNT_ASSIGN_RECONCILER, BUDGET_ACCOUNT_RECONCILE).containsAll(command.actions())) {
+            return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
+        }
+        var scope = command.scope();
+        var ref = command.resource();
+        var meta = command.meta();
+        var related = command.recipient() instanceof GrantRecipient.Subject subject ? List.of(subject.subjectId()) : List.<String>of();
+        String digest = DefaultCommandExecutor.digest(DefaultResourceAccessService.grantFields(command));
+        return transactions.required(() -> identities.requireCurrentActorAndLockSubjects(authentication, related).flatMap(actors -> {
+            var principal = actors.actor().actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "resource:grant", meta.operationKey());
+            return workspace.currentSnapshot(principal, scope).flatMap(snapshot -> currentManagedAccount(scope, ref).flatMap(root ->
+                    requireAssignments(root, snapshot).flatMap(grants -> receipts.findCurrent(identity)
+                            .flatMap(saved -> R2dbcResourceAcl.replayGrant(saved, ref, digest, meta)).switchIfEmpty(Mono.defer(() -> {
+                                if (root.aclVersion() != command.expectedAclVersion()) return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+                                return acl.resolveRecipient(snapshot, false, command.recipient(), actors.principals(), command.expiresAt())
+                                        .flatMap(resolved -> resolved instanceof GrantTarget.Subject subject
+                                                ? assign(command, root, snapshot, grants, subject, identity, digest)
+                                                : Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED)));
+                            })))));
+        }));
+    }
+
+    private Mono<CommandReceipt<GrantResult>> assign(GrantResource command, ResourceAccess root, WorkspaceSnapshot snapshot,
+                                                      List<ResourceGrant> currentGrants, GrantTarget.Subject target, CommandIdentity identity, String digest) {
+        var at = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        boolean assignsPrimary = command.actions().contains(BUDGET_ACCOUNT_RECONCILE);
+        String event = assignsPrimary ? "budget-account:reconciler-assigned" : "budget-account:governor-granted";
+        var requested = command.actions().stream().sorted(Comparator.comparing(Action::value)).toList();
+        return Flux.fromIterable(currentGrants).filter(grant -> assignsPrimary && grant.action().equals(BUDGET_ACCOUNT_RECONCILE)
+                        && grant.state() == GrantStateEnum.ACTIVE).concatMap(acl::revokeGrant, 1)
+                .thenMany(Flux.fromIterable(requested).concatMap(action -> {
+                    var grant = new ResourceGrant(ids.nextId(), root.resource(), target, action, GrantStateEnum.ACTIVE, command.expiresAt(),
+                            GrantSourceEnum.MANAGEMENT, operation, identity.actorSubjectId(), PlatformTimes.businessNow(clock), 0);
+                    return acl.insertGrant(grant).thenReturn(DefaultResourceAccessService.view(grant));
+                }, 1)).collectList().flatMap(grants -> acl.advance(root).flatMap(version ->
+                        acl.publishChange(root, snapshot, identity, event, operation, at, version, ids, outbox)
+                                .then(Mono.defer(() -> acl.saveApplied(receipts, identity, "resource:grant:v1", digest, operation, at,
+                                        new GrantResult(List.copyOf(grants), version), version)))));
     }
 
     private Mono<ResourceAccess> currentManagedAccount(Scope scope, ResourceRef ref) {
