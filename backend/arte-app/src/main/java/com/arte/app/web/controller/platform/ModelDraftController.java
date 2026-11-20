@@ -5,6 +5,7 @@ import com.arte.ainew.api.model.ModelResourceService;
 import com.arte.ainew.pojo.model.ModelDrafts.*;
 import com.arte.ainew.pojo.model.ModelListFilter;
 import com.arte.ainew.spi.model.ModelConnectionValidator;
+import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.ModelDraftPayload.*;
 import com.arte.app.web.platform.ModelResourcePayload;
@@ -16,6 +17,8 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -50,12 +53,23 @@ public class ModelDraftController {
     private final ModelDraftService service;
     private final ModelResourceService models;
     private final ModelConnectionValidator validator;
+    private final R2dbcModelAclOperations reactiveModels;
+    private final boolean publicationEnabled;
 
     public ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator, ModelResourceService models) {
+        this(executor, service, validator, models, null, false);
+    }
+
+    @Autowired
+    public ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator,
+                                ModelResourceService models, R2dbcModelAclOperations reactiveModels,
+                                @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
         this.executor = executor;
         this.service = service;
         this.models = models;
         this.validator = validator;
+        this.reactiveModels = reactiveModels;
+        this.publicationEnabled = publicationEnabled;
     }
 
     /**
@@ -84,7 +98,11 @@ public class ModelDraftController {
      */
     @PostMapping("/getModelDraft")
     public Mono<ResultContext<DraftView>> get(Authentication auth, @Valid @RequestBody ModelResourcePayload.GetRequest request, Locale locale) {
-        return executor.call(auth, actor -> service.get(actor, request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()))).map(v -> ok(v, locale));
+        var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
+        Mono<DraftView> draft = reactiveModels == null
+                ? executor.call(auth, actor -> service.get(actor, request.scope(), ref))
+                : reactiveModels.managedDraft(auth, request.scope(), ref, publicationEnabled);
+        return draft.map(value -> ok(value, locale));
     }
 
     /**

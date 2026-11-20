@@ -5550,6 +5550,89 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void modelDraftReadUsesCurrentPermissionAndMaskedCredentialAndReleaseVersions() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var queries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
+        var controller = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, null, queries, true);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-draft-tenant", RUN + "-draft-workspace");
+        var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.MODEL, RUN + "-draft-model");
+        var bindingRef = DefaultModelPublicationService.binding(ref, 1);
+        var at = Instant.parse("2026-01-01T00:00:00Z");
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        var resource = new ModelResource(ref, ownership, "Draft", subject, ModelResource.State.PUBLISHED, bindingRef.id(), 1, at);
+        var root = new ResourceAccess(ref, ownership, ResourceVisibilityEnum.EXPLICIT, 0);
+        var read = new ResourceGrant(RUN + "-draft-read", ref, new GrantTarget.Subject(subject,
+                new CommandScope(scope.tenantId(), scope.workspaceId()), 0), PlatformActions.MODEL_READ, GrantStateEnum.ACTIVE, null,
+                GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var secret = new DefinitionRef("secret", RUN + "-draft-secret", "v1");
+        var credential = new ModelDrafts.Credential(ref, scope, secret, subject, "fixture-key", "fixture-ciphertext", false, 1, at);
+        var connection = new ConnectionDefinition(new DefinitionRef("connection", RUN + "-draft-provider", "1"), "deepseek",
+                ChatCompletionsSseProtocolAdapter.DEFINITION, java.net.URI.create("https://example.com/v1"), secret,
+                ConnectionDefinition.State.ENABLED, Duration.ofSeconds(2), Duration.ofSeconds(30), 4096);
+        var rate = new RateDefinition(new DefinitionRef("rate", RUN + "-draft-rate", "1"),
+                new Money(BigDecimal.ONE, Currency.getInstance("CNY")), new Money(BigDecimal.TWO, Currency.getInstance("CNY")), null);
+        var plan = new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-draft-plan", "1"), "Fixture", connection.definition(),
+                "fixture-model", Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
+                4096, rate.definition(), at, subject, 1);
+        var draft = new ModelDrafts.Draft(ref, scope, "Draft", new ModelDrafts.Settings(plan.planRef(), 4096, 128), plan, 1, at);
+        var binding = new ResolvedBinding(bindingRef, ReviewedModelPlanChecks.metadata(plan).capability(), connection.definition(),
+                plan.remoteModel(), plan.contextWindowTokens(), rate.definition());
+        var publication = new ModelPublication(ModelPublication.Source.RESOURCE, 1L, RUN, binding, connection, rate,
+                plan.planRef(), ModelDrafts.CredentialKind.PERSONAL);
+        var release = new ModelPublications.Release(ref, scope, bindingRef, plan.planRef(), connection.definition(),
+                ReviewedModelConnectionTemplates.templateDigest(connection), ReviewedModelPlanChecks.digest(plan), ModelDrafts.CredentialKind.PERSONAL,
+                1, 1, 1, secret, RUN + "-draft-validation", 128, subject, at);
+
+        String key = PlatformJson.resourceKey(ref);
+        var request = new com.arte.app.web.platform.ModelResourcePayload.GetRequest(scope, ref.resourceId());
+        var view = controller.get(auth, request, java.util.Locale.CHINA).map(com.arte.core.pojo.ResultContext::getData);
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(seedModelPublication(json, resource, new ModelResourceVersion(ref, publication, subject, at), release, credential))
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                            VALUES (:key, :tenant, :workspace, 'model', :model, :payload, 0)
+                            """).bind("key", key).bind("model", ref.resourceId()).bind("payload", json.write(root)).then())
+                    .block(FIXTURE_DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
+                    assertThrows(PlatformException.class, () -> view.block(DEADLINE)).getCode());
+
+            db.sql("""
+                    INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                    VALUES (:id, :key, :source, :payload, 0)
+                    """).bind("id", read.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(read))
+                    .bind("payload", json.write(read)).then().block(FIXTURE_DEADLINE);
+            assertEquals(new ModelDrafts.DraftView(null,
+                    new ModelDrafts.CredentialView(ref.resourceId(), "CONFIGURED", 1, true, "PERSONAL"), false), view.block(DEADLINE));
+
+            db.sql("INSERT INTO arte_ai_model_draft (resource_key, version, payload) VALUES (:key, 1, :payload)")
+                    .bind("key", key).bind("payload", json.write(draft)).then().block(FIXTURE_DEADLINE);
+            var matched = view.block(DEADLINE);
+            assertEquals(draft, matched.draft());
+            assertEquals(true, matched.currentPublicationMatchesDraft());
+            assertFalse(json.write(matched).contains("fixture-ciphertext"));
+            assertNull(queries.managedDraft(auth, scope, ref, false).block(DEADLINE).currentPublicationMatchesDraft());
+
+            var revoked = new ModelDrafts.Credential(ref, scope, secret, subject, credential.keyId(), null, true, 2, at);
+            db.sql("UPDATE arte_ai_model_credential SET payload = :payload, version = 2 WHERE resource_key = :key")
+                    .bind("payload", json.write(revoked)).bind("key", key).then().block(FIXTURE_DEADLINE);
+            assertEquals(new ModelDrafts.DraftView(draft,
+                    new ModelDrafts.CredentialView(ref.resourceId(), "REVOKED", 2, true, "PERSONAL"), false), view.block(DEADLINE));
+        } finally {
+            Flux.fromIterable(List.of("arte_platform_resource_grant", "arte_platform_resource_access", "arte_ai_model_publication",
+                            "arte_ai_model_version", "arte_ai_model_draft", "arte_ai_model_credential", "arte_ai_model_resource"))
+                    .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE resource_key = :key").bind("key", key).then(), 1)
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void modelStartupChecksRejectMissingGatesForPersistedAuthorities() {
         var configured = new NewAiProperties(true, null, "fixture", null, null);
         var noGates = new StaticListableBeanFactory();

@@ -134,12 +134,12 @@ public final class R2dbcModelDispatchEligibility {
         var local = database.sql("""
                 SELECT binding_key, resource_key, scope_key, digest, payload FROM arte_ai_model_publication
                 WHERE scope_key = :scope ORDER BY binding_key LIMIT 257 FOR UPDATE
-                """).bind("scope", scopeKey(scope)).map((row, metadata) -> release(scope, row)).all();
+                """).bind("scope", scopeKey(scope)).map((row, metadata) -> release(json, scope, row)).all();
         var shared = sharingEnabled ? database.sql("""
                 SELECT p.binding_key, p.resource_key, p.scope_key, p.digest, p.payload FROM arte_ai_model_publication p
                 JOIN arte_ai_model_use_scope s ON s.resource_key = p.resource_key
                 WHERE s.tenant_id = :tenant AND s.workspace_id = :workspace ORDER BY p.binding_key LIMIT 257 FOR UPDATE
-                """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).map((row, metadata) -> release(scope, row)).all()
+                """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).map((row, metadata) -> release(json, scope, row)).all()
                 : Flux.<ModelPublications.Release>empty();
         return Flux.concat(local, shared).collect(LinkedHashMap<DefinitionRef, ModelPublications.Release>::new, (unique, release) -> {
             var previous = unique.putIfAbsent(release.binding(), release);
@@ -160,7 +160,7 @@ public final class R2dbcModelDispatchEligibility {
         }).collectMap(selected -> selected.release().binding(), selected -> selected, LinkedHashMap::new);
     }
 
-    private ModelPublications.Release release(Scope scope, io.r2dbc.spi.Row row) {
+    static ModelPublications.Release release(PlatformJson json, Scope scope, io.r2dbc.spi.Row row) {
         var release = json.read(row.get("payload", String.class), ModelPublications.Release.class);
         if (!scope.tenantId().equals(release.scope().tenantId())
                 || !scopeKey(release.scope()).equals(row.get("scope_key", String.class))
@@ -250,11 +250,11 @@ public final class R2dbcModelDispatchEligibility {
                 .one().switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::unavailable));
     }
 
-    private static String bindingKey(String tenant, DefinitionRef binding) {
+    static String bindingKey(String tenant, DefinitionRef binding) {
         return DefaultCommandExecutor.digest(List.of(tenant, binding.type(), binding.id(), binding.version()));
     }
 
-    private static String scopeKey(Scope scope) {
+    static String scopeKey(Scope scope) {
         return DefaultCommandExecutor.digest(List.of(scope.tenantId(), scope.workspaceId()));
     }
 

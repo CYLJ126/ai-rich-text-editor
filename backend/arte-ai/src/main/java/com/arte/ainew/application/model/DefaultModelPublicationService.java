@@ -124,7 +124,7 @@ public final class DefaultModelPublicationService implements ModelPublicationSer
         return "resource-" + DefaultCommandExecutor.digest(List.of(resource.tenantId(), resource.resourceId()));
     }
 
-    static DefinitionRef binding(ResourceRef resource, long version) {
+    public static DefinitionRef binding(ResourceRef resource, long version) {
         return new DefinitionRef("binding", family(resource), "v" + version);
     }
 

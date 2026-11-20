@@ -1,7 +1,9 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ainew.application.model.DefaultModelPublicationService;
 import com.arte.ainew.pojo.model.ModelAclScope;
 import com.arte.ainew.pojo.model.ModelDrafts;
+import com.arte.ainew.pojo.model.ModelPublications;
 import com.arte.ainew.pojo.model.ModelResource;
 import com.arte.ainew.pojo.model.ModelResourceCommands.Associate;
 import com.arte.ainew.pojo.model.ModelResourceCommands.Create;
@@ -165,12 +167,64 @@ public final class R2dbcModelAclOperations {
         return transactions.required(() -> readManagementModel(authentication, scope, ref, true));
     }
 
+    public Mono<ModelDrafts.DraftView> managedDraft(Authentication authentication, Scope scope, ResourceRef ref, boolean publicationEnabled) {
+        return transactions.required(() -> lockManagementModel(authentication, scope, ref).flatMap(locked -> {
+            String subject = locked.snapshot().tenant().principal().subjectId();
+            String missingKind = tenantModel(locked) ? "TENANT" : "PERSONAL";
+            return requireModelAction(locked, MODEL_READ).then(Mono.defer(() -> currentDraft(scope, ref).singleOptional()))
+                    .flatMap(draft -> credentialView(scope, ref, subject, missingKind).flatMap(credential ->
+                            currentDraftRelease(locked, scope, publicationEnabled).singleOptional().map(release -> {
+                                Boolean matches = release.map(value -> "CONFIGURED".equals(credential.state())
+                                        && value.credentialVersion() == credential.version()
+                                        && draft.filter(current -> value.draftVersion() == current.version()).isPresent()).orElse(null);
+                                return new ModelDrafts.DraftView(draft.orElse(null), credential, matches);
+                            })));
+        }));
+    }
+
+    private Mono<ModelDrafts.Draft> currentDraft(Scope scope, ResourceRef ref) {
+        return database.sql("SELECT payload, version FROM arte_ai_model_draft WHERE resource_key = :key FOR UPDATE")
+                .bind("key", resourceKey(ref)).map((row, metadata) -> {
+                    var draft = json.read(row.get("payload", String.class), ModelDrafts.Draft.class);
+                    if (!ref.equals(draft.resource()) || !scope.equals(draft.scope()) || draft.version() != row.get("version", Long.class)) {
+                        throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                    }
+                    return draft;
+                }).one();
+    }
+
+    private Mono<ModelPublications.Release> currentDraftRelease(LockedModel locked, Scope scope, boolean enabled) {
+        var model = locked.model();
+        var ref = model.resource();
+        if (!enabled || model.state() != ModelResource.State.PUBLISHED || !DefaultModelPublicationService.family(ref).equals(model.bindingId())) {
+            return Mono.empty();
+        }
+        var binding = DefaultModelPublicationService.binding(ref, model.version());
+        Mono<Void> sharingChecked = sharingEnabled ? validateTenantSharing(scope.tenantId()) : Mono.empty();
+        return sharingChecked.then(database.sql("""
+                        SELECT binding_key, resource_key, scope_key, digest, payload FROM arte_ai_model_publication
+                        WHERE binding_key = :binding AND scope_key = :scope FOR UPDATE
+                        """).bind("binding", R2dbcModelDispatchEligibility.bindingKey(scope.tenantId(), binding))
+                        .bind("scope", R2dbcModelDispatchEligibility.scopeKey(scope))
+                        .map((row, metadata) -> R2dbcModelDispatchEligibility.release(json, scope, row)).one())
+                .flatMap(release -> {
+                    if (!scope.equals(release.scope()) || !binding.equals(release.binding()) || !ref.equals(release.resource())) {
+                        return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                    }
+                    if (sharingEnabled && tenantModel(locked)) {
+                        return sharingPolicy(ref, true).filter(policy -> scope.equals(policy.managementScope()))
+                                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE))).thenReturn(release);
+                    }
+                    return Mono.just(release);
+                });
+    }
+
     public Mono<ManagedSharing> managedSharing(Authentication authentication, Scope scope, ResourceRef ref) {
         return transactions.required(() -> lockManagementModel(authentication, scope, ref).filter(R2dbcModelAclOperations::tenantModel)
                 .switchIfEmpty(Mono.error(() -> modelSharingError(PlatformErrorCodeEnum.NOT_FOUND))).flatMap(locked -> {
             String subject = locked.snapshot().tenant().principal().subjectId();
             return requireModelAction(locked, MODEL_READ).then(Mono.defer(() -> sharingPolicy(ref, true)))
-                    .flatMap(policy -> credentialView(scope, ref, subject).flatMap(credential -> requireModelAction(locked, RESOURCE_ACCESS_MANAGE)
+                    .flatMap(policy -> credentialView(scope, ref, subject, "TENANT").flatMap(credential -> requireModelAction(locked, RESOURCE_ACCESS_MANAGE)
                             .thenReturn(true).onErrorResume(PlatformException.class, failure -> Set.of(PlatformErrorCodeEnum.ACCESS_DENIED,
                                     PlatformErrorCodeEnum.POLICY_DENIED, PlatformErrorCodeEnum.NOT_FOUND).contains(failure.getCode())
                                     ? Mono.just(false) : Mono.error(failure))
@@ -298,11 +352,11 @@ public final class R2dbcModelAclOperations {
         return new PlatformException(code, "model-sharing");
     }
 
-    private Mono<ModelDrafts.CredentialView> credentialView(Scope scope, ResourceRef ref, String subject) {
+    private Mono<ModelDrafts.CredentialView> credentialView(Scope scope, ResourceRef ref, String subject, String missingKind) {
         return currentCredential(scope, ref).map(credential -> new ModelDrafts.CredentialView(ref.resourceId(),
                         credential.revoked() ? "REVOKED" : "CONFIGURED", credential.version(), credential.responsibleSubjectId().equals(subject),
                         credential.kind().name()))
-                .defaultIfEmpty(new ModelDrafts.CredentialView(ref.resourceId(), "MISSING", 0, false, "TENANT"));
+                .defaultIfEmpty(new ModelDrafts.CredentialView(ref.resourceId(), "MISSING", 0, false, missingKind));
     }
 
     private Mono<ModelDrafts.Credential> currentCredential(Scope scope, ResourceRef ref) {
