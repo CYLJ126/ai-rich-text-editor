@@ -176,10 +176,10 @@ public class ArticleOrganizationController {
 
     /** 重命名、移动、回收或恢复目录。 */
     @PostMapping("/folders/{operation:rename|move|reorder|trash|restore}")
-    public ResultContext<?> changeFolder(@RequestHeader("Idempotency-Key") String key, @PathVariable("operation") String operation,
-                                         @RequestBody FolderChange body) {
-        return mutate(actor -> organization.changeFolder(actor, body.scope(), meta(key), body.id(), required(body.expectedVersion()),
-                operation, body.name(), body.parentId(), body.rank(), body.placement()));
+    public Mono<ResultContext<?>> changeFolder(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                               @PathVariable("operation") String operation, @RequestBody FolderChange body) {
+        return revisions.changeFolder(authentication, meta(key), body.scope(), body.id(), required(body.expectedVersion()),
+                operation, body.name(), body.parentId(), body.rank(), body.placement()).map(ResultContext::success);
     }
 
     /** 读取文章的当前目录位置。 */

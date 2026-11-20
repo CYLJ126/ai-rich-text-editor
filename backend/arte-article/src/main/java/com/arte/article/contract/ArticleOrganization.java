@@ -16,6 +16,7 @@ import java.util.Objects;
  */
 public final class ArticleOrganization {
 
+    public static final int MAX_FOLDER_DEPTH = 32;
     public static final String COLLECTION_RESULT = "article:collection:v1";
     public static final String FOLDER_RESULT = "article:folder:v1";
     public static final String POSITION_RESULT = "article:position:v1";

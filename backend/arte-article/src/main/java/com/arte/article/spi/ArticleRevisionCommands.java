@@ -8,6 +8,7 @@ import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
+import com.arte.article.contract.ArticleOrganization.DropPlacement;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
@@ -34,6 +35,9 @@ public interface ArticleRevisionCommands {
     Mono<CommandReceipt<SaveReceipt>> create(Authentication authentication, Create command);
 
     Mono<CommandReceipt<Folder>> createFolder(Authentication authentication, CommandMeta meta, Scope scope, String name, String parentId, long rank);
+
+    Mono<CommandReceipt<Folder>> changeFolder(Authentication authentication, CommandMeta meta, Scope scope, String folderId, long expected,
+                                               String operation, String name, String parentId, Long rank, DropPlacement placement);
 
     Mono<CommandReceipt<CollectionView>> createCollection(Authentication authentication, CommandMeta meta, Scope scope,
                                                            String name, String description, String cover);

@@ -124,16 +124,16 @@ final class R2dbcArticleWriteAccess {
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
-    Mono<Long> advanceCollectionAcl(Scope scope, ResourceRef collection) {
-        String key = resourceKey(collection);
+    Mono<Long> advanceContainerAcl(Scope scope, ResourceRef resource) {
+        String key = resourceKey(resource);
         var owner = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
         return database.sql("""
                         SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
                         FROM arte_platform_resource_access WHERE resource_key = :key FOR UPDATE
-                        """).bind("key", key).map((row, metadata) -> readAccess(row, collection, owner)).one()
+                        """).bind("key", key).map((row, metadata) -> readAccess(row, resource, owner)).one()
                 .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)))
                 .flatMap(current -> {
-                    var next = new ResourceAccess(collection, owner, current.visibility(), Math.incrementExact(current.aclVersion()));
+                    var next = new ResourceAccess(resource, owner, current.visibility(), Math.incrementExact(current.aclVersion()));
                     return database.sql("""
                                     UPDATE arte_platform_resource_access SET payload = :payload, acl_version = :next
                                     WHERE resource_key = :key AND acl_version = :expected
@@ -209,13 +209,22 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<WorkspaceSnapshot> requireFolderRead(Principal principal, Target folder) {
+        return requireFolderAction(principal, folder, ARTICLE_FOLDER_READ);
+    }
+
+    Mono<WorkspaceSnapshot> requireFolderAction(Principal principal, Target folder, Action action) {
         if (!organizationEnabled) return Mono.error(rejected(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
-        return workspaces.currentSnapshot(principal, folder.scope()).flatMap(snapshot -> requireFolderRead(principal, folder, snapshot)
-                .thenReturn(snapshot));
+        return workspaces.currentSnapshot(principal, folder.scope()).flatMap(snapshot -> requireFolder(principal, folder, snapshot, List.of(action))
+                .thenReturn(snapshot)).onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 
     Mono<Void> requireFolderRead(Principal principal, Target folder, WorkspaceSnapshot snapshot) {
         return requireFolder(principal, folder, snapshot, List.of(ARTICLE_FOLDER_READ))
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
+    Mono<Void> requireEditableFolder(Principal principal, Target folder, WorkspaceSnapshot snapshot) {
+        return requireFolder(principal, folder, snapshot, List.of(ARTICLE_FOLDER_READ, ARTICLE_FOLDER_EDIT))
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
     }
 

@@ -47,7 +47,6 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
  */
 public final class ArticleOrganizationService {
 
-    private static final int MAX_DEPTH = 32;
     private static final int BATCH = 100;
     private static final int CATALOG_BATCHES = 5;
     private final ArticleOrganizationStore store;
@@ -746,7 +745,7 @@ public final class ArticleOrganizationService {
         Set<String> visited = new HashSet<>();
         String id = parent;
         while (id != null) {
-            if (!visited.add(id) || id.equals(child) || visited.size() + height > MAX_DEPTH) {
+            if (!visited.add(id) || id.equals(child) || visited.size() + height > MAX_FOLDER_DEPTH) {
                 throw new IllegalArgumentException("invalid folder hierarchy");
             }
             FolderRow row = folder(scope, id, true);
@@ -758,7 +757,7 @@ public final class ArticleOrganizationService {
     }
 
     private int subtreeHeight(Scope scope, String id, Set<String> path) {
-        if (!path.add(id) || path.size() > MAX_DEPTH) {
+        if (!path.add(id) || path.size() > MAX_FOLDER_DEPTH) {
             throw new IllegalArgumentException("invalid folder hierarchy");
         }
         int height = 1;

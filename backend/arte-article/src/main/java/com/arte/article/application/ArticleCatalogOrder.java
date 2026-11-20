@@ -16,17 +16,17 @@ import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/16 19:30 ✾
  */
-final class ArticleCatalogOrder {
+public final class ArticleCatalogOrder {
 
     private static final long STEP = 1024;
 
     private ArticleCatalogOrder() {
     }
 
-    record Placement(long rank, List<CatalogRank> relabel) {
+    public record Placement(long rank, List<CatalogRank> relabel) {
     }
 
-    static Placement place(List<CatalogRank> ordered, String source, DropSide side, String anchor) {
+    public static Placement place(List<CatalogRank> ordered, String source, DropSide side, String anchor) {
         List<CatalogRank> siblings = ordered.stream().filter(item -> !item.id().equals(source)).toList();
         int index = siblings.size();
         if (side != DropSide.INSIDE) {

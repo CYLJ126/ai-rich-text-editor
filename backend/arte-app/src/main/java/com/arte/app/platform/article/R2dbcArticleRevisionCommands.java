@@ -7,6 +7,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCanvasService;
+import com.arte.article.application.ArticleCatalogOrder;
 import com.arte.article.application.ArticleWhiteboardSource;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleDocumentCodec.Document;
@@ -21,6 +22,7 @@ import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
+import com.arte.article.contract.ArticleOrganization.DropPlacement;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.infrastructure.ArticleCanvasStore;
@@ -32,6 +34,7 @@ import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleJdbcStore.MetadataSnapshot;
+import com.arte.article.infrastructure.ArticleOrganizationStore.CatalogRank;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -101,12 +104,15 @@ import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
 import static com.arte.article.contract.ArticleOrganization.FOLDER_RESULT;
+import static com.arte.article.contract.ArticleOrganization.MAX_FOLDER_DEPTH;
 import static com.arte.article.contract.ArticleOrganization.COLLECTION_RESULT;
 import static com.arte.article.application.ArticleCollectionService.COLLECTION_VIEW_RESULT;
 import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_DELETE;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_RESTORE;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_DELETE;
@@ -127,6 +133,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 @ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
 public final class R2dbcArticleRevisionCommands implements ArticleRevisionCommands {
     private static final String CHECKPOINT = "article:revision:checkpoint";
+    private static final int FOLDER_CHILD_BATCH = 100;
 
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
@@ -291,7 +298,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             var identity = new CommandIdentity(principal.subjectId(), range, "article:folder:create", meta.operationKey());
             return access.requireFolderCreate(principal, scope, parentId).flatMap(snapshot -> receipts.findCurrent(identity)
                     .flatMap(stored -> replayFolder(principal, snapshot, stored, digest, meta))
-                    .switchIfEmpty(Mono.defer(() -> checkFolderAncestors(scope, parentId, new HashSet<>())
+                    .switchIfEmpty(Mono.defer(() -> checkFolderAncestors(scope, parentId, null, 1, new HashSet<>())
                             .then(Mono.defer(() -> insertFolder(identity, meta, scope, label, parentId, rank, digest, principal, snapshot))))));
         }));
     }
@@ -312,15 +319,17 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return readable.then(replayed(stored, folder));
     }
 
-    private Mono<Void> checkFolderAncestors(Scope scope, String parentId, Set<String> visited) {
+    private Mono<Void> checkFolderAncestors(Scope scope, String parentId, String movedFolder, int height, Set<String> visited) {
         if (parentId == null) return Mono.empty();
-        if (!visited.add(parentId) || visited.size() >= 32) return Mono.error(new IllegalArgumentException("invalid folder hierarchy"));
+        if (!visited.add(parentId) || parentId.equals(movedFolder) || visited.size() + height > MAX_FOLDER_DEPTH) {
+            return Mono.error(new IllegalArgumentException("invalid folder hierarchy"));
+        }
         return scoped(new Target(scope, parentId), """
                 SELECT parent_id FROM arte_article_folder
                 WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'ACTIVE' FOR UPDATE
                 """).map((row, metadata) -> Optional.ofNullable(row.get("parent_id", String.class))).one()
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                .flatMap(parent -> checkFolderAncestors(scope, parent.orElse(null), visited));
+                .flatMap(parent -> checkFolderAncestors(scope, parent.orElse(null), movedFolder, height, visited));
     }
 
     Mono<Folder> folder(Principal principal, Target target) {
@@ -386,6 +395,179 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .then(Mono.defer(() -> emitContainer(target, identity, meta, "article:folder:created", operation, 0, now)))
                 .then(Mono.defer(() -> save(identity, digest, meta, operation, now, FOLDER_RESULT, folder, 0)));
     }
+
+    @Override
+    public Mono<CommandReceipt<Folder>> changeFolder(Authentication auth, CommandMeta meta, Scope scope, String folderId, long expected,
+                                                     String operation, String name, String parent, Long rank, DropPlacement placement) {
+        ArticleContracts.version(expected);
+        if (rank != null) ArticleContracts.version(rank);
+        var target = new Target(scope, folderId);
+        Action permission = switch (operation) {
+            case "rename", "move", "reorder" -> ARTICLE_FOLDER_EDIT;
+            case "trash" -> ARTICLE_FOLDER_DELETE;
+            case "restore" -> ARTICLE_FOLDER_RESTORE;
+            default -> throw new IllegalArgumentException("unknown folder operation");
+        };
+        if (placement != null) {
+            PlatformChecks.require(operation.equals("move") || operation.equals("reorder"), "invalid drop operation");
+            PlatformChecks.require(scope.equals(placement.scope()), "cannot move entries across workspaces");
+        }
+        String label = operation.equals("rename") ? PlatformChecks.name(name) : null;
+        List<String> fields = new ArrayList<>(Arrays.asList(folderId, Long.toString(expected), label, parent, Objects.toString(rank, "")));
+        if (placement != null) {
+            fields.add(placement.side().name());
+            fields.add(placement.anchorId());
+        }
+        var request = new FolderChange(expected, label, parent, rank, placement, operation.equals("move") || operation.equals("restore"),
+                operation.equals("trash"));
+        String digest = DefaultCommandExecutor.digest(fields);
+        var actor = identities.requireCurrentActor(auth);
+        var range = new CommandScope(scope.tenantId(), scope.workspaceId());
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), range, "article:folder:" + operation, meta.operationKey());
+            return access.requireFolderAction(principal, target, permission).flatMap(snapshot -> folderChangeGuards(principal, snapshot, scope, request)
+                    .then(receipts.findCurrent(identity)).flatMap(stored -> replayFolderChange(principal, snapshot, target, stored, meta, digest))
+                    .switchIfEmpty(Mono.defer(() -> applyFolderChange(target, principal, snapshot, identity, meta, digest, request))));
+        }));
+    }
+
+    private Mono<Void> folderChangeGuards(Principal principal, WorkspaceSnapshot snapshot, Scope scope, FolderChange change) {
+        var placement = change.placement();
+        var anchor = placement == null || placement.anchorId() == null ? Mono.<Void>empty()
+                : access.requireFolderRead(principal, new Target(scope, placement.anchorId()), snapshot);
+        return change.parent() == null || !change.relocating() && placement == null ? anchor
+                : anchor.then(access.requireEditableFolder(principal, new Target(scope, change.parent()), snapshot));
+    }
+
+    private Mono<CommandReceipt<Folder>> replayFolderChange(Principal principal, WorkspaceSnapshot snapshot, Target target,
+                                                           StoredCommandReceipt stored, CommandMeta meta, String digest) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!FOLDER_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof Folder value) || !value.scope().equals(target.scope()) || !value.id().equals(target.articleId())
+                || value.version() != receipt.resultVersion()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return value.parentId() == null ? replayed(stored, value)
+                : access.requireFolderRead(principal, new Target(value.scope(), value.parentId()), snapshot).then(replayed(stored, value));
+    }
+
+    private Mono<CommandReceipt<Folder>> applyFolderChange(Target target, Principal principal, WorkspaceSnapshot snapshot,
+                                                           CommandIdentity identity, CommandMeta meta, String digest, FolderChange request) {
+        var scope = target.scope();
+        var ref = new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, target.articleId());
+        return scoped(target, """
+                        SELECT parent_id, name, sort_rank, state, version FROM arte_article_folder
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
+                        """).map((row, metadata) -> new CurrentFolder(new Folder(scope, target.articleId(), row.get("parent_id", String.class),
+                        row.get("name", String.class), row.get("sort_rank", Long.class), row.get("version", Long.class)), row.get("state", String.class)))
+                .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(current -> {
+                    var old = current.folder();
+                    String destination = request.relocating() ? request.parent() : old.parentId();
+                    if (old.version() != request.version() || request.placement() != null && !Objects.equals(destination, request.parent())) {
+                        return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                    }
+                    Instant now = PlatformTimes.businessNow(clock);
+                    String operationId = ids.nextId();
+                    var hierarchy = request.relocating() ? folderHeight(target, Set.of()).flatMap(height ->
+                            checkFolderAncestors(scope, destination, target.articleId(), height, new HashSet<>())) : Mono.<Void>empty();
+                    var retirement = request.trash() ? requireEmptyFolder(target)
+                            .then(Mono.defer(() -> retireContainerRules(target, ref, identity, meta, snapshot, operationId, now))) : Mono.<Void>empty();
+                    var rank = request.placement() == null ? Mono.just(request.rank() == null ? old.rank() : request.rank())
+                            : dropFolderRank(scope, destination, target.articleId(), request.placement());
+                    return hierarchy.then(retirement).then(rank).flatMap(next -> persistFolderChange(target, current, destination,
+                            request, next, principal, snapshot, identity, meta, digest, operationId, now));
+                });
+    }
+
+    private Mono<CommandReceipt<Folder>> persistFolderChange(Target target, CurrentFolder current, String parent, FolderChange request, long rank,
+                                                              Principal principal, WorkspaceSnapshot snapshot, CommandIdentity identity, CommandMeta meta,
+                                                              String digest, String operation, Instant now) {
+        var old = current.folder();
+        String name = request.name() == null ? old.name() : request.name();
+        String state = request.trash() ? "TRASHED" : "ACTIVE";
+        if (current.state().equals(state) && old.name().equals(name) && Objects.equals(old.parentId(), parent) && old.rank() == rank) {
+            return redactFolderParent(principal, old, snapshot)
+                    .flatMap(visible -> save(identity, digest, meta, operation, now, FOLDER_RESULT, visible, old.version()));
+        }
+        long version = Math.incrementExact(old.version());
+        ArticleContracts.version(version);
+        var next = new Folder(target.scope(), target.articleId(), parent, name, rank, version);
+        var sql = scoped(target, """
+                UPDATE arte_article_folder SET parent_id = :parent, name = :name, sort_rank = :rank, state = :state,
+                    version = :version, updated_by = :actor, updated_at = :now
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND version = :expected
+                """).bind("name", name).bind("rank", rank).bind("state", state).bind("version", version)
+                .bind("actor", principal.subjectId()).bind("now", now).bind("expected", old.version());
+        var update = parent == null ? sql.bindNull("parent", String.class) : sql.bind("parent", parent);
+        return written(update, meta).then(Mono.defer(() -> emitContainer(target, identity, meta, identity.commandType(), operation, version, now)))
+                .then(Mono.defer(() -> redactFolderParent(principal, next, snapshot)))
+                .flatMap(visible -> save(identity, digest, meta, operation, now, FOLDER_RESULT, visible, version));
+    }
+
+    private Mono<Integer> folderHeight(Target folder, Set<String> ancestors) {
+        if (ancestors.size() >= MAX_FOLDER_DEPTH || ancestors.contains(folder.articleId())) {
+            return Mono.error(new IllegalArgumentException("invalid folder hierarchy"));
+        }
+        var path = new HashSet<>(ancestors);
+        path.add(folder.articleId());
+        return folderChildHeight(folder, path, 0, 1);
+    }
+
+    private Mono<Integer> folderChildHeight(Target folder, Set<String> path, long offset, int height) {
+        return scoped(folder, """
+                        SELECT id FROM arte_article_folder WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND parent_id = :article AND state = 'ACTIVE' ORDER BY sort_rank, id LIMIT :limit OFFSET :offset FOR UPDATE
+                        """).bind("limit", FOLDER_CHILD_BATCH).bind("offset", offset).mapValue(String.class).all().collectList()
+                .flatMap(children -> Flux.fromIterable(children).concatMap(child -> folderHeight(new Target(folder.scope(), child), path), 1)
+                        .reduce(height, (maximum, childHeight) -> Math.max(maximum, 1 + childHeight))
+                        .flatMap(next -> children.size() < FOLDER_CHILD_BATCH ? Mono.just(next)
+                                : folderChildHeight(folder, path, offset + FOLDER_CHILD_BATCH, next)));
+    }
+
+    private Mono<Void> requireEmptyFolder(Target folder) {
+        return scoped(folder, """
+                        SELECT id FROM arte_article_folder WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND parent_id = :article AND state = 'ACTIVE' LIMIT 1 FOR UPDATE
+                        """).mapValue(String.class).one().switchIfEmpty(scoped(folder, """
+                        SELECT article_id FROM arte_article_location WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND folder_id = :article LIMIT 1 FOR UPDATE
+                        """).mapValue(String.class).one()).hasElement().flatMap(occupied -> occupied
+                        ? Mono.error(new ArticleFailure(VERSION_CONFLICT)) : Mono.empty());
+    }
+
+    private Mono<Long> dropFolderRank(Scope scope, String parent, String source, DropPlacement placement) {
+        var query = database.sql("""
+                        SELECT id, sort_rank FROM arte_article_folder WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND state = 'ACTIVE' AND parent_id <=> :parent ORDER BY sort_rank, id FOR UPDATE
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId());
+        return (parent == null ? query.bindNull("parent", String.class) : query.bind("parent", parent))
+                .map((row, metadata) -> new CatalogRank(row.get("id", String.class), row.get("sort_rank", Long.class))).all().collectList()
+                .flatMap(rows -> {
+                    var order = ArticleCatalogOrder.place(rows, source, placement.side(), placement.anchorId());
+                    return Flux.fromIterable(order.relabel()).concatMap(rank -> scoped(new Target(scope, rank.id()), """
+                                    UPDATE arte_article_folder SET sort_rank = :rank, version = version + 1
+                                    WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                                    """).bind("rank", rank.rank()).then(), 1).then(Mono.just(order.rank()));
+                });
+    }
+
+    /**
+     * 目录命令的预期版本、位置和名称变更。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 10:40 ✾
+     */
+    private record FolderChange(long version, String name, String parent, Long rank, DropPlacement placement, boolean relocating, boolean trash) { }
+
+    /**
+     * 同一事务中锁定的目录资料与当前状态。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 10:40 ✾
+     */
+    private record CurrentFolder(Folder folder, String state) { }
 
     @Override
     public Mono<CommandReceipt<CollectionView>> createCollection(Authentication auth, CommandMeta meta, Scope scope,
@@ -556,7 +738,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                             """).bind("name", name).bind("description", about).bind("state", state).bind("version", version)
                             .bind("time", now).bind("expected", old.version());
                     var update = cover == null ? sql.bindNull("cover", String.class) : sql.bind("cover", cover);
-                    var retire = change.trash() ? retireCollectionRules(target, ref, identity, meta, snapshot, operationId, now) : Mono.empty();
+                    var retire = change.trash() ? retireContainerRules(target, ref, identity, meta, snapshot, operationId, now) : Mono.empty();
                     return retire.then(written(update, meta))
                             .then(Mono.defer(() -> emitContainer(target, identity, meta, identity.commandType(), operationId, version, now)))
                             .then(Mono.defer(() -> save(identity, digest, meta, operationId, now, COLLECTION_VIEW_RESULT, updated, version)));
@@ -573,22 +755,22 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
-    private Mono<Void> retireCollectionRules(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
-                                             WorkspaceSnapshot snapshot, String operation, Instant now) {
+    private Mono<Void> retireContainerRules(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
+                                            WorkspaceSnapshot snapshot, String operation, Instant now) {
         return scoped(target, """
                         UPDATE arte_article_share_rule SET mode = 'REVOKED', version = version + 1
                         WHERE tenant_id = :tenant AND workspace_id = :space AND container_kind = :kind AND container_id = :article
                           AND mode = 'AUTOMATIC'
-                        """).bind("kind", COLLECTION.value()).fetch().rowsUpdated().filter(count -> count > 0)
-                .flatMap(ignored -> collectionSourceChanged(target, ref, identity, meta, snapshot, operation, now));
+                        """).bind("kind", ref.type().value()).fetch().rowsUpdated().filter(count -> count > 0)
+                .flatMap(ignored -> containerSourceChanged(target, ref, identity, meta, snapshot, operation, now));
     }
 
-    private Mono<Void> collectionSourceChanged(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
-                                               WorkspaceSnapshot snapshot, String operation, Instant now) {
-        return access.advanceCollectionAcl(target.scope(), ref).flatMap(aclVersion ->
+    private Mono<Void> containerSourceChanged(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
+                                              WorkspaceSnapshot snapshot, String operation, Instant now) {
+        return access.advanceContainerAcl(target.scope(), ref).flatMap(aclVersion ->
                         bumpWorkspaceAccess(snapshot, meta)
                                 .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), "resource:source-changed",
-                                        1, aclVersion, now, Map.of("resourceType", COLLECTION.value(), "resourceId", target.articleId(), "operationId", operation)))))
+                                        1, aclVersion, now, Map.of("resourceType", ref.type().value(), "resourceId", target.articleId(), "operationId", operation)))))
                                 .then(Mono.defer(() -> audit(target, identity.actorSubjectId(), "resource:source-changed", operation, now, meta))));
     }
 
@@ -704,7 +886,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         SELECT id FROM arte_article_share_rule WHERE tenant_id = :tenant AND workspace_id = :space
                           AND container_kind = :kind AND container_id = :article AND mode = 'AUTOMATIC' LIMIT 1 FOR UPDATE
                         """).bind("kind", COLLECTION.value()).mapValue(String.class).one())
-                .flatMap(ignored -> collectionSourceChanged(target, new ResourceRef(target.scope().tenantId(), COLLECTION, target.articleId()),
+                .flatMap(ignored -> containerSourceChanged(target, new ResourceRef(target.scope().tenantId(), COLLECTION, target.articleId()),
                         identity, meta, snapshot, operation, now)).then();
     }
 

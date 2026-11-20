@@ -1138,11 +1138,46 @@ class R2dbcMySqlIT {
             assertTrue(rootFolders.folders().stream().allMatch(folder -> alsoAllowed.contains(folder.id()) && folder.parentId() == null));
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.folders(auth, scope, parentId, new PageQuery(1, 5), false).block(DEADLINE)).code());
-            db.sql("UPDATE arte_article_folder SET state = 'TRASHED' WHERE id = :id").bind("id", childId).then().block(DEADLINE);
+            var rename = revisions.changeFolder(auth, new CommandMeta(RUN + "-folder-no-change", RUN), scope, childId, 0, "rename", "Child",
+                    null, null, null).block(DEADLINE);
+            assertEquals(0L, rename.resultVersion());
+            assertNull(rename.value().parentId());
+            String folderRule = RUN + "-folder-retirement-rule";
+            scopeSql(scope, """
+                    INSERT INTO arte_article_share_rule (id, tenant_id, workspace_id, container_kind, container_id, recipient_kind,
+                        recipient_value, mode, version, created_by)
+                    VALUES (:rule, :tenant, :workspace, :kind, :container, 'SPACE', '', 'AUTOMATIC', 0, :actor)
+                    """).bind("rule", folderRule).bind("kind", type.value()).bind("container", childId).bind("actor", subject).then().block(DEADLINE);
+            var trashedChild = revisions.changeFolder(auth, new CommandMeta(RUN + "-trash-folder", RUN), scope, childId, 0, "trash", null,
+                    null, null, null).block(DEADLINE);
+            assertEquals(1L, trashedChild.resultVersion());
+            assertEquals("REVOKED", db.sql("SELECT mode FROM arte_article_share_rule WHERE id = :id")
+                    .bind("id", folderRule).mapValue(String.class).one().block(DEADLINE));
             var trashedFolders = queries.folders(auth, scope, null, new PageQuery(1, 5), true).block(DEADLINE);
             assertEquals(List.of(childId), trashedFolders.folders().stream().map(com.arte.article.contract.ArticleOrganization.Folder::id).toList());
             assertNull(trashedFolders.folders().getFirst().parentId());
             assertTrue(trashedFolders.articles().isEmpty());
+            var restoredChild = revisions.changeFolder(auth, new CommandMeta(RUN + "-restore-folder", RUN), scope, childId, 1, "restore", null,
+                    null, null, null).block(DEADLINE);
+            assertEquals(2L, restoredChild.resultVersion());
+            assertNull(restoredChild.value().parentId());
+            String newParent = rootFolders.folders().getFirst().id();
+            var placement = new com.arte.article.contract.ArticleOrganization.DropPlacement(scope,
+                    com.arte.article.contract.ArticleOrganization.DropSide.INSIDE, null);
+            var moveMeta = new CommandMeta(RUN + "-move-folder", RUN);
+            assertEquals("folder move rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    revisions.changeFolder(auth, moveMeta, scope, childId, 2, "move", null, newParent, null, placement)
+                            .then(Mono.error(new IllegalStateException("folder move rollback")))).block(DEADLINE)).getMessage());
+            assertNull(queries.folder(auth, scope, childId).block(DEADLINE).parentId());
+            var moved = revisions.changeFolder(auth, moveMeta, scope, childId, 2, "move", null, newParent, null, placement).block(DEADLINE);
+            assertEquals(newParent, moved.value().parentId());
+            assertEquals(CommandDeliveryEnum.REPLAYED, revisions.changeFolder(auth, moveMeta, scope, childId, 2, "move", null,
+                    newParent, null, placement).block(DEADLINE).delivery());
+            assertThrows(IllegalArgumentException.class, () -> revisions.changeFolder(auth, new CommandMeta(RUN + "-move-cycle", RUN),
+                    scope, newParent, 0, "move", null, childId, null, null).block(DEADLINE));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> revisions.changeFolder(auth, new CommandMeta(RUN + "-trash-parent", RUN), scope, newParent, 0, "trash", null, null,
+                            null, null).block(DEADLINE)).code());
 
             var collectionMeta = new CommandMeta(RUN + "-create-collection", RUN);
             String cover = "https://example.com/cover.png";
