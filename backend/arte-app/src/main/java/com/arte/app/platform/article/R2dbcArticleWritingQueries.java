@@ -17,6 +17,8 @@ import com.arte.article.contract.ArticleCollaboration.Discussion;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
 import com.arte.article.contract.ArticleSearch.Notice;
 import com.arte.article.contract.ArticleSearch.Notices;
+import com.arte.article.contract.ArticleSearch.Rebuild;
+import com.arte.article.contract.ArticleSearch.Status;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
@@ -82,6 +84,7 @@ import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.infrastructure.ArticleSearchStore.INITIAL_GENERATION;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
@@ -185,6 +188,27 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                             row.get("kind", String.class), row.get("created_at", Instant.class))).all()
                     .collectList().map(items -> new Notices(items, items.isEmpty() ? after : items.getLast().sequence()));
         });
+    }
+
+    @Override
+    public Mono<Status> projectionStatus(Authentication auth, Scope scope, boolean indexAvailable) {
+        return authenticated(auth, principal -> articles.projectionWorkspace(principal, scope).then(database.sql("""
+                        SELECT s.state, s.active_generation, s.build_generation, s.version, s.phase, s.indexed_count, s.error_code,
+                               work.pending, work.failed, work.indexed, work.oldest_pending_at
+                        FROM (SELECT COUNT(CASE WHEN state IN ('PENDING','RUNNING') THEN 1 END) AS pending,
+                                     COUNT(CASE WHEN state = 'FAILED' THEN 1 END) AS failed,
+                                     COUNT(applied_version) AS indexed,
+                                     MIN(CASE WHEN state IN ('PENDING','RUNNING') THEN run_at END) AS oldest_pending_at
+                              FROM arte_article_search_work WHERE tenant_id = :tenant AND workspace_id = :space) work
+                        LEFT JOIN arte_article_search_scope s ON s.tenant_id = :tenant AND s.workspace_id = :space
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).map((row, metadata) -> {
+                    String state = row.get("state", String.class);
+                    var rebuild = state == null ? new Rebuild(scope, "READY", INITIAL_GENERATION, null, 0, "PRIVATE", 0, null)
+                            : new Rebuild(scope, state, row.get("active_generation", String.class), row.get("build_generation", String.class),
+                            row.get("version", Long.class), row.get("phase", String.class), row.get("indexed_count", Long.class), row.get("error_code", String.class));
+                    return new Status(rebuild, row.get("pending", Long.class), row.get("failed", Long.class), row.get("indexed", Long.class),
+                            row.get("oldest_pending_at", Instant.class), indexAvailable);
+                }).one()));
     }
 
     @Override

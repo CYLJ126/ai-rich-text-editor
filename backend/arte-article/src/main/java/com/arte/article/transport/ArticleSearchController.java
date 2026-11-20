@@ -74,8 +74,8 @@ public class ArticleSearchController {
 
     /** 读取当前空间的索引同步状态。 */
     @PostMapping("/search/status")
-    public ResultContext<?> status(@RequestBody Scope scope) {
-        return ResultContext.success(projection.status(actors.currentActor(), scope));
+    public Mono<ResultContext<?>> status(Authentication authentication, @RequestBody Scope scope) {
+        return queries.projectionStatus(authentication, scope, projection.available()).map(ResultContext::success);
     }
 
     /** 发起指定空间的索引重建。 */

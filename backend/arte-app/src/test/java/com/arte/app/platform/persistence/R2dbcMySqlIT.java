@@ -861,6 +861,31 @@ class R2dbcMySqlIT {
                         .bind("id", grant.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(grant))
                         .bind("payload", json.write(grant)).then();
             }).then().block(DEADLINE);
+            var initialStatus = queries.projectionStatus(auth, scope, false).block(DEADLINE);
+            assertEquals("initial", initialStatus.rebuild().activeGeneration());
+            assertEquals("READY", initialStatus.rebuild().state());
+            assertEquals(1L, initialStatus.pending());
+            assertNotNull(initialStatus.oldestPendingAt());
+            assertFalse(initialStatus.indexAvailable());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> queries.projectionStatus(otherAuth, scope, false).block(DEADLINE)).code());
+            scopeSql(scope, """
+                    UPDATE arte_article_search_work SET state = 'FAILED', applied_version = 1, error_code = 'fixture'
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND resource_id = :article
+                    """).bind("article", article).then().then(scopeSql(scope, """
+                            INSERT INTO arte_article_search_scope (tenant_id, workspace_id, active_generation, build_generation, state,
+                                version, phase, after_id, indexed_count, attempts, run_at, fencing)
+                            VALUES (:tenant, :workspace, 'initial', 'fixture-generation', 'BUILDING', 1, 'PRIVATE', '', 2, 0, UTC_TIMESTAMP(6), 0)
+                            """).then()).block(DEADLINE);
+            var projectionStatus = queries.projectionStatus(auth, scope, true).block(DEADLINE);
+            assertEquals("BUILDING", projectionStatus.rebuild().state());
+            assertEquals("fixture-generation", projectionStatus.rebuild().buildGeneration());
+            assertEquals(2L, projectionStatus.rebuild().indexedCount());
+            assertEquals(0L, projectionStatus.pending());
+            assertEquals(1L, projectionStatus.failed());
+            assertEquals(1L, projectionStatus.indexed());
+            assertNull(projectionStatus.oldestPendingAt());
+            assertTrue(projectionStatus.indexAvailable());
             String mention = "@{" + other + "} @{" + other + "} @{" + subject + "} @{unknown-subject}";
             assertEquals("discussion rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     service.createThread(auth, create, target, anchor, mention)
@@ -924,7 +949,7 @@ class R2dbcMySqlIT {
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
                     .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_inbox", "arte_article_writing_profile",
-                            "arte_article_comment", "arte_article_comment_thread", "arte_article_notice", "arte_article_search_work",
+                            "arte_article_comment", "arte_article_comment_thread", "arte_article_notice", "arte_article_search_work", "arte_article_search_scope",
                             "arte_article_location", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject))

@@ -154,6 +154,7 @@ import static com.arte.core.constant.platform.PlatformActions.COLLECTION_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_READ;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_RESTORE;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RESOURCE_GOVERN;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
@@ -404,6 +405,11 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {
         return access.folderOptionsWorkspace(principal, scope, creating);
+    }
+
+    Mono<WorkspaceSnapshot> projectionWorkspace(Principal principal, Scope scope) {
+        return access.requireWorkspaceAction(principal, scope, WORKSPACE_RESOURCE_GOVERN)
+                .onErrorMap(PlatformException.class, failure -> new ArticleFailure(ACCESS_DENIED));
     }
 
     Mono<Void> requireRestorableArticle(Principal principal, WorkspaceSnapshot snapshot, Target target) {

@@ -868,6 +868,14 @@ class ResourceAclIntegrationTest {
             var events = mvc.perform(get("/arte/article/events").contextPath("/arte").param("tenantId", scope.tenantId())
                             .param("workspaceId", scope.workspaceId()).param("articleId", id).param("after", "0")).andReturn();
             mvc.perform(asyncDispatch(events)).andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].kind").value("REVISION"));
+            org.mockito.Mockito.when(queries.projectionStatus(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(scope),
+                    org.mockito.ArgumentMatchers.eq(false))).thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() ->
+                    context.getBean(ArticleProjectionService.class).status(alice, scope)));
+            var statusRequest = mvc.perform(post("/arte/article/search/status").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                    .content(SerializerFactory.buildJsonMapperWithoutTypeProperty().writeValueAsString(scope))).andReturn();
+            mvc.perform(asyncDispatch(statusRequest)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.rebuild.activeGeneration").value("initial"))
+                    .andExpect(jsonPath("$.data.indexAvailable").value(false));
             mvc.perform(get("/arte/article-public/search").contextPath("/arte").param("keyword", "搜索"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         }
