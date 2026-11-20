@@ -2,8 +2,10 @@ package com.arte.app.web.controller.platform;
 
 import com.arte.ainew.api.model.ModelPublicationService;
 import com.arte.ainew.pojo.model.ModelPublications;
+import com.arte.ainew.pojo.model.ModelResourceVersion;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
+import com.arte.app.platform.ai.R2dbcModelPublicationCommands;
 import com.arte.app.web.platform.ModelPublicationPayload.PublishRequest;
 import com.arte.app.web.platform.ModelPublicationPayload.StatusRequest;
 import com.arte.app.web.platform.ModelResourcePayload;
@@ -41,25 +43,36 @@ public class ModelPublicationController {
     private final PlatformAuthenticatedExecutor executor;
     private final ModelPublicationService publications;
     private final R2dbcModelAclOperations reactiveModels;
+    private final R2dbcModelPublicationCommands reactivePublications;
 
     public ModelPublicationController(PlatformAuthenticatedExecutor executor, ModelPublicationService publications) {
-        this(executor, publications, null);
+        this(executor, publications, null, null);
     }
 
     @Autowired
-    public ModelPublicationController(PlatformAuthenticatedExecutor executor, ModelPublicationService publications, R2dbcModelAclOperations reactiveModels) {
+    public ModelPublicationController(R2dbcModelAclOperations reactiveModels, R2dbcModelPublicationCommands reactivePublications) {
+        this(null, null, reactiveModels, reactivePublications);
+    }
+
+    private ModelPublicationController(PlatformAuthenticatedExecutor executor, ModelPublicationService publications,
+                                       R2dbcModelAclOperations reactiveModels, R2dbcModelPublicationCommands reactivePublications) {
         this.executor = executor;
         this.publications = publications;
         this.reactiveModels = reactiveModels;
+        this.reactivePublications = reactivePublications;
     }
 
     @PostMapping("/publishModel")
     public Mono<ResultContext<CommandReceipt<ModelResourcePayload.Version>>> publish(Authentication auth, @Valid @RequestBody PublishRequest request,
                                                                                      @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         CommandMeta meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
-        return executor.call(auth, actor -> PlatformHttpViews.receipt(publications.publish(actor, meta, request.scope(),
-                        ModelResourcePayload.ref(request.scope(), request.resourceId()), request.expectedVersion(), request.draftVersion(),
-                        request.credentialVersion(), request.validationId(), request.planRef(), request.catalogRevision()), ModelResourcePayload.Version::from))
+        var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
+        Mono<CommandReceipt<ModelResourceVersion>> published = reactivePublications == null
+                ? executor.call(auth, actor -> publications.publish(actor, meta, request.scope(), ref, request.expectedVersion(), request.draftVersion(),
+                        request.credentialVersion(), request.validationId(), request.planRef(), request.catalogRevision()))
+                : reactivePublications.publish(auth, new R2dbcModelPublicationCommands.Publish(meta, request.scope(), ref, request.expectedVersion(),
+                        request.draftVersion(), request.credentialVersion(), request.validationId(), request.planRef(), request.catalogRevision()));
+        return published.map(receipt -> PlatformHttpViews.receipt(receipt, ModelResourcePayload.Version::from))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 

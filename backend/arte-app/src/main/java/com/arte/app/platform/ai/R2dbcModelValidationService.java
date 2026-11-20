@@ -134,10 +134,16 @@ public final class R2dbcModelValidationService {
     }
 
     private Mono<Tuple2<Validation, WorkspaceSnapshot>> currentForRequester(Principal principal, Scope scope, String id) {
+        return lockedValidation(scope, id).filter(value -> principal.subjectId().equals(value.requestedBy()))
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
+                .flatMap(value -> models.requireValidationAccess(principal, scope, value.resource()).map(workspace -> Tuples.of(value, workspace)));
+    }
+
+    Mono<Validation> lockedValidation(Scope scope, String id) {
         return database.sql("SELECT resource_key, version, payload FROM arte_ai_model_validation WHERE id = :id FOR UPDATE")
                 .bind("id", id).map((row, metadata) -> {
                     var value = json.read(row.get("payload", String.class), Validation.class);
-                    if (!scope.equals(value.scope()) || !principal.subjectId().equals(value.requestedBy())) {
+                    if (!scope.equals(value.scope())) {
                         throw error(PlatformErrorCodeEnum.NOT_FOUND);
                     }
                     if (!id.equals(value.id()) || !resourceKey(value.resource()).equals(row.get("resource_key", String.class))
@@ -145,8 +151,7 @@ public final class R2dbcModelValidationService {
                         throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
                     }
                     return value;
-                }).one().switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
-                .flatMap(value -> models.requireValidationAccess(principal, scope, value.resource()).map(workspace -> Tuples.of(value, workspace)));
+                }).one().switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)));
     }
 
     private Mono<CommandReceipt<Validation>> accept(CommandIdentity identity, String digest, Scope scope, ResourceRef ref,

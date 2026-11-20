@@ -95,6 +95,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -252,7 +253,7 @@ public final class R2dbcModelAclOperations {
                                                         .filter(template -> ModelDraftChecks.supportsPlan(gateway, plan, template)).isPresent())))));
     }
 
-    private Mono<List<ConnectionDefinition>> availableTemplates(WorkspaceSnapshot workspace, AiControlData.Catalog catalog) {
+    Mono<List<ConnectionDefinition>> availableTemplates(WorkspaceSnapshot workspace, AiControlData.Catalog catalog) {
         var candidates = catalog.connections().stream()
                 .filter(connection -> !catalog.disabledConnections().contains(connection.definition().id())).toList();
         return R2dbcModelDispatchEligibility.currentEgress(database, json).map(egress ->
@@ -260,7 +261,7 @@ public final class R2dbcModelAclOperations {
                         egress.origins().stream().map(URI::create).toList()));
     }
 
-    private Mono<Tuple2<Long, AiControlData.Catalog>> reviewedCatalog() {
+    Mono<Tuple2<Long, AiControlData.Catalog>> reviewedCatalog() {
         return R2dbcModelDispatchControl.currentCatalog(database, json).filter(current -> current.getT1() > 0)
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
     }
@@ -392,7 +393,7 @@ public final class R2dbcModelAclOperations {
         }));
     }
 
-    private Mono<ModelPublications.Release> storedManagementRelease(Scope scope, DefinitionRef binding) {
+    Mono<ModelPublications.Release> storedManagementRelease(Scope scope, DefinitionRef binding) {
         Mono<Void> sharingChecked = sharingEnabled ? validateTenantSharing(scope.tenantId()) : Mono.empty();
         return sharingChecked.then(database.sql("""
                         SELECT binding_key, resource_key, scope_key, digest, payload FROM arte_ai_model_publication
@@ -407,7 +408,7 @@ public final class R2dbcModelAclOperations {
                 });
     }
 
-    private Mono<Void> checkReleaseSharing(LockedModel model, ModelPublications.Release release) {
+    Mono<Void> checkReleaseSharing(LockedModel model, ModelPublications.Release release) {
         if (!sharingEnabled || !tenantModel(model)) return Mono.empty();
         return sharingPolicy(release.resource(), true).filter(policy -> release.scope().equals(policy.managementScope()))
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE))).then();
@@ -441,6 +442,54 @@ public final class R2dbcModelAclOperations {
 
     private static ModelPublications.Status publicationStatus(ModelPublications.Release release, String reason) {
         return new ModelPublications.Status(release.binding(), "VALID".equals(reason), reason, release.maxOutputTokens());
+    }
+
+    Mono<List<ModelPublications.Release>> scopePublications(Scope scope) {
+        var local = database.sql("""
+                        SELECT binding_key, resource_key, scope_key, digest, payload FROM arte_ai_model_publication
+                        WHERE scope_key = :scope ORDER BY binding_key LIMIT 257 FOR UPDATE
+                        """).bind("scope", R2dbcModelDispatchEligibility.scopeKey(scope))
+                .map((row, metadata) -> R2dbcModelDispatchEligibility.release(json, scope, row)).all();
+        if (!sharingEnabled) {
+            return local.doOnNext(release -> {
+                if (!scope.equals(release.scope())) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+            }).collectList();
+        }
+        var shared = database.sql("""
+                        SELECT p.binding_key, p.resource_key, p.scope_key, p.digest, p.payload
+                        FROM arte_ai_model_publication p JOIN arte_ai_model_use_scope s ON s.resource_key = p.resource_key
+                        WHERE s.tenant_id = :tenant AND s.workspace_id = :workspace
+                        ORDER BY p.binding_key LIMIT 257 FOR UPDATE
+                        """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
+                .map((row, metadata) -> R2dbcModelDispatchEligibility.release(json, scope, row)).all();
+        return validateTenantSharing(scope.tenantId()).thenMany(Flux.concat(local, shared))
+                .collect(LinkedHashMap<DefinitionRef, ModelPublications.Release>::new, (unique, release) -> {
+                    var old = unique.putIfAbsent(release.binding(), release);
+                    if (old != null && !old.equals(release)) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                }).flatMapMany(releases -> Flux.fromIterable(releases.values())).concatMap(release ->
+                        currentModel(database, json, release.resource()).flatMap(model -> {
+                            if (model.ownership().workspaceId() != null) {
+                                return scope.equals(release.scope()) ? Mono.just(release) : Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+                            }
+                            return sharingPolicy(model.resource(), true)
+                                    .filter(policy -> model.managementScope().equals(release.scope()) && policy.managementScope().equals(release.scope())
+                                            && (scope.equals(release.scope()) || policy.workspaceIds().contains(scope.workspaceId())))
+                                    .map(policy -> release);
+                        }).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE))), 1).collectList();
+    }
+
+    Mono<ModelResourceVersion> lockedPublicationVersion(ModelPublications.Release release) {
+        var ref = release.resource();
+        var binding = release.binding();
+        return database.sql("""
+                        SELECT binding_key, resource_key, tenant_id, binding_id, binding_version, snapshot_digest, payload
+                        FROM arte_ai_model_version WHERE binding_key = :key FOR UPDATE
+                        """).bind("key", R2dbcModelDispatchEligibility.bindingKey(ref.tenantId(), binding))
+                .map((row, metadata) -> {
+                    var current = version(ref, resourceKey(ref), row);
+                    if (!binding.equals(current.publication().binding().definition())) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                    return current;
+                }).one().switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
     }
 
     public Mono<ManagedSharing> managedSharing(Authentication authentication, Scope scope, ResourceRef ref) {
@@ -981,7 +1030,7 @@ public final class R2dbcModelAclOperations {
                 .flatMap(locked -> requireModelAction(locked, MODEL_VALIDATE).thenReturn(snapshot)));
     }
 
-    private Mono<LockedModel> lockModel(Scope scope, ResourceRef ref, WorkspaceSnapshot snapshot) {
+    Mono<LockedModel> lockModel(Scope scope, ResourceRef ref, WorkspaceSnapshot snapshot) {
         return currentModel(database, json, ref).filter(model -> scope.equals(model.managementScope()))
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
                 .flatMap(model -> currentAccess(model).flatMap(root -> acl.currentGrants(ref)
@@ -995,7 +1044,7 @@ public final class R2dbcModelAclOperations {
                                 ? Mono.empty() : Mono.error(failure)), 1).collectList().map(List::copyOf);
     }
 
-    private Mono<Void> requireModelAction(LockedModel locked, Action action) {
+    Mono<Void> requireModelAction(LockedModel locked, Action action) {
         var policy = ResourceAclSupport.policy(action, locked.snapshot(), false);
         var decision = policy == AccessReasonEnum.ALLOWED ? grantDecision(locked.model(), locked.root(), locked.snapshot(), action, locked.grants(), true)
                 : Mono.just(denied(policy));
@@ -1123,7 +1172,7 @@ public final class R2dbcModelAclOperations {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/20 21:39 ✾
      */
-    private record LockedModel(ModelResource model, WorkspaceSnapshot snapshot, ResourceAccess root, List<ResourceGrant> grants) {
+    record LockedModel(ModelResource model, WorkspaceSnapshot snapshot, ResourceAccess root, List<ResourceGrant> grants) {
     }
 
     public Mono<List<AccessDecision>> check(Authentication authentication, List<AccessRequest> requests) {

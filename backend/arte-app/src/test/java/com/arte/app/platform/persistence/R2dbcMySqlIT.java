@@ -5552,7 +5552,7 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void modelTemplatesUseCurrentCatalogAndReturnOnlyAllowedReferences() {
+    void modelManagementPreservesApprovedEvidenceAndAtomicPublication() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
         var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
@@ -5582,12 +5582,18 @@ class R2dbcMySqlIT {
                 PlatformActions.MODEL_EDIT, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
         var validate = new ResourceGrant(RUN + "-model-validate", ref, edit.target(), PlatformActions.MODEL_VALIDATE,
                 GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var publishGrant = new ResourceGrant(RUN + "-model-publish", ref, edit.target(), PlatformActions.MODEL_PUBLISH,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
         var rate = new DefinitionRef("rate", RUN + "-reviewed-plan-rate", "1");
+        var tariff = new RateDefinition(rate, new Money(BigDecimal.ONE, Currency.getInstance("CNY")),
+                new Money(BigDecimal.TWO, Currency.getInstance("CNY")), null);
+        var configuredRate = new ControlConfiguration.Rate(rate, tariff.inputPerMillion(), tariff.outputPerMillion(), null);
+        String rateAuthority = DefaultCommandExecutor.digest(List.of(rate.type(), rate.id(), rate.version()));
         var plans = IntStream.range(0, 3).mapToObj(index -> new ReviewedModelPlan(new DefinitionRef("model-plan", RUN + "-reviewed-" + index, "1"),
                 "Plan " + index, index == 0 ? disabledRef : templateRef, "fixture-model",
                 Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING), 4096, rate, at, subject, 1)).toList();
         var visiblePlans = Set.of(plans.get(1), plans.get(2));
-        var catalog = new AiControlData.Catalog(List.of(), List.of(), connections, List.of(), List.of(), List.of(),
+        var catalog = new AiControlData.Catalog(List.of(), List.of(), connections, List.of(configuredRate), List.of(), List.of(),
                 new AiControlData.Preset(false, List.of(), List.of()), Set.of(disabledRef.id()), plans);
         var gateway = org.mockito.Mockito.mock(ModelGateway.class);
         org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
@@ -5609,6 +5615,10 @@ class R2dbcMySqlIT {
         var validations = new com.arte.app.platform.ai.R2dbcModelValidationService(db, transactions, identities, models,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString(), json, validationClock);
+        var publisher = new com.arte.app.platform.ai.R2dbcModelPublicationCommands(db, transactions, identities, models, validations,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
+                () -> UUID.randomUUID().toString(), json, validationClock, new NewAiProperties(true, null, "fixture-release", null, null), gateways);
+        var publicationHttp = new com.arte.app.web.controller.platform.ModelPublicationController(models, publisher);
         var acceptProbe = validations.request(auth, new CommandMeta(RUN + "-validate-model", RUN), scope, ref, 1L, 2L, gateway)
                 .switchIfEmpty(Mono.error(new AssertionError("Missing validation acceptance receipt")));
         var firstPlans = new com.arte.app.web.platform.ModelPublicationPayload.OptionsRequest(scope, ref.resourceId(), null, 1);
@@ -5658,6 +5668,16 @@ class R2dbcMySqlIT {
                                     VALUES (:id, :key, :source, :payload, 0)
                                     """).bind("id", validate.id()).bind("key", modelKey)
                                     .bind("source", PlatformJson.resourceGrantSourceKey(validate)).bind("payload", json.write(validate)).then())
+                            .then(db.sql("""
+                                    INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                    VALUES (:id, :key, :source, :payload, 0)
+                                    """).bind("id", publishGrant.id()).bind("key", modelKey)
+                                    .bind("source", PlatformJson.resourceGrantSourceKey(publishGrant)).bind("payload", json.write(publishGrant)).then())
+                            .then(db.sql("""
+                                    INSERT INTO arte_ai_model_definition_source (definition_key, definition_type, definition_id, definition_version, source, content_digest)
+                                    VALUES (:key, 'rate', :id, :version, 0, :digest)
+                                    """).bind("key", rateAuthority).bind("id", rate.id()).bind("version", rate.version())
+                                    .bind("digest", com.arte.core.serialize.CanonicalJson.digest(tariff)).then())
                             .then(view.doOnNext(options -> {
                                 assertEquals(List.of(new ModelDrafts.TemplateView(templateRef, "deepseek", protocol)), options);
                                 assertFalse(json.write(options).contains(secret.id()));
@@ -5728,6 +5748,46 @@ class R2dbcMySqlIT {
                                                 }))
                                         .then(validations.status(auth, scope, request.id(), gateway)
                                                 .doOnNext(current -> assertEquals(ModelDrafts.ValidationState.SUCCEEDED, current.state())))
+                                        .then(db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one()
+                                                .flatMap(revision -> {
+                                                    var command = new com.arte.app.web.platform.ModelPublicationPayload.PublishRequest(
+                                                            scope, ref.resourceId(), 0L, 1L, 2L, request.id(), plans.get(1).planRef(), revision);
+                                                    var publish = publicationHttp.publish(auth, command, RUN + "-publish-model", servlet, locale)
+                                                            .map(com.arte.core.pojo.ResultContext::getData)
+                                                            .switchIfEmpty(Mono.error(new AssertionError("Missing model publication receipt")));
+                                                    var republish = new com.arte.app.web.platform.ModelPublicationPayload.PublishRequest(
+                                                            scope, ref.resourceId(), 1L, 1L, 2L, request.id(), plans.get(1).planRef(), revision);
+                                                    return publish.flatMap(published -> {
+                                                        var binding = DefaultModelPublicationService.binding(ref, 1);
+                                                        assertEquals(binding, published.value().binding());
+                                                        assertEquals(1L, published.resultVersion());
+                                                        assertEquals("RESOURCE", published.value().source());
+                                                        assertFalse(json.write(published).contains(secondToken));
+                                                        return scopeSql(scope, """
+                                                                        SELECT auth_epoch FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace
+                                                                        """).mapValue(Long.class).one().doOnNext(epoch -> assertEquals(5L, epoch))
+                                                                .then(db.sql("SELECT source FROM arte_ai_model_definition_source WHERE definition_key = :key")
+                                                                        .bind("key", rateAuthority).mapValue(Integer.class).one().doOnNext(source -> assertEquals(0, source)))
+                                                                .then(db.sql("SELECT COUNT(*) FROM arte_ai_model_definition_source WHERE definition_id = :family")
+                                                                        .bind("family", binding.id()).mapValue(Long.class).one().doOnNext(total -> assertEquals(3L, total)))
+                                                                .then(publish.doOnNext(replay -> {
+                                                                    assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
+                                                                    assertEquals(published.operationId(), replay.operationId());
+                                                                    assertEquals(published.value(), replay.value());
+                                                                }))
+                                                                .then(db.sql("UPDATE arte_ai_model_definition_source SET content_digest = :digest WHERE definition_key = :key")
+                                                                        .bind("digest", "0".repeat(64)).bind("key", rateAuthority).then())
+                                                                .then(publicationHttp.publish(auth, republish, RUN + "-conflicting-publication", servlet, locale)
+                                                                        .switchIfEmpty(Mono.error(new AssertionError("Missing definition conflict")))
+                                                                        .doOnNext(ignored -> fail("Conflicting definition authority must prevent publication"))
+                                                                        .onErrorResume(PlatformException.class, failure -> {
+                                                                            assertEquals(PlatformErrorCodeEnum.IDENTITY_CONFLICT, failure.getCode());
+                                                                            return Mono.empty();
+                                                                        }))
+                                                                .then(db.sql("SELECT version FROM arte_ai_model_resource WHERE resource_key = :key")
+                                                                        .bind("key", modelKey).mapValue(Long.class).one().doOnNext(version -> assertEquals(1L, version)));
+                                                    });
+                                                }))
                                         .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = '[]' WHERE id = 1").then())
                                         .then(validations.status(auth, scope, request.id(), gateway)
                                                 .doOnNext(stale -> {
@@ -5773,6 +5833,9 @@ class R2dbcMySqlIT {
             assertEquals(0L, countOrganizationRows("arte_ai_model_credential", "resource_key", modelKey));
             assertEquals(0L, countOrganizationRows("arte_ai_model_validation", "resource_key", modelKey));
             assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_ai_model_version", "resource_key", modelKey));
+            assertEquals(0L, countOrganizationRows("arte_ai_model_publication", "resource_key", modelKey));
+            assertEquals(0L, countOrganizationRows("arte_ai_model_definition_source", "definition_key", rateAuthority));
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject).block(FIXTURE_DEADLINE);
         }
@@ -5955,7 +6018,7 @@ class R2dbcMySqlIT {
         String key = PlatformJson.resourceKey(ref);
         var request = new com.arte.app.web.platform.ModelResourcePayload.GetRequest(scope, ref.resourceId());
         var view = controller.get(auth, request, java.util.Locale.CHINA).map(com.arte.core.pojo.ResultContext::getData);
-        var publications = new com.arte.app.web.controller.platform.ModelPublicationController(null, null, queries);
+        var publications = new com.arte.app.web.controller.platform.ModelPublicationController(queries, null);
         var statusRequest = new com.arte.app.web.platform.ModelPublicationPayload.StatusRequest(scope, ref.resourceId(), bindingRef);
         var status = publications.status(auth, statusRequest, java.util.Locale.CHINA).map(com.arte.core.pojo.ResultContext::getData)
                 .switchIfEmpty(Mono.error(new AssertionError("Missing model publication status")));
