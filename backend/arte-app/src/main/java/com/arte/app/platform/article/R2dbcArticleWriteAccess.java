@@ -13,6 +13,7 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.access.ResourceAclSupport;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.access.GrantSourceEnum;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
@@ -381,6 +382,13 @@ final class R2dbcArticleWriteAccess {
 
     Mono<WorkspaceSnapshot> currentWorkspace(Principal principal, Scope scope) {
         return workspaces.currentSnapshot(principal, scope);
+    }
+
+    Mono<TenantSnapshot> requireTenantAction(Principal principal, String tenantId, Action action) {
+        return workspaces.currentTenantSnapshot(principal, tenantId).flatMap(snapshot -> {
+            var decision = DefaultRolePermissions.tenant(action, snapshot);
+            return decision == AccessReasonEnum.ALLOWED ? Mono.just(snapshot) : Mono.error(permissionFailure(decision));
+        });
     }
 
     static Action shareAction(ResourceType type) {

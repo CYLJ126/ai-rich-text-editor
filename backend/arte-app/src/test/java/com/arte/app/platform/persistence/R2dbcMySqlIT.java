@@ -2722,6 +2722,71 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveDeliveryPolicyKeepsTenantCeilingAndAtomicAudit() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-delivery-policy-tenant", RUN + "-delivery-policy-space");
+        var tenantChange = new CommandMeta(RUN + "-tenant-delivery", RUN);
+        var spaceChange = new CommandMeta(RUN + "-workspace-delivery", RUN);
+        var links = new LinkRules(Duration.ofHours(4), false, true);
+        try {
+            seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            assertFalse(queries.deliveryPolicy(auth, scope).block(DEADLINE).effective().publicPublication());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.TENANT_DELIVERY_POLICY_REQUIRED,
+                    assertThrows(ArticleFailure.class, () -> service.changeDeliveryPolicy(auth, spaceChange, scope,
+                            false, 0, true, false, links, Set.of("images.fixture")).block(DEADLINE)).code());
+            assertEquals("policy rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.changeDeliveryPolicy(auth, tenantChange, scope, true, 0, true, true, links, Set.of("images.fixture"))
+                            .then(Mono.error(new IllegalStateException("policy rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_delivery_policy", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            var tenant = service.changeDeliveryPolicy(auth, tenantChange, scope, true, 0, true, true, links, Set.of("images.fixture"))
+                    .block(DEADLINE);
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.changeDeliveryPolicy(auth, tenantChange, scope, true, 0, true, true,
+                    links, Set.of("images.fixture")).block(DEADLINE).delivery());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
+                    service.changeDeliveryPolicy(auth, tenantChange, scope, true, 0, true, false, links, Set.of("images.fixture"))
+                            .block(DEADLINE)).getCode());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.DELIVERY_POLICY_EXCEEDS_TENANT,
+                    assertThrows(ArticleFailure.class, () -> service.changeDeliveryPolicy(auth, spaceChange, scope,
+                            false, 0, true, false, links, Set.of("other.fixture")).block(DEADLINE)).code());
+            var workspace = service.changeDeliveryPolicy(auth, spaceChange, scope, false, 0, true, false, links, Set.of("images.fixture"))
+                    .block(DEADLINE);
+            var saved = queries.deliveryPolicy(auth, scope).block(DEADLINE);
+            assertEquals(tenant.value(), saved.tenant());
+            assertEquals(workspace.value(), saved.workspace());
+            assertEquals(Set.of("images.fixture"), saved.effective().remoteImageHosts());
+            assertFalse(saved.effective().publicFollowLatest());
+            var reduced = service.changeDeliveryPolicy(auth, new CommandMeta(RUN + "-workspace-delivery-once", RUN), scope,
+                    false, 1, false, false, null, Set.of()).block(DEADLINE);
+            assertEquals(2L, reduced.resultVersion());
+            assertFalse(queries.deliveryPolicy(auth, scope).block(DEADLINE).effective().publicPublication());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.changeDeliveryPolicy(auth, new CommandMeta(RUN + "-workspace-delivery-stale", RUN), scope,
+                            false, 1, false, false, null, Set.of()).block(DEADLINE)).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    queries.deliveryPolicy(authenticationFor(TARGET), scope).block(DEADLINE)).code());
+            assertEquals(3L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(3L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
+                    .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_article_delivery_policy WHERE tenant_id = :tenant")
+                    .bind("tenant", scope.tenantId()).then().then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveAttachmentStorageVerifiesRetriesResumesAndDeletesPrivateObjects() {
         var clock = Clock.fixed(Instant.now(), java.time.ZoneOffset.UTC);
         var type = com.arte.article.spi.ArticlePrivateObjectStore.class;

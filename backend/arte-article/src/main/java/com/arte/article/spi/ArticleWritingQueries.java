@@ -1,6 +1,7 @@
 package com.arte.article.spi;
 
 import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
 import com.arte.article.application.ArticleSharingService.RuleStatus;
 import com.arte.article.contract.ArticleCollaboration.Binary;
@@ -106,6 +107,7 @@ public interface ArticleWritingQueries {
     Mono<Personal> personal(Authentication authentication, Target target);
     Mono<AttachmentDownload> attachmentDownload(Authentication authentication, Scope scope, String id, String articleId,
                                                 Long revision, String draftId);
+    Mono<PolicyView> deliveryPolicy(Authentication authentication, Scope scope);
     Mono<ArticleCanvas.Detail> canvasDetail(Authentication authentication, ArticleCanvas.Location location);
     Mono<ArticleCanvas.Preview> canvasPreview(Authentication authentication, ArticleCanvas.Location location, String canvasId,
                                                String versionId, int page, String size);

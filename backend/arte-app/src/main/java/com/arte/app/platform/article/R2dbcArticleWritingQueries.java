@@ -6,6 +6,7 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCanvasService;
+import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.application.ArticleFeedCursor;
 import com.arte.article.application.ArticleFeedCursor.CatalogCursor;
 import com.arte.article.application.ArticleTagAdapter;
@@ -1030,6 +1031,11 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     public Mono<AttachmentDownload> attachmentDownload(Authentication authentication, Scope scope, String id, String articleId,
                                                        Long revision, String draftId) {
         return authenticated(authentication, principal -> articles.readAttachment(principal, scope, id, articleId, revision, draftId));
+    }
+
+    @Override
+    public Mono<PolicyView> deliveryPolicy(Authentication authentication, Scope scope) {
+        return authenticated(authentication, principal -> articles.deliveryPolicy(principal, scope));
     }
 
     @Override

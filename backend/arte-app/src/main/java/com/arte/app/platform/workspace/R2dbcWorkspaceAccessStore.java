@@ -68,6 +68,12 @@ public final class R2dbcWorkspaceAccessStore {
                         ? new PlatformException(PlatformErrorCodeEnum.SPACE_READ_ONLY, "authorization-check") : failure);
     }
 
+    public Mono<TenantSnapshot> currentTenantSnapshot(Principal principal, String tenantId) {
+        return transactions.requireWritable().then(lockTenant(tenantId))
+                .flatMap(tenant -> lockTenantMember(tenantId, principal.subjectId()).singleOptional()
+                        .flatMap(member -> tenantSnapshot(principal, tenantId, tenant, member)));
+    }
+
     public Mono<WorkspaceSnapshot> currentReconciliationSnapshot(Principal principal, Scope scope) {
         return lock(principal, scope).flatMap(locked -> snapshot(principal, scope, locked, true));
     }

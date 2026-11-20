@@ -465,16 +465,17 @@ public class ArticleCollaborationController {
 
     /** 查询当前租户及空间交付规则。 */
     @PostMapping("/delivery/policy/get")
-    public ResultContext<?> policy(@RequestBody Scope scope) {
-        return ResultContext.success(deliveries.policy(actors.currentActor(), scope));
+    public Mono<ResultContext<?>> policy(Authentication authentication, @RequestBody Scope scope) {
+        return queries.deliveryPolicy(authentication, scope).map(ResultContext::success);
     }
 
     /** 修改租户或空间的交付规则。 */
     @PostMapping("/delivery/policy/update")
-    public ResultContext<?> changePolicy(@RequestHeader("Idempotency-Key") String key, @RequestBody PolicyCommand body) {
-        return mutate(actor -> deliveries.changePolicy(actor, body.scope(), meta(key), body.tenant(), body.expectedVersion(),
+    public Mono<ResultContext<?>> changePolicy(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                               @RequestBody PolicyCommand body) {
+        return revisions.changeDeliveryPolicy(authentication, meta(key), body.scope(), body.tenant(), body.expectedVersion(),
                 body.publicPublication(), body.publicFollowLatest(), body.shareLinks(),
-                body.remoteImageHosts() == null ? Set.of() : body.remoteImageHosts()));
+                body.remoteImageHosts() == null ? Set.of() : body.remoteImageHosts()).map(ResultContext::success);
     }
 
     private ResultContext<?> mutate(Function<TrustedActor, ?> command) {

@@ -35,6 +35,8 @@ import com.arte.article.contract.ArticleWriting.Checkpoint;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
+import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
 import com.arte.core.pojo.access.ResourceAccessCommands.ChangeVisibility;
@@ -51,6 +53,7 @@ import reactor.core.publisher.Mono;
 import java.io.InputStream;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 在响应式事务中写入正式文章修订和私有草稿。
@@ -59,6 +62,9 @@ import java.util.List;
  * @since 2026/11/19 17:46 ✾
  */
 public interface ArticleRevisionCommands {
+    Mono<CommandReceipt<Rule>> changeDeliveryPolicy(Authentication authentication, CommandMeta meta, Scope scope, boolean tenant,
+                                                   long expectedVersion, boolean publication, boolean follow, LinkRules links, Set<String> hosts);
+
     Mono<CommandReceipt<Attachment>> createAttachmentTicket(Authentication authentication, CommandMeta meta, Scope scope,
                                                            String name, String mediaType, long size, String digest);
 

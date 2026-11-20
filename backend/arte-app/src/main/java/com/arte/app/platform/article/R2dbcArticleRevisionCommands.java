@@ -7,6 +7,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleAttachmentService;
+import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.application.ArticleUploadFile;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCollaborationService;
@@ -74,6 +75,9 @@ import com.arte.article.infrastructure.ArticleOrganizationStore.CatalogRank;
 import com.arte.article.infrastructure.ArticleSharingStore;
 import com.arte.article.infrastructure.ArticleSharingStore.Job;
 import com.arte.article.spi.ArticleRevisionCommands;
+import com.arte.article.spi.ArticleDeliveryPolicy.EffectiveRules;
+import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
+import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
 import com.arte.article.spi.ArticleWritingQueries.AttachmentDownload;
 import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -149,6 +153,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -170,6 +175,8 @@ import java.util.function.Function;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
+import static com.arte.article.contract.ArticleErrorCode.DELIVERY_POLICY_EXCEEDS_TENANT;
+import static com.arte.article.contract.ArticleErrorCode.TENANT_DELIVERY_POLICY_REQUIRED;
 import static com.arte.article.contract.ArticleErrorCode.ATTACHMENT_UPLOAD_MISMATCH;
 import static com.arte.article.contract.ArticleErrorCode.INVALID_DOCUMENT;
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
@@ -179,6 +186,7 @@ import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
 import static com.arte.article.contract.ArticleOrganization.RESTRICTION_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.ATTACHMENT_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.POLICY_RESULT;
 import static com.arte.article.contract.ArticleOrganization.RULE_RESULT;
 import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
@@ -206,6 +214,8 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_READ;
+import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_RESTORE;
@@ -238,6 +248,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private static final String TRASH_ARTICLES = "article:trash";
     private static final String RESTORE_ARTICLE = "article:restore";
     private static final String CHECKPOINT = "article:revision:checkpoint";
+    private static final String DELIVERY_POLICY = "article:delivery:policy";
     private static final int FOLDER_CHILD_BATCH = 100;
 
     private final DatabaseClient database;
@@ -259,6 +270,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final boolean attachmentsEnabled;
     private final ObjectProvider<ArticlePrivateObjectStore> attachmentObjects;
     private final R2dbcArticleAttachmentDownload attachmentDownload;
+    private final R2dbcArticleDeliveryPolicies deliveryPolicies;
     private final boolean governanceEnabled;
     private final R2dbcArticleCanvasWriteStore canvasStore;
     private final R2dbcWhiteboardAssets whiteboardAssets;
@@ -294,6 +306,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         this.attachmentsEnabled = collaborationEnabled;
         this.attachmentObjects = objects;
         this.attachmentDownload = new R2dbcArticleAttachmentDownload(database, transactions, objects);
+        this.deliveryPolicies = new R2dbcArticleDeliveryPolicies(database);
         this.governanceEnabled = governanceEnabled;
         this.canvasStore = new R2dbcArticleCanvasWriteStore(database, json);
         this.whiteboardAssets = new R2dbcWhiteboardAssets(database, access, objects);
@@ -471,6 +484,74 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                             .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, "resource:access:v1",
                                     new AccessView(resource, ownership, acl.visibility(), 0), 0))).then();
                 }));
+    }
+
+    Mono<PolicyView> deliveryPolicy(Principal principal, Scope scope) {
+        if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        return access.requireWorkspaceAction(principal, scope, WORKSPACE_POLICY_WRITE)
+                .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND))
+                .then(Mono.defer(() -> deliveryPolicies.read(scope, false)));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Rule>> changeDeliveryPolicy(Authentication authentication, CommandMeta meta, Scope scope,
+                                                           boolean tenant, long expected, boolean publication, boolean follow,
+                                                           LinkRules links, Set<String> hosts) {
+        if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        ArticleContracts.version(expected);
+        ArticleContracts.version(expected + 1);
+        if (links != null && links.maxLifetime().compareTo(Duration.ofDays(365)) > 0 || hosts.size() > 50) {
+            return Mono.error(new IllegalArgumentException("delivery policy exceeds bounds"));
+        }
+        var rule = new Rule(expected + 1, publication, follow, links, hosts);
+        var fields = new ArrayList<>(List.of(Boolean.toString(tenant), Long.toString(expected),
+                Boolean.toString(publication), Boolean.toString(follow), Objects.toString(links, "")));
+        fields.addAll(rule.remoteImageHosts().stream().sorted().toList());
+        String digest = DefaultCommandExecutor.digest(fields);
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
+            var principal = actor.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    DELIVERY_POLICY, meta.operationKey());
+            var allowed = tenant ? access.requireTenantAction(principal, scope.tenantId(), TENANT_POLICY_WRITE)
+                    : access.requireWorkspaceAction(principal, scope, WORKSPACE_POLICY_WRITE);
+            return allowed.then(receipts.findCurrent(identity)).flatMap(stored -> replayDeliveryPolicy(stored, digest, meta))
+                    .switchIfEmpty(Mono.defer(() -> deliveryPolicies.read(scope, true).flatMap(current ->
+                            saveDeliveryPolicy(scope, tenant, expected, rule, current, identity, digest, meta))));
+        }));
+    }
+
+    private Mono<CommandReceipt<Rule>> saveDeliveryPolicy(Scope scope, boolean tenant, long expected, Rule rule,
+                                                         PolicyView current, CommandIdentity identity, String digest, CommandMeta meta) {
+        var previous = tenant ? current.tenant() : current.workspace();
+        if ((previous == null ? 0L : previous.version()) != expected) {
+            return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+        }
+        if (!tenant) {
+            var effective = EffectiveRules.intersect(current.tenant(), rule);
+            if (rule.publicPublication() != effective.publicPublication() || rule.publicFollowLatest() != effective.publicFollowLatest()
+                    || !Objects.equals(rule.shareLinks(), effective.shareLinks()) || !rule.remoteImageHosts().equals(effective.remoteImageHosts())) {
+                return Mono.error(new ArticleFailure(current.tenant() == null ? TENANT_DELIVERY_POLICY_REQUIRED : DELIVERY_POLICY_EXCEEDS_TENANT));
+            }
+        }
+        String operation = ids.nextId();
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String resourceId = tenant ? scope.tenantId() : scope.workspaceId();
+        return deliveryPolicies.write(scope, tenant, previous, rule)
+                .then(audit(scope, identity.actorSubjectId(), DELIVERY_POLICY, operation, resourceId, accepted, meta))
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), DELIVERY_POLICY, 1, rule.version(),
+                        accepted, Map.of("resourceId", resourceId)))))
+                .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, POLICY_RESULT, rule, rule.version())));
+    }
+
+    private static Mono<CommandReceipt<Rule>> replayDeliveryPolicy(StoredCommandReceipt stored, String digest, CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        if (!POLICY_RESULT.equals(stored.resultSchema()) || stored.receipt().status() != CommandStatusEnum.APPLIED
+                || !(stored.receipt().value() instanceof Rule rule) || rule.version() != stored.receipt().resultVersion()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return replayed(stored, rule);
     }
 
     @Override

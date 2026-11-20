@@ -3,8 +3,6 @@ package com.arte.app.platform.article;
 import com.arte.article.application.ArticleDeliveryService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleFailure;
-import com.arte.article.spi.ArticleDeliveryPolicy.EffectiveRules;
-import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
 import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.enums.workspace.TenantStateEnum;
@@ -16,7 +14,6 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -24,7 +21,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 
@@ -37,15 +33,16 @@ import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 @Component
 @ConditionalOnProperty(prefix = "arte.article.collaboration", name = "enabled", havingValue = "true")
 public final class R2dbcArticleReadSessionExchange implements ArticleReadSessionExchange {
-    private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Duration SESSION_TTL = Duration.ofMinutes(10);
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
+    private final R2dbcArticleDeliveryPolicies policies;
     private final Clock clock = Clock.systemUTC();
 
     public R2dbcArticleReadSessionExchange(DatabaseClient database, PublicTransactionRunner transactions) {
         this.database = database;
         this.transactions = transactions;
+        this.policies = new R2dbcArticleDeliveryPolicies(database);
     }
 
     @Override
@@ -94,18 +91,9 @@ public final class R2dbcArticleReadSessionExchange implements ArticleReadSession
     }
 
     private Mono<Void> requirePolicy(Link link) {
-        Scope scope = link.scope();
-        return database.sql("""
-                        SELECT policy_kind, rules_json FROM arte_article_delivery_policy WHERE tenant_id = :tenant
-                        AND ((policy_kind = 'TENANT' AND workspace_id = '')
-                            OR (policy_kind = 'WORKSPACE' AND workspace_id = :workspace))
-                        """)
-                .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
-                .map((row, metadata) -> Map.entry(row.get("policy_kind", String.class),
-                        JSON.readValue(row.get("rules_json", String.class), Rule.class)))
-                .all().collectMap(Map.Entry::getKey, Map.Entry::getValue)
-                .flatMap(policies -> {
-                    var rules = EffectiveRules.intersect(policies.get("TENANT"), policies.get("WORKSPACE")).shareLinks();
+        return policies.read(link.scope(), false)
+                .flatMap(current -> {
+                    var rules = current.effective().shareLinks();
                     boolean allowed = rules != null && (link.expiresAt() == null
                             ? rules.allowNoExpiry() : link.expiresAt().isAfter(PlatformTimes.businessNow(clock)));
                     return allowed ? Mono.empty() : Mono.error(unavailable());
