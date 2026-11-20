@@ -26,7 +26,6 @@ import com.arte.ainew.pojo.model.ModelResourceCommands;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.app.platform.ai.DatabaseAiControlService;
-import com.arte.app.platform.ai.ModelAclStartupSafety;
 import com.arte.app.platform.ai.PlatformModelAclConfiguration;
 import com.arte.app.platform.ai.PlatformModelResourceConfiguration;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
@@ -84,7 +83,7 @@ class ModelAclRuntimeIntegrationTest {
     }
 
     org.springframework.boot.test.context.runner.ApplicationContextRunner context() {
-        return f.context().withUserConfiguration(PlatformModelResourceConfiguration.class, PlatformModelAclConfiguration.class, ModelAclStartupSafety.class);
+        return f.context().withUserConfiguration(PlatformModelResourceConfiguration.class, PlatformModelAclConfiguration.class);
     }
 
     ModelResource prepare(ApplicationContext c) {

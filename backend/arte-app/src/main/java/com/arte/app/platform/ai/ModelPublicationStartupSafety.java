@@ -7,15 +7,14 @@ import com.arte.ainew.spi.model.ModelAclAccess;
 import com.arte.ainew.spi.model.ModelPublicationRuntime;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataAccessException;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
 
-import javax.sql.DataSource;
-import java.sql.Connection;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
+import java.time.Duration;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 已存在资源发布时必须具备完整运行门控
@@ -29,17 +28,17 @@ import java.sql.Statement;
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
 public final class ModelPublicationStartupSafety implements SmartInitializingSingleton {
 
-    private final DataSource source;
+    private final DatabaseClient database;
     private final NewAiProperties properties;
     private final ObjectProvider<ModelPublicationRuntime> runtime;
     private final ObjectProvider<ModelAclAccess> acl;
     private final ObjectProvider<AiResourceEntitlementService> entitlements;
     private final ObjectProvider<ConnectionCredentialResolver> credentials;
 
-    public ModelPublicationStartupSafety(@Qualifier("appDataSource") DataSource source, NewAiProperties properties,
+    public ModelPublicationStartupSafety(DatabaseClient database, NewAiProperties properties,
                                          ObjectProvider<ModelPublicationRuntime> runtime, ObjectProvider<ModelAclAccess> acl,
                                          ObjectProvider<AiResourceEntitlementService> entitlements, ObjectProvider<ConnectionCredentialResolver> credentials) {
-        this.source = source;
+        this.database = database;
         this.properties = properties;
         this.runtime = runtime;
         this.acl = acl;
@@ -49,34 +48,29 @@ public final class ModelPublicationStartupSafety implements SmartInitializingSin
 
     @Override
     public void afterSingletonsInstantiated() {
-        try (Connection connection = source.getConnection()) {
-            boolean present = false;
-            try (ResultSet tables = connection.getMetaData().getTables(connection.getCatalog(), connection.getSchema(), null, new String[]{"TABLE"})) {
-                while (tables.next()) {
-                    if ("arte_ai_model_publication".equalsIgnoreCase(tables.getString("TABLE_NAME"))) {
-                        present = true;
-                        break;
-                    }
-                }
-            }
+        ModelAclStartupSafety.tableExists(database, "arte_ai_model_publication").flatMap(present -> {
+            var gate = runtime.getIfAvailable();
             if (!present) {
-                if (runtime.getIfAvailable() != null) {
-                    throw new IllegalStateException("Model resource publication schema is required");
-                }
-                return;
+                return gate == null ? Mono.empty()
+                        : Mono.error(new IllegalStateException("Model resource publication schema is required"));
             }
-            try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery("SELECT binding_key FROM arte_ai_model_publication LIMIT 1")) {
-                if (!rows.next() && runtime.getIfAvailable() == null) {
-                    return;
-                }
-            }
-            if (!(runtime.getIfAvailable() instanceof ModelPublicationRuntimeAdapter)
-                    || !(credentials.getIfAvailable() instanceof ModelPublicationCredentialResolver)) {
-                throw new IllegalStateException("Stored resource models require enabled publication, DATABASE control and resource credential resolver");
-            }
-            ModelAclStartupSafety.requireReady(properties, acl.getIfAvailable(), entitlements.getIfAvailable());
-        } catch (SQLException failure) {
-            throw new IllegalStateException("Cannot establish model resource publication authority", failure);
+            return database.sql("SELECT binding_key FROM arte_ai_model_publication LIMIT 1")
+                    .mapValue(String.class).one().hasElement().doOnNext(hasPublication -> {
+                        if (hasPublication || gate != null) {
+                            requireReady(gate);
+                        }
+                    }).then();
+        }).timeout(Duration.ofSeconds(30))
+                .onErrorMap(failure -> failure instanceof DataAccessException || failure instanceof TimeoutException,
+                        failure -> new IllegalStateException("Cannot establish model resource publication authority", failure))
+                .block();
+    }
+
+    private void requireReady(ModelPublicationRuntime gate) {
+        if (!(gate instanceof ModelPublicationRuntimeAdapter)
+                || !(credentials.getIfAvailable() instanceof ModelPublicationCredentialResolver)) {
+            throw new IllegalStateException("Stored resource models require enabled publication, DATABASE control and resource credential resolver");
         }
+        ModelAclStartupSafety.requireReady(properties, acl.getIfAvailable(), entitlements.getIfAvailable());
     }
 }

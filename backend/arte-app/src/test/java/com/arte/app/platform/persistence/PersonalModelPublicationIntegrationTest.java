@@ -116,7 +116,7 @@ class PersonalModelPublicationIntegrationTest {
     }
 
     ApplicationContextRunner personalConfiguration(ApplicationContextRunner base) {
-        return base.withUserConfiguration(PlatformModelDraftConfiguration.class, PlatformModelPublicationConfiguration.class, ModelPublicationStartupSafety.class)
+        return base.withUserConfiguration(PlatformModelDraftConfiguration.class, PlatformModelPublicationConfiguration.class)
                 .withPropertyValues("arte.ai-new-model-management.enabled=true", "arte.ai-new-model-publication.enabled=true",
                         "arte.ai-new-model-management.active-key-id=primary", "arte.ai-new-model-management.fingerprint-key-id=primary",
                         "arte.ai-new-model-management.encryption-keys.primary=" + Base64.getEncoder().encodeToString(new byte[16]));
@@ -149,7 +149,7 @@ class PersonalModelPublicationIntegrationTest {
                         PlatformWorkspaceConfiguration.class,
                         PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class,
                         DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class, NewAiAdmissionConfiguration.class,
-                        PlatformModelResourceConfiguration.class, PlatformModelAclConfiguration.class, ModelAclStartupSafety.class)
+                        PlatformModelResourceConfiguration.class, PlatformModelAclConfiguration.class)
                 .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(NewAiGenerationConfiguration.class))
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai-new-generation.enabled=true")
@@ -389,7 +389,7 @@ class PersonalModelPublicationIntegrationTest {
     }
 
     @Test
-    void secretReferenceAndAcceptedInvocationAloneNeverDecryptAndRestartCannotDisableGate() {
+    void secretReferenceAndAcceptedInvocationAloneNeverDecrypt() {
         context().run(c -> {
             assertNull(c.getStartupFailure());
             prepare(c);
@@ -399,7 +399,6 @@ class PersonalModelPublicationIntegrationTest {
             Invocation accepted = accept(c, version, 128);
             assertThrows(RuntimeException.class, () -> resolver.resolve(version.publication().connection().credential(), accepted.request().context()).block(WAIT));
         });
-        f.context().withUserConfiguration(ModelPublicationStartupSafety.class).run(c -> assertNotNull(c.getStartupFailure()));
     }
 
     @Test

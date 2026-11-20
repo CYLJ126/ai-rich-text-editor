@@ -19,6 +19,7 @@ import com.arte.ainew.common.execution.ExecutionEvent;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.infrastructure.control.ConfigurationAiResourceEntitlementService;
 import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
 import com.arte.ainew.infrastructure.http.GenerationException;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
@@ -116,7 +117,11 @@ import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
 import com.arte.ainew.spi.auth.ToolInvocationAccess;
+import com.arte.ainew.spi.control.AiResourceEntitlementService;
+import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
 import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ainew.spi.model.ModelAclAccess;
+import com.arte.ainew.spi.model.ModelPublicationRuntime;
 import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.ainew.spi.persistence.ExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcExecutionReadStore;
@@ -134,7 +139,10 @@ import com.arte.app.platform.ai.R2dbcModelDispatchEligibility;
 import com.arte.app.platform.ai.R2dbcGenerationDispatchAuthorization;
 import com.arte.app.platform.ai.R2dbcExecutionCompletionStore;
 import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
+import com.arte.app.platform.ai.ModelAclStartupSafety;
 import com.arte.app.platform.ai.ModelPublicationCredentialResolver;
+import com.arte.app.platform.ai.ModelPublicationRuntimeAdapter;
+import com.arte.app.platform.ai.ModelPublicationStartupSafety;
 import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
 import com.arte.app.platform.ai.PlatformToolInvocationAccess;
 import com.arte.app.platform.ai.R2dbcReconciliationStore;
@@ -5538,6 +5546,77 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_rbac_relation WHERE source = :account AND binding_type = 'user_to_operation' AND target = 'tenantModel:create'")
                             .bind("account", ACTOR).then())
                     .then(purgeWorkspaceTenant(tenantId, subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void modelStartupChecksRejectMissingGatesForPersistedAuthorities() {
+        var configured = new NewAiProperties(true, null, "fixture", null, null);
+        var noGates = new StaticListableBeanFactory();
+        var acl = org.mockito.Mockito.mock(ModelAclAccess.class);
+        var entitlements = org.mockito.Mockito.mock(ConfigurationAiResourceEntitlementService.class);
+        org.mockito.Mockito.when(entitlements.usesModelAcl(acl)).thenReturn(true);
+        var gates = new StaticListableBeanFactory(Map.of("acl", acl, "entitlement", entitlements,
+                "publication", org.mockito.Mockito.mock(ModelPublicationRuntimeAdapter.class),
+                "credential", org.mockito.Mockito.mock(ModelPublicationCredentialResolver.class)));
+
+        var withAcl = new ModelAclStartupSafety(db, configured, gates.getBeanProvider(ModelAclAccess.class),
+                gates.getBeanProvider(AiResourceEntitlementService.class));
+        var withoutAcl = new ModelAclStartupSafety(db, configured, noGates.getBeanProvider(ModelAclAccess.class),
+                noGates.getBeanProvider(AiResourceEntitlementService.class));
+        var withPublication = new ModelPublicationStartupSafety(db, configured, gates.getBeanProvider(ModelPublicationRuntime.class),
+                gates.getBeanProvider(ModelAclAccess.class), gates.getBeanProvider(AiResourceEntitlementService.class),
+                gates.getBeanProvider(ConnectionCredentialResolver.class));
+        var withoutPublication = new ModelPublicationStartupSafety(db, configured, noGates.getBeanProvider(ModelPublicationRuntime.class),
+                noGates.getBeanProvider(ModelAclAccess.class), noGates.getBeanProvider(AiResourceEntitlementService.class),
+                noGates.getBeanProvider(ConnectionCredentialResolver.class));
+
+        var scope = new Scope(RUN + "-startup-t", RUN + "-startup-w");
+        String scopeKey = DefaultCommandExecutor.digest(List.of(scope.tenantId(), scope.workspaceId()));
+        String resourceKey = DefaultCommandExecutor.digest(List.of(RUN, "startup-resource"));
+        String bindingKey = DefaultCommandExecutor.digest(List.of(RUN, "startup-binding"));
+        try {
+            // The startup guards require the gates for every retained row, even if its payload is incomplete.
+            transactions.required(() -> db.sql("""
+                            INSERT INTO arte_platform_tenant (id, name, type, state, created_by, version, auth_epoch, created_at, updated_at)
+                            VALUES (:tenant, 'fixture', 1, 0, :actor, 0, 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                            """).bind("tenant", scope.tenantId()).bind("actor", RUN).then()
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_platform_workspace (tenant_id, id, name, description, state, created_by, version, auth_epoch, created_at, updated_at)
+                            VALUES (:tenant, :workspace, 'fixture', '', 0, :actor, 0, 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                            """).bind("actor", RUN).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_ai_model_acl_scope (scope_key, tenant_id, workspace_id, payload, version)
+                            VALUES (:key, :tenant, :workspace, '{}', 1)
+                            """).bind("key", scopeKey).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
+                            VALUES (:resource, :tenant, :id, :workspace, '{}', 1)
+                            """).bind("resource", resourceKey).bind("id", RUN + "-startup-model").then())
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_model_version (binding_key, resource_key, tenant_id, binding_id, binding_version, snapshot_digest, payload)
+                            VALUES (:binding, :resource, :tenant, :id, 'v1', :digest, '{}')
+                            """).bind("binding", bindingKey).bind("resource", resourceKey).bind("tenant", scope.tenantId())
+                            .bind("id", RUN + "-startup-binding").bind("digest", bindingKey).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_model_publication (binding_key, scope_key, resource_key, digest, payload)
+                            VALUES (:binding, :scope, :resource, :digest, '{}')
+                            """).bind("binding", bindingKey).bind("scope", scopeKey).bind("resource", resourceKey).bind("digest", bindingKey).then()))
+                    .block(FIXTURE_DEADLINE);
+            withAcl.afterSingletonsInstantiated();
+            withPublication.afterSingletonsInstantiated();
+            assertEquals("Migrated model scopes require the public model ACL gate and shared appDataSource",
+                    assertThrows(IllegalStateException.class, withoutAcl::afterSingletonsInstantiated).getMessage());
+            assertEquals("Stored resource models require enabled publication, DATABASE control and resource credential resolver",
+                    assertThrows(IllegalStateException.class, withoutPublication::afterSingletonsInstantiated).getMessage());
+        } finally {
+            db.sql("DELETE FROM arte_ai_model_publication WHERE binding_key = :key").bind("key", bindingKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_model_version WHERE binding_key = :key").bind("key", bindingKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_model_resource WHERE resource_key = :key").bind("key", resourceKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_model_acl_scope WHERE scope_key = :key").bind("key", scopeKey).then())
+                    .then(scopeSql(scope, "DELETE FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace").then())
+                    .then(db.sql("DELETE FROM arte_platform_tenant WHERE id = :tenant").bind("tenant", scope.tenantId()).then())
+                    .block(FIXTURE_DEADLINE);
         }
     }
 
