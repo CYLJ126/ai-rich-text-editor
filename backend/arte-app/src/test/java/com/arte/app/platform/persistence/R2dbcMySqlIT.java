@@ -30,6 +30,7 @@ import com.arte.ainew.pojo.budget.BudgetSettlement;
 import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.budget.Reconciliation;
 import com.arte.ainew.pojo.context.ContextBudget;
+import com.arte.ainew.pojo.context.ResourceSelection;
 import com.arte.ainew.pojo.context.AssistantSource;
 import com.arte.ainew.pojo.context.ChatLineage;
 import com.arte.ainew.pojo.context.ContextSnapshot;
@@ -5482,6 +5483,7 @@ class R2dbcMySqlIT {
                 """));
         var fixed = new ResourceVersionRef(ref.type().value(), article, "1", null, null, original.digest());
         var mismatched = new ResourceVersionRef(ref.type().value(), article, "1", null, null, ContentDigests.sha256("wrong version"));
+        var selection = new ResourceSelection(ref.type().value(), article, "1", null, null, "text:0:2", null);
         try {
             seedRenameWorkspace(scope, subject, json)
                     .then(scopeSql(scope, """
@@ -5508,6 +5510,13 @@ class R2dbcMySqlIT {
                             .bind("payload", json.write(grant)).then()))
                     .then().block(FIXTURE_DEADLINE);
 
+            var pinned = authorization.pin(selection, actor).block(DEADLINE);
+            assertNotNull(pinned);
+            assertTrue(selection.matches(pinned));
+            assertEquals(original.digest(), pinned.contentDigest());
+            assertEquals("固定", authorization.content(pinned, actor).block(DEADLINE));
+            assertThrows(AccessDeniedException.class, () -> authorization.content(mismatched, actor).block(DEADLINE));
+            transactions.readOnly(() -> authorization.check(List.of(pinned), Purpose.CONVERSATION, actor)).block(DEADLINE);
             authorization.check(List.of(fixed), Purpose.DISPATCH, actor).block(DEADLINE);
             assertThrows(IllegalStateException.class, () ->
                     authorization.requireInReactiveTransaction(List.of(fixed), Purpose.DISPATCH, actor).block(DEADLINE));
@@ -5517,6 +5526,13 @@ class R2dbcMySqlIT {
                     db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", egress.id()).then()
                             .then(authorization.requireInReactiveTransaction(List.of(fixed), Purpose.DISPATCH, actor))).block(DEADLINE));
             transactions.required(() -> authorization.requireInReactiveTransaction(List.of(fixed), Purpose.DISPATCH, actor)).block(DEADLINE);
+            var replayAllowed = new AtomicBoolean();
+            assertThrows(AccessDeniedException.class, () -> transactions.required(() ->
+                    db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", egress.id()).then()
+                            .then(authorization.check(List.of(fixed), Purpose.REPLAY, actor))
+                            .then(Mono.fromRunnable(() -> replayAllowed.set(true)))
+                            .then(authorization.pin(selection, actor))).block(DEADLINE));
+            assertTrue(replayAllowed.get());
         } finally {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :resource").bind("resource", resourceKey).then()
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :resource").bind("resource", resourceKey).then())

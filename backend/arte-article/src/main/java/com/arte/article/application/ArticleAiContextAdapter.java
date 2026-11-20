@@ -73,13 +73,17 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     }
 
     /**
-     * 固定资料的预览和同源写事务中的派发校验。
+     * 固定资料的选择、解析、预览和同源事务校验。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/20 20:22 ✾
      */
     public interface ReactiveSources {
         Mono<Excerpt> preview(Authentication authentication, Scope scope, ResourceVersionRef reference);
+
+        Mono<ResourceVersionRef> pin(ResourceSelection selection, ExecutionContext context);
+
+        Mono<String> content(ResourceVersionRef ref, ExecutionContext context);
 
         Mono<Void> check(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context);
 
@@ -165,6 +169,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     @Override
     public Mono<ResourceVersionRef> pin(ResourceSelection selection, ExecutionContext context) {
+        if (reactiveSources != null) return reactiveSources.pin(selection, context);
         return Mono.fromCallable(() -> tx.readOnly(() -> {
             TrustedActor actor = actor(context);
             Scope scope = scope(context);
@@ -191,26 +196,28 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     @Override
     public Mono<ContextSnapshot.Fragment> resolve(ResourceVersionRef ref, ContextBudget budget, ExecutionContext context) {
+        if (reactiveSources != null) return reactiveSources.content(ref, context).map(excerpt -> fragment(ref, excerpt));
         return Mono.fromCallable(() -> tx.readOnly(() -> {
             TrustedActor actor = actor(context);
             Scope scope = scope(context);
             check(actor, scope, List.of(ref), Purpose.PREPARE);
-            String excerpt = content(actor, scope, ref);
-            if (excerpt.length() > ContractChecks.MAX_TEXT_CHARS) {
-                throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
-            }
-            String digest = ContentDigests.sha256(excerpt);
-            String citation = ArticleCollectionQa.qualifier(ref.rangeRef()) == null ? ContentDigests.key(ref.resourceId(), digest)
-                    : ContentDigests.key(ref.resourceId(), ref.version(), ref.rangeRef(), digest);
-            return new ContextSnapshot.Fragment(ContextSnapshot.Origin.USER_SELECTED,
-                    new SourceRef(citation, ref, digest),
-                    excerpt, excerpt.length());
+            return fragment(ref, content(actor, scope, ref));
         })).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private static ContextSnapshot.Fragment fragment(ResourceVersionRef ref, String excerpt) {
+        if (excerpt.length() > ContractChecks.MAX_TEXT_CHARS) {
+            throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED);
+        }
+        String digest = ContentDigests.sha256(excerpt);
+        String citation = ArticleCollectionQa.qualifier(ref.rangeRef()) == null ? ContentDigests.key(ref.resourceId(), digest)
+                : ContentDigests.key(ref.resourceId(), ref.version(), ref.rangeRef(), digest);
+        return new ContextSnapshot.Fragment(ContextSnapshot.Origin.USER_SELECTED, new SourceRef(citation, ref, digest), excerpt, excerpt.length());
     }
 
     @Override
     public Mono<Void> authorize(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {
-        if (reactiveSources != null && (purpose == Purpose.DISPATCH || purpose == Purpose.EXTERNAL_SEND)) {
+        if (reactiveSources != null) {
             return reactiveSources.check(refs, purpose, context);
         }
         if (purpose == Purpose.EXTERNAL_SEND) {
