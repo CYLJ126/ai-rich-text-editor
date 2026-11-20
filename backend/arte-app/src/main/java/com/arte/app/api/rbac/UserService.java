@@ -17,7 +17,7 @@ import java.util.Locale;
  */
 public interface UserService extends IService<UserDto> {
 
-    Boolean addUser(UserDto user);
+    Mono<Boolean> addUser(String actor, UserDto user);
 
     Mono<Boolean> updateUser(String actor, UserDto user);
 

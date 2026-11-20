@@ -348,6 +348,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
 import java.util.Currency;
 import java.util.HashSet;
 import java.util.List;
@@ -613,6 +614,71 @@ class R2dbcMySqlIT {
                     .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
         } finally {
             db.sql("DELETE FROM arte_rbac_user WHERE user_name = :name").bind("name", name).then().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void reactiveAccountCreationInitializesDefaultsOnlyAfterCommit() {
+        var users = new UserServiceImpl();
+        var relations = new com.arte.app.service.rbac.RbacRelationServiceImpl();
+        var caches = new RbacCaches(null, null, null, true, false);
+        var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
+        var security = new com.arte.app.config.bean.WebSecurityProperties();
+        security.setDefaultPassword("rbac-test-default");
+        for (var service : List.of(users, relations)) {
+            ReflectionTestUtils.setField(service, "databaseClient", db);
+            ReflectionTestUtils.setField(service, "publicTransactionRunner", transactions);
+            ReflectionTestUtils.setField(service, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
+            ReflectionTestUtils.setField(service, "caches", caches);
+        }
+        ReflectionTestUtils.setField(users, "bCryptPasswordEncoder", encoder);
+        ReflectionTestUtils.setField(users, "webSecurityProperties", security);
+        ReflectionTestUtils.setField(users, "rbacRelationService", relations);
+        String name = RUN + "-new";
+        var account = new com.arte.app.pojo.rbac.UserDto();
+        account.setUserName(name);
+        account.setStatus(StatusEnum.DOING);
+        account.setEmail(name + "@test.invalid");
+        account.setMobile(RUN.substring(3) + "9");
+        account.setCreateBy("body-actor-ignored");
+        account.setPassword("body-password-ignored");
+        var defaults = db.sql("""
+                        SELECT CONCAT(binding_type, ':', target) FROM arte_rbac_relation
+                        WHERE source = :name AND create_by = :name ORDER BY 1
+                        """).bind("name", name).mapValue(String.class).all().collectList();
+        var labels = db.sql("""
+                        SELECT name FROM arte_base_tag WHERE create_by = :name AND update_by = :name ORDER BY order_id
+                        """).bind("name", name).mapValue(String.class).all().collectList();
+        try {
+            assertEquals("account rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    users.addUser(ACTOR, account).then(Mono.error(new IllegalStateException("account rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertNull(users.getDisplayByName(name).block(DEADLINE));
+            assertEquals(List.of(), defaults.block(DEADLINE));
+            assertEquals(List.of(), labels.block(DEADLINE));
+
+            assertTrue(users.addUser(ACTOR, account).block(DEADLINE));
+            var saved = users.getDisplayByName(name).block(DEADLINE);
+            assertTrue(saved.getId() > 0);
+            assertEquals(ACTOR, saved.getCreateBy());
+            assertEquals(ACTOR, saved.getUpdateBy());
+            var hash = db.sql("SELECT password FROM arte_rbac_user WHERE id = :id")
+                    .bind("id", saved.getId()).mapValue(String.class).one().block(DEADLINE);
+            assertTrue(encoder.matches(security.getDefaultPassword(), hash));
+            assertEquals(List.of("user_to_menu:HomePage", "user_to_menu:TextFormatter", "user_to_menu:Tools",
+                            "user_to_operation:menu:list", "user_to_operation:tag:list", "user_to_operation:website:list",
+                            "user_to_operation:website:refresh"),
+                    defaults.filter(grants -> grants.size() == 7)
+                            .repeatWhenEmpty(retries -> retries.delayElements(Duration.ofMillis(25))).block(DEADLINE));
+            assertEquals(Arrays.stream(com.arte.app.common.enums.TagTypeEnum.values())
+                    .map(com.arte.app.common.enums.TagTypeEnum::getDescription).toList(), labels.block(DEADLINE));
+            assertEquals(2L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
+                    .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_rbac_relation WHERE source = :name").bind("name", name).then()
+                    .then(db.sql("DELETE FROM arte_base_tag WHERE create_by = :name").bind("name", name).then())
+                    .then(db.sql("DELETE FROM arte_rbac_user WHERE user_name = :name").bind("name", name).then())
+                    .block(FIXTURE_DEADLINE);
         }
     }
 

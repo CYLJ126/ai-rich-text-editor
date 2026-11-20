@@ -48,8 +48,8 @@ public class UserController {
 
     @PostMapping("/addUser")
     @PreAuthorize("@pcs.check('user:add')")
-    public ResultContext<Boolean> addUser(@RequestBody UserDto param) {
-        return ResultContext.wrap(param, userService::addUser);
+    public Mono<ResultContext<Boolean>> addUser(Authentication authentication, @RequestBody UserDto param, Locale locale) {
+        return write(() -> userService.addUser(authentication.getName(), param), locale);
     }
 
     @PostMapping("/updateUser")

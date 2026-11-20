@@ -3,7 +3,6 @@ package com.arte.app.service.rbac;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.text.CharSequenceUtil;
-import com.arte.app.api.base.TagService;
 import com.arte.app.api.rbac.RbacRelationService;
 import com.arte.app.api.rbac.RoleService;
 import com.arte.app.api.rbac.UserService;
@@ -12,7 +11,6 @@ import com.arte.app.common.enums.TagTypeEnum;
 import com.arte.app.config.bean.WebSecurityProperties;
 import com.arte.app.mapper.rbac.UserMapper;
 import com.arte.app.pojo.BaseDto;
-import com.arte.app.pojo.base.TagDto;
 import com.arte.app.pojo.rbac.*;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
 import com.arte.app.pojo.rbac.param.RoleParam;
@@ -20,7 +18,6 @@ import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.PageView;
-import com.arte.core.pojo.UserContext;
 import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.spi.platform.PublicOutboxStore;
@@ -39,14 +36,14 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.reactive.TransactionSynchronization;
+import org.springframework.transaction.reactive.TransactionSynchronizationManager;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.LocalDateTime;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * @author zhangsc
@@ -69,9 +66,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
     private RoleService roleService;
 
     @Resource
-    private TagService tagService;
-
-    @Resource
     private RbacCaches caches;
 
     @Resource
@@ -83,27 +77,28 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
     @Resource
     private PublicOutboxStore publicOutboxStore;
 
-    @Transactional(rollbackFor = Exception.class)
     @Override
-    public Boolean addUser(UserDto user) {
-        // 设置默认密码
-        String encodedPassword = bCryptPasswordEncoder.encode(webSecurityProperties.getDefaultPassword());
-        user.setPassword(encodedPassword);
-        boolean result = this.save(user);
-        if (result) {
-            caches.record(CacheTypeEnum.USER);
-            if (TransactionSynchronizationManager.isSynchronizationActive()) {
-                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                    @Override
-                    public void afterCommit() {
-                        asyncAddPostProcess(user);
-                    }
-                });
-            } else {
-                asyncAddPostProcess(user);
-            }
-        }
-        return result;
+    public Mono<Boolean> addUser(String actor, UserDto user) {
+        String name = user.getUserName();
+        var statement = databaseClient.sql("""
+                        INSERT INTO arte_rbac_user (id, user_name, status, mobile, email, password, description,
+                            row_version, create_by, update_by)
+                        VALUES (:id, :name, :status, :mobile, :email, :password, :description, :version, :actor, :actor)
+                        """).bind("name", name).bind("status", user.getStatus().getValue().toString())
+                .bind("mobile", user.getMobile()).bind("email", user.getEmail()).bind("actor", actor)
+                .bind("version", Objects.requireNonNullElse(user.getRowVersion(), 0));
+        statement = user.getId() == null ? statement.bindNull("id", Long.class) : statement.bind("id", user.getId());
+        var insert = user.getDescription() == null ? statement.bindNull("description", String.class)
+                : statement.bind("description", user.getDescription());
+        return Mono.fromCallable(() -> bCryptPasswordEncoder.encode(webSecurityProperties.getDefaultPassword()))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(hash -> publicTransactionRunner.required(() -> insert.bind("password", hash).fetch().rowsUpdated()
+                        .flatMap(written -> written != 1 ? Mono.just(false) : databaseClient.sql("""
+                                        SELECT id FROM arte_rbac_user WHERE user_name = :name
+                                        """).bind("name", name).mapValue(Long.class).one()
+                                .switchIfEmpty(Mono.error(() -> new IllegalStateException("Inserted user is missing")))
+                                .flatMap(id -> caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.USER)
+                                        .then(initializeAfterCommit(id, name)).thenReturn(true)))));
     }
 
     @Override
@@ -386,37 +381,35 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
         return wrapper;
     }
 
-    /**
-     * 1. 添加初始标签列表；
-     * 2. 添加菜单操作权限。
-     *
-     * @param user 待添加用户
-     */
-    private void asyncAddPostProcess(UserDto user) {
-        CompletableFuture.runAsync(() -> {
-            try {
-                UserContext.setUserOnlineInfo(new UserOnlineInfo().setId(user.getId()).setUserName(user.getUserName()));
-                log.info("为新用户 {} 预设配置", user.getUserName());
-                List<TagDto> tagList = new ArrayList<>();
-                TagTypeEnum[] tagTypes = TagTypeEnum.values();
-                for (int i = 0; i < tagTypes.length; i++) {
-                    TagTypeEnum type = tagTypes[i];
-                    TagDto tag = new TagDto();
-                    tag.setStatus(StatusEnum.DOING).setOrderId(i + 1).setName(type.getDescription());
-                    tagList.add(tag);
-                }
-                // 添加初始化标签
-                tagService.saveBatch(tagList);
-                // 添加默认菜单操作权限：首页、工具
-                List<String> menus = List.of("HomePage", "Tools", "TextFormatter");
-                rbacRelationService.bind(user.getUserName(), menus, RbacRelationEnum.USER_TO_MENU);
-                List<String> menuOperations = List.of("tag:list", "menu:list", "website:list", "website:refresh");
-                rbacRelationService.bind(user.getUserName(), menuOperations, RbacRelationEnum.USER_TO_OPERATION);
-            } catch (Exception e) {
-                log.error("为新用户 {} 预设配置失败", user.getUserName(), e);
-            } finally {
-                UserContext.clear();
-            }
-        });
+    private Mono<Void> initializeAfterCommit(Long id, String name) {
+        return TransactionSynchronizationManager.forCurrentTransaction().doOnNext(manager ->
+                manager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public Mono<Void> afterCommit() {
+                        // 使用独立订阅，避免复用已提交的事务上下文。
+                        return Mono.fromRunnable(() -> Mono.defer(() -> initializeAccountDefaults(id, name)).subscribe(null,
+                                failure -> log.error("用户默认配置未写入, userId={}, errorType={}",
+                                        id, failure.getClass().getSimpleName())));
+                    }
+                })).then();
+    }
+
+    private Mono<Void> initializeAccountDefaults(Long id, String name) {
+        TagTypeEnum[] types = TagTypeEnum.values();
+        return publicTransactionRunner.required(() -> databaseClient.sql("""
+                        SELECT id FROM arte_rbac_user WHERE id = :id AND BINARY user_name = BINARY :name FOR UPDATE
+                        """).bind("id", id).bind("name", name).mapValue(Long.class).one()
+                .flatMap(ignored -> Flux.range(0, types.length).concatMap(index -> databaseClient.sql("""
+                                INSERT INTO arte_base_tag (name, status, order_id, create_by, update_by)
+                                VALUES (:label, :status, :position, :name, :name)
+                                """).bind("label", types[index].getDescription())
+                        .bind("status", StatusEnum.DOING.getValue().toString())
+                        .bind("position", index + 1).bind("name", name).then(), 1)
+                        .then(Mono.defer(() -> rbacRelationService.replaceBindings(name, name,
+                                List.of("HomePage", "Tools", "TextFormatter"), RbacRelationEnum.USER_TO_MENU)))
+                        .then(Mono.defer(() -> rbacRelationService.replaceBindings(name, name,
+                                List.of("tag:list", "menu:list", "website:list", "website:refresh"),
+                                RbacRelationEnum.USER_TO_OPERATION)))
+                        .then()));
     }
 }
