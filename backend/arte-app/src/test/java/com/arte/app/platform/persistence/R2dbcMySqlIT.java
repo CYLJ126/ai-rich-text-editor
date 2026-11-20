@@ -1465,6 +1465,15 @@ class R2dbcMySqlIT {
             assertTrue(queries.history(auth, target, 1L).block(DEADLINE).isEmpty());
             assertEquals(original.digest(), codec.validate(queries.revision(auth, target, 1).block(DEADLINE).document()).digest());
             assertEquals(saved.value(), queries.receipt(auth, scope, "article:revision:checkpoint", meta.operationKey()).block(DEADLINE).value());
+            assertEquals(subject, queries.session(auth).block(DEADLINE).subjectId());
+            assertEquals(ACTOR, queries.session(auth).block(DEADLINE).loginName());
+            var detail = queries.get(auth, target).block(DEADLINE);
+            assertEquals(detail, queries.locate(auth, article).block(DEADLINE));
+            assertEquals(original.digest(), codec.validate(detail.document()).digest());
+            assertEquals(ACTOR, detail.updatedByLoginName());
+            assertTrue(detail.editable());
+            assertFalse(detail.commentable());
+            assertFalse(detail.fullControl());
             assertEquals(CommandDeliveryEnum.REPLAYED, revisions.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE).delivery());
             assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
                     () -> revisions.checkpoint(auth, meta, target, 1, "别名").block(DEADLINE)).getCode());
@@ -1686,6 +1695,8 @@ class R2dbcMySqlIT {
                     () -> queries.receipt(auth, scope, "article:revision:checkpoint", meta.operationKey()).block(DEADLINE)).code());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.history(auth, target, null).block(DEADLINE)).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> queries.locate(auth, article).block(DEADLINE)).code());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> revisions.checkpoint(auth, meta, target, 1, "草稿").block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> revisions.save(auth, save).block(DEADLINE)).getCode());

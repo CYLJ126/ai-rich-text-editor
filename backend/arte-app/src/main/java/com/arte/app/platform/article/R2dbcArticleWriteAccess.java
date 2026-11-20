@@ -30,6 +30,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static com.arte.app.platform.persistence.PlatformJson.resourceGrantSourceKey;
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
@@ -107,6 +109,17 @@ final class R2dbcArticleWriteAccess {
 
     Mono<Void> requireRead(Principal principal, Target target) {
         return workspaces.currentSnapshot(principal, target.scope()).flatMap(snapshot -> requireRead(principal, target, snapshot));
+    }
+
+    Mono<Set<Action>> readableActions(Principal principal, Target target, List<Action> actions) {
+        var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        return workspaces.currentSnapshot(principal, target.scope()).flatMap(snapshot -> head(target, ref)
+                .flatMap(head -> access(head.descriptor()).flatMap(acl -> grants(ref).flatMap(grants ->
+                        requireAction(principal, target, snapshot, head, acl, grants, ARTICLE_READ)
+                                .thenMany(Flux.fromIterable(actions).concatMap(action ->
+                                        requireAction(principal, target, snapshot, head, acl, grants, action).thenReturn(action)
+                                                .onErrorResume(PlatformException.class, ignored -> Mono.empty())))
+                                .collect(Collectors.toUnmodifiableSet())))));
     }
 
     Mono<Void> require(Principal principal, WorkspaceSnapshot snapshot, AccessRequest request) {

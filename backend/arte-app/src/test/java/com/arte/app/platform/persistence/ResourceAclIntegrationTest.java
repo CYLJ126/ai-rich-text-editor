@@ -2109,10 +2109,11 @@ class ResourceAclIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.revisionNo").value(1))
                 .andReturn().getResponse().getContentAsString();
         String id = json.readTree(output).path("data").path("value").path("articleId").asString();
-        mvc.perform(post("/arte/article/articles/get").contextPath("/arte")
+        var detailRequest = mvc.perform(post("/arte/article/articles/get").contextPath("/arte")
                         .contentType(MediaType.APPLICATION_JSON).content("""
                                 {"scope":%s,"articleId":"%s"}
-                                """.formatted(scopeJson, id)))
+                                """.formatted(scopeJson, id))).andReturn();
+        mvc.perform(asyncDispatch(detailRequest))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.article.articleId").value(id))
                 .andExpect(jsonPath("$.data.authorLoginName").value("alice-login"))
                 .andExpect(jsonPath("$.data.updatedByLoginName").value("alice-login"))

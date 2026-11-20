@@ -1,6 +1,7 @@
 package com.arte.article.spi;
 
 import com.arte.article.contract.ArticleWriting.Draft;
+import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.DraftSummary;
 import com.arte.article.contract.ArticleWriting.Revision;
 import com.arte.article.contract.ArticleWriting.RevisionSummary;
@@ -19,6 +20,9 @@ import java.util.List;
  * @since 2026/11/20 08:04 ✾
  */
 public interface ArticleWritingQueries {
+    Mono<Viewer> session(Authentication authentication);
+    Mono<Detail> get(Authentication authentication, Target target);
+    Mono<Detail> locate(Authentication authentication, String articleId);
     Mono<List<HistoryEntry>> history(Authentication authentication, Target target, Long before);
     Mono<Revision> revision(Authentication authentication, Target target, long number);
     Mono<Draft> draft(Authentication authentication, Target target, String id);
@@ -32,4 +36,12 @@ public interface ArticleWritingQueries {
      * @since 2026/11/20 08:04 ✾
      */
     record HistoryEntry(RevisionSummary revision, String authorName) {}
+
+    /**
+     * 当前写作会话的稳定主体与登录名。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 08:17 ✾
+     */
+    record Viewer(String subjectId, String loginName) {}
 }

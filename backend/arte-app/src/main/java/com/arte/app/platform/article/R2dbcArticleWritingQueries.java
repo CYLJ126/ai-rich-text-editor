@@ -3,16 +3,19 @@ package com.arte.app.platform.article;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.article.application.ArticleWritingService;
+import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
+import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.Draft;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.DraftSummary;
 import com.arte.article.contract.ArticleWriting.Revision;
 import com.arte.article.contract.ArticleWriting.RevisionSummary;
+import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.spi.ArticleWritingQueries;
@@ -21,6 +24,7 @@ import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.access.Action;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -33,10 +37,17 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_DELETE;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
+import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
 
 /**
  * 以同源 R2DBC 事务读取修订、私有草稿及历史回执，沿用文章的当前权限门控。
@@ -47,6 +58,8 @@ import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 @Component
 @ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
 public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
+    private static final List<Action> DETAIL_ACTIONS = List.of(ARTICLE_EDIT, ARTICLE_COMMENT, ARTICLE_SHARE, RESOURCE_ACCESS_MANAGE,
+            ARTICLE_EXPORT, ARTICLE_DELETE);
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -60,6 +73,62 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         this.identities = identities;
         this.receipts = receipts;
         this.articles = articles;
+    }
+
+    @Override
+    public Mono<Viewer> session(Authentication authentication) {
+        var identity = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> identity.map(current -> new Viewer(current.actor().principal().subjectId(), current.accountName())));
+    }
+
+    @Override
+    public Mono<Detail> get(Authentication authentication, Target target) {
+        return authenticated(authentication, principal -> detail(principal, target));
+    }
+
+    @Override
+    public Mono<Detail> locate(Authentication authentication, String articleId) {
+        ArticleContracts.resourceId(articleId);
+        return authenticated(authentication, principal -> database.sql("""
+                        SELECT tenant_id, workspace_id FROM arte_article_document WHERE id = :article
+                        """).bind("article", articleId).map((row, metadata) ->
+                        new Target(new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)), articleId)).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(target -> detail(principal, target)));
+    }
+
+    private Mono<Detail> detail(Principal principal, Target target) {
+        return articles.readableActions(principal, target, DETAIL_ACTIONS).flatMap(actions -> scoped(target, """
+                        SELECT d.title, d.author_display, d.updated_by, d.version, d.current_revision,
+                            d.updated_at AS article_updated, d.created_at AS article_created, r.revision_no,
+                            r.origin_kind, r.created_by, r.created_at, r.metadata_snapshot, r.document_schema, r.canonical_json,
+                            r.content_digest, r.plain_text
+                        FROM arte_article_document d JOIN arte_article_revision r ON r.tenant_id = d.tenant_id
+                            AND r.workspace_id = d.workspace_id AND r.article_id = d.id AND r.revision_no = d.current_revision
+                        WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :article FOR SHARE
+                        """).map((row, metadata) -> detailRow(target, row, actions)).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(this::withNames));
+    }
+
+    private static Detail detailRow(Target target, Row row, Set<Action> actions) {
+        var saved = ArticleJdbcStore.readRevisionMetadata(row.get("metadata_snapshot", String.class));
+        var revision = new Revision(summary(row, saved.title(), List.of()), saved.metadata(),
+                new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class)));
+        var data = new ArticleJdbcStore.RevisionData(revision, row.get("content_digest", String.class), row.get("plain_text", String.class));
+        var article = new Summary(target.scope(), target.articleId(), row.get("title", String.class), row.get("author_display", String.class),
+                row.get("updated_by", String.class), row.get("version", Long.class), row.get("current_revision", Long.class),
+                row.get("article_updated", Instant.class), null).withMetadata(saved.metadata());
+        boolean editable = actions.contains(ARTICLE_EDIT), commentable = actions.contains(ARTICLE_COMMENT);
+        boolean share = actions.contains(ARTICLE_SHARE), manage = actions.contains(RESOURCE_ACCESS_MANAGE);
+        boolean fullControl = editable && commentable && share && manage && actions.contains(ARTICLE_DELETE);
+        return new Detail(article, saved.metadata(), revision.document(), data.characterCount(), editable, commentable, share || manage,
+                actions.contains(ARTICLE_EXPORT), row.get("article_created", Instant.class), fullControl, null, null);
+    }
+
+    private Mono<Detail> withNames(Detail detail) {
+        String author = detail.article().author(), updated = detail.article().updatedBy();
+        return identities.displayName(author).singleOptional().flatMap(name -> author.equals(updated)
+                ? Mono.just(detail.withLoginNames(name.orElse(null), name.orElse(null)))
+                : identities.displayName(updated).singleOptional().map(other -> detail.withLoginNames(name.orElse(null), other.orElse(null))));
     }
 
     @Override
@@ -123,12 +192,10 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<CommandReceipt<?>> receipt(Authentication authentication, Scope scope, String type, String operationKey) {
         ArticleWritingService.requireReceiptType(type);
-        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
-            var principal = actor.actor().principal();
-            return receipts.find(new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()), type, operationKey))
-                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(stored ->
-                            requireReceiptRead(principal, scope, stored.receipt().value()).thenReturn(stored.receipt()));
-        }));
+        return authenticated(authentication, principal ->
+                receipts.find(new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()), type, operationKey))
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(stored ->
+                                requireReceiptRead(principal, scope, stored.receipt().value()).thenReturn(stored.receipt())));
     }
 
     private Mono<Void> requireReceiptRead(Principal principal, Scope scope, Object value) {
@@ -147,10 +214,12 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     private <T> Mono<T> inArticle(Authentication authentication, Target target, Function<Principal, Mono<T>> read) {
-        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
-            var principal = current.actor().principal();
-            return articles.requireRead(principal, target).then(Mono.defer(() -> read.apply(principal)));
-        }));
+        return authenticated(authentication, principal -> articles.requireRead(principal, target).then(Mono.defer(() -> read.apply(principal))));
+    }
+
+    private <T> Mono<T> authenticated(Authentication authentication, Function<Principal, Mono<T>> work) {
+        var identity = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> identity.flatMap(current -> work.apply(current.actor().principal())));
     }
 
     private DatabaseClient.GenericExecuteSpec scoped(Target target, String sql) {

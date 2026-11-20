@@ -66,9 +66,10 @@ public class ArticleWritingController {
      * 返回当前文章写作用户标识。
      */
     @GetMapping("/session")
-    public ResultContext<?> session() {
+    public Mono<ResultContext<?>> session(Authentication authentication) {
+        if (queries != null) return queries.session(authentication).map(view -> ResultContext.success(new Session(view.subjectId(), view.loginName())));
         String subjectId = actors.currentActor().principal().subjectId();
-        return ResultContext.success(new Session(subjectId, actors.authorName(subjectId).orElse(null)));
+        return Mono.just(ResultContext.success(new Session(subjectId, actors.authorName(subjectId).orElse(null))));
     }
 
     /** 按空间和游标分页列出可读文章。 */
@@ -81,14 +82,16 @@ public class ArticleWritingController {
 
     /** 读取指定文章的正文和元数据。 */
     @PostMapping("/articles/get")
-    public ResultContext<?> get(@RequestBody Target target) {
-        return ResultContext.success(withLoginNames(service.get(actors.currentActor(), target)));
+    public Mono<ResultContext<?>> get(Authentication authentication, @RequestBody Target target) {
+        return queries == null ? Mono.just(ResultContext.success(withLoginNames(service.get(actors.currentActor(), target))))
+                : queries.get(authentication, target).map(ResultContext::success);
     }
 
     /** 通过文章标识定位当前可读的文章。 */
     @PostMapping("/articles/locate")
-    public ResultContext<?> locate(@RequestBody LocateInput body) {
-        return ResultContext.success(withLoginNames(service.locate(actors.currentActor(), body.articleId())));
+    public Mono<ResultContext<?>> locate(Authentication authentication, @RequestBody LocateInput body) {
+        return queries == null ? Mono.just(ResultContext.success(withLoginNames(service.locate(actors.currentActor(), body.articleId()))))
+                : queries.locate(authentication, body.articleId()).map(ResultContext::success);
     }
 
     private Detail withLoginNames(Detail detail) {
