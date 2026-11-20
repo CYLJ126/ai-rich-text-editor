@@ -7,12 +7,14 @@ import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.application.ArticleAnchors;
+import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleGovernance.AccessApplication;
 import com.arte.article.contract.ArticleGovernance.ChangeMaintenance;
 import com.arte.article.contract.ArticleGovernance.ChangeProfile;
 import com.arte.article.contract.ArticleGovernance.ChangeTerms;
 import com.arte.article.contract.ArticleGovernance.Changed;
+import com.arte.article.contract.ArticleGovernance.CreateLink;
 import com.arte.article.contract.ArticleGovernance.Fixed;
 import com.arte.article.contract.ArticleGovernance.Link;
 import com.arte.article.contract.ArticleGovernance.Links;
@@ -77,6 +79,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static com.arte.article.application.ArticleGovernanceService.EMPTY_PROFILE;
 import static com.arte.article.application.ArticleGovernanceService.EMPTY_TERMS;
@@ -271,6 +275,66 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     }
 
     @Override
+    public Mono<CommandReceipt<Changed>> link(Authentication authentication, CommandMeta meta, CreateLink input) {
+        var origin = input.article();
+        var target = origin.target();
+        var source = input.source();
+        if (!target.scope().equals(source.target().scope()) || target.equals(source.target())) {
+            return Mono.error(new IllegalArgumentException("Invalid link scope"));
+        }
+        return changeReference(authentication, meta, target, "article:reference:create", "article:reference:created", input,
+                null, principal -> articleAccess.requireRead(principal, source.target()), () ->
+                        currentRevision(target, true).filter(revision -> revision == origin.revisionNo())
+                                .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
+                                .then(fixedTitle(origin)).then(fixedTitle(source))
+                                .then(Mono.defer(() -> insertLink(origin, source))));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Changed>> unlink(Authentication authentication, CommandMeta meta, Target target, String id) {
+        ArticleContracts.resourceId(id);
+        return changeReference(authentication, meta, target, "article:reference:delete", "article:reference:removed", List.of(target, id),
+                id, principal -> Mono.empty(), () -> article(target, """
+                        DELETE FROM arte_article_reference
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article AND id = :id
+                        """).bind("id", id).fetch().rowsUpdated().filter(rows -> rows == 1)
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).thenReturn(new Changed(id, 2)));
+    }
+
+    private Mono<CommandReceipt<Changed>> changeReference(Authentication authentication, CommandMeta meta, Target target,
+                                                           String type, String event, Object body, String resultId,
+                                                           Function<Principal, Mono<Void>> checkSource, Supplier<Mono<Changed>> change) {
+        var scope = target.scope();
+        String digest = DefaultCommandExecutor.digest(List.of(CanonicalJson.digest(body)));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    type, meta.operationKey());
+            return articleAccess.requireReadAndEdit(principal, target)
+                    .then(Mono.defer(() -> checkSource.apply(principal)))
+                    .then(receipts.findCurrent(identity)).flatMap(saved -> replay(saved, digest, resultId, meta))
+                    .switchIfEmpty(Mono.defer(() -> {
+                        var accepted = PlatformTimes.businessNow(clock);
+                        var operation = ids.nextId();
+                        return change.get().flatMap(changed -> finishChange(target, identity, digest, meta, operation, event, accepted, changed));
+                    }));
+        }));
+    }
+
+    private Mono<Changed> insertLink(Fixed origin, Fixed source) {
+        String id = ids.nextId();
+        var insert = article(origin.target(), """
+                INSERT INTO arte_article_reference (id, tenant_id, workspace_id, article_id, article_revision, article_node, source_id,
+                    source_revision, source_node, created_at)
+                VALUES (:id, :tenant, :workspace, :article, :originRevision, :originNode, :source, :sourceRevision, :sourceNode, :now)
+                """).bind("id", id).bind("originRevision", origin.revisionNo()).bind("source", source.target().articleId())
+                .bind("sourceRevision", source.revisionNo()).bind("now", PlatformTimes.businessNow(clock));
+        insert = origin.nodeId() == null ? insert.bindNull("originNode", String.class) : insert.bind("originNode", origin.nodeId());
+        return (source.nodeId() == null ? insert.bindNull("sourceNode", String.class) : insert.bind("sourceNode", source.nodeId()))
+                .then().thenReturn(new Changed(id, 1));
+    }
+
+    @Override
     public Mono<CommandReceipt<Changed>> maintain(Authentication authentication, CommandMeta meta, ChangeMaintenance input) {
         PlatformChecks.id(input.owner(), "owner");
         String applicability = ArticleGovernanceService.normalizeMaintenanceApplicability(input.applicability());
@@ -307,17 +371,22 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                 Math.incrementExact(version));
         String operation = ids.nextId();
         String event = "article:maintenance:changed";
-        return verified.then(writeMaintenance(plan, version))
-                .then(Mono.defer(() -> range(target.scope(), """
+        return verified.then(writeMaintenance(plan, version)).then(Mono.defer(() ->
+                finishChange(target, identity, digest, meta, operation, event, accepted, new Changed(target.articleId(), plan.version()))));
+    }
+
+    private Mono<CommandReceipt<Changed>> finishChange(Target target, CommandIdentity identity, String digest, CommandMeta meta,
+                                                       String operation, String event, Instant accepted, Changed changed) {
+        return range(target.scope(), """
                         INSERT INTO arte_platform_audit
                             (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason, occurred_sec, occurred_nano)
                         VALUES (:id, :actor, :tenant, :workspace, :action, :operation, :resource, :sec, :nanos)
                         """).bind("id", ids.nextId()).bind("actor", identity.actorSubjectId()).bind("action", event)
                         .bind("operation", operation).bind("resource", target.articleId()).bind("sec", accepted.getEpochSecond())
-                        .bind("nanos", accepted.getNano()).then()))
-                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event, 1, plan.version(), accepted,
+                        .bind("nanos", accepted.getNano()).then()
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event, 1, changed.version(), accepted,
                         Map.of("resourceId", target.articleId())))))
-                .then(Mono.defer(() -> storeReceipt(identity, digest, operation, new Changed(target.articleId(), plan.version()), accepted, meta)));
+                .then(Mono.defer(() -> storeReceipt(identity, digest, operation, changed, accepted, meta)));
     }
 
     private Mono<Void> writeMaintenance(Maintenance plan, long previous) {
@@ -610,7 +679,8 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
         }
         var receipt = saved.receipt();
         if (!CHANGE_SCHEMA.equals(saved.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
-                || !(receipt.value() instanceof Changed changed) || !changed.id().equals(resultId) || changed.version() != receipt.resultVersion()) {
+                || !(receipt.value() instanceof Changed changed) || (resultId != null && !changed.id().equals(resultId))
+                || changed.version() != receipt.resultVersion()) {
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
         }
         return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,

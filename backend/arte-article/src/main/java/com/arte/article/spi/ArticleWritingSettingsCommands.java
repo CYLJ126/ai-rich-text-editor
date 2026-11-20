@@ -28,6 +28,10 @@ public interface ArticleWritingSettingsCommands {
 
     Mono<ArticleGovernance.Links> links(Authentication authentication, Target target);
 
+    Mono<CommandReceipt<ArticleGovernance.Changed>> link(Authentication authentication, CommandMeta meta, ArticleGovernance.CreateLink input);
+
+    Mono<CommandReceipt<ArticleGovernance.Changed>> unlink(Authentication authentication, CommandMeta meta, Target target, String id);
+
     Mono<CommandReceipt<ArticleGovernance.Changed>> maintain(Authentication authentication, CommandMeta meta,
                                                             ArticleGovernance.ChangeMaintenance input);
 

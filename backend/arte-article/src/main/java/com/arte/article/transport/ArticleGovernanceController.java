@@ -81,14 +81,16 @@ public class ArticleGovernanceController {
 
     /** 建立固定文章引用。 */
     @PostMapping("/references/create")
-    public ResultContext<?> reference(@RequestBody CreateLink input, @RequestHeader("Idempotency-Key") String key) {
-        return write(actor -> governance.link(actor, input, meta(key)));
+    public Mono<ResultContext<?>> reference(Authentication authentication, @RequestBody CreateLink input,
+                                             @RequestHeader("Idempotency-Key") String key) {
+        return settings.link(authentication, meta(key), input).map(ResultContext::success);
     }
 
     /** 移除指定的文章引用。 */
     @PostMapping("/references/delete")
-    public ResultContext<?> unlink(@RequestBody LinkId input, @RequestHeader("Idempotency-Key") String key) {
-        return write(actor -> governance.unlink(actor, input.target(), input.id(), meta(key)));
+    public Mono<ResultContext<?>> unlink(Authentication authentication, @RequestBody LinkId input,
+                                          @RequestHeader("Idempotency-Key") String key) {
+        return settings.unlink(authentication, meta(key), input.target(), input.id()).map(ResultContext::success);
     }
 
     /** 列出当前文章的审阅记录。 */

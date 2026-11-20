@@ -1433,12 +1433,27 @@ class R2dbcMySqlIT {
                        AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
                     """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
             assertEquals("解释", settings.maintenance(auth, target).block(DEADLINE).plan().applicability());
-            scopeSql(scope, """
-                    INSERT INTO arte_article_reference (id, tenant_id, workspace_id, article_id, article_revision, article_node, source_id,
-                        source_revision, source_node, created_at)
-                    VALUES (:id, :tenant, :workspace, :article, 1, 'p1', :source, 1, 'p1', UTC_TIMESTAMP(6))
-                    """).bind("id", RUN + "-reminder-reference").bind("article", article).bind("source", source).then().block(DEADLINE);
             var sourceTarget = new ArticleWriting.Target(scope, source);
+            var linkMeta = new CommandMeta(RUN + "-reminder-reference", RUN);
+            var originFixed = new ArticleGovernance.Fixed(target, 1, "p1");
+            var sourceFixed = new ArticleGovernance.Fixed(sourceTarget, 1, "p1");
+            var link = new ArticleGovernance.CreateLink(originFixed, sourceFixed);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR, assertThrows(ArticleFailure.class, () -> settings.link(auth,
+                    linkMeta, new ArticleGovernance.CreateLink(originFixed, new ArticleGovernance.Fixed(sourceTarget, 1, "wrong-anchor")))
+                    .block(DEADLINE)).code());
+            assertEquals("reference rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    settings.link(auth, linkMeta, link).then(Mono.error(new IllegalStateException("reference rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertTrue(settings.links(auth, target).block(DEADLINE).outgoing().isEmpty());
+            var linked = settings.link(auth, linkMeta, link).block(DEADLINE);
+            String linkId = linked.value().id();
+            assertEquals(1L, linked.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, settings.link(auth, linkMeta, link).block(DEADLINE).delivery());
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", linked.operationId()));
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'article:reference:created'
+                      AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
             assertEquals(ArticleGovernance.LinkState.CURRENT, settings.links(auth, target).block(DEADLINE).outgoing().getFirst().state());
             assertEquals("批注", settings.links(auth, sourceTarget).block(DEADLINE).incoming().getFirst().otherTitle());
             var restrictedLink = settings.links(otherAuth, target).block(DEADLINE).outgoing().getFirst();
@@ -1470,6 +1485,17 @@ class R2dbcMySqlIT {
             settings.processMaintenanceReminders().block(FIXTURE_DEADLINE);
             assertEquals(5L, countOrganizationRows("arte_article_inbox", "article_id", article));
             assertEquals(4, settings.inbox(auth, scope).block(DEADLINE).size());
+            var unlink = new CommandMeta(RUN + "-remove-reference", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    settings.unlink(auth, unlink, sourceTarget, linkId).block(DEADLINE)).code());
+            assertEquals("unlink rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    settings.unlink(auth, unlink, target, linkId).then(Mono.error(new IllegalStateException("unlink rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(linkId, settings.links(auth, target).block(DEADLINE).outgoing().getFirst().id());
+            var unlinked = settings.unlink(auth, unlink, target, linkId).block(DEADLINE);
+            assertEquals(2L, unlinked.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, settings.unlink(auth, unlink, target, linkId).block(DEADLINE).delivery());
+            assertTrue(settings.links(auth, sourceTarget).block(DEADLINE).incoming().isEmpty());
 
             scopeSql(scope, """
                     UPDATE arte_platform_workspace_member SET state = 1
