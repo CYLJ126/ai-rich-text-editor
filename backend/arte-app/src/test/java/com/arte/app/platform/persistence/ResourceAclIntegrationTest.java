@@ -1704,6 +1704,9 @@ class ResourceAclIntegrationTest {
                         org.mockito.ArgumentMatchers.any())).thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() ->
                         context.getBean(ArticleCollectionService.class).create(alice, call.getArgument(2), call.getArgument(1),
                                 call.getArgument(3), call.getArgument(4), call.getArgument(5))));
+                org.mockito.Mockito.when(revisions.changeCollectionMembers(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any())).thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() ->
+                        context.getBean(ArticleCollectionService.class).changeMembers(alice, call.getArgument(1), call.getArgument(2))));
                 return revisions;
             });
             context.registerBean(ArticleWritingQueries.class, () -> org.mockito.Mockito.mock(ArticleWritingQueries.class));
@@ -1737,11 +1740,12 @@ class ResourceAclIntegrationTest {
             String id = tools.jackson.databind.json.JsonMapper.builder().build().readTree(created)
                     .path("data").path("value").path("collection").path("resource").path("resourceId").asString();
             String target = new PlatformJson().write(new Container(scope, new ResourceRef(scope.tenantId(), COLLECTION, id)));
-            mvc.perform(post("/arte/article/collections/addItems").contextPath("/arte")
+            var addRequest = mvc.perform(post("/arte/article/collections/addItems").contextPath("/arte")
                             .header("Idempotency-Key", "http-members").contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"target":%s,"expectedMembershipVersion":0,"articleIds":["%s"]}
-                                    """.formatted(target, member.resourceId())))
+                                    """.formatted(target, member.resourceId()))).andReturn();
+            mvc.perform(asyncDispatch(addRequest))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.value.membershipVersion").value(1));
         }
     }

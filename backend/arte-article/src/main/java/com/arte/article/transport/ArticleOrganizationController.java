@@ -269,8 +269,8 @@ public class ArticleOrganizationController {
 
     /** 添加、删除或重排集合成员。 */
     @PostMapping("/collections/{operation:addItems|removeItems|reorder}")
-    public ResultContext<?> changeItems(@RequestHeader("Idempotency-Key") String key, @PathVariable("operation") String operation,
-                                        @RequestBody CollectionItemsChange body) {
+    public Mono<ResultContext<?>> changeItems(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                               @PathVariable("operation") String operation, @RequestBody CollectionItemsChange body) {
         Scope scope = body.target().scope();
         CollectionMemberOperation action = switch (operation) {
             case "addItems" -> CollectionMemberOperation.ADD;
@@ -283,8 +283,8 @@ public class ArticleOrganizationController {
                     ArticleContracts.resourceId(id);
                     return new ResourceRef(scope.tenantId(), ARTICLE, id);
                 }).toList();
-        return mutate(actor -> collections.changeMembers(actor, new CollectionMemberChange(meta(key), scope,
-                body.target().resource(), required(body.expectedMembershipVersion()), action, members), body.sharingConfirmation()));
+        var change = new CollectionMemberChange(meta(key), scope, body.target().resource(), required(body.expectedMembershipVersion()), action, members);
+        return revisions.changeCollectionMembers(authentication, change, body.sharingConfirmation()).map(ResultContext::success);
     }
 
     /** 读取文章当前的访问范围。 */

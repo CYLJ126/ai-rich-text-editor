@@ -934,23 +934,53 @@ class R2dbcMySqlIT {
                     .block(DEADLINE).value().collection();
             var container = new com.arte.article.contract.ArticleOrganization.Container(scope, collection.resource());
             String collectionId = collection.resource().resourceId();
+            var firstRef = new ResourceRef(scope.tenantId(), articleType, article);
+            var secondRef = new ResourceRef(scope.tenantId(), articleType, another);
+            String collectionRule = RUN + "-collection-share-rule";
             scopeSql(scope, """
-                    INSERT INTO arte_article_collection_item (tenant_id, workspace_id, collection_id, article_id, relation_generation,
-                        active_slot, sort_rank, added_by, added_at)
-                    VALUES (:tenant, :workspace, :collection, :first, 1, 1, 0, :actor, UTC_TIMESTAMP(6)),
-                           (:tenant, :workspace, :collection, :second, 1, NULL, 0, :actor, UTC_TIMESTAMP(6)),
-                           (:tenant, :workspace, :collection, :second, 2, 1, 1, :actor, UTC_TIMESTAMP(6))
-                    """).bind("collection", collectionId).bind("first", article).bind("second", another).bind("actor", subject).then()
-                    .then(db.sql("UPDATE arte_article_collection SET membership_version = 3 WHERE id = :id").bind("id", collectionId).then())
-                    .block(DEADLINE);
+                    INSERT INTO arte_article_share_rule (id, tenant_id, workspace_id, container_kind, container_id, recipient_kind,
+                        recipient_value, mode, version, created_by)
+                    VALUES (:rule, :tenant, :workspace, :kind, :container, 'SPACE', '', 'AUTOMATIC', 2, :actor)
+                    """).bind("rule", collectionRule).bind("kind", collection.resource().type().value())
+                    .bind("container", collectionId).bind("actor", subject).then().block(DEADLINE);
+            String joinConfirmation = com.arte.core.application.platform.DefaultCommandExecutor.digest(List.of(subject, scope.tenantId(),
+                    scope.workspaceId(), collection.resource().type().value(), collectionId, collectionRule, "2"));
+            var add = new com.arte.core.pojo.collection.CollectionMemberChange(new CommandMeta(RUN + "-add-members", RUN), scope,
+                    collection.resource(), 0, com.arte.core.enums.collection.CollectionMemberOperation.ADD, List.of(firstRef, secondRef));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> service.changeCollectionMembers(auth, add, null).block(DEADLINE)).code());
+            assertEquals("member rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.changeCollectionMembers(auth, add, joinConfirmation).then(Mono.error(new IllegalStateException("member rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_collection_item", "tenant_id", scope.tenantId()));
+            var added = service.changeCollectionMembers(auth, add, joinConfirmation).block(DEADLINE);
+            assertEquals(1L, added.resultVersion());
+            assertEquals(added.operationId(), service.changeCollectionMembers(auth, add, joinConfirmation).block(DEADLINE).operationId());
+            var reorder = new com.arte.core.pojo.collection.CollectionMemberChange(new CommandMeta(RUN + "-reorder-members", RUN), scope,
+                    collection.resource(), 1, com.arte.core.enums.collection.CollectionMemberOperation.REORDER, List.of(secondRef, firstRef));
+            assertEquals(2L, service.changeCollectionMembers(auth, reorder, null).block(DEADLINE).resultVersion());
+            assertEquals(another, queries.collectionMembers(auth, container, new PageQuery(1, 1)).block(DEADLINE)
+                    .members().records().getFirst().resourceId());
+            var remove = new com.arte.core.pojo.collection.CollectionMemberChange(new CommandMeta(RUN + "-remove-member", RUN), scope,
+                    collection.resource(), 2, com.arte.core.enums.collection.CollectionMemberOperation.REMOVE, List.of(secondRef));
+            assertEquals(3L, service.changeCollectionMembers(auth, remove, null).block(DEADLINE).resultVersion());
+            assertEquals(1L, db.sql("SELECT acl_version FROM arte_platform_resource_access WHERE resource_key = :key")
+                    .bind("key", PlatformJson.resourceKey(collection.resource())).mapValue(Long.class).one().block(DEADLINE));
+            var rejoin = new com.arte.core.pojo.collection.CollectionMemberChange(new CommandMeta(RUN + "-rejoin-member", RUN), scope,
+                    collection.resource(), 3, com.arte.core.enums.collection.CollectionMemberOperation.ADD, List.of(secondRef));
+            assertEquals(4L, service.changeCollectionMembers(auth, rejoin, joinConfirmation).block(DEADLINE).resultVersion());
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_article_share_job WHERE rule_id = :rule AND article_id = :article
+                      AND relation_generation = 2 AND rule_version = 2
+                    """).bind("rule", collectionRule).bind("article", another).mapValue(Long.class).one().block(DEADLINE));
             var members = queries.collectionMembers(auth, container, new PageQuery(1, 1)).block(DEADLINE);
-            assertEquals(3L, members.membershipVersion());
+            assertEquals(4L, members.membershipVersion());
             assertEquals(2L, members.members().total());
             assertEquals(article, members.members().records().getFirst().resourceId());
             assertEquals(Map.of(another, "Another"), queries.collectionMemberTitles(auth, container, new PageQuery(2, 1)).block(DEADLINE));
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
             var remaining = queries.collectionMembers(auth, container, new PageQuery(1, 1)).block(DEADLINE);
-            assertEquals(3L, remaining.membershipVersion());
+            assertEquals(4L, remaining.membershipVersion());
             assertEquals(1L, remaining.members().total());
             assertEquals(another, remaining.members().records().getFirst().resourceId());
             assertEquals(Map.of(another, "Another"), queries.collectionMemberTitles(auth, container, new PageQuery(1, 10)).block(DEADLINE));

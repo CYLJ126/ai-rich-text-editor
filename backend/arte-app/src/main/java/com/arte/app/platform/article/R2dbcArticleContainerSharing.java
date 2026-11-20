@@ -7,6 +7,7 @@ import com.arte.article.contract.ArticleOrganization.RecipientKind;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.pojo.access.ResourceType;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -18,40 +19,38 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
-import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
-
 /**
- * 复核目录自动共享的确认值并随文章创建登记共享任务。
+ * 复核目录或集合的自动共享确认值，并在成员写入事务登记共享任务。
  *
  * @author CYLJ126 ≧◔◡◔≦
- * @since 2026/11/19 18:02 ✾
+ * @since 2026/11/20 10:25 ✾
  */
-final class R2dbcArticleFolderCreation {
+final class R2dbcArticleContainerSharing {
     private final DatabaseClient database;
     private final PlatformIdGenerator ids;
     private final Clock clock;
     private final boolean enabled;
 
-    R2dbcArticleFolderCreation(DatabaseClient database, PlatformIdGenerator ids, Clock clock, boolean enabled) {
+    R2dbcArticleContainerSharing(DatabaseClient database, PlatformIdGenerator ids, Clock clock, boolean enabled) {
         this.database = database;
         this.ids = ids;
         this.clock = clock;
         this.enabled = enabled;
     }
 
-    Mono<List<Rule>> confirm(Scope scope, String folder, String subject, String confirmation) {
-        if (!enabled || folder == null) return Mono.just(List.of());
+    Mono<List<Rule>> confirm(Scope scope, ResourceType kind, String container, String subject, String confirmation) {
+        if (!enabled || container == null) return Mono.just(List.of());
         return database.sql("""
                 SELECT id, version, expires_at, recipient_kind, recipient_value FROM arte_article_share_rule
-                WHERE tenant_id = :tenant AND workspace_id = :space AND container_kind = :kind AND container_id = :folder
+                WHERE tenant_id = :tenant AND workspace_id = :space AND container_kind = :kind AND container_id = :container
                   AND mode = 'AUTOMATIC' ORDER BY id FOR UPDATE
-                """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("kind", ARTICLE_FOLDER.value())
-                .bind("folder", folder).map((row, metadata) -> {
+                """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("kind", kind.value())
+                .bind("container", container).map((row, metadata) -> {
                     new Recipient(RecipientKind.valueOf(row.get("recipient_kind", String.class)), row.get("recipient_value", String.class));
                     return new Rule(row.get("id", String.class), row.get("version", Long.class), row.get("expires_at", Instant.class));
                 }).all().filter(rule -> rule.expiresAt() == null || rule.expiresAt().isAfter(clock.instant())).collectList().flatMap(rules -> {
                     if (rules.isEmpty()) return Mono.just(rules);
-                    var fields = new ArrayList<>(List.of(subject, scope.tenantId(), scope.workspaceId(), ARTICLE_FOLDER.value(), folder));
+                    var fields = new ArrayList<>(List.of(subject, scope.tenantId(), scope.workspaceId(), kind.value(), container));
                     for (Rule rule : rules) {
                         fields.add(rule.id());
                         fields.add(Long.toString(rule.version()));
@@ -61,7 +60,7 @@ final class R2dbcArticleFolderCreation {
                 });
     }
 
-    Mono<Void> added(Target target, String folder, String subject, List<Rule> rules) {
+    Mono<Void> addedToFolder(Target target, String folder, String subject, List<Rule> rules) {
         if (!enabled || folder == null) return Mono.empty();
         var scope = target.scope();
         return database.sql("""
@@ -69,10 +68,14 @@ final class R2dbcArticleFolderCreation {
                 """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("folder", folder)
                 .fetch().rowsUpdated().filter(rows -> rows == 1)
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(ArticleErrorCode.VERSION_CONFLICT)))
-                .thenMany(Flux.fromIterable(rules).concatMap(rule -> enqueue(target, subject, rule))).then();
+                .then(Mono.defer(() -> enqueue(target, subject, 0, rules)));
     }
 
-    private Mono<Void> enqueue(Target target, String subject, Rule rule) {
+    Mono<Void> enqueue(Target target, String subject, long generation, List<Rule> rules) {
+        return Flux.fromIterable(rules).concatMap(rule -> enqueue(target, subject, generation, rule), 1).then();
+    }
+
+    private Mono<Void> enqueue(Target target, String subject, long generation, Rule rule) {
         Instant now = PlatformTimes.businessNow(clock);
         if (rule.expiresAt() != null && !rule.expiresAt().isAfter(now)) return Mono.empty();
         return database.sql("""
@@ -80,12 +83,17 @@ final class R2dbcArticleFolderCreation {
                 WHERE rule_id = :rule AND subject_id = '' AND article_id IN ('', :article) LIMIT 1 FOR UPDATE
                 """).bind("rule", rule.id()).bind("article", target.articleId()).mapValue(String.class).one().hasElement()
                 .flatMap(excluded -> excluded ? Mono.empty() : database.sql("""
+                        SELECT grant_id FROM arte_article_share_rule_grant WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND rule_id = :rule AND article_id = :article AND relation_generation = :generation LIMIT 1 FOR UPDATE
+                        """).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
+                        .bind("rule", rule.id()).bind("article", target.articleId()).bind("generation", generation)
+                        .mapValue(String.class).one().hasElement().flatMap(existing -> existing ? Mono.empty() : database.sql("""
                         INSERT INTO arte_article_share_job (id, tenant_id, workspace_id, rule_id, article_id, relation_generation,
                             rule_version, actor_id, accepted_at, next_attempt, attempts, state)
-                        VALUES (:id, :tenant, :space, :rule, :article, 0, :version, :subject, :now, :now, 0, 'PENDING')
+                        VALUES (:id, :tenant, :space, :rule, :article, :generation, :version, :subject, :now, :now, 0, 'PENDING')
                         """).bind("id", ids.nextId()).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
                         .bind("rule", rule.id()).bind("article", target.articleId()).bind("version", rule.version())
-                        .bind("subject", subject).bind("now", now).then());
+                        .bind("subject", subject).bind("generation", generation).bind("now", now).then()));
     }
 
     /**

@@ -39,6 +39,7 @@ import com.arte.core.application.access.DefaultResourceAccessService;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
+import com.arte.core.enums.collection.CollectionMemberOperation;
 import com.arte.core.enums.access.GrantSourceEnum;
 import com.arte.core.enums.access.GrantStateEnum;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
@@ -55,6 +56,7 @@ import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.access.ResourceType;
 import com.arte.core.pojo.collection.ResourceCollection;
+import com.arte.core.pojo.collection.CollectionMemberChange;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -99,6 +101,7 @@ import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
 import static com.arte.article.contract.ArticleOrganization.FOLDER_RESULT;
+import static com.arte.article.contract.ArticleOrganization.COLLECTION_RESULT;
 import static com.arte.article.application.ArticleCollectionService.COLLECTION_VIEW_RESULT;
 import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
@@ -130,7 +133,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final R2dbcArticleWriteAccess access;
     private final R2dbcArticleRevisionBindings bindings;
     private final R2dbcArticleRevisionProjections projections;
-    private final R2dbcArticleFolderCreation folders;
+    private final R2dbcArticleContainerSharing sharing;
     private final ArticleDocumentCodec codec;
     private final PublicOutboxStore outbox;
     private final PlatformJson json;
@@ -160,7 +163,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 organizationEnabled);
         this.bindings = new R2dbcArticleRevisionBindings(database, access, collaborationEnabled);
         this.projections = new R2dbcArticleRevisionProjections(database, searchEnabled, searchEnabled && elasticsearchEnabled, collaborationEnabled);
-        this.folders = new R2dbcArticleFolderCreation(database, ids, clock, organizationEnabled);
+        this.sharing = new R2dbcArticleContainerSharing(database, ids, clock, organizationEnabled);
         this.outbox = outbox;
         this.codec = codec;
         this.json = json;
@@ -191,13 +194,13 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         var receipt = savedSave(saved, digest, meta);
                         return access.requireRead(principal, new Target(scope, receipt.articleId()), snapshot).then(replayed(saved, receipt));
                     })
-                    .switchIfEmpty(Mono.defer(() -> folders.confirm(scope, input.folderId(), principal.subjectId(), input.sharingConfirmation())
+                    .switchIfEmpty(Mono.defer(() -> sharing.confirm(scope, ARTICLE_FOLDER, input.folderId(), principal.subjectId(), input.sharingConfirmation())
                             .flatMap(rules -> applyCreate(input, content, identity, digest, principal, snapshot, rules)))));
         }));
     }
 
     private Mono<CommandReceipt<SaveReceipt>> applyCreate(Create input, Document content, CommandIdentity identity, String digest,
-                                                          Principal principal, WorkspaceSnapshot snapshot, List<R2dbcArticleFolderCreation.Rule> rules) {
+                                                          Principal principal, WorkspaceSnapshot snapshot, List<R2dbcArticleContainerSharing.Rule> rules) {
         var meta = input.meta();
         Instant accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
@@ -220,7 +223,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .then(insertRevision(target, first, 1, subject, now, meta))
                 .then(projections.search(target, 1, now))
                 .then(Mono.defer(() -> registerCreated(target, ARTICLE, 1, principal, snapshot, new CommandMeta(operation, meta.traceId()))))
-                .then(folders.added(target, input.folderId(), subject, rules))
+                .then(sharing.addedToFolder(target, input.folderId(), subject, rules))
                 .then(bindings.bind(principal, snapshot, target, content, metadata, 1, 0, null))
                 .then(emitRevision(target, subject, "article:create", operation, 1, 1, now, meta))
                 .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, SAVE_RESULT_SCHEMA,
@@ -460,13 +463,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<CommandReceipt<CollectionView>> changeCollection(Target target, ResourceRef ref, CommandIdentity identity,
                                                                  CommandMeta meta, String digest, WorkspaceSnapshot snapshot, CollectionChange change) {
-        return scoped(target, """
-                        SELECT name, description, cover_ref, state, version, membership_version FROM arte_article_collection
-                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
-                        """).map((row, metadata) -> new CurrentCollection(new CollectionView(new ResourceCollection(target.scope(), ref, ARTICLE,
-                        row.get("name", String.class), row.get("description", String.class), row.get("version", Long.class),
-                        row.get("membership_version", Long.class)), row.get("cover_ref", String.class)), row.get("state", String.class))).one()
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(current -> {
+        return currentCollection(target, ref).flatMap(current -> {
                     var original = current.view();
                     var old = original.collection();
                     if (change.version() != old.version()) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
@@ -497,6 +494,16 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 });
     }
 
+    private Mono<CurrentCollection> currentCollection(Target target, ResourceRef ref) {
+        return scoped(target, """
+                        SELECT name, description, cover_ref, state, version, membership_version FROM arte_article_collection
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
+                        """).map((row, metadata) -> new CurrentCollection(new CollectionView(new ResourceCollection(target.scope(), ref, ARTICLE,
+                        row.get("name", String.class), row.get("description", String.class), row.get("version", Long.class),
+                        row.get("membership_version", Long.class)), row.get("cover_ref", String.class)), row.get("state", String.class))).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
     private Mono<Void> retireCollectionRules(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
                                              WorkspaceSnapshot snapshot, String operation, Instant now) {
         return scoped(target, """
@@ -504,12 +511,145 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         WHERE tenant_id = :tenant AND workspace_id = :space AND container_kind = :kind AND container_id = :article
                           AND mode = 'AUTOMATIC'
                         """).bind("kind", COLLECTION.value()).fetch().rowsUpdated().filter(count -> count > 0)
-                .flatMap(ignored -> access.advanceCollectionAcl(target.scope(), ref)).flatMap(aclVersion ->
+                .flatMap(ignored -> collectionSourceChanged(target, ref, identity, meta, snapshot, operation, now));
+    }
+
+    private Mono<Void> collectionSourceChanged(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
+                                               WorkspaceSnapshot snapshot, String operation, Instant now) {
+        return access.advanceCollectionAcl(target.scope(), ref).flatMap(aclVersion ->
                         bumpWorkspaceAccess(snapshot, meta)
                                 .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), "resource:source-changed",
                                         1, aclVersion, now, Map.of("resourceType", COLLECTION.value(), "resourceId", target.articleId(), "operationId", operation)))))
                                 .then(Mono.defer(() -> audit(target, identity.actorSubjectId(), "resource:source-changed", operation, now, meta))));
     }
+
+    @Override
+    public Mono<CommandReceipt<ResourceCollection>> changeCollectionMembers(Authentication auth, CollectionMemberChange change,
+                                                                             String sharingConfirmation) {
+        var scope = change.scope();
+        var collection = new Target(scope, change.collection().resourceId());
+        var meta = change.meta();
+        List<String> fields = new ArrayList<>(List.of(collection.articleId(), Long.toString(change.expectedMembershipVersion()), change.operation().name()));
+        for (var member : change.members()) {
+            if (!ARTICLE.equals(member.type())) throw new IllegalArgumentException("collection members must be articles");
+            fields.add(member.resourceId());
+        }
+        fields.add(sharingConfirmation);
+        String digest = DefaultCommandExecutor.digest(fields);
+        var actor = identities.requireCurrentActor(auth);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:collection:members", meta.operationKey());
+            return access.requireCollectionAction(principal, scope, change.collection(), COLLECTION_EDIT).flatMap(snapshot ->
+                    Flux.fromIterable(change.members()).concatMap(member -> access.requireRead(principal, new Target(scope, member.resourceId()), snapshot), 1)
+                            .then(receipts.findCurrent(identity)).flatMap(stored -> replayCollectionMembers(stored, meta, digest, change))
+                            .switchIfEmpty(Mono.defer(() -> applyCollectionMembers(collection, change, identity, digest, snapshot, sharingConfirmation))));
+        }));
+    }
+
+    private static Mono<CommandReceipt<ResourceCollection>> replayCollectionMembers(StoredCommandReceipt stored, CommandMeta meta,
+                                                                                   String digest, CollectionMemberChange change) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!COLLECTION_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof ResourceCollection collection) || !change.scope().equals(collection.scope())
+                || !change.collection().equals(collection.resource()) || receipt.resultVersion() != collection.membershipVersion()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return replayed(stored, collection);
+    }
+
+    private Mono<CommandReceipt<ResourceCollection>> applyCollectionMembers(Target target, CollectionMemberChange change, CommandIdentity identity,
+                                                                            String digest, WorkspaceSnapshot snapshot, String confirmation) {
+        var meta = change.meta();
+        return currentCollection(target, change.collection()).map(current -> current.view().collection()).flatMap(collection -> {
+            change.validateAgainst(collection);
+            return selectedRelations(target, change.members()).flatMap(existing -> {
+                var actual = change.membersToChange(existing.stream().map(row -> new ResourceRef(target.scope().tenantId(), ARTICLE, row.articleId())).toList());
+                Instant accepted = PlatformTimes.businessNow(clock);
+                String operation = ids.nextId();
+                if (actual.isEmpty()) return save(identity, digest, meta, operation, accepted, COLLECTION_RESULT, collection, collection.membershipVersion());
+                long next = Math.incrementExact(collection.membershipVersion());
+                var advance = scoped(target, """
+                        UPDATE arte_article_collection SET membership_version = :next
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND membership_version = :expected
+                        """).bind("next", next).bind("expected", collection.membershipVersion());
+                var rules = change.operation() == CollectionMemberOperation.ADD
+                        ? sharing.confirm(target.scope(), COLLECTION, target.articleId(), identity.actorSubjectId(), confirmation) : Mono.just(List.<R2dbcArticleContainerSharing.Rule>of());
+                return rules.flatMap(currentRules -> written(advance, meta).then(Mono.defer(() -> switch (change.operation()) {
+                    case ADD -> addCollectionMembers(target, actual, meta, identity.actorSubjectId(), accepted, currentRules);
+                    case REMOVE -> removeCollectionMembers(target, actual, identity, meta, snapshot, operation, accepted);
+                    case REORDER -> reorderCollectionMembers(target, actual, existing);
+                }))).then(Mono.defer(() -> emitContainer(target, identity, meta, identity.commandType(), operation, next, accepted)))
+                        .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, COLLECTION_RESULT,
+                                new ResourceCollection(collection.scope(), collection.resource(), collection.memberType(), collection.name(),
+                                        collection.description(), collection.version(), next), next)));
+            });
+        });
+    }
+
+    private Mono<List<CollectionRelation>> selectedRelations(Target target, List<ResourceRef> members) {
+        if (members.isEmpty()) return Mono.just(List.of());
+        return scoped(target, """
+                        SELECT article_id, sort_rank FROM arte_article_collection_item
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND collection_id = :article AND active_slot = 1
+                          AND article_id IN (:members) ORDER BY sort_rank, article_id FOR UPDATE
+                        """).bind("members", members.stream().map(ResourceRef::resourceId).toList())
+                .map((row, metadata) -> new CollectionRelation(row.get("article_id", String.class), row.get("sort_rank", Long.class)))
+                .all().collectList();
+    }
+
+    private Mono<Void> addCollectionMembers(Target target, List<ResourceRef> actual, CommandMeta meta, String actor, Instant now,
+                                            List<R2dbcArticleContainerSharing.Rule> rules) {
+        return scoped(target, """
+                        SELECT sort_rank FROM arte_article_collection_item
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND collection_id = :article AND active_slot = 1
+                        ORDER BY sort_rank DESC LIMIT 1 FOR UPDATE
+                        """).mapValue(Long.class).one().defaultIfEmpty(0L).flatMapMany(last -> Flux.fromIterable(actual).index().concatMap(indexed -> {
+                    String article = indexed.getT2().resourceId();
+                    long rank = Math.addExact(last, Math.incrementExact(indexed.getT1()));
+                    return scoped(target, """
+                                    SELECT relation_generation FROM arte_article_collection_item
+                                    WHERE tenant_id = :tenant AND workspace_id = :space AND collection_id = :article AND article_id = :member
+                                    ORDER BY relation_generation DESC LIMIT 1 FOR UPDATE
+                                    """).bind("member", article).mapValue(Long.class).one().defaultIfEmpty(0L).map(Math::incrementExact)
+                            .flatMap(generation -> written(scoped(target, """
+                                            INSERT INTO arte_article_collection_item (tenant_id, workspace_id, collection_id, article_id,
+                                                relation_generation, active_slot, sort_rank, added_by, added_at)
+                                            VALUES (:tenant, :space, :article, :member, :generation, 1, :rank, :actor, :now)
+                                            """).bind("member", article).bind("generation", generation).bind("rank", rank).bind("actor", actor).bind("now", now), meta)
+                                    .then(Mono.defer(() -> sharing.enqueue(new Target(target.scope(), article), actor, generation, rules))));
+                }, 1)).then();
+    }
+
+    private Mono<Void> removeCollectionMembers(Target target, List<ResourceRef> actual, CommandIdentity identity, CommandMeta meta,
+                                               WorkspaceSnapshot snapshot, String operation, Instant now) {
+        return Flux.fromIterable(actual).concatMap(member -> written(scoped(target, """
+                        UPDATE arte_article_collection_item SET active_slot = NULL
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND collection_id = :article AND article_id = :member AND active_slot = 1
+                        """).bind("member", member.resourceId()), meta), 1).then(scoped(target, """
+                        SELECT id FROM arte_article_share_rule WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND container_kind = :kind AND container_id = :article AND mode = 'AUTOMATIC' LIMIT 1 FOR UPDATE
+                        """).bind("kind", COLLECTION.value()).mapValue(String.class).one())
+                .flatMap(ignored -> collectionSourceChanged(target, new ResourceRef(target.scope().tenantId(), COLLECTION, target.articleId()),
+                        identity, meta, snapshot, operation, now)).then();
+    }
+
+    private Mono<Void> reorderCollectionMembers(Target target, List<ResourceRef> actual, List<CollectionRelation> original) {
+        return Flux.range(0, actual.size()).concatMap(index -> scoped(target, """
+                        UPDATE arte_article_collection_item SET sort_rank = :rank
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND collection_id = :article AND article_id = :member AND active_slot = 1
+                        """).bind("rank", original.get(index).rank()).bind("member", actual.get(index).resourceId()).then(), 1).then();
+    }
+
+    /**
+     * 集合中当前成员的文章标识和排序位置。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 10:28 ✾
+     */
+    private record CollectionRelation(String articleId, long rank) { }
 
     /**
      * 集合编辑或生命周期操作的期望版本及名称、描述、封面变更。
