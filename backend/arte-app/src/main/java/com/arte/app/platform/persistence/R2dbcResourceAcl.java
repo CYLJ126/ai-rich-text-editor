@@ -4,6 +4,7 @@ import com.arte.core.application.access.ResourceAclSupport;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.access.GrantSourceEnum;
+import com.arte.core.enums.access.GrantStateEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.Action;
@@ -11,6 +12,7 @@ import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceRef;
+import io.r2dbc.spi.Row;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
 
@@ -77,16 +79,52 @@ public final class R2dbcResourceAcl {
         return database.sql("""
                 SELECT id, resource_key, source_identity_digest, payload, version FROM arte_platform_resource_grant
                 WHERE resource_key = :key ORDER BY id LIMIT :limit FOR UPDATE
-                """).bind("key", key).bind("limit", MAX_GRANTS + 1).map((row, metadata) -> {
-            var grant = json.read(row.get("payload", String.class), ResourceGrant.class);
-            if (!ref.equals(grant.resource()) || !key.equals(row.get("resource_key", String.class))
-                    || !grant.id().equals(row.get("id", String.class)) || grant.version() != row.get("version", Long.class)
-                    || !resourceGrantSourceKey(grant).equals(row.get("source_identity_digest", String.class))) throw unavailable();
-            return grant;
-        }).all().collectList().map(grants -> {
+                """).bind("key", key).bind("limit", MAX_GRANTS + 1).map((row, metadata) -> grant(ref, key, row))
+                .all().collectList().map(grants -> {
             if (grants.size() > MAX_GRANTS) throw unavailable();
             return List.copyOf(grants);
         });
+    }
+
+    public Mono<ResourceGrant> currentGrant(ResourceRef ref, String id) {
+        String key = resourceKey(ref);
+        return database.sql("""
+                        SELECT id, resource_key, source_identity_digest, payload, version FROM arte_platform_resource_grant
+                        WHERE resource_key = :key AND id = :id FOR UPDATE
+                        """).bind("key", key).bind("id", id).map((row, metadata) -> grant(ref, key, row)).one();
+    }
+
+    private ResourceGrant grant(ResourceRef ref, String key, Row row) {
+        var grant = json.read(row.get("payload", String.class), ResourceGrant.class);
+        if (!ref.equals(grant.resource()) || !key.equals(row.get("resource_key", String.class))
+                || !grant.id().equals(row.get("id", String.class)) || grant.version() != row.get("version", Long.class)
+                || !resourceGrantSourceKey(grant).equals(row.get("source_identity_digest", String.class))) throw unavailable();
+        return grant;
+    }
+
+    public Mono<Void> revokeGrant(ResourceGrant grant) {
+        var next = new ResourceGrant(grant.id(), grant.resource(), grant.target(), grant.action(), GrantStateEnum.REVOKED, grant.expiresAt(),
+                grant.source(), grant.sourceOperationId(), grant.issuedBy(), grant.createdAt(), Math.incrementExact(grant.version()));
+        return database.sql("""
+                        UPDATE arte_platform_resource_grant SET payload = :payload, version = :next
+                        WHERE resource_key = :key AND id = :id AND version = :expected
+                        """).bind("key", resourceKey(grant.resource())).bind("id", grant.id()).bind("payload", json.write(next))
+                .bind("next", next.version()).bind("expected", grant.version()).fetch().rowsUpdated()
+                .filter(updated -> updated == 1).switchIfEmpty(Mono.error(R2dbcResourceAcl::conflict)).then();
+    }
+
+    public Mono<Long> advance(ResourceAccess old) {
+        var next = new ResourceAccess(old.resource(), old.ownership(), old.visibility(), Math.incrementExact(old.aclVersion()));
+        return database.sql("""
+                        UPDATE arte_platform_resource_access SET payload = :payload, acl_version = :next
+                        WHERE resource_key = :key AND acl_version = :expected
+                        """).bind("key", resourceKey(old.resource())).bind("payload", json.write(next))
+                .bind("next", next.aclVersion()).bind("expected", old.aclVersion()).fetch().rowsUpdated()
+                .filter(updated -> updated == 1).switchIfEmpty(Mono.error(R2dbcResourceAcl::conflict)).thenReturn(next.aclVersion());
+    }
+
+    private static PlatformException conflict() {
+        return new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, "resource-acl");
     }
 
     private static PlatformException unavailable() {

@@ -3044,10 +3044,11 @@ class R2dbcMySqlIT {
         var tenantManage = new ResourceGrant(RUN + "-tenant-model-manage", tenantRef,
                 new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), null), 0),
                 com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
-        var managedQueries = new com.arte.app.platform.ai.R2dbcModelAclQueries(db, transactions, identities, json, Clock.systemUTC());
-        var aclBeans = new StaticListableBeanFactory(Map.of("modelAclQueries", managedQueries));
+        var managedQueries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, Clock.systemUTC(),
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString());
+        var aclBeans = new StaticListableBeanFactory(Map.of("modelAclOperations", managedQueries));
         var http = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null, null,
-                aclBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclQueries.class));
+                aclBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class));
         var modelTarget = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, ref.type().value(), ref.resourceId());
         var getRequest = new com.arte.app.web.platform.ResourceAccessPayload.GetRequest(modelTarget);
         var listRequest = new com.arte.app.web.platform.ResourceAccessPayload.ListRequest(modelTarget, 2L, 1L);
@@ -3065,6 +3066,10 @@ class R2dbcMySqlIT {
         var check = store.requireUse(actor, binding, connection);
         var approvedBudget = new AiControlData.BudgetRules(scope, List.of(new AiControlData.BudgetPreset(rateRef, rate.inputPerMillion())), 0);
         var marker = prepareModelDispatchMarker(json, control, store, actor, binding, connection, release, resource, rate);
+        var revoke = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(new CommandMeta(RUN + "-workspace-model-revoke", RUN),
+                scope, ref, manage.id(), 0, 0);
+        var revokeTenant = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(new CommandMeta(RUN + "-tenant-model-revoke", RUN),
+                scope, tenantRef, tenantManage.id(), 0, 0);
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 seedRenameWorkspace(scope, subject, json)
                         .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
@@ -3138,6 +3143,14 @@ class R2dbcMySqlIT {
                                 """).bind("id", grant.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(grant))
                                 .bind("payload", json.write(grant)).then())
                         .then(marker)
+                        .then(managedQueries.revoke(authentication, revoke).doOnNext(applied -> assertEquals(1L, applied.resultVersion())))
+                        .then(managedQueries.revoke(authentication, revoke).doOnNext(replayed -> assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery())))
+                        .then(db.sql("SELECT payload FROM arte_platform_resource_grant WHERE id = :id").bind("id", manage.id())
+                                .mapValue(String.class).one().doOnNext(payload -> assertEquals(GrantStateEnum.REVOKED, json.read(payload, ResourceGrant.class).state())))
+                        .then(check.doOnNext(result -> assertEquals(publication, result)))
+                        .then(managedQueries.revoke(authentication, revokeTenant).doOnNext(applied -> assertEquals(1L, applied.resultVersion())))
+                        .then(db.sql("SELECT acl_version FROM arte_platform_resource_access WHERE resource_key = :key")
+                                .bind("key", PlatformJson.resourceKey(tenantRef)).mapValue(Long.class).one().doOnNext(saved -> assertEquals(1L, saved)))
                         .then(Mono.error(new IllegalStateException("rollback model publication fixture")))).block(FIXTURE_DEADLINE));
         assertEquals("rollback model publication fixture", rollback.getMessage());
         assertEquals(0L, countOrganizationRows("arte_ai_model_resource", "resource_key", resourceKey));

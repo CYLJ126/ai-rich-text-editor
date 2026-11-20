@@ -187,7 +187,7 @@ public final class R2dbcModelDispatchEligibility {
     }
 
     private Mono<ModelResource> model(ResourceRef ref) {
-        return R2dbcModelAclQueries.currentModel(database, json, ref)
+        return R2dbcModelAclOperations.currentModel(database, json, ref)
                 .onErrorMap(PlatformException.class, failure -> unavailable())
                 .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::unavailable));
     }

@@ -1,6 +1,6 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.app.platform.ai.R2dbcModelAclQueries;
+import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.PlatformHttpViews;
@@ -65,7 +65,7 @@ public class ResourceAccessController {
     private final AuthorizationService authorization;
     private final ObjectProvider<ArticleRevisionCommands> articles;
     private final ObjectProvider<ArticleWritingQueries> articleQueries;
-    private final ObjectProvider<R2dbcModelAclQueries> modelQueries;
+    private final ObjectProvider<R2dbcModelAclOperations> models;
 
     public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization) {
@@ -76,13 +76,13 @@ public class ResourceAccessController {
     public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                     ObjectProvider<ArticleRevisionCommands> articles, ObjectProvider<ArticleWritingQueries> articleQueries,
-                                    ObjectProvider<R2dbcModelAclQueries> modelQueries) {
+                                    ObjectProvider<R2dbcModelAclOperations> models) {
         this.executor = executor;
         this.resources = resources;
         this.authorization = authorization;
         this.articles = articles;
         this.articleQueries = articleQueries;
-        this.modelQueries = modelQueries;
+        this.models = models;
     }
 
     /**
@@ -93,7 +93,7 @@ public class ResourceAccessController {
         var scope = request.target().scope();
         var ref = request.target().ref();
         var article = articleQueries(ref);
-        var model = modelQueries(ref);
+        var model = modelAcl(ref);
         Mono<AccessView> result;
         if (article != null) {
             result = article.managedResourceAccess(auth, new Container(scope, ref));
@@ -115,7 +115,7 @@ public class ResourceAccessController {
         var ref = request.target().ref();
         var page = new PageQuery(request.current(), request.size());
         var article = articleQueries(ref);
-        var model = modelQueries(ref);
+        var model = modelAcl(ref);
         Mono<PageResult<GrantView>> result;
         if (article != null) {
             result = article.shareGrants(auth, new Container(scope, ref), page, false);
@@ -150,8 +150,16 @@ public class ResourceAccessController {
                                                                          @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         ResourceAccessCommands.RevokeGrant command = new ResourceAccessCommands.RevokeGrant(meta(key, http), request.target().scope(), request.target().ref(),
                 request.grantId(), request.expectedAclVersion(), request.expectedGrantVersion());
-        var reactive = articleCommands(command.resource());
-        var receipt = reactive == null ? executor.call(auth, actor -> resources.revoke(actor, command)) : reactive.revokeShare(auth, command, false);
+        var article = articleCommands(command.resource());
+        var model = modelAcl(command.resource());
+        Mono<CommandReceipt<Void>> receipt;
+        if (article != null) {
+            receipt = article.revokeShare(auth, command, false);
+        } else if (model != null) {
+            receipt = model.revoke(auth, command);
+        } else {
+            receipt = executor.call(auth, actor -> resources.revoke(actor, command));
+        }
         return receipt
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
@@ -211,8 +219,8 @@ public class ResourceAccessController {
         return articleQueries != null && articleResource(ref) ? articleQueries.getIfAvailable() : null;
     }
 
-    private R2dbcModelAclQueries modelQueries(ResourceRef ref) {
-        return modelQueries != null && MODEL.equals(ref.type()) ? modelQueries.getIfAvailable() : null;
+    private R2dbcModelAclOperations modelAcl(ResourceRef ref) {
+        return models != null && MODEL.equals(ref.type()) ? models.getIfAvailable() : null;
     }
 
     private static boolean articleResource(ResourceRef ref) {
