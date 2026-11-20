@@ -5166,6 +5166,8 @@ class R2dbcMySqlIT {
                 com.arte.core.constant.platform.PlatformActions.MODEL_USE, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
         var manage = new ResourceGrant(RUN + "-model-manage", ref, grant.target(),
                 com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var read = new ResourceGrant(RUN + "-model-read", ref, grant.target(), PlatformActions.MODEL_READ,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
         var tenantRef = new ResourceRef(scope.tenantId(), ref.type(), RUN + "-tenant-model");
         var tenantOwnership = new ResourceOwnership(ResourceOwnershipTypeEnum.TENANT, scope.tenantId(), null);
         var tenantResource = new ModelResource(tenantRef, tenantOwnership, "Tenant fixture", subject, ModelResource.State.PUBLISHED,
@@ -5182,6 +5184,9 @@ class R2dbcMySqlIT {
         var http = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null, null,
                 aclBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), null);
         var modelTarget = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, ref.type().value(), ref.resourceId());
+        var modelHttp = new com.arte.app.web.controller.platform.ModelResourceController(null, null, null, managedQueries);
+        var modelRequest = new com.arte.app.web.platform.ModelResourcePayload.GetRequest(scope, ref.resourceId());
+        var versionsRequest = new com.arte.app.web.platform.ModelResourcePayload.VersionsRequest(scope, ref.resourceId(), 1L, 1L);
         var getRequest = new com.arte.app.web.platform.ResourceAccessPayload.GetRequest(modelTarget);
         var listRequest = new com.arte.app.web.platform.ResourceAccessPayload.ListRequest(modelTarget, 2L, 1L);
         var authentication = authentication(actorCreatedAt, "user:list");
@@ -5252,6 +5257,29 @@ class R2dbcMySqlIT {
                                     assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());
                                     return Mono.empty();
                                 }))
+                        .then(modelHttp.getModelResource(authentication, modelRequest, locale).doOnNext(unexpected -> fail("Model use cannot read managed details"))
+                                .onErrorResume(PlatformException.class, failure -> {
+                                    assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());
+                                    return Mono.empty();
+                                }))
+                        .then(db.sql("""
+                                INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                VALUES (:id, :key, :source, :payload, 0)
+                                """).bind("id", read.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(read))
+                                .bind("payload", json.write(read)).then())
+                        .then(modelHttp.getModelResource(authentication, modelRequest, locale).doOnNext(result -> {
+                            assertEquals(ref.resourceId(), result.getData().resourceId());
+                            assertEquals(List.of("model:read", "model:use"), result.getData().allowedActions());
+                        }))
+                        .then(modelHttp.listModelResourceVersions(authentication, versionsRequest, locale).doOnNext(result -> {
+                            assertEquals(1L, result.getData().total());
+                            assertEquals(binding.definition(), result.getData().records().getFirst().binding());
+                        }))
+                        .then(managedQueries.managedVersions(authentication, scope, ref, new PageQuery(2, 1)).doOnNext(result -> {
+                            assertEquals(1L, result.total());
+                            assertTrue(result.records().isEmpty());
+                        }))
+                        .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", read.id()).then())
                         .then(db.sql("""
                                 INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
                                 VALUES (:id, :key, :source, :payload, 0)

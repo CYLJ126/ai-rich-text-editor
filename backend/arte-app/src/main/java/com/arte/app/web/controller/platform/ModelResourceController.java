@@ -5,6 +5,7 @@ import com.arte.ainew.api.model.ModelResourceService;
 import com.arte.ainew.pojo.control.AiEntitlement;
 import com.arte.ainew.pojo.model.ModelPublication;
 import com.arte.ainew.pojo.model.ModelResourceCommands;
+import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.ModelResourcePayload;
 import com.arte.app.web.platform.ModelResourcePayload.*;
@@ -18,6 +19,7 @@ import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -45,11 +47,19 @@ public class ModelResourceController {
     private final PlatformAuthenticatedExecutor executor;
     private final ModelResourceService models;
     private final ModelAclMigrationService migration;
+    private final R2dbcModelAclOperations queries;
 
     public ModelResourceController(PlatformAuthenticatedExecutor executor, ModelResourceService models, ModelAclMigrationService migration) {
+        this(executor, models, migration, null);
+    }
+
+    @Autowired
+    public ModelResourceController(PlatformAuthenticatedExecutor executor, ModelResourceService models, ModelAclMigrationService migration,
+                                  R2dbcModelAclOperations queries) {
         this.executor = executor;
         this.models = models;
         this.migration = migration;
+        this.queries = queries;
     }
 
     /**
@@ -75,9 +85,11 @@ public class ModelResourceController {
 
     @PostMapping("/getModelResource")
     public Mono<ResultContext<Resource>> getModelResource(Authentication auth, @Valid @RequestBody GetRequest request, Locale locale) {
-        return executor.call(auth, actor -> Resource.from(models.get(actor, request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId())))
-                        .withActions(models.actions(actor, request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()))))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
+        var result = queries == null ? executor.call(auth, actor -> Resource.from(models.get(actor, request.scope(), ref))
+                .withActions(models.actions(actor, request.scope(), ref)))
+                : queries.managedModel(auth, request.scope(), ref).map(value -> Resource.from(value.resource()).withActions(value.actions()));
+        return result.map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     /**
@@ -85,9 +97,11 @@ public class ModelResourceController {
      */
     @PostMapping("/listModelResourceVersions")
     public Mono<ResultContext<PageResult<Version>>> listModelResourceVersions(Authentication auth, @Valid @RequestBody VersionsRequest request, Locale locale) {
-        return executor.call(auth, actor -> PlatformHttpViews.page(models.versions(actor, request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()),
-                        new PageQuery(request.current(), request.size())), Version::from))
-                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+        var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
+        var page = new PageQuery(request.current(), request.size());
+        var result = queries == null ? executor.call(auth, actor -> models.versions(actor, request.scope(), ref, page))
+                : queries.managedVersions(auth, request.scope(), ref, page);
+        return result.map(value -> ResultContext.success(PlatformHttpViews.page(value, Version::from), ResultCodeEnum.SUCCESS, locale));
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ainew.pojo.model.ModelResource;
+import com.arte.ainew.pojo.model.ModelResourceVersion;
 import com.arte.ainew.pojo.model.ModelSharingPolicy;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -44,9 +45,11 @@ import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.platform.AuthorizationVersions;
+import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.r2dbc.spi.Row;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -68,8 +71,13 @@ import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
+import static com.arte.core.constant.platform.PlatformActions.MODEL_DISABLE;
+import static com.arte.core.constant.platform.PlatformActions.MODEL_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.MODEL_PUBLISH;
+import static com.arte.core.constant.platform.PlatformActions.MODEL_READ;
 import static com.arte.core.constant.platform.PlatformActions.MODEL_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
+import static com.arte.core.constant.platform.PlatformActions.MODEL_VALIDATE;
 import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RESOURCE_GOVERN;
 import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
@@ -85,6 +93,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
         havingValue = "true")
 public final class R2dbcModelAclOperations {
     private static final DefaultActionRegistry ACTIONS = DefaultActionRegistry.standard();
+    private static final List<Action> MANAGEMENT_ACTIONS = List.of(MODEL_READ, MODEL_EDIT, MODEL_VALIDATE, MODEL_PUBLISH, MODEL_DISABLE, MODEL_USE);
     private final DatabaseClient database;
     private final PlatformJson json;
     private final Clock clock;
@@ -124,6 +133,82 @@ public final class R2dbcModelAclOperations {
             var page = grants.stream().skip(offset).limit(query.size()).map(DefaultResourceAccessService::view).toList();
             return new PageResult<>(query.current(), query.size(), grants.size(), page);
         });
+    }
+
+    public Mono<ManagedModel> managedModel(Authentication authentication, Scope scope, ResourceRef ref) {
+        return transactions.required(() -> readManagementModel(authentication, scope, ref, true));
+    }
+
+    public Mono<PageResult<ModelResourceVersion>> managedVersions(Authentication authentication, Scope scope, ResourceRef ref, PageQuery page) {
+        return transactions.required(() -> readManagementModel(authentication, scope, ref, false).then(Mono.defer(() -> versions(ref, page))));
+    }
+
+    private Mono<ManagedModel> readManagementModel(Authentication authentication, Scope scope, ResourceRef ref, boolean includeActions) {
+        return identities.requireCurrentActor(authentication).flatMap(current -> workspaces.currentSnapshot(current.actor().principal(), scope)
+                .flatMap(snapshot -> currentModel(database, json, ref).filter(model -> scope.equals(model.managementScope()))
+                        .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
+                        .flatMap(model -> currentAccess(model).flatMap(root -> acl.currentGrants(ref).flatMap(grants ->
+                                requireModelAction(model, root, snapshot, grants, MODEL_READ)
+                                        .then(includeActions ? modelActions(model, root, snapshot, grants) : Mono.just(List.<String>of()))
+                                        .map(actions -> new ManagedModel(model, actions)))))));
+    }
+
+    private Mono<List<String>> modelActions(ModelResource model, ResourceAccess root, WorkspaceSnapshot snapshot, List<ResourceGrant> grants) {
+        return Flux.fromIterable(MANAGEMENT_ACTIONS).concatMap(action -> requireModelAction(model, root, snapshot, grants, action)
+                .thenReturn(action.value()).onErrorResume(PlatformException.class, failure ->
+                        failure.getCode() == PlatformErrorCodeEnum.ACCESS_DENIED || failure.getCode() == PlatformErrorCodeEnum.POLICY_DENIED
+                                ? Mono.empty() : Mono.error(failure)), 1).collectList().map(List::copyOf);
+    }
+
+    private Mono<Void> requireModelAction(ModelResource model, ResourceAccess root, WorkspaceSnapshot snapshot, List<ResourceGrant> grants, Action action) {
+        var policy = ResourceAclSupport.policy(action, snapshot, false);
+        var decision = policy == AccessReasonEnum.ALLOWED ? grantDecision(model, root, snapshot, action, grants, true)
+                : Mono.just(denied(policy));
+        return decision.flatMap(verified -> verified.allowed() ? Mono.empty() : Mono.error(error(switch (verified.reason()) {
+            case NOT_FOUND -> PlatformErrorCodeEnum.NOT_FOUND;
+            case UNKNOWN_ACTION -> PlatformErrorCodeEnum.UNKNOWN_ACTION;
+            case POLICY_DENIED -> PlatformErrorCodeEnum.POLICY_DENIED;
+            case LIFECYCLE_DENIED -> PlatformErrorCodeEnum.SPACE_READ_ONLY;
+            case TENANT_INACTIVE -> PlatformErrorCodeEnum.TENANT_INACTIVE;
+            case AUTHORITY_UNAVAILABLE -> PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE;
+            default -> PlatformErrorCodeEnum.ACCESS_DENIED;
+        })));
+    }
+
+    private Mono<PageResult<ModelResourceVersion>> versions(ResourceRef ref, PageQuery page) {
+        var key = resourceKey(ref);
+        return database.sql("""
+                        SELECT binding_key FROM arte_ai_model_version WHERE resource_key = :key ORDER BY binding_key LIMIT 10001 FOR UPDATE
+                        """).bind("key", key).mapValue(String.class).all().count().flatMap(total -> {
+            if (total > 10000) return Mono.error(new IllegalStateException("Model version scan limit exceeded"));
+            return database.sql("""
+                            SELECT binding_key, resource_key, tenant_id, binding_id, binding_version, snapshot_digest, payload
+                            FROM arte_ai_model_version WHERE resource_key = :key ORDER BY binding_key LIMIT :size OFFSET :offset FOR UPDATE
+                            """).bind("key", key).bind("size", page.size()).bind("offset", Math.multiplyExact(page.current() - 1, page.size()))
+                    .map((row, metadata) -> version(ref, key, row)).all().collectList()
+                    .map(versions -> new PageResult<>(page.current(), page.size(), total, versions));
+        });
+    }
+
+    private ModelResourceVersion version(ResourceRef ref, String key, Row row) {
+        var version = json.read(row.get("payload", String.class), ModelResourceVersion.class);
+        var binding = new DefinitionRef("binding", row.get("binding_id", String.class), row.get("binding_version", String.class));
+        String bindingKey = DefaultCommandExecutor.digest(List.of(ref.tenantId(), binding.type(), binding.id(), binding.version()));
+        if (!ref.equals(version.resource()) || !version.publication().binding().definition().equals(binding)
+                || !bindingKey.equals(row.get("binding_key", String.class)) || !ref.tenantId().equals(row.get("tenant_id", String.class))
+                || !key.equals(row.get("resource_key", String.class)) || !PlatformJson.modelVersionDigest(version).equals(row.get("snapshot_digest", String.class))) {
+            throw new PlatformException(PlatformErrorCodeEnum.IDENTITY_CONFLICT, "model-definition");
+        }
+        return version;
+    }
+
+    /**
+     * 模型管理页的资源与当前可展示的动作。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 21:30 ✾
+     */
+    public record ManagedModel(ModelResource resource, List<String> actions) {
     }
 
     public Mono<List<AccessDecision>> check(Authentication authentication, List<AccessRequest> requests) {
@@ -166,18 +251,19 @@ public final class R2dbcModelAclOperations {
     private Mono<AccessDecision> checkDecision(ModelResource model, ResourceAccess root, WorkspaceSnapshot snapshot, Action action) {
         var policy = ResourceAclSupport.policy(action, snapshot, false);
         if (policy != AccessReasonEnum.ALLOWED) return Mono.just(denied(policy));
-        return acl.grants(root.resource(), false).flatMap(grants -> {
-            if (!allowed(root, snapshot, grants, action)) {
-                return Mono.just(denied(AccessReasonEnum.ACTION_NOT_GRANTED));
-            }
-            if (!MODEL_USE.equals(action)) return Mono.just(verified(model, root, snapshot));
-            if (model.state() != ModelResource.State.PUBLISHED) return Mono.just(denied(AccessReasonEnum.DOMAIN_DENIED));
-            if (model.ownership().workspaceId() == null) {
-                return modelScopeAllows(model, snapshot.workspace().scope(), false)
-                        .map(allowed -> allowed ? verified(model, root, snapshot) : denied(AccessReasonEnum.DOMAIN_DENIED));
-            }
-            return Mono.just(verified(model, root, snapshot));
-        });
+        return acl.grants(root.resource(), false).flatMap(grants -> grantDecision(model, root, snapshot, action, grants, false));
+    }
+
+    private Mono<AccessDecision> grantDecision(ModelResource model, ResourceAccess root, WorkspaceSnapshot snapshot, Action action,
+                                              List<ResourceGrant> grants, boolean lock) {
+        if (!allowed(root, snapshot, grants, action)) return Mono.just(denied(AccessReasonEnum.ACTION_NOT_GRANTED));
+        if (!MODEL_USE.equals(action)) return Mono.just(verified(model, root, snapshot));
+        if (model.state() != ModelResource.State.PUBLISHED) return Mono.just(denied(AccessReasonEnum.DOMAIN_DENIED));
+        if (model.ownership().workspaceId() == null) {
+            return modelScopeAllows(model, snapshot.workspace().scope(), lock)
+                    .map(allowed -> allowed ? verified(model, root, snapshot) : denied(AccessReasonEnum.DOMAIN_DENIED));
+        }
+        return Mono.just(verified(model, root, snapshot));
     }
 
     private AccessDecision verified(ModelResource model, ResourceAccess root, WorkspaceSnapshot snapshot) {
