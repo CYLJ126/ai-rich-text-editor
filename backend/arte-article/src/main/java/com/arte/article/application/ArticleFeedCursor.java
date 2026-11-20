@@ -33,7 +33,7 @@ public final class ArticleFeedCursor {
         this(null);
     }
 
-    ArticleFeedCursor(String configuredKey) {
+    public ArticleFeedCursor(String configuredKey) {
         byte[] bytes;
         if (configuredKey == null || configuredKey.isBlank()) {
             bytes = new byte[32];
@@ -64,12 +64,12 @@ public final class ArticleFeedCursor {
         return new ScoreCursor(score, fields[1]);
     }
 
-    String encodeAuthor(String author, String subject, List<Scope> filters) {
+    public String encodeAuthor(String author, String subject, List<Scope> filters) {
         String position = Base64.getUrlEncoder().encodeToString(author.getBytes(StandardCharsets.UTF_8));
         return encode(position, "author", subject, filters);
     }
 
-    String decodeAuthor(String encoded, String subject, List<Scope> filters) {
+    public String decodeAuthor(String encoded, String subject, List<Scope> filters) {
         if (encoded == null) return null;
         String[] fields = decodeFields(encoded, subject, filters);
         return new String(Base64.getUrlDecoder().decode(fields[0]), StandardCharsets.UTF_8);

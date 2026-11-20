@@ -32,6 +32,10 @@ import com.arte.article.contract.ArticleCollaboration.ItemSelection;
 import com.arte.article.contract.ArticleCollaboration.Export;
 import com.arte.article.contract.ArticleCollaboration.ExportFormat;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
+import com.arte.article.contract.ArticleSearch.AuthorOption;
+import com.arte.article.contract.ArticleSearch.AuthorOptions;
+import com.arte.article.contract.ArticleSearch.AuthorsQuery;
+import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Notice;
 import com.arte.article.contract.ArticleSearch.Notices;
 import com.arte.article.contract.ArticleSearch.Status;
@@ -113,6 +117,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -155,6 +160,12 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private static final int TRASH_BATCH = 100;
     private static final int FEED_BATCH = 100;
     private static final int FEED_SCAN_BATCHES = 10;
+    private static final int SEARCH_BATCH = 50;
+    private static final int SEARCH_SCAN_BATCHES = 8;
+    private static final String SEARCH_CATALOG = """
+             AND EXISTS (SELECT 1 FROM arte_article_location l WHERE l.tenant_id = d.tenant_id AND l.workspace_id = d.workspace_id
+                         AND l.article_id = d.id AND l.folder_id = :catalog)
+            """;
     private static final int CATALOG_BATCH = 100;
     private static final int CATALOG_SCAN_BATCHES = 5;
     private final DatabaseClient database;
@@ -169,22 +180,25 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private final ArticleFeedCursor folderCursors = new ArticleFeedCursor();
     private final ArticleFeedCursor feedCursors = new ArticleFeedCursor();
     private final ArticleFeedCursor catalogCursors = new ArticleFeedCursor();
+    private final ArticleFeedCursor searchCursors;
 
     public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json, boolean canvasEnabled) {
-        this(database, transactions, identities, receipts, articles, json, canvasEnabled, false);
+        this(database, transactions, identities, receipts, articles, json, canvasEnabled, false, null);
     }
 
     @Autowired
     public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
                                        @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled, Environment environment) {
-        this(database, transactions, identities, receipts, articles, json, canvasEnabled, ArticleTagConfiguration.enabled(environment));
+        this(database, transactions, identities, receipts, articles, json, canvasEnabled, ArticleTagConfiguration.enabled(environment),
+                environment.getProperty("arte.article.search.enabled", Boolean.class, false)
+                        ? environment.getProperty("arte.article.search.cursor-key") : null);
     }
 
     private R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                         R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
-                                        boolean canvasEnabled, boolean publicTags) {
+                                        boolean canvasEnabled, boolean publicTags, String searchCursorKey) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
@@ -194,6 +208,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         this.canvases = new R2dbcArticleCanvasWriteStore(database, json);
         this.canvasEnabled = canvasEnabled;
         this.publicTags = publicTags;
+        this.searchCursors = new ArticleFeedCursor(searchCursorKey);
     }
 
     @Override
@@ -232,16 +247,9 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
 
     private Mono<Feed> feedPage(Principal principal, HomeQuery query, FeedView view, String tag, TagSelection selection,
                                 String cursorSubject, ArticleJdbcStore.Cursor after, int batch, List<Summary> selected) {
-        return feedCandidates(query, view, principal.subjectId(), tag, selection, after).flatMap(rows -> {
+        return feedCandidates(query.workspaceFilters(), view, principal.subjectId(), tag, selection, null, after, FEED_BATCH).flatMap(rows -> {
             if (rows.isEmpty()) return feedResult(selected, null);
-            var scopes = rows.stream().map(row -> row.summary().scope()).collect(Collectors.toUnmodifiableSet());
-            return articles.displayWorkspaces(principal, scopes)
-                    .flatMap(snapshots -> Flux.fromIterable(rows).concatMap(row -> {
-                        var target = new Target(row.summary().scope(), row.summary().articleId());
-                        return snapshots.getOrDefault(target.scope(), Mono.empty())
-                                .flatMap(snapshot -> articles.requireReadInSnapshot(principal, target, snapshot).thenReturn(row))
-                                .onErrorResume(PlatformException.class, ignored -> Mono.empty());
-                    }, 1).take(query.limit() - selected.size()).collectList())
+            return readableFeed(principal, rows).take(query.limit() - selected.size()).collectList()
                     .flatMap(readable -> {
                         readable.forEach(row -> selected.add(row.summary()));
                         boolean filled = selected.size() == query.limit();
@@ -257,8 +265,18 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         });
     }
 
-    private Mono<List<FeedCandidate>> feedCandidates(HomeQuery query, FeedView view, String subject, String tag, TagSelection selection,
-                                                      ArticleJdbcStore.Cursor after) {
+    private Flux<FeedCandidate> readableFeed(Principal principal, List<FeedCandidate> rows) {
+        var scopes = rows.stream().map(row -> row.summary().scope()).collect(Collectors.toUnmodifiableSet());
+        return articles.displayWorkspaces(principal, scopes).flatMapMany(snapshots -> Flux.fromIterable(rows).concatMap(row -> {
+            var target = new Target(row.summary().scope(), row.summary().articleId());
+            return snapshots.getOrDefault(target.scope(), Mono.empty())
+                    .flatMap(snapshot -> articles.requireReadInSnapshot(principal, target, snapshot).thenReturn(row))
+                    .onErrorResume(PlatformException.class, ignored -> Mono.empty());
+        }, 1));
+    }
+
+    private Mono<List<FeedCandidate>> feedCandidates(List<Scope> scopes, FeedView view, String subject, String tag, TagSelection selection,
+                                                      Filters filters, ArticleJdbcStore.Cursor after, int limit) {
         String order = switch (view) {
             case RECENT -> "p.read_at";
             case FAVORITES -> "p.favorite_at";
@@ -280,16 +298,22 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
             sql.append(" AND d.tenant_id = :tagTenant AND d.workspace_id = :tagWorkspace").append(feedTagPredicate("t.id = :tagId"));
         }
         if (tag != null) sql.append(feedTagPredicate("t.normalized_name = :tagName"));
-        if (!query.workspaceFilters().isEmpty()) sql.append(" AND (d.tenant_id, d.workspace_id) IN (:scopes)");
+        String author = filters == null ? null : filters.author();
+        String catalog = filters == null ? null : filters.catalogId();
+        if (author != null) sql.append(" AND d.author_display = :author");
+        if (catalog != null) sql.append(SEARCH_CATALOG);
+        if (!scopes.isEmpty()) sql.append(" AND (d.tenant_id, d.workspace_id) IN (:scopes)");
         if (after != null) sql.append(" AND (").append(order).append(" < :time OR (")
                 .append(order).append(" = :time AND d.id < :afterId))");
         sql.append(" ORDER BY ").append(order).append(" DESC, d.id DESC LIMIT :limit");
-        var statement = database.sql(sql.toString()).bind("limit", FEED_BATCH);
+        var statement = database.sql(sql.toString()).bind("limit", limit);
         if (personal || view == FeedView.CREATED || view == FeedView.SHARED) statement = statement.bind("actor", subject);
         if (selection != null) statement = statement.bind("tagTenant", selection.scope().tenantId()).bind("tagWorkspace", selection.scope().workspaceId())
                 .bind("tagId", selection.tagId());
         if (tag != null) statement = statement.bind("tagName", tag);
-        if (!query.workspaceFilters().isEmpty()) statement = statement.bind("scopes", query.workspaceFilters().stream()
+        if (author != null) statement = statement.bind("author", author);
+        if (catalog != null) statement = statement.bind("catalog", catalog);
+        if (!scopes.isEmpty()) statement = statement.bind("scopes", scopes.stream()
                 .map(scope -> new Object[]{scope.tenantId(), scope.workspaceId()}).toList());
         if (after != null) statement = statement.bind("time", after.updatedAt()).bind("afterId", after.articleId());
         return statement.map((row, metadata) -> new FeedCandidate(new Summary(
@@ -297,6 +321,81 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                 row.get("title", String.class), row.get("author_display", String.class), row.get("updated_by", String.class),
                 row.get("version", Long.class), row.get("current_revision", Long.class), row.get("updated_at", Instant.class), null),
                 row.get("feed_time", Instant.class))).all().collectList();
+    }
+
+    @Override
+    public Mono<AuthorOptions> searchAuthors(Authentication auth, AuthorsQuery query) {
+        return displayRead(auth, principal -> {
+            String catalog = query.catalogId();
+            var scopes = catalog == null ? Mono.just(query.workspaceFilters())
+                    : searchableCatalog(principal, query.workspaceFilters(), catalog).map(List::of);
+            return scopes.flatMap(filters -> {
+                if (query.author() != null) {
+                    return authorOption(principal, filters, catalog, query.author()).map(option -> new AuthorOptions(List.of(option), null))
+                            .defaultIfEmpty(new AuthorOptions(List.of(), null));
+                }
+                String binding = DefaultCommandExecutor.digest(List.of("article-authors", principal.subjectId(),
+                        Objects.toString(catalog, ""), query.keyword()));
+                String after = searchCursors.decodeAuthor(query.cursor(), binding, filters);
+                return authorPage(principal, query, filters, query.keyword().toLowerCase(Locale.ROOT), binding, after, 0, new ArrayList<>());
+            });
+        });
+    }
+
+    private Mono<Scope> searchableCatalog(Principal principal, List<Scope> scopes, String catalog) {
+        return database.sql("SELECT tenant_id, workspace_id FROM arte_article_folder WHERE id = :id AND state = 'ACTIVE'")
+                .bind("id", catalog).map((row, metadata) -> new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)))
+                .first().filter(scope -> scopes.isEmpty() || scopes.contains(scope))
+                .flatMap(scope -> articles.displayWorkspaces(principal, Set.of(scope))
+                        .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
+                        .flatMap(snapshot -> articles.requireFolderReadInSnapshot(principal, new Target(scope, catalog), snapshot).thenReturn(scope)))
+                .onErrorResume(PlatformException.class, ignored -> Mono.empty()).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private Mono<AuthorOptions> authorPage(Principal principal, AuthorsQuery query, List<Scope> scopes, String keyword, String binding,
+                                           String after, int batch, List<AuthorOption> selected) {
+        return authorCandidates(scopes, query.catalogId(), after).flatMap(candidates -> Flux.fromIterable(candidates)
+                .concatMap(author -> authorOption(principal, scopes, query.catalogId(), author), 1)
+                .filter(option -> option.label().toLowerCase(Locale.ROOT).contains(keyword) || option.value().toLowerCase(Locale.ROOT).contains(keyword))
+                .take(query.limit() - selected.size()).collectList().flatMap(options -> {
+                    selected.addAll(options);
+                    boolean filled = selected.size() == query.limit();
+                    boolean fullBatch = candidates.size() == SEARCH_BATCH;
+                    if (candidates.isEmpty()) return Mono.just(new AuthorOptions(List.copyOf(selected), null));
+                    String last = filled ? selected.getLast().value() : candidates.getLast();
+                    if (!filled && fullBatch && (!keyword.isEmpty() || batch + 1 < SEARCH_SCAN_BATCHES)) {
+                        return authorPage(principal, query, scopes, keyword, binding, last, batch + 1, selected);
+                    }
+                    String next = fullBatch || filled && !last.equals(candidates.getLast()) ? searchCursors.encodeAuthor(last, binding, scopes) : null;
+                    return Mono.just(new AuthorOptions(List.copyOf(selected), next));
+                }));
+    }
+
+    private Mono<List<String>> authorCandidates(List<Scope> scopes, String catalog, String after) {
+        var sql = new StringBuilder("SELECT DISTINCT d.author_display FROM arte_article_document d WHERE d.state = 'ACTIVE' AND d.author_display <> ''");
+        if (catalog != null) sql.append(SEARCH_CATALOG);
+        if (!scopes.isEmpty()) sql.append(" AND (d.tenant_id, d.workspace_id) IN (:scopes)");
+        if (after != null) sql.append(" AND d.author_display > :after");
+        var query = database.sql(sql.append(" ORDER BY d.author_display LIMIT :limit").toString()).bind("limit", SEARCH_BATCH);
+        if (catalog != null) query = query.bind("catalog", catalog);
+        if (!scopes.isEmpty()) query = query.bind("scopes", scopes.stream().map(scope -> new Object[]{scope.tenantId(), scope.workspaceId()}).toList());
+        if (after != null) query = query.bind("after", after);
+        return query.mapValue(String.class).all().collectList();
+    }
+
+    private Mono<AuthorOption> authorOption(Principal principal, List<Scope> scopes, String catalog, String author) {
+        var filters = new Filters(author, catalog, null, null, null, null, null, null, null, null);
+        return hasReadableAuthoredArticle(principal, scopes, filters, null).filter(Boolean::booleanValue)
+                .flatMap(readable -> identities.displayName(author).defaultIfEmpty(author).map(name -> new AuthorOption(author, name)));
+    }
+
+    private Mono<Boolean> hasReadableAuthoredArticle(Principal principal, List<Scope> scopes, Filters filters, ArticleJdbcStore.Cursor after) {
+        return feedCandidates(scopes, FeedView.ALL, principal.subjectId(), null, null, filters, after, SEARCH_BATCH)
+                .flatMap(rows -> readableFeed(principal, rows).hasElements().flatMap(found -> {
+                    if (found || rows.size() < SEARCH_BATCH) return Mono.just(found);
+                    var last = rows.getLast();
+                    return hasReadableAuthoredArticle(principal, scopes, filters, new ArticleJdbcStore.Cursor(last.time(), last.summary().articleId()));
+                }));
     }
 
     private String feedTagPredicate(String filter) {

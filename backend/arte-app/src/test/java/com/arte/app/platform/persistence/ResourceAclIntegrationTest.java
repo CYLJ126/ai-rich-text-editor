@@ -842,27 +842,32 @@ class ResourceAclIntegrationTest {
                                     """.formatted(folder.id())))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.items.length()").value(1))
                     .andExpect(jsonPath("$.data.items[0].article.articleId").value(inFolder));
-            mvc.perform(post("/arte/article/search/authors").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+            var queries = context.getBean(ArticleWritingQueries.class);
+            org.mockito.Mockito.when(queries.searchAuthors(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> context.getBean(ArticleSearchService.class)
+                            .authors(alice, call.getArgument(1), Optional::of)));
+            var authors = mvc.perform(post("/arte/article/search/authors").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"workspaceFilters":[],"limit":50}
-                                    """))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].value").value(alice.principal().subjectId()));
-            mvc.perform(post("/arte/article/search/authors").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                                    """)).andReturn();
+            mvc.perform(asyncDispatch(authors)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.items[0].value").value(alice.principal().subjectId()));
+            var searchAuthors = mvc.perform(post("/arte/article/search/authors").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"workspaceFilters":[],"catalogId":"%s","keyword":"LIC","limit":1}
-                                    """.formatted(folder.id())))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].value").value(alice.principal().subjectId()));
-            mvc.perform(post("/arte/article/search/authors").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                                    """.formatted(folder.id()))).andReturn();
+            mvc.perform(asyncDispatch(searchAuthors)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.items[0].value").value(alice.principal().subjectId()));
+            var unavailableAuthor = mvc.perform(post("/arte/article/search/authors").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"workspaceFilters":[],"catalogId":"%s","author":"bob","limit":1}
-                                    """.formatted(folder.id())))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
-            mvc.perform(post("/arte/article/search/authors").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
+                                    """.formatted(folder.id()))).andReturn();
+            mvc.perform(asyncDispatch(unavailableAuthor)).andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+            var unavailableScope = mvc.perform(post("/arte/article/search/authors").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"workspaceFilters":[{"tenantId":"%s","workspaceId":"other"}],"catalogId":"%s","limit":50}
-                                    """.formatted(scope.tenantId(), folder.id())))
-                    .andExpect(status().isNotFound());
-            var queries = context.getBean(ArticleWritingQueries.class);
+                                    """.formatted(scope.tenantId(), folder.id()))).andReturn();
+            mvc.perform(asyncDispatch(unavailableScope)).andExpect(status().isNotFound());
             org.mockito.Mockito.when(queries.notices(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.nullable(Long.class))).thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() ->
                     fixture.search().notices(alice, call.getArgument(1), call.getArgument(2))));

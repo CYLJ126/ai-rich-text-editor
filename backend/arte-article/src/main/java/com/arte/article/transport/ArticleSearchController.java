@@ -65,9 +65,9 @@ public class ArticleSearchController {
      * 从当前有权读取的文章中列出作者选项。
      */
     @PostMapping("/search/authors")
-    public ResponseEntity<?> authors(@RequestBody AuthorsQuery query) {
-        return ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders())
-                .body(ResultContext.success(search.authors(actors.currentActor(), query, actors::authorName)));
+    public Mono<ResponseEntity<?>> authors(Authentication authentication, @RequestBody AuthorsQuery query) {
+        return queries.searchAuthors(authentication, query).map(result -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders())
+                .body(ResultContext.success(result)));
     }
 
     /** 读取当前空间的索引同步状态。 */

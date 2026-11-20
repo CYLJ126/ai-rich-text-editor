@@ -37,6 +37,8 @@ import com.arte.article.contract.ArticleWriting.FolderOptions;
 import com.arte.article.contract.ArticleWriting.Revision;
 import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Summary;
+import com.arte.article.contract.ArticleSearch.AuthorOptions;
+import com.arte.article.contract.ArticleSearch.AuthorsQuery;
 import com.arte.article.contract.ArticleSearch.Notices;
 import com.arte.article.contract.ArticleSearch.Status;
 import com.arte.article.contract.ArticleSearch.TagSelection;
@@ -66,6 +68,8 @@ import java.util.function.BiFunction;
  */
 public interface ArticleWritingQueries {
     Mono<Feed> feed(Authentication authentication, HomeQuery query, FeedView view, String tag, TagSelection selection);
+
+    Mono<AuthorOptions> searchAuthors(Authentication authentication, AuthorsQuery query);
 
     Mono<DetachedCatalogPage> detachedCatalog(Authentication authentication, String cursor, int limit);
 

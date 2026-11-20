@@ -1735,6 +1735,8 @@ class R2dbcMySqlIT {
             assertEquals(List.of(article), queries.feed(auth, feedScope, createdFeed, null, null).block(DEADLINE)
                     .items().stream().map(ArticleWriting.Summary::articleId).toList());
             assertTrue(queries.feed(otherAuth, feedScope, shared, null, null).block(DEADLINE).items().isEmpty());
+            var authorLookup = new com.arte.article.contract.ArticleSearch.AuthorsQuery(List.of(scope), null, null, subject, null, 1);
+            assertTrue(queries.searchAuthors(otherAuth, authorLookup).block(DEADLINE).items().isEmpty());
             var requestAccess = new com.arte.article.contract.ArticleGovernance.AccessApplication(scope, article);
             assertEquals("access application rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     settings.requestAccess(otherAuth, requestAccess).then(Mono.error(new IllegalStateException("access application rollback"))))
@@ -1765,6 +1767,13 @@ class R2dbcMySqlIT {
                         .bind("payload", json.write(grant)).then();
             }).then().block(DEADLINE);
             assertEquals(article, queries.feed(otherAuth, feedScope, shared, null, null).block(DEADLINE).items().getFirst().articleId());
+            var authorOption = new com.arte.article.contract.ArticleSearch.AuthorOption(subject, ACTOR);
+            assertEquals(List.of(authorOption), queries.searchAuthors(otherAuth, authorLookup).block(DEADLINE).items());
+            var nameLookup = new com.arte.article.contract.ArticleSearch.AuthorsQuery(List.of(scope), null, ACTOR, null, null, 1);
+            assertEquals(List.of(authorOption), queries.searchAuthors(otherAuth, nameLookup).block(DEADLINE).items());
+            var missingCatalog = new com.arte.article.contract.ArticleSearch.AuthorsQuery(List.of(scope), "missing-catalog", null, subject, null, 1);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    queries.searchAuthors(otherAuth, missingCatalog).block(DEADLINE)).code());
             assertEquals(new com.arte.article.contract.ArticleOrganization.Restriction(article,
                     com.arte.article.contract.ArticleOrganization.RestrictionMode.UNRESTRICTED, List.of(), 1, 0),
                     queries.restriction(auth, target).block(DEADLINE));
