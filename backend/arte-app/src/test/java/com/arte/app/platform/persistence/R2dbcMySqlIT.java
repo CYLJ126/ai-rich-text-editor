@@ -152,6 +152,7 @@ import com.arte.app.platform.ai.R2dbcReconciliationStore;
 import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
 import com.arte.app.platform.ai.R2dbcExecutionAttemptStore;
 import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
+import com.arte.app.platform.ai.R2dbcToolChatRunStore;
 import com.arte.app.platform.ai.R2dbcToolApprovalReadStore;
 import com.arte.app.platform.ai.R2dbcToolBindingCurrentReader;
 import com.arte.app.platform.ai.R2dbcToolAdmissionStore;
@@ -11038,6 +11039,7 @@ class R2dbcMySqlIT {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
         var nativeOutbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
         var service = new R2dbcToolDispatchPreparation(db, transactions, codec, nativeOutbox, budgets, properties);
+        var nativeRuns = new R2dbcToolChatRunStore(db, transactions, codec, budgets, null);
         String suffix = RUN + "-prepare-" + scenario;
         var owner = new ExecutionOwner(suffix + "-tenant", suffix + "-space", suffix + "-subject");
         String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
@@ -11120,10 +11122,12 @@ class R2dbcMySqlIT {
                         INSERT INTO arte_ai_tool_chat_run_command (run_key, command_key, request_digest, payload_digest, snapshot)
                         VALUES (:key, :cancel, :key, :key, '{}')
                         """).bind("key", runKey).bind("cancel", ToolChatCommands.CANCEL_MARKER).then().block(DEADLINE);
+                assertTrue(nativeRuns.cancellationRequested(owner, runId).block(DEADLINE));
                 assertEquals(StoreOutcome.Code.INVALID_STATE, service.prepareDispatch(command).block(DEADLINE).code());
                 assertEquals(0L, countOrganizationRows("arte_ai_attempt", "invocation_key", invocationKey));
                 db.sql("DELETE FROM arte_ai_tool_chat_run_command WHERE run_key = :key")
                         .bind("key", runKey).then().block(DEADLINE);
+                assertFalse(nativeRuns.cancellationRequested(owner, runId).block(DEADLINE));
             }
             var stale = new OutboxMessage(messageId, execution, owner, claim.kind(), 0, claim.workerId(), 1, claim.leaseExpiresAt());
             assertEquals(StoreOutcome.Code.LEASE_LOST, service.prepareDispatch(new DispatchPreparationStore.Command(expected, stale,
@@ -11171,6 +11175,7 @@ class R2dbcMySqlIT {
                     assertEquals(execution, allocation.invocationId());
                     assertEquals("TOOL", allocation.chargeKind());
                     assertEquals(quote, allocation.quote());
+                    verifyNativeRunReads(nativeRuns, owner, runId, step, codec);
                 } else {
                     assertNull(allocation);
                 }
@@ -11191,6 +11196,40 @@ class R2dbcMySqlIT {
                             CanonicalJson.key("reservation-id", reservationId), CanonicalJson.key("attempt-id", attemptId))).then())
                     .then(clearBudget).block(DEADLINE);
         }
+    }
+
+    private void verifyNativeRunReads(R2dbcToolChatRunStore runs, ExecutionOwner owner, String runId, ToolChatStep step,
+                                      JacksonExecutionRecordCodec codec) {
+        String key = CanonicalJson.key(runId);
+        var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other-run-owner");
+        var run = runs.find(owner, runId).block(DEADLINE);
+        assertEquals(run, runs.accepted(owner, runId).block(DEADLINE));
+        assertNull(runs.find(other, runId).block(DEADLINE));
+        assertNull(runs.accepted(other, runId).block(DEADLINE));
+        var frozen = runs.snapshot(owner, runId).block(DEADLINE);
+        assertEquals(runId, frozen.context().executionId());
+        assertEquals(step, runs.step(owner, runId, step.childExecutionId()).block(DEADLINE));
+        assertEquals(List.of(step), runs.steps(owner, runId).block(DEADLINE));
+        assertEquals(List.of(), runs.steps(other, runId).block(DEADLINE));
+        assertEquals(frozen.budgetPlan().limits(), runs.budgets(owner, runId).block(DEADLINE).stream().map(ToolChatBudget::limit).toList());
+        var link = new com.arte.ainew.pojo.tool.ToolChatLink(runId, RUN + "-run-conversation", RUN + "-run-turn", 1, null);
+        var event = com.arte.ainew.pojo.tool.ToolChatRunEvent.of(run);
+        db.sql("""
+                        INSERT INTO arte_ai_tool_chat_link (run_key, conversation_id, turn_id, conversation_version, request_digest)
+                        VALUES (:run, :conversation, :turn, 1, :digest)
+                        """).bind("run", key).bind("conversation", link.conversationId()).bind("turn", link.turnId()).bind("digest", key).then()
+                .then(db.sql("""
+                        INSERT INTO arte_ai_tool_chat_run_event (run_key, sequence_no, snapshot) VALUES (:run, :sequence, :payload)
+                        """).bind("run", key).bind("sequence", event.sequence()).bind("payload", codec.encode(event)).then()).block(DEADLINE);
+        assertEquals(link, runs.link(owner, runId).block(DEADLINE));
+        assertEquals(List.of(event), runs.events(owner, runId, 0, 1).block(DEADLINE));
+        assertEquals(List.of(), runs.events(owner, runId, event.sequence(), 1).block(DEADLINE));
+        assertEquals(List.of(), runs.events(other, runId, 0, 1).block(DEADLINE));
+        assertThrows(IllegalStateException.class, () -> transactions.required(() -> db.sql("""
+                        UPDATE arte_ai_tool_chat_run_step SET payload_digest = :digest WHERE child_key = :child
+                        """).bind("digest", "0".repeat(64)).bind("child", CanonicalJson.key(step.childExecutionId())).then()
+                .then(runs.step(owner, runId, step.childExecutionId()))).block(DEADLINE));
+        assertEquals(step, runs.step(owner, runId, step.childExecutionId()).block(DEADLINE));
     }
 
     private Mono<Void> seedToolRun(JacksonExecutionRecordCodec codec, ToolExecutionSnapshot child,
@@ -11222,7 +11261,7 @@ class R2dbcMySqlIT {
         var input = new ToolChatRunSnapshot(parent, initial, model, new GenerationOptions(128, null, null, List.of()), tools,
                 new ToolChatRunSnapshot.Limits(Duration.between(now, parent.deadline()), 3, 5, 1), now, plan);
         var run = new ToolChatRun(parent.executionId(), owner, ToolChatRun.State.WAITING_TOOL, 1,
-                new ToolChatRun.Checkpoint(0, ToolChatRun.Phase.WAITING_TOOLS, List.of(step.childExecutionId())), 1, 0, null, null, now, now);
+                new ToolChatRun.Checkpoint(0, ToolChatRun.Phase.WAITING_TOOLS, List.of(step.childExecutionId())), 0, 1, null, null, now, now);
         String key = CanonicalJson.key(run.runId());
         String inputJson = codec.encode(input);
         String runJson = codec.encode(run);
@@ -11254,6 +11293,8 @@ class R2dbcMySqlIT {
     private Mono<Void> clearToolRun(String runId) {
         String key = CanonicalJson.key(runId);
         return db.sql("DELETE FROM arte_ai_tool_chat_budget_allocation WHERE run_key = :id").bind("id", key).then()
+                .then(db.sql("DELETE FROM arte_ai_tool_chat_run_event WHERE run_key = :id").bind("id", key).then())
+                .then(db.sql("DELETE FROM arte_ai_tool_chat_link WHERE run_key = :id").bind("id", key).then())
                 .then(db.sql("DELETE FROM arte_ai_tool_chat_run_step WHERE run_key = :id").bind("id", key).then())
                 .then(db.sql("DELETE FROM arte_ai_tool_chat_run_command WHERE run_key = :id").bind("id", key).then())
                 .then(db.sql("DELETE FROM arte_ai_tool_chat_budget WHERE run_key = :id").bind("id", key).then())

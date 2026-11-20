@@ -8,6 +8,7 @@ import com.arte.ainew.application.tool.chat.ToolChatBudgetSelector;
 import com.arte.ainew.application.tool.chat.ToolChatQueryService;
 import com.arte.ainew.persistence.mybatis.MybatisConversationSearchReads;
 import com.arte.ainew.persistence.mybatis.MybatisToolChatRunStore;
+import com.arte.ainew.spi.persistence.ToolChatRunStore;
 import com.arte.ainew.spi.control.AiResourceEntitlementService;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
@@ -57,7 +58,7 @@ public class NewAiToolChatConfiguration {
 
     @Bean
     @ConditionalOnBean(ConversationService.class)
-    ToolChatQueryService toolChatQueryService(MybatisToolChatRunStore runs,
+    ToolChatQueryService toolChatQueryService(ToolChatRunStore runs,
                                               ConversationService conversations,
                                               AdmissionAuthorization authorization,
                                               ExecutionStore executions, ExecutionResultStore results) {
@@ -66,7 +67,7 @@ public class NewAiToolChatConfiguration {
 
     @Bean
     @ConditionalOnBean(ConversationService.class)
-    ToolChatBudgetSelector toolChatBudgetSelector(MybatisToolChatRunStore runs,
+    ToolChatBudgetSelector toolChatBudgetSelector(ToolChatRunStore runs,
                                                   AdmissionAuthorization authorization, AiResourceEntitlementService entitlements,
                                                   PublishedAiCatalog published,
                                                   BudgetDefinitionProvider definitions,

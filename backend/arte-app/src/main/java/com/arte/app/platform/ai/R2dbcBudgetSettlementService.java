@@ -406,7 +406,12 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
 
     Mono<List<ToolChatBudget>> lockRunBudget(String runId) {
         if (runId == null) return Mono.just(List.of());
-        return database.sql("SELECT run_key, currency, version, digest, snapshot FROM arte_ai_tool_chat_budget WHERE run_key = :id ORDER BY currency FOR UPDATE")
+        return runBudgets(runId, true).doOnNext(rows -> require(!rows.isEmpty(), INVALID_STATE));
+    }
+
+    Mono<List<ToolChatBudget>> runBudgets(String runId, boolean lock) {
+        return database.sql("SELECT run_key, currency, version, digest, snapshot FROM arte_ai_tool_chat_budget WHERE run_key = :id ORDER BY currency"
+                        + (lock ? " FOR UPDATE" : ""))
                 .bind("id", key(runId)).map((row, metadata) -> {
                     var budget = decode(row.get("snapshot", String.class), row.get("digest", String.class), ToolChatBudget.class);
                     if (!runId.equals(budget.runId()) || !key(runId).equals(row.get("run_key", String.class))
@@ -415,7 +420,7 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                         throw new IllegalStateException("Run budget index mismatch");
                     }
                     return budget;
-                }).all().collectList().doOnNext(rows -> require(!rows.isEmpty(), INVALID_STATE));
+                }).all().collectList();
     }
 
     private Mono<Void> reserveRunBalance(ToolChatBudget balance, ExecutionFact fact, Attempt attempt, BudgetReservation reservation) {
