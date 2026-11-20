@@ -3,6 +3,7 @@ package com.arte.app.platform.ai;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.control.BudgetAccountQueryService;
 import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.Reconciliation;
 import com.arte.ainew.pojo.execution.StoreOutcome;
@@ -10,23 +11,26 @@ import com.arte.ainew.spi.auth.BudgetReconciliationAccess;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.core.application.access.ResourceAclSupport;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.access.GrantSourceEnum;
+import com.arte.core.enums.access.GrantStateEnum;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceAccess;
+import com.arte.core.pojo.access.GrantTarget;
+import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -38,6 +42,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
@@ -63,13 +68,12 @@ public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliatio
     private final R2dbcWorkspaceAccessStore workspace;
     private final R2dbcCurrentOperations operations;
     private final PublicTransactionRunner transactions;
-    private final ObjectProvider<PlatformBudgetAccountAccess> legacy;
+    private final R2dbcResourceAcl acl;
     private final PlatformJson json;
     private final Clock clock;
 
     public R2dbcBudgetReviewAuthorization(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
-                                          R2dbcBudgetSettlementService budgets, @Qualifier("newAiClock") Clock clock,
-                                          ObjectProvider<PlatformBudgetAccountAccess> legacy) {
+                                          R2dbcBudgetSettlementService budgets, @Qualifier("newAiClock") Clock clock) {
         this.database = database;
         this.identities = identities;
         this.budgets = budgets;
@@ -77,7 +81,7 @@ public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliatio
         this.workspace = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.operations = new R2dbcCurrentOperations(database);
         this.transactions = transactions;
-        this.legacy = legacy;
+        this.acl = new R2dbcResourceAcl(database, json, clock);
         this.clock = clock;
     }
 
@@ -99,8 +103,53 @@ public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliatio
     }
 
     @Override
-    public Mono<Handling> handling(BudgetCommands.Account account, ExecutionContext actor, boolean budgetAdmin) {
-        return Mono.defer(() -> legacy.getObject().handling(account, actor, budgetAdmin));
+    public Mono<Handling> handling(BudgetCommands.Account supplied, ExecutionContext context, boolean budgetAdmin) {
+        var ref = BudgetAccountQueryService.accountRef(supplied);
+        var owner = ExecutionOwners.from(context);
+        var scope = new Scope(owner.tenantId(), owner.workspaceId());
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        return transactions.readOnly(() -> budgets.reviewAccount(ref.resourceId())
+                .filter(account -> account.owner().equals(owner) && ref.equals(BudgetAccountQueryService.accountRef(account)))
+                .switchIfEmpty(Mono.error(R2dbcBudgetReviewAuthorization::denied))
+                .then(identities.findExecutionActorInSnapshot(owner.subjectId()).switchIfEmpty(Mono.error(R2dbcBudgetReviewAuthorization::denied)))
+                .flatMap(caller -> acl.grants(ref, false).flatMap(grants ->
+                        acl.access(new ResourceDescriptor(ref, ownership, "ACTIVE", 0, owner.subjectId()), false).singleOptional()
+                                .flatMap(access -> decideHandling(scope, caller, budgetAdmin, access, grants)))));
+    }
+
+    private Mono<Handling> decideHandling(Scope scope, R2dbcRbacIdentityService.CurrentActor caller, boolean budgetAdmin,
+                                          Optional<ResourceAccess> access, List<ResourceGrant> grants) {
+        var unassigned = new Handling("UNASSIGNED", null);
+        if (access.isEmpty()) return Mono.just(unassigned);
+        var root = access.orElseThrow();
+        Mono<Boolean> self = budgetAdmin ? canHandle(caller, scope, root, grants) : Mono.just(false);
+        return self.flatMap(canHandle -> {
+            if (canHandle) return Mono.just(new Handling("SELF_SERVICE", null));
+            var now = clock.instant();
+            var primaries = grants.stream().filter(grant -> grant.action().equals(BUDGET_ACCOUNT_RECONCILE)
+                            && grant.state() == GrantStateEnum.ACTIVE && (grant.expiresAt() == null || grant.expiresAt().isAfter(now))
+                            && grant.target() instanceof GrantTarget.Subject)
+                    .limit(2).toList();
+            if (primaries.size() != 1) return Mono.just(unassigned);
+            var primary = (GrantTarget.Subject) primaries.getFirst().target();
+            return identities.findExecutionActorInSnapshot(primary.subjectId()).flatMap(candidate ->
+                            canHandle(candidate, scope, root, grants).filter(Boolean::booleanValue)
+                                    .map(allowed -> new Handling("ASSIGNED", new Responsible(primary.subjectId(), null))))
+                    .defaultIfEmpty(unassigned);
+        });
+    }
+
+    private Mono<Boolean> canHandle(R2dbcRbacIdentityService.CurrentActor candidate, Scope scope, ResourceAccess root,
+                                    List<ResourceGrant> grants) {
+        var principal = candidate.actor().principal();
+        return operations.permittedInSnapshot(candidate.accountName(), AdmissionAuthorization.BUDGET_ADMIN).flatMap(permitted -> {
+            if (!permitted) return Mono.just(false);
+            return workspace.displayWorkspaces(principal, Set.of(scope), true).flatMap(facts -> facts.getOrDefault(scope, Mono.empty()))
+                    .map(snapshot -> ResourceAclSupport.policy(BUDGET_ACCOUNT_RECONCILE, snapshot, false) == AccessReasonEnum.ALLOWED
+                            && grants.stream().anyMatch(grant -> BUDGET_ACCOUNT_RECONCILE.equals(grant.action())
+                            && grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, root, snapshot, clock.instant())))
+                    .onErrorReturn(PlatformException.class, false).defaultIfEmpty(false);
+        });
     }
 
     Mono<WorkspaceSnapshot> lockScope(BudgetReconciliationAccess.Permit permit, ExecutionContext actor) {

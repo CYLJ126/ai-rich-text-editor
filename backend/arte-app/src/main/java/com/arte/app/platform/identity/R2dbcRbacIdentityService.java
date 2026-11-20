@@ -197,6 +197,13 @@ public final class R2dbcRbacIdentityService {
                 .flatMap(Mono::justOrEmpty);
     }
 
+    /** 在调用方快照内取得启用主体的当前账户，不创建绑定。 */
+    public Mono<CurrentActor> findExecutionActorInSnapshot(String subject) {
+        return transactions.requireActive()
+                .then(boundAccount(subject, null, false, (binding, account) -> actor(binding.identity(), account)))
+                .filter(current -> current.actor().principal().status() == PrincipalStatusEnum.ACTIVE);
+    }
+
     private <T> Mono<T> boundAccount(String subject, String accountName, boolean lock,
                                      java.util.function.BiFunction<JdbcPrincipalIdentityStore.AccountBinding, RbacAccountReader.Account, T> map) {
         return database.sql("""

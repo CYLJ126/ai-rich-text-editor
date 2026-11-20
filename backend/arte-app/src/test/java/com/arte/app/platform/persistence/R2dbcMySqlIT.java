@@ -134,7 +134,6 @@ import com.arte.app.platform.ai.R2dbcExecutionCompletionStore;
 import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
 import com.arte.app.platform.ai.ModelPublicationCredentialResolver;
 import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
-import com.arte.app.platform.ai.PlatformBudgetAccountAccess;
 import com.arte.app.platform.ai.PlatformToolInvocationAccess;
 import com.arte.app.platform.ai.R2dbcReconciliationStore;
 import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
@@ -5688,8 +5687,7 @@ class R2dbcMySqlIT {
         var rules = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
         var identity = new R2dbcRbacIdentityService(db, transactions, rules);
         var components = new StaticListableBeanFactory();
-        var authorization = new R2dbcBudgetReviewAuthorization(db, transactions, identity, budgets, clock,
-                components.getBeanProvider(PlatformBudgetAccountAccess.class));
+        var authorization = new R2dbcBudgetReviewAuthorization(db, transactions, identity, budgets, clock);
         components.addBean("budgetReviewAuthorization", authorization);
         var store = new R2dbcReconciliationStore(db, transactions, codec, budgets, legacy, components.getBeanProvider(R2dbcBudgetReviewAuthorization.class));
         var current = transactions.required(() -> identity.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
@@ -5739,12 +5737,22 @@ class R2dbcMySqlIT {
                 Set.of("ai:read", "ai:budget:admin"), RUN), clock.instant().plusSeconds(600), null, null, RUN, RUN + "-review-key");
         var json = new PlatformJson();
         String resourceKey = PlatformJson.resourceKey(ref);
+        var handlingOwner = new ExecutionOwner(workspace.tenantId(), workspace.workspaceId(), reviewer.subjectId());
+        var handlingAccount = new BudgetCommands.Account(RUN + "-handling-budget", handlingOwner, quote, zero, zero, rate, 0);
+        var handlingRef = BudgetAccountQueryService.accountRef(handlingAccount);
+        String handlingKey = PlatformJson.resourceKey(handlingRef);
+        String handlingAccountKey = CanonicalJson.key(handlingAccount.budgetRef());
         var acl = new ResourceAccess(ref, new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, workspace.tenantId(), workspace.workspaceId()),
                 ResourceVisibilityEnum.EXPLICIT, 0);
+        var handlingAcl = new ResourceAccess(handlingRef, acl.ownership(), ResourceVisibilityEnum.EXPLICIT, 0);
         var grant = new ResourceGrant(RUN + "-ai-reconcile-grant", ref,
                 new GrantTarget.Subject(reviewer.subjectId(), new CommandScope(workspace.tenantId(), workspace.workspaceId()), 0),
                 com.arte.core.constant.platform.PlatformActions.BUDGET_ACCOUNT_RECONCILE, GrantStateEnum.ACTIVE, null,
                 GrantSourceEnum.MANAGEMENT, RUN, reviewer.subjectId(), now, 0);
+        var handlingGrant = new ResourceGrant(RUN + "-handling-primary", handlingRef, grant.target(), grant.action(),
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.MANAGEMENT, RUN, reviewer.subjectId(), now, 0);
+        var duplicate = new ResourceGrant(RUN + "-handling-duplicate", handlingRef, grant.target(), grant.action(),
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.MANAGEMENT, RUN + "-duplicate", reviewer.subjectId(), now, 0);
         var directPermission = db.sql("""
                 SELECT COUNT(*) FROM arte_rbac_relation WHERE source = :actor AND binding_type = 'user_to_operation' AND target = 'ai:budget:admin'
                 """).bind("actor", ACTOR).mapValue(Long.class).one().block(DEADLINE);
@@ -5792,6 +5800,33 @@ class R2dbcMySqlIT {
                             """).bind("id", grant.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(grant))
                             .bind("payload", json.write(grant)).then())
                     .then(seedPermission).block(DEADLINE);
+            db.sql("""
+                            INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :snapshot)
+                            """).bind("id", handlingAccountKey).bind("owner", CanonicalJson.key(workspace.tenantId(), workspace.workspaceId(), reviewer.subjectId()))
+                    .bind("snapshot", codec.encode(handlingAccount)).then()
+                    .then(scopeSql(workspace, """
+                            INSERT INTO arte_platform_resource_access (resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version)
+                            VALUES (:key, :tenant, :workspace, :type, :resource, :payload, 0)
+                            """).bind("key", handlingKey).bind("type", handlingRef.type().value()).bind("resource", handlingRef.resourceId())
+                            .bind("payload", json.write(handlingAcl)).then())
+                    .then(db.sql("""
+                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                            VALUES (:id, :key, :source, :payload, 0)
+                            """).bind("id", handlingGrant.id()).bind("key", handlingKey)
+                            .bind("source", PlatformJson.resourceGrantSourceKey(handlingGrant)).bind("payload", json.write(handlingGrant)).then())
+                    .block(DEADLINE);
+            assertEquals("SELF_SERVICE", authorization.handling(handlingAccount, reviewScope, true).block(DEADLINE).status());
+            var assigned = authorization.handling(handlingAccount, reviewScope, false).block(DEADLINE);
+            assertEquals("ASSIGNED", assigned.status());
+            assertEquals(reviewer.subjectId(), assigned.responsible().subjectId());
+            assertNull(assigned.responsible().displayName());
+            assertThrows(AccessDeniedException.class, () -> authorization.handling(account, reviewScope, true).block(DEADLINE));
+            db.sql("""
+                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                            VALUES (:id, :key, :source, :payload, 0)
+                            """).bind("id", duplicate.id()).bind("key", handlingKey).bind("source", PlatformJson.resourceGrantSourceKey(duplicate))
+                    .bind("payload", json.write(duplicate)).then().block(DEADLINE);
+            assertEquals("UNASSIGNED", authorization.handling(handlingAccount, reviewScope, false).block(DEADLINE).status());
             var page = store.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE);
             assertEquals(legacy.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE), page);
             assertEquals(1L, page.total());
@@ -5848,9 +5883,12 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_tool_price_guard WHERE rate_key = :key").bind("key", CanonicalJson.key(rate.toString())).then())
                     .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", accountKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", handlingAccountKey).then())
                     .then(db.sql("DELETE FROM arte_platform_audit WHERE operation_id = :id").bind("id", execution).then())
                     .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", grant.id()).then())
+                    .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", handlingKey).then())
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :id").bind("id", resourceKey).then())
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :id").bind("id", handlingKey).then())
                     .then(scopeSql(workspace, "DELETE FROM arte_platform_workspace_policy WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
                     .then(scopeSql(workspace, "DELETE FROM arte_platform_workspace_member WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
                     .then(scopeSql(workspace, "DELETE FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace").then())
