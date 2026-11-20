@@ -19,7 +19,6 @@ import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
-import org.springframework.scheduling.annotation.Scheduled;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -562,75 +561,6 @@ public final class ArticleAttachmentService implements AutoCloseable {
             path.add(i + 1);
             collectReferences(children.get(i), path, found);
             path.removeLast();
-        }
-    }
-
-    @Scheduled(fixedDelay = 15000)
-    public void processStorage() {
-        if (objectStore == null) {
-            return;
-        }
-        List<StorageTask> tasks = transactions.readOnly(() -> store.storageTasks(commands.now()));
-        for (StorageTask task : tasks) {
-            try {
-                if (task.state().equals("PENDING_PARTS")) {
-                    migrateParts(task);
-                    continue;
-                }
-                transactions.required(() -> {
-                    store.lockStorage(task).ifPresent(file -> {
-                        syncStorage(task, file);
-                        store.finishStorage(task);
-                    });
-                    return null;
-                });
-            } catch (RuntimeException failure) {
-                transactions.required(() -> {
-                    store.retryStorage(task, commands.now().plusSeconds(60));
-                    return null;
-                });
-            }
-        }
-    }
-
-    private void migrateParts(StorageTask task) {
-        String id = task.id();
-        long size = transactions.required(() -> store.lockStorage(task).map(Stored::size).orElse(0L));
-        for (int part = 0; part < partCount(size); part++) {
-            int index = part;
-            // 每次只持锁迁移一个分块，已校验成功的分块可在失败后复用。
-            boolean current = transactions.required(() -> {
-                if (store.lockStorage(task).isEmpty()) return false;
-                var stored = store.part(id, index).orElseThrow(() -> new ArticleFailure(AUTHORITY_UNAVAILABLE));
-                if (stored.payload() == null) return true;
-                byte[] payload = stored.payload();
-                String key = partKey(id, index);
-                objectStore.write(key, payload);
-                if (!Arrays.equals(payload, objectStore.read(key, payload.length))) {
-                    throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
-                }
-                store.finishPartStorage(id, index);
-                return true;
-            });
-            if (!current) return;
-        }
-        transactions.required(() -> {
-            store.lockStorage(task).ifPresent(file -> store.finishStorage(task));
-            return null;
-        });
-    }
-
-    private void syncStorage(StorageTask task, Stored file) {
-        String id = task.id();
-        switch (task.state()) {
-            case "PENDING" -> {
-                objectStore.write(objectKey(id), file.payload());
-                verify(file, objectStore.read(objectKey(id), file.size()));
-            }
-            case "DELETE_PARTS" -> {
-                for (int part = 0; part < partCount(file.size()); part++) objectStore.delete(partKey(id, part));
-            }
-            default -> objectStore.delete(objectKey(id));
         }
     }
 

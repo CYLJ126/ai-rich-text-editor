@@ -2722,6 +2722,98 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveAttachmentStorageVerifiesRetriesResumesAndDeletesPrivateObjects() {
+        var clock = Clock.fixed(Instant.now(), java.time.ZoneOffset.UTC);
+        var type = com.arte.article.spi.ArticlePrivateObjectStore.class;
+        var objects = org.mockito.Mockito.mock(type, org.mockito.Mockito.withSettings().mockMaker(org.mockito.MockMakers.SUBCLASS));
+        var worker = new com.arte.app.platform.article.R2dbcArticleAttachmentStorage(db, transactions,
+                new StaticListableBeanFactory().getBeanProvider(type), clock);
+        var payloads = new ConcurrentHashMap<String, byte[]>();
+        var corruptRead = new AtomicBoolean(true);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            payloads.put(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(objects).write(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(byte[].class));
+        org.mockito.Mockito.when(objects.readAsync(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyLong()))
+                .thenAnswer(invocation -> Mono.fromCallable(() ->
+                        corruptRead.getAndSet(false) ? new byte[]{0, 1, 0} : payloads.get(invocation.getArgument(0))));
+        org.mockito.Mockito.doAnswer(invocation -> {
+            payloads.remove(invocation.getArgument(0));
+            return null;
+        }).when(objects).delete(org.mockito.ArgumentMatchers.anyString());
+        String inline = RUN + "-storage-inline";
+        String parts = RUN + "-storage-parts";
+        String inlineKey = com.arte.article.application.ArticleAttachmentService.objectKey(inline);
+        String firstKey = com.arte.article.application.ArticleAttachmentService.partKey(parts, 0);
+        String secondKey = com.arte.article.application.ArticleAttachmentService.partKey(parts, 1);
+        byte[] content = {1, 2, 3};
+        byte[] lastPart = {4};
+        var pending = new com.arte.article.infrastructure.ArticleAttachmentStore.StorageTask(inline, "PENDING");
+        var pendingParts = new com.arte.article.infrastructure.ArticleAttachmentStore.StorageTask(parts, "PENDING_PARTS");
+        var insert = db.sql("""
+                        INSERT INTO arte_article_attachment (id, tenant_id, workspace_id, owner_id, file_name, media_type, byte_size,
+                            digest, state, version, expires_at, created_at, storage_state, payload)
+                        VALUES (:id, :scope, :scope, :scope, 'fixture.bin', 'application/octet-stream', :size, :digest,
+                            'READY', 1, '2030-01-01', UTC_TIMESTAMP(6), :storage, :payload)
+                        """).bind("scope", RUN);
+        var state = db.sql("SELECT storage_state FROM arte_article_attachment WHERE id = :id");
+        try {
+            insert.bind("id", inline).bind("size", content.length).bind("digest", ContentDigests.sha256(content))
+                    .bind("storage", "PENDING").bind("payload", java.nio.ByteBuffer.wrap(content)).then().block(DEADLINE);
+            Mono<Void> upload = ReflectionTestUtils.invokeMethod(worker, "process", pending, objects);
+            upload.block(DEADLINE);
+            assertEquals("PENDING", state.bind("id", inline).mapValue(String.class).one().block(DEADLINE));
+            assertArrayEquals(content, db.sql("SELECT payload FROM arte_article_attachment WHERE id = :id")
+                    .bind("id", inline).mapValue(byte[].class).one().block(DEADLINE));
+            assertEquals(clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plusSeconds(60),
+                    db.sql("SELECT storage_retry_at FROM arte_article_attachment WHERE id = :id")
+                            .bind("id", inline).mapValue(Instant.class).one().block(DEADLINE));
+            upload.block(DEADLINE);
+            org.mockito.Mockito.verify(objects).write(inlineKey, content);
+            db.sql("UPDATE arte_article_attachment SET storage_retry_at = NULL WHERE id = :id")
+                    .bind("id", inline).then().block(DEADLINE);
+            Mono.when(upload, upload).block(DEADLINE);
+            assertEquals("EXTERNAL", state.bind("id", inline).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(0L, db.sql("SELECT COUNT(payload) FROM arte_article_attachment WHERE id = :id")
+                    .bind("id", inline).mapValue(Long.class).one().block(DEADLINE));
+            org.mockito.Mockito.verify(objects, org.mockito.Mockito.times(2)).write(inlineKey, content);
+
+            int firstSize = com.arte.article.application.ArticleAttachmentService.PART_BYTES;
+            insert.bind("id", parts).bind("size", firstSize + 1L).bind("digest", "f".repeat(64)).bind("storage", "PENDING_PARTS")
+                    .bindNull("payload", java.nio.ByteBuffer.class).then().block(DEADLINE);
+            db.sql("""
+                            INSERT INTO arte_article_attachment_part (attachment_id, part_no, digest, payload)
+                            VALUES (:id, 0, :first, NULL), (:id, 1, :last, :payload)
+                            """).bind("id", parts).bind("first", "f".repeat(64)).bind("last", ContentDigests.sha256(lastPart))
+                    .bind("payload", java.nio.ByteBuffer.wrap(lastPart)).then().block(DEADLINE);
+            payloads.put(firstKey, new byte[firstSize]);
+            Mono<Void> migrate = ReflectionTestUtils.invokeMethod(worker, "process", pendingParts, objects);
+            migrate.block(DEADLINE);
+            assertEquals("EXTERNAL_PARTS", state.bind("id", parts).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(0L, db.sql("SELECT COUNT(payload) FROM arte_article_attachment_part WHERE attachment_id = :id")
+                    .bind("id", parts).mapValue(Long.class).one().block(DEADLINE));
+            org.mockito.Mockito.verify(objects, org.mockito.Mockito.never()).write(
+                    org.mockito.ArgumentMatchers.eq(firstKey), org.mockito.ArgumentMatchers.any(byte[].class));
+            assertArrayEquals(lastPart, payloads.get(secondKey));
+
+            for (var task : List.of(
+                    new com.arte.article.infrastructure.ArticleAttachmentStore.StorageTask(inline, "DELETE_PENDING"),
+                    new com.arte.article.infrastructure.ArticleAttachmentStore.StorageTask(parts, "DELETE_PARTS"))) {
+                db.sql("UPDATE arte_article_attachment SET state = 'RETIRED', storage_state = :state WHERE id = :id")
+                        .bind("id", task.id()).bind("state", task.state()).then().block(DEADLINE);
+                Mono<Void> delete = ReflectionTestUtils.invokeMethod(worker, "process", task, objects);
+                delete.block(DEADLINE);
+                assertEquals("LOCAL", state.bind("id", task.id()).mapValue(String.class).one().block(DEADLINE));
+            }
+            assertTrue(payloads.isEmpty());
+        } finally {
+            db.sql("DELETE FROM arte_article_attachment_part WHERE attachment_id = :id").bind("id", parts).then()
+                    .then(db.sql("DELETE FROM arte_article_attachment WHERE id IN (:ids)").bind("ids", List.of(inline, parts)).then())
+                    .block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void attachmentTicketAndRetirementCommitPrivateAclAndStorageEffectsTogether() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

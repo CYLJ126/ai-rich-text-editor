@@ -1400,7 +1400,7 @@ class ResourceAclIntegrationTest {
     }
 
     @Test
-    void articlePrivateStorageVerifiesObjectBeforeReleasingLocalBytesAndCleansRetiredObjects() throws Exception {
+    void articlePrivateStorageReadsExternalBytesAndQueuesRetiredObjectDeletion() throws Exception {
         Map<String, byte[]> data = new HashMap<>();
         ArticlePrivateObjectStore objects = new ArticlePrivateObjectStore() {
             public void write(String key, byte[] bytes) {
@@ -1421,15 +1421,13 @@ class ResourceAclIntegrationTest {
         String id = fixture.attachments().ticket(alice, scope, meta("object-ticket"), "tiny.png", "image/png", png.length, sha(png)).value().id();
         fixture.attachments().complete(alice, scope, meta("object-complete"), id, png);
         assertArrayEquals(png, fixture.attachments().independent(alice, scope, id).bytes());
-        fixture.attachments().processStorage();
-        assertEquals(1, data.size());
-        assertNull(jdbc.queryForObject("SELECT payload FROM arte_article_attachment WHERE id=?", byte[].class, id));
+        data.put(ArticleAttachmentService.objectKey(id), png);
+        jdbc.update("UPDATE arte_article_attachment SET storage_state='EXTERNAL', payload=NULL WHERE id=?", id);
         assertArrayEquals(png, fixture.attachments().independent(alice, scope, id).bytes());
         fixture.attachments().retire(alice, scope, meta("retire-object"), id, 1);
         assertThrows(ArticleFailure.class, () -> fixture.attachments().independent(alice, scope, id));
-        now.set(now.get().plus(Duration.ofMinutes(3)));
-        fixture.attachments().processStorage();
-        assertTrue(data.isEmpty());
+        assertEquals("DELETE_PENDING", jdbc.queryForObject(
+                "SELECT storage_state FROM arte_article_attachment WHERE id=?", String.class, id));
     }
 
     @Test

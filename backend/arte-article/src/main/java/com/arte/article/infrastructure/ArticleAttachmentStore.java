@@ -122,10 +122,6 @@ public final class ArticleAttachmentStore {
                 String.class, id, part).stream().findFirst();
     }
 
-    public void finishPartStorage(String id, int part) {
-        jdbc.update("UPDATE arte_article_attachment_part SET payload=NULL WHERE attachment_id=? AND part_no=?", id, part);
-    }
-
     public Optional<Content> content(Scope scope, String id) {
         return jdbc.query("SELECT file_name,media_type,byte_size,digest,storage_state FROM arte_article_attachment WHERE "
                         + SCOPE + "id=? AND state='READY'", (row, index) -> new Content(row.getString(1), row.getString(2),
@@ -153,35 +149,6 @@ public final class ArticleAttachmentStore {
                 """, timestamp(now), actor, timestamp(now.plusSeconds(120)), scope.tenantId(), scope.workspaceId(), id, expected) == 1;
         if (updated && parts) deleteParts(id);
         return updated;
-    }
-
-    public List<StorageTask> storageTasks(Instant now) {
-        return jdbc.query("""
-                SELECT id,storage_state FROM arte_article_attachment WHERE storage_state IN ('PENDING','DELETE_PENDING','PENDING_PARTS','DELETE_PARTS')
-                AND (storage_retry_at IS NULL OR storage_retry_at<=?) ORDER BY storage_retry_at,id LIMIT 4
-                """, (row, index) -> new StorageTask(row.getString(1), row.getString(2)), timestamp(now));
-    }
-
-    public Optional<Stored> lockStorage(StorageTask task) {
-        return jdbc.query("""
-                SELECT file_name,media_type,byte_size,digest,payload,storage_state FROM arte_article_attachment
-                WHERE id=? AND storage_state=? FOR UPDATE
-                """, ArticleAttachmentStore::stored, task.id(), task.state()).stream().findFirst();
-    }
-
-    public void finishStorage(StorageTask task) {
-        String next = switch (task.state()) {
-            case "PENDING" -> "EXTERNAL";
-            case "PENDING_PARTS" -> "EXTERNAL_PARTS";
-            default -> "LOCAL";
-        };
-        jdbc.update("UPDATE arte_article_attachment SET storage_state=?,payload=NULL,storage_retry_at=NULL WHERE id=? AND storage_state=?",
-                next, task.id(), task.state());
-    }
-
-    public void retryStorage(StorageTask task, Instant next) {
-        jdbc.update("UPDATE arte_article_attachment SET storage_retry_at=? WHERE id=? AND storage_state=?",
-                timestamp(next), task.id(), task.state());
     }
 
     public Optional<Stored> bytes(Scope scope, String id) {

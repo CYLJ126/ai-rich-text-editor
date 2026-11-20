@@ -234,10 +234,12 @@ class ArticleAttachmentPasteTest {
             assertRange(large.download(actor, source, ticket.id(), null, null, null), video);
 
             String copy = large.copyForPaste(actor, source, target, upload, List.of(ticket.id())).attachments().get(ticket.id()).id();
-            large.processStorage();
-            assertEquals(6, storedObjects.size());
-            assertEquals("EXTERNAL_PARTS", store.content(destination, copy).orElseThrow().storage());
-            assertNull(store.part(copy, 0).orElseThrow().payload());
+            for (int part = 0; part < ArticleAttachmentService.partCount(video.length); part++) {
+                var copiedPart = store.part(copy, part).orElseThrow();
+                storedObjects.put(ArticleAttachmentService.partKey(copy, part), copiedPart.payload());
+            }
+            jdbc.update("UPDATE arte_article_attachment_part SET payload=NULL WHERE attachment_id=?", copy);
+            jdbc.update("UPDATE arte_article_attachment SET storage_state='EXTERNAL_PARTS' WHERE id=?", copy);
             assertRange(large.download(actor, destination, copy, null, null, null), video);
         }
     }
