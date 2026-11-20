@@ -103,6 +103,8 @@ import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.COLLECTION_READ;
+import static com.arte.core.constant.platform.PlatformActions.COLLECTION_RESTORE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
@@ -330,6 +332,10 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     Mono<Set<String>> allowedFolderOptions(WorkspaceSnapshot snapshot, List<String> ids) {
         return access.allowedFolderOptions(snapshot, ids);
+    }
+
+    Mono<Set<String>> allowedCollections(WorkspaceSnapshot snapshot, List<String> ids, boolean trashed) {
+        return access.allowedContainers(snapshot, COLLECTION, ids, Set.of(trashed ? COLLECTION_RESTORE : COLLECTION_READ));
     }
 
     private Mono<CommandReceipt<Folder>> insertFolder(CommandIdentity identity, CommandMeta meta, Scope scope, String name,

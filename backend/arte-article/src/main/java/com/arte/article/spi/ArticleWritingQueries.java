@@ -17,6 +17,7 @@ import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.PageQuery;
+import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
@@ -36,6 +37,7 @@ public interface ArticleWritingQueries {
     Mono<Folder> folder(Authentication authentication, Scope scope, String folderId);
     Mono<FolderOptions> folderOptions(Authentication authentication, Scope scope, String cursor, boolean creating);
     Mono<CollectionView> collection(Authentication authentication, Container target);
+    Mono<PageResult<CollectionView>> collections(Authentication authentication, Scope scope, PageQuery page, boolean trashed);
     Mono<List<Discussion>> threads(Authentication authentication, Target target, PageQuery page, String selectedThreadId);
     Mono<List<Comment>> replies(Authentication authentication, Target target, PageQuery page, String threadId);
     Mono<List<HistoryEntry>> history(Authentication authentication, Target target, Long before);

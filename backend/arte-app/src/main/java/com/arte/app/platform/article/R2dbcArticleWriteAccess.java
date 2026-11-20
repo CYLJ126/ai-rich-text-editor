@@ -20,6 +20,7 @@ import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceGrant;
 import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.access.ResourceType;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import io.r2dbc.spi.Row;
@@ -119,12 +120,16 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<Set<String>> allowedFolderOptions(WorkspaceSnapshot snapshot, List<String> folderIds) {
-        if (folderIds.isEmpty() || ResourceAclSupport.policy(ARTICLE_FOLDER_EDIT, snapshot, false) != AccessReasonEnum.ALLOWED) {
+        return allowedContainers(snapshot, ARTICLE_FOLDER, folderIds, Set.of(ARTICLE_FOLDER_READ, ARTICLE_FOLDER_EDIT));
+    }
+
+    Mono<Set<String>> allowedContainers(WorkspaceSnapshot snapshot, ResourceType type, List<String> ids, Set<Action> actions) {
+        if (ids.isEmpty() || actions.stream().anyMatch(action -> ResourceAclSupport.policy(action, snapshot, false) != AccessReasonEnum.ALLOWED)) {
             return Mono.just(Set.of());
         }
         var scope = snapshot.workspace().scope();
         var owner = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
-        Map<String, ResourceRef> refs = folderIds.stream().map(id -> new ResourceRef(scope.tenantId(), ARTICLE_FOLDER, id))
+        Map<String, ResourceRef> refs = ids.stream().map(id -> new ResourceRef(scope.tenantId(), type, id))
                 .collect(Collectors.toMap(PlatformJson::resourceKey, ref -> ref));
         return database.sql("""
                         SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
@@ -136,10 +141,10 @@ final class R2dbcArticleWriteAccess {
                         return Optional.<ResourceAccess>empty();
                     }
                 }).all().filter(Optional::isPresent).map(Optional::orElseThrow)
-                .collectMap(acl -> resourceKey(acl.resource())).flatMap(roots -> folderGrants(snapshot, roots));
+                .collectMap(acl -> resourceKey(acl.resource())).flatMap(roots -> containerGrants(snapshot, roots, actions));
     }
 
-    private Mono<Set<String>> folderGrants(WorkspaceSnapshot snapshot, Map<String, ResourceAccess> roots) {
+    private Mono<Set<String>> containerGrants(WorkspaceSnapshot snapshot, Map<String, ResourceAccess> roots, Set<Action> actions) {
         if (roots.isEmpty()) return Mono.just(Set.of());
         Instant now = clock.instant();
         return database.sql("""
@@ -147,7 +152,7 @@ final class R2dbcArticleWriteAccess {
                             SELECT id, resource_key, source_identity_digest, payload, version,
                                    ROW_NUMBER() OVER (PARTITION BY resource_key ORDER BY id) AS position_in_resource
                             FROM arte_platform_resource_grant WHERE resource_key IN (:keys)
-                        ) folder_grant WHERE position_in_resource <= :limit
+                        ) container_grant WHERE position_in_resource <= :limit
                         """).bind("keys", List.copyOf(roots.keySet())).bind("limit", MAX_GRANTS + 1)
                 .map((row, metadata) -> {
                     String key = row.get("resource_key", String.class);
@@ -155,11 +160,11 @@ final class R2dbcArticleWriteAccess {
                     try {
                         var grant = readGrant(row, acl.resource());
                         boolean matches = grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, acl, snapshot, now);
-                        return new FolderGrant(acl.resource().resourceId(), matches ? grant.action() : null, true);
+                        return new ContainerGrant(acl.resource().resourceId(), matches ? grant.action() : null, true);
                     } catch (RuntimeException rejected) {
-                        return new FolderGrant(acl.resource().resourceId(), null, false);
+                        return new ContainerGrant(acl.resource().resourceId(), null, false);
                     }
-                }).all().collect(FolderGrantAccumulator::new, FolderGrantAccumulator::accept).map(FolderGrantAccumulator::allowed);
+                }).all().collect(() -> new ContainerGrantAccumulator(actions), ContainerGrantAccumulator::accept).map(ContainerGrantAccumulator::allowed);
     }
 
     private Mono<WorkspaceSnapshot> requireCreate(Principal principal, Scope scope, String folderId, Action action) {
@@ -303,36 +308,40 @@ final class R2dbcArticleWriteAccess {
     }
 
     /**
-     * 目录候选授权对单条动作、数据完整性和数量上限的取样。
+     * 目录和集合候选的一条授权及其数据完整性。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/20 10:00 ✾
      */
-    private record FolderGrant(String folderId, Action action, boolean valid) { }
+    private record ContainerGrant(String resourceId, Action action, boolean valid) { }
 
     /**
-     * 收集候选目录的读写授权，仅保留每个目录的计数和命中的动作。
+     * 按目录或集合统计授权数量与命中的所需动作。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/20 10:00 ✾
      */
-    private static final class FolderGrantAccumulator {
+    private static final class ContainerGrantAccumulator {
+        private final Set<Action> required;
         private final Map<String, Integer> counts = new HashMap<>();
-        private final Set<String> readable = new HashSet<>();
-        private final Set<String> editable = new HashSet<>();
+        private final Map<String, Set<Action>> matched = new HashMap<>();
         private final Set<String> invalid = new HashSet<>();
 
-        void accept(FolderGrant grant) {
-            String id = grant.folderId();
+        private ContainerGrantAccumulator(Set<Action> required) {
+            this.required = required;
+        }
+
+        void accept(ContainerGrant grant) {
+            String id = grant.resourceId();
             if (!grant.valid() || counts.merge(id, 1, Integer::sum) > MAX_GRANTS) invalid.add(id);
-            if (ARTICLE_FOLDER_READ.equals(grant.action())) readable.add(id);
-            if (ARTICLE_FOLDER_EDIT.equals(grant.action())) editable.add(id);
+            if (grant.action() != null && required.contains(grant.action())) {
+                matched.computeIfAbsent(id, ignored -> new HashSet<>()).add(grant.action());
+            }
         }
 
         Set<String> allowed() {
-            readable.retainAll(editable);
-            readable.removeAll(invalid);
-            return readable;
+            return matched.entrySet().stream().filter(entry -> !invalid.contains(entry.getKey()) && entry.getValue().containsAll(required))
+                    .map(Map.Entry::getKey).collect(Collectors.toUnmodifiableSet());
         }
     }
 

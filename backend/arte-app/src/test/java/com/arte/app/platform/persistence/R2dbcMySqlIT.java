@@ -1068,8 +1068,32 @@ class R2dbcMySqlIT {
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'article:collection:created'
                       AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
                     """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+            var secondCollection = revisions.createCollection(auth, new CommandMeta(RUN + "-create-collection-2", RUN), scope,
+                    "Second collection", null, null).block(DEADLINE).value();
+            scopeSql(scope, """
+                    INSERT INTO arte_article_collection (id, tenant_id, workspace_id, name, description, cover_ref, state,
+                        version, membership_version, created_by, updated_at)
+                    WITH RECURSIVE seq (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 105)
+                    SELECT CONCAT(:prefix, LPAD(n, 4, '0')), :tenant, :workspace, 'Hidden', '', NULL, 'ACTIVE', 0, 0,
+                           :subject, UTC_TIMESTAMP(6) FROM seq
+                    """).bind("prefix", "000-" + RUN + "-").bind("subject", subject).then().block(DEADLINE);
+            var firstCollectionPage = queries.collections(auth, scope, new PageQuery(1, 1), false).block(DEADLINE);
+            var secondCollectionPage = queries.collections(auth, scope, new PageQuery(2, 1), false).block(DEADLINE);
+            assertEquals(2L, firstCollectionPage.total());
+            assertEquals(2L, secondCollectionPage.total());
+            assertEquals(Set.of(collection.value(), secondCollection),
+                    Set.of(firstCollectionPage.records().getFirst(), secondCollectionPage.records().getFirst()));
+            assertEquals(0L, queries.collections(auth, scope, new PageQuery(1, 10), true).block(DEADLINE).total());
+            String trashedId = secondCollection.collection().resource().resourceId();
+            db.sql("UPDATE arte_article_collection SET state = 'TRASHED', version = 1 WHERE id = :id").bind("id", trashedId).then().block(DEADLINE);
+            var trashed = queries.collections(auth, scope, new PageQuery(1, 10), true).block(DEADLINE);
+            assertEquals(1L, trashed.total());
+            assertEquals(trashedId, trashed.records().getFirst().collection().resource().resourceId());
+            assertEquals(1L, trashed.records().getFirst().collection().version());
+            assertEquals(List.of(collection.value()), queries.collections(auth, scope, new PageQuery(1, 10), false).block(DEADLINE).records());
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", PlatformJson.resourceKey(ref))
                     .then().block(DEADLINE);
+            assertEquals(0L, queries.collections(auth, scope, new PageQuery(1, 10), false).block(DEADLINE).total());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.collection(auth, container).block(DEADLINE)).code());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,

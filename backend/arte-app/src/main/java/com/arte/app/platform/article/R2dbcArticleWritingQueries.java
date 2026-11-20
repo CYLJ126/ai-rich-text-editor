@@ -44,10 +44,12 @@ import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.PageQuery;
+import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.access.Action;
+import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
@@ -95,6 +97,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private static final int FOLDER_OPTION_BATCH = 50;
     private static final int FOLDER_OPTION_SCAN_BATCHES = 5;
     private static final int FOLDER_OPTION_PAGE_SIZE = 30;
+    private static final int COLLECTION_BATCH = 100;
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -144,10 +147,48 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                 .then(scoped(target, """
                         SELECT name, description, cover_ref, version, membership_version FROM arte_article_collection
                         WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR SHARE
-                        """).map((row, metadata) -> new CollectionView(new ResourceCollection(input.scope(), ref, ARTICLE,
-                        row.get("name", String.class), row.get("description", String.class), row.get("version", Long.class),
-                        row.get("membership_version", Long.class)), row.get("cover_ref", String.class))).one())
+                        """).map((row, metadata) -> collectionRow(input.scope(), ref, row)).one())
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))));
+    }
+
+    @Override
+    public Mono<PageResult<CollectionView>> collections(Authentication auth, Scope scope, PageQuery page, boolean trashed) {
+        return authenticated(auth, principal -> articles.folderOptionsWorkspace(principal, scope, false)
+                .onErrorResume(PlatformException.class, ignored -> Mono.empty())
+                .flatMap(snapshot -> collections(snapshot, page, trashed, "", 0, new ArrayList<>(Math.toIntExact(page.size()))))
+                .defaultIfEmpty(new PageResult<>(page.current(), page.size(), 0, List.of())));
+    }
+
+    private Mono<PageResult<CollectionView>> collections(WorkspaceSnapshot snapshot, PageQuery page, boolean trashed,
+                                                         String after, long total, List<CollectionView> selected) {
+        var scope = snapshot.workspace().scope();
+        long offset = (page.current() - 1) * page.size();
+        return database.sql("""
+                        SELECT id, name, description, cover_ref, version, membership_version FROM arte_article_collection
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND state = :state AND id > :after
+                        ORDER BY id LIMIT :limit FOR SHARE
+                        """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("state", trashed ? "TRASHED" : "ACTIVE")
+                .bind("after", after).bind("limit", COLLECTION_BATCH).map((row, metadata) -> collectionRow(scope,
+                        new ResourceRef(scope.tenantId(), COLLECTION, row.get("id", String.class)), row)).all().collectList()
+                .flatMap(rows -> articles.allowedCollections(snapshot, rows.stream().map(R2dbcArticleWritingQueries::collectionId).toList(), trashed)
+                        .flatMap(allowed -> {
+                            long visible = total;
+                            for (var row : rows) {
+                                if (allowed.contains(collectionId(row)) && visible++ >= offset && selected.size() < page.size()) selected.add(row);
+                            }
+                            return rows.size() < COLLECTION_BATCH ? Mono.just(new PageResult<>(page.current(), page.size(), visible, selected))
+                                    : collections(snapshot, page, trashed, collectionId(rows.getLast()), visible, selected);
+                        }));
+    }
+
+    private static CollectionView collectionRow(Scope scope, ResourceRef ref, Row row) {
+        var collection = new ResourceCollection(scope, ref, ARTICLE, row.get("name", String.class), row.get("description", String.class),
+                row.get("version", Long.class), row.get("membership_version", Long.class));
+        return new CollectionView(collection, row.get("cover_ref", String.class));
+    }
+
+    private static String collectionId(CollectionView view) {
+        return view.collection().resource().resourceId();
     }
 
     @Override

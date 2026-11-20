@@ -222,8 +222,8 @@ public class ArticleOrganizationController {
 
     /** 分页列出空间中的集合。 */
     @PostMapping("/collections/list")
-    public ResultContext<?> collections(@RequestBody CollectionList body) {
-        return ResultContext.success(collections.list(actors.currentActor(), body.scope(), page(body.page())));
+    public Mono<ResultContext<?>> collections(Authentication authentication, @RequestBody CollectionList body) {
+        return queries.collections(authentication, body.scope(), page(body.page()), false).map(ResultContext::success);
     }
 
     /** 创建空的文章集合。 */
@@ -236,8 +236,8 @@ public class ArticleOrganizationController {
 
     /** 列出回收站中的集合。 */
     @PostMapping("/collections/trashed")
-    public ResultContext<?> trashedCollections(@RequestBody CollectionList body) {
-        return ResultContext.success(collections.list(actors.currentActor(), body.scope(), page(body.page()), true));
+    public Mono<ResultContext<?>> trashedCollections(Authentication authentication, @RequestBody CollectionList body) {
+        return queries.collections(authentication, body.scope(), page(body.page()), true).map(ResultContext::success);
     }
 
     /** 复制文章集合。 */
