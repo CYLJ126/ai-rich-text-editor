@@ -1,9 +1,7 @@
 package com.arte.article.transport;
 
 import com.arte.article.application.ArticleAiContextAdapter;
-import com.arte.article.application.ArticleKnowledgeService;
 import com.arte.article.contract.ArticleEditPlan;
-import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
@@ -30,13 +28,11 @@ import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
 @PreAuthorize("isAuthenticated()")
 public class ArticleKnowledgeController {
 
-    private final ArticleKnowledgeService knowledge;
-    private final ArticleActorResolver actors;
+    private final ArticleAiContextAdapter sources;
     private final ArticleRevisionCommands revisions;
 
-    public ArticleKnowledgeController(ArticleKnowledgeService knowledge, ArticleActorResolver actors, ArticleRevisionCommands revisions) {
-        this.knowledge = knowledge;
-        this.actors = actors;
+    public ArticleKnowledgeController(ArticleAiContextAdapter sources, ArticleRevisionCommands revisions) {
+        this.sources = sources;
         this.revisions = revisions;
     }
 
@@ -44,8 +40,8 @@ public class ArticleKnowledgeController {
      * 读取经授权的固定文章资料。
      */
     @PostMapping("/source")
-    public ResultContext<ArticleAiContextAdapter.Excerpt> source(@RequestBody Source query) {
-        return ResultContext.success(knowledge.source(actors.currentActor(), query.scope(), query.reference()));
+    public Mono<ResultContext<ArticleAiContextAdapter.Excerpt>> source(Authentication authentication, @RequestBody Source query) {
+        return sources.preview(authentication, query.scope(), query.reference()).map(ResultContext::success);
     }
 
     /**

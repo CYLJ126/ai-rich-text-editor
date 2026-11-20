@@ -32,6 +32,7 @@ import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -59,25 +60,27 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     private final JdbcTransactionRunner tx;
     private final Clock clock;
     private Supplier<ArticleCanvasAiStore> canvasMaterials = () -> null;
-    private DispatchSources dispatchSources;
+    private ReactiveSources reactiveSources;
 
     public ArticleAiContextAdapter canvasMaterials(Supplier<ArticleCanvasAiStore> source) {
         this.canvasMaterials = source;
         return this;
     }
 
-    public ArticleAiContextAdapter dispatchSources(DispatchSources source) {
-        this.dispatchSources = source;
+    public ArticleAiContextAdapter reactiveSources(ReactiveSources source) {
+        this.reactiveSources = source;
         return this;
     }
 
     /**
-     * 所有派发资料从调用方持有的同源响应式写事务读取。
+     * 固定资料的预览和同源写事务中的派发校验。
      *
      * @author CYLJ126 ≧◔◡◔≦
-     * @since 2026/11/19 22:01 ✾
+     * @since 2026/11/20 20:22 ✾
      */
-    public interface DispatchSources {
+    public interface ReactiveSources {
+        Mono<Excerpt> preview(Authentication authentication, Scope scope, ResourceVersionRef reference);
+
         Mono<Void> check(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context);
 
         Mono<Void> requireInReactiveTransaction(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context);
@@ -119,6 +122,11 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
     public record Excerpt(String title, ResourceVersionRef reference, String text, boolean truncated) {
     }
 
+    /** 使用响应式资料端口读取已固定的文章来源。 */
+    public Mono<Excerpt> preview(Authentication authentication, Scope scope, ResourceVersionRef reference) {
+        return reactiveSources == null ? Mono.error(unavailable()) : reactiveSources.preview(authentication, scope, reference);
+    }
+
     Excerpt preview(TrustedActor actor, Scope scope, ResourceVersionRef reference) {
         return tx.readOnly(() -> previewInCurrentTransaction(actor, scope, reference));
     }
@@ -143,11 +151,16 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         Target target = new Target(scope, reference.resourceId());
         ArticleJdbcStore.RevisionData revision = store.revision(target, fixedVersion(reference.version()))
                 .orElseThrow(ArticleAiContextAdapter::unavailable);
+        return excerpt(revision.view().summary().title(), reference, revision.plainText(), text);
+    }
+
+    /** 使用固定修订标题和原有字符上限构造资料预览。 */
+    public static Excerpt excerpt(String title, ResourceVersionRef reference, String plainText, String text) {
         if (reference.draftId() == null && (reference.rangeRef() == null || ArticleCollectionQa.qualifier(reference.rangeRef()) != null)) {
-            text = revision.plainText();
+            text = plainText;
         }
         int end = text.offsetByCodePoints(0, Math.min(8_192, text.codePointCount(0, text.length())));
-        return new Excerpt(revision.view().summary().title(), reference, text.substring(0, end), end < text.length());
+        return new Excerpt(title, reference, text.substring(0, end), end < text.length());
     }
 
     @Override
@@ -197,8 +210,8 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     @Override
     public Mono<Void> authorize(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {
-        if (dispatchSources != null && (purpose == Purpose.DISPATCH || purpose == Purpose.EXTERNAL_SEND)) {
-            return dispatchSources.check(refs, purpose, context);
+        if (reactiveSources != null && (purpose == Purpose.DISPATCH || purpose == Purpose.EXTERNAL_SEND)) {
+            return reactiveSources.check(refs, purpose, context);
         }
         if (purpose == Purpose.EXTERNAL_SEND) {
             return Mono.<Void>fromCallable(() -> tx.required(() -> {
@@ -223,7 +236,7 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
 
     @Override
     public Mono<Void> requireInReactiveTransaction(List<ResourceVersionRef> refs, Purpose purpose, ExecutionContext context) {
-        return dispatchSources == null ? Mono.error(unavailable()) : dispatchSources.requireInReactiveTransaction(refs, purpose, context);
+        return reactiveSources == null ? Mono.error(unavailable()) : reactiveSources.requireInReactiveTransaction(refs, purpose, context);
     }
 
     @Override
@@ -292,19 +305,21 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
                         .orElseThrow(ArticleAiContextAdapter::unavailable);
                 document = draft.document();
             }
-            String canonical = document.canonicalJson();
-            if (ref.contentDigest() == null || !ref.contentDigest().equals(ContentDigests.sha256(canonical))) {
-                throw unavailable();
-            }
-            String excerpt = ref.rangeRef() == null || ArticleCollectionQa.qualifier(ref.rangeRef()) != null
-                    ? canonical : rangeText(canonical, ref.rangeRef());
-            if (excerpt == null || excerpt.isBlank()) {
-                throw unavailable();
-            }
-            return excerpt;
+            return fixedText(ref, document.canonicalJson());
         } catch (IllegalArgumentException failure) {
             throw unavailable();
         }
+    }
+
+    /** 复核正文摘要并解析文章节点、选区或集合限定。 */
+    public static String fixedText(ResourceVersionRef ref, String canonical) {
+        if (ref.contentDigest() == null || !ref.contentDigest().equals(ContentDigests.sha256(canonical))) {
+            throw unavailable();
+        }
+        String text = ref.rangeRef() == null || ArticleCollectionQa.qualifier(ref.rangeRef()) != null
+                ? canonical : rangeText(canonical, ref.rangeRef());
+        if (text == null || text.isBlank()) throw unavailable();
+        return text;
     }
 
     private ArticleCanvasAiStore.Material canvasMaterial(TrustedActor actor, Scope scope, ResourceVersionRef ref) {

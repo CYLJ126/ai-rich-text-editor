@@ -105,9 +105,9 @@ class ArticleWritingConfiguration {
     ArticleAiContextAdapter articleAiContextAdapter(ArticleJdbcStore store, ArticlePersistenceContext context,
                                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                     WorkspaceWriteGuard guard, IdentityProvider identities, ObjectProvider<ArticleCanvasAiStore> canvasMaterials,
-                                                    ObjectProvider<ArticleAiContextAdapter.DispatchSources> dispatchSources) {
+                                                    ObjectProvider<ArticleAiContextAdapter.ReactiveSources> reactiveSources) {
         return new ArticleAiContextAdapter(store, authorization, guard, identities, context.transactions(), Clock.systemUTC())
-                .canvasMaterials(canvasMaterials::getIfAvailable).dispatchSources(dispatchSources.getIfAvailable());
+                .canvasMaterials(canvasMaterials::getIfAvailable).reactiveSources(reactiveSources.getIfAvailable());
     }
 
     @Bean

@@ -354,6 +354,10 @@ final class R2dbcArticleWriteAccess {
                                 .collect(Collectors.toUnmodifiableSet())))));
     }
 
+    Mono<Void> requireInSnapshot(Principal principal, WorkspaceSnapshot snapshot, AccessRequest request) {
+        return require(principal, snapshot, request, false);
+    }
+
     Mono<Void> require(Principal principal, WorkspaceSnapshot snapshot, AccessRequest request) {
         return require(principal, snapshot, request, true);
     }

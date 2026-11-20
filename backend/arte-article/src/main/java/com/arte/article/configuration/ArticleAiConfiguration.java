@@ -232,8 +232,7 @@ class ArticleAiConfiguration {
     }
 
     @Bean
-    ArticleKnowledgeController articleKnowledgeController(ArticleKnowledgeService knowledge, ArticleActorResolver actors,
-                                                          ArticleRevisionCommands revisions) {
-        return new ArticleKnowledgeController(knowledge, actors, revisions);
+    ArticleKnowledgeController articleKnowledgeController(ArticleAiContextAdapter sources, ArticleRevisionCommands revisions) {
+        return new ArticleKnowledgeController(sources, revisions);
     }
 }

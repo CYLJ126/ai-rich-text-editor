@@ -4286,6 +4286,8 @@ class R2dbcMySqlIT {
                 true, true, false, false, false, false, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
+        var sources = new R2dbcArticleSourceAuthorization(db, transactions, identity, json, clock, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-edit-plan-tenant", RUN + "-edit-plan-workspace");
@@ -4296,6 +4298,8 @@ class R2dbcMySqlIT {
                     scope, null, "原标题", original)).block(DEADLINE).value().articleId();
             var target = new ArticleWriting.Target(scope, articleId);
             var formal = queries.get(auth, target).block(DEADLINE).document();
+            var articleType = com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE.value();
+            var fixedSource = new ResourceVersionRef(articleType, articleId, "1", null, null, ContentDigests.sha256(formal.canonicalJson()));
             var plan = replaceParagraph(target, new com.arte.article.contract.ArticleAi.Base(1, 1, null, null), formal, null, "正式新正文");
             var preview = service.previewEditPlan(auth, plan).block(DEADLINE);
             assertEquals(List.of("p1"), preview.affectedNodes());
@@ -4310,6 +4314,15 @@ class R2dbcMySqlIT {
             var applied = service.applyEditPlan(auth, meta, plan, preview.confirmationDigest()).block(DEADLINE);
             assertEquals(2L, applied.value().revisionNo());
             assertEquals(preview.candidateDigest(), applied.value().contentDigest());
+            var fixed = sources.preview(auth, scope, fixedSource).block(DEADLINE);
+            assertEquals("原标题", fixed.title());
+            assertEquals("正式基准", fixed.text().strip());
+            assertEquals(fixedSource, fixed.reference());
+            assertFalse(fixed.truncated());
+            var mismatched = new ResourceVersionRef(articleType, articleId, "1", null, null, "0".repeat(64));
+            assertThrows(AccessDeniedException.class, () -> sources.preview(auth, scope, mismatched).block(DEADLINE));
+            assertThrows(AccessDeniedException.class, () -> sources.preview(auth, new Scope(scope.tenantId(), RUN + "-absent-space"), fixedSource)
+                    .block(DEADLINE));
             assertEquals(applied.value(), service.applyEditPlan(auth, meta, plan, preview.confirmationDigest()).block(DEADLINE).value());
             assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
                     service.previewEditPlan(auth, plan).block(DEADLINE)).code());
@@ -4318,6 +4331,9 @@ class R2dbcMySqlIT {
             var draft = service.createDraft(auth, new CommandMeta(RUN + "-edit-plan-draft", RUN), target, editor,
                     2, 2, ResourceAclIntegrationTest.articleDocument("草稿基准")).block(DEADLINE).value();
             var draftDocument = queries.draft(auth, target, draft.draftId()).block(DEADLINE).document();
+            var draftSource = new ResourceVersionRef(articleType, articleId, "2", draft.draftId(), "p1:0:2",
+                    ContentDigests.sha256(draftDocument.canonicalJson()), 0L);
+            assertEquals("草稿", sources.preview(auth, scope, draftSource).block(DEADLINE).text());
             var draftPlan = replaceParagraph(target, new com.arte.article.contract.ArticleAi.Base(2, 2, draft.draftId(), 0L),
                     draftDocument, editor, "草稿新正文");
             var draftPreview = service.previewEditPlan(auth, draftPlan).block(DEADLINE);
@@ -4325,6 +4341,7 @@ class R2dbcMySqlIT {
             var editedDraft = service.applyEditPlan(auth, draftMeta, draftPlan, draftPreview.confirmationDigest()).block(DEADLINE);
             assertEquals(draft.draftId(), editedDraft.value().draftId());
             assertEquals(1L, editedDraft.value().draftRevision());
+            assertThrows(AccessDeniedException.class, () -> sources.preview(auth, scope, draftSource).block(DEADLINE));
             assertTrue(queries.draft(auth, target, draft.draftId()).block(DEADLINE).document().canonicalJson().contains("草稿新正文"));
             assertFalse(queries.get(auth, target).block(DEADLINE).document().canonicalJson().contains("草稿新正文"));
             assertEquals(com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT, assertThrows(ArticleFailure.class, () ->
