@@ -25,9 +25,9 @@ public interface MenuOperationService extends IService<MenuOperationDto> {
 
     Mono<MenuOperationDto> getMenuOperation(MenuOperationParam param);
 
-    Boolean addMenuOperation(MenuOperationDto param);
+    Mono<Boolean> addMenuOperation(String actor, MenuOperationDto param);
 
-    Boolean updateMenuOperation(MenuOperationDto param);
+    Mono<Boolean> updateMenuOperation(String actor, MenuOperationDto param);
 
     Boolean deactivateMenuOperation(MenuOperationParam param);
 }

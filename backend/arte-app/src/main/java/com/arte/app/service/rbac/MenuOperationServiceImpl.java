@@ -17,6 +17,7 @@ import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.PageView;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.PublicOutboxStore;
 import io.r2dbc.spi.Row;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -56,6 +57,9 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
 
     @Resource
     private PublicTransactionRunner publicTransactionRunner;
+
+    @Resource
+    private PublicOutboxStore publicOutboxStore;
 
     private static final String DISPLAY_COLUMNS = """
             id, menu_code, operation_code, operation_name, status, description,
@@ -156,22 +160,49 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
         return operation;
     }
 
-    @Transactional(rollbackFor = Exception.class)
     @Override
-    public Boolean addMenuOperation(MenuOperationDto param) {
-        var byKey = new MenuOperationParam().setMenuCodes(Set.of(param.getMenuCode())).setOperationCode(param.getOperationCode());
-        if (this.exists(getQueryWrapper(byKey))) return false;
-        boolean created = this.save(param);
-        if (created) recordCacheChange();
-        return created;
+    public Mono<Boolean> addMenuOperation(String actor, MenuOperationDto operation) {
+        var byKey = new MenuOperationParam().setMenuCodes(Set.of(operation.getMenuCode())).setOperationCode(operation.getOperationCode());
+        var bindings = new LinkedHashMap<String, Object>();
+        String from = operationFilters(byKey, bindings);
+        return publicTransactionRunner.required(() -> databaseClient.sql("SELECT id" + from + " LIMIT 1")
+                .bindValues(bindings).mapValue(Integer.class).one().hasElement().flatMap(exists -> {
+                    if (exists) return Mono.just(false);
+                    var statement = databaseClient.sql("""
+                            INSERT INTO arte_rbac_menu_operation (id, menu_code, operation_code, operation_name, status,
+                                description, row_version, create_by, create_time, update_by, update_time)
+                            VALUES (:id, :menu, :code, :name, :status, :description, :version, :actor, CURRENT_TIMESTAMP, :actor, CURRENT_TIMESTAMP)
+                            """).bind("menu", operation.getMenuCode()).bind("code", operation.getOperationCode())
+                            .bind("name", operation.getOperationName()).bind("status", operation.getStatus().getValue())
+                            .bind("version", Objects.requireNonNullElse(operation.getRowVersion(), 0)).bind("actor", actor);
+                    statement = operation.getId() == null ? statement.bindNull("id", Integer.class) : statement.bind("id", operation.getId());
+                    statement = operation.getDescription() == null ? statement.bindNull("description", String.class)
+                            : statement.bind("description", operation.getDescription());
+                    return recordOperationWrite(statement);
+                }));
     }
 
-    @Transactional(rollbackFor = Exception.class)
     @Override
-    public Boolean updateMenuOperation(MenuOperationDto param) {
-        boolean updated = this.updateById(param);
-        if (updated) recordCacheChange();
-        return updated;
+    public Mono<Boolean> updateMenuOperation(String actor, MenuOperationDto operation) {
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("menu_code", operation.getMenuCode());
+        fields.put("operation_code", operation.getOperationCode());
+        fields.put("operation_name", operation.getOperationName());
+        fields.put("status", operation.getStatus() == null ? null : operation.getStatus().getValue());
+        fields.put("description", operation.getDescription());
+        fields.put("row_version", operation.getRowVersion());
+        fields.values().removeIf(Objects::isNull);
+        var sql = new StringBuilder("UPDATE arte_rbac_menu_operation SET update_by = :actor, update_time = CURRENT_TIMESTAMP");
+        fields.keySet().forEach(column -> sql.append(", ").append(column).append(" = :").append(column));
+        var statement = databaseClient.sql(sql.append(" WHERE id = :id").toString()).bindValues(fields)
+                .bind("actor", actor).bind("id", operation.getId());
+        return publicTransactionRunner.required(() -> recordOperationWrite(statement));
+    }
+
+    private Mono<Boolean> recordOperationWrite(DatabaseClient.GenericExecuteSpec statement) {
+        return statement.fetch().rowsUpdated().flatMap(changed -> changed != 1 ? Mono.just(false)
+                : caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.MENU_OPERATION, CacheTypeEnum.ROLE, CacheTypeEnum.USER)
+                        .thenReturn(true));
     }
 
     @Transactional(rollbackFor = Throwable.class)

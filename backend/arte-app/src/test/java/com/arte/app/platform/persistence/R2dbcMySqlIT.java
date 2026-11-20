@@ -461,6 +461,48 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveMenuOperationWritesPersistAuditAndInvalidateCachesOnlyOnCommit() {
+        var operations = new MenuOperationServiceImpl();
+        ReflectionTestUtils.setField(operations, "databaseClient", db);
+        ReflectionTestUtils.setField(operations, "publicTransactionRunner", transactions);
+        ReflectionTestUtils.setField(operations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
+        ReflectionTestUtils.setField(operations, "caches", new RbacCaches(null, null, null, true, false));
+        var create = new com.arte.app.pojo.rbac.MenuOperationDto();
+        create.setMenuCode(RUN);
+        create.setOperationCode("view");
+        create.setOperationName("fixture operation");
+        create.setStatus(StatusEnum.DOING);
+        create.setCreateBy("fixture-body-ignored");
+        var query = new MenuOperationParam().setMenuCodes(Set.of(RUN)).setOperationCode("view");
+        try {
+            assertEquals("operation rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    operations.addMenuOperation(ACTOR, create).then(Mono.error(new IllegalStateException("operation rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertNull(operations.getMenuOperation(query).block(DEADLINE));
+            assertTrue(operations.addMenuOperation(ACTOR, create).block(DEADLINE));
+            assertFalse(operations.addMenuOperation(ACTOR, create).block(DEADLINE));
+            var current = operations.getMenuOperation(query).block(DEADLINE);
+            assertEquals(ACTOR, current.getCreateBy());
+            assertEquals(ACTOR, current.getUpdateBy());
+
+            var update = new com.arte.app.pojo.rbac.MenuOperationDto();
+            update.setId(current.getId());
+            update.setDescription("updated operation");
+            update.setUpdateBy("fixture-body-ignored");
+            assertTrue(operations.updateMenuOperation(TARGET, update).block(DEADLINE));
+            var saved = operations.getMenuOperation(query).block(DEADLINE);
+            assertEquals("updated operation", saved.getDescription());
+            assertEquals(ACTOR, saved.getCreateBy());
+            assertEquals(TARGET, saved.getUpdateBy());
+            assertEquals(StatusEnum.DOING, saved.getStatus());
+            assertEquals(6L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
+                    .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_rbac_menu_operation WHERE menu_code = :menu").bind("menu", RUN).then().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveAccountProfileWriteKeepsCredentialsAndCommitsCacheInvalidation() {
         var users = new UserServiceImpl();
         ReflectionTestUtils.setField(users, "databaseClient", db);

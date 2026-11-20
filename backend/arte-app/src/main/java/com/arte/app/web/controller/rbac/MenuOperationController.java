@@ -4,11 +4,13 @@ import com.arte.app.api.rbac.MenuOperationService;
 import com.arte.app.pojo.rbac.MenuOperationDto;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
+import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -48,14 +50,18 @@ public class MenuOperationController {
 
     @PostMapping("/addMenuOperation")
     @PreAuthorize("@pcs.check('menuOperation:add')")
-    public ResultContext<Boolean> addMenuOperation(@RequestBody MenuOperationDto param) {
-        return ResultContext.wrap(param, menuOperationService::addMenuOperation);
+    public Mono<ResultContext<Boolean>> addMenuOperation(Authentication authentication, @RequestBody MenuOperationDto param, Locale locale) {
+        return Mono.defer(() -> menuOperationService.addMenuOperation(authentication.getName(), param))
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+                .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 
     @PostMapping("/updateMenuOperation")
     @PreAuthorize("@pcs.check('menuOperation:update')")
-    public ResultContext<Boolean> updateMenuOperation(@RequestBody MenuOperationDto param) {
-        return ResultContext.wrap(param, menuOperationService::updateMenuOperation);
+    public Mono<ResultContext<Boolean>> updateMenuOperation(Authentication authentication, @RequestBody MenuOperationDto param, Locale locale) {
+        return Mono.defer(() -> menuOperationService.updateMenuOperation(authentication.getName(), param))
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+                .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 
     @PostMapping("/deactivateMenuOperation")
