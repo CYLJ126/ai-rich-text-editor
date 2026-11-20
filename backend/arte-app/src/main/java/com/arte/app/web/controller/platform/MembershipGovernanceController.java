@@ -1,33 +1,23 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
-import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService.MemberRow;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService.InvitationTarget;
+import com.arte.app.platform.workspace.R2dbcMembershipManagementService.InvitationRow;
 import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.StrictPlatformRequest;
-import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
+import com.arte.core.application.workspace.DefaultMembershipGovernanceService.InvitationCounts;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.workspace.InvitationStateEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.*;
-import com.arte.core.pojo.workspace.Tenant;
-import com.arte.core.pojo.workspace.TenantInvitation;
-import com.arte.core.pojo.workspace.WorkspaceInvitation;
 import com.arte.core.pojo.workspace.TenantCommands;
-import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
 import com.arte.core.pojo.workspace.WorkspaceViews.*;
-import com.arte.core.spi.workspace.InvitationStore;
-import com.arte.core.spi.workspace.TenantInvitationStore;
-import com.arte.core.spi.workspace.TenantStore;
-import com.arte.core.spi.workspace.WorkspaceStore;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -39,7 +29,6 @@ import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.util.Locale;
-import java.util.function.Function;
 
 /**
  * 租户和空间成员治理及本人邀请箱的 HTTP 适配。
@@ -53,29 +42,12 @@ import java.util.function.Function;
 @ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class MembershipGovernanceController {
 
-    private final DefaultMembershipGovernanceService service;
-    private final PlatformAuthenticatedExecutor executor;
-    private final RbacIdentityProvider identities;
-    private final TenantStore tenants;
-    private final WorkspaceStore workspaces;
-    private final InvitationStore invitations;
-    private final TenantInvitationStore tenantInvitations;
     private final R2dbcWorkspaceWriteService workspaceWrites;
     private final R2dbcMembershipAcceptanceService membershipAcceptance;
     private final R2dbcMembershipManagementService membershipManagement;
 
-    public MembershipGovernanceController(DefaultMembershipGovernanceService service, RbacIdentityProvider identities,
-                                          PlatformPersistenceExecutor persistence, TenantStore tenants, WorkspaceStore workspaces,
-                                          InvitationStore invitations,
-                                          TenantInvitationStore tenantInvitations, R2dbcWorkspaceWriteService workspaceWrites,
+    public MembershipGovernanceController(R2dbcWorkspaceWriteService workspaceWrites,
                                           R2dbcMembershipAcceptanceService membershipAcceptance, R2dbcMembershipManagementService membershipManagement) {
-        this.service = service;
-        this.executor = new PlatformAuthenticatedExecutor(identities, persistence);
-        this.identities = identities;
-        this.tenants = tenants;
-        this.workspaces = workspaces;
-        this.invitations = invitations;
-        this.tenantInvitations = tenantInvitations;
         this.workspaceWrites = workspaceWrites;
         this.membershipAcceptance = membershipAcceptance;
         this.membershipManagement = membershipManagement;
@@ -96,12 +68,6 @@ public class MembershipGovernanceController {
                 throw new IllegalArgumentException("Scope mismatch");
             }
         }
-    }
-
-    public record InvitationRow(String invitationId, String tenantId, Scope scope, String targetSubjectId,
-                                String targetDisplayName, String targetName, Integer role, int state,
-                                Instant expiresAt, long version, String tenantName, Integer tenantType,
-                                String hostDisplayName, String inviterDisplayName, String sharingBoundary) {
     }
 
     public record TenantPage(@NotBlank @Size(max = 256) String tenantId, @Min(1) Long current,
@@ -191,16 +157,8 @@ public class MembershipGovernanceController {
                                 @NotNull @Min(0) Long expectedWorkspaceVersion) implements StrictPlatformRequest {
     }
 
-    private <T> Mono<ResultContext<T>> call(Authentication auth, Locale locale, Function<TrustedActor, T> work) {
-        return executor.call(auth, work).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
-    }
-
     private static PageQuery page(Long current, Long size) {
         return new PageQuery(current == null ? 1 : current, size == null ? 20 : size);
-    }
-
-    private String name(String subject) {
-        return identities.subjectName(subject).orElse(null);
     }
 
     @PostMapping("/getMembershipCapabilities")
@@ -227,62 +185,39 @@ public class MembershipGovernanceController {
                 .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale));
     }
 
-    private InvitationRow invitationRow(String id, String tenantId, Scope scope, String target, Integer role,
-                                        int state, Instant expiresAt, long version, boolean inbox, String issuer) {
-        String ownerTenant = scope == null ? tenantId : scope.tenantId();
-        Tenant tenant = tenants.find(ownerTenant).orElse(null);
-        String boundary = scope == null
-                ? "仅加入此组织，不自动加入任何工作空间或获得资源读取权限。"
-                : "仅加入此工作空间，不开放其他空间；私有文章、会话和凭据仍按各自权限保护。负责人交接不改变空间归属。";
-        return new InvitationRow(id, tenantId, scope, target, inbox ? null : name(target),
-                scope == null ? tenant == null ? null : tenant.name()
-                        : workspaces.find(scope).map(Workspace::name).orElse(null),
-                role, state, expiresAt, version, tenant == null ? null : tenant.name(),
-                tenant == null ? null : tenant.type().getValue(),
-                tenant == null || tenant.personalSubjectId() == null ? null : name(tenant.personalSubjectId()),
-                issuer == null ? null : name(issuer), boundary);
-    }
-
-    private InvitationRow tenantRow(TenantInvitationView view, boolean inbox) {
-        String issuer = tenantInvitations.findTenantInvitation(view.invitationId()).map(TenantInvitation::issuedBy).orElse(null);
-        return invitationRow(view.invitationId(), view.tenantId(), null, view.targetSubjectId(), null,
-                view.state().getValue(), view.expiresAt(), view.version(), inbox, issuer);
-    }
-
-    private InvitationRow workspaceRow(InvitationView view, boolean inbox) {
-        String issuer = invitations.find(view.invitationId()).map(WorkspaceInvitation::issuedBy).orElse(null);
-        return invitationRow(view.invitationId(), null, view.scope(), view.targetSubjectId(), view.role().getValue(),
-                view.state().getValue(), view.expiresAt(), view.version(), inbox, issuer);
-    }
-
     private static InvitationStateEnum invitationState(Integer state) {
         return state == null ? null : InvitationStateEnum.values()[state];
     }
 
     @PostMapping("/getMyPendingInvitationCounts")
-    public Mono<ResultContext<DefaultMembershipGovernanceService.InvitationCounts>> pendingCounts(Authentication auth, Locale locale) {
+    public Mono<ResultContext<InvitationCounts>> pendingCounts(Authentication auth, Locale locale) {
         return membershipManagement.pendingInvitationCounts(auth)
                 .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listTenantInvitations")
     public Mono<ResultContext<PageResult<InvitationRow>>> tenantInvitations(Authentication auth, @Valid @RequestBody TenantInvitationPage request, Locale locale) {
-        return call(auth, locale, actor -> service.listTenantInvitations(actor, request.tenantId(), page(request.current(), request.size()), invitationState(request.state())).map(v -> tenantRow(v, false)));
+        return membershipManagement.listInvitations(auth, new CommandScope(request.tenantId(), null), page(request.current(), request.size()),
+                invitationState(request.state())).map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listWorkspaceInvitations")
     public Mono<ResultContext<PageResult<InvitationRow>>> workspaceInvitations(Authentication auth, @Valid @RequestBody SpaceInvitationPage request, Locale locale) {
-        return call(auth, locale, actor -> service.listWorkspaceInvitations(actor, request.scope(), page(request.current(), request.size()), invitationState(request.state())).map(v -> workspaceRow(v, false)));
+        var scope = request.scope();
+        return membershipManagement.listInvitations(auth, new CommandScope(scope.tenantId(), scope.workspaceId()), page(request.current(), request.size()),
+                invitationState(request.state())).map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listMyTenantInvitations")
     public Mono<ResultContext<PageResult<InvitationRow>>> myTenantInvitations(Authentication auth, @Valid @RequestBody Page request, Locale locale) {
-        return call(auth, locale, actor -> service.listMyTenantInvitations(actor, page(request.current(), request.size()), invitationState(request.state())).map(v -> tenantRow(v, true)));
+        return membershipManagement.listMyInvitations(auth, false, page(request.current(), request.size()), invitationState(request.state()))
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listMyWorkspaceInvitations")
     public Mono<ResultContext<PageResult<InvitationRow>>> myWorkspaceInvitations(Authentication auth, @Valid @RequestBody Page request, Locale locale) {
-        return call(auth, locale, actor -> service.listInvitations(actor, page(request.current(), request.size()), invitationState(request.state())).map(v -> workspaceRow(v, true)));
+        return membershipManagement.listMyInvitations(auth, true, page(request.current(), request.size()), invitationState(request.state()))
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/inviteTenantMember")

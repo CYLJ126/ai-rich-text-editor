@@ -5785,6 +5785,28 @@ class R2dbcMySqlIT {
             assertEquals(1L, pending.tenant());
             assertEquals(3L, pending.workspace());
             assertEquals(0L, management.pendingInvitationCounts(auth).block(DEADLINE).workspace());
+            var invitationPage = new PageQuery(1, 1);
+            var tenantRange = new CommandScope(scope.tenantId(), null);
+            var workspaceRange = new CommandScope(scope.tenantId(), scope.workspaceId());
+            var tenantInbox = management.listMyInvitations(targetAuth, false, invitationPage, InvitationStateEnum.PENDING).block(DEADLINE);
+            assertEquals(1L, tenantInbox.total());
+            var tenantRow = tenantInbox.records().getFirst();
+            assertEquals(tenantInvite.invitationId(), tenantRow.invitationId());
+            assertEquals("fixture tenant", tenantRow.targetName());
+            assertEquals(ACTOR, tenantRow.inviterDisplayName());
+            assertNull(tenantRow.targetDisplayName());
+            assertNull(tenantRow.role());
+            var tenantManagement = management.listInvitations(auth, tenantRange, invitationPage, null).block(DEADLINE);
+            assertEquals(TARGET, tenantManagement.records().getFirst().targetDisplayName());
+            var spaceInbox = management.listMyInvitations(targetAuth, true, invitationPage, InvitationStateEnum.PENDING).block(DEADLINE);
+            assertEquals(3L, spaceInbox.total());
+            assertEquals(alreadyInvite.invitationId(), spaceInbox.records().getFirst().invitationId());
+            assertEquals(scope, spaceInbox.records().getFirst().scope());
+            assertEquals("old name", spaceInbox.records().getFirst().targetName());
+            var workspaceManagement = management.listInvitations(auth, workspaceRange, new PageQuery(2, 1), InvitationStateEnum.PENDING).block(DEADLINE);
+            assertEquals(deniedInvite.invitationId(), workspaceManagement.records().getFirst().invitationId());
+            assertEquals(TARGET, workspaceManagement.records().getFirst().targetDisplayName());
+            assertEquals(0L, management.listMyInvitations(auth, true, invitationPage, null).block(DEADLINE).total());
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
                     () -> service.acceptWorkspace(auth, spaceInvite).block(DEADLINE)).getCode());
             assertEquals("rollback invitation acceptance", assertThrows(IllegalStateException.class,
@@ -5834,6 +5856,13 @@ class R2dbcMySqlIT {
             db.sql("UPDATE arte_platform_membership_invitation SET expires_at = '2000-01-01' WHERE id = :id")
                     .bind("id", deniedInvite.invitationId()).then().block(DEADLINE);
             assertEquals(0L, management.pendingInvitationCounts(targetAuth).block(DEADLINE).workspace());
+            var expired = management.listMyInvitations(targetAuth, true, invitationPage, InvitationStateEnum.EXPIRED).block(DEADLINE);
+            assertEquals(1L, expired.total());
+            assertEquals(deniedInvite.invitationId(), expired.records().getFirst().invitationId());
+            assertEquals(InvitationStateEnum.EXPIRED.getValue(), expired.records().getFirst().state());
+            assertEquals(2L, management.listMyInvitations(targetAuth, true, invitationPage, InvitationStateEnum.ACCEPTED).block(DEADLINE).total());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> management.listInvitations(targetAuth, workspaceRange, invitationPage, null).block(DEADLINE)).getCode());
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject)
                     .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", target).then())

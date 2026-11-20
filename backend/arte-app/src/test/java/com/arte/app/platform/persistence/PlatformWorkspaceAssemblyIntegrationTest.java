@@ -14,6 +14,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceClosureService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceDirectoryService;
 import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
+import com.arte.app.platform.workspace.R2dbcMembershipManagementService.InvitationRow;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
 import com.arte.app.platform.workspace.R2dbcWorkspacePolicyService;
 import com.arte.app.pojo.rbac.JwtUserDto;
@@ -29,6 +30,7 @@ import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
+import com.arte.core.enums.workspace.InvitationStateEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.exception.platform.PlatformException;
@@ -37,12 +39,20 @@ import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
 import com.arte.core.pojo.workspace.PolicyRules;
+import com.arte.core.pojo.workspace.TenantInvitation;
+import com.arte.core.pojo.workspace.WorkspaceInvitation;
+import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
 import com.arte.core.pojo.workspace.WorkspaceViews;
+import com.arte.core.spi.workspace.InvitationStore;
+import com.arte.core.spi.workspace.TenantInvitationStore;
+import com.arte.core.spi.workspace.TenantStore;
+import com.arte.core.spi.workspace.WorkspaceStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -63,6 +73,7 @@ import reactor.util.function.Tuple2;
 
 import javax.sql.DataSource;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -142,7 +153,9 @@ class PlatformWorkspaceAssemblyIntegrationTest {
 
         @Bean
         R2dbcMembershipManagementService membershipManagementFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
-                                                                     DefaultMembershipGovernanceService members) {
+                                                                     DefaultMembershipGovernanceService members, TenantStore tenants,
+                                                                     WorkspaceStore workspaces, InvitationStore invitations,
+                                                                     TenantInvitationStore tenantInvitations) {
             var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
             var management = mock(R2dbcMembershipManagementService.class);
             when(management.capabilities(nullable(Authentication.class), any(), nullable(Scope.class))).thenAnswer(call ->
@@ -157,6 +170,22 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                                 .map(principal -> new R2dbcMembershipManagementService.InvitationTarget(principal.subjectId(), name))
                                 .orElseThrow(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "invitation-target"));
                     }));
+            when(management.listInvitations(nullable(Authentication.class), any(), any(), nullable(InvitationStateEnum.class))).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> {
+                        CommandScope range = call.getArgument(1);
+                        if (range.workspaceId() == null) {
+                            return members.listTenantInvitations(actor, range.tenantId(), call.getArgument(2), call.getArgument(3))
+                                    .map(view -> tenantInvitationRow(identity, tenants, workspaces, tenantInvitations, view, false));
+                        }
+                        return members.listWorkspaceInvitations(actor, new Scope(range.tenantId(), range.workspaceId()), call.getArgument(2), call.getArgument(3))
+                                .map(view -> workspaceInvitationRow(identity, tenants, workspaces, invitations, view, false));
+                    }));
+            when(management.listMyInvitations(nullable(Authentication.class), org.mockito.ArgumentMatchers.anyBoolean(), any(), nullable(InvitationStateEnum.class)))
+                    .thenAnswer(call -> authenticated.call(call.getArgument(0), actor -> Boolean.TRUE.equals(call.getArgument(1))
+                            ? members.listInvitations(actor, call.getArgument(2), call.getArgument(3))
+                                    .map(view -> workspaceInvitationRow(identity, tenants, workspaces, invitations, view, true))
+                            : members.listMyTenantInvitations(actor, call.getArgument(2), call.getArgument(3))
+                                    .map(view -> tenantInvitationRow(identity, tenants, workspaces, tenantInvitations, view, true))));
             when(management.listTenantMembers(nullable(Authentication.class), any(), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.listMembers(actor, call.<String>getArgument(1), call.getArgument(2))
                             .map(view -> new R2dbcMembershipManagementService.MemberRow(view.memberId(), view.subjectId(),
@@ -183,6 +212,34 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                     authenticated.call(call.getArgument(0), actor -> members.transferOwner(actor,
                             call.<com.arte.core.pojo.workspace.WorkspaceCommands.TransferOwner>getArgument(1))));
             return management;
+        }
+
+        private static InvitationRow tenantInvitationRow(RbacIdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces,
+                                                         TenantInvitationStore invitations, WorkspaceViews.TenantInvitationView view, boolean inbox) {
+            String issuer = invitations.findTenantInvitation(view.invitationId()).map(TenantInvitation::issuedBy).orElse(null);
+            return invitationRow(identity, tenants, workspaces, view.invitationId(), view.tenantId(), null, view.targetSubjectId(),
+                    null, view.state().getValue(), view.expiresAt(), view.version(), inbox, issuer);
+        }
+
+        private static InvitationRow workspaceInvitationRow(RbacIdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces,
+                                                            InvitationStore invitations, WorkspaceViews.InvitationView view, boolean inbox) {
+            String issuer = invitations.find(view.invitationId()).map(WorkspaceInvitation::issuedBy).orElse(null);
+            return invitationRow(identity, tenants, workspaces, view.invitationId(), null, view.scope(), view.targetSubjectId(),
+                    view.role().getValue(), view.state().getValue(), view.expiresAt(), view.version(), inbox, issuer);
+        }
+
+        private static InvitationRow invitationRow(RbacIdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces,
+                                                    String id, String tenantId, Scope scope, String target, Integer role, int state,
+                                                    Instant expiresAt, long version, boolean inbox, String issuer) {
+            var tenant = tenants.find(scope == null ? tenantId : scope.tenantId()).orElse(null);
+            String tenantName = tenant == null ? null : tenant.name();
+            String boundary = scope == null ? "仅加入此组织，不自动加入任何工作空间或获得资源读取权限。"
+                    : "仅加入此工作空间，不开放其他空间；私有文章、会话和凭据仍按各自权限保护。负责人交接不改变空间归属。";
+            return new InvitationRow(id, tenantId, scope, target, inbox ? null : identity.subjectName(target).orElse(null),
+                    scope == null ? tenantName : workspaces.find(scope).map(Workspace::name).orElse(null), role, state, expiresAt,
+                    version, tenantName, tenant == null ? null : tenant.type().getValue(),
+                    tenant == null || tenant.personalSubjectId() == null ? null : identity.subjectName(tenant.personalSubjectId()).orElse(null),
+                    issuer == null ? null : identity.subjectName(issuer).orElse(null), boundary);
         }
 
         @Bean

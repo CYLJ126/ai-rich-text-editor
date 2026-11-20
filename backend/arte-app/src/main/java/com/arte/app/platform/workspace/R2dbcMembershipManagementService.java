@@ -57,8 +57,11 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static com.arte.app.platform.workspace.R2dbcWorkspaceWriteService.writeOne;
 import static com.arte.core.constant.platform.PlatformActions.TENANT_MEMBER_MANAGE;
@@ -170,6 +173,117 @@ public final class R2dbcMembershipManagementService {
         return allowed.then(transactions.required(() -> identities.findInvitationPrincipal(name)
                 .map(principal -> new InvitationTarget(principal.subjectId(), name))
                 .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "invitation-target")))));
+    }
+
+    public Mono<PageResult<InvitationRow>> listInvitations(Authentication authentication, CommandScope range, PageQuery page,
+                                                           InvitationStateEnum state) {
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            boolean workspace = range.workspaceId() != null;
+            var authority = workspace ? workspaceManager(principal, new Scope(range.tenantId(), range.workspaceId())).then()
+                    : tenantManager(principal, range.tenantId()).then();
+            return authority.then(Mono.defer(() -> invitationPage(range, null, workspace, page, state)));
+        }));
+    }
+
+    public Mono<PageResult<InvitationRow>> listMyInvitations(Authentication authentication, boolean workspace, PageQuery page,
+                                                             InvitationStateEnum state) {
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current ->
+                invitationPage(null, current.actor().principal().subjectId(), workspace, page, state)));
+    }
+
+    private Mono<PageResult<InvitationRow>> invitationPage(CommandScope range, String subject, boolean workspace, PageQuery page,
+                                                           InvitationStateEnum state) {
+        Instant now = PlatformTimes.businessNow(clock);
+        boolean inbox = subject != null;
+        var bindings = new HashMap<String, Object>();
+        var where = new StringBuilder(workspace ? " WHERE i.workspace_id IS NOT NULL" : " WHERE i.workspace_id IS NULL");
+        if (inbox) {
+            where.append(" AND i.target_subject_id = :subject");
+            bindings.put("subject", subject);
+        } else {
+            where.append(" AND i.tenant_id = :tenant");
+            bindings.put("tenant", range.tenantId());
+            if (workspace) {
+                where.append(" AND i.workspace_id = :workspace");
+                bindings.put("workspace", range.workspaceId());
+            }
+        }
+        if (state != null) {
+            switch (state) {
+                case PENDING -> where.append(" AND i.state = :state AND i.expires_at > :now");
+                case EXPIRED -> where.append(" AND (i.state = :state OR (i.state = :pending AND i.expires_at <= :now))");
+                default -> where.append(" AND i.state = :state");
+            }
+            bindings.put("state", state.getValue());
+            if (state == InvitationStateEnum.PENDING || state == InvitationStateEnum.EXPIRED) bindings.put("now", PlatformUtcTimes.encode(now));
+            if (state == InvitationStateEnum.EXPIRED) bindings.put("pending", InvitationStateEnum.PENDING.getValue());
+        }
+        long offset = Math.multiplyExact(page.current() - 1, page.size());
+        return database.sql("SELECT COUNT(*) FROM arte_platform_membership_invitation i" + where).bindValues(bindings).mapValue(Long.class).one()
+                .flatMap(total -> database.sql("""
+                                SELECT i.id, i.tenant_id, i.workspace_id, i.target_subject_id, i.issued_by, i.role, i.state, i.expires_at,
+                                       i.version, t.name AS tenant_name, t.type AS tenant_type, t.personal_subject_id, w.name AS workspace_name
+                                FROM arte_platform_membership_invitation i
+                                LEFT JOIN arte_platform_tenant t ON t.id = i.tenant_id
+                                LEFT JOIN arte_platform_workspace w ON w.tenant_id = i.tenant_id AND w.id = i.workspace_id
+                                """ + where + " ORDER BY i.state, i.expires_at DESC, i.id LIMIT :size OFFSET :offset")
+                        .bindValues(bindings).bind("size", page.size()).bind("offset", offset)
+                        .map((row, metadata) -> invitationProjection(row, now)).all().collectList()
+                        .flatMap(rows -> Flux.fromIterable(rows).concatMap(value -> invitationNames(value, inbox), 1).collectList())
+                        .map(visible -> new PageResult<>(page.current(), page.size(), total, visible)));
+    }
+
+    private static InvitationProjection invitationProjection(io.r2dbc.spi.Row row, Instant now) {
+        String tenant = row.get("tenant_id", String.class);
+        String workspace = row.get("workspace_id", String.class);
+        String tenantName = row.get("tenant_name", String.class);
+        var expiry = PlatformUtcTimes.decode(row.get("expires_at", LocalDateTime.class));
+        int state = row.get("state", Integer.class);
+        if (state == InvitationStateEnum.PENDING.getValue() && !expiry.isAfter(now)) state = InvitationStateEnum.EXPIRED.getValue();
+        String boundary = workspace == null ? "仅加入此组织，不自动加入任何工作空间或获得资源读取权限。"
+                : "仅加入此工作空间，不开放其他空间；私有文章、会话和凭据仍按各自权限保护。负责人交接不改变空间归属。";
+        var view = new InvitationRow(row.get("id", String.class), workspace == null ? tenant : null,
+                workspace == null ? null : new Scope(tenant, workspace), row.get("target_subject_id", String.class), null,
+                workspace == null ? tenantName : row.get("workspace_name", String.class),
+                workspace == null ? null : row.get("role", Integer.class), state, expiry, row.get("version", Long.class),
+                tenantName, row.get("tenant_type", Integer.class), null, null, boundary);
+        return new InvitationProjection(view, row.get("personal_subject_id", String.class), row.get("issued_by", String.class));
+    }
+
+    private Mono<InvitationRow> invitationNames(InvitationProjection projection, boolean inbox) {
+        var view = projection.view();
+        return invitationName(inbox ? null : view.targetSubjectId()).flatMap(target -> invitationName(projection.host())
+                .flatMap(host -> invitationName(projection.issuer()).map(issuer -> new InvitationRow(view.invitationId(), view.tenantId(),
+                        view.scope(), view.targetSubjectId(), target.orElse(null), view.targetName(), view.role(), view.state(), view.expiresAt(),
+                        view.version(), view.tenantName(), view.tenantType(), host.orElse(null), issuer.orElse(null), view.sharingBoundary()))));
+    }
+
+    private Mono<Optional<String>> invitationName(String subject) {
+        return subject == null ? Mono.just(Optional.empty()) : identities.displayName(subject).singleOptional();
+    }
+
+    /**
+     * 邀请列表展示的范围、状态和发起人信息。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 09:25 ✾
+     */
+    public record InvitationRow(String invitationId, String tenantId, Scope scope, String targetSubjectId,
+                                String targetDisplayName, String targetName, Integer role, int state,
+                                Instant expiresAt, long version, String tenantName, Integer tenantType,
+                                String hostDisplayName, String inviterDisplayName, String sharingBoundary) {
+    }
+
+    /**
+     * 已读取的邀请展示字段和待解析的主体名称。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 09:25 ✾
+     */
+    private record InvitationProjection(InvitationRow view, String host, String issuer) {
     }
 
     /**
