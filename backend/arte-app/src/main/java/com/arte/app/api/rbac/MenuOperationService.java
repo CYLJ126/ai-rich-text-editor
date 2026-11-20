@@ -4,7 +4,10 @@ import reactor.core.publisher.Mono;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.arte.app.pojo.rbac.MenuOperationDto;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
+import com.arte.app.pojo.rbac.param.RbacRelationParam;
 import com.arte.core.pojo.PageView;
+
+import java.util.Locale;
 
 /**
  * <p>
@@ -16,7 +19,9 @@ import com.arte.core.pojo.PageView;
  */
 public interface MenuOperationService extends IService<MenuOperationDto> {
 
-    PageView<MenuOperationDto> selectMenuOperations(MenuOperationParam param);
+    Mono<PageView<MenuOperationDto>> selectMenuOperations(MenuOperationParam param, Locale locale);
+
+    Mono<PageView<MenuOperationDto>> listMenuOperationsBySource(RbacRelationParam param, Locale locale);
 
     Mono<MenuOperationDto> getMenuOperation(MenuOperationParam param);
 

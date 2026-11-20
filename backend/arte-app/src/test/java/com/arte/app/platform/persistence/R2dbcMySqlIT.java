@@ -474,6 +474,7 @@ class R2dbcMySqlIT {
         var operations = new MenuOperationServiceImpl();
         ReflectionTestUtils.setField(operations, "databaseClient", db);
         ReflectionTestUtils.setField(operations, "caches", caches);
+        ReflectionTestUtils.setField(operations, "publicTransactionRunner", transactions);
         var menus = new MenuServiceImpl();
         ReflectionTestUtils.setField(menus, "databaseClient", db);
         ReflectionTestUtils.setField(menus, "caches", caches);
@@ -557,6 +558,23 @@ class R2dbcMySqlIT {
                     .block(DEADLINE).getId());
             assertNull(operations.getMenuOperation(operationFilter.setId(operation.getId()).setStatus(StatusEnum.CLOSED))
                     .block(DEADLINE));
+            var operationPageFilter = new MenuOperationParam().setMenuCodes(Set.of(menuCode, otherMenuCode))
+                    .setOperationName(RUN).setOperationCode("view");
+            operationPageFilter.setSize(1);
+            var operationPage = operations.selectMenuOperations(operationPageFilter, java.util.Locale.US).block(DEADLINE);
+            assertEquals(2L, operationPage.getTotal());
+            assertEquals(menuCode, operationPage.getFirst().getMenuCode());
+            operationPageFilter.setCurrent(2);
+            assertEquals(otherMenuCode, operations.selectMenuOperations(operationPageFilter, java.util.Locale.US).block(DEADLINE).getFirst().getMenuCode());
+            assertTrue(operations.selectMenuOperations(operationPageFilter.setStatus(StatusEnum.DOING), java.util.Locale.US).block(DEADLINE).isEmpty());
+            var operationAssignment = new RbacRelationParam().setSource(TARGET)
+                    .setBindingType(com.arte.app.common.enums.RbacRelationEnum.USER_TO_OPERATION);
+            var assignedOperations = operations.listMenuOperationsBySource(operationAssignment, java.util.Locale.US).block(DEADLINE);
+            assertEquals(Boolean.TRUE, assignedOperations.stream().filter(item -> menuCode.equals(item.getMenuCode())).findFirst().orElseThrow().getAssigned());
+            assertEquals(Boolean.FALSE, assignedOperations.stream().filter(item -> otherMenuCode.equals(item.getMenuCode())).findFirst().orElseThrow().getAssigned());
+            operationAssignment.setSource(RUN + "-missing");
+            var unassignedOperations = operations.listMenuOperationsBySource(operationAssignment, java.util.Locale.US).block(DEADLINE);
+            assertNull(unassignedOperations.stream().filter(item -> menuCode.equals(item.getMenuCode())).findFirst().orElseThrow().getAssigned());
 
             var menu = menus.getDisplayByCode(menuCode).block(DEADLINE);
             assertNotNull(menu);

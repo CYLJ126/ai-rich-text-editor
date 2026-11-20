@@ -12,9 +12,12 @@ import com.arte.app.mapper.rbac.MenuOperationMapper;
 import com.arte.app.pojo.rbac.MenuOperationDto;
 import com.arte.app.pojo.rbac.MenuOperationPo;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
+import com.arte.app.pojo.rbac.param.RbacRelationParam;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.PageView;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.r2dbc.spi.Row;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -25,6 +28,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * <p>
@@ -50,9 +54,49 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
     @Resource
     private DatabaseClient databaseClient;
 
+    @Resource
+    private PublicTransactionRunner publicTransactionRunner;
+
+    private static final String DISPLAY_COLUMNS = """
+            id, menu_code, operation_code, operation_name, status, description,
+            row_version, create_by, create_time, update_by, update_time
+            """;
+
     @Override
-    public PageView<MenuOperationDto> selectMenuOperations(MenuOperationParam param) {
-        return this.page(param, getQueryWrapper(param));
+    public Mono<PageView<MenuOperationDto>> selectMenuOperations(MenuOperationParam param, Locale locale) {
+        long current = param.getCurrent(), size = param.getSize();
+        if (current < 1 || size < 1) return Mono.error(new IllegalArgumentException("invalid page bounds"));
+        long offset = Math.multiplyExact(current - 1, size);
+        var bindings = new LinkedHashMap<String, Object>();
+        String from = operationFilters(param, bindings);
+        var count = databaseClient.sql("SELECT COUNT(*)" + from).bindValues(bindings).mapValue(Long.class).one();
+        var page = databaseClient.sql("SELECT " + DISPLAY_COLUMNS + from + " ORDER BY id LIMIT :size OFFSET :offset")
+                .bindValues(bindings).bind("size", size).bind("offset", offset)
+                .map((row, metadata) -> displayOperation(row)).all().collectList();
+        return publicTransactionRunner.readOnly(() -> count.flatMap(total ->
+                (total <= offset ? Mono.just(List.<MenuOperationDto>of()) : page).map(rows -> {
+                    var result = new PageView<MenuOperationDto>(locale);
+                    result.setCurrent(current);
+                    result.setSize(size);
+                    result.setTotal(total);
+                    result.setRecords(rows);
+                    return result;
+                })));
+    }
+
+    @Override
+    public Mono<PageView<MenuOperationDto>> listMenuOperationsBySource(RbacRelationParam param, Locale locale) {
+        Mono<Set<String>> assignments = param.getSource() == null || param.getBindingType() == null ? Mono.just(Set.of())
+                : databaseClient.sql("""
+                        SELECT target FROM arte_rbac_relation WHERE source = :source AND binding_type = :type
+                        """).bind("source", param.getSource()).bind("type", param.getBindingType().getValue()).mapValue(String.class)
+                        .all().collect(Collectors.toSet());
+        return publicTransactionRunner.readOnly(() -> assignments.flatMap(assigned ->
+                databaseClient.sql("SELECT " + DISPLAY_COLUMNS + " FROM arte_rbac_menu_operation ORDER BY id").map((row, metadata) -> {
+                    var item = displayOperation(row);
+                    if (!assigned.isEmpty()) item.setAssigned(assigned.contains(item.getAuthority()));
+                    return item;
+                }).all().collectList().map(rows -> PageView.success(rows, locale))));
     }
 
     @Override
@@ -65,12 +109,14 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
     }
 
     private Mono<MenuOperationDto> readMenuOperation(MenuOperationParam param) {
-        var sql = new StringBuilder("""
-                SELECT id, menu_code, operation_code, operation_name, status, description,
-                       row_version, create_by, create_time, update_by, update_time
-                FROM arte_rbac_menu_operation WHERE 1=1
-                """);
         var bindings = new LinkedHashMap<String, Object>();
+        String from = operationFilters(param, bindings);
+        return databaseClient.sql("SELECT " + DISPLAY_COLUMNS + from + " LIMIT 2").bindValues(bindings)
+                .map((row, metadata) -> displayOperation(row)).one();
+    }
+
+    private static String operationFilters(MenuOperationParam param, Map<String, Object> bindings) {
+        var sql = new StringBuilder(" FROM arte_rbac_menu_operation WHERE 1 = 1");
         if (param.getId() != null) {
             sql.append(" AND id = :id");
             bindings.put("id", param.getId());
@@ -91,21 +137,23 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
             sql.append(" AND status = :status");
             bindings.put("status", param.getStatus().getValue());
         }
-        return databaseClient.sql(sql.append(" LIMIT 2").toString()).bindValues(bindings).map((row, metadata) -> {
-            var operation = new MenuOperationDto();
-            operation.setId(row.get("id", Integer.class));
-            operation.setMenuCode(row.get("menu_code", String.class));
-            operation.setOperationCode(row.get("operation_code", String.class));
-            operation.setOperationName(row.get("operation_name", String.class));
-            operation.setStatus(StatusEnum.fromValue(row.get("status", Integer.class)));
-            operation.setDescription(row.get("description", String.class));
-            operation.setRowVersion(row.get("row_version", Integer.class));
-            operation.setCreateBy(row.get("create_by", String.class));
-            operation.setCreateTime(row.get("create_time", LocalDateTime.class));
-            operation.setUpdateBy(row.get("update_by", String.class));
-            operation.setUpdateTime(row.get("update_time", LocalDateTime.class));
-            return operation;
-        }).one();
+        return sql.toString();
+    }
+
+    private static MenuOperationDto displayOperation(Row row) {
+        var operation = new MenuOperationDto();
+        operation.setId(row.get("id", Integer.class));
+        operation.setMenuCode(row.get("menu_code", String.class));
+        operation.setOperationCode(row.get("operation_code", String.class));
+        operation.setOperationName(row.get("operation_name", String.class));
+        operation.setStatus(StatusEnum.fromValue(row.get("status", Integer.class)));
+        operation.setDescription(row.get("description", String.class));
+        operation.setRowVersion(row.get("row_version", Integer.class));
+        operation.setCreateBy(row.get("create_by", String.class));
+        operation.setCreateTime(row.get("create_time", LocalDateTime.class));
+        operation.setUpdateBy(row.get("update_by", String.class));
+        operation.setUpdateTime(row.get("update_time", LocalDateTime.class));
+        return operation;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -147,7 +195,7 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
     }
 
     private boolean innerDeactivateMenuOperation(MenuOperationParam param) {
-        PageView<MenuOperationDto> menuOperations = this.selectMenuOperations(param);
+        PageView<MenuOperationDto> menuOperations = this.page(param, getQueryWrapper(param));
         int size = menuOperations.getRecords().size();
         Set<String> authoritiesToCancel = new HashSet<>(size);
         List<Integer> idsToClose = new ArrayList<>(size);
@@ -171,7 +219,7 @@ public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, M
     }
 
     private boolean activateMenuOperation(MenuOperationParam param) {
-        PageView<MenuOperationDto> menuOperations = this.selectMenuOperations(param);
+        PageView<MenuOperationDto> menuOperations = this.page(param, getQueryWrapper(param));
         int size = menuOperations.getRecords().size();
         List<Integer> idsToActive = new ArrayList<>(size);
         menuOperations.forEach(menuOperation -> {
