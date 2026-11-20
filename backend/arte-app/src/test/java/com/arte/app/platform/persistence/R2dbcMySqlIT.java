@@ -5915,7 +5915,21 @@ class R2dbcMySqlIT {
             assertEquals(StoreOutcome.Code.REPLAYED, store.confirmReconciliation(confirm, permit).block(DEADLINE).code());
             assertNull(store.reconciliationReceipt(outsider, execution, receiptKey).block(DEADLINE));
             assertEquals(0L, store.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE).total());
-            db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", currentReviewerGrant).then().block(DEADLINE);
+            var revokeMeta = new CommandMeta(RUN + "-budget-remove-primary", RUN);
+            var revoke = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(revokeMeta, workspace, ref, currentReviewerGrant, 1, 0);
+            assertEquals(PlatformErrorCodeEnum.SPACE_READ_ONLY, assertThrows(PlatformException.class, () ->
+                    authorization.revoke(manageAuth, revoke).block(DEADLINE)).getCode());
+            workspaceState.bind("state", WorkspaceStateEnum.ACTIVE.getValue()).then().block(DEADLINE);
+            assertEquals("revoke assignment rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    authorization.revoke(manageAuth, revoke).then(Mono.error(new IllegalStateException("revoke assignment rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertTrue(authorization.authorize(ref, reviewScope, true).block(DEADLINE).allowsConfirmation());
+            var revoked = authorization.revoke(manageAuth, revoke).block(DEADLINE);
+            assertEquals(2L, revoked.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, authorization.revoke(manageAuth, revoke).block(DEADLINE).delivery());
+            assertEquals("budget-account:responsibility-revoked", db.sql("SELECT action FROM arte_platform_audit WHERE operation_id = :operation")
+                    .bind("operation", revoked.operationId()).mapValue(String.class).one().block(DEADLINE));
+            workspaceState.bind("state", WorkspaceStateEnum.CLOSING.getValue()).then().block(DEADLINE);
             assertThrows(AccessDeniedException.class, () -> authorization.authorize(ref, reviewScope, true).block(DEADLINE));
             assertThrows(AccessDeniedException.class, () -> store.confirmReconciliation(confirm, permit).block(DEADLINE));
             assertThrows(AccessDeniedException.class, () -> store.reconciliationReceipt(permit, execution, receiptKey).block(DEADLINE));

@@ -272,6 +272,18 @@ public final class R2dbcResourceAcl {
                 receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
     }
 
+    public static Mono<CommandReceipt<Void>> replayRevocation(StoredCommandReceipt stored, String digest, CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        var receipt = stored.receipt();
+        if (!"resource:void:v1".equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED || receipt.value() != null) {
+            return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        }
+        return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, null,
+                receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
     private static PlatformException conflict() {
         return error(PlatformErrorCodeEnum.VERSION_CONFLICT);
     }

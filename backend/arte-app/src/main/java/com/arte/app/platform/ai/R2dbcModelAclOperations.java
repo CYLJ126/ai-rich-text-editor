@@ -408,7 +408,7 @@ public final class R2dbcModelAclOperations {
                     "resource:revoke", meta.operationKey());
             return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> currentAccess(scope, ref).flatMap(root ->
                     requireRevocation(root, snapshot, command).then(receipts.findCurrent(identity))
-                            .flatMap(saved -> replayRevocation(saved, digest, meta))
+                            .flatMap(saved -> R2dbcResourceAcl.replayRevocation(saved, digest, meta))
                             .switchIfEmpty(Mono.defer(() -> applyRevocation(root, snapshot, command, identity, digest)))));
         }));
     }
@@ -445,18 +445,6 @@ public final class R2dbcModelAclOperations {
                 .then(Mono.defer(() -> acl.advance(root)))
                 .flatMap(version -> publishChange(root, snapshot, identity, "resource:revoked", operation, at, version)
                         .then(Mono.defer(() -> saveReceipt(identity, "resource:void:v1", digest, operation, at, null, version))));
-    }
-
-    private static Mono<CommandReceipt<Void>> replayRevocation(StoredCommandReceipt stored, String digest, CommandMeta meta) {
-        if (!stored.requestDigest().equals(digest)) {
-            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
-        }
-        var receipt = stored.receipt();
-        if (!"resource:void:v1".equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED || receipt.value() != null) {
-            return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
-        }
-        return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, null,
-                receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
     }
 
     private Mono<Void> publishChange(ResourceAccess root, WorkspaceSnapshot snapshot, CommandIdentity identity, String event,

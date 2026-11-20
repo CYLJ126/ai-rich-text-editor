@@ -29,6 +29,7 @@ import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.GrantRecipient;
 import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
+import com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant;
 import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
@@ -251,6 +252,39 @@ public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliatio
                         acl.publishChange(root, snapshot, identity, event, operation, at, version, ids, outbox)
                                 .then(Mono.defer(() -> acl.saveApplied(receipts, identity, "resource:grant:v1", digest, operation, at,
                                         new GrantResult(List.copyOf(grants), version), version)))));
+    }
+
+    public Mono<CommandReceipt<Void>> revoke(Authentication authentication, RevokeGrant command) {
+        var scope = command.scope();
+        var ref = command.resource();
+        var meta = command.meta();
+        String digest = DefaultCommandExecutor.digest(DefaultResourceAccessService.revokeFields(command));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
+            var principal = actor.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "resource:revoke", meta.operationKey());
+            return workspace.currentSnapshot(principal, scope).flatMap(snapshot -> currentManagedAccount(scope, ref).flatMap(root ->
+                    requireAssignments(root, snapshot).then(receipts.findCurrent(identity))
+                            .flatMap(saved -> R2dbcResourceAcl.replayRevocation(saved, digest, meta))
+                            .switchIfEmpty(Mono.defer(() -> revokeCurrent(root, snapshot, command, identity, digest)))));
+        }));
+    }
+
+    private Mono<CommandReceipt<Void>> revokeCurrent(ResourceAccess root, WorkspaceSnapshot snapshot, RevokeGrant command,
+                                                     CommandIdentity identity, String digest) {
+        if (root.aclVersion() != command.expectedAclVersion()) return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+        var at = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        return acl.currentGrant(root.resource(), command.grantId()).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
+                .filter(grant -> grant.version() == command.expectedGrantVersion() && grant.state() == GrantStateEnum.ACTIVE)
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)))
+                .flatMap(grant -> {
+                    String event = BUDGET_ACCOUNT_RECONCILE.equals(grant.action())
+                            ? "budget-account:responsibility-revoked" : "budget-account:governor-revoked";
+                    return acl.revokeGrant(grant).then(Mono.defer(() -> acl.advance(root))).flatMap(version ->
+                            acl.publishChange(root, snapshot, identity, event, operation, at, version, ids, outbox)
+                                    .then(Mono.defer(() -> acl.saveApplied(receipts, identity, "resource:void:v1", digest, operation, at, null, version))));
+                });
     }
 
     private Mono<ResourceAccess> currentManagedAccount(Scope scope, ResourceRef ref) {

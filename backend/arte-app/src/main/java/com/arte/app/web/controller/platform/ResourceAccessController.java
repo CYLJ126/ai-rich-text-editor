@@ -174,11 +174,14 @@ public class ResourceAccessController {
                 request.grantId(), request.expectedAclVersion(), request.expectedGrantVersion());
         var article = articleCommands(command.resource());
         var model = modelAcl(command.resource());
+        var budget = budgetAcl(command.resource());
         Mono<CommandReceipt<Void>> receipt;
         if (article != null) {
             receipt = article.revokeShare(auth, command, false);
         } else if (model != null) {
             receipt = model.revoke(auth, command);
+        } else if (budget != null) {
+            receipt = budget.revoke(auth, command);
         } else {
             receipt = executor.call(auth, actor -> resources.revoke(actor, command));
         }
@@ -194,6 +197,9 @@ public class ResourceAccessController {
                                                                                 @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
         ResourceAccessCommands.ChangeVisibility command = new ResourceAccessCommands.ChangeVisibility(meta(key, http), request.target().scope(), request.target().ref(),
                 request.expectedAclVersion(), ResourceVisibilityEnum.valueOf(request.visibility()), request.sharedGrants().stream().map(value -> value.toGrant(request.target().scope())).toList());
+        if (BUDGET_ACCOUNT.equals(command.resource().type())) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "resource-acl"));
+        }
         var article = articleCommands(command.resource());
         var model = modelAcl(command.resource());
         Mono<CommandReceipt<AccessView>> receipt;
