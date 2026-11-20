@@ -74,6 +74,7 @@ final class PlatformServiceTestFactory {
     static R2dbcWorkspacePolicyService workspacePolicyFixture(PlatformAuthenticatedExecutor authenticated,
             com.arte.core.api.workspace.WorkspacePolicyService policies) {
         var reactive = mock(R2dbcWorkspacePolicyService.class);
+        when(reactive.receipt(nullable(Authentication.class), any())).thenReturn(Mono.empty());
         when(reactive.getTenantPolicy(nullable(Authentication.class), any())).thenAnswer(call ->
                 authenticated.call(call.getArgument(0), actor -> policies.getTenantPolicyView(actor, call.getArgument(1))));
         when(reactive.getWorkspacePolicy(nullable(Authentication.class), any())).thenAnswer(call ->

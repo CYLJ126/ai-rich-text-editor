@@ -53,8 +53,10 @@ class ReactiveWorkspaceOperationsTest {
         var directory = mock(R2dbcWorkspaceDirectoryService.class);
         var writes = mock(R2dbcWorkspaceWriteService.class);
         when(writes.receipt(org.mockito.ArgumentMatchers.nullable(Authentication.class), anyString())).thenReturn(Mono.empty());
+        var policies = mock(R2dbcWorkspacePolicyService.class);
+        when(policies.receipt(org.mockito.ArgumentMatchers.nullable(Authentication.class), anyString())).thenReturn(Mono.empty());
         return new ReactiveWorkspaceOperations(identities, executor, mock(R2dbcPersonalWorkspaceService.class),
-                directory, interfaceMock(AuthorizationService.class), receipts, mock(R2dbcWorkspacePolicyService.class),
+                directory, interfaceMock(AuthorizationService.class), receipts, policies,
                 new WorkspaceDirectoryBrowser(directory,
                         interfaceMock(com.arte.app.platform.persistence.WorkspaceCursorStore.class)),
                 writes, null);

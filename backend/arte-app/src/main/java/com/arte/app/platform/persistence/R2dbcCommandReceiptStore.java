@@ -1,6 +1,8 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.pojo.platform.PlatformCommandDto;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -11,6 +13,8 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
+
+import java.util.List;
 
 /**
  * 使用业务写事务连接读取和保存幂等回执，验证回执 JSON 与索引字段一致。
@@ -54,15 +58,28 @@ public final class R2dbcCommandReceiptStore {
     }
 
     public Mono<StoredCommandReceipt> findWorkspaceLifecycleReceipt(String operationId) {
-        return transactions.requireWritable().then(database.sql(SELECT + """
-                 WHERE operation_id = :operation AND command_type IN ('workspace:archive', 'workspace:restore', 'workspace:close')
-                """).bind("operation", operationId).map((row, metadata) -> read(row)).one());
+        return findByOperationId(operationId, List.of("workspace:archive", "workspace:restore", "workspace:close"));
     }
 
-    public Mono<StoredCommandReceipt> findWorkspaceChangeReceipt(String operationId) {
+    public Mono<StoredCommandReceipt> findByOperationId(String operationId, List<String> commandTypes) {
         return transactions.requireWritable().then(database.sql(SELECT + """
-                 WHERE operation_id = :operation AND command_type IN ('workspace:create', 'workspace:rename')
-                """).bind("operation", operationId).map((row, metadata) -> read(row)).one());
+                 WHERE operation_id = :operation AND command_type IN (:types)
+                """).bind("operation", operationId).bind("types", commandTypes).map((row, metadata) -> read(row)).one())
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcCommandReceiptStore::receiptUnavailable);
+    }
+
+    public Mono<StoredCommandReceipt> lockUnchanged(StoredCommandReceipt located) {
+        return findCurrent(located.identity()).switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "command-receipt")))
+                .map(stored -> {
+                    if (!stored.equals(located)) throw new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "command-receipt");
+                    return stored;
+                }).onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcCommandReceiptStore::receiptUnavailable);
+    }
+
+    private static PlatformException receiptUnavailable(Throwable cause) {
+        var failure = new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "command-receipt");
+        failure.initCause(cause);
+        return failure;
     }
 
     public Mono<Boolean> insertIfAbsent(StoredCommandReceipt receipt) {

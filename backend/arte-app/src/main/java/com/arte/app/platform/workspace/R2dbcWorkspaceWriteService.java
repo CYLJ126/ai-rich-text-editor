@@ -151,22 +151,14 @@ public final class R2dbcWorkspaceWriteService {
     public Mono<CommandReceipt<?>> receipt(Authentication authentication, String operationId) {
         PlatformChecks.id(operationId, "operationId");
         var actor = identities.requireCurrentActor(authentication);
-        return transactions.required(() -> actor.flatMap(current -> receipts.findWorkspaceChangeReceipt(operationId).flatMap(located -> {
+        return transactions.required(() -> actor.flatMap(current -> receipts.findByOperationId(operationId, List.of(CREATE, RENAME)).flatMap(located -> {
             var principal = current.actor().principal();
             var identity = located.identity();
             if (!identity.actorSubjectId().equals(principal.subjectId())) return Mono.error(receiptError(PlatformErrorCodeEnum.NOT_FOUND));
             var scope = DefaultCommandReceiptQueryService.validateAndTargets(located).iterator().next();
-            return currentSnapshot(principal, scope).onErrorMap(PlatformException.class, failure -> switch (failure.getCode()) {
-                        case NOT_FOUND, ACCESS_DENIED, POLICY_DENIED, TENANT_INACTIVE, SPACE_READ_ONLY, SPACE_CLOSING ->
-                                receiptError(PlatformErrorCodeEnum.NOT_FOUND);
-                        default -> failure;
-                    }).then(receipts.findCurrent(identity).switchIfEmpty(Mono.error(() -> receiptError(PlatformErrorCodeEnum.NOT_FOUND))))
-                    .<CommandReceipt<?>>map(stored -> {
-                        if (!stored.equals(located) || !operationId.equals(stored.receipt().operationId())) {
-                            throw receiptError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
-                        }
-                        return DefaultCommandReceiptQueryService.replay(stored.receipt());
-                    });
+            return currentSnapshot(principal, scope).onErrorMap(PlatformException.class, DefaultCommandReceiptQueryService::workspaceVisibilityError)
+                    .then(receipts.lockUnchanged(located))
+                    .<CommandReceipt<?>>map(stored -> DefaultCommandReceiptQueryService.replay(stored.receipt()));
         }))).onErrorMap(failure -> !(failure instanceof PlatformException), failure -> {
             var unavailable = receiptError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
             unavailable.initCause(failure);

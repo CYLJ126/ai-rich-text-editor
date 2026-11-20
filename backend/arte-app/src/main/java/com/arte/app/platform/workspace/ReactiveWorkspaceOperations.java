@@ -91,7 +91,7 @@ public final class ReactiveWorkspaceOperations {
     public Mono<CommandReceipt<?>> getCommandReceipt(Authentication authentication, String operationId) {
         var legacy = call(authentication, actor -> receipts.get(actor, operationId));
         var fallback = lifecycle == null ? legacy : lifecycle.receipt(authentication, operationId).switchIfEmpty(legacy);
-        return writes.receipt(authentication, operationId).switchIfEmpty(fallback);
+        return writes.receipt(authentication, operationId).switchIfEmpty(policies.receipt(authentication, operationId)).switchIfEmpty(fallback);
     }
 
     public Mono<CommandReceipt<WorkspaceViews.PreferenceView>> updatePreference(Authentication authentication, WorkspaceCommands.UpdatePreference command) {

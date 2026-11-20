@@ -215,12 +215,16 @@ public final class DefaultCommandReceiptQueryService implements CommandReceiptQu
             authorization.requireInCurrentTransaction(actor,
                     DefaultAuthorizationService.workspaceRequest(scope, WORKSPACE_READ, "command-receipt"));
         } catch (PlatformException failure) {
-            switch (failure.getCode()) {
-                case NOT_FOUND, ACCESS_DENIED, POLICY_DENIED, TENANT_INACTIVE, SPACE_READ_ONLY, SPACE_CLOSING ->
-                        throw error(PlatformErrorCodeEnum.NOT_FOUND);
-                default -> throw failure;
-            }
+            throw workspaceVisibilityError(failure);
         }
+    }
+
+    public static PlatformException workspaceVisibilityError(PlatformException failure) {
+        return switch (failure.getCode()) {
+            case NOT_FOUND, ACCESS_DENIED, POLICY_DENIED, TENANT_INACTIVE, SPACE_READ_ONLY, SPACE_CLOSING ->
+                    error(PlatformErrorCodeEnum.NOT_FOUND);
+            default -> failure;
+        };
     }
 
     private static PlatformException error(PlatformErrorCodeEnum code) {

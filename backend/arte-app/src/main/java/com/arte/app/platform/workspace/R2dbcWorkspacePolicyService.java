@@ -6,6 +6,7 @@ import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.application.workspace.DefaultCommandReceiptQueryService;
 import com.arte.core.application.workspace.DefaultWorkspacePolicyService;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
@@ -32,6 +33,7 @@ import com.arte.core.pojo.workspace.WorkspacePolicyViews.WorkspacePolicyView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -40,6 +42,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -102,6 +105,23 @@ public final class R2dbcWorkspacePolicyService {
                 new WorkspacePolicyView(snapshot.policy(), snapshot.workspace().version(), snapshot.workspace().authEpoch(),
                         snapshot.tenant().policy().version(), snapshot.tenant().tenant().authEpoch(), snapshot.tenant().tenant().name(),
                         snapshot.tenant().tenant().type(), DefaultWorkspacePolicyService.effect(snapshot.policy().rules(), snapshot.tenant().policy().rules()))));
+    }
+
+    public Mono<CommandReceipt<?>> receipt(Authentication authentication, String operationId) {
+        PlatformChecks.id(operationId, "operationId");
+        return authorized(authentication, principal -> receipts.findByOperationId(operationId, List.of("tenant:policy:update", "workspace:policy:update"))
+                .flatMap(located -> {
+                    if (!located.identity().actorSubjectId().equals(principal.subjectId())) {
+                        return Mono.error(new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "command-receipt"));
+                    }
+                    var scopes = DefaultCommandReceiptQueryService.validateAndTargets(located);
+                    var allowed = scopes.isEmpty() ? requireTenant(principal, located.identity().scope().tenantId()).then()
+                            : access.currentSnapshot(principal, scopes.iterator().next())
+                                    .onErrorMap(PlatformException.class, DefaultCommandReceiptQueryService::workspaceVisibilityError)
+                                    .doOnNext(snapshot -> requirePermission(DefaultRolePermissions.workspace(WORKSPACE_POLICY_WRITE, snapshot))).then();
+                    return allowed.then(receipts.lockUnchanged(located))
+                            .<CommandReceipt<?>>map(stored -> DefaultCommandReceiptQueryService.replay(stored.receipt()));
+                }));
     }
 
     public Mono<PolicyPreview> previewWorkspacePolicy(Authentication authentication, Scope scope, long workspaceVersion,

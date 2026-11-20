@@ -5363,6 +5363,7 @@ class R2dbcMySqlIT {
             var parent = Mono.zip(service.updateTenantPolicy(auth, parentChange), service.updateTenantPolicy(auth, parentChange)).block(DEADLINE);
             assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED), Set.of(parent.getT1().delivery(), parent.getT2().delivery()));
             assertEquals(parent.getT1().operationId(), parent.getT2().operationId());
+            assertEquals(parent.getT1().value(), service.receipt(auth, parent.getT1().operationId()).block(DEADLINE).value());
             assertEquals(tenant.tenantEpoch() + 1, service.getTenantPolicy(auth, scope.tenantId()).block(DEADLINE).tenantEpoch());
             assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class,
                     () -> service.updateWorkspacePolicy(auth, denied).block(DEADLINE)).getCode());
@@ -5370,6 +5371,9 @@ class R2dbcMySqlIT {
                     parent.getT1().value().version());
             var current = service.updateWorkspacePolicy(auth, update).block(DEADLINE);
             assertEquals(destination, current.value().rules());
+            var policyHistory = service.receipt(auth, current.operationId()).block(DEADLINE);
+            assertEquals(current.value(), policyHistory.value());
+            assertEquals(CommandDeliveryEnum.REPLAYED, policyHistory.delivery());
             assertEquals(workspace.workspaceEpoch() + 1, service.getWorkspacePolicy(auth, scope).block(DEADLINE).workspaceEpoch());
             assertEquals(CommandDeliveryEnum.REPLAYED, service.updateWorkspacePolicy(auth, update).block(DEADLINE).delivery());
             assertEquals(2L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
@@ -5377,6 +5381,13 @@ class R2dbcMySqlIT {
                     .bind("role", com.arte.core.enums.workspace.WorkspaceRoleEnum.ADMIN.getValue()).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> service.updateWorkspacePolicy(auth, update).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.receipt(auth, current.operationId()).block(DEADLINE)).getCode());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.receipt(auth, parent.getT1().operationId()).block(DEADLINE).delivery());
+            db.sql("UPDATE arte_platform_tenant_member SET role = 2 WHERE tenant_id = :tenant AND subject_id = :subject")
+                    .bind("tenant", scope.tenantId()).bind("subject", subject).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.receipt(auth, parent.getT1().operationId()).block(DEADLINE)).getCode());
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject).block(FIXTURE_DEADLINE);
         }
