@@ -75,8 +75,8 @@ class WorkspaceHttpIntegrationTest {
         var executor = new PlatformPersistenceExecutor(scheduler, fixture.tx);
         var authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         operations = new ReactiveWorkspaceOperations(identities, executor,
-                PlatformServiceTestFactory.personalWorkspaceFixture(authenticated, services.personal()), services.workspaces(),
-                services.preferences(), services.scopes(), services.authorization(), services.writeGuard(), services.receiptQueries(), services.policies(),
+                PlatformServiceTestFactory.personalWorkspaceFixture(authenticated, services.personal(), services.preferences()), services.workspaces(),
+                services.scopes(), services.authorization(), services.writeGuard(), services.receiptQueries(), services.policies(),
                 new WorkspaceDirectoryBrowser(services.workspaces(), cursors, executor),
                 PlatformServiceTestFactory.workspaceWriteFixture(authenticated, services.workspaces()), null);
         var proxyFactory = new AspectJProxyFactory(new WorkspaceController(operations));

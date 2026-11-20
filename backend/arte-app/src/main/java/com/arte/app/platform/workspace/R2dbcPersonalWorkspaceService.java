@@ -4,12 +4,15 @@ import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
+import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
+import com.arte.core.application.workspace.DefaultWorkspacePreferenceService;
 import com.arte.core.application.workspace.WorkspaceAccessSupport;
 import com.arte.core.application.workspace.WorkspaceViewMapper;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
+import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
@@ -30,6 +33,7 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.PersonalTenantPolicyTemplate;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.Workspace;
+import com.arte.core.pojo.workspace.WorkspaceCommands.UpdatePreference;
 import com.arte.core.pojo.workspace.WorkspaceViews.PersonalWorkspaceView;
 import com.arte.core.pojo.workspace.WorkspaceViews.PreferenceView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
@@ -46,11 +50,13 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import static com.arte.app.platform.workspace.R2dbcWorkspaceWriteService.writeOne;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 
 /**
  * 使用同一 R2DBC 事务初始化个人租户、默认空间、策略和偏好，并复核回执引用的可见性。
@@ -63,6 +69,9 @@ import static com.arte.app.platform.workspace.R2dbcWorkspaceWriteService.writeOn
 public final class R2dbcPersonalWorkspaceService {
     private static final String INITIALIZE = "personal:initialize";
     private static final String SCHEMA = "personal:view:v1";
+    private static final String PREFERENCE_UPDATE = "preference:update";
+    private static final String PREFERENCE_SCHEMA = "preference:view:v1";
+    private static final Comparator<Scope> SCOPE_ORDER = Comparator.comparing(Scope::tenantId).thenComparing(Scope::workspaceId);
     private static final CommandScope GLOBAL = new CommandScope(null, null);
     private static final String REQUEST_DIGEST = DefaultCommandExecutor.digest(List.of());
 
@@ -117,6 +126,89 @@ public final class R2dbcPersonalWorkspaceService {
                                 ? saveExisting(principal, latest, identity, meta) : replay(principal, latest, cached, meta)));
                     }));
         }));
+    }
+
+    public Mono<PreferenceView> getPreference(Authentication authentication) {
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            return ownPreference(principal).flatMap(preference -> lockParents(references(preference))
+                    .then(requirePreferenceRead(principal, preference.defaultScope())).then(visiblePreferences(principal, preference)));
+        }));
+    }
+
+    public Mono<CommandReceipt<PreferenceView>> updatePreference(Authentication authentication, UpdatePreference command) {
+        var meta = command.meta();
+        if (command.favorites().size() > 100) return Mono.error(new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, meta.traceId()));
+        String digest = DefaultCommandExecutor.digest(DefaultWorkspacePreferenceService.digestFields(command));
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), GLOBAL, PREFERENCE_UPDATE, meta.operationKey());
+            return ownPreference(principal).flatMap(preference -> receipts.findCurrent(identity)
+                    .flatMap(saved -> replayPreference(principal, preference, saved, digest, meta))
+                    .switchIfEmpty(Mono.defer(() -> savePreference(principal, preference, command, identity, digest))));
+        }));
+    }
+
+    private Mono<CommandReceipt<PreferenceView>> replayPreference(Principal principal, PreferenceView current, StoredCommandReceipt saved,
+                                                                  String digest, CommandMeta meta) {
+        if (!saved.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = saved.receipt();
+        if (!PREFERENCE_SCHEMA.equals(saved.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof PreferenceView value) || !value.defaultScope().equals(current.defaultScope())
+                || value.version() != receipt.resultVersion()) return Mono.error(unavailable());
+        return requirePreferenceScopes(principal, references(value)).thenReturn(new CommandReceipt<>(receipt.operationId(), receipt.status(),
+                CommandDeliveryEnum.REPLAYED, value, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private Mono<CommandReceipt<PreferenceView>> savePreference(Principal principal, PreferenceView current, UpdatePreference command,
+                                                                 CommandIdentity identity, String digest) {
+        var meta = command.meta();
+        if (current.version() != command.expectedPreferenceVersion())
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, meta.traceId()));
+        var value = new PreferenceView(current.defaultScope(), command.startupScope(), command.lastScope(), command.favorites(),
+                Math.incrementExact(current.version()));
+        return requirePreferenceScopes(principal, references(value)).then(Mono.defer(() -> {
+            String operation = ids.nextId();
+            Instant accepted = PlatformTimes.businessNow(clock);
+            var update = database.sql("""
+                            UPDATE arte_platform_workspace_preference
+                            SET startup_tenant_id = :startTenant, startup_workspace_id = :startWorkspace,
+                                last_tenant_id = :lastTenant, last_workspace_id = :lastWorkspace, favorites = :favorites, version = :version
+                            WHERE subject_id = :subject AND version = :expected
+                            """).bind("subject", principal.subjectId()).bind("expected", current.version())
+                    .bind("favorites", json.writeWorkspaceFavorites(value.favorites())).bind("version", value.version());
+            update = bindScope(update, "startTenant", "startWorkspace", value.startupScope());
+            update = bindScope(update, "lastTenant", "lastWorkspace", value.lastScope());
+            return writeOne(update, meta).then(effects.append(principal.subjectId(), GLOBAL, "preference:updated", operation, value.version(), Map.of()))
+                    .then(Mono.defer(() -> workspaces.save(identity, digest, meta, operation, accepted, PREFERENCE_SCHEMA, value, value.version())));
+        }));
+    }
+
+    private Mono<PreferenceView> ownPreference(Principal principal) {
+        return currentPreference(principal.subjectId())
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "preference-read")));
+    }
+
+    private Mono<Void> requirePreferenceScopes(Principal principal, Set<Scope> refs) {
+        return lockParents(refs).thenMany(Flux.fromStream(() -> refs.stream().sorted(SCOPE_ORDER))
+                .concatMap(scope -> requirePreferenceRead(principal, scope))).then();
+    }
+
+    private Mono<Void> requirePreferenceRead(Principal principal, Scope scope) {
+        return access.currentSnapshot(principal, scope).map(snapshot -> DefaultRolePermissions.workspace(WORKSPACE_READ, snapshot))
+                .flatMap(reason -> reason == AccessReasonEnum.ALLOWED ? Mono.empty()
+                        : Mono.error(new PlatformException(switch (reason) {
+                            case LIFECYCLE_DENIED -> PlatformErrorCodeEnum.SPACE_READ_ONLY;
+                            case POLICY_DENIED -> PlatformErrorCodeEnum.POLICY_DENIED;
+                            default -> PlatformErrorCodeEnum.ACCESS_DENIED;
+                        }, "preference-target")));
+    }
+
+    private static DatabaseClient.GenericExecuteSpec bindScope(DatabaseClient.GenericExecuteSpec statement, String tenant, String workspace, Scope scope) {
+        return scope == null ? statement.bindNull(tenant, String.class).bindNull(workspace, String.class)
+                : statement.bind(tenant, scope.tenantId()).bind(workspace, scope.workspaceId());
     }
 
     private Mono<CommandReceipt<PersonalWorkspaceView>> initializeMissing(TrustedActor actor, CommandIdentity identity, CommandMeta meta) {
@@ -231,9 +323,9 @@ public final class R2dbcPersonalWorkspaceService {
         var optional = references(preference);
         var primary = preference.defaultScope();
         optional.remove(primary);
-        return Flux.fromIterable(optional).concatMap(scope -> access.currentSnapshot(principal, scope).thenReturn(scope)
+        return Flux.fromStream(() -> optional.stream().sorted(SCOPE_ORDER)).concatMap(scope -> requirePreferenceRead(principal, scope).thenReturn(scope)
                         .onErrorResume(PlatformException.class, failure -> switch (failure.getCode()) {
-                            case NOT_FOUND, TENANT_INACTIVE, SPACE_READ_ONLY -> Mono.empty();
+                            case NOT_FOUND, TENANT_INACTIVE, SPACE_READ_ONLY, POLICY_DENIED, ACCESS_DENIED -> Mono.empty();
                             default -> Mono.error(failure);
                         })).collect(HashSet<Scope>::new, HashSet::add).map(visible -> {
                     visible.add(primary);

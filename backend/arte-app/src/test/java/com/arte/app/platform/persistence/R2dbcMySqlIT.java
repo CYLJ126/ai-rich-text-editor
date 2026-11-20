@@ -265,6 +265,7 @@ import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.TenantCommands;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RenameWorkspace;
+import com.arte.core.pojo.workspace.WorkspaceCommands.UpdatePreference;
 import com.arte.core.pojo.workspace.WorkspaceCommands.RevokeInvitation;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
@@ -4849,10 +4850,26 @@ class R2dbcMySqlIT {
                     """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
             assertEquals(1L, countOrganizationRows("arte_platform_workspace_member", "tenant_id", scope.tenantId()));
 
-            seedRenameWorkspace(extra, subject, json).then(scopeSql(extra, """
-                    UPDATE arte_platform_workspace_preference SET startup_tenant_id = :tenant, startup_workspace_id = :workspace,
-                        last_tenant_id = :tenant, last_workspace_id = :workspace, favorites = :favorites, version = 1 WHERE subject_id = :subject
-                    """).bind("favorites", json.writeWorkspaceFavorites(Set.of(extra))).bind("subject", subject).then()).block(DEADLINE);
+            seedRenameWorkspace(extra, subject, json).block(DEADLINE);
+            assertEquals(initialized.preference(), personal.getPreference(auth).block(DEADLINE));
+            var mutableLogin = authentication(actorCreatedAt, "user:list");
+            var capturedRead = personal.getPreference(mutableLogin);
+            ((JwtUserDto) mutableLogin.getPrincipal()).userOnlineInfo().setUserName("changed-after-capture");
+            assertEquals(initialized.preference(), capturedRead.block(DEADLINE));
+            var change = new UpdatePreference(new CommandMeta(RUN + "-pref-update", RUN), 0, extra, extra, Set.of(extra));
+            assertEquals("rollback preference", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    personal.updatePreference(auth, change).then(Mono.error(new IllegalStateException("rollback preference")))).block(DEADLINE)).getMessage());
+            assertEquals(initialized.preference(), personal.getPreference(auth).block(DEADLINE));
+            var changed = Mono.zip(personal.updatePreference(auth, change), personal.updatePreference(auth, change)).block(DEADLINE);
+            assertEquals(Set.of(CommandDeliveryEnum.APPLIED, CommandDeliveryEnum.REPLAYED),
+                    Set.of(changed.getT1().delivery(), changed.getT2().delivery()));
+            assertEquals(changed.getT1().operationId(), changed.getT2().operationId());
+            assertEquals(changed.getT1().value(), personal.getPreference(auth).block(DEADLINE));
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
+                    personal.updatePreference(auth, new UpdatePreference(change.meta(), 0, null, null, Set.of())).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () ->
+                    personal.updatePreference(auth, new UpdatePreference(new CommandMeta(RUN + "-pref-old", RUN), 0, null, null, Set.of()))
+                            .block(DEADLINE)).getCode());
             var withReferences = new CommandMeta(RUN + "-with-references", RUN);
             var with = personal.initialize(auth, withReferences).block(DEADLINE);
             assertEquals(1L, with.resultVersion());
@@ -4863,11 +4880,18 @@ class R2dbcMySqlIT {
                     .then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
                     () -> personal.initialize(auth, withReferences).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                    () -> personal.updatePreference(auth, change).block(DEADLINE)).getCode());
             var filtered = personal.initialize(auth, new CommandMeta(RUN + "-filtered-preferences", RUN)).block(DEADLINE);
             assertEquals(scope, filtered.value().preference().startupScope());
             assertNull(filtered.value().preference().lastScope());
             assertTrue(filtered.value().preference().favorites().isEmpty());
-            assertEquals(1L, countOrganizationRows("arte_platform_audit", "actor_subject_id", subject));
+            assertEquals(filtered.value().preference(), personal.getPreference(auth).block(DEADLINE));
+            assertEquals(2L, countOrganizationRows("arte_platform_audit", "actor_subject_id", subject));
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'preference:updated'
+                    AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.attributes.operationId')) = :id
+                    """).bind("id", changed.getT1().operationId()).mapValue(Long.class).one().block(DEADLINE));
             assertEquals(1L, db.sql("""
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'personal:initialized'
                     AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant

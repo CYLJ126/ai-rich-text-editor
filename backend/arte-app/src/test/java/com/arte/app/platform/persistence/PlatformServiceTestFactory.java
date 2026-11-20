@@ -46,10 +46,15 @@ final class PlatformServiceTestFactory {
                 .withBean(R2dbcPersonalWorkspaceService.class, () -> mock(R2dbcPersonalWorkspaceService.class));
     }
 
-    static R2dbcPersonalWorkspaceService personalWorkspaceFixture(PlatformAuthenticatedExecutor authenticated, PersonalWorkspaceService personal) {
+    static R2dbcPersonalWorkspaceService personalWorkspaceFixture(PlatformAuthenticatedExecutor authenticated, PersonalWorkspaceService personal,
+            com.arte.core.api.workspace.WorkspacePreferenceService preferences) {
         var reactive = mock(R2dbcPersonalWorkspaceService.class);
         when(reactive.initialize(nullable(Authentication.class), any())).thenAnswer(call ->
                 authenticated.call(call.getArgument(0), actor -> personal.initialize(actor, call.getArgument(1))));
+        when(reactive.getPreference(nullable(Authentication.class))).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), preferences::get));
+        when(reactive.updatePreference(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> preferences.update(actor, call.getArgument(1))));
         return reactive;
     }
 

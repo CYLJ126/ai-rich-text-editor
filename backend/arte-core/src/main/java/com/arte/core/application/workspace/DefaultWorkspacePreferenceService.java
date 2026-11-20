@@ -84,7 +84,7 @@ public final class DefaultWorkspacePreferenceService implements WorkspacePrefere
         if (command.favorites().size() > 100)
             throw new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, command.meta().traceId());
         return commands.execute(actor, command.meta(), new CommandScope(null, null), "preference:update", "preference:view:v1",
-                WorkspaceViews.PreferenceView.class, fields(command), () -> {
+                WorkspaceViews.PreferenceView.class, digestFields(command), () -> {
                     locks.subject(subjectId);
                     WorkspacePreference current = own(actor, true);
                     Set<Scope> targets = targets(command);
@@ -146,7 +146,7 @@ public final class DefaultWorkspacePreferenceService implements WorkspacePrefere
         return scopes;
     }
 
-    private static List<String> fields(WorkspaceCommands.UpdatePreference command) {
+    public static List<String> digestFields(WorkspaceCommands.UpdatePreference command) {
         List<String> fields = new ArrayList<>();
         fields.add(Long.toString(command.expectedPreferenceVersion()));
         addScope(fields, command.startupScope());

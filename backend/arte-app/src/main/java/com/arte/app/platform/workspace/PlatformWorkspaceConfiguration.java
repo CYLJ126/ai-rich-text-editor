@@ -314,12 +314,12 @@ public class PlatformWorkspaceConfiguration {
     @Bean
     ReactiveWorkspaceOperations reactiveWorkspaceOperations(RbacIdentityProvider identities,
                                                             PlatformPersistenceExecutor executor, R2dbcPersonalWorkspaceService personal, WorkspaceService workspaces,
-                                                            WorkspacePreferenceService preferences, ScopeResolver scopes,
+                                                            ScopeResolver scopes,
                                                             @Qualifier("platformAuthorizationService") AuthorizationService authorization, WorkspaceWriteGuard guard,
                                                             CommandReceiptQueryService receipts, WorkspacePolicyService policies,
                                                             WorkspaceDirectoryBrowser browser,
                                                             R2dbcWorkspaceWriteService writes, ObjectProvider<R2dbcWorkspaceClosureService> lifecycle) {
-        return new ReactiveWorkspaceOperations(identities, executor, personal, workspaces, preferences, scopes, authorization, guard, receipts, policies, browser,
+        return new ReactiveWorkspaceOperations(identities, executor, personal, workspaces, scopes, authorization, guard, receipts, policies, browser,
                 writes, lifecycle.getIfAvailable());
     }
 

@@ -5,7 +5,6 @@ import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.workspace.ScopeResolver;
-import com.arte.core.api.workspace.WorkspacePreferenceService;
 import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalKindEnum;
@@ -35,7 +34,7 @@ import static org.mockito.Mockito.*;
 
 class ReactiveWorkspaceOperationsTest {
     private final RbacIdentityProvider identities = mock(RbacIdentityProvider.class);
-    private final WorkspacePreferenceService preferences = interfaceMock(WorkspacePreferenceService.class);
+    private final WorkspaceService workspaces = interfaceMock(WorkspaceService.class);
     private final TrustedActor actor = new TrustedActor(new Principal("subject", PrincipalKindEnum.USER,
             PrincipalStatusEnum.ACTIVE), Instant.now());
 
@@ -53,7 +52,7 @@ class ReactiveWorkspaceOperationsTest {
     private ReactiveWorkspaceOperations operations(reactor.core.scheduler.Scheduler scheduler) {
         var executor = new PlatformPersistenceExecutor(scheduler, interfaceMock(JdbcTransactionRunner.class));
         return new ReactiveWorkspaceOperations(identities, executor, mock(R2dbcPersonalWorkspaceService.class),
-                interfaceMock(WorkspaceService.class), preferences, interfaceMock(ScopeResolver.class),
+                workspaces, interfaceMock(ScopeResolver.class),
                 interfaceMock(AuthorizationService.class), interfaceMock(WorkspaceWriteGuard.class),
                 interfaceMock(com.arte.core.api.platform.CommandReceiptQueryService.class), interfaceMock(com.arte.core.api.workspace.WorkspacePolicyService.class),
                 new WorkspaceDirectoryBrowser(interfaceMock(WorkspaceService.class),
@@ -76,11 +75,11 @@ class ReactiveWorkspaceOperationsTest {
                 return actor;
             });
             var auth = login();
-            var mono = operations(scheduler).getPreference(auth);
-            verifyNoInteractions(identities, preferences);
+            var mono = operations(scheduler).countAccessible(auth);
+            verifyNoInteractions(identities, workspaces);
             ((JwtUserDto) auth.getPrincipal()).userOnlineInfo().setUserName("changed").setId(2L);
             mono.block(Duration.ofSeconds(5));
-            verify(preferences).get(actor);
+            verify(workspaces).countAccessible(actor);
         } finally {
             scheduler.dispose();
         }
@@ -90,10 +89,10 @@ class ReactiveWorkspaceOperationsTest {
     void invalidAuthenticationEmitsAnErrorWithoutSchedulingDatabaseWork() {
         var scheduler = Schedulers.newBoundedElastic(1, 4, "workspace-unit");
         try {
-            var mono = operations(scheduler).getPreference(null);
+            var mono = operations(scheduler).countAccessible(null);
             assertEquals(PlatformErrorCodeEnum.UNAUTHENTICATED,
                     assertThrows(PlatformException.class, () -> mono.block(Duration.ofSeconds(5))).getCode());
-            verifyNoInteractions(identities, preferences);
+            verifyNoInteractions(identities, workspaces);
         } finally {
             scheduler.dispose();
         }
@@ -105,8 +104,8 @@ class ReactiveWorkspaceOperationsTest {
         try {
             when(identities.actor(any())).thenThrow(new PlatformException(PlatformErrorCodeEnum.UNAUTHENTICATED, "trace"));
             assertThrows(PlatformException.class, () -> operations(scheduler)
-                    .getPreference(login()).block(Duration.ofSeconds(5)));
-            verifyNoInteractions(preferences);
+                    .countAccessible(login()).block(Duration.ofSeconds(5)));
+            verifyNoInteractions(workspaces);
         } finally {
             scheduler.dispose();
         }
@@ -129,12 +128,12 @@ class ReactiveWorkspaceOperationsTest {
             });
             assertTrue(entered.await(5, TimeUnit.SECONDS));
             var api = operations(scheduler);
-            var queued = api.getPreference(login()).subscribe(ignored -> {
+            var queued = api.countAccessible(login()).subscribe(ignored -> {
             }, queuedError::set);
             try {
                 assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE,
-                        assertThrows(PlatformException.class, () -> api.getPreference(login()).block(Duration.ofSeconds(2))).getCode());
-                verifyNoInteractions(identities, preferences);
+                        assertThrows(PlatformException.class, () -> api.countAccessible(login()).block(Duration.ofSeconds(2))).getCode());
+                verifyNoInteractions(identities, workspaces);
             } finally {
                 queued.dispose();
             }

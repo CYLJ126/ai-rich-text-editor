@@ -34,7 +34,6 @@ public final class ReactiveWorkspaceOperations {
     private final PlatformAuthenticatedExecutor authenticated;
     private final R2dbcPersonalWorkspaceService personal;
     private final WorkspaceService workspaces;
-    private final WorkspacePreferenceService preferences;
     private final ScopeResolver scopes;
     private final AuthorizationService authorization;
     private final WorkspaceWriteGuard guard;
@@ -45,7 +44,7 @@ public final class ReactiveWorkspaceOperations {
     private final R2dbcWorkspaceClosureService lifecycle;
 
     public ReactiveWorkspaceOperations(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
-                                       R2dbcPersonalWorkspaceService personal, WorkspaceService workspaces, WorkspacePreferenceService preferences,
+                                       R2dbcPersonalWorkspaceService personal, WorkspaceService workspaces,
                                        ScopeResolver scopes, AuthorizationService authorization, WorkspaceWriteGuard guard,
                                        CommandReceiptQueryService receipts, WorkspacePolicyService policies,
                                        WorkspaceDirectoryBrowser browser, R2dbcWorkspaceWriteService writes,
@@ -53,7 +52,6 @@ public final class ReactiveWorkspaceOperations {
         this.authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         this.personal = personal;
         this.workspaces = workspaces;
-        this.preferences = preferences;
         this.scopes = scopes;
         this.authorization = authorization;
         this.guard = guard;
@@ -93,7 +91,7 @@ public final class ReactiveWorkspaceOperations {
     }
 
     public Mono<WorkspaceViews.PreferenceView> getPreference(Authentication authentication) {
-        return call(authentication, preferences::get);
+        return personal.getPreference(authentication);
     }
 
     public Mono<CommandReceipt<?>> getCommandReceipt(Authentication authentication, String operationId) {
@@ -103,7 +101,7 @@ public final class ReactiveWorkspaceOperations {
     }
 
     public Mono<CommandReceipt<WorkspaceViews.PreferenceView>> updatePreference(Authentication authentication, WorkspaceCommands.UpdatePreference command) {
-        return call(authentication, actor -> preferences.update(actor, command));
+        return personal.updatePreference(authentication, command);
     }
 
     public Mono<WorkspacePolicyViews.TenantPolicyView> getTenantPolicy(Authentication authentication, String tenantId) {

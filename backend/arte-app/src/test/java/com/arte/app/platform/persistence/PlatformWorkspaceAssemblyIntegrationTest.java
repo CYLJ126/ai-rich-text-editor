@@ -87,8 +87,9 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     static class Stores {
         @Bean
         R2dbcPersonalWorkspaceService personalWorkspaceFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
-                                                                PersonalWorkspaceService personal) {
-            return PlatformServiceTestFactory.personalWorkspaceFixture(new PlatformAuthenticatedExecutor(identity, executor), personal);
+                                                                PersonalWorkspaceService personal,
+                                                                com.arte.core.api.workspace.WorkspacePreferenceService preferences) {
+            return PlatformServiceTestFactory.personalWorkspaceFixture(new PlatformAuthenticatedExecutor(identity, executor), personal, preferences);
         }
 
         @Bean
