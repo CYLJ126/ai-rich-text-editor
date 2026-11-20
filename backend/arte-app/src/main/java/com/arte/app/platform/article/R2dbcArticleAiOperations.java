@@ -9,7 +9,11 @@ import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiService.ReactiveOperations;
+import com.arte.article.application.ArticleAiService.SelectionInputs;
+import com.arte.article.contract.ArticleAi.Material;
 import com.arte.article.contract.ArticleAi.Operation;
+import com.arte.article.contract.ArticleAi.Reference;
+import com.arte.article.contract.ArticleAi.Selection;
 import com.arte.article.contract.ArticleAi.Submit;
 import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleFailure;
@@ -20,10 +24,13 @@ import com.arte.article.infrastructure.ArticleAiStore.Row;
 import com.arte.article.infrastructure.ArticleAiStore.TemplateSource;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -36,15 +43,19 @@ import reactor.core.scheduler.Schedulers;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.AI_OPERATION_EXPIRED;
+import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.SOURCE_UNAVAILABLE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
 /**
  * 使用当前文章权限登记、恢复及关联文章 AI 操作。
@@ -68,11 +79,13 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
     private final R2dbcArticleWriteAccess access;
     private final R2dbcArticleSourceAuthorization sources;
     private final R2dbcArticleChatDirectory directory;
+    private final ObjectProvider<R2dbcArticleWritingSettingsCommands> writingSettings;
     private final Clock clock;
 
     public R2dbcArticleAiOperations(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                     PlatformJson json, R2dbcArticleSourceAuthorization sources, @Qualifier("platformWorkspaceClock") Clock clock,
-                                    @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled) {
+                                    @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
+                                    ObjectProvider<R2dbcArticleWritingSettingsCommands> writingSettings) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
@@ -80,6 +93,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
         this.access = new R2dbcArticleWriteAccess(database, workspaces, json, clock, organizationEnabled);
         this.sources = sources;
         this.directory = new R2dbcArticleChatDirectory(database);
+        this.writingSettings = writingSettings;
         this.clock = clock;
     }
 
@@ -208,6 +222,39 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
     }
 
     @Override
+    public Mono<SelectionInputs> selectionInputs(TrustedActor actor, Target target, Selection selection, String conversationId,
+                                                 List<Reference> references, boolean includeGuidance, boolean personalGuidance) {
+        return read(actor, target, (principal, snapshot) -> {
+            Mono<Void> linkCheck = conversationId == null ? Mono.empty() : linkedArticle(principal.subjectId(), target.scope(), conversationId, false)
+                    .filter(target.articleId()::equals).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
+            var material = selection.material() == Material.NONE ? Mono.<String>empty()
+                    : sources.selectionBase(target, selection.base(), principal.subjectId(), false);
+            return linkCheck.thenMany(Flux.fromIterable(references).concatMap(reference -> {
+                if (target.articleId().equals(reference.articleId()) && selection.material() == Material.NONE) {
+                    return Mono.error(new ArticleFailure(SOURCE_UNAVAILABLE));
+                }
+                var other = new Target(target.scope(), reference.articleId());
+                return access.requireReadInSnapshot(principal, other, snapshot).then(database.sql("""
+                                SELECT content_digest FROM arte_article_revision
+                                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
+                                """).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
+                        .bind("article", reference.articleId()).bind("revision", reference.revisionNo()).mapValue(String.class).one())
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                        .map(digest -> new ResourceVersionRef(ARTICLE.value(), reference.articleId(), Long.toString(reference.revisionNo()), null, null, digest));
+            }, 1)).collectList().flatMap(fixed -> material.singleOptional().flatMap(canonical ->
+                    guidance(principal, snapshot, includeGuidance, personalGuidance).singleOptional().map(guidance ->
+                            new SelectionInputs(canonical.orElse(null), List.copyOf(fixed), guidance.orElse(null)))));
+        }).publishOn(Schedulers.boundedElastic());
+    }
+
+    private Mono<String> guidance(Principal principal, WorkspaceSnapshot snapshot, boolean include, boolean personal) {
+        if (!include) return Mono.empty();
+        var settings = writingSettings.getIfAvailable();
+        if (settings == null) return personal ? Mono.error(new ArticleFailure(CAPABILITY_NOT_READY)) : Mono.empty();
+        return settings.guidanceInSnapshot(principal, snapshot, personal);
+    }
+
+    @Override
     public Mono<Void> link(TrustedActor actor, Target target, String conversation) {
         return write(actor, principal -> {
             String subject = principal.subjectId();
@@ -279,11 +326,17 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
     }
 
     private <T> Mono<T> read(TrustedActor actor, Target target, Supplier<Mono<T>> work) {
+        return read(actor, target, (principal, snapshot) -> work.get());
+    }
+
+    private <T> Mono<T> read(TrustedActor actor, Target target, BiFunction<Principal, WorkspaceSnapshot, Mono<T>> work) {
         return transactions.readOnly(() -> snapshotPrincipal(actor)
                 .flatMap(principal -> workspaces.displaySnapshot(principal, target.scope())
                         .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                        .flatMap(snapshot -> access.requireReadInSnapshot(principal, target, snapshot)))
-                .onErrorMap(PlatformException.class, denied -> new ArticleFailure(NOT_FOUND)).then(Mono.defer(work)));
+                        .flatMap(snapshot -> access.requireReadInSnapshot(principal, target, snapshot)
+                                .thenReturn(reactor.util.function.Tuples.of(principal, snapshot))))
+                .onErrorMap(PlatformException.class, denied -> new ArticleFailure(NOT_FOUND))
+                .flatMap(current -> work.apply(current.getT1(), current.getT2())));
     }
 
     private Mono<Principal> snapshotPrincipal(TrustedActor actor) {

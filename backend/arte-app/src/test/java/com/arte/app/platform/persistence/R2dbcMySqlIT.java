@@ -4549,12 +4549,16 @@ class R2dbcMySqlIT {
         var beans = new StaticListableBeanFactory();
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, false,
                 beans.getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
-        var operations = new R2dbcArticleAiOperations(db, transactions, identities, json, sources, clock, false);
         var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
         var articles = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, clock,
                 true, true, false, false, false, false, false,
                 beans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var settings = new R2dbcArticleWritingSettingsCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
+                json, () -> UUID.randomUUID().toString(), clock, false, context.getBean(PublicOutboxStore.class), codec, articles);
+        beans.addBean("writingSettings", settings);
+        var operations = new R2dbcArticleAiOperations(db, transactions, identities, json, sources, clock, false,
+                beans.getBeanProvider(R2dbcArticleWritingSettingsCommands.class));
         var auth = authentication(actorCreatedAt, "user:list");
         var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
         String subject = actor.principal().subjectId();
@@ -4632,6 +4636,29 @@ class R2dbcMySqlIT {
             operations.requireRead(actor, target).block(DEADLINE);
             operations.link(actor, target, conversation).block(DEADLINE);
             operations.link(actor, target, conversation).block(DEADLINE);
+            var terms = new ArticleGovernance.WorkspaceTerms(true, "统一术语", "固定原文", "", false);
+            var profile = new ArticleGovernance.Profile(true, "平实", "中文", "简短", "个人术语", "引文", false);
+            settings.saveTerms(auth, new ArticleGovernance.ChangeTerms(scope, 0, terms), new CommandMeta(key + "-terms", RUN)).block(DEADLINE);
+            settings.saveProfile(auth, new ArticleGovernance.ChangeProfile(scope, 0, profile), new CommandMeta(key + "-profile", RUN)).block(DEADLINE);
+            var captured = operations.selectionInputs(actor, target, selected, conversation,
+                    List.of(new ArticleAi.Reference(target.articleId(), 1)), true, true).block(DEADLINE);
+            assertEquals(contentDigest, ContentDigests.sha256(captured.canonical()));
+            assertEquals(List.of(reference), captured.references());
+            assertTrue(captured.guidance().startsWith("空间术语（冲突时优先）：统一术语"));
+            assertTrue(captured.guidance().contains("个人写作偏好：语气 平实"));
+            var sharedOnly = operations.selectionInputs(actor, target, selected, conversation, List.of(), true, false).block(DEADLINE);
+            assertFalse(sharedOnly.guidance().contains("个人写作偏好"));
+            assertEquals(ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    operations.selectionInputs(actor, target, selected, conversation + "-missing", List.of(), false, false).block(DEADLINE)).code());
+            var stale = new ArticleAi.Selection(ArticleAi.Material.RANGE, new ArticleAi.Base(2, 1, null, null), selected.range(), false, false, null);
+            assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    operations.selectionInputs(actor, target, stale, conversation, List.of(), false, false).block(DEADLINE)).code());
+            var draftText = ResourceAclIntegrationTest.articleDocument("私有草稿来源");
+            var draft = articles.createDraft(auth, new CommandMeta(key + "-draft", RUN), target, RUN + "-editor", 1, 1, draftText).block(DEADLINE).value();
+            var draftSelection = new ArticleAi.Selection(ArticleAi.Material.RANGE, new ArticleAi.Base(1, 1, draft.draftId(), draft.draftRevision()),
+                    selected.range(), false, false, null);
+            assertEquals(codec.validate(draftText).digest(), ContentDigests.sha256(operations.selectionInputs(actor, target, draftSelection,
+                    conversation, List.of(), false, false).block(DEADLINE).canonical()));
             assertEquals(List.of(conversation), operations.conversationIds(actor, target).block(DEADLINE));
             assertEquals(target.articleId(), operations.linkedArticle(actor, scope, conversation).block(DEADLINE));
             assertEquals("文章 AI 操作", operations.articleTitle(actor, target).block(DEADLINE));
@@ -4647,7 +4674,8 @@ class R2dbcMySqlIT {
             String tenant = scope.tenantId();
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
                     .bind("tenant", tenant).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_ai_operation", "arte_article_ai_conversation",
-                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision", "arte_article_document"))
+                            "arte_article_writing_profile", "arte_article_draft", "arte_article_location", "arte_article_folder_membership",
+                            "arte_article_notice", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
         }

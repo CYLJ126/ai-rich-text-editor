@@ -12,6 +12,7 @@ import com.arte.article.application.ArticleAiContextAdapter.Excerpt;
 import com.arte.article.application.ArticleCanvasAiService;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.contract.ArticleAi;
+import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
@@ -233,34 +234,37 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     }
 
     Mono<Void> requireCurrentBase(Scope scope, ResourceVersionRef ref, ArticleAi.Base base, String subject) {
-        if (base == null) return Mono.error(new ArticleFailure(STALE_ANCHOR));
-        return article(scope, ref, """
-                SELECT version, current_revision FROM arte_article_document
-                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
-                """).map((row, metadata) -> row.get("version", Long.class) == base.articleVersion()
-                        && row.get("current_revision", Long.class) == base.revisionNo()).one()
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                .flatMap(matches -> matches ? currentTargetContent(scope, ref, base, subject)
-                        : Mono.error(new ArticleFailure(VERSION_CONFLICT)))
+        return selectionBase(new Target(scope, ref.resourceId()), base, subject, true)
                 .publishOn(Schedulers.boundedElastic())
                 .filter(content -> ContentDigests.sha256(content).equals(ref.contentDigest()))
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(STALE_ANCHOR))).then();
     }
 
-    private Mono<String> currentTargetContent(Scope scope, ResourceVersionRef ref, ArticleAi.Base base, String subject) {
+    Mono<String> selectionBase(Target target, ArticleAi.Base base, String subject, boolean lock) {
+        if (base == null) return Mono.error(new ArticleFailure(STALE_ANCHOR));
+        return article(target.scope(), target.articleId(), """
+                SELECT version, current_revision FROM arte_article_document
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                """ + (lock ? " FOR UPDATE" : "")).map((row, metadata) -> !lock && base.draftId() != null
+                        || row.get("version", Long.class) == base.articleVersion() && row.get("current_revision", Long.class) == base.revisionNo()).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(matches -> matches ? targetContent(target, base, subject, lock) : Mono.error(new ArticleFailure(VERSION_CONFLICT)));
+    }
+
+    private Mono<String> targetContent(Target target, ArticleAi.Base base, String subject, boolean lock) {
         if (base.draftId() == null) {
-            return article(scope, ref, """
+            return article(target.scope(), target.articleId(), """
                     SELECT canonical_json FROM arte_article_revision
                     WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
                     """).bind("revision", base.revisionNo()).mapValue(String.class).one()
                     .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
         }
-        return article(scope, ref, """
+        return article(target.scope(), target.articleId(), """
                 SELECT canonical_json FROM arte_article_draft
                 WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
                   AND id = :draft AND subject_id = :subject AND state = 'EDITING' AND draft_revision = :draftRevision
-                  AND base_article_version = :version AND base_revision = :revision FOR UPDATE
-                """).bind("draft", base.draftId()).bind("subject", subject).bind("draftRevision", base.draftRevision())
+                  AND base_article_version = :version AND base_revision = :revision
+                """ + (lock ? " FOR UPDATE" : "")).bind("draft", base.draftId()).bind("subject", subject).bind("draftRevision", base.draftRevision())
                 .bind("version", base.articleVersion()).bind("revision", base.revisionNo()).mapValue(String.class).one()
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(DRAFT_CONFLICT)));
     }

@@ -141,6 +141,18 @@ public final class ArticleAiService {
         Mono<ConversationList.Page> publicPage(TrustedActor actor, ArticleChatDirectory.Page query);
 
         Mono<ConversationList.Window> publicWindow(TrustedActor actor, ArticleChatDirectory.Window query);
+
+        Mono<SelectionInputs> selectionInputs(TrustedActor actor, Target target, Selection selection, String conversationId,
+                                              List<Reference> references, boolean includeGuidance, boolean personalGuidance);
+    }
+
+    /**
+     * 文章 AI 选区计算所需的正文、固定资料摘要和写作约定。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 07:34 ✾
+     */
+    public record SelectionInputs(String canonical, List<ResourceVersionRef> references, String guidance) {
     }
 
     public ArticleAiService reactiveOperations(ReactiveOperations store) {
@@ -160,7 +172,7 @@ public final class ArticleAiService {
     }
 
     public Mono<List<TaskAvailability>> tasks(TrustedActor actor, Authentication auth, Target target) {
-        return database(() -> writing.get(actor, target)).then(Mono.defer(() -> {
+        return requireReadable(actor, target).then(Mono.defer(() -> {
             if (preparedActions == null) return Mono.just(List.of());
             return readContext(auth, target, false, current -> {
                 sameActor(actor, current);
@@ -189,10 +201,7 @@ public final class ArticleAiService {
                     || Duration.ofSeconds(request.timeoutSeconds()).compareTo(properties.limits().maximumTimeout()) > 0) {
                 throw new IllegalArgumentException("Invalid prepared article task");
             }
-            return database(() -> {
-                var fixed = selections(actor, request, true);
-                return new Fixed(fixed.target(), fixed.references(), guidance(actor, request), fixed.before(), fixed.after());
-            }).flatMap(fixed -> {
+            return selections(actor, request, true).flatMap(fixed -> {
                 String guidance = fixed.guidance();
                 var nodes = JsonNodeFactory.instance;
                 String instruction = guidance == null || guidance.isBlank() ? request.text()
@@ -233,7 +242,11 @@ public final class ArticleAiService {
 
     public Mono<TrialSourceView> templateTrialSource(TrustedActor actor, Authentication auth, TemplateSourceRequest body) {
         requireTemplateTrials();
-        return database(() -> selections(actor, body.target(), body.selection(), null, null, body.references(), Task.CONTINUE, true))
+        var selected = reactiveOperations == null
+                ? database(() -> selections(actor, body.target(), body.selection(), null, null, body.references(), Task.CONTINUE, true))
+                : reactiveOperations.selectionInputs(actor, body.target(), body.selection(), null, body.references(), false, false)
+                        .map(input -> selection(body.target(), body.selection(), Task.CONTINUE, true, input));
+        return selected
                 .flatMap(fixed -> contexts.prepare(auth, body.target(), ArticleAiExecutionContext.Operation.ACTION,
                         READ_TIMEOUT, null, properties.releaseRef(), null, current -> {
                             sameActor(actor, current);
@@ -531,10 +544,7 @@ public final class ArticleAiService {
     }
 
     private Mono<Operation> prepare(TrustedActor actor, Authentication auth, Submit request, String key, String digest) {
-        return database(() -> {
-            Fixed fixed = selections(actor, request);
-            return new Fixed(fixed.target(), fixed.references(), guidance(actor, request), null, null);
-        }).flatMap(fixed ->
+        return selections(actor, request, false).flatMap(fixed ->
                 executionContext(auth, request, key, null, current -> {
                     sameActor(actor, current);
                     DefinitionRef action = request.task() == Task.EXPLAIN ? EXPLAIN_SELECTED_TEXT : null;
@@ -743,13 +753,17 @@ public final class ArticleAiService {
         }
     }
 
-    private Fixed selections(TrustedActor actor, Submit request) {
-        return selections(actor, request, false);
-    }
-
-    private Fixed selections(TrustedActor actor, Submit request, boolean prepared) {
-        return selections(actor, request.target(), request.selection(), request.conversationId(), request.collection(),
-                request.references(), request.task(), prepared);
+    private Mono<Fixed> selections(TrustedActor actor, Submit request, boolean prepared) {
+        if (reactiveOperations != null && request.collection() == null) {
+            return reactiveOperations.selectionInputs(actor, request.target(), request.selection(), request.conversationId(),
+                            request.references(), true, Boolean.TRUE.equals(request.usePreferences()))
+                    .map(input -> selection(request.target(), request.selection(), request.task(), prepared, input));
+        }
+        return database(() -> {
+            var fixed = selections(actor, request.target(), request.selection(), request.conversationId(), request.collection(),
+                    request.references(), request.task(), prepared);
+            return new Fixed(fixed.target(), fixed.references(), guidance(actor, request), fixed.before(), fixed.after());
+        });
     }
 
     private Fixed selections(TrustedActor actor, Target target, Selection selection, String conversationId,
@@ -776,69 +790,76 @@ public final class ArticleAiService {
                 ArticleJdbcStore.RevisionData revision = articles.revision(other, reference.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
                 refs.add(new ResourceVersionRef(ARTICLE.value(), other.articleId(), Long.toString(reference.revisionNo()), null, null, revision.digest()));
             }
-            if (selection.material() == Material.NONE) {
-                return new Fixed(null, List.copyOf(refs));
-            }
-            String canonical = base(actor, target, selection.base(), false);
-            String digest = ContentDigests.sha256(canonical);
-            Range range = selection.range();
-            if (selection.material() == Material.INSERTION) {
-                var insert = selection.insertion();
-                boolean inline = task == Task.INLINE_COMPLETE;
-                ArticleAiDocument.insertionMaterial(canonical, insert, inline);
-                var fixed = new ResourceVersionRef(ARTICLE.value(), target.articleId(), Long.toString(selection.base().revisionNo()),
-                        selection.base().draftId(), (inline ? "complete:" : "insert:") + insert.nodeId() + ":" + insert.offset(), digest);
-                var adjacent = ArticleAiDocument.adjacentRanges(canonical, insert.nodeId());
-                String text = ArticleAnchors.nodeText(canonical, insert.nodeId());
-                Range before = insert.offset() > 0 && !text.substring(0, insert.offset()).isBlank()
-                        ? new Range(insert.nodeId(), 0, insert.offset()) : adjacent.before();
-                Range after = insert.offset() < text.length() && !text.substring(insert.offset()).isBlank()
-                        ? new Range(insert.nodeId(), insert.offset(), text.length()) : adjacent.after();
-                return new Fixed(fixed, List.copyOf(refs), null,
-                        selection.before() && before != null ? reference(target, selection.base(), before, digest) : null,
-                        selection.after() && after != null ? reference(target, selection.base(), after, digest) : null);
-            }
-            if (selection.material() == Material.CHAPTER) {
-                if (ArticleSections.canonical(canonical, selection.headingId()) == null) {
-                    throw new ArticleFailure(STALE_ANCHOR);
-                }
-                ResourceVersionRef chapter = new ResourceVersionRef(ARTICLE.value(), target.articleId(), Long.toString(selection.base().revisionNo()),
-                        selection.base().draftId(), ArticleSections.reference(selection.headingId()), digest);
-                return new Fixed(chapter, List.copyOf(refs));
-            }
-            if (range == null) {
-                ResourceVersionRef fixed = reference(target, selection.base(), null, digest);
-                return new Fixed(fixed, refs.stream().filter(ref -> !fixed.equals(ref)).toList());
-            }
-            if (task != null && task.editsRange() && !ArticleAiDocument.supportsRange(canonical, range.nodeId())) {
-                throw new ArticleFailure(STALE_ANCHOR);
-            }
-            String text = ArticleAnchors.nodeText(canonical, range.nodeId());
-            String selected = ArticleAnchors.rangeText(canonical, range.nodeId(), range.from(), range.to());
-            if (selected == null || selected.isBlank()) {
-                throw new ArticleFailure(STALE_ANCHOR);
-            }
-            ResourceVersionRef before = selection.before() && range.from() > 0 && !text.substring(0, range.from()).isBlank()
-                    ? reference(target, selection.base(), new Range(range.nodeId(), 0, range.from()), digest) : null;
-            ResourceVersionRef after = selection.after() && range.to() < text.length() && !text.substring(range.to()).isBlank()
-                    ? reference(target, selection.base(), new Range(range.nodeId(), range.to(), text.length()), digest) : null;
-            var fixed = reference(target, selection.base(), range, digest);
-            if (prepared) {
-                if (selection.before() && before == null || selection.after() && after == null) {
-                    var adjacent = ArticleAiDocument.adjacentRanges(canonical, range.nodeId());
-                    if (selection.before() && before == null && adjacent.before() != null) {
-                        before = reference(target, selection.base(), adjacent.before(), digest);
-                    }
-                    if (selection.after() && after == null && adjacent.after() != null) {
-                        after = reference(target, selection.base(), adjacent.after(), digest);
-                    }
-                }
-                return new Fixed(fixed, List.copyOf(refs), null, before, after);
-            }
-            if (before != null) refs.add(before);
-            if (after != null) refs.add(after);
-            return new Fixed(fixed, List.copyOf(refs));
+            String canonical = selection.material() == Material.NONE ? null : base(actor, target, selection.base(), false);
+            return selection(target, selection, task, prepared, new SelectionInputs(canonical, List.copyOf(refs), null));
         });
+    }
+
+    private static Fixed selection(Target target, Selection selection, Task task, boolean prepared, SelectionInputs input) {
+        var refs = input.references();
+        if (selection.material() == Material.NONE) {
+            return new Fixed(null, refs, input.guidance(), null, null);
+        }
+        String canonical = input.canonical();
+        String digest = ContentDigests.sha256(canonical);
+        Range range = selection.range();
+        if (selection.material() == Material.INSERTION) {
+            var insert = selection.insertion();
+            boolean inline = task == Task.INLINE_COMPLETE;
+            ArticleAiDocument.insertionMaterial(canonical, insert, inline);
+            var fixed = new ResourceVersionRef(ARTICLE.value(), target.articleId(), Long.toString(selection.base().revisionNo()),
+                    selection.base().draftId(), (inline ? "complete:" : "insert:") + insert.nodeId() + ":" + insert.offset(), digest);
+            var adjacent = ArticleAiDocument.adjacentRanges(canonical, insert.nodeId());
+            String text = ArticleAnchors.nodeText(canonical, insert.nodeId());
+            Range before = insert.offset() > 0 && !text.substring(0, insert.offset()).isBlank()
+                    ? new Range(insert.nodeId(), 0, insert.offset()) : adjacent.before();
+            Range after = insert.offset() < text.length() && !text.substring(insert.offset()).isBlank()
+                    ? new Range(insert.nodeId(), insert.offset(), text.length()) : adjacent.after();
+            return new Fixed(fixed, refs, input.guidance(),
+                    selection.before() && before != null ? reference(target, selection.base(), before, digest) : null,
+                    selection.after() && after != null ? reference(target, selection.base(), after, digest) : null);
+        }
+        if (selection.material() == Material.CHAPTER) {
+            if (ArticleSections.canonical(canonical, selection.headingId()) == null) {
+                throw new ArticleFailure(STALE_ANCHOR);
+            }
+            ResourceVersionRef chapter = new ResourceVersionRef(ARTICLE.value(), target.articleId(), Long.toString(selection.base().revisionNo()),
+                    selection.base().draftId(), ArticleSections.reference(selection.headingId()), digest);
+            return new Fixed(chapter, refs, input.guidance(), null, null);
+        }
+        if (range == null) {
+            ResourceVersionRef fixed = reference(target, selection.base(), null, digest);
+            return new Fixed(fixed, refs.stream().filter(ref -> !fixed.equals(ref)).toList(), input.guidance(), null, null);
+        }
+        if (task != null && task.editsRange() && !ArticleAiDocument.supportsRange(canonical, range.nodeId())) {
+            throw new ArticleFailure(STALE_ANCHOR);
+        }
+        String text = ArticleAnchors.nodeText(canonical, range.nodeId());
+        String selected = ArticleAnchors.rangeText(canonical, range.nodeId(), range.from(), range.to());
+        if (selected == null || selected.isBlank()) {
+            throw new ArticleFailure(STALE_ANCHOR);
+        }
+        ResourceVersionRef before = selection.before() && range.from() > 0 && !text.substring(0, range.from()).isBlank()
+                ? reference(target, selection.base(), new Range(range.nodeId(), 0, range.from()), digest) : null;
+        ResourceVersionRef after = selection.after() && range.to() < text.length() && !text.substring(range.to()).isBlank()
+                ? reference(target, selection.base(), new Range(range.nodeId(), range.to(), text.length()), digest) : null;
+        var fixed = reference(target, selection.base(), range, digest);
+        if (prepared) {
+            if (selection.before() && before == null || selection.after() && after == null) {
+                var adjacent = ArticleAiDocument.adjacentRanges(canonical, range.nodeId());
+                if (selection.before() && before == null && adjacent.before() != null) {
+                    before = reference(target, selection.base(), adjacent.before(), digest);
+                }
+                if (selection.after() && after == null && adjacent.after() != null) {
+                    after = reference(target, selection.base(), adjacent.after(), digest);
+                }
+            }
+            return new Fixed(fixed, refs, input.guidance(), before, after);
+        }
+        var withContext = new ArrayList<>(refs);
+        if (before != null) withContext.add(before);
+        if (after != null) withContext.add(after);
+        return new Fixed(fixed, List.copyOf(withContext), input.guidance(), null, null);
     }
 
     String base(TrustedActor actor, Target target, Base base, boolean current) {

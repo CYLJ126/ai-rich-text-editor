@@ -1032,14 +1032,22 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
         var actor = identities.requireCurrentActor(authentication);
         return transactions.required(() -> actor.flatMap(current -> {
             var principal = current.actor().principal();
-            return access.currentSnapshot(principal, scope).flatMap(snapshot -> {
-                boolean canManageTerms = DefaultRolePermissions.workspace(WORKSPACE_POLICY_WRITE, snapshot) == AccessReasonEnum.ALLOWED;
-                return read(scope, principal.subjectId(), Profile.class, EMPTY_PROFILE)
-                        .flatMap(personal -> read(scope, null, WorkspaceTerms.class, EMPTY_TERMS)
-                                .map(terms -> new WritingSettings(personal.version(), personal.value(),
-                                        terms.version(), terms.value(), canManageTerms)));
-            });
+            return access.currentSnapshot(principal, scope).flatMap(snapshot -> settings(principal, snapshot));
         }));
+    }
+
+    Mono<String> guidanceInSnapshot(Principal principal, WorkspaceSnapshot snapshot, boolean personalRequested) {
+        return requireWorkspaceRead(snapshot).flatMap(readable -> settings(principal, readable))
+                .mapNotNull(settings -> ArticleGovernanceService.formatGuidance(settings, personalRequested));
+    }
+
+    private Mono<WritingSettings> settings(Principal principal, WorkspaceSnapshot snapshot) {
+        var scope = snapshot.workspace().scope();
+        boolean canManageTerms = DefaultRolePermissions.workspace(WORKSPACE_POLICY_WRITE, snapshot) == AccessReasonEnum.ALLOWED;
+        return read(scope, principal.subjectId(), Profile.class, EMPTY_PROFILE)
+                .flatMap(personal -> read(scope, null, WorkspaceTerms.class, EMPTY_TERMS)
+                        .map(terms -> new WritingSettings(personal.version(), personal.value(),
+                                terms.version(), terms.value(), canManageTerms)));
     }
 
     private <T> Mono<Versioned<T>> read(Scope scope, String subject, Class<T> type, T defaultValue) {

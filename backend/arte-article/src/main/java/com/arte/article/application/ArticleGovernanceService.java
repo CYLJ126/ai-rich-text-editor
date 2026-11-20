@@ -583,7 +583,10 @@ public final class ArticleGovernanceService {
      * 仅使用本次明确选择的个人偏好，空间术语优先。
      */
     public String guidance(TrustedActor actor, Scope scope, boolean personalRequested) {
-        WritingSettings settings = settings(actor, scope);
+        return formatGuidance(settings(actor, scope), personalRequested);
+    }
+
+    public static String formatGuidance(WritingSettings settings, boolean personalRequested) {
         List<String> parts = new ArrayList<>();
         WorkspaceTerms terms = settings.terms();
         if (terms.enabled()) {
