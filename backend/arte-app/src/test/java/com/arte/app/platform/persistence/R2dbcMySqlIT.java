@@ -5551,6 +5551,73 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void modelCredentialRevocationRemainsAvailableToFormerMemberAndIsAtomic() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var service = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
+                new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
+        var http = new com.arte.app.web.controller.platform.ModelDraftController(null, null, null, service, null, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var outsider = authenticationFor(TARGET);
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String outsiderSubject = transactions.required(() -> identities.requireCurrentActor(outsider)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-credential-tenant", RUN + "-credential-workspace");
+        var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.MODEL, RUN + "-credential-model");
+        var ownership = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        var at = Instant.parse("2026-01-01T00:00:00Z");
+        var model = new ModelResource(ref, ownership, "Credential", subject, ModelResource.State.DRAFT, null, 0, at);
+        var credential = new ModelDrafts.Credential(ref, scope, new DefinitionRef("secret", RUN + "-former-member-secret", "v1"),
+                subject, "fixture-key", "fixture-ciphertext", false, 1, at);
+        String key = PlatformJson.resourceKey(ref);
+        var locale = java.util.Locale.CHINA;
+        var request = new com.arte.app.web.platform.ModelDraftPayload.RevokeRequest(scope, ref.resourceId(), 1L);
+        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        var response = http.revoke(auth, request, RUN + "-revoke-model", servlet, locale).map(com.arte.core.pojo.ResultContext::getData);
+        var stored = db.sql("SELECT payload FROM arte_ai_model_credential WHERE resource_key = :key").bind("key", key)
+                .mapValue(String.class).one().map(payload -> json.read(payload, ModelDrafts.Credential.class));
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(scopeSql(scope, """
+                            DELETE FROM arte_platform_workspace_member WHERE tenant_id = :tenant AND workspace_id = :workspace AND subject_id = :actor
+                            """).bind("actor", subject).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
+                            VALUES (:key, :tenant, :id, :workspace, :payload, 0)
+                            """).bind("key", key).bind("id", ref.resourceId()).bind("payload", json.write(model)).then())
+                    .then(db.sql("INSERT INTO arte_ai_model_credential (resource_key, payload, version) VALUES (:key, :payload, 1)")
+                            .bind("key", key).bind("payload", json.write(credential)).then()).block(FIXTURE_DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    http.revoke(outsider, request, RUN + "-outsider-revoke", servlet, locale).block(DEADLINE)).getCode());
+            assertEquals("credential rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    response.then(Mono.error(new IllegalStateException("credential rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(credential, stored.block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+
+            var revoked = response.block(DEADLINE);
+            assertEquals(new ModelDrafts.CredentialView(ref.resourceId(), "REVOKED", 2, true, "PERSONAL"), revoked.value());
+            assertEquals(2L, revoked.resultVersion());
+            assertNull(stored.block(DEADLINE).ciphertext());
+            assertEquals(CommandDeliveryEnum.REPLAYED, response.block(DEADLINE).delivery());
+            assertEquals(1L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "tenant_id", scope.tenantId()));
+            assertEquals(1L, db.sql("""
+                            SELECT COUNT(*) FROM arte_platform_outbox
+                            WHERE event_type = 'model:credential:revoked'
+                              AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.attributes.operationId')) = :operation
+                            """).bind("operation", revoked.operationId()).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_ai_model_credential WHERE resource_key = :key").bind("key", key).then()
+                    .then(db.sql("DELETE FROM arte_ai_model_resource WHERE resource_key = :key").bind("key", key).then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject))
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", outsiderSubject).then())
+                    .block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void modelManagementListKeepsSignedCursorAndFiltersUnauthorizedCandidates() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

@@ -148,8 +148,13 @@ public class ModelDraftController {
     @PostMapping("/revokeModelCredential")
     public Mono<ResultContext<CommandReceipt<CredentialView>>> revoke(Authentication auth, @Valid @RequestBody RevokeRequest request,
                                                                       @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return executor.call(auth, actor -> service.revokeCredential(actor, meta(key, http), request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()),
-                request.expectedVersion())).map(v -> ok(v, locale));
+        var scope = request.scope();
+        var ref = ModelResourcePayload.ref(scope, request.resourceId());
+        var command = meta(key, http);
+        Mono<CommandReceipt<CredentialView>> revoked = reactiveModels == null
+                ? executor.call(auth, actor -> service.revokeCredential(actor, command, scope, ref, request.expectedVersion()))
+                : reactiveModels.revokeCredential(auth, command, scope, ref, request.expectedVersion());
+        return revoked.map(value -> ok(value, locale));
     }
 
     /**

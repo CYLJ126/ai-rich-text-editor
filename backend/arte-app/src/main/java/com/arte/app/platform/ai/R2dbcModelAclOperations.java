@@ -124,6 +124,7 @@ public final class R2dbcModelAclOperations {
     private static final String MODEL_DISABLE_RESULT = "model:resource:v1";
     private static final String MODEL_CREATE_RESULT = "model:resource:v2";
     private static final String MODEL_SHARING_RESULT = "model:sharing:v1";
+    private static final String CREDENTIAL_RESULT = "model:credential:view:v1";
     private final DatabaseClient database;
     private final PlatformJson json;
     private final Clock clock;
@@ -404,10 +405,13 @@ public final class R2dbcModelAclOperations {
     }
 
     private Mono<ModelDrafts.CredentialView> credentialView(Scope scope, ResourceRef ref, String subject, String missingKind) {
-        return currentCredential(scope, ref).map(credential -> new ModelDrafts.CredentialView(ref.resourceId(),
-                        credential.revoked() ? "REVOKED" : "CONFIGURED", credential.version(), credential.responsibleSubjectId().equals(subject),
-                        credential.kind().name()))
+        return currentCredential(scope, ref).map(credential -> credentialView(credential, subject))
                 .defaultIfEmpty(new ModelDrafts.CredentialView(ref.resourceId(), "MISSING", 0, false, missingKind));
+    }
+
+    private static ModelDrafts.CredentialView credentialView(ModelDrafts.Credential credential, String subject) {
+        return new ModelDrafts.CredentialView(credential.resource().resourceId(), credential.revoked() ? "REVOKED" : "CONFIGURED",
+                credential.version(), credential.responsibleSubjectId().equals(subject), credential.kind().name());
     }
 
     private Mono<ModelDrafts.Credential> currentCredential(Scope scope, ResourceRef ref) {
@@ -419,6 +423,72 @@ public final class R2dbcModelAclOperations {
                     }
                     return credential;
                 }).one();
+    }
+
+    public Mono<CommandReceipt<ModelDrafts.CredentialView>> revokeCredential(Authentication auth, CommandMeta meta, Scope scope,
+                                                                             ResourceRef ref, long expected) {
+        String digest = DefaultCommandExecutor.digest(List.of(ref.resourceId(), Long.toString(expected)));
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current -> {
+            var principal = current.actor().principal();
+            String subject = principal.subjectId();
+            var identity = new CommandIdentity(subject, new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "model:credential:revoke", meta.operationKey());
+            return workspaces.lockGovernanceScope(principal, scope).then(receipts.findCurrent(identity))
+                    .flatMap(stored -> replayCredential(stored, digest, meta, ref).flatMap(receipt ->
+                            responsibleCredential(scope, ref, subject).thenReturn(receipt)))
+                    .switchIfEmpty(Mono.defer(() -> currentModel(database, json, ref).filter(model -> scope.equals(model.managementScope()))
+                            .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
+                            .then(responsibleCredential(scope, ref, subject))
+                            .flatMap(old -> applyCredentialRevocation(identity, digest, old, expected))));
+        }));
+    }
+
+    private Mono<ModelDrafts.Credential> responsibleCredential(Scope scope, ResourceRef ref, String subject) {
+        return currentCredential(scope, ref).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)))
+                .filter(credential -> subject.equals(credential.responsibleSubjectId()))
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED)));
+    }
+
+    private static Mono<CommandReceipt<ModelDrafts.CredentialView>> replayCredential(StoredCommandReceipt stored, String digest,
+                                                                                    CommandMeta meta, ResourceRef ref) {
+        if (!digest.equals(stored.requestDigest())) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        var receipt = stored.receipt();
+        if (!CREDENTIAL_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof ModelDrafts.CredentialView value) || !ref.resourceId().equals(value.resourceId())
+                || value.version() != receipt.resultVersion()) {
+            return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        }
+        return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, value,
+                receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private Mono<CommandReceipt<ModelDrafts.CredentialView>> applyCredentialRevocation(CommandIdentity identity, String digest,
+                                                                                        ModelDrafts.Credential old, long expected) {
+        if (old.version() != expected) {
+            return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+        }
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        var next = old.revoked() ? old : new ModelDrafts.Credential(old.resource(), old.scope(), old.secret(), old.responsibleSubjectId(),
+                old.keyId(), null, true, Math.incrementExact(expected), PlatformTimes.businessNow(clock), old.kind());
+        var update = old.revoked() ? Mono.<Void>empty() : updateCredential(next, expected);
+        return update.then(Mono.defer(() -> acl.appendChange(identity, "model:credential:revoked", operation,
+                        PlatformTimes.businessNow(clock), next.version(), ids, outbox,
+                        Map.of("resourceId", old.resource().resourceId(), "operationId", operation))))
+                .then(Mono.defer(() -> saveReceipt(identity, CREDENTIAL_RESULT, digest, operation, accepted,
+                        credentialView(next, identity.actorSubjectId()), next.version())));
+    }
+
+    private Mono<Void> updateCredential(ModelDrafts.Credential credential, long expected) {
+        return database.sql("""
+                        UPDATE arte_ai_model_credential SET version = :version, payload = :payload
+                        WHERE resource_key = :key AND version = :expected
+                        """).bind("version", credential.version()).bind("payload", json.write(credential))
+                .bind("key", resourceKey(credential.resource())).bind("expected", expected)
+                .fetch().rowsUpdated().filter(rows -> rows == 1)
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT))).then();
     }
 
     public Mono<PageResult<TenantMembership>> sharingMembers(Authentication authentication, Scope scope, PageQuery page) {
