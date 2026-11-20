@@ -145,6 +145,10 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                                                                      DefaultMembershipGovernanceService members) {
             var authenticated = new PlatformAuthenticatedExecutor(identity, executor);
             var management = mock(R2dbcMembershipManagementService.class);
+            when(management.capabilities(nullable(Authentication.class), any(), nullable(Scope.class))).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), actor -> members.capabilities(actor, call.getArgument(1), call.getArgument(2))));
+            when(management.pendingInvitationCounts(nullable(Authentication.class))).thenAnswer(call ->
+                    authenticated.call(call.getArgument(0), members::pendingInvitationCounts));
             when(management.listTenantMembers(nullable(Authentication.class), any(), any())).thenAnswer(call ->
                     authenticated.call(call.getArgument(0), actor -> members.listMembers(actor, call.<String>getArgument(1), call.getArgument(2))
                             .map(view -> new R2dbcMembershipManagementService.MemberRow(view.memberId(), view.subjectId(),

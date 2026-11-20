@@ -4,10 +4,12 @@ import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService.PairedActor;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
+import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
+import com.arte.core.application.workspace.DefaultMembershipGovernanceService.InvitationCounts;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.TenantSnapshot;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.access.AccessReasonEnum;
@@ -16,6 +18,7 @@ import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
+import com.arte.core.enums.workspace.InvitationStateEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.TenantTypeEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
@@ -37,6 +40,7 @@ import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
 import com.arte.core.pojo.workspace.WorkspaceMembership;
 import com.arte.core.pojo.workspace.WorkspaceViews.MemberView;
+import com.arte.core.pojo.workspace.WorkspaceViews.MembershipCapabilities;
 import com.arte.core.pojo.workspace.WorkspaceViews.TenantMemberView;
 import com.arte.core.pojo.workspace.WorkspaceViews.TenantView;
 import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
@@ -115,6 +119,42 @@ public final class R2dbcMembershipManagementService {
         var actor = identities.requireCurrentActor(authentication);
         return transactions.required(() -> actor.flatMap(current -> workspaceManager(current.actor().principal(), scope)
                 .then(members(new CommandScope(scope.tenantId(), scope.workspaceId()), page))));
+    }
+
+    public Mono<MembershipCapabilities> capabilities(Authentication authentication, String tenant, Scope scope) {
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            if (scope == null) return tenantSnapshot(principal, tenant).map(snapshot -> {
+                boolean organization = snapshot.tenant().type() == TenantTypeEnum.ORGANIZATION;
+                var role = snapshot.member().role();
+                boolean owner = organization && role == TenantRoleEnum.OWNER;
+                boolean manage = owner || organization && role == TenantRoleEnum.ADMIN;
+                return new MembershipCapabilities(true, manage, manage, owner, owner, false,
+                        manage ? snapshot.member().id() : null, manage ? snapshot.member().version() : null);
+            });
+            return access.currentSnapshot(principal, scope).flatMap(snapshot -> {
+                var role = snapshot.member().role();
+                boolean writable = snapshot.workspace().state() == WorkspaceStateEnum.ACTIVE;
+                boolean owner = role == WorkspaceRoleEnum.OWNER;
+                boolean manage = owner || role == WorkspaceRoleEnum.ADMIN;
+                return (writable && owner ? defaultWorkspace(snapshot).map(value -> !value) : Mono.just(false)).map(transfer ->
+                        new MembershipCapabilities(true, manage, writable && manage, writable && owner, transfer, !owner,
+                                snapshot.member().id(), snapshot.member().version(), !writable));
+            });
+        }));
+    }
+
+    public Mono<InvitationCounts> pendingInvitationCounts(Authentication authentication) {
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> database.sql("""
+                        SELECT COUNT(CASE WHEN workspace_id IS NULL THEN 1 END) AS tenant_count,
+                               COUNT(CASE WHEN workspace_id IS NOT NULL THEN 1 END) AS workspace_count
+                        FROM arte_platform_membership_invitation
+                        WHERE target_subject_id = :subject AND state = :pending AND expires_at > :now
+                        """).bind("subject", current.actor().principal().subjectId()).bind("pending", InvitationStateEnum.PENDING.getValue())
+                .bind("now", PlatformUtcTimes.encode(PlatformTimes.businessNow(clock))).map((row, metadata) ->
+                        new InvitationCounts(row.get("tenant_count", Long.class), row.get("workspace_count", Long.class))).one()));
     }
 
     private Mono<PageResult<MemberRow>> members(CommandScope scope, PageQuery page) {
@@ -349,22 +389,25 @@ public final class R2dbcMembershipManagementService {
     }
 
     private Mono<Void> requireWorkspaceTransfer(WorkspaceSnapshot manager) {
-        var tenant = manager.tenant().tenant();
-        // 默认范围在个人租户创建时绑定，偏好更新不修改默认范围，也无需反向锁定持有者的偏好行。
-        Mono<Void> protectDefault = tenant.type() != TenantTypeEnum.PERSONAL ? Mono.empty() : database.sql("""
-                SELECT default_tenant_id, default_workspace_id FROM arte_platform_workspace_preference WHERE subject_id = :subject
-                """).bind("subject", tenant.personalSubjectId())
-                .map((row, metadata) -> new Scope(row.get("default_tenant_id", String.class), row.get("default_workspace_id", String.class))).one()
-                .switchIfEmpty(Mono.error(R2dbcMembershipManagementService::unavailable)).flatMap(defaultScope -> {
-                    if (!tenant.id().equals(defaultScope.tenantId())) return Mono.error(unavailable());
-                    return defaultScope.equals(manager.workspace().scope())
-                            ? Mono.error(new PlatformException(PlatformErrorCodeEnum.POLICY_DENIED, "membership")) : Mono.empty();
-                });
+        Mono<Void> protectDefault = defaultWorkspace(manager).flatMap(isDefault -> isDefault
+                ? Mono.error(new PlatformException(PlatformErrorCodeEnum.POLICY_DENIED, "membership")) : Mono.empty());
         return protectDefault.then(Mono.defer(() -> switch (DefaultRolePermissions.workspace(WORKSPACE_OWNER_TRANSFER, manager)) {
             case ALLOWED -> Mono.empty();
             case LIFECYCLE_DENIED -> Mono.error(new PlatformException(PlatformErrorCodeEnum.SPACE_READ_ONLY, "membership"));
             default -> Mono.error(denied());
         }));
+    }
+
+    private Mono<Boolean> defaultWorkspace(WorkspaceSnapshot snapshot) {
+        var tenant = snapshot.tenant().tenant();
+        if (tenant.type() != TenantTypeEnum.PERSONAL) return Mono.just(false);
+        // 初始化后不会改变默认空间，读取时无需反向锁定持有者的偏好行。
+        return database.sql("""
+                        SELECT default_tenant_id, default_workspace_id FROM arte_platform_workspace_preference WHERE subject_id = :subject
+                        """).bind("subject", tenant.personalSubjectId())
+                .map((row, metadata) -> new Scope(row.get("default_tenant_id", String.class), row.get("default_workspace_id", String.class))).one()
+                .filter(scope -> tenant.id().equals(scope.tenantId())).switchIfEmpty(Mono.error(R2dbcMembershipManagementService::unavailable))
+                .map(snapshot.workspace().scope()::equals);
     }
 
     private Mono<CommandReceipt<TenantMemberView>> applyTenantRole(CommandIdentity identity, String digest, TenantCommands.ChangeTenantMemberRole command,
@@ -408,11 +451,15 @@ public final class R2dbcMembershipManagementService {
     }
 
     private Mono<TenantSnapshot> tenantManager(Principal principal, String tenant) {
-        return access.lockTenant(tenant).flatMap(current -> access.lockTenantMember(tenant, principal.subjectId()).singleOptional()
-                .flatMap(member -> access.tenantSnapshot(principal, tenant, current, member)))
+        return tenantSnapshot(principal, tenant)
                 .flatMap(snapshot -> snapshot.tenant().type() == TenantTypeEnum.ORGANIZATION
                         && DefaultRolePermissions.tenant(TENANT_MEMBER_MANAGE, snapshot) == AccessReasonEnum.ALLOWED
                         ? Mono.just(snapshot) : Mono.error(denied()));
+    }
+
+    private Mono<TenantSnapshot> tenantSnapshot(Principal principal, String tenant) {
+        return access.lockTenant(tenant).flatMap(current -> access.lockTenantMember(tenant, principal.subjectId()).singleOptional()
+                .flatMap(member -> access.tenantSnapshot(principal, tenant, current, member)));
     }
 
     private Mono<WorkspaceSnapshot> workspaceManager(Principal principal, Scope scope) {

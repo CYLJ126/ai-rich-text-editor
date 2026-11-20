@@ -5234,6 +5234,7 @@ class R2dbcMySqlIT {
         };
         var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json, ids, clock, defaults, List.of(participant));
         var personal = new R2dbcPersonalWorkspaceService(db, transactions, identity, receipts, writes, outbox, defaults, json, ids, clock);
+        var management = new R2dbcMembershipManagementService(db, transactions, identity, receipts, writes, outbox, json, ids, clock);
         var meta = new CommandMeta(RUN + "-personal-init", RUN);
         var personalId = db.sql("SELECT id FROM arte_platform_tenant WHERE personal_subject_id = :subject").bind("subject", subject).mapValue(String.class).one();
         try {
@@ -5264,6 +5265,10 @@ class R2dbcMySqlIT {
 
             seedRenameWorkspace(extra, subject, json).block(DEADLINE);
             assertEquals(initialized.preference(), personal.getPreference(auth).block(DEADLINE));
+            var personalWorkspaceCaps = management.capabilities(auth, scope.tenantId(), scope).block(DEADLINE);
+            assertTrue(personalWorkspaceCaps.invite());
+            assertFalse(personalWorkspaceCaps.transferOwner());
+            assertFalse(management.capabilities(auth, scope.tenantId(), null).block(DEADLINE).manage());
             var mutableLogin = authentication(actorCreatedAt, "user:list");
             var capturedRead = personal.getPreference(mutableLogin);
             ((JwtUserDto) mutableLogin.getPrincipal()).userOnlineInfo().setUserName("changed-after-capture");
@@ -5675,6 +5680,12 @@ class R2dbcMySqlIT {
             assertEquals(2L, workspaceMembers.total());
             assertEquals(spaceMember, workspaceMembers.records().getFirst().memberId());
             assertEquals(TARGET, workspaceMembers.records().getFirst().displayName());
+            var ownerCapabilities = service.capabilities(auth, scope.tenantId(), scope).block(DEADLINE);
+            assertTrue(ownerCapabilities.transferOwner());
+            assertTrue(ownerCapabilities.invite());
+            var guestCapabilities = service.capabilities(targetAuth, scope.tenantId(), scope).block(DEADLINE);
+            assertFalse(guestCapabilities.manage());
+            assertTrue(guestCapabilities.leave());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () -> service.changeTenantRole(auth,
                     new TenantCommands.ChangeTenantMemberRole(tenantMeta, scope.tenantId(), tenantMember, 4, 0, TenantRoleEnum.GUEST))
                     .block(DEADLINE)).getCode());
@@ -5724,6 +5735,12 @@ class R2dbcMySqlIT {
             assertEquals(8L, service.listWorkspaceMembers(auth, scope, second).block(DEADLINE).records().getFirst().version());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> service.changeWorkspaceRole(auth, upgrade).block(DEADLINE)).getCode());
+            scopeSql(scope, "UPDATE arte_platform_workspace SET state = :state WHERE tenant_id = :tenant AND id = :workspace")
+                    .bind("state", WorkspaceStateEnum.ARCHIVED.getValue()).then().block(DEADLINE);
+            var archived = service.capabilities(auth, scope.tenantId(), scope).block(DEADLINE);
+            assertTrue(archived.manage());
+            assertTrue(archived.readOnly());
+            assertFalse(archived.invite());
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject)
                     .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", target).then())
@@ -5744,6 +5761,7 @@ class R2dbcMySqlIT {
         var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, receipts, outbox, json, ids, clock,
                 DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
         var service = new R2dbcMembershipAcceptanceService(db, transactions, identity, receipts, writes, outbox, json, ids, clock);
+        var management = new R2dbcMembershipManagementService(db, transactions, identity, receipts, writes, outbox, json, ids, clock);
         var auth = authentication(actorCreatedAt, "user:list");
         var targetAuth = authenticationFor(TARGET);
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -5763,6 +5781,10 @@ class R2dbcMySqlIT {
                     """).bind("target", target).bind("issuer", subject).bind("tenantInvite", tenantInvite.invitationId())
                     .bind("spaceInvite", spaceInvite.invitationId()).bind("alreadyInvite", alreadyInvite.invitationId())
                     .bind("deniedInvite", deniedInvite.invitationId()).then()).block(FIXTURE_DEADLINE);
+            var pending = management.pendingInvitationCounts(targetAuth).block(DEADLINE);
+            assertEquals(1L, pending.tenant());
+            assertEquals(3L, pending.workspace());
+            assertEquals(0L, management.pendingInvitationCounts(auth).block(DEADLINE).workspace());
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
                     () -> service.acceptWorkspace(auth, spaceInvite).block(DEADLINE)).getCode());
             assertEquals("rollback invitation acceptance", assertThrows(IllegalStateException.class,
@@ -5806,6 +5828,12 @@ class R2dbcMySqlIT {
                     () -> service.acceptWorkspace(targetAuth, deniedInvite).block(DEADLINE)).getCode());
             assertEquals(CommandDeliveryEnum.REPLAYED, service.acceptWorkspace(targetAuth, spaceInvite).block(DEADLINE).delivery());
             assertEquals(CommandDeliveryEnum.REPLAYED, service.acceptTenant(targetAuth, tenantInvite).block(DEADLINE).delivery());
+            var remaining = management.pendingInvitationCounts(targetAuth).block(DEADLINE);
+            assertEquals(0L, remaining.tenant());
+            assertEquals(1L, remaining.workspace());
+            db.sql("UPDATE arte_platform_membership_invitation SET expires_at = '2000-01-01' WHERE id = :id")
+                    .bind("id", deniedInvite.invitationId()).then().block(DEADLINE);
+            assertEquals(0L, management.pendingInvitationCounts(targetAuth).block(DEADLINE).workspace());
         } finally {
             purgeWorkspaceTenant(scope.tenantId(), subject)
                     .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", target).then())

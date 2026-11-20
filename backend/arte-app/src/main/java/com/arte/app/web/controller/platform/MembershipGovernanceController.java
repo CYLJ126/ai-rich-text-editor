@@ -209,7 +209,8 @@ public class MembershipGovernanceController {
 
     @PostMapping("/getMembershipCapabilities")
     public Mono<ResultContext<MembershipCapabilities>> capabilities(Authentication auth, @Valid @RequestBody Target request, Locale locale) {
-        return call(auth, locale, actor -> service.capabilities(actor, request.tenantId(), request.scope()));
+        return membershipManagement.capabilities(auth, request.tenantId(), request.scope())
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/findInvitationTarget")
@@ -269,7 +270,8 @@ public class MembershipGovernanceController {
 
     @PostMapping("/getMyPendingInvitationCounts")
     public Mono<ResultContext<DefaultMembershipGovernanceService.InvitationCounts>> pendingCounts(Authentication auth, Locale locale) {
-        return call(auth, locale, service::pendingInvitationCounts);
+        return membershipManagement.pendingInvitationCounts(auth)
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listTenantInvitations")
