@@ -141,6 +141,11 @@ public final class ArticleKnowledgeService {
 
     private Preview preview(TrustedActor actor, ArticleEditPlan plan, boolean current) {
         String base = ArticleAiService.base(articles, actor, plan.target(), plan.base(), current);
+        return previewPlan(codec, plan, base);
+    }
+
+    /** 在已核验的固定正文上生成原编辑计划的预览摘要。 */
+    public static Preview previewPlan(ArticleDocumentCodec codec, ArticleEditPlan plan, String base) {
         if (!ContentDigests.sha256(base).equals(plan.baseDigest())) {
             throw new ArticleFailure(STALE_ANCHOR);
         }

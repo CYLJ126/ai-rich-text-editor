@@ -17,6 +17,7 @@ import com.arte.article.infrastructure.ArticleAiStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.transport.ArticleAiController;
 import com.arte.article.transport.ArticleAutomationController;
 import com.arte.article.transport.ArticleKnowledgeController;
@@ -232,7 +233,7 @@ class ArticleAiConfiguration {
 
     @Bean
     ArticleKnowledgeController articleKnowledgeController(ArticleKnowledgeService knowledge, ArticleActorResolver actors,
-                                                          ArticlePersistenceContext persistence) {
-        return new ArticleKnowledgeController(knowledge, actors, persistence.transactions());
+                                                          ArticleRevisionCommands revisions) {
+        return new ArticleKnowledgeController(knowledge, actors, revisions);
     }
 }

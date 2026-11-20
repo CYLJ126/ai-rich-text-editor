@@ -4,14 +4,16 @@ import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleKnowledgeService;
 import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.ResourceVersionRef;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Mono;
 
 import java.util.UUID;
 
@@ -30,12 +32,12 @@ public class ArticleKnowledgeController {
 
     private final ArticleKnowledgeService knowledge;
     private final ArticleActorResolver actors;
-    private final JdbcTransactionRunner transactions;
+    private final ArticleRevisionCommands revisions;
 
-    public ArticleKnowledgeController(ArticleKnowledgeService knowledge, ArticleActorResolver actors, JdbcTransactionRunner transactions) {
+    public ArticleKnowledgeController(ArticleKnowledgeService knowledge, ArticleActorResolver actors, ArticleRevisionCommands revisions) {
         this.knowledge = knowledge;
         this.actors = actors;
-        this.transactions = transactions;
+        this.revisions = revisions;
     }
 
     /**
@@ -50,17 +52,16 @@ public class ArticleKnowledgeController {
      * 预览编辑计划对正文的影响。
      */
     @PostMapping("/edit/preview")
-    public ResultContext<ArticleEditPlan.Preview> preview(@RequestBody ArticleEditPlan plan) {
-        return ResultContext.success(knowledge.preview(actors.currentActor(), plan));
+    public Mono<ResultContext<ArticleEditPlan.Preview>> preview(Authentication authentication, @RequestBody ArticleEditPlan plan) {
+        return revisions.previewEditPlan(authentication, plan).map(ResultContext::success);
     }
 
     /** 应用用户确认的正文修改。 */
     @PostMapping("/edit/apply")
-    public ResultContext<CommandReceipt<ArticleEditPlan.Applied>> apply(@RequestBody ConfirmedEdit input,
-                                                                        @RequestHeader("Idempotency-Key") String key) {
+    public Mono<ResultContext<CommandReceipt<ArticleEditPlan.Applied>>> apply(Authentication authentication,
+            @RequestBody ConfirmedEdit input, @RequestHeader("Idempotency-Key") String key) {
         CommandMeta meta = new CommandMeta(key, UUID.randomUUID().toString());
-        return ResultContext.success(transactions.required(() ->
-                knowledge.apply(actors.currentActorInTransaction(), input.plan(), input.confirmationDigest(), meta)));
+        return revisions.applyEditPlan(authentication, meta, input.plan(), input.confirmationDigest()).map(ResultContext::success);
     }
 
     /**

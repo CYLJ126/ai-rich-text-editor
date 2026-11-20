@@ -266,6 +266,7 @@ import com.arte.app.service.rbac.UserServiceImpl;
 import com.arte.article.application.ArticleDeliveryService;
 import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleGovernance;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
@@ -4270,6 +4271,85 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", readerSubject).then())
                     .block(FIXTURE_DEADLINE);
         }
+    }
+
+    @Test
+    void reactiveArticleEditPlansKeepFormalAndDraftBasesAndConfirmations() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-edit-plan-tenant", RUN + "-edit-plan-workspace");
+        try {
+            seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            var original = ResourceAclIntegrationTest.articleDocument("正式基准");
+            String articleId = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-edit-plan-article", RUN),
+                    scope, null, "原标题", original)).block(DEADLINE).value().articleId();
+            var target = new ArticleWriting.Target(scope, articleId);
+            var formal = queries.get(auth, target).block(DEADLINE).document();
+            var plan = replaceParagraph(target, new com.arte.article.contract.ArticleAi.Base(1, 1, null, null), formal, null, "正式新正文");
+            var preview = service.previewEditPlan(auth, plan).block(DEADLINE);
+            assertEquals(List.of("p1"), preview.affectedNodes());
+            assertTrue(preview.candidate().canonicalJson().contains("正式新正文"));
+            var meta = new CommandMeta(RUN + "-confirm-formal-plan", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.SOURCE_CHANGED, assertThrows(ArticleFailure.class, () ->
+                    service.applyEditPlan(auth, meta, plan, "0".repeat(64)).block(DEADLINE)).code());
+            assertEquals("edit plan rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.applyEditPlan(auth, meta, plan, preview.confirmationDigest()).then(Mono.error(new IllegalStateException("edit plan rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(1L, queries.get(auth, target).block(DEADLINE).article().revisionNo());
+            var applied = service.applyEditPlan(auth, meta, plan, preview.confirmationDigest()).block(DEADLINE);
+            assertEquals(2L, applied.value().revisionNo());
+            assertEquals(preview.candidateDigest(), applied.value().contentDigest());
+            assertEquals(applied.value(), service.applyEditPlan(auth, meta, plan, preview.confirmationDigest()).block(DEADLINE).value());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.previewEditPlan(auth, plan).block(DEADLINE)).code());
+
+            String editor = "fixture-editor";
+            var draft = service.createDraft(auth, new CommandMeta(RUN + "-edit-plan-draft", RUN), target, editor,
+                    2, 2, ResourceAclIntegrationTest.articleDocument("草稿基准")).block(DEADLINE).value();
+            var draftDocument = queries.draft(auth, target, draft.draftId()).block(DEADLINE).document();
+            var draftPlan = replaceParagraph(target, new com.arte.article.contract.ArticleAi.Base(2, 2, draft.draftId(), 0L),
+                    draftDocument, editor, "草稿新正文");
+            var draftPreview = service.previewEditPlan(auth, draftPlan).block(DEADLINE);
+            var draftMeta = new CommandMeta(RUN + "-confirm-draft-plan", RUN);
+            var editedDraft = service.applyEditPlan(auth, draftMeta, draftPlan, draftPreview.confirmationDigest()).block(DEADLINE);
+            assertEquals(draft.draftId(), editedDraft.value().draftId());
+            assertEquals(1L, editedDraft.value().draftRevision());
+            assertTrue(queries.draft(auth, target, draft.draftId()).block(DEADLINE).document().canonicalJson().contains("草稿新正文"));
+            assertFalse(queries.get(auth, target).block(DEADLINE).document().canonicalJson().contains("草稿新正文"));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.previewEditPlan(auth, draftPlan).block(DEADLINE)).code());
+        } finally {
+            var tenant = scope.tenantId();
+            db.sql("""
+                            DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                                (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                            """).bind("tenant", tenant).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_attachment_link",
+                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_draft",
+                            "arte_article_revision", "arte_article_document"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
+                    .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private static ArticleEditPlan replaceParagraph(ArticleWriting.Target target, com.arte.article.contract.ArticleAi.Base base,
+                                                    ArticleContracts.DocumentInput source, String editor, String text) {
+        var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+        String node = mapper.writeValueAsString(mapper.readTree(source.canonicalJson()).path("content").get(0));
+        var edit = new ArticleEditPlan.Edit("edit-p1", ArticleEditPlan.Operation.REPLACE_NODE, "p1", null,
+                ContentDigests.sha256(node), ArticleEditPlan.Format.TEXT, text, null);
+        return new ArticleEditPlan(target, base, ContentDigests.sha256(source.canonicalJson()), source.schemaVersion(), editor, List.of(edit));
     }
 
     @Test
