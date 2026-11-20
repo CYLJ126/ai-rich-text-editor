@@ -1085,15 +1085,52 @@ class R2dbcMySqlIT {
                     Set.of(firstCollectionPage.records().getFirst(), secondCollectionPage.records().getFirst()));
             assertEquals(0L, queries.collections(auth, scope, new PageQuery(1, 10), true).block(DEADLINE).total());
             String trashedId = secondCollection.collection().resource().resourceId();
-            db.sql("UPDATE arte_article_collection SET state = 'TRASHED', version = 1 WHERE id = :id").bind("id", trashedId).then().block(DEADLINE);
+            var trashedTarget = new com.arte.article.contract.ArticleOrganization.Container(scope, secondCollection.collection().resource());
+            String automaticRule = RUN + "-auto-collection-rule";
+            scopeSql(scope, """
+                    INSERT INTO arte_article_share_rule (id, tenant_id, workspace_id, container_kind, container_id, recipient_kind,
+                        recipient_value, mode, version, created_by)
+                    VALUES (:rule, :tenant, :workspace, :kind, :collection, 'SPACE', '', 'AUTOMATIC', 0, :subject)
+                    """).bind("rule", automaticRule).bind("kind", trashedTarget.resource().type().value())
+                    .bind("collection", trashedId).bind("subject", subject).then().block(DEADLINE);
+            var trashMeta = new CommandMeta(RUN + "-trash-collection", RUN);
+            assertEquals("collection trash rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    revisions.updateCollection(auth, trashMeta, trashedTarget, 0, null, null, null, "trash")
+                            .then(Mono.error(new IllegalStateException("collection trash rollback")))).block(DEADLINE)).getMessage());
+            assertEquals("AUTOMATIC", db.sql("SELECT mode FROM arte_article_share_rule WHERE id = :id")
+                    .bind("id", automaticRule).mapValue(String.class).one().block(DEADLINE));
+            var trash = revisions.updateCollection(auth, trashMeta, trashedTarget, 0, null, null, null, "trash").block(DEADLINE);
+            assertEquals(1L, trash.resultVersion());
+            assertEquals(Map.of("mode", "REVOKED", "version", 1L), db.sql("SELECT mode, version FROM arte_article_share_rule WHERE id = :id")
+                    .bind("id", automaticRule).fetch().one().block(DEADLINE));
+            assertEquals(1L, db.sql("SELECT acl_version FROM arte_platform_resource_access WHERE resource_key = :key")
+                    .bind("key", PlatformJson.resourceKey(trashedTarget.resource())).mapValue(Long.class).one().block(DEADLINE));
             var trashed = queries.collections(auth, scope, new PageQuery(1, 10), true).block(DEADLINE);
             assertEquals(1L, trashed.total());
             assertEquals(trashedId, trashed.records().getFirst().collection().resource().resourceId());
             assertEquals(1L, trashed.records().getFirst().collection().version());
             assertEquals(List.of(collection.value()), queries.collections(auth, scope, new PageQuery(1, 10), false).block(DEADLINE).records());
+            var restored = revisions.updateCollection(auth, new CommandMeta(RUN + "-restore-collection", RUN), trashedTarget, 1,
+                    null, null, null, "restore").block(DEADLINE);
+            assertEquals(2L, restored.resultVersion());
+            assertEquals(0L, queries.collections(auth, scope, new PageQuery(1, 10), true).block(DEADLINE).total());
+            assertEquals("REVOKED", db.sql("SELECT mode FROM arte_article_share_rule WHERE id = :id")
+                    .bind("id", automaticRule).mapValue(String.class).one().block(DEADLINE));
+            var updateMeta = new CommandMeta(RUN + "-update-collection", RUN);
+            var modified = revisions.updateCollection(auth, updateMeta, trashedTarget, 2, "Renamed", "New description", cover, "update").block(DEADLINE);
+            assertEquals(3L, modified.resultVersion());
+            assertEquals("Renamed", modified.value().collection().name());
+            assertEquals(cover, modified.value().cover());
+            assertEquals(CommandDeliveryEnum.REPLAYED, revisions.updateCollection(auth, updateMeta, trashedTarget, 2,
+                    "Renamed", "New description", cover, "update").block(DEADLINE).delivery());
+            assertEquals(3L, revisions.updateCollection(auth, new CommandMeta(RUN + "-collection-no-change", RUN), trashedTarget, 3,
+                    "Renamed", "New description", cover, "update").block(DEADLINE).resultVersion());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> revisions.updateCollection(auth, new CommandMeta(RUN + "-collection-stale", RUN), trashedTarget, 2,
+                            "Stale", "", null, "update").block(DEADLINE)).code());
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", PlatformJson.resourceKey(ref))
                     .then().block(DEADLINE);
-            assertEquals(0L, queries.collections(auth, scope, new PageQuery(1, 10), false).block(DEADLINE).total());
+            assertEquals(List.of(modified.value()), queries.collections(auth, scope, new PageQuery(1, 10), false).block(DEADLINE).records());
             assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(com.arte.article.contract.ArticleFailure.class,
                     () -> queries.collection(auth, container).block(DEADLINE)).code());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
@@ -1106,6 +1143,7 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
                     .then(db.sql("UPDATE arte_article_folder SET parent_id = NULL WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
                     .then(db.sql("DELETE FROM arte_article_folder WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_article_share_rule WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
                     .then(db.sql("DELETE FROM arte_article_collection WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }

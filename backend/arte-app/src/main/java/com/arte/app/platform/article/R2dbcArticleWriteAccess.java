@@ -104,13 +104,39 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<Void> requireCollectionRead(Principal principal, Scope scope, ResourceRef collection) {
-        return workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> requireCollectionRead(principal, snapshot, collection));
+        return requireCollectionAction(principal, scope, collection, COLLECTION_READ).then();
     }
 
     Mono<Void> requireCollectionRead(Principal principal, WorkspaceSnapshot snapshot, ResourceRef collection) {
         var scope = snapshot.workspace().scope();
         return require(principal, snapshot, new AccessRequest(scope, collection, COLLECTION_READ, "article-collection"))
                 .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
+    Mono<WorkspaceSnapshot> requireCollectionAction(Principal principal, Scope scope, ResourceRef collection, Action action) {
+        return workspaces.currentSnapshot(principal, scope).flatMap(snapshot ->
+                require(principal, snapshot, new AccessRequest(scope, collection, action, "article-collection")).thenReturn(snapshot))
+                .onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcArticleWriteAccess::unavailable);
+    }
+
+    Mono<Long> advanceCollectionAcl(Scope scope, ResourceRef collection) {
+        String key = resourceKey(collection);
+        var owner = new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId());
+        return database.sql("""
+                        SELECT resource_key, tenant_id, workspace_id, resource_type, resource_id, payload, acl_version
+                        FROM arte_platform_resource_access WHERE resource_key = :key FOR UPDATE
+                        """).bind("key", key).map((row, metadata) -> readAccess(row, collection, owner)).one()
+                .switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.NOT_FOUND)))
+                .flatMap(current -> {
+                    var next = new ResourceAccess(collection, owner, current.visibility(), Math.incrementExact(current.aclVersion()));
+                    return database.sql("""
+                                    UPDATE arte_platform_resource_access SET payload = :payload, acl_version = :next
+                                    WHERE resource_key = :key AND acl_version = :expected
+                                    """).bind("payload", json.write(next)).bind("next", next.aclVersion())
+                            .bind("key", key).bind("expected", current.aclVersion()).fetch().rowsUpdated()
+                            .filter(updated -> updated == 1).switchIfEmpty(Mono.error(() -> rejected(PlatformErrorCodeEnum.VERSION_CONFLICT)))
+                            .thenReturn(next.aclVersion());
+                });
     }
 
     Mono<WorkspaceSnapshot> folderOptionsWorkspace(Principal principal, Scope scope, boolean creating) {

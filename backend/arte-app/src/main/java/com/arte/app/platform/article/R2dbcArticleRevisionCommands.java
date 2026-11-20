@@ -22,6 +22,7 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
+import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
@@ -103,6 +104,8 @@ import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.COLLECTION_DELETE;
+import static com.arte.core.constant.platform.PlatformActions.COLLECTION_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_READ;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_RESTORE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
@@ -242,12 +245,6 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 VALUES (:key, :tenant, :space, :kind, :article, :payload, 0)
                 """).bind("key", key).bind("kind", type.value()).bind("payload", json.write(acl));
         var recipient = new GrantTarget.Subject(actor.subjectId(), range, snapshot.member().generation());
-        var workspace = snapshot.workspace();
-        var bump = database.sql("""
-                UPDATE arte_platform_workspace SET version = version + 1, auth_epoch = auth_epoch + 1, updated_at = :now
-                WHERE tenant_id = :tenant AND id = :space AND version = :previous
-                """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("previous", workspace.version())
-                .bind("now", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, workspace.updatedAt())));
         return written(insert, meta)
                 .thenMany(Flux.fromIterable(DefaultResourceAccessService.initialActions(type)).concatMap(action -> {
                     var grant = new ResourceGrant(ids.nextId(), resource, recipient, action, GrantStateEnum.ACTIVE,
@@ -257,7 +254,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                             VALUES (:id, :key, :source, :payload, 0)
                             """).bind("id", grant.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(grant))
                             .bind("payload", json.write(grant)), meta);
-                })).then(written(bump, meta)).then(Mono.defer(() -> {
+                })).then(Mono.defer(() -> bumpWorkspaceAccess(snapshot, meta))).then(Mono.defer(() -> {
                     Instant now = PlatformTimes.businessNow(clock);
                     var event = new PublicEvent(ids.nextId(), range, "resource:registered", 1, 0, now,
                             Map.of("resourceType", type.value(), "resourceId", target.articleId(), "operationId", operation));
@@ -265,6 +262,16 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                             .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, "resource:access:v1",
                                     new AccessView(resource, ownership, acl.visibility(), 0), 0))).then();
                 }));
+    }
+
+    private Mono<Void> bumpWorkspaceAccess(WorkspaceSnapshot snapshot, CommandMeta meta) {
+        var workspace = snapshot.workspace();
+        var scope = workspace.scope();
+        return written(database.sql("""
+                UPDATE arte_platform_workspace SET version = version + 1, auth_epoch = auth_epoch + 1, updated_at = :now
+                WHERE tenant_id = :tenant AND id = :space AND version = :previous
+                """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("previous", workspace.version())
+                .bind("now", PlatformUtcTimes.encode(PlatformTimes.notBefore(clock, workspace.updatedAt()))), meta);
     }
 
     @Override
@@ -352,7 +359,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         insert = parentId == null ? insert.bindNull("parent", String.class) : insert.bind("parent", parentId);
         return written(insert, meta).then(Mono.defer(() -> registerCreated(target, ARTICLE_FOLDER, 0, principal, snapshot,
                         new CommandMeta(operation, meta.traceId()))))
-                .then(Mono.defer(() -> emitContainerCreation(target, identity, meta, "article:folder:created", operation, now)))
+                .then(Mono.defer(() -> emitContainer(target, identity, meta, "article:folder:created", operation, 0, now)))
                 .then(Mono.defer(() -> save(identity, digest, meta, operation, now, FOLDER_RESULT, folder, 0)));
     }
 
@@ -376,14 +383,19 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     private Mono<CommandReceipt<CollectionView>> replayCollection(StoredCommandReceipt stored, CommandMeta meta, String digest,
                                                                  Principal principal, WorkspaceSnapshot snapshot) {
-        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var view = savedCollection(stored, meta, digest, snapshot.workspace().scope());
+        return access.requireCollectionRead(principal, snapshot, view.collection().resource()).then(replayed(stored, view));
+    }
+
+    private static CollectionView savedCollection(StoredCommandReceipt stored, CommandMeta meta, String digest, Scope scope) {
+        if (!stored.requestDigest().equals(digest)) throw new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId());
         var receipt = stored.receipt();
         if (!COLLECTION_VIEW_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
-                || !(receipt.value() instanceof CollectionView view) || !snapshot.workspace().scope().equals(view.collection().scope())
+                || !(receipt.value() instanceof CollectionView view) || !scope.equals(view.collection().scope())
                 || receipt.resultVersion() != view.collection().version()) {
-            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+            throw new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId());
         }
-        return access.requireCollectionRead(principal, snapshot, view.collection().resource()).then(replayed(stored, view));
+        return view;
     }
 
     private Mono<CommandReceipt<CollectionView>> insertCollection(CommandIdentity identity, CommandMeta meta, String digest,
@@ -403,15 +415,117 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         insert = cover == null ? insert.bindNull("cover", String.class) : insert.bind("cover", cover);
         return written(insert, meta).then(Mono.defer(() -> registerCreated(target, COLLECTION, 0, principal, snapshot,
                         new CommandMeta(operation, meta.traceId()))))
-                .then(Mono.defer(() -> emitContainerCreation(target, identity, meta, "article:collection:created", operation, accepted)))
+                .then(Mono.defer(() -> emitContainer(target, identity, meta, "article:collection:created", operation, 0, accepted)))
                 .then(Mono.defer(() -> save(identity, digest, meta, operation, accepted, COLLECTION_VIEW_RESULT, value, 0)));
     }
 
-    private Mono<Void> emitContainerCreation(Target target, CommandIdentity identity, CommandMeta meta, String type, String operation, Instant now) {
+    private Mono<Void> emitContainer(Target target, CommandIdentity identity, CommandMeta meta, String type, String operation, long version, Instant now) {
         return audit(target, identity.actorSubjectId(), type, operation, target.articleId(), now, meta)
-                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), type, 1, 0, now,
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), type, 1, version, now,
                         Map.of("resourceId", target.articleId()))))).then();
     }
+
+    @Override
+    public Mono<CommandReceipt<CollectionView>> updateCollection(Authentication auth, CommandMeta meta, Container input,
+                                                               long expected, String name, String description, String cover, String operation) {
+        var ref = input.resource();
+        if (!COLLECTION.equals(ref.type())) return Mono.error(new IllegalArgumentException("collection resource required"));
+        PlatformChecks.version(expected, "expectedVersion");
+        Action permission = switch (operation) {
+            case "update" -> COLLECTION_EDIT;
+            case "trash" -> COLLECTION_DELETE;
+            case "restore" -> COLLECTION_RESTORE;
+            default -> throw new IllegalArgumentException("invalid collection operation");
+        };
+        boolean edit = permission.equals(COLLECTION_EDIT);
+        var change = new CollectionChange(expected, edit ? PlatformChecks.name(name) : null,
+                edit ? PlatformChecks.description(description) : null, new Metadata("", cover).cover(), permission.equals(COLLECTION_DELETE));
+        var target = new Target(input.scope(), ref.resourceId());
+        var actor = identities.requireCurrentActor(auth);
+        String digest = DefaultCommandExecutor.digest(Arrays.asList(ref.resourceId(), Long.toString(expected), change.name(),
+                change.description(), change.cover()));
+        var range = new CommandScope(input.scope().tenantId(), input.scope().workspaceId());
+        String type = "article:collection:" + operation;
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), range, type, meta.operationKey());
+            return access.requireCollectionAction(principal, input.scope(), ref, permission).flatMap(snapshot -> receipts.findCurrent(identity)
+                    .flatMap(stored -> {
+                        var value = savedCollection(stored, meta, digest, target.scope());
+                        return ref.equals(value.collection().resource()) ? replayed(stored, value)
+                                : Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+                    }).switchIfEmpty(Mono.defer(() -> changeCollection(target, ref, identity, meta, digest, snapshot, change))));
+        }));
+    }
+
+    private Mono<CommandReceipt<CollectionView>> changeCollection(Target target, ResourceRef ref, CommandIdentity identity,
+                                                                 CommandMeta meta, String digest, WorkspaceSnapshot snapshot, CollectionChange change) {
+        return scoped(target, """
+                        SELECT name, description, cover_ref, state, version, membership_version FROM arte_article_collection
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
+                        """).map((row, metadata) -> new CurrentCollection(new CollectionView(new ResourceCollection(target.scope(), ref, ARTICLE,
+                        row.get("name", String.class), row.get("description", String.class), row.get("version", Long.class),
+                        row.get("membership_version", Long.class)), row.get("cover_ref", String.class)), row.get("state", String.class))).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(current -> {
+                    var original = current.view();
+                    var old = original.collection();
+                    if (change.version() != old.version()) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+                    boolean edit = change.name() != null;
+                    String name = edit ? change.name() : old.name();
+                    String about = edit ? change.description() : old.description();
+                    String cover = edit ? change.cover() : original.cover();
+                    String state = change.trash() ? "TRASHED" : "ACTIVE";
+                    Instant now = PlatformTimes.businessNow(clock);
+                    String operationId = ids.nextId();
+                    if (current.state().equals(state) && old.name().equals(name) && old.description().equals(about) && Objects.equals(original.cover(), cover)) {
+                        return save(identity, digest, meta, operationId, now, COLLECTION_VIEW_RESULT, original, old.version());
+                    }
+                    long version = Math.incrementExact(old.version());
+                    var updated = new CollectionView(new ResourceCollection(old.scope(), old.resource(), old.memberType(), name, about,
+                            version, old.membershipVersion()), cover);
+                    var sql = scoped(target, """
+                            UPDATE arte_article_collection SET name = :name, description = :description, cover_ref = :cover,
+                                state = :state, version = :version, updated_at = :time
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND version = :expected
+                            """).bind("name", name).bind("description", about).bind("state", state).bind("version", version)
+                            .bind("time", now).bind("expected", old.version());
+                    var update = cover == null ? sql.bindNull("cover", String.class) : sql.bind("cover", cover);
+                    var retire = change.trash() ? retireCollectionRules(target, ref, identity, meta, snapshot, operationId, now) : Mono.empty();
+                    return retire.then(written(update, meta))
+                            .then(Mono.defer(() -> emitContainer(target, identity, meta, identity.commandType(), operationId, version, now)))
+                            .then(Mono.defer(() -> save(identity, digest, meta, operationId, now, COLLECTION_VIEW_RESULT, updated, version)));
+                });
+    }
+
+    private Mono<Void> retireCollectionRules(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
+                                             WorkspaceSnapshot snapshot, String operation, Instant now) {
+        return scoped(target, """
+                        UPDATE arte_article_share_rule SET mode = 'REVOKED', version = version + 1
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND container_kind = :kind AND container_id = :article
+                          AND mode = 'AUTOMATIC'
+                        """).bind("kind", COLLECTION.value()).fetch().rowsUpdated().filter(count -> count > 0)
+                .flatMap(ignored -> access.advanceCollectionAcl(target.scope(), ref)).flatMap(aclVersion ->
+                        bumpWorkspaceAccess(snapshot, meta)
+                                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), "resource:source-changed",
+                                        1, aclVersion, now, Map.of("resourceType", COLLECTION.value(), "resourceId", target.articleId(), "operationId", operation)))))
+                                .then(Mono.defer(() -> audit(target, identity.actorSubjectId(), "resource:source-changed", operation, now, meta))));
+    }
+
+    /**
+     * 集合编辑或生命周期操作的期望版本及名称、描述、封面变更。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 10:22 ✾
+     */
+    private record CollectionChange(long version, String name, String description, String cover, boolean trash) { }
+
+    /**
+     * 同一事务内锁定的集合资料及生命周期状态。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 10:22 ✾
+     */
+    private record CurrentCollection(CollectionView view, String state) { }
 
     Mono<Void> requireCollectionRead(Principal principal, Scope scope, ResourceRef resource) {
         return access.requireCollectionRead(principal, scope, resource).onErrorMap(PlatformException.class, ignored -> new ArticleFailure(NOT_FOUND));

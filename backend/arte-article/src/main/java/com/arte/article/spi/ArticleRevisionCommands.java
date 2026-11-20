@@ -9,6 +9,7 @@ import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Folder;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
+import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Checkpoint;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Metadata;
@@ -32,6 +33,9 @@ public interface ArticleRevisionCommands {
 
     Mono<CommandReceipt<CollectionView>> createCollection(Authentication authentication, CommandMeta meta, Scope scope,
                                                            String name, String description, String cover);
+
+    Mono<CommandReceipt<CollectionView>> updateCollection(Authentication authentication, CommandMeta meta, Container target,
+                                                           long expected, String name, String description, String cover, String operation);
 
     Mono<CommandReceipt<Checkpoint>> checkpoint(Authentication authentication, CommandMeta meta, Target target, long revisionNo, String name);
 

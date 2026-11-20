@@ -249,10 +249,10 @@ public class ArticleOrganizationController {
 
     /** 重命名、回收或恢复集合。 */
     @PostMapping("/collections/{operation:update|trash|restore}")
-    public ResultContext<?> updateCollection(@RequestHeader("Idempotency-Key") String key, @PathVariable("operation") String operation,
-                                             @RequestBody CollectionChange body) {
-        return mutate(actor -> collections.update(actor, body.target(), meta(key), required(body.expectedVersion()), body.name(),
-                body.description(), body.cover(), operation));
+    public Mono<ResultContext<?>> updateCollection(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                                   @PathVariable("operation") String operation, @RequestBody CollectionChange body) {
+        return revisions.updateCollection(authentication, meta(key), body.target(), required(body.expectedVersion()), body.name(),
+                body.description(), body.cover(), operation).map(ResultContext::success);
     }
 
     /** 分页读取集合中的可见成员。 */
