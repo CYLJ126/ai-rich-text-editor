@@ -2722,6 +2722,92 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveRemoteImageRequiresCurrentPoliciesAndCommitsPrivateAttachment() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-remote-image-tenant", RUN + "-remote-image-space");
+        var meta = new CommandMeta(RUN + "-remote-image", RUN);
+        String url = "https://images.fixture/photo.png";
+        var hosts = Set.of("images.fixture", "redirect.fixture");
+        var png = java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH1sAAAAASUVORK5CYII=");
+        try {
+            seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.REMOTE_IMAGE_ATTACHMENT_DENIED,
+                    assertThrows(ArticleFailure.class, () -> service.remoteImageHosts(auth, scope).block(DEADLINE)).code());
+            var attachmentType = com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
+            var articleType = com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+            var noEgress = new PolicyRules(Set.of(attachmentType), Map.of(), false, false, Set.of(), Set.of(), Set.of(),
+                    Set.of(), Set.of(), Set.of());
+            var egress = new PolicyRules(Set.of(attachmentType), Map.of(), false, false, Set.of(), Set.of(), Set.of(),
+                    Set.of(), Set.of(articleType), Set.of());
+            var tenantPolicy = db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                    .bind("tenant", scope.tenantId());
+            var workspacePolicy = db.sql("""
+                            UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :space
+                            """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId());
+            tenantPolicy.bind("rules", json.write(egress)).then().then(workspacePolicy.bind("rules", json.write(noEgress)).then()).block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.REMOTE_IMAGE_EGRESS_DENIED,
+                    assertThrows(ArticleFailure.class, () -> service.remoteImageHosts(auth, scope).block(DEADLINE)).code());
+            workspacePolicy.bind("rules", json.write(egress)).then().block(DEADLINE);
+            var unapproved = service.remoteImageHosts(auth, scope).block(DEADLINE);
+            assertEquals(Set.of(), unapproved);
+            try (var downloader = new com.arte.article.infrastructure.ArticleRemoteImages()) {
+                assertEquals(com.arte.article.contract.ArticleErrorCode.REMOTE_IMAGE_HOST_DENIED,
+                        assertThrows(ArticleFailure.class, () -> downloader.fetch(url, unapproved)).code());
+            }
+            db.sql("""
+                            INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
+                            VALUES ('TENANT', :tenant, '', 1, :rule), ('WORKSPACE', :tenant, :space, 1, :rule)
+                            """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId())
+                    .bind("rule", json.write(new Rule(1, false, hosts))).then().block(DEADLINE);
+            assertEquals(hosts, service.remoteImageHosts(auth, scope).block(DEADLINE));
+            db.sql("""
+                            UPDATE arte_article_delivery_policy SET version = 2, rules_json = :rule
+                            WHERE policy_kind = 'WORKSPACE' AND tenant_id = :tenant AND workspace_id = :space
+                            """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId())
+                    .bind("rule", json.write(new Rule(2, false, Set.of("images.fixture")))).then().block(DEADLINE);
+            var stale = new com.arte.article.infrastructure.ArticleRemoteImages.Image("image/png", png, hosts);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.REMOTE_IMAGE_HOST_DENIED,
+                    assertThrows(ArticleFailure.class, () -> service.importRemoteImage(auth, meta, scope, url, stale).block(DEADLINE)).code());
+            var current = new com.arte.article.infrastructure.ArticleRemoteImages.Image("image/png", png, Set.of("images.fixture"));
+            assertEquals("import rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.importRemoteImage(auth, meta, scope, url, current)
+                            .then(Mono.error(new IllegalStateException("import rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_attachment", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_command", "tenant_id", scope.tenantId()));
+            var accepted = service.importRemoteImage(auth, meta, scope, url, current).block(DEADLINE);
+            assertEquals("READY", accepted.value().state());
+            assertEquals(ContentDigests.sha256(png), accepted.value().digest());
+            assertArrayEquals(png, db.sql("SELECT payload FROM arte_article_attachment WHERE id = :id")
+                    .bind("id", accepted.value().id()).mapValue(byte[].class).one().block(DEADLINE));
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.importRemoteImage(auth, meta, scope, url, current).block(DEADLINE).delivery());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
+                    service.importRemoteImage(auth, meta, scope, url + "?other=1", current).block(DEADLINE)).getCode());
+            assertEquals(List.of("article:attachment:complete", "article:attachment:remote", "article:attachment:ticket", "resource:register"),
+                    db.sql("SELECT command_type FROM arte_platform_command WHERE tenant_id = :tenant ORDER BY command_type")
+                            .bind("tenant", scope.tenantId()).mapValue(String.class).all().collectList().block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
+                    .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access",
+                                    "arte_article_attachment", "arte_article_delivery_policy"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant")
+                                    .bind("tenant", scope.tenantId()).then()))
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveDeliveryPolicyKeepsTenantCeilingAndAtomicAudit() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

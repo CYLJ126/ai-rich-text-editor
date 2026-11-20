@@ -87,15 +87,8 @@ class ArticleCollaborationConfiguration {
     }
 
     @Bean
-    ArticleRemoteImageService articleRemoteImageService(ArticleRemoteImages download, ArticleDeliveryService delivery,
-                                                        ArticleAttachmentService attachments, ArticleOrganizationCommands commands,
-                                                        PolicyStore policies) {
-        return new ArticleRemoteImageService(download, delivery, attachments, commands, policies);
-    }
-
-    @Bean
     ArticleCollaborationController articleCollaborationController(ArticleAttachmentService attachments, ArticleDeliveryService delivery,
-                                                                  ArticleFileExchangeService files, ArticleRemoteImageService remote,
+                                                                  ArticleFileExchangeService files, ArticleRemoteImages remote,
                                                                   ArticleActorResolver actors,
                                                                   ArticlePersistenceContext context, ArticleWritingQueries queries,
                                                                   ArticleRevisionCommands revisions) {

@@ -698,7 +698,7 @@ public final class ArticleAttachmentService implements AutoCloseable {
         };
     }
 
-    static void inspect(String expected, byte[] bytes) {
+    public static void inspect(String expected, byte[] bytes) {
         if (expected.startsWith("image/")) {
             inspectImage(expected, new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes)));
             return;

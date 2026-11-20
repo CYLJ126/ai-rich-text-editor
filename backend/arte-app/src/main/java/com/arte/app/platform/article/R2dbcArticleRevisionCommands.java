@@ -70,6 +70,7 @@ import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleRemoteImages.Image;
 import com.arte.article.infrastructure.ArticleJdbcStore.MetadataSnapshot;
 import com.arte.article.infrastructure.ArticleOrganizationStore.CatalogRank;
 import com.arte.article.infrastructure.ArticleSharingStore;
@@ -177,6 +178,9 @@ import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.DELIVERY_POLICY_EXCEEDS_TENANT;
 import static com.arte.article.contract.ArticleErrorCode.TENANT_DELIVERY_POLICY_REQUIRED;
+import static com.arte.article.contract.ArticleErrorCode.REMOTE_IMAGE_ATTACHMENT_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.REMOTE_IMAGE_EGRESS_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.REMOTE_IMAGE_HOST_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.ATTACHMENT_UPLOAD_MISMATCH;
 import static com.arte.article.contract.ArticleErrorCode.INVALID_DOCUMENT;
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
@@ -249,6 +253,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private static final String RESTORE_ARTICLE = "article:restore";
     private static final String CHECKPOINT = "article:revision:checkpoint";
     private static final String DELIVERY_POLICY = "article:delivery:policy";
+    private static final String REMOTE_IMAGE = "article:attachment:remote";
     private static final int FOLDER_CHILD_BATCH = 100;
 
     private final DatabaseClient database;
@@ -552,6 +557,68 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
         }
         return replayed(stored, rule);
+    }
+
+    @Override
+    public Mono<Set<String>> remoteImageHosts(Authentication authentication, Scope scope) {
+        if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor ->
+                access.requireWorkspaceAction(actor.actor().principal(), scope, ARTICLE_ATTACHMENT_CREATE)
+                        .onErrorMap(PlatformException.class, ignored -> new ArticleFailure(REMOTE_IMAGE_ATTACHMENT_DENIED))
+                        .flatMap(snapshot -> remoteImageHosts(snapshot, scope, false))));
+    }
+
+    private Mono<Set<String>> remoteImageHosts(WorkspaceSnapshot snapshot, Scope scope, boolean current) {
+        if (!snapshot.tenant().policy().rules().egressTypes().contains(ARTICLE) || !snapshot.policy().rules().egressTypes().contains(ARTICLE)) {
+            return Mono.error(new ArticleFailure(REMOTE_IMAGE_EGRESS_DENIED));
+        }
+        return deliveryPolicies.read(scope, current).map(policy -> policy.effective().remoteImageHosts());
+    }
+
+    @Override
+    public Mono<CommandReceipt<Attachment>> importRemoteImage(Authentication authentication, CommandMeta meta, Scope scope, String url, Image image) {
+        if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        String media = image.mediaType();
+        if (!media.startsWith("image/") || image.payload().length == 0 || image.payload().length > ArticleAttachmentService.INLINE_BYTES) {
+            return Mono.error(new ArticleFailure(INVALID_DOCUMENT));
+        }
+        var hosts = Set.copyOf(image.hosts());
+        if (hosts.isEmpty()) return Mono.error(new ArticleFailure(REMOTE_IMAGE_HOST_DENIED));
+        var bytes = image.payload().clone();
+        String fileName = "remote-image." + media.substring("image/".length());
+        String digest = DefaultCommandExecutor.digest(List.of(ContentDigests.sha256(url)));
+        return Mono.fromCallable(() -> {
+            ArticleAttachmentService.inspect(media, bytes);
+            return ContentDigests.sha256(bytes);
+        }).subscribeOn(Schedulers.boundedElastic()).flatMap(fileDigest -> transactions.required(() ->
+                identities.requireCurrentActor(authentication).flatMap(actor -> {
+                    var principal = actor.actor().principal();
+                    var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                            REMOTE_IMAGE, meta.operationKey());
+                    return access.requireWorkspaceAction(principal, scope, ARTICLE_ATTACHMENT_CREATE).flatMap(snapshot ->
+                            remoteImageHosts(snapshot, scope, true).filter(allowed -> allowed.containsAll(hosts))
+                                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(REMOTE_IMAGE_HOST_DENIED)))
+                                    .then(receipts.findCurrent(identity)).flatMap(stored ->
+                                            replayAttachment(stored, digest, meta, scope, principal).flatMap(result ->
+                                                    access.requireResourceAction(principal, snapshot,
+                                                            new ResourceRef(scope.tenantId(), ARTICLE_ATTACHMENT, result.value().id()),
+                                                            ARTICLE_ATTACHMENT_READ).thenReturn(result)))
+                                    .switchIfEmpty(Mono.defer(() -> saveRemoteImage(authentication, scope, meta, identity,
+                                            fileName, media, bytes, fileDigest, digest))));
+                })));
+    }
+
+    private Mono<CommandReceipt<Attachment>> saveRemoteImage(Authentication authentication, Scope scope, CommandMeta meta,
+                                                            CommandIdentity identity, String fileName, String media, byte[] bytes,
+                                                            String fileDigest, String digest) {
+        String operation = ids.nextId();
+        Instant accepted = PlatformTimes.businessNow(clock);
+        var nested = new CommandMeta(operation, meta.traceId());
+        return createAttachmentTicket(authentication, nested, scope, fileName, media, bytes.length, fileDigest)
+                .flatMap(ticket -> completeAttachmentReady(authentication, nested, new Target(scope, ticket.value().id()),
+                        ticket.value(), bytes, Mono.empty()))
+                .flatMap(ready -> saveAttachmentCommand(new Target(scope, ready.value().id()), identity, digest,
+                        meta, operation, accepted, ready.value(), REMOTE_IMAGE));
     }
 
     @Override

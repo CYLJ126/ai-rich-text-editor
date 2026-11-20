@@ -35,6 +35,7 @@ import com.arte.article.contract.ArticleWriting.Checkpoint;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleRemoteImages.Image;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
 import com.arte.core.pojo.platform.CommandMeta;
@@ -64,6 +65,10 @@ import java.util.Set;
 public interface ArticleRevisionCommands {
     Mono<CommandReceipt<Rule>> changeDeliveryPolicy(Authentication authentication, CommandMeta meta, Scope scope, boolean tenant,
                                                    long expectedVersion, boolean publication, boolean follow, LinkRules links, Set<String> hosts);
+
+    Mono<Set<String>> remoteImageHosts(Authentication authentication, Scope scope);
+
+    Mono<CommandReceipt<Attachment>> importRemoteImage(Authentication authentication, CommandMeta meta, Scope scope, String url, Image image);
 
     Mono<CommandReceipt<Attachment>> createAttachmentTicket(Authentication authentication, CommandMeta meta, Scope scope,
                                                            String name, String mediaType, long size, String digest);

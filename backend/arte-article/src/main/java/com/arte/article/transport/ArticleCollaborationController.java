@@ -5,7 +5,7 @@ import com.arte.article.application.ArticleCollaborationService.TrashItem;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.Container;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.infrastructure.ArticleRemoteImages.Image;
+import com.arte.article.infrastructure.ArticleRemoteImages;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticleRevisionCommands;
@@ -23,6 +23,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -50,14 +51,14 @@ public class ArticleCollaborationController {
     private final ArticleAttachmentService attachments;
     private final ArticleDeliveryService deliveries;
     private final ArticleFileExchangeService files;
-    private final ArticleRemoteImageService remote;
+    private final ArticleRemoteImages remote;
     private final ArticleActorResolver actors;
     private final JdbcTransactionRunner tx;
     private final ArticleWritingQueries queries;
     private final ArticleRevisionCommands revisions;
 
     public ArticleCollaborationController(ArticleAttachmentService attachments,
-                                          ArticleDeliveryService deliveries, ArticleFileExchangeService files, ArticleRemoteImageService remote,
+                                          ArticleDeliveryService deliveries, ArticleFileExchangeService files, ArticleRemoteImages remote,
                                           ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries,
                                           ArticleRevisionCommands revisions) {
         this.attachments = attachments;
@@ -313,10 +314,13 @@ public class ArticleCollaborationController {
 
     /** 从经校验的远程地址导入图片。 */
     @PostMapping("/attachments/importRemoteImage")
-    public ResultContext<?> remoteImage(@RequestHeader("Idempotency-Key") String key, @RequestBody RemoteImage body) {
+    public Mono<ResultContext<?>> remoteImage(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                              @RequestBody RemoteImage body) {
         CommandMeta command = meta(key);
-        Image image = remote.fetch(actors.currentActor(), body.scope(), body.url());
-        return mutate(actor -> remote.accept(actor, body.scope(), command, body.url(), image));
+        return revisions.remoteImageHosts(authentication, body.scope())
+                .flatMap(hosts -> Mono.fromCallable(() -> remote.fetch(body.url(), hosts)).subscribeOn(Schedulers.boundedElastic()))
+                .flatMap(image -> revisions.importRemoteImage(authentication, command, body.scope(), body.url(), image))
+                .map(ResultContext::success);
     }
 
     /**
