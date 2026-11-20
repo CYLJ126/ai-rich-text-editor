@@ -37,6 +37,7 @@ import com.arte.ainew.pojo.context.AssistantSource;
 import com.arte.ainew.pojo.context.ChatLineage;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.conversation.Conversation;
+import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.pojo.conversation.ConversationExecutionState;
 import com.arte.ainew.pojo.conversation.AnswerCandidate;
 import com.arte.ainew.pojo.assistant.Assistants.Content;
@@ -188,6 +189,7 @@ import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleRevisionCommitted;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCanvasAi;
+import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.infrastructure.ArticleAiStore;
@@ -4653,13 +4655,20 @@ class R2dbcMySqlIT {
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties());
         var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budgets);
         var owner = new ExecutionOwner(target.scope().tenantId(), target.scope().workspaceId(), actor.principal().subjectId());
-        var conversation = new Conversation(RUN + "-public-article-chat", owner, "文章公共会话", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
+        var conversation = new Conversation(RUN + "-public-article-chat", owner, "文章公共%会话", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
+        var older = new Conversation(RUN + "-older-article-chat", owner, "文章旧%会话", 0, null, List.of(), Conversation.State.ACTIVE,
+                now.minusSeconds(1), now.minusSeconds(1));
+        var pinned = new Conversation(RUN + "-pinned-article-chat", owner, "文章置顶会话", 0, null, List.of(), Conversation.State.ACTIVE,
+                now.minusSeconds(2), now.minusSeconds(2));
         var settings = new ChatCommands.Settings(null, List.of());
         String key = RUN + "-public-article-chat-key";
         String digest = CanonicalJson.sha256("public article chat");
         String id = CanonicalJson.key(conversation.conversationId());
         String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
-        String lock = CanonicalJson.key("conversation-creation", ownerKey, CanonicalJson.key(key));
+        var ids = List.of(id, CanonicalJson.key(older.conversationId()), CanonicalJson.key(pinned.conversationId()));
+        var locks = List.of(key, older.conversationId(), pinned.conversationId()).stream()
+                .map(command -> CanonicalJson.key("conversation-creation", ownerKey, CanonicalJson.key(command))).toList();
+        String pending = CanonicalJson.key(RUN + "-pending-article-chat-command");
         java.util.function.Function<Conversation, Mono<Void>> initialize = created -> states.initialize(created, settings)
                 .then(operations.link(actor, target, created.conversationId()));
         var rollback = new IllegalStateException("linked article conversation rollback");
@@ -4680,12 +4689,42 @@ class R2dbcMySqlIT {
             assertEquals(StoreOutcome.Code.REPLAYED, states.createLinkedConversation(conversation, key, digest,
                     () -> Mono.error(new AssertionError("Replayed conversation rechecked creation authority")),
                     ignored -> Mono.error(new AssertionError("Replayed conversation initialized again"))).block(DEADLINE).code());
+
+            for (var peer : List.of(older, pinned)) {
+                assertEquals(StoreOutcome.Code.APPLIED, states.createConversationOnce(peer, peer.conversationId(), digest).block(DEADLINE).code());
+                operations.link(actor, target, peer.conversationId()).block(DEADLINE);
+            }
+            db.sql("UPDATE arte_ai_conversation_metadata SET pinned = TRUE WHERE id_key = :id")
+                    .bind("id", ids.getLast()).then()
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_chat_command (command_key, conversation_key, active_key, execution_key,
+                                operation_key, expires_ms, registered_ms, state, payload)
+                            VALUES (:command, :id, :id, :execution, 'fixture', :expires, :registered, 'PENDING', '{}')
+                            """).bind("command", pending).bind("id", id).bind("execution", CanonicalJson.key(RUN + "-pending-chat-execution"))
+                            .bind("expires", now.plusSeconds(120).toEpochMilli()).bind("registered", now.toEpochMilli()).then()).block(DEADLINE);
+            var first = operations.publicWindow(actor, new ArticleChatDirectory.Window(target, new ConversationList.WindowQuery(1, null), "%"))
+                    .block(DEADLINE);
+            assertTrue(first.pinned().records().isEmpty());
+            assertEquals(2L, first.normal().total());
+            assertEquals(conversation.conversationId(), first.normal().records().getFirst().conversationId());
+            assertEquals("PENDING", first.normal().records().getFirst().executionState());
+            var next = new ConversationList.Query(false, 1, first.normal().nextCursor(), false);
+            assertEquals(older.conversationId(), operations.publicPage(actor, new ArticleChatDirectory.Page(target, next, "%"))
+                    .block(DEADLINE).records().getFirst().conversationId());
+            assertThrows(IllegalArgumentException.class, () ->
+                    operations.publicPage(actor, new ArticleChatDirectory.Page(target, next, "会话")).block(DEADLINE));
+            var anchored = operations.publicWindow(actor, new ArticleChatDirectory.Window(target,
+                    new ConversationList.WindowQuery(1, older.conversationId()), "")).block(DEADLINE);
+            assertEquals(pinned.conversationId(), anchored.pinned().records().getFirst().conversationId());
+            assertEquals(older.conversationId(), anchored.anchorConversationId());
+            assertEquals(older.conversationId(), anchored.normal().records().getFirst().conversationId());
         } finally {
-            db.sql("DELETE FROM arte_ai_chat_defaults WHERE conversation_key = :id").bind("id", id).then()
-                    .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key = :id").bind("id", id).then())
-                    .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", id).then())
-                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", id).then())
-                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", lock).then()).block(FIXTURE_DEADLINE);
+            db.sql("DELETE FROM arte_ai_chat_command WHERE command_key = :id").bind("id", pending).then()
+                    .then(db.sql("DELETE FROM arte_ai_chat_defaults WHERE conversation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key IN (:ids)").bind("ids", ids).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key IN (:ids)").bind("ids", ids).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key IN (:ids)").bind("ids", ids).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key IN (:ids)").bind("ids", locks).then()).block(FIXTURE_DEADLINE);
         }
     }
 

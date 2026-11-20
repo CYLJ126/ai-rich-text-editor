@@ -229,13 +229,25 @@ public final class ArticleAiStore {
               AND m.active=true
             """;
 
-    private record DirectoryCursor(String scope, long activity, String id) {
+    /**
+     * 文章会话目录的游标位置和过滤范围。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 04:25 ✾
+     */
+    public record DirectoryCursor(String scope, long activity, String id) {
     }
 
-    private record DirectoryRow(ConversationList.Item item, long activity) {
+    /**
+     * 文章会话列表项及用于精确排序的活动微秒值。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 04:25 ✾
+     */
+    public record DirectoryRow(ConversationList.Item item, long activity) {
     }
 
-    private static Instant instant(Long micros) {
+    public static Instant directoryInstant(Long micros) {
         return micros == null ? null : Instant.ofEpochSecond(Math.floorDiv(micros, 1_000_000),
                 Math.floorMod(micros, 1_000_000) * 1000);
     }
@@ -244,8 +256,8 @@ public final class ArticleAiStore {
         var item = new ConversationList.Item(result.getString("conversation_id"), result.getString("title"),
                 result.getLong("metadata_version"), result.getBoolean("pinned"), result.getBoolean("title_manually_edited"),
                 result.getBoolean("auto_title_resolved"), result.getString("preview_text"), result.getObject("user_message_count", Long.class),
-                instant(result.getObject("last_message_micros", Long.class)), instant(result.getLong("sort_micros")),
-                instant(result.getLong("created_micros")), result.getBoolean("statistics_ready"),
+                directoryInstant(result.getObject("last_message_micros", Long.class)), directoryInstant(result.getLong("sort_micros")),
+                directoryInstant(result.getLong("created_micros")), result.getBoolean("statistics_ready"),
                 result.getString("directory_execution"));
         return new DirectoryRow(item, result.getLong("sort_micros"));
     }
@@ -264,25 +276,33 @@ public final class ArticleAiStore {
         String normalized = title.toLowerCase(Locale.ROOT);
         var parameters = new ArrayList<Object>(List.of(owner, scope.tenantId(), scope.workspaceId(), subject, target.articleId()));
         if (!normalized.isEmpty())
-            parameters.add("%" + normalized.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
+            parameters.add(directoryTitlePattern(normalized));
         return new DirectoryFilter(DIRECTORY_FROM + (normalized.isEmpty() ? "" : " AND LOWER(m.title) LIKE ? ESCAPE '!'"),
-                parameters, ContentDigests.key("article-directory", owner, target.articleId(), normalized));
+                parameters, directoryKey(owner, target.articleId(), normalized));
     }
 
-    private DirectoryCursor unpack(String raw, DirectoryFilter filter, boolean pinned) {
+    public static String directoryTitlePattern(String normalized) {
+        return "%" + normalized.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+    }
+
+    public static String directoryKey(String owner, String article, String normalized) {
+        return ContentDigests.key("article-directory", owner, article, normalized);
+    }
+
+    public static DirectoryCursor directoryCursor(String raw, String expectedScope) {
         if (raw == null) return null;
         try {
             var cursor = JSON.readValue(Base64.getUrlDecoder().decode(raw), DirectoryCursor.class);
             ContractChecks.id(cursor.id(), "conversationId");
-            ContractChecks.require(cursor.scope().equals(cursorScope(filter, pinned)), "Directory cursor scope changed");
+            ContractChecks.require(cursor.scope().equals(expectedScope), "Directory cursor scope changed");
             return cursor;
         } catch (RuntimeException exception) {
             throw new IllegalArgumentException("Invalid article conversation cursor", exception);
         }
     }
 
-    private static String cursorScope(DirectoryFilter filter, boolean pinned) {
-        return ContentDigests.key(filter.key(), Boolean.toString(pinned));
+    public static String directoryCursorScope(String filterKey, boolean pinned) {
+        return ContentDigests.key(filterKey, Boolean.toString(pinned));
     }
 
     private ConversationList.Page directoryPage(DirectoryFilter filter, boolean pinned, int size, DirectoryCursor cursor,
@@ -300,13 +320,17 @@ public final class ArticleAiStore {
         parameters.add(size + 1);
         var rows = jdbc.query(DIRECTORY_SELECT + sql + " ORDER BY m.sort_micros DESC,m.conversation_id DESC LIMIT ?",
                 ArticleAiStore::directoryRow, parameters.toArray());
+        return directoryPage(rows, size, directoryCursorScope(filter.key(), pinned), count);
+    }
+
+    public static ConversationList.Page directoryPage(List<DirectoryRow> rows, int size, String cursorScope, Long count) {
         boolean more = rows.size() > size;
         var page = more ? rows.subList(0, size) : rows;
         String next = null;
         if (more) {
             var last = page.getLast();
             next = Base64.getUrlEncoder().withoutPadding().encodeToString(JSON.writeValueAsBytes(
-                    new DirectoryCursor(cursorScope(filter, pinned), last.activity(), last.item().conversationId())));
+                    new DirectoryCursor(cursorScope, last.activity(), last.item().conversationId())));
         }
         return new ConversationList.Page(page.stream().map(DirectoryRow::item).toList(), next, more, count);
     }
@@ -314,7 +338,8 @@ public final class ArticleAiStore {
     public ConversationList.Page publicPage(String subject, ArticleChatDirectory.Page request) {
         var filter = filter(subject, request.target(), request.title());
         var query = request.page();
-        return directoryPage(filter, query.pinned(), query.size(), unpack(query.cursor(), filter, query.pinned()), false, query.includeTotal());
+        return directoryPage(filter, query.pinned(), query.size(),
+                directoryCursor(query.cursor(), directoryCursorScope(filter.key(), query.pinned())), false, query.includeTotal());
     }
 
     public ConversationList.Window publicWindow(String subject, ArticleChatDirectory.Window request) {
@@ -328,7 +353,7 @@ public final class ArticleAiStore {
             anchor = jdbc.query(DIRECTORY_SELECT + filter.sql() + " AND m.pinned=false AND m.conversation_id=?",
                     ArticleAiStore::directoryRow, parameters.toArray()).stream().findFirst().orElse(null);
         }
-        var cursor = anchor == null ? null : new DirectoryCursor(cursorScope(filter, false), anchor.activity(), anchor.item().conversationId());
+        var cursor = anchor == null ? null : new DirectoryCursor(directoryCursorScope(filter.key(), false), anchor.activity(), anchor.item().conversationId());
         var normal = directoryPage(filter, false, Math.min(query.normalSize(), 100 - pinned.records().size()), cursor, true, true);
         return new ConversationList.Window(pinned, normal, cursor == null ? null : cursor.id(),
                 query.anchorConversationId() != null && cursor == null);

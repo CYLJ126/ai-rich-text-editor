@@ -137,6 +137,10 @@ public final class ArticleAiService {
         Mono<String> linkedArticle(TrustedActor actor, Scope scope, String conversation);
 
         Mono<String> articleTitle(TrustedActor actor, Target target);
+
+        Mono<ConversationList.Page> publicPage(TrustedActor actor, ArticleChatDirectory.Page query);
+
+        Mono<ConversationList.Window> publicWindow(TrustedActor actor, ArticleChatDirectory.Window query);
     }
 
     public ArticleAiService reactiveOperations(ReactiveOperations store) {
@@ -413,21 +417,29 @@ public final class ArticleAiService {
     }
 
     public Mono<ConversationList.Window> publicWindow(TrustedActor actor, Authentication auth, ArticleChatDirectory.Window query) {
-        return directory(actor, auth, query.target(), () -> operations.publicWindow(subject(actor), query));
+        return directory(actor, auth, query.target(), () -> reactiveOperations == null
+                ? legacyDirectory(actor, query.target(), () -> operations.publicWindow(subject(actor), query))
+                : reactiveOperations.publicWindow(actor, query));
     }
 
     public Mono<ConversationList.Page> publicPage(TrustedActor actor, Authentication auth, ArticleChatDirectory.Page query) {
-        return directory(actor, auth, query.target(), () -> operations.publicPage(subject(actor), query));
+        return directory(actor, auth, query.target(), () -> reactiveOperations == null
+                ? legacyDirectory(actor, query.target(), () -> operations.publicPage(subject(actor), query))
+                : reactiveOperations.publicPage(actor, query));
     }
 
-    private <T> Mono<T> directory(TrustedActor actor, Authentication auth, Target target, Supplier<T> query) {
+    private <T> Mono<T> directory(TrustedActor actor, Authentication auth, Target target, Supplier<Mono<T>> query) {
         return readContext(auth, target, true, current -> {
             sameActor(actor, current);
-            return database(() -> tx.readOnly(() -> {
-                authorization.require(actor, read(target));
-                return query.get();
-            }));
+            return query.get();
         });
+    }
+
+    private <T> Mono<T> legacyDirectory(TrustedActor actor, Target target, Supplier<T> query) {
+        return database(() -> tx.readOnly(() -> {
+            authorization.require(actor, read(target));
+            return query.get();
+        }));
     }
 
     public Mono<List<ConversationLink>> conversations(TrustedActor actor, Authentication auth, Target target) {

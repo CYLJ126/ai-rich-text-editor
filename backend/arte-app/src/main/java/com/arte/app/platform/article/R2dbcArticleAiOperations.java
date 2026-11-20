@@ -2,6 +2,7 @@ package com.arte.app.platform.article;
 
 import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
@@ -10,6 +11,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiService.ReactiveOperations;
 import com.arte.article.contract.ArticleAi.Operation;
 import com.arte.article.contract.ArticleAi.Submit;
+import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAiStore;
@@ -65,6 +67,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
     private final R2dbcWorkspaceAccessStore workspaces;
     private final R2dbcArticleWriteAccess access;
     private final R2dbcArticleSourceAuthorization sources;
+    private final R2dbcArticleChatDirectory directory;
     private final Clock clock;
 
     public R2dbcArticleAiOperations(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
@@ -76,6 +79,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.access = new R2dbcArticleWriteAccess(database, workspaces, json, clock, organizationEnabled);
         this.sources = sources;
+        this.directory = new R2dbcArticleChatDirectory(database);
         this.clock = clock;
     }
 
@@ -247,6 +251,16 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
                 SELECT title FROM arte_article_document WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
                 """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("article", target.articleId())
                 .mapValue(String.class).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))));
+    }
+
+    @Override
+    public Mono<ConversationList.Page> publicPage(TrustedActor actor, ArticleChatDirectory.Page query) {
+        return read(actor, query.target(), () -> directory.page(actor.principal().subjectId(), query));
+    }
+
+    @Override
+    public Mono<ConversationList.Window> publicWindow(TrustedActor actor, ArticleChatDirectory.Window query) {
+        return read(actor, query.target(), () -> directory.window(actor.principal().subjectId(), query));
     }
 
     private Mono<Void> insertPreparation(String key, Instant expiry, Supplier<String> payload) {
