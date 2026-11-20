@@ -10,6 +10,7 @@ import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCollaboration.Anchor;
 import com.arte.article.contract.ArticleCollaboration.Comment;
+import com.arte.article.contract.ArticleCollaboration.Lifecycle;
 import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
 import com.arte.article.contract.ArticleOrganization.Personal;
@@ -90,6 +91,8 @@ public interface ArticleRevisionCommands {
                                                  long expected, String operation, Anchor anchor);
 
     Mono<CommandReceipt<LifecycleBatch>> trashArticles(Authentication authentication, CommandMeta meta, Scope scope, List<TrashItem> items);
+
+    Mono<CommandReceipt<Lifecycle>> restoreArticle(Authentication authentication, CommandMeta meta, Target target, long expected, String folderId);
 
     Mono<CommandReceipt<DraftReceipt>> createDraft(Authentication authentication, CommandMeta meta, Target target, String editorInstance,
                                                   long baseVersion, long baseRevision, DocumentInput document);

@@ -47,7 +47,6 @@ import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 @PreAuthorize("isAuthenticated()")
 public class ArticleCollaborationController {
 
-    private final ArticleCollaborationService collaboration;
     private final ArticleAttachmentService attachments;
     private final ArticleDeliveryService deliveries;
     private final ArticleFileExchangeService files;
@@ -57,11 +56,10 @@ public class ArticleCollaborationController {
     private final ArticleWritingQueries queries;
     private final ArticleRevisionCommands revisions;
 
-    public ArticleCollaborationController(ArticleCollaborationService collaboration, ArticleAttachmentService attachments,
+    public ArticleCollaborationController(ArticleAttachmentService attachments,
                                           ArticleDeliveryService deliveries, ArticleFileExchangeService files, ArticleRemoteImageService remote,
                                           ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries,
                                           ArticleRevisionCommands revisions) {
-        this.collaboration = collaboration;
         this.attachments = attachments;
         this.deliveries = deliveries;
         this.files = files;
@@ -292,8 +290,10 @@ public class ArticleCollaborationController {
 
     /** 将指定文章恢复到正式列表。 */
     @PostMapping("/articles/restore")
-    public ResultContext<?> restore(@RequestHeader("Idempotency-Key") String key, @RequestBody RestoreCommand body) {
-        return mutate(actor -> collaboration.restore(actor, body.target(), meta(key), body.expectedVersion(), body.folderId()));
+    public Mono<ResultContext<?>> restore(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                          @RequestBody RestoreCommand body) {
+        return revisions.restoreArticle(authentication, meta(key), body.target(), body.expectedVersion(), body.folderId())
+                .map(ResultContext::success);
     }
 
     /** 申请私有附件上传凭据。 */

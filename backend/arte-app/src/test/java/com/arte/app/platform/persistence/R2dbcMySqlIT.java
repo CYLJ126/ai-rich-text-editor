@@ -1258,9 +1258,43 @@ class R2dbcMySqlIT {
             assertEquals(orderedTrash.getLast(), queries.trashed(auth, scope, new PageQuery(2, 1)).block(DEADLINE).getFirst().articleId());
             assertEquals(List.of(), queries.trashed(auth, new Scope(RUN + "-foreign-tenant", scope.workspaceId()), new PageQuery(1, 1)).block(DEADLINE));
 
+            var restoreMeta = new CommandMeta(RUN + "-restore-trashed-article", RUN);
+            var existingRules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+            var creationTypes = new java.util.HashSet<>(existingRules.allowedCreationTypes());
+            creationTypes.add(folderType);
+            var destinationRules = json.write(new PolicyRules(creationTypes, existingRules.extraCreationRoles(), existingRules.guestAiAllowed(),
+                    existingRules.personalCredentialsAllowed(), existingRules.allowedProtocols(), existingRules.allowedProviders(),
+                    existingRules.allowedDestinations(), existingRules.exportTypes(), existingRules.egressTypes(), existingRules.shareTargetKinds()));
+            db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                    .bind("rules", destinationRules).bind("tenant", scope.tenantId()).then()
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", destinationRules).then()).block(DEADLINE);
+            var destination = service.createFolder(auth, new CommandMeta(RUN + "-restore-destination", RUN), scope,
+                    "Restored articles", null, 1).block(DEADLINE).value();
+            long beforeRestoreGeneration = db.sql("SELECT generation FROM arte_article_folder_membership WHERE article_id = :id")
+                    .bind("id", article).mapValue(Long.class).one().block(DEADLINE);
+            assertEquals("restore rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.restoreArticle(auth, restoreMeta, target, 6, destination.id())
+                            .then(Mono.error(new IllegalStateException("restore rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(List.of(orderedTrash.getFirst(), orderedTrash.getLast()), queries.trashed(auth, scope, new PageQuery(1, 10))
+                    .block(DEADLINE).stream().map(ArticleWriting.Summary::articleId).toList());
+            var restored = service.restoreArticle(auth, restoreMeta, target, 6, destination.id()).block(DEADLINE);
+            assertEquals("ACTIVE", restored.value().state());
+            assertEquals(7L, restored.resultVersion());
+            assertEquals(new com.arte.article.contract.ArticleOrganization.Position(article, destination.id(), 0, 8),
+                    queries.position(auth, target).block(DEADLINE));
+            assertEquals(beforeRestoreGeneration + 1, db.sql("SELECT generation FROM arte_article_folder_membership WHERE article_id = :id")
+                    .bind("id", article).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(1L, db.sql("SELECT version FROM arte_article_folder WHERE id = :id").bind("id", destination.id()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals("REVOKED", db.sql("SELECT state FROM arte_article_delivery WHERE id = :id").bind("id", publication).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(Boolean.TRUE, db.sql("SELECT revoked FROM arte_article_delivery_item WHERE delivery_id = :id")
+                    .bind("id", publication).mapValue(Boolean.class).one().block(DEADLINE));
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.restoreArticle(auth, restoreMeta, target, 6, destination.id()).block(DEADLINE).delivery());
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
                     () -> service.trashArticles(auth, trashMeta, scope, selectedTrash).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.restoreArticle(auth, restoreMeta, target, 6, destination.id()).block(DEADLINE)).getCode());
             assertEquals(List.of(another), queries.trashed(auth, scope, new PageQuery(1, 1)).block(DEADLINE).stream()
                     .map(ArticleWriting.Summary::articleId).toList());
             assertEquals(List.of(), queries.trashed(auth, scope, new PageQuery(2, 1)).block(DEADLINE));

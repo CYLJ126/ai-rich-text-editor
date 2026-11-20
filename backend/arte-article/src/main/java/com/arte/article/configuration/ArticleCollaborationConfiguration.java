@@ -110,13 +110,12 @@ class ArticleCollaborationConfiguration {
     }
 
     @Bean
-    ArticleCollaborationController articleCollaborationController(ArticleCollaborationService collaboration,
-                                                                  ArticleAttachmentService attachments, ArticleDeliveryService delivery,
+    ArticleCollaborationController articleCollaborationController(ArticleAttachmentService attachments, ArticleDeliveryService delivery,
                                                                   ArticleFileExchangeService files, ArticleRemoteImageService remote,
                                                                   ArticleActorResolver actors,
                                                                   ArticlePersistenceContext context, ArticleWritingQueries queries,
                                                                   ArticleRevisionCommands revisions) {
-        return new ArticleCollaborationController(collaboration, attachments, delivery, files, remote, actors, context.transactions(), queries, revisions);
+        return new ArticleCollaborationController(attachments, delivery, files, remote, actors, context.transactions(), queries, revisions);
     }
 
     @Bean

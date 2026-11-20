@@ -130,6 +130,7 @@ import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleCollaboration.COMMENT_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.THREAD_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.TRASH_BATCH_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.TRASH_RESULT;
 import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
 import static com.arte.article.contract.ArticleOrganization.POSITION_RESULT;
 import static com.arte.article.contract.ArticleOrganization.POSITIONS_RESULT;
@@ -167,6 +168,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 @ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
 public final class R2dbcArticleRevisionCommands implements ArticleRevisionCommands {
     private static final String TRASH_ARTICLES = "article:trash";
+    private static final String RESTORE_ARTICLE = "article:restore";
     private static final String CHECKPOINT = "article:revision:checkpoint";
     private static final int FOLDER_CHILD_BATCH = 100;
 
@@ -1542,17 +1544,91 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             long version = Math.incrementExact(expected);
             ArticleContracts.version(version);
             var now = PlatformTimes.businessNow(clock);
-            return changedOne(scoped(target, """
-                            UPDATE arte_article_document SET state = 'TRASHED', deleted_at = :now,
-                                version = :next, updated_by = :subject, updated_at = :now
-                            WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'ACTIVE' AND version = :expected
-                            """).bind("now", now).bind("next", version).bind("subject", principal.subjectId()).bind("expected", expected))
+            return changeArticleState(target, true, expected, principal.subjectId(), now)
                     .then(projections.lifecycle(target, version, now))
                     .then(projections.revokeArticleDelivery(target, now))
                     .then(Mono.defer(() -> containerSourceChanged(target, ref, identity, meta, snapshot, operation, now)))
                     .then(Mono.defer(() -> emitContainer(target, identity, meta, "article:trashed", operation, version, now)))
                     .thenReturn(new Lifecycle(target, "TRASHED", version));
         }));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Lifecycle>> restoreArticle(Authentication auth, CommandMeta meta, Target target, long expected, String folder) {
+        ArticleContracts.version(expected);
+        if (folder != null) ArticleContracts.resourceId(folder);
+        String digest = DefaultCommandExecutor.digest(Arrays.asList(target.articleId(), Long.toString(expected), folder));
+        var scope = target.scope();
+        var actor = identities.requireCurrentActor(auth);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    RESTORE_ARTICLE, meta.operationKey());
+            return access.folderOptionsWorkspace(principal, scope, false).flatMap(snapshot -> receipts.findCurrent(identity)
+                    .flatMap(stored -> replayArticleRestore(stored, principal, snapshot, target, identity, meta, digest))
+                    .switchIfEmpty(Mono.defer(() -> applyArticleRestore(target, expected, folder, snapshot, identity, meta, digest))));
+        }));
+    }
+
+    private Mono<CommandReceipt<Lifecycle>> replayArticleRestore(StoredCommandReceipt stored, Principal principal, WorkspaceSnapshot snapshot,
+                                                                 Target target, CommandIdentity identity, CommandMeta meta, String digest) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!stored.identity().equals(identity) || !TRASH_RESULT.equals(stored.resultSchema())
+                || receipt.status() != CommandStatusEnum.APPLIED || !(receipt.value() instanceof Lifecycle saved) || !target.equals(saved.target())
+                || !saved.state().equals("ACTIVE") || receipt.resultVersion() != saved.articleVersion()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return access.requireRead(principal, target, snapshot).then(replayed(stored, saved));
+    }
+
+    private Mono<CommandReceipt<Lifecycle>> applyArticleRestore(Target target, long expected, String folder, WorkspaceSnapshot snapshot,
+                                                                 CommandIdentity identity, CommandMeta meta, String digest) {
+        var principal = snapshot.tenant().principal();
+        var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        var destination = folder == null ? Mono.<Void>empty() : access.requireEditableFolder(principal, new Target(target.scope(), folder), snapshot);
+        return requireRestorableArticle(principal, snapshot, target).then(destination).then(Mono.defer(() -> {
+            long version = Math.incrementExact(expected);
+            ArticleContracts.version(version);
+            var now = PlatformTimes.businessNow(clock);
+            var operation = ids.nextId();
+            return changeArticleState(target, false, expected, principal.subjectId(), now)
+                    .then(projections.lifecycle(target, version, now))
+                    .then(restoreArticlePosition(target, folder, now, meta))
+                    .then(Mono.defer(() -> containerSourceChanged(target, ref, identity, meta, snapshot, operation, now)))
+                    .then(Mono.defer(() -> emitContainer(target, identity, meta, "article:restored", operation, version, now)))
+                    .then(Mono.defer(() -> save(identity, digest, meta, operation, now, TRASH_RESULT,
+                            new Lifecycle(target, "ACTIVE", version), version)));
+        }));
+    }
+
+    private Mono<Void> changeArticleState(Target target, boolean trash, long expected, String subject, Instant now) {
+        var statement = scoped(target, """
+                UPDATE arte_article_document SET state = :state, deleted_at = :deleted, version = :next,
+                    updated_by = :subject, updated_at = :now
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = :previousState AND version = :expected
+                """).bind("state", trash ? "TRASHED" : "ACTIVE").bind("previousState", trash ? "ACTIVE" : "TRASHED")
+                .bind("now", now).bind("next", expected + 1).bind("subject", subject).bind("expected", expected);
+        return changedOne(trash ? statement.bind("deleted", now) : statement.bindNull("deleted", Instant.class));
+    }
+
+    private Mono<Void> restoreArticlePosition(Target target, String folder, Instant now, CommandMeta meta) {
+        return scoped(target, """
+                        SELECT folder_id, sort_rank, version FROM arte_article_location
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article FOR UPDATE
+                        """).map((row, metadata) -> new Position(target.articleId(), row.get("folder_id", String.class),
+                        row.get("sort_rank", Long.class), row.get("version", Long.class))).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(previous -> {
+                    if (Objects.equals(folder, previous.folderId())) return Mono.empty();
+                    var statement = scoped(target, """
+                            UPDATE arte_article_location SET folder_id = :folder, sort_rank = 0, version = :next, updated_at = :now
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND version = :expected
+                            """).bind("next", Math.incrementExact(previous.version())).bind("expected", previous.version()).bind("now", now);
+                    return changedOne(folder == null ? statement.bindNull("folder", String.class) : statement.bind("folder", folder))
+                            .then(advanceFolderGeneration(target, meta))
+                            .then(Mono.defer(() -> previous.folderId() == null ? Mono.empty() : sharing.advanceFolder(target.scope(), previous.folderId())))
+                            .then(Mono.defer(() -> folder == null ? Mono.empty() : sharing.advanceFolder(target.scope(), folder)));
+                });
     }
 
     @Override
