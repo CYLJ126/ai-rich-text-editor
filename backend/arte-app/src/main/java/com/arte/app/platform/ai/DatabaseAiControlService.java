@@ -104,6 +104,10 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         this.reactivePreparation = reactivePreparation;
     }
 
+    private R2dbcAiAdmissionPreparation reactivePreparation() {
+        return reactivePreparation == null ? null : reactivePreparation.getIfAvailable();
+    }
+
     @Autowired
     void budgetAccounts(ObjectProvider<PlatformBudgetAccountAccess> budgetAccounts) {
         this.budgetAccounts = budgetAccounts;
@@ -271,7 +275,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
 
     @Override
     public Mono<Preparation> prepare(String name, String tenantId, String workspaceId, Set<String> requested) {
-        var reactive = reactivePreparation == null ? null : reactivePreparation.getIfAvailable();
+        var reactive = reactivePreparation();
         if (reactive != null) return reactive.prepare(name, new Scope(tenantId, workspaceId), requested);
         var scopes = Set.copyOf(requested);
         return Mono.fromCallable(() -> tx.required(() -> {
@@ -296,7 +300,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     @Override
     public Mono<Snapshot> readSnapshot(String name, String tenantId, String workspaceId,
                                        Set<String> requested, boolean includeConfiguration) {
-        var reactive = reactivePreparation == null ? null : reactivePreparation.getIfAvailable();
+        var reactive = reactivePreparation();
         if (reactive != null) return reactive.readSnapshot(name, new Scope(tenantId, workspaceId), requested, includeConfiguration);
         var scopes = Set.copyOf(requested);
         return Mono.fromCallable(() -> {
@@ -527,8 +531,22 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     }
 
     @Override
+    public Mono<ControlConfiguration.Grant> grantReactive(ExecutionContext context, Scheduler legacyScheduler) {
+        var reactive = reactivePreparation();
+        return reactive == null ? AiControlConfigurationSource.super.grantReactive(context, legacyScheduler)
+                : reactive.prepare(context).map(value -> value.configuration().grants().getFirst());
+    }
+
+    @Override
     public ControlConfiguration configuration(ExecutionContext context) {
         return snapshot(context, true).configuration();
+    }
+
+    @Override
+    public Mono<ControlConfiguration> configurationReactive(ExecutionContext context, Scheduler legacyScheduler) {
+        var reactive = reactivePreparation();
+        return reactive == null ? AiControlConfigurationSource.super.configurationReactive(context, legacyScheduler)
+                : reactive.prepare(context).map(Preparation::configuration);
     }
 
     @Override
@@ -538,9 +556,23 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     }
 
     @Override
+    public Mono<PreparedConfiguration> prepareConfigurationReactive(ExecutionContext context, Scheduler legacyScheduler) {
+        var reactive = reactivePreparation();
+        return reactive == null ? AiControlConfigurationSource.super.prepareConfigurationReactive(context, legacyScheduler)
+                : reactive.prepare(context).map(value -> new PreparedConfiguration(value.configuration(), value.catalogRevision()));
+    }
+
+    @Override
     public PreparedConfiguration revalidate(ExecutionContext context, PreparedConfiguration prepared) {
         // 模型选择与规则独立 CAS；目录或模型版本不变不能证明规则仍批准此账户。
         return prepareConfiguration(context);
+    }
+
+    @Override
+    public Mono<PreparedConfiguration> revalidateReactive(ExecutionContext context, PreparedConfiguration prepared, Scheduler legacyScheduler) {
+        var reactive = reactivePreparation();
+        return reactive == null ? AiControlConfigurationSource.super.revalidateReactive(context, prepared, legacyScheduler)
+                : reactive.prepare(context).map(value -> new PreparedConfiguration(value.configuration(), value.catalogRevision()));
     }
 
     private void validate(Catalog catalog, Preset preset) {

@@ -2,6 +2,7 @@ package com.arte.app.platform.ai;
 
 import com.arte.ainew.application.model.DefaultModelPublicationService;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
+import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.pojo.control.ControlConfiguration;
@@ -79,7 +80,20 @@ public final class R2dbcAiAdmissionPreparation {
     }
 
     Mono<Preparation> prepare(String account, Scope scope, Set<String> requested) {
+        return prepare(account, scope, requested, null);
+    }
+
+    Mono<Preparation> prepare(ExecutionContext context) {
+        var authority = context.authorization();
+        var principal = authority.principal();
+        if (principal.kind() != ExecutionPrincipal.Kind.USER) return Mono.error(denied());
+        return prepare(principal.subjectName(), new Scope(authority.tenantId(), authority.workspaceId()), authority.scopes(), principal);
+    }
+
+    private Mono<Preparation> prepare(String account, Scope scope, Set<String> requested, ExecutionPrincipal expected) {
         return transactions.required(() -> control.resolveAuthorization(account, scope, requested)
+                .filter(authorization -> expected == null || expected.equals(authorization.principal()))
+                .switchIfEmpty(Mono.error(R2dbcAiAdmissionPreparation::denied))
                 .flatMap(authorization -> configuration(authorization, scope, authorization.scopes(), true)));
     }
 

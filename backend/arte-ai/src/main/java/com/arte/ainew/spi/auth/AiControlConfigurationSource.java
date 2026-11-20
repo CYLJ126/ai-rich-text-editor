@@ -2,6 +2,8 @@ package com.arte.ainew.spi.auth;
 
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.pojo.control.ControlConfiguration;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 
 /**
  * 受信数据库控制面
@@ -30,6 +32,10 @@ public interface AiControlConfigurationSource {
      */
     ControlConfiguration configuration(ExecutionContext context);
 
+    default Mono<ControlConfiguration> configurationReactive(ExecutionContext context, Scheduler legacyScheduler) {
+        return Mono.fromCallable(() -> configuration(context)).subscribeOn(legacyScheduler);
+    }
+
     /**
      * 原同库写事务中的当前身份／成员／政策门控；不支持时拒绝，不能默认复用展示快照。
      */
@@ -47,6 +53,10 @@ public interface AiControlConfigurationSource {
         return new PreparedConfiguration(configuration(context), null);
     }
 
+    default Mono<PreparedConfiguration> prepareConfigurationReactive(ExecutionContext context, Scheduler legacyScheduler) {
+        return Mono.fromCallable(() -> prepareConfiguration(context)).subscribeOn(legacyScheduler);
+    }
+
     /**
      * 发送前重新检查当前资格。仅当前资格有效且配置版本一致时，才可复用配置内容。
      * 默认完整读取；实现不能只凭版本相同跳过身份、成员、策略和空间状态检查。
@@ -57,6 +67,10 @@ public interface AiControlConfigurationSource {
      */
     default PreparedConfiguration revalidate(ExecutionContext context, PreparedConfiguration prepared) {
         return prepareConfiguration(context);
+    }
+
+    default Mono<PreparedConfiguration> revalidateReactive(ExecutionContext context, PreparedConfiguration prepared, Scheduler legacyScheduler) {
+        return Mono.fromCallable(() -> revalidate(context, prepared)).subscribeOn(legacyScheduler);
     }
 
     ControlConfiguration definitions();
@@ -71,4 +85,8 @@ public interface AiControlConfigurationSource {
     }
 
     ControlConfiguration.Grant grant(ExecutionContext context);
+
+    default Mono<ControlConfiguration.Grant> grantReactive(ExecutionContext context, Scheduler legacyScheduler) {
+        return Mono.fromCallable(() -> grant(context)).subscribeOn(legacyScheduler);
+    }
 }

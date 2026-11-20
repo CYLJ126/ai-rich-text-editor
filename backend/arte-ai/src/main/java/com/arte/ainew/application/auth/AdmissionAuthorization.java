@@ -305,7 +305,7 @@ public final class AdmissionAuthorization {
             if (!fresh && ControlPreparation.find(values, context).isPresent()) {
                 return Mono.defer(() -> work.apply(context));
             }
-            return Mono.fromCallable(() -> source.prepareConfiguration(context)).subscribeOn(scheduler).timeout(remaining)
+            return source.prepareConfigurationReactive(context, scheduler).timeout(remaining)
                     .flatMap(prepared -> withConfiguration(context, prepared, work));
         });
     }
@@ -336,7 +336,7 @@ public final class AdmissionAuthorization {
             if (remaining.isNegative() || remaining.isZero()) {
                 return Mono.error(new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED));
             }
-            return Mono.fromCallable(() -> source.revalidate(context, prepared.get())).subscribeOn(scheduler).timeout(remaining)
+            return source.revalidateReactive(context, prepared.get(), scheduler).timeout(remaining)
                     .flatMap(current -> withConfiguration(context, current, work));
         });
     }
@@ -447,8 +447,7 @@ public final class AdmissionAuthorization {
                     return Mono.error(new IllegalStateException("Read operation did not request control configuration"));
                 return Mono.just(grant(snapshot.get().configuration(), context));
             }
-            Mono<Grant> result = Mono.fromCallable(() -> grant(context));
-            return result.subscribeOn(scheduler);
+            return source.grantReactive(context, scheduler);
         });
     }
 

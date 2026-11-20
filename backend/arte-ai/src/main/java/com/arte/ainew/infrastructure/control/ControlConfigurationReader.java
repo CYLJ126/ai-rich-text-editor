@@ -62,7 +62,7 @@ public final class ControlConfigurationReader {
                 }
                 return Mono.just(read.configuration());
             }
-            return Mono.fromCallable(() -> source.configuration(context)).subscribeOn(scheduler);
+            return source.configurationReactive(context, scheduler);
         });
     }
 

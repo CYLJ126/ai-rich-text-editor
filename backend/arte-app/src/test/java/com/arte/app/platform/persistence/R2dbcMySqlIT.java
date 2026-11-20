@@ -5814,6 +5814,13 @@ class R2dbcMySqlIT {
                 new R2dbcModelDispatchControl(db, transactions, identities, json, clock), governance,
                 modelBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), json,
                 new NewAiProperties(true, null, "fixture-release", null, null), true);
+        var admissionBeans = new StaticListableBeanFactory(Map.of("admission", admission));
+        var source = org.mockito.Mockito.mock(DatabaseAiControlService.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        ReflectionTestUtils.invokeMethod(source, "reactiveControl",
+                admissionBeans.getBeanProvider(R2dbcModelDispatchControl.class),
+                admissionBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcAiAdmissionPreparation.class));
+        var reactiveAuthorization = new AdmissionAuthorization(source, clock, source, Schedulers.immediate(), null);
+        var configurationReader = new com.arte.ainew.infrastructure.control.ControlConfigurationReader(source, Schedulers.immediate());
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
@@ -6026,6 +6033,18 @@ class R2dbcMySqlIT {
                             var grant = snapshot.configuration().grants().getFirst();
                             assertEquals(Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.INVOKE), grant.scopes());
                             assertEquals(Set.of(budgetRef), grant.budgetRefs());
+                        }))
+                        .then(Mono.defer(() -> {
+                            var principal = new ExecutionPrincipal(subject, ACTOR, ExecutionPrincipal.Kind.USER);
+                            var context = new ExecutionContext(RUN + "-ai-source-refresh", RUN,
+                                    new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(), scopes, "workspace-ai:1"),
+                                    clock.instant().plusSeconds(600), null, budgetRef, "fixture-release", RUN + "-refresh-source");
+                            return reactiveAuthorization.prepare(context, Set.of(AdmissionAuthorization.INVOKE), true, current ->
+                                            reactiveAuthorization.revalidate(current, configurationReader::read))
+                                    .doOnNext(configuration -> {
+                                        assertEquals(List.of(binding), configuration.bindings());
+                                        assertEquals(Set.of(budgetRef), configuration.grants().getFirst().budgetRefs());
+                                    });
                         }))
                         .then(scopeSql(scope, """
                                 SELECT COUNT(*) FROM arte_platform_audit WHERE tenant_id = :tenant AND workspace_id = :workspace
