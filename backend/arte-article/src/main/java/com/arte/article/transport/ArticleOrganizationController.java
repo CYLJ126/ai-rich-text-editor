@@ -1,12 +1,11 @@
 package com.arte.article.transport;
 
 import com.arte.article.application.ArticleOrganizationService;
-import com.arte.article.application.ArticleSharingService;
+import com.arte.article.application.ArticleSharingService.Selection;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.HomeQuery;
 import com.arte.article.contract.ArticleOrganization.*;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.enums.access.ResourceVisibilityEnum;
@@ -17,8 +16,6 @@ import com.arte.core.pojo.collection.CollectionMemberChange;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -28,7 +25,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
@@ -42,20 +38,12 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 public class ArticleOrganizationController {
 
     private final ArticleOrganizationService organization;
-    private final ArticleSharingService sharing;
-    private final ArticleActorResolver actors;
-    private final JdbcTransactionRunner tx;
     private final ArticleWritingQueries queries;
     private final ArticleRevisionCommands revisions;
 
-    public ArticleOrganizationController(ArticleOrganizationService organization,
-                                         ArticleSharingService sharing,
-                                         ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries,
+    public ArticleOrganizationController(ArticleOrganizationService organization, ArticleWritingQueries queries,
                                          ArticleRevisionCommands revisions) {
         this.organization = organization;
-        this.sharing = sharing;
-        this.actors = actors;
-        this.tx = tx;
         this.queries = queries;
         this.revisions = revisions;
     }
@@ -396,13 +384,9 @@ public class ArticleOrganizationController {
 
     /** 重新提交失败的共享规则任务。 */
     @PostMapping("/sharing/rules/retry")
-    public ResultContext<?> retryRule(@RequestHeader("Idempotency-Key") String key, @RequestBody RuleRetry body) {
-        return mutate(actor -> sharing.retry(actor, meta(key), body.container(), body.id(), required(body.expectedVersion()),
-                body.articleId()));
-    }
-
-    private ResultContext<?> mutate(Function<TrustedActor, ?> work) {
-        return ResultContext.success(tx.required(() -> work.apply(actors.currentActorInTransaction())));
+    public Mono<ResultContext<?>> retryRule(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody RuleRetry body) {
+        return revisions.retrySharingRule(authentication, meta(key), body.container(), body.id(), required(body.expectedVersion()),
+                body.articleId()).map(ResultContext::success);
     }
 
     private static Container checked(Container target) {
@@ -731,7 +715,7 @@ public class ArticleOrganizationController {
      * @param exclusions 不包含在本次规则中的文章或主体
      */
     public record RuleCreate(Container container, Recipient recipient, ShareMode mode, Instant expiresAt,
-                             Long expectedContainerVersion, List<ArticleSharingService.Selection> selected,
+                             Long expectedContainerVersion, List<Selection> selected,
                              List<Exclusion> exclusions) {
     }
 

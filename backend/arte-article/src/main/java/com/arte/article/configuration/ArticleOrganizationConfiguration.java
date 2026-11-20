@@ -2,7 +2,6 @@ package com.arte.article.configuration;
 
 import com.arte.article.application.*;
 import com.arte.article.infrastructure.*;
-import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.transport.ArticleOrganizationController;
@@ -87,9 +86,7 @@ class ArticleOrganizationConfiguration {
 
     @Bean
     ArticleOrganizationController articleOrganizationController(ArticleOrganizationService organization,
-                                                                ArticleSharingService sharing,
-                                                                ArticleActorResolver actors, ArticlePersistenceContext context,
                                                                 ArticleWritingQueries queries, ArticleRevisionCommands revisions) {
-        return new ArticleOrganizationController(organization, sharing, actors, context.transactions(), queries, revisions);
+        return new ArticleOrganizationController(organization, queries, revisions);
     }
 }

@@ -966,6 +966,47 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         });
     }
 
+    @Override
+    public Mono<CommandReceipt<RuleResult>> retrySharingRule(Authentication authentication, CommandMeta meta, Container container, String id,
+                                                            long expectedVersion, String articleId) {
+        ArticleContracts.resourceId(id);
+        ArticleContracts.resourceId(articleId);
+        ArticleContracts.version(expectedVersion);
+        String digest = DefaultCommandExecutor.digest(List.of(id, articleId, Long.toString(expectedVersion)));
+        var scope = container.scope();
+        var target = new Target(scope, articleId);
+        var ref = container.resource();
+        var gate = ArticleSharingService.shareAction(container);
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
+            var principal = actor.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:sharing:retry", meta.operationKey());
+            return access.currentWorkspace(principal, scope).flatMap(snapshot -> access.requireResourceAction(principal, snapshot, ref, gate)
+                    .then(access.requireRead(principal, target, snapshot))
+                    .then(receipts.findCurrent(identity)).flatMap(saved -> replaySharingRule(principal, snapshot, container, saved, digest, meta))
+                    .switchIfEmpty(Mono.defer(() -> sharing.rule(scope, id, true).filter(rule -> container.equals(rule.container()))
+                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                            .filter(rule -> rule.version() == expectedVersion)
+                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
+                            .flatMap(sharing::ruleWithExclusions)
+                            .flatMap(rule -> enqueueSharingRetry(principal, snapshot, rule, target, identity, digest, meta)))));
+        }));
+    }
+
+    private Mono<CommandReceipt<RuleResult>> enqueueSharingRetry(Principal principal, WorkspaceSnapshot snapshot, ShareRule rule,
+                                                                Target target, CommandIdentity identity, String digest, CommandMeta meta) {
+        if (rule.mode() != ShareMode.AUTOMATIC) {
+            return Mono.error(new IllegalArgumentException("automatic sharing is not active"));
+        }
+        var accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        return sharing.relationGeneration(rule.container(), target.articleId())
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(generation -> sharing.retry(rule, principal.subjectId(), target.articleId(), generation, accepted)
+                        .then(Mono.defer(() -> publishSharingRule(identity, meta, rule, "article:sharing:retry", operation, accepted))))
+                .then(saveSharingRule(principal, snapshot, identity, digest, meta, operation, accepted, rule, List.of()));
+    }
+
     private Mono<CommandReceipt<RuleResult>> saveSharingRule(Principal principal, WorkspaceSnapshot snapshot, CommandIdentity identity,
                                                             String digest, CommandMeta meta, String operation, Instant accepted, ShareRule rule,
                                                             List<ShareItem> results) {

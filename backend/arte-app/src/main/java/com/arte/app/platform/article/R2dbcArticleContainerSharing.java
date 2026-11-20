@@ -291,18 +291,29 @@ final class R2dbcArticleContainerSharing {
                 SELECT rule_id FROM arte_article_share_rule_exclusion
                 WHERE rule_id = :rule AND subject_id = '' AND article_id IN ('', :article) LIMIT 1 FOR UPDATE
                 """).bind("rule", rule.id()).bind("article", target.articleId()).mapValue(String.class).one().hasElement()
-                .flatMap(excluded -> excluded ? Mono.empty() : database.sql("""
+                .flatMap(excluded -> excluded ? Mono.empty() : enqueueWithoutSource(target, subject, generation, rule, now));
+    }
+
+    Mono<Void> retry(ShareRule rule, String actor, String article, long generation, Instant acceptedAt) {
+        return enqueueWithoutSource(new Target(rule.container().scope(), article), actor, generation,
+                new Rule(rule.id(), rule.version(), rule.expiresAt(), rule.recipient()), acceptedAt);
+    }
+
+    Mono<Boolean> hasSource(Target target, String rule, long generation) {
+        return scoped(target.scope(), """
                         SELECT grant_id FROM arte_article_share_rule_grant WHERE tenant_id = :tenant AND workspace_id = :space
                           AND rule_id = :rule AND article_id = :article AND relation_generation = :generation LIMIT 1 FOR UPDATE
-                        """).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
-                        .bind("rule", rule.id()).bind("article", target.articleId()).bind("generation", generation)
-                        .mapValue(String.class).one().hasElement().flatMap(existing -> existing ? Mono.empty() : database.sql("""
+                        """).bind("rule", rule).bind("article", target.articleId()).bind("generation", generation)
+                .mapValue(String.class).one().hasElement();
+    }
+
+    private Mono<Void> enqueueWithoutSource(Target target, String subject, long generation, Rule rule, Instant now) {
+        return hasSource(target, rule.id(), generation).flatMap(existing -> existing ? Mono.empty() : scoped(target.scope(), """
                         INSERT INTO arte_article_share_job (id, tenant_id, workspace_id, rule_id, article_id, relation_generation,
                             rule_version, actor_id, accepted_at, next_attempt, attempts, state)
                         VALUES (:id, :tenant, :space, :rule, :article, :generation, :version, :subject, :now, :now, 0, 'PENDING')
-                        """).bind("id", ids.nextId()).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
-                        .bind("rule", rule.id()).bind("article", target.articleId()).bind("version", rule.version())
-                        .bind("subject", subject).bind("generation", generation).bind("now", now).then()));
+                        """).bind("id", ids.nextId()).bind("rule", rule.id()).bind("article", target.articleId()).bind("version", rule.version())
+                .bind("subject", subject).bind("generation", generation).bind("now", now).then());
     }
 
     /**

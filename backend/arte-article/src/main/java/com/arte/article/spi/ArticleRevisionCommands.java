@@ -78,6 +78,9 @@ public interface ArticleRevisionCommands {
     Mono<CommandReceipt<RuleResult>> updateSharingRule(Authentication authentication, CommandMeta meta, Container container, String id,
                                                        long expectedVersion, ShareMode mode, List<Exclusion> exclusions);
 
+    Mono<CommandReceipt<RuleResult>> retrySharingRule(Authentication authentication, CommandMeta meta, Container container, String id,
+                                                      long expectedVersion, String articleId);
+
     Mono<CommandReceipt<Folder>> createFolder(Authentication authentication, CommandMeta meta, Scope scope, String name, String parentId, long rank);
 
     Mono<CommandReceipt<Folder>> copyFolder(Authentication authentication, CommandMeta meta, Scope scope, String folderId,

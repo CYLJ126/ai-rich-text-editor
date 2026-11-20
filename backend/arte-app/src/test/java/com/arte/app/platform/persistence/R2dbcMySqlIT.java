@@ -2289,6 +2289,20 @@ class R2dbcMySqlIT {
                     service.updateSharingRule(auth, retireMeta, container, automaticId, 1, revokeMode, null).block(DEADLINE).delivery());
             assertTrue(queries.sharingRules(auth, container).block(DEADLINE).stream().noneMatch(item -> item.id().equals(automaticId)));
             currentWorkspaceState.bind("state", WorkspaceStateEnum.ACTIVE.getValue()).then().block(DEADLINE);
+            var retryMeta = new CommandMeta(RUN + "-retry-auto-sharing", RUN);
+            assertThrows(IllegalArgumentException.class, () -> service.retrySharingRule(auth, retryMeta, container, automaticId, 2, another)
+                    .block(DEADLINE));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.retrySharingRule(auth, retryMeta, container, collectionRule, 1, another).block(DEADLINE)).code());
+            assertEquals("retry rule rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.retrySharingRule(auth, retryMeta, container, collectionRule, 2, another)
+                            .then(Mono.error(new IllegalStateException("retry rule rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(3L, countOrganizationRows("arte_article_share_job", "rule_id", collectionRule));
+            var retried = service.retrySharingRule(auth, retryMeta, container, collectionRule, 2, another).block(DEADLINE);
+            assertEquals(2L, retried.resultVersion());
+            assertEquals(retried.operationId(), service.retrySharingRule(auth, retryMeta, container, collectionRule, 2, another)
+                    .block(DEADLINE).operationId());
+            assertEquals(4L, countOrganizationRows("arte_article_share_job", "rule_id", collectionRule));
             var rootMove = new CommandMeta(RUN + "-move-to-root", RUN);
             assertEquals("position rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     service.changePosition(auth, rootMove, target, 2, 3, null, 5, false, null, null)
