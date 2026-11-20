@@ -2,8 +2,10 @@ package com.arte.app.platform.ai;
 
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.ainew.pojo.budget.BudgetDefinition;
 import com.arte.ainew.pojo.control.ControlConfiguration;
 import com.arte.ainew.pojo.tool.ToolPrice;
@@ -40,7 +42,10 @@ import static com.arte.ainew.application.auth.AdmissionAuthorization.BUDGET_ADMI
 import static com.arte.ainew.application.auth.AdmissionAuthorization.CONVERSATION;
 import static com.arte.ainew.application.auth.AdmissionAuthorization.INVOKE;
 import static com.arte.ainew.application.auth.AdmissionAuthorization.READ;
+import static com.arte.ainew.application.auth.AdmissionAuthorization.RECONCILIATION;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
+import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RECONCILE;
 
 /**
  * 在模型派发写事务中锁定当前执行主体、工作区 AI 设置、预算定义、精确费率规则与审核目录指针。
@@ -52,6 +57,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
 public final class R2dbcModelDispatchControl {
     private static final Set<String> EXECUTION_SCOPES = Set.of(INVOKE, CONVERSATION, READ, BUDGET_ADMIN);
+    private static final Set<String> ADMISSION_SCOPES = Set.of(INVOKE, CONVERSATION, READ, BUDGET_ADMIN, RECONCILIATION);
 
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
@@ -74,6 +80,28 @@ public final class R2dbcModelDispatchControl {
 
     public Mono<BudgetDefinition> requireBudget(ExecutionContext context, DefinitionRef expectedRate) {
         return lock(context).map(facts -> facts.requireBudget(context, expectedRate));
+    }
+
+    Mono<ExecutionAuthorization> resolveAuthorization(String authenticatedName, Scope scope, Set<String> requested) {
+        Set<String> actions = Set.copyOf(requested);
+        boolean reconcile = actions.contains(RECONCILIATION);
+        boolean invoke = actions.contains(INVOKE);
+        if (!ADMISSION_SCOPES.containsAll(actions) || reconcile && (invoke || actions.contains(CONVERSATION))) {
+            return Mono.error(denied());
+        }
+        return transactions.required(() -> identities.resolveAuthenticatedName(authenticatedName)
+                .switchIfEmpty(Mono.error(R2dbcModelDispatchControl::denied)).flatMap(actor -> {
+                    var principal = actor.actor().principal();
+                    var workspace = reconcile ? workspaces.currentReconciliationSnapshot(principal, scope) : workspaces.currentSnapshot(principal, scope);
+                    return workspace.flatMap(snapshot -> {
+                        var action = reconcile ? WORKSPACE_RECONCILE : invoke ? WORKSPACE_AI_USE : WORKSPACE_READ;
+                        if (DefaultRolePermissions.workspace(action, snapshot) != AccessReasonEnum.ALLOWED) return Mono.error(denied());
+                        return requireBudgetAdmin(actor.accountName(), actions).then(workspaceConfiguration(scope, invoke))
+                                .map(settings -> new ExecutionAuthorization(ExecutionPrincipal.from(principal, actor.accountName()),
+                                        scope.tenantId(), scope.workspaceId(), actions, "workspace-ai:" + settings.version()));
+                    });
+                })).onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
+                        ? failure : new AccessDeniedException("Workspace AI access denied", failure));
     }
 
     Mono<BudgetDefinition> requireToolBudget(ExecutionContext context, ToolPrice price) {
@@ -101,11 +129,8 @@ public final class R2dbcModelDispatchControl {
 
     private Mono<LockedControl> lock(ExecutionContext context, Principal principal, WorkspaceSnapshot snapshot, Scope scope) {
         if (DefaultRolePermissions.workspace(WORKSPACE_AI_USE, snapshot) != AccessReasonEnum.ALLOWED) return Mono.error(denied());
-        Mono<Void> administration = context.authorization().scopes().contains(BUDGET_ADMIN)
-                ? operations.permitted(context.authorization().principal().subjectName(), BUDGET_ADMIN)
-                        .flatMap(allowed -> allowed ? Mono.empty() : Mono.error(denied()))
-                : Mono.empty();
-        return administration.then(workspaceConfiguration(scope))
+        return requireBudgetAdmin(context.authorization().principal().subjectName(), context.authorization().scopes())
+                .then(workspaceConfiguration(scope, true))
                 .flatMap(settings -> budgetDefinitions(scope, ExecutionOwners.from(context))
                         .flatMap(definitions -> catalog().flatMap(catalog -> budgetRules(scope)
                                 .map(rules -> new LockedControl(principal, snapshot, settings, rules, catalog, definitions)))))
@@ -114,14 +139,19 @@ public final class R2dbcModelDispatchControl {
                 });
     }
 
-    private Mono<AiControlData.WorkspaceConfiguration> workspaceConfiguration(Scope scope) {
+    private Mono<Void> requireBudgetAdmin(String accountName, Set<String> actions) {
+        return actions.contains(BUDGET_ADMIN) ? operations.permitted(accountName, BUDGET_ADMIN)
+                .flatMap(allowed -> allowed ? Mono.empty() : Mono.error(denied())) : Mono.empty();
+    }
+
+    private Mono<AiControlData.WorkspaceConfiguration> workspaceConfiguration(Scope scope, boolean requireEnabled) {
         return scope(scope, """
                 SELECT payload, version FROM arte_ai_workspace_configuration
                 WHERE tenant_id = :tenant AND workspace_id = :workspace FOR UPDATE
                 """).map((row, metadata) -> {
             var settings = json.read(row.get("payload", String.class), AiControlData.WorkspaceConfiguration.class);
             if (!scope.equals(settings.scope()) || settings.version() != row.get("version", Long.class)) throw unavailable();
-            if (!settings.enabled()) throw denied();
+            if (requireEnabled && !settings.enabled()) throw denied();
             return settings;
         }).one().switchIfEmpty(Mono.error(R2dbcModelDispatchControl::denied));
     }

@@ -95,6 +95,12 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     private ObjectProvider<ModelPublicationRuntime> resourceModels;
     private ObjectProvider<ModelGateway> modelGateways;
     private ObjectProvider<PlatformBudgetAccountAccess> budgetAccounts;
+    private ObjectProvider<R2dbcModelDispatchControl> reactiveControl;
+
+    @Autowired
+    void reactiveControl(ObjectProvider<R2dbcModelDispatchControl> reactiveControl) {
+        this.reactiveControl = reactiveControl;
+    }
 
     @Autowired
     void budgetAccounts(ObjectProvider<PlatformBudgetAccountAccess> budgetAccounts) {
@@ -274,6 +280,8 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
 
     @Override
     public Mono<ExecutionAuthorization> resolve(String name, String tenantId, String workspaceId, Set<String> requested) {
+        var reactive = reactiveControl == null ? null : reactiveControl.getIfAvailable();
+        if (reactive != null) return reactive.resolveAuthorization(name, new Scope(tenantId, workspaceId), requested);
         return Mono.fromCallable(() -> tx.required(() -> currentSnapshot(name, null,
                         new Scope(tenantId, workspaceId), requested, false).authorization()))
                 .subscribeOn(scheduler).onErrorMap(PlatformException.class, failure ->

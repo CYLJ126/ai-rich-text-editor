@@ -64,12 +64,16 @@ public final class R2dbcRbacIdentityService {
 
     /** 在已授权的邀请查询后精确匹配启用账户，并取得或建立其稳定主体。 */
     public Mono<Principal> findInvitationPrincipal(String name) {
+        return resolveAuthenticatedName(name).map(current -> current.actor().principal());
+    }
+
+    public Mono<CurrentActor> resolveAuthenticatedName(String name) {
         return transactions.requireWritable().then(database.sql("""
                         SELECT id, user_name, status, create_time FROM arte_rbac_user WHERE user_name = :name FOR UPDATE
                         """).bind("name", name).map((row, metadata) -> account(row)).one())
                 .filter(account -> account.active() && account.name().equals(name))
-                .flatMap(account -> resolveLocked(account, null)).map(current -> current.actor().principal())
-                .filter(principal -> principal.status() == PrincipalStatusEnum.ACTIVE);
+                .flatMap(account -> resolveLocked(account, null))
+                .filter(current -> current.actor().principal().status() == PrincipalStatusEnum.ACTIVE);
     }
 
     public Mono<PairedActor> requireCurrentActor(Authentication authentication, String relatedSubject) {

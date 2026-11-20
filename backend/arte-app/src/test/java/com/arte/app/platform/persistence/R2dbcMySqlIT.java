@@ -6025,6 +6025,58 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void aiExecutionAuthorizationUsesCurrentR2dbcWorkspaceAndNamedAccount() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var control = new R2dbcModelDispatchControl(db, transactions, identities, json, clock);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-admission-tenant", RUN + "-admission-space");
+        java.util.function.Function<Set<String>, Mono<ExecutionAuthorization>> resolve = actions ->
+                ReflectionTestUtils.invokeMethod(control, "resolveAuthorization", ACTOR, scope, actions);
+        var read = Set.of(AdmissionAuthorization.READ);
+        var invoke = Set.of(AdmissionAuthorization.INVOKE);
+        var budget = Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.BUDGET_ADMIN);
+        var reconcile = Set.of(AdmissionAuthorization.RECONCILIATION);
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                seedRenameWorkspace(scope, subject, json).then(scopeSql(scope, """
+                                INSERT INTO arte_ai_workspace_configuration (tenant_id, workspace_id, payload, version)
+                                VALUES (:tenant, :workspace, :payload, 0)
+                                """).bind("payload", json.write(new AiControlData.WorkspaceConfiguration(scope, false, List.of(), 1, 0))).then())
+                        .then(resolve.apply(read).doOnNext(current -> {
+                            assertEquals(subject, current.principal().subjectId());
+                            assertEquals(ACTOR, current.principal().subjectName());
+                            assertEquals(read, current.scopes());
+                            assertEquals("workspace-ai:0", current.grantRef());
+                        }))
+                        .then(resolve.apply(invoke).flatMap(unexpected -> Mono.error(new AssertionError("Disabled workspace must reject invocation")))
+                                .onErrorResume(AccessDeniedException.class, ignored -> Mono.empty()))
+                        .then(scopeSql(scope, """
+                                UPDATE arte_ai_workspace_configuration SET payload = :payload, version = 1
+                                WHERE tenant_id = :tenant AND workspace_id = :workspace
+                                """).bind("payload", json.write(new AiControlData.WorkspaceConfiguration(scope, true, List.of(), 1, 1))).then())
+                        .then(resolve.apply(budget).flatMap(unexpected -> Mono.error(new AssertionError("Budget administration requires independent RBAC")))
+                                .onErrorResume(AccessDeniedException.class, ignored -> Mono.empty()))
+                        .then(grant(ACTOR, "user_to_operation", AdmissionAuthorization.BUDGET_ADMIN))
+                        .then(resolve.apply(budget).doOnNext(current -> {
+                            assertEquals(budget, current.scopes());
+                            assertEquals("workspace-ai:1", current.grantRef());
+                        }))
+                        .then(resolve.apply(Set.of(AdmissionAuthorization.RECONCILIATION, AdmissionAuthorization.INVOKE))
+                                .flatMap(unexpected -> Mono.error(new AssertionError("Reconciliation cannot grant invocation")))
+                                .onErrorResume(AccessDeniedException.class, ignored -> Mono.empty()))
+                        .then(db.sql("UPDATE arte_platform_workspace SET state = :closing WHERE tenant_id = :tenant AND id = :workspace")
+                                .bind("closing", WorkspaceStateEnum.CLOSING.getValue()).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).then())
+                        .then(resolve.apply(reconcile).doOnNext(current -> assertEquals(reconcile, current.scopes())))
+                        .then(resolve.apply(read).flatMap(unexpected -> Mono.error(new AssertionError("Closing workspace must reject ordinary reads")))
+                                .onErrorResume(AccessDeniedException.class, ignored -> Mono.empty()))
+                        .then(Mono.error(new IllegalStateException("AI execution authorization fixture rollback")))).block(FIXTURE_DEADLINE));
+        assertEquals("AI execution authorization fixture rollback", rollback.getMessage());
+    }
+
+    @Test
     void aiControlStartupReadsR2dbcHeadAndRejectsInvalidRevision() {
         var json = new PlatformJson();
         var legacy = org.mockito.Mockito.mock(DatabaseAiControlService.class);
