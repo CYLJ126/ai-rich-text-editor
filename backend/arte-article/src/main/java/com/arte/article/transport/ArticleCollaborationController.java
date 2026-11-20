@@ -48,7 +48,6 @@ import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 @PreAuthorize("isAuthenticated()")
 public class ArticleCollaborationController {
 
-    private final ArticleAttachmentService attachments;
     private final ArticleDeliveryService deliveries;
     private final ArticleFileExchangeService files;
     private final ArticleRemoteImages remote;
@@ -57,11 +56,9 @@ public class ArticleCollaborationController {
     private final ArticleWritingQueries queries;
     private final ArticleRevisionCommands revisions;
 
-    public ArticleCollaborationController(ArticleAttachmentService attachments,
-                                          ArticleDeliveryService deliveries, ArticleFileExchangeService files, ArticleRemoteImages remote,
+    public ArticleCollaborationController(ArticleDeliveryService deliveries, ArticleFileExchangeService files, ArticleRemoteImages remote,
                                           ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries,
                                           ArticleRevisionCommands revisions) {
-        this.attachments = attachments;
         this.deliveries = deliveries;
         this.files = files;
         this.remote = remote;
@@ -327,8 +324,10 @@ public class ArticleCollaborationController {
      * 校验附件引用权限，并将跨工作空间的附件复制到目标空间。
      */
     @PostMapping("/attachments/copyForPaste")
-    public ResultContext<?> copyForPaste(@RequestHeader("Idempotency-Key") String key, @RequestBody PasteAttachments body) {
-        return mutate(actor -> attachments.copyForPaste(actor, body.source(), body.target(), meta(key), body.attachmentIds()));
+    public Mono<ResultContext<?>> copyForPaste(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                               @RequestBody PasteAttachments body) {
+        return revisions.copyAttachmentsForPaste(authentication, meta(key), body.source(), body.target(), body.attachmentIds())
+                .map(ResultContext::success);
     }
 
     /** 停用指定文章附件。 */

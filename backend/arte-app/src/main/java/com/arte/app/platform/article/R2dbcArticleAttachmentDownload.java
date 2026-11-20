@@ -49,7 +49,7 @@ final class R2dbcArticleAttachmentDownload {
                 })))));
     }
 
-    private Mono<Content> contents(Target target) {
+    Mono<Content> contents(Target target) {
         return scoped(target, """
                         SELECT file_name, media_type, byte_size, digest, storage_state FROM arte_article_attachment
                         WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id AND state = 'READY'
@@ -59,7 +59,7 @@ final class R2dbcArticleAttachmentDownload {
                 .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
-    private Flux<byte[]> range(Target target, Content file, long offset, long length) {
+    Flux<byte[]> range(Target target, Content file, long offset, long length) {
         if (offset < 0 || length < 0 || length > file.size() - offset) {
             return Flux.error(new IllegalArgumentException("invalid attachment range"));
         }

@@ -2722,6 +2722,99 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveAttachmentPasteChecksBothSpacesAndCopiesBytesAtomically() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        String tenant = RUN + "-paste-tenant";
+        var source = new Scope(tenant, RUN + "-paste-source");
+        var destination = new Scope(tenant, RUN + "-paste-destination");
+        var local = new ArticleContracts.DocumentInput(ArticleContracts.SCHEMA_VERSION,
+                "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"nodeId\":\"p1\"}}]}");
+        var attachmentType = com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
+        byte[] inline = {1, 2, 3};
+        byte[] chunked = new byte[com.arte.article.application.ArticleAttachmentService.INLINE_BYTES + 1];
+        chunked[chunked.length - 1] = 4;
+        try {
+            var rules = json.write(new PolicyRules(Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE,
+                    com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT), Map.of(), false, false,
+                    Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of()));
+            seedWorkspaceTenant(tenant, subject, json)
+                    .then(seedDirectoryWorkspace(source, subject, json, actorCreatedAt))
+                    .then(seedDirectoryWorkspace(destination, subject, json, actorCreatedAt))
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("rules", rules).bind("tenant", tenant).then())
+                    .then(db.sql("UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("rules", rules).bind("tenant", tenant).then()).block(FIXTURE_DEADLINE);
+            var from = new ArticleWriting.Target(source, service.create(auth, new ArticleContracts.Create(
+                    new CommandMeta(RUN + "-paste-source-article", RUN), source, null, "Source", local)).block(DEADLINE).value().articleId());
+            var target = new ArticleWriting.Target(destination, service.create(auth, new ArticleContracts.Create(
+                    new CommandMeta(RUN + "-paste-target-article", RUN), destination, null, "Destination", local)).block(DEADLINE).value().articleId());
+            var attachmentIds = new java.util.ArrayList<String>();
+            for (byte[] payload : List.of(inline, chunked)) {
+                var action = new CommandMeta(RUN + "-paste-upload-" + payload.length, RUN);
+                var ticket = service.createAttachmentTicket(auth, action, source, "fixture.bin", "application/octet-stream", payload.length,
+                        ContentDigests.sha256(payload)).block(DEADLINE).value();
+                service.completeAttachment(auth, action, source, ticket.id(), new java.io.ByteArrayInputStream(payload), payload.length)
+                        .block(FIXTURE_DEADLINE);
+                attachmentIds.add(ticket.id());
+            }
+            String small = attachmentIds.getFirst();
+            String large = attachmentIds.getLast();
+            var meta = new CommandMeta(RUN + "-paste-copy", RUN);
+            var same = service.copyAttachmentsForPaste(auth, meta, source, from, List.of(small, small)).block(DEADLINE);
+            assertEquals(Set.of(small), same.attachments().keySet());
+            assertEquals(small, same.attachments().get(small).id());
+            assertEquals("paste rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.copyAttachmentsForPaste(auth, meta, source, target, List.of(small))
+                            .then(Mono.error(new IllegalStateException("paste rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(2L, countOrganizationRows("arte_article_attachment", "tenant_id", tenant));
+
+            var copied = service.copyAttachmentsForPaste(auth, meta, source, target, attachmentIds).block(FIXTURE_DEADLINE);
+            var smallCopy = copied.attachments().get(small).id();
+            var largeCopy = copied.attachments().get(large).id();
+            assertNotEquals(small, smallCopy);
+            assertNotEquals(large, largeCopy);
+            assertArrayEquals(inline, queries.attachmentDownload(auth, destination, smallCopy, null, null, null).block(DEADLINE)
+                    .bytes().apply(0L, 3L).blockLast(DEADLINE));
+            assertArrayEquals(new byte[]{4}, queries.attachmentDownload(auth, destination, largeCopy, null, null, null).block(DEADLINE)
+                    .bytes().apply(chunked.length - 1L, 1L).blockLast(DEADLINE));
+            assertEquals(smallCopy, service.copyAttachmentsForPaste(auth, meta, source, target, List.of(small))
+                    .block(DEADLINE).attachments().get(small).id());
+            assertEquals(4L, countOrganizationRows("arte_article_attachment", "tenant_id", tenant));
+            String key = PlatformJson.resourceKey(new ResourceRef(tenant, attachmentType, small));
+            assertTrue(db.sql("""
+                            DELETE FROM arte_platform_resource_grant WHERE resource_key = :key
+                            AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) = :action
+                            """).bind("key", key).bind("action", com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_READ.value())
+                    .fetch().rowsUpdated().block(DEADLINE) > 0);
+            assertThrows(PlatformException.class, () ->
+                    service.copyAttachmentsForPaste(auth, meta, source, target, List.of(small)).block(DEADLINE));
+            assertEquals(4L, countOrganizationRows("arte_article_attachment", "tenant_id", tenant));
+        } finally {
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
+                    .bind("tenant", tenant).then().then(db.sql("""
+                            DELETE FROM arte_article_attachment_part WHERE attachment_id IN
+                                (SELECT id FROM arte_article_attachment WHERE tenant_id = :tenant)
+                            """).bind("tenant", tenant).then())
+                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_attachment",
+                                    "arte_article_folder_membership", "arte_article_location", "arte_article_revision", "arte_article_document"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
+                    .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveRemoteImageRequiresCurrentPoliciesAndCommitsPrivateAttachment() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

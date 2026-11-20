@@ -7,6 +7,8 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleAttachmentService;
+import com.arte.article.application.ArticleAttachmentService.ClipboardAttachment;
+import com.arte.article.application.ArticleAttachmentService.ClipboardAttachments;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.application.ArticleUploadFile;
 import com.arte.article.application.ArticleCanvasDocument;
@@ -70,6 +72,7 @@ import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleAttachmentStore.Content;
 import com.arte.article.infrastructure.ArticleRemoteImages.Image;
 import com.arte.article.infrastructure.ArticleJdbcStore.MetadataSnapshot;
 import com.arte.article.infrastructure.ArticleOrganizationStore.CatalogRank;
@@ -150,9 +153,11 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -160,6 +165,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -176,6 +182,7 @@ import java.util.function.Function;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
+import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
 import static com.arte.article.contract.ArticleErrorCode.DELIVERY_POLICY_EXCEEDS_TENANT;
 import static com.arte.article.contract.ArticleErrorCode.TENANT_DELIVERY_POLICY_REQUIRED;
 import static com.arte.article.contract.ArticleErrorCode.REMOTE_IMAGE_ATTACHMENT_DENIED;
@@ -216,6 +223,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_CREATE;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_ATTACH;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_READ;
 import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
@@ -619,6 +627,96 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                         ticket.value(), bytes, Mono.empty()))
                 .flatMap(ready -> saveAttachmentCommand(new Target(scope, ready.value().id()), identity, digest,
                         meta, operation, accepted, ready.value(), REMOTE_IMAGE));
+    }
+
+    @Override
+    public Mono<ClipboardAttachments> copyAttachmentsForPaste(Authentication authentication, CommandMeta meta, Scope source,
+                                                             Target target, List<String> attachmentIds) {
+        if (!attachmentsEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        Objects.requireNonNull(source);
+        if (attachmentIds == null || attachmentIds.isEmpty() || attachmentIds.size() > 32) {
+            return Mono.error(new IllegalArgumentException("invalid clipboard attachments"));
+        }
+        attachmentIds.forEach(ArticleContracts::resourceId);
+        var input = attachmentIds.stream().distinct().sorted().toList();
+        var destination = target.scope();
+        var scopes = java.util.stream.Stream.of(source, destination).distinct()
+                .sorted(Comparator.comparing(Scope::tenantId).thenComparing(Scope::workspaceId)).toList();
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(actor -> {
+            var principal = actor.actor().principal();
+            return Flux.fromIterable(scopes).concatMap(scope -> access.currentWorkspace(principal, scope)
+                            .map(snapshot -> Map.entry(scope, snapshot)), 1).collectMap(Map.Entry::getKey, Map.Entry::getValue)
+                    .flatMap(snapshots -> {
+                        var sourceSnapshot = snapshots.get(source);
+                        var destinationSnapshot = snapshots.get(destination);
+                        var creation = source.equals(destination) ? Mono.empty()
+                                : access.requireWorkspaceAction(principal, destination, ARTICLE_ATTACHMENT_CREATE).then();
+                        return access.requireResourceAction(principal, destinationSnapshot,
+                                        new ResourceRef(destination.tenantId(), ARTICLE, target.articleId()), ARTICLE_EDIT)
+                                .then(creation).thenMany(Flux.fromIterable(input).concatMap(id -> pasteAttachment(authentication, principal,
+                                        meta, new Target(source, id), target, sourceSnapshot, destinationSnapshot)
+                                        .map(copy -> Map.entry(id, copy)), 1))
+                                .collectMap(Map.Entry::getKey, Map.Entry::getValue, LinkedHashMap::new).map(ClipboardAttachments::new);
+                    });
+        }));
+    }
+
+    private Mono<ClipboardAttachment> pasteAttachment(Authentication authentication, Principal principal, CommandMeta meta, Target source,
+                                                      Target target, WorkspaceSnapshot sourceSnapshot, WorkspaceSnapshot destinationSnapshot) {
+        var targetScope = target.scope();
+        var sourceRef = new ResourceRef(source.scope().tenantId(), ARTICLE_ATTACHMENT, source.articleId());
+        var read = access.requireResourceAction(principal, sourceSnapshot, sourceRef, ARTICLE_ATTACHMENT_READ);
+        if (source.scope().equals(targetScope)) {
+            return read.then(access.requireResourceAction(principal, destinationSnapshot, sourceRef, ARTICLE_ATTACHMENT_ATTACH))
+                    .then(Mono.defer(() -> attachmentDownload.contents(source)))
+                    .map(file -> new ClipboardAttachment(source.articleId(), file.mediaType()));
+        }
+        String key = DefaultCommandExecutor.digest(List.of("article:attachment:paste", meta.operationKey(), source.scope().tenantId(),
+                source.scope().workspaceId(), target.articleId(), source.articleId()));
+        var nested = new CommandMeta(key, meta.traceId());
+        return read.then(Mono.defer(() -> attachmentDownload.contents(source)))
+                .flatMap(file -> copyAttachmentBytes(authentication, nested, source, targetScope, file))
+                .flatMap(copy -> {
+                    var ref = new ResourceRef(targetScope.tenantId(), ARTICLE_ATTACHMENT, copy.id());
+                    return access.requireResourceAction(principal, destinationSnapshot, ref, ARTICLE_ATTACHMENT_ATTACH)
+                            .then(Mono.defer(() -> attachmentDownload.contents(new Target(targetScope, copy.id()))))
+                            .thenReturn(new ClipboardAttachment(copy.id(), copy.mediaType()));
+                });
+    }
+
+    private Mono<Attachment> copyAttachmentBytes(Authentication authentication, CommandMeta meta, Target source, Scope destination, Content file) {
+        if (file.size() > ArticleAttachmentService.MAX_BYTES) return Mono.error(new ArticleFailure(LIMIT_EXCEEDED));
+        var bytes = attachmentDownload.range(source, file, 0, file.size());
+        if (file.size() <= ArticleAttachmentService.INLINE_BYTES) {
+            if (file.size() > ArticleAttachmentService.packagedLimit(file.mediaType())) return Mono.error(new ArticleFailure(LIMIT_EXCEEDED));
+            var inline = file.storage().endsWith("_PARTS")
+                    ? bytes.publishOn(Schedulers.boundedElastic(), 1)
+                            .collect(() -> new ByteArrayOutputStream(Math.toIntExact(file.size())), ByteArrayOutputStream::writeBytes)
+                            .map(ByteArrayOutputStream::toByteArray)
+                    : bytes.single();
+            return inline.publishOn(Schedulers.boundedElastic()).flatMap(payload -> {
+                ArticleAttachmentService.inspect(file.mediaType(), payload);
+                return createAttachmentTicket(authentication, meta, destination, file.name(), file.mediaType(), payload.length,
+                        ContentDigests.sha256(payload)).flatMap(ticket -> completeAttachmentReady(authentication, meta,
+                        new Target(destination, ticket.value().id()), ticket.value(), payload, Mono.empty()));
+            }).map(CommandReceipt::value);
+        }
+        return Mono.usingWhen(Mono.fromCallable(ArticleUploadFile::create).subscribeOn(Schedulers.boundedElastic())
+                        .doOnDiscard(ArticleUploadFile.class, ArticleUploadFile::close),
+                staged -> bytes.concatMap(chunk -> Mono.fromCallable(() ->
+                                Files.write(staged.path(), chunk, StandardOpenOption.APPEND)).subscribeOn(Schedulers.boundedElastic()), 1)
+                        .then(Mono.defer(() -> createAttachmentTicket(authentication, meta, destination, file.name(), file.mediaType(),
+                                file.size(), file.digest())))
+                        .flatMap(ticket -> Mono.fromCallable(() -> {
+                            ArticleAttachmentService.validateStagedUpload(ticket.value(), staged);
+                            return ticket.value();
+                        }).subscribeOn(Schedulers.boundedElastic())).flatMap(ticket -> {
+                            var target = new Target(destination, ticket.id());
+                            return completeAttachmentReady(authentication, meta, target, ticket, null,
+                                    writeAttachmentParts(target, ticket, staged, meta));
+                        }),
+                staged -> Mono.fromRunnable(staged::close).subscribeOn(Schedulers.boundedElastic()).then())
+                .onErrorMap(IOException.class, failure -> new ArticleFailure(AUTHORITY_UNAVAILABLE)).map(CommandReceipt::value);
     }
 
     @Override

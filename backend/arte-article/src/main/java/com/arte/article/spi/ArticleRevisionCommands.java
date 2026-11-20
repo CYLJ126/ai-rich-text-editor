@@ -1,6 +1,7 @@
 package com.arte.article.spi;
 
 import com.arte.article.application.ArticleSharingService.Selection;
+import com.arte.article.application.ArticleAttachmentService.ClipboardAttachments;
 import com.arte.article.contract.ArticleOrganization.Exclusion;
 import com.arte.article.contract.ArticleOrganization.Recipient;
 import com.arte.article.contract.ArticleOrganization.RuleResult;
@@ -69,6 +70,9 @@ public interface ArticleRevisionCommands {
     Mono<Set<String>> remoteImageHosts(Authentication authentication, Scope scope);
 
     Mono<CommandReceipt<Attachment>> importRemoteImage(Authentication authentication, CommandMeta meta, Scope scope, String url, Image image);
+
+    Mono<ClipboardAttachments> copyAttachmentsForPaste(Authentication authentication, CommandMeta meta, Scope source,
+                                                      Target target, List<String> attachmentIds);
 
     Mono<CommandReceipt<Attachment>> createAttachmentTicket(Authentication authentication, CommandMeta meta, Scope scope,
                                                            String name, String mediaType, long size, String digest);
