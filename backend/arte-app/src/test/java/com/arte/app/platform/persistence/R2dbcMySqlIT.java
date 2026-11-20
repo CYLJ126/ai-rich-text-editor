@@ -3913,6 +3913,74 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveMarkdownBatchExportUsesRequestedOrderAndFixedRevisions() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                true, true, false, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-markdown-batch-tenant", RUN + "-markdown-batch-space");
+        try {
+            var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+            var exportRules = json.write(new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(),
+                    rules.personalCredentialsAllowed(), rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(),
+                    Set.of(com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE), rules.egressTypes(), rules.shareTargetKinds()));
+            seedRenameWorkspace(scope, subject, json)
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("tenant", scope.tenantId()).bind("rules", exportRules).then())
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", exportRules).then()).block(FIXTURE_DEADLINE);
+            String first = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-batch-first", RUN),
+                    scope, null, "首篇固定标题", ResourceAclIntegrationTest.articleDocument("旧版正文"))).block(DEADLINE).value().articleId();
+            String second = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-batch-second", RUN),
+                    scope, null, "第二篇标题", ResourceAclIntegrationTest.articleDocument("第二篇正文"))).block(DEADLINE).value().articleId();
+            service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-batch-change-head", RUN), scope, first, 1,
+                    ArticleContracts.SaveReason.MANUAL_SAVE, "首篇新标题", ResourceAclIntegrationTest.articleDocument("新版正文"))).block(DEADLINE);
+            var a = new com.arte.article.application.ArticleFileExchangeService.ExportSelection(first, 1);
+            var b = new com.arte.article.application.ArticleFileExchangeService.ExportSelection(second, 1);
+            var file = queries.exportMarkdownBatch(auth, scope, List.of(b, a)).block(DEADLINE);
+            assertEquals("articles.md", file.name());
+            assertEquals("text/markdown;charset=UTF-8", file.mediaType());
+            var body = new String(file.bytes(), StandardCharsets.UTF_8);
+            assertTrue(body.startsWith("# 第二篇标题\n\n"));
+            assertTrue(body.contains("第二篇正文"));
+            assertTrue(body.contains("\n\n---\n\n# 首篇固定标题\n\n"));
+            assertTrue(body.contains("旧版正文"));
+            assertFalse(body.contains("新版正文"));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.INVALID_DOCUMENT, assertThrows(ArticleFailure.class, () ->
+                    queries.exportMarkdownBatch(auth, scope, List.of(a, a))).code());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    queries.exportMarkdownBatch(auth, scope, List.of(b,
+                            new com.arte.article.application.ArticleFileExchangeService.ExportSelection(first, 99)))
+                            .block(DEADLINE)).code());
+            scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .bind("rules", json.write(new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(),
+                            rules.personalCredentialsAllowed(), rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(),
+                            Set.of(), rules.egressTypes(), rules.shareTargetKinds()))).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.POLICY_DENIED, assertThrows(PlatformException.class, () ->
+                    queries.exportMarkdownBatch(auth, scope, List.of(b, a)).block(DEADLINE)).getCode());
+        } finally {
+            var tenant = scope.tenantId();
+            db.sql("""
+                            DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                                (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                            """).bind("tenant", tenant).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_attachment_link",
+                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision", "arte_article_document"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
+                    .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void reactiveDeliveryPolicyKeepsTenantCeilingAndAtomicAudit() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

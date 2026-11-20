@@ -10,6 +10,7 @@ import com.arte.article.application.ArticleDeliveryService.DeliveryOption;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.application.ArticleDeliveryService.Preview;
 import com.arte.article.application.ArticleFileExchangeService;
+import com.arte.article.application.ArticleFileExchangeService.ExportSelection;
 import com.arte.article.application.ArticleFeedCursor;
 import com.arte.article.application.ArticleFeedCursor.CatalogCursor;
 import com.arte.article.application.ArticleTagAdapter;
@@ -106,6 +107,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -1041,6 +1043,33 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     public Mono<AttachmentDownload> attachmentDownload(Authentication authentication, Scope scope, String id, String articleId,
                                                        Long revision, String draftId) {
         return authenticated(authentication, principal -> articles.readAttachment(principal, scope, id, articleId, revision, draftId));
+    }
+
+    @Override
+    public Mono<Binary> exportMarkdownBatch(Authentication authentication, Scope scope, List<ExportSelection> items) {
+        ArticleFileExchangeService.validateBatchExport(items);
+        return displayRead(authentication, principal -> articles.displayWorkspaces(principal, Set.of(scope))
+                .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                .flatMap(snapshot -> {
+                    var output = new ByteArrayOutputStream();
+                    return Flux.fromIterable(items).concatMap(item ->
+                                    articles.requireExportInSnapshot(principal, new Target(scope, item.articleId()), snapshot), 1)
+                            .thenMany(Flux.fromIterable(items).concatMap(item ->
+                                    appendBatchRevision(output, new Target(scope, item.articleId()), item.revisionNo()), 1))
+                            .then(Mono.fromSupplier(() -> ArticleFileExchangeService.markdownBatchFile(output)));
+                }));
+    }
+
+    private Mono<Void> appendBatchRevision(ByteArrayOutputStream output, Target target, long revision) {
+        return scoped(target, """
+                        SELECT metadata_snapshot, canonical_json FROM arte_article_revision
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
+                        """).bind("revision", revision).map((row, metadata) ->
+                        Map.entry(row.get("metadata_snapshot", String.class), row.get("canonical_json", String.class))).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .publishOn(Schedulers.boundedElastic()).doOnNext(content -> ArticleFileExchangeService.appendMarkdownExport(output,
+                        ArticleJdbcStore.readRevisionMetadata(content.getKey()).title(), content.getValue())).then();
     }
 
     @Override

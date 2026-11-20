@@ -403,9 +403,9 @@ public class ArticleCollaborationController {
     }
 
     @PostMapping("/exports/markdown-batch")
-    public ResponseEntity<byte[]> exportMarkdownBatch(@RequestBody BatchMarkdownExport body) {
-        Binary file = tx.required(() -> files.exportMarkdownBatch(actors.currentActorInTransaction(), body.scope(), list(body.items())));
-        return ArticleBinaryResponse.file(file, null, true);
+    public Mono<ResponseEntity<byte[]>> exportMarkdownBatch(Authentication authentication, @RequestBody BatchMarkdownExport body) {
+        return queries.exportMarkdownBatch(authentication, body.scope(), list(body.items()))
+                .map(file -> ArticleBinaryResponse.file(file, null, true));
     }
 
     /** 为固定修订登记导出任务。 */

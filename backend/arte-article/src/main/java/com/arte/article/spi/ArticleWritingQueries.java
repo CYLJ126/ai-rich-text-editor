@@ -5,6 +5,7 @@ import com.arte.article.application.ArticleDeliveryService.DeliveryOption;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.application.ArticleDeliveryService.Preview;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
+import com.arte.article.application.ArticleFileExchangeService.ExportSelection;
 import com.arte.article.application.ArticleSharingService.RuleStatus;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.Comment;
@@ -114,6 +115,7 @@ public interface ArticleWritingQueries {
     Mono<Personal> personal(Authentication authentication, Target target);
     Mono<AttachmentDownload> attachmentDownload(Authentication authentication, Scope scope, String id, String articleId,
                                                 Long revision, String draftId);
+    Mono<Binary> exportMarkdownBatch(Authentication authentication, Scope scope, List<ExportSelection> items);
     Mono<Export> exportStatus(Authentication authentication, Scope scope, String id);
     Mono<Binary> exportDownload(Authentication authentication, Scope scope, String id);
     Mono<Preview> deliveryPreview(Authentication authentication, Container source, DeliveryKind kind, DeliveryMode mode,

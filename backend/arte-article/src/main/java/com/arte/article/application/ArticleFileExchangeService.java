@@ -280,24 +280,39 @@ public final class ArticleFileExchangeService {
     }
 
     public Binary exportMarkdownBatch(TrustedActor actor, Scope scope, List<ExportSelection> items) {
-        if (items.isEmpty() || items.size() > 50
-                || items.stream().map(ExportSelection::articleId).distinct().count() != items.size()) {
-            throw new ArticleFailure(INVALID_DOCUMENT);
-        }
+        validateBatchExport(items);
         return guard.inCurrentTransaction(actor, items.stream()
                 .flatMap(item -> exportGates(new Target(scope, item.articleId())).stream()).toList(), () -> {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             for (ExportSelection item : items) {
                 var source = revision(new Target(scope, item.articleId()), item.revisionNo()).view();
-                String title = source.summary().title().replaceAll("\\R", " ");
-                String section = (bytes.size() == 0 ? "" : "\n\n---\n\n") + "# " + ArticlePortableDocument.escape(title)
-                        + "\n\n" + ArticlePortableDocument.markdown(source.document().canonicalJson());
-                byte[] part = section.getBytes(StandardCharsets.UTF_8);
-                if (bytes.size() + part.length > MAX_BYTES) throw new ArticleFailure(LIMIT_EXCEEDED);
-                bytes.writeBytes(part);
+                appendMarkdownExport(bytes, source.summary().title(), source.document().canonicalJson());
             }
-            return new Binary("articles.md", "text/markdown;charset=UTF-8", bytes.toByteArray());
+            return markdownBatchFile(bytes);
         });
+    }
+
+    /** 校验批量导出条目数量和文章去重。 */
+    public static void validateBatchExport(List<ExportSelection> items) {
+        if (items.isEmpty() || items.size() > 50
+                || items.stream().map(ExportSelection::articleId).distinct().count() != items.size()) {
+            throw new ArticleFailure(INVALID_DOCUMENT);
+        }
+    }
+
+    /** 追加固定修订的 Markdown 并执行既有总字节限制。 */
+    public static void appendMarkdownExport(ByteArrayOutputStream bytes, String title, String canonical) {
+        String lineTitle = title.replaceAll("\\R", " ");
+        String section = (bytes.size() == 0 ? "" : "\n\n---\n\n") + "# " + ArticlePortableDocument.escape(lineTitle)
+                + "\n\n" + ArticlePortableDocument.markdown(canonical);
+        byte[] part = section.getBytes(StandardCharsets.UTF_8);
+        if (bytes.size() + part.length > MAX_BYTES) throw new ArticleFailure(LIMIT_EXCEEDED);
+        bytes.writeBytes(part);
+    }
+
+    /** 完成批量 Markdown 文件的媒体类型和名称。 */
+    public static Binary markdownBatchFile(ByteArrayOutputStream bytes) {
+        return new Binary("articles.md", "text/markdown;charset=UTF-8", bytes.toByteArray());
     }
 
     private ArticleMarkdownArchive.Parsed markdownArchive(byte[] bytes) {
