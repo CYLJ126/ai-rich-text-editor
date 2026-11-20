@@ -87,6 +87,7 @@ import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.GrantRecipient;
 import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
+import com.arte.core.pojo.access.ResourceAccessCommands.ChangeVisibility;
 import com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceAccess;
@@ -131,6 +132,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -862,17 +864,20 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         return Flux.fromIterable(actions).concatMap(action -> {
             var grant = new ResourceGrant(ids.nextId(), ref, recipient, action, GrantStateEnum.ACTIVE, command.expiresAt(), source,
                     operation, identity.actorSubjectId(), PlatformTimes.businessNow(clock), 0);
-            return written(database.sql("""
-                            INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
-                            VALUES (:id, :key, :source, :payload, 0)
-                            """).bind("id", grant.id()).bind("key", PlatformJson.resourceKey(ref)).bind("source", PlatformJson.resourceGrantSourceKey(grant))
-                            .bind("payload", json.write(grant)), command.meta())
-                    .onErrorMap(DuplicateKeyException.class, ignored -> resourceError(PlatformErrorCodeEnum.VERSION_CONFLICT))
-                    .thenReturn(DefaultResourceAccessService.view(grant));
+            return insertGrant(grant, command.meta()).thenReturn(DefaultResourceAccessService.view(grant));
         }, 1).collectList().flatMap(grants ->
                 changeResourceAcl(target, ref, identity, command.meta(), snapshot, operation, accepted, "resource:granted")
                         .flatMap(version -> save(identity, digest, command.meta(), operation, accepted, "resource:grant:v1",
                                 new GrantResult(grants, version), version)));
+    }
+
+    private Mono<Void> insertGrant(ResourceGrant grant, CommandMeta meta) {
+        return written(database.sql("""
+                        INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                        VALUES (:id, :key, :source, :payload, 0)
+                        """).bind("id", grant.id()).bind("key", PlatformJson.resourceKey(grant.resource()))
+                .bind("source", PlatformJson.resourceGrantSourceKey(grant)).bind("payload", json.write(grant)), meta)
+                .onErrorMap(DuplicateKeyException.class, ignored -> resourceError(PlatformErrorCodeEnum.VERSION_CONFLICT));
     }
 
     private Mono<CommandReceipt<GrantResult>> replayGrant(StoredCommandReceipt stored, ResourceRef ref, String digest, CommandMeta meta) {
@@ -958,6 +963,71 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
             return Mono.error(resourceError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
         }
         return replayed(stored, (Void) null);
+    }
+
+    @Override
+    public Mono<CommandReceipt<AccessView>> changeShareVisibility(Authentication auth, ChangeVisibility command) {
+        var meta = command.meta();
+        var scope = command.scope();
+        var ref = command.resource();
+        var target = new Target(scope, ref.resourceId());
+        String digest = DefaultCommandExecutor.digest(DefaultResourceAccessService.changeVisibilityFields(command));
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "resource:visibility", meta.operationKey());
+            return access.currentWorkspace(principal, scope).flatMap(snapshot -> access.requireResourceAction(principal, snapshot, ref, RESOURCE_ACCESS_MANAGE)
+                    .then(receipts.findCurrent(identity)).flatMap(saved -> replayVisibility(saved, ref, digest, meta))
+                    .switchIfEmpty(Mono.defer(() -> access.currentResourceAccess(scope, ref)
+                            .filter(root -> root.aclVersion() == command.expectedAclVersion())
+                            .switchIfEmpty(Mono.error(() -> resourceError(PlatformErrorCodeEnum.VERSION_CONFLICT)))
+                            .flatMap(root -> applyVisibility(principal, snapshot, target, command, identity, digest)))));
+        }));
+    }
+
+    private Mono<CommandReceipt<AccessView>> applyVisibility(Principal principal, WorkspaceSnapshot snapshot, Target target,
+                                                             ChangeVisibility command, CommandIdentity identity, String digest) {
+        var meta = command.meta();
+        var ref = command.resource();
+        var accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        var seen = new HashMap<GrantTarget, Set<Action>>();
+        return Flux.fromIterable(command.sharedGrants()).concatMap(shared -> grantTarget(snapshot, shared.recipient(), Map.of(), shared.expiresAt())
+                        .flatMapMany(recipient -> Flux.fromIterable(shared.actions()).concatMap(action -> {
+                            var definition = ACTIONS.find(action).orElseThrow(() -> resourceError(PlatformErrorCodeEnum.UNKNOWN_ACTION));
+                            if (!definition.resourceTypes().contains(ref.type()) || !definition.shareDelegable()) {
+                                return Mono.error(resourceError(PlatformErrorCodeEnum.ACCESS_DENIED));
+                            }
+                            return access.requireResourceAction(principal, snapshot, ref, action).then(Mono.fromSupplier(() -> {
+                                if (!seen.computeIfAbsent(recipient, ignored -> new HashSet<>()).add(action)) {
+                                    throw resourceError(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+                                }
+                                return new ResourceGrant(ids.nextId(), ref, recipient, action, GrantStateEnum.ACTIVE, shared.expiresAt(),
+                                        GrantSourceEnum.SHARE, ResourceAclSupport.VISIBILITY_SOURCE + operation, principal.subjectId(),
+                                        PlatformTimes.businessNow(clock), 0);
+                            }));
+                        }, 1)), 1).collectList().flatMap(pending -> access.grants(ref).flatMapMany(Flux::fromIterable)
+                        .filter(grant -> grant.state() == GrantStateEnum.ACTIVE && grant.source() == GrantSourceEnum.SHARE
+                                && grant.sourceOperationId().startsWith(ResourceAclSupport.VISIBILITY_SOURCE))
+                        .concatMap(grant -> revokeRecord(grant, meta), 1)
+                        .thenMany(Flux.fromIterable(pending).concatMap(grant -> insertGrant(grant, meta), 1)).then())
+                .then(Mono.defer(() -> access.advanceResourceAcl(command.scope(), ref, command.visibility())))
+                .flatMap(version -> publishResourceAclChange(target, ref, identity, meta, snapshot, operation, accepted, "resource:visibility:changed", version)
+                        .then(access.currentResourceAccess(command.scope(), ref))
+                        .flatMap(root -> save(identity, digest, meta, operation, accepted, "resource:access:v1",
+                                DefaultResourceAccessService.view(root), version)));
+    }
+
+    private static Mono<CommandReceipt<AccessView>> replayVisibility(StoredCommandReceipt stored, ResourceRef ref, String digest, CommandMeta meta) {
+        if (!stored.requestDigest().equals(digest)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        var receipt = stored.receipt();
+        if (!"resource:access:v1".equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof AccessView value) || !value.resource().equals(ref) || value.aclVersion() != receipt.resultVersion()) {
+            return Mono.error(resourceError(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        }
+        return replayed(stored, value);
     }
 
     private static PlatformException resourceError(PlatformErrorCodeEnum code) {
@@ -1690,11 +1760,15 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private Mono<Long> changeResourceAcl(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
                                           WorkspaceSnapshot snapshot, String operation, Instant now, String event) {
         return access.advanceResourceAcl(target.scope(), ref).flatMap(aclVersion ->
-                        bumpWorkspaceAccess(snapshot, meta)
-                                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event,
-                                        1, aclVersion, now, Map.of("resourceType", ref.type().value(), "resourceId", target.articleId(), "operationId", operation)))))
-                                .then(Mono.defer(() -> audit(target, identity.actorSubjectId(), event, operation, now, meta)))
-                                .thenReturn(aclVersion));
+                publishResourceAclChange(target, ref, identity, meta, snapshot, operation, now, event, aclVersion).thenReturn(aclVersion));
+    }
+
+    private Mono<Void> publishResourceAclChange(Target target, ResourceRef ref, CommandIdentity identity, CommandMeta meta,
+                                                WorkspaceSnapshot snapshot, String operation, Instant now, String event, long aclVersion) {
+        return bumpWorkspaceAccess(snapshot, meta)
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event,
+                        1, aclVersion, now, Map.of("resourceType", ref.type().value(), "resourceId", target.articleId(), "operationId", operation)))))
+                .then(Mono.defer(() -> audit(target, identity.actorSubjectId(), event, operation, now, meta)));
     }
 
     @Override

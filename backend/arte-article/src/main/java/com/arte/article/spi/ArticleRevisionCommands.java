@@ -31,8 +31,10 @@ import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
+import com.arte.core.pojo.access.ResourceAccessCommands.ChangeVisibility;
 import com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
+import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
 import com.arte.core.pojo.collection.CollectionMemberChange;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -60,6 +62,8 @@ public interface ArticleRevisionCommands {
     Mono<CommandReceipt<GrantResult>> grantShare(Authentication authentication, GrantResource command);
 
     Mono<CommandReceipt<Void>> revokeShare(Authentication authentication, RevokeGrant command, boolean own);
+
+    Mono<CommandReceipt<AccessView>> changeShareVisibility(Authentication authentication, ChangeVisibility command);
 
     Mono<CommandReceipt<Folder>> createFolder(Authentication authentication, CommandMeta meta, Scope scope, String name, String parentId, long rank);
 

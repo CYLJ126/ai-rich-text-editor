@@ -1346,6 +1346,35 @@ class R2dbcMySqlIT {
             assertEquals(Set.of(PlatformActions.ARTICLE_READ, PlatformActions.ARTICLE_COMMENT),
                     queries.ownShareGrants(otherAuth, sharingTarget).block(DEADLINE).grants().stream()
                             .map(com.arte.core.pojo.access.ResourceAccessViews.GrantView::action).collect(java.util.stream.Collectors.toSet()));
+            var visibilityGrant = new com.arte.core.pojo.access.VisibilityGrant(
+                    new com.arte.core.pojo.access.GrantRecipient.Space(scope), Set.of(PlatformActions.ARTICLE_READ), null);
+            var visibility = new com.arte.core.pojo.access.ResourceAccessCommands.ChangeVisibility(
+                    new CommandMeta(RUN + "-make-shared", RUN), scope, ref, 3, ResourceVisibilityEnum.SPACE_SHARED, List.of(visibilityGrant));
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    service.changeShareVisibility(otherAuth, visibility).block(DEADLINE)).getCode());
+            assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, assertThrows(PlatformException.class, () ->
+                    service.changeShareVisibility(auth, new com.arte.core.pojo.access.ResourceAccessCommands.ChangeVisibility(
+                            visibility.meta(), scope, ref, 3, ResourceVisibilityEnum.SPACE_SHARED,
+                            List.of(visibilityGrant, visibilityGrant))).block(DEADLINE)).getCode());
+            assertEquals("visibility rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.changeShareVisibility(auth, visibility).then(Mono.error(new IllegalStateException("visibility rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(3L, queries.shareAccess(auth, sharingTarget).block(DEADLINE).aclVersion());
+            var modeChanged = service.changeShareVisibility(auth, visibility).block(DEADLINE);
+            assertEquals(ResourceVisibilityEnum.SPACE_SHARED, modeChanged.value().visibility());
+            assertEquals(4L, modeChanged.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.changeShareVisibility(auth, visibility).block(DEADLINE).delivery());
+            String visibilityGrantId = queries.shareGrants(auth, sharingTarget, new PageQuery(1, 100), false).block(DEADLINE).records().stream()
+                    .filter(grant -> grant.source() == GrantSourceEnum.SHARE && grant.state() == GrantStateEnum.ACTIVE).findFirst().orElseThrow().id();
+            var explicit = new com.arte.core.pojo.access.ResourceAccessCommands.ChangeVisibility(
+                    new CommandMeta(RUN + "-make-explicit", RUN), scope, ref, 4, ResourceVisibilityEnum.EXPLICIT, List.of());
+            assertEquals(5L, service.changeShareVisibility(auth, explicit).block(DEADLINE).resultVersion());
+            assertEquals(ResourceVisibilityEnum.EXPLICIT, queries.shareAccess(auth, sharingTarget).block(DEADLINE).visibility());
+            assertTrue(queries.shareGrants(auth, sharingTarget, new PageQuery(1, 100), false).block(DEADLINE).records().stream()
+                    .anyMatch(grant -> grant.id().equals(visibilityGrantId) && grant.state() == GrantStateEnum.REVOKED));
+            assertEquals(Set.of(PlatformActions.ARTICLE_READ, PlatformActions.ARTICLE_COMMENT),
+                    queries.ownShareGrants(otherAuth, sharingTarget).block(DEADLINE).grants().stream()
+                            .map(com.arte.core.pojo.access.ResourceAccessViews.GrantView::action).collect(java.util.stream.Collectors.toSet()));
             settings.requestAccess(otherAuth, requestAccess).block(DEADLINE);
             assertTrue(settings.inbox(auth, scope).block(DEADLINE).isEmpty());
             service.updatePersonal(otherAuth, new CommandMeta(RUN + "-feed-favorite", RUN), target, true).block(DEADLINE);

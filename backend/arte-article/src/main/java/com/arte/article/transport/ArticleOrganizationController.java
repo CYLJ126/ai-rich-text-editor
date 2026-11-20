@@ -9,7 +9,6 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
-import com.arte.core.api.access.ResourceAccessService;
 import com.arte.core.enums.access.ResourceVisibilityEnum;
 import com.arte.core.enums.collection.CollectionMemberOperation;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
@@ -45,19 +44,17 @@ public class ArticleOrganizationController {
 
     private final ArticleOrganizationService organization;
     private final ArticleSharingService sharing;
-    private final ResourceAccessService acl;
     private final ArticleActorResolver actors;
     private final JdbcTransactionRunner tx;
     private final ArticleWritingQueries queries;
     private final ArticleRevisionCommands revisions;
 
     public ArticleOrganizationController(ArticleOrganizationService organization,
-                                         ArticleSharingService sharing, ResourceAccessService acl,
+                                         ArticleSharingService sharing,
                                          ArticleActorResolver actors, JdbcTransactionRunner tx, ArticleWritingQueries queries,
                                          ArticleRevisionCommands revisions) {
         this.organization = organization;
         this.sharing = sharing;
-        this.acl = acl;
         this.actors = actors;
         this.tx = tx;
         this.queries = queries;
@@ -333,13 +330,15 @@ public class ArticleOrganizationController {
 
     /** 批量调整文章可见范围。 */
     @PostMapping("/sharing/visibility")
-    public ResultContext<?> visibility(@RequestHeader("Idempotency-Key") String key, @RequestBody VisibilityInput body) {
+    public Mono<ResultContext<?>> visibility(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
+                                              @RequestBody VisibilityInput body) {
         Container target = checked(body.target());
         List<VisibilityGrant> shared = list(body.grants()).stream()
                 .map(item -> new VisibilityGrant(recipient(target.scope(), item.recipient()),
                         item.actions(), item.expiresAt())).toList();
-        return mutate(actor -> acl.changeVisibility(actor, new ResourceAccessCommands.ChangeVisibility(meta(key), target.scope(),
-                target.resource(), required(body.expectedAclVersion()), ResourceVisibilityEnum.valueOf(body.visibility()), shared)));
+        var command = new ResourceAccessCommands.ChangeVisibility(meta(key), target.scope(), target.resource(), required(body.expectedAclVersion()),
+                ResourceVisibilityEnum.valueOf(body.visibility()), shared);
+        return revisions.changeShareVisibility(authentication, command).map(ResultContext::success);
     }
 
     /** 读取文章当前的访问限制。 */

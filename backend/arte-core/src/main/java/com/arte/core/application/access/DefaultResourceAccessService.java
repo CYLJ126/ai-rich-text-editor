@@ -439,13 +439,8 @@ public final class DefaultResourceAccessService implements ResourceAccessService
     @Override
     public CommandReceipt<ResourceAccessViews.AccessView> changeVisibility(TrustedActor actor, ResourceAccessCommands.ChangeVisibility command) {
         if (command.resource().type().equals(BUDGET_ACCOUNT)) throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
-        List<String> fields = fields(command.scope(), command.resource(), command.expectedAclVersion());
-        fields.add(command.visibility().name());
-        // 列表次序不是语义；排序后的每项仍按长度前缀展开，保留重复项用于明确拒绝。
-        command.sharedGrants().stream().sorted(Comparator.comparing(g -> DefaultCommandExecutor.digest(visibilityFields(g))))
-                .forEach(g -> fields.addAll(visibilityFields(g)));
         return commands.execute(actor, command.meta(), commandScope(command.scope()), "resource:visibility", "resource:access:v1",
-                ResourceAccessViews.AccessView.class, fields, () -> lock(actor, command.scope(), null),
+                ResourceAccessViews.AccessView.class, changeVisibilityFields(command), () -> lock(actor, command.scope(), null),
                 value -> {
                     // 确认重放的访问配置对应本次请求的资源。
                     if (!value.resource().equals(command.resource())) {
@@ -495,6 +490,14 @@ public final class DefaultResourceAccessService implements ResourceAccessService
                     bump(actor, command.scope(), next, "resource:visibility:changed", operation);
                     return new DefaultCommandExecutor.Result<>(view(next), next.aclVersion());
                 });
+    }
+
+    public static List<String> changeVisibilityFields(ResourceAccessCommands.ChangeVisibility command) {
+        List<String> fields = fields(command.scope(), command.resource(), command.expectedAclVersion());
+        fields.add(command.visibility().name());
+        command.sharedGrants().stream().sorted(Comparator.comparing(g -> DefaultCommandExecutor.digest(visibilityFields(g))))
+                .forEach(g -> fields.addAll(visibilityFields(g)));
+        return fields;
     }
 
     private void lock(TrustedActor actor, Scope scope, GrantRecipient recipient) {

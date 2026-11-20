@@ -88,9 +88,8 @@ class ArticleOrganizationConfiguration {
     @Bean
     ArticleOrganizationController articleOrganizationController(ArticleOrganizationService organization,
                                                                 ArticleSharingService sharing,
-                                                                ResourceAccessService acl,
                                                                 ArticleActorResolver actors, ArticlePersistenceContext context,
                                                                 ArticleWritingQueries queries, ArticleRevisionCommands revisions) {
-        return new ArticleOrganizationController(organization, sharing, acl, actors, context.transactions(), queries, revisions);
+        return new ArticleOrganizationController(organization, sharing, actors, context.transactions(), queries, revisions);
     }
 }

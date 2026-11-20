@@ -11,6 +11,7 @@ import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnaps
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.access.GrantSourceEnum;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
+import com.arte.core.enums.access.ResourceVisibilityEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.Action;
@@ -149,9 +150,14 @@ final class R2dbcArticleWriteAccess {
     }
 
     Mono<Long> advanceResourceAcl(Scope scope, ResourceRef resource) {
+        return advanceResourceAcl(scope, resource, null);
+    }
+
+    Mono<Long> advanceResourceAcl(Scope scope, ResourceRef resource, ResourceVisibilityEnum visibility) {
         return currentAcl(scope, resource)
                 .flatMap(current -> {
-                    var next = new ResourceAccess(resource, current.ownership(), current.visibility(), Math.incrementExact(current.aclVersion()));
+                    var mode = visibility == null ? current.visibility() : visibility;
+                    var next = new ResourceAccess(resource, current.ownership(), mode, Math.incrementExact(current.aclVersion()));
                     return database.sql("""
                                     UPDATE arte_platform_resource_access SET payload = :payload, acl_version = :next
                                     WHERE resource_key = :key AND acl_version = :expected
