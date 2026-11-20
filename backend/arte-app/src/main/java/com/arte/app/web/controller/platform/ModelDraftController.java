@@ -18,6 +18,7 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.Scope;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.ObjectProvider;
@@ -68,11 +69,11 @@ public class ModelDraftController {
     }
 
     @Autowired
-    public ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator,
-                                R2dbcModelAclOperations reactiveModels, ModelCredentialCipher credentialCipher, ObjectProvider<ModelGateway> gateways,
+    public ModelDraftController(ModelConnectionValidator validator, R2dbcModelAclOperations reactiveModels,
+                                ModelCredentialCipher credentialCipher, ObjectProvider<ModelGateway> gateways,
                                 R2dbcModelValidationService reactiveValidation,
                                 @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
-        this(executor, service, validator, null, reactiveModels, credentialCipher, gateways, reactiveValidation, publicationEnabled);
+        this(null, null, validator, null, reactiveModels, credentialCipher, gateways, reactiveValidation, publicationEnabled);
     }
 
     private ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator,
@@ -192,17 +193,26 @@ public class ModelDraftController {
         var scope = request.scope();
         var ref = ModelResourcePayload.ref(scope, request.resourceId());
         var command = meta(key, http);
+        ModelGateway gateway = reactiveValidation == null ? null : gateways.getIfAvailable();
         Mono<CommandReceipt<Validation>> accepted = reactiveValidation == null
                 ? executor.call(auth, actor -> service.requestValidation(actor, command, scope, ref, request.draftVersion(), request.credentialVersion()))
-                : reactiveValidation.request(auth, command, scope, ref, request.draftVersion(), request.credentialVersion(), gateways.getIfAvailable());
-        return accepted.flatMap(receipt ->
-                executor.call(auth, actor -> service.claimValidation(actor, request.scope(), receipt.value().id())).flatMap(probe -> {
-                    // 领取事务已经提交；网络探测期间不持有数据库锁。
-                    Mono<Validation> result = probe.map(value -> validator.validate(value).switchIfEmpty(Mono.just(new ProbeResult(false, "REMOTE_UNAVAILABLE")))
-                            .onErrorReturn(new ProbeResult(false, "REMOTE_UNAVAILABLE"))
-                            .flatMap(r -> executor.call(auth, actor -> service.completeValidation(actor, request.scope(), receipt.value().id(), r)))).orElseGet(() -> executor.call(auth, actor -> service.validation(actor, request.scope(), receipt.value().id())));
-                    return result.map(v -> ok(new ValidationResponse(PlatformHttpViews.receipt(receipt, ValidationView::from), ValidationView.from(v)), locale));
-                }));
+                : reactiveValidation.request(auth, command, scope, ref, request.draftVersion(), request.credentialVersion(), gateway);
+        return accepted.flatMap(receipt -> {
+            String id = receipt.value().id();
+            Mono<Probe> claimed = reactiveValidation == null
+                    ? executor.call(auth, actor -> service.claimValidation(actor, scope, id)).flatMap(Mono::justOrEmpty)
+                    : reactiveValidation.claim(auth, scope, id, credentialCipher, gateway);
+            return claimed.flatMap(probe -> {
+                        // 领取事务已提交，探测随后在事务外执行。
+                        var unavailable = new ProbeResult(false, "REMOTE_UNAVAILABLE");
+                        return validator.validate(probe).defaultIfEmpty(unavailable).onErrorReturn(unavailable)
+                                .flatMap(result -> reactiveValidation == null
+                                        ? executor.call(auth, actor -> service.completeValidation(actor, scope, id, result))
+                                        : reactiveValidation.complete(auth, scope, id, result, gateway));
+                    })
+                    .switchIfEmpty(Mono.defer(() -> validationStatus(auth, scope, id, gateway)))
+                    .map(value -> ok(new ValidationResponse(PlatformHttpViews.receipt(receipt, ValidationView::from), ValidationView.from(value)), locale));
+        });
     }
 
     /**
@@ -210,7 +220,13 @@ public class ModelDraftController {
      */
     @PostMapping("/getModelValidation")
     public Mono<ResultContext<ValidationView>> validation(Authentication auth, @Valid @RequestBody ValidationRequest request, Locale locale) {
-        return executor.call(auth, actor -> service.validation(actor, request.scope(), request.validationId())).map(v -> ok(ValidationView.from(v), locale));
+        ModelGateway gateway = reactiveValidation == null ? null : gateways.getIfAvailable();
+        return validationStatus(auth, request.scope(), request.validationId(), gateway).map(value -> ok(ValidationView.from(value), locale));
+    }
+
+    private Mono<Validation> validationStatus(Authentication auth, Scope scope, String id, ModelGateway gateway) {
+        return reactiveValidation == null ? executor.call(auth, actor -> service.validation(actor, scope, id))
+                : reactiveValidation.status(auth, scope, id, gateway);
     }
 
     private static CommandMeta meta(String key, HttpServletRequest http) {

@@ -535,7 +535,7 @@ public final class R2dbcModelAclOperations {
                 credential.version(), credential.responsibleSubjectId().equals(subject), credential.kind().name());
     }
 
-    private Mono<ModelDrafts.Credential> currentCredential(Scope scope, ResourceRef ref) {
+    Mono<ModelDrafts.Credential> currentCredential(Scope scope, ResourceRef ref) {
         return database.sql("SELECT payload, version FROM arte_ai_model_credential WHERE resource_key = :key FOR UPDATE")
                 .bind("key", resourceKey(ref)).map((row, metadata) -> {
                     var credential = json.read(row.get("payload", String.class), ModelDrafts.Credential.class);
