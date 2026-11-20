@@ -36,10 +36,12 @@ import com.arte.article.contract.ArticleGovernance.NoticeView;
 import com.arte.article.contract.ArticleGovernance.Profile;
 import com.arte.article.contract.ArticleGovernance.RequestReview;
 import com.arte.article.contract.ArticleGovernance.Review;
+import com.arte.article.contract.ArticleGovernance.ReviewAction;
 import com.arte.article.contract.ArticleGovernance.ReviewNote;
 import com.arte.article.contract.ArticleGovernance.ReviewState;
 import com.arte.article.contract.ArticleGovernance.ReviewView;
 import com.arte.article.contract.ArticleGovernance.Template;
+import com.arte.article.contract.ArticleGovernance.UpdateReview;
 import com.arte.article.contract.ArticleGovernance.UseTemplate;
 import com.arte.article.contract.ArticleGovernance.WorkspaceTerms;
 import com.arte.article.contract.ArticleGovernance.WritingSettings;
@@ -93,6 +95,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -461,15 +464,18 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                         SELECT id, revision_no, requester, reviewer, instruction, state, version, updated_at
                         FROM arte_article_review WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article
                         ORDER BY updated_at DESC, id LIMIT :limit
-                        """).bind("limit", REVIEW_PAGE_SIZE).map((row, metadata) -> new Review(row.get("id", String.class),
-                        new Fixed(target, row.get("revision_no", Long.class), null), row.get("requester", String.class),
-                        row.get("reviewer", String.class), row.get("instruction", String.class), ReviewState.valueOf(row.get("state", String.class)),
-                        row.get("version", Long.class), row.get("updated_at", Instant.class)))
+                        """).bind("limit", REVIEW_PAGE_SIZE).map((row, metadata) -> review(target, row))
                 .all().collectList().flatMapMany(Flux::fromIterable).filter(review ->
                         editable || subject.equals(review.requester()) || subject.equals(review.reviewer()))
                 .concatMap(review -> eligibleReviewer(review.reviewer(), target).flatMap(eligible ->
                         reviewNotes(review.id()).map(notes -> new ReviewView(review, review.fixed().revisionNo() == revision, eligible, notes))), 1)
                 .collectList().map(List::copyOf);
+    }
+
+    private static Review review(Target target, Row row) {
+        return new Review(row.get("id", String.class), new Fixed(target, row.get("revision_no", Long.class), null),
+                row.get("requester", String.class), row.get("reviewer", String.class), row.get("instruction", String.class),
+                ReviewState.valueOf(row.get("state", String.class)), row.get("version", Long.class), row.get("updated_at", Instant.class));
     }
 
     private Mono<List<ReviewNote>> reviewNotes(String review) {
@@ -483,11 +489,14 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     }
 
     private Mono<Boolean> eligibleReviewer(String subject, Target target) {
-        var principal = new Principal(subject, PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE);
-        return identities.displayName(subject).flatMap(ignored -> access.displaySnapshot(principal, target.scope())
+        return activeSubject(subject).flatMap(principal -> access.displaySnapshot(principal, target.scope())
                         .flatMap(snapshot -> articleAccess.requireActionsInSnapshot(principal, target, snapshot,
                                 List.of(ARTICLE_READ, ARTICLE_COMMENT)).thenReturn(true)))
                 .onErrorResume(R2dbcArticleWritingSettingsCommands::visibilityFailure, ignored -> Mono.just(false)).defaultIfEmpty(false);
+    }
+
+    private Mono<Principal> activeSubject(String subject) {
+        return identities.displayName(subject).map(ignored -> new Principal(subject, PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE));
     }
 
     @Override
@@ -525,6 +534,95 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                 .then(Mono.defer(() -> muted(target.scope(), reviewer).filter(muted -> !muted)
                         .flatMap(ignored -> notice(reviewer, target, NoticeKind.REVIEW_REQUEST, id, operation))))
                 .thenReturn(new Changed(id, 1));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Changed>> updateReview(Authentication authentication, CommandMeta meta, UpdateReview input) {
+        ArticleContracts.resourceId(input.id());
+        var action = Objects.requireNonNull(input.action());
+        String note = ArticleGovernanceService.normalizeReviewNote(input.note(), action);
+        if (action == ReviewAction.REASSIGN) {
+            PlatformChecks.id(input.reviewer(), "reviewer");
+            return transactions.required(() -> identities.requireCurrentActor(authentication, input.reviewer()).flatMap(pair ->
+                    updateReview(pair.current().actor().principal(), meta, input, note, true, requireReviewer(pair, input.target()))));
+        }
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current ->
+                updateReview(current.actor().principal(), meta, input, note, action == ReviewAction.CANCEL, Mono.empty())));
+    }
+
+    private Mono<CommandReceipt<Changed>> updateReview(Principal principal, CommandMeta meta, UpdateReview input, String note,
+                                                       boolean managing, Mono<Void> reviewerPermission) {
+        var target = input.target();
+        return articleAccess.requireActions(principal, target, List.of(ARTICLE_READ, managing ? ARTICLE_EDIT : ARTICLE_COMMENT))
+                .then(Mono.defer(() -> executeChange(principal, meta, target, "article:review:update", "article:review:changed",
+                        input, input.id(), operation -> currentReview(target, input.id()).flatMap(previous ->
+                                updateReview(principal, input, note, managing, previous, reviewerPermission, operation)))));
+    }
+
+    private Mono<Review> currentReview(Target target, String id) {
+        return article(target, """
+                        SELECT id, revision_no, requester, reviewer, instruction, state, version, updated_at
+                        FROM arte_article_review WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article AND id = :id
+                        FOR UPDATE
+                        """).bind("id", id).map((row, metadata) -> review(target, row)).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private Mono<Changed> updateReview(Principal principal, UpdateReview input, String note, boolean managing, Review previous,
+                                       Mono<Void> reviewerPermission, String operation) {
+        String subject = principal.subjectId();
+        var action = input.action();
+        boolean comment = action == ReviewAction.COMMENT;
+        if (!managing && !subject.equals(previous.reviewer()) && (!comment || !subject.equals(previous.requester()))) {
+            return Mono.error(new ArticleFailure(ACCESS_DENIED));
+        }
+        if (previous.version() != input.version() || previous.state() == ReviewState.CANCELLED
+                || !comment && previous.state() != ReviewState.REQUESTED && previous.state() != ReviewState.CHANGES_REQUESTED) {
+            return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+        }
+        boolean reassign = action == ReviewAction.REASSIGN;
+        String reviewer = reassign ? input.reviewer() : previous.reviewer();
+        if (reassign && previous.requester().equals(reviewer)) {
+            return Mono.error(new IllegalArgumentException("Reviewer cannot be the requester"));
+        }
+        var state = switch (action) {
+            case APPROVE -> ReviewState.APPROVED;
+            case REQUEST_CHANGES -> ReviewState.CHANGES_REQUESTED;
+            case CANCEL -> ReviewState.CANCELLED;
+            case REASSIGN -> ReviewState.REQUESTED;
+            case COMMENT -> previous.state();
+        };
+        var target = input.target();
+        long version = Math.incrementExact(previous.version());
+        var update = article(target, """
+                        UPDATE arte_article_review SET reviewer = :reviewer, state = :state, version = :next, updated_at = :now
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article
+                          AND id = :id AND version = :previous
+                        """).bind("reviewer", reviewer).bind("state", state.name()).bind("next", version).bind("now", PlatformTimes.businessNow(clock))
+                .bind("id", previous.id()).bind("previous", previous.version()).fetch().rowsUpdated().filter(rows -> rows == 1)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)));
+        String recipient = reassign ? reviewer : subject.equals(previous.reviewer()) ? previous.requester() : previous.reviewer();
+        var kind = reassign ? NoticeKind.REVIEW_REASSIGNED : NoticeKind.REVIEW_UPDATE;
+        return reviewerPermission.then(update)
+                .then(Mono.defer(() -> note.isEmpty() ? Mono.empty() : appendReviewNote(previous.id(), subject, note)))
+                .then(Mono.defer(() -> reviewUpdateNotice(target, recipient, kind, previous.id(), operation, reassign)))
+                .thenReturn(new Changed(previous.id(), version));
+    }
+
+    private Mono<Void> appendReviewNote(String review, String subject, String note) {
+        return database.sql("""
+                        INSERT INTO arte_article_review_note (id, review_id, author, body, created_at)
+                        VALUES (:id, :review, :subject, :body, :now)
+                        """).bind("id", ids.nextId()).bind("review", review).bind("subject", subject).bind("body", note)
+                .bind("now", PlatformTimes.businessNow(clock)).then();
+    }
+
+    private Mono<Void> reviewUpdateNotice(Target target, String recipient, NoticeKind kind, String review, String operation, boolean reassign) {
+        Mono<Boolean> visible = reassign ? Mono.just(true) : activeSubject(recipient).flatMap(principal ->
+                access.displaySnapshot(principal, target.scope()).flatMap(snapshot -> mayRead(principal, target, snapshot, false)))
+                .onErrorResume(R2dbcArticleWritingSettingsCommands::visibilityFailure, denied -> Mono.just(false));
+        return visible.filter(Boolean::booleanValue).flatMap(ignored -> muted(target.scope(), recipient))
+                .filter(muted -> !muted).flatMap(ignored -> notice(recipient, target, kind, review, operation));
     }
 
     private Mono<List<LinkView>> links(Principal principal, WorkspaceSnapshot snapshot, Target target, boolean incoming,

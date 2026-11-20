@@ -7,7 +7,6 @@ import com.arte.article.application.ArticleWritingService;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
-import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleWritingSettingsCommands;
 import com.arte.article.transport.ArticleGovernanceController;
 import com.arte.core.api.access.AuthorizationService;
@@ -47,8 +46,7 @@ class ArticleGovernanceConfiguration {
     }
 
     @Bean
-    ArticleGovernanceController articleGovernanceController(ArticleGovernanceService governance, ArticleActorResolver actors,
-                                                            ArticlePersistenceContext persistence, ArticleWritingSettingsCommands settings) {
-        return new ArticleGovernanceController(governance, actors, persistence.transactions(), settings);
+    ArticleGovernanceController articleGovernanceController(ArticleWritingSettingsCommands settings) {
+        return new ArticleGovernanceController(settings);
     }
 }

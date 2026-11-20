@@ -297,7 +297,7 @@ public final class ArticleGovernanceService {
         Target target = input.target();
         ArticleContracts.resourceId(input.id());
         Objects.requireNonNull(input.action());
-        String note = text(input.note(), 2000, input.action() == ReviewAction.COMMENT || input.action() == ReviewAction.REQUEST_CHANGES);
+        String note = normalizeReviewNote(input.note(), input.action());
         boolean managing = input.action() == ReviewAction.CANCEL || input.action() == ReviewAction.REASSIGN;
         String replacement = input.action() == ReviewAction.REASSIGN ? input.reviewer() : null;
         if (input.action() == ReviewAction.REASSIGN) {
@@ -343,6 +343,10 @@ public final class ArticleGovernanceService {
                     commands.changed(actor, target.scope(), "article:review:changed", operation, target.articleId(), next.version());
                     return new Changed(next.id(), next.version());
                 }));
+    }
+
+    public static String normalizeReviewNote(String input, ReviewAction action) {
+        return text(input, 2000, action == ReviewAction.COMMENT || action == ReviewAction.REQUEST_CHANGES);
     }
 
     public MaintenanceView maintenance(TrustedActor actor, Target target) {

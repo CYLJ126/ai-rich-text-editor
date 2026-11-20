@@ -1584,6 +1584,42 @@ class R2dbcMySqlIT {
                     .filter(value -> newReview.equals(value.review().id())).findFirst().orElseThrow();
             assertEquals(ArticleGovernance.ReviewState.REQUESTED, requestedView.review().state());
             assertEquals("校对固定修订", requestedView.review().instruction());
+            var reassignMeta = new CommandMeta(RUN + "-reassign-review", RUN);
+            assertThrows(IllegalArgumentException.class, () -> settings.updateReview(auth, reassignMeta,
+                    new ArticleGovernance.UpdateReview(target, newReview, 1, ArticleGovernance.ReviewAction.REASSIGN, subject, null)).block(DEADLINE));
+            var reassign = new ArticleGovernance.UpdateReview(target, newReview, 1, ArticleGovernance.ReviewAction.REASSIGN, other, null);
+            assertEquals(2L, settings.updateReview(auth, reassignMeta, reassign).block(DEADLINE).resultVersion());
+            assertEquals(2L, countOrganizationRows("arte_article_inbox", "reference_id", newReview));
+            var approve = new CommandMeta(RUN + "-approve-review", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED, assertThrows(ArticleFailure.class, () ->
+                    settings.updateReview(auth, approve, new ArticleGovernance.UpdateReview(target, newReview, 2,
+                            ArticleGovernance.ReviewAction.APPROVE, null, null)).block(DEADLINE)).code());
+            var requestChanges = new CommandMeta(RUN + "-change-review", RUN);
+            var changes = new ArticleGovernance.UpdateReview(target, newReview, 2, ArticleGovernance.ReviewAction.REQUEST_CHANGES,
+                    null, " 补充说明 ");
+            assertEquals("review note rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    settings.updateReview(otherAuth, requestChanges, changes).then(Mono.error(new IllegalStateException("review note rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_article_review_note", "review_id", newReview));
+            assertEquals(2L, countOrganizationRows("arte_article_inbox", "reference_id", newReview));
+            var changedReview = settings.updateReview(otherAuth, requestChanges, changes).block(DEADLINE);
+            assertEquals(3L, changedReview.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, settings.updateReview(otherAuth, requestChanges, changes).block(DEADLINE).delivery());
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", changedReview.operationId()));
+            assertEquals(1L, countOrganizationRows("arte_article_review_note", "review_id", newReview));
+            assertEquals(3L, countOrganizationRows("arte_article_inbox", "reference_id", newReview));
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    settings.updateReview(otherAuth, approve, new ArticleGovernance.UpdateReview(target, newReview, 2,
+                            ArticleGovernance.ReviewAction.APPROVE, null, null)).block(DEADLINE)).code());
+            assertEquals(4L, settings.updateReview(otherAuth, approve, new ArticleGovernance.UpdateReview(target, newReview, 3,
+                    ArticleGovernance.ReviewAction.APPROVE, null, null)).block(DEADLINE).resultVersion());
+            var approved = settings.reviews(auth, target).block(DEADLINE).stream()
+                    .filter(value -> newReview.equals(value.review().id())).findFirst().orElseThrow();
+            assertEquals(ArticleGovernance.ReviewState.APPROVED, approved.review().state());
+            assertEquals("补充说明", approved.notes().getFirst().body());
+            assertEquals(2L, settings.updateReview(auth, new CommandMeta(RUN + "-cancel-review", RUN),
+                    new ArticleGovernance.UpdateReview(target, review, 1, ArticleGovernance.ReviewAction.CANCEL, null, null))
+                    .block(DEADLINE).resultVersion());
 
             scopeSql(scope, """
                     UPDATE arte_platform_workspace_member SET state = 1

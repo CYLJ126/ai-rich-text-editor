@@ -50,6 +50,9 @@ public interface ArticleWritingSettingsCommands {
     Mono<CommandReceipt<ArticleGovernance.Changed>> requestReview(Authentication authentication, CommandMeta meta,
                                                                   ArticleGovernance.RequestReview input);
 
+    Mono<CommandReceipt<ArticleGovernance.Changed>> updateReview(Authentication authentication, CommandMeta meta,
+                                                                 ArticleGovernance.UpdateReview input);
+
     Mono<CommandReceipt<ArticleGovernance.Changed>> maintain(Authentication authentication, CommandMeta meta,
                                                             ArticleGovernance.ChangeMaintenance input);
 

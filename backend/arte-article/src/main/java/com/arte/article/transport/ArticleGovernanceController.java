@@ -1,23 +1,18 @@
 package com.arte.article.transport;
 
-import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleGovernance.*;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleWritingSettingsCommands;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 
 import java.util.UUID;
-import java.util.function.Function;
 
 /**
  * 知识治理入口，身份由当前可信会话提供。
@@ -30,16 +25,9 @@ import java.util.function.Function;
 @PreAuthorize("isAuthenticated()")
 public class ArticleGovernanceController {
 
-    private final ArticleGovernanceService governance;
-    private final ArticleActorResolver actors;
-    private final JdbcTransactionRunner transactions;
     private final ArticleWritingSettingsCommands settings;
 
-    public ArticleGovernanceController(ArticleGovernanceService governance, ArticleActorResolver actors, JdbcTransactionRunner transactions,
-                                       ArticleWritingSettingsCommands settings) {
-        this.governance = governance;
-        this.actors = actors;
-        this.transactions = transactions;
+    public ArticleGovernanceController(ArticleWritingSettingsCommands settings) {
         this.settings = settings;
     }
 
@@ -117,8 +105,9 @@ public class ArticleGovernanceController {
 
     /** 提交审阅意见或变更审阅状态。 */
     @PostMapping("/reviews/update")
-    public ResultContext<?> updateReview(@RequestBody UpdateReview input, @RequestHeader("Idempotency-Key") String key) {
-        return write(actor -> governance.updateReview(actor, input, meta(key)));
+    public Mono<ResultContext<?>> updateReview(Authentication authentication, @RequestBody UpdateReview input,
+                                                 @RequestHeader("Idempotency-Key") String key) {
+        return settings.updateReview(authentication, meta(key), input).map(ResultContext::success);
     }
 
     /** 读取文章的维护计划。 */
@@ -168,10 +157,6 @@ public class ArticleGovernanceController {
     @PostMapping("/writing/terms")
     public Mono<ResultContext<?>> terms(Authentication authentication, @RequestBody ChangeTerms input, @RequestHeader("Idempotency-Key") String key) {
         return settings.saveTerms(authentication, input, meta(key)).map(ResultContext::success);
-    }
-
-    private <T> ResultContext<T> write(Function<TrustedActor, T> operation) {
-        return ResultContext.success(transactions.required(() -> operation.apply(actors.currentActorInTransaction())));
     }
 
     private static CommandMeta meta(String key) {
