@@ -27,10 +27,13 @@ import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.TenantCommands;
 import com.arte.core.pojo.workspace.TenantDirectoryViews.CreationOptions;
+import com.arte.core.pojo.workspace.TenantDirectoryViews.Detail;
+import com.arte.core.pojo.workspace.TenantDirectoryViews.ViewLevel;
 import com.arte.core.pojo.workspace.WorkspaceViews.TenantView;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -43,9 +46,13 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Map;
 
 import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
+import static com.arte.core.constant.platform.PlatformActions.TENANT_READ;
+import static com.arte.core.constant.platform.PlatformActions.TENANT_UPDATE;
+import static com.arte.core.constant.platform.PlatformActions.TENANT_WORKSPACE_CREATE;
 
 /**
  * 使用 R2DBC 处理组织创建与租户更新，同一事务内复核权限、保存审计、Outbox 和幂等回执。
@@ -110,6 +117,34 @@ public final class R2dbcTenantGovernanceService {
             return permittedToCreate(current.accountName()).map(allowed ->
                     new CreationOptions(true, allowed, allowed ? "ALLOWED" : "ACCESS_DENIED"));
         }));
+    }
+
+    public Mono<Detail> detail(Authentication authentication, String tenantId) {
+        PlatformChecks.id(tenantId, "tenantId");
+        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            return access.lockTenant(tenantId).flatMap(tenant -> access.lockTenantMember(tenantId, principal.subjectId()).singleOptional()
+                    .flatMap(member -> access.tenantSnapshot(principal, tenantId, tenant, member, true)))
+                    .flatMap(snapshot -> {
+                        boolean governance = DefaultRolePermissions.tenant(TENANT_POLICY_WRITE, snapshot) == AccessReasonEnum.ALLOWED;
+                        var mayRename = governance ? operations.permitted(current.accountName(), PlatformWorkspaceConfiguration.UPDATE_TENANT_PERMISSION)
+                                .onErrorReturn(false) : Mono.just(false);
+                        return mayRename.map(allowed -> directoryDetail(snapshot, governance, allowed));
+                    });
+        })).onErrorMap(PlatformException.class, error -> error.getCode() == PlatformErrorCodeEnum.TENANT_INACTIVE
+                ? new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "tenant-directory") : error);
+    }
+
+    private static Detail directoryDetail(TenantSnapshot snapshot, boolean governance, boolean mayRename) {
+        var tenant = snapshot.tenant();
+        var actions = new ArrayList<String>();
+        actions.add(TENANT_READ.value());
+        if (governance) actions.add(TENANT_POLICY_WRITE.value());
+        if (mayRename) actions.add(TENANT_UPDATE.value());
+        if (DefaultRolePermissions.mayCreateWorkspace(snapshot)) actions.add(TENANT_WORKSPACE_CREATE.value());
+        return new Detail(tenant.id(), tenant.name(), tenant.type(), tenant.state(), snapshot.member().role(), tenant.version(),
+                snapshot.principal().subjectId().equals(tenant.personalSubjectId()), governance ? ViewLevel.GOVERNANCE : ViewLevel.BASIC, actions);
     }
 
     public Mono<CommandReceipt<TenantView>> create(Authentication authentication, TenantCommands.CreateOrganization command) {

@@ -95,6 +95,8 @@ final class PlatformServiceTestFactory {
     static R2dbcTenantGovernanceService tenantGovernanceFixture(PlatformAuthenticatedExecutor authenticated,
                                                            TenantQueryService queries, TenantGovernanceService governance) {
         var reactive = mock(R2dbcTenantGovernanceService.class);
+        when(reactive.detail(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> queries.getTenant(actor, call.getArgument(1))));
         when(reactive.creationOptions(nullable(Authentication.class))).thenAnswer(call ->
                 authenticated.call(call.getArgument(0), queries::getCreationOptions));
         when(reactive.create(nullable(Authentication.class), any())).thenAnswer(call ->

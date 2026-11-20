@@ -3,7 +3,6 @@ package com.arte.app.platform.workspace;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
-import com.arte.core.api.workspace.TenantQueryService;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.workspace.TenantBrowseQuery;
 import com.arte.core.pojo.workspace.TenantCommands;
@@ -23,14 +22,12 @@ import java.util.function.Function;
 public final class ReactiveTenantQueries {
 
     private final PlatformAuthenticatedExecutor authenticated;
-    private final TenantQueryService tenants;
     private final TenantDirectoryBrowser browser;
     private final R2dbcTenantGovernanceService governance;
 
     public ReactiveTenantQueries(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
-                                 TenantQueryService tenants, TenantDirectoryBrowser browser, R2dbcTenantGovernanceService governance) {
+                                 TenantDirectoryBrowser browser, R2dbcTenantGovernanceService governance) {
         this.authenticated = new PlatformAuthenticatedExecutor(identities, executor);
-        this.tenants = tenants;
         this.browser = browser;
         this.governance = governance;
     }
@@ -40,7 +37,7 @@ public final class ReactiveTenantQueries {
     }
 
     public Mono<TenantDirectoryViews.Detail> detail(Authentication authentication, String tenantId) {
-        return authenticated.call(authentication, actor -> tenants.getTenant(actor, tenantId));
+        return governance.detail(authentication, tenantId);
     }
 
     public Mono<CommandReceipt<WorkspaceViews.TenantView>> createOrganization(Authentication authentication,

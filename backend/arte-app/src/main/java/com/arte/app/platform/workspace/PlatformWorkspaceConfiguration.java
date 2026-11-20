@@ -287,9 +287,9 @@ public class PlatformWorkspaceConfiguration {
 
     @Bean
     ReactiveTenantQueries reactiveTenantQueries(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
-                                                TenantQueryService tenants, TenantDirectoryBrowser browser,
+                                                TenantDirectoryBrowser browser,
                                                 R2dbcTenantGovernanceService governance) {
-        return new ReactiveTenantQueries(identities, executor, tenants, browser, governance);
+        return new ReactiveTenantQueries(identities, executor, browser, governance);
     }
 
     /**

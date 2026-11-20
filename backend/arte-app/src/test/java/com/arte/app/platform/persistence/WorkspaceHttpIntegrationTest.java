@@ -88,7 +88,7 @@ class WorkspaceHttpIntegrationTest {
         accessProxy.addAspect(new WebAspect());
         var creation = PlatformServiceTestFactory.tenantGovernanceFixture(authenticated, services.tenantQueries(), services.tenantGovernance());
         var tenantProxy = new AspectJProxyFactory(new TenantDirectoryController(
-                new ReactiveTenantQueries(identities, executor, services.tenantQueries(),
+                new ReactiveTenantQueries(identities, executor,
                         new TenantDirectoryBrowser(services.tenantQueries(), cursors, executor), creation)));
         tenantProxy.setProxyTargetClass(true);
         tenantProxy.addAspect(new WebAspect());

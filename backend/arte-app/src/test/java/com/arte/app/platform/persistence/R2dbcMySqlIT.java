@@ -4723,10 +4723,17 @@ class R2dbcMySqlIT {
             assertEquals(1L, countOrganizationRows("arte_platform_command", "actor_id", subject));
 
             String tenant = first.value().id();
+            var details = service.detail(auth, tenant).block(DEADLINE);
+            assertEquals(first.value().name(), details.name());
+            assertEquals(com.arte.core.pojo.workspace.TenantDirectoryViews.ViewLevel.GOVERNANCE, details.viewLevel());
+            assertTrue(details.actions().contains(com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE.value()));
+            assertFalse(details.actions().contains(com.arte.core.constant.platform.PlatformActions.TENANT_UPDATE.value()));
             var update = new TenantCommands.UpdateTenant(new CommandMeta(RUN + "-update-tenant", RUN), tenant, 0, "updated tenant");
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
                     assertThrows(PlatformException.class, () -> service.update(auth, update).block(DEADLINE)).getCode());
             grant(ROLE, "role_to_operation", "EnvironmentTenants:update").block(DEADLINE);
+            assertTrue(service.detail(auth, tenant).block(DEADLINE).actions()
+                    .contains(com.arte.core.constant.platform.PlatformActions.TENANT_UPDATE.value()));
             var updates = Mono.zip(service.update(auth, update), service.update(auth, update)).block(DEADLINE);
             assertNotNull(updates);
             var updated = updates.getT1();
@@ -4759,10 +4766,16 @@ class R2dbcMySqlIT {
                     """).bind("tenant", tenant).mapValue(Long.class).one().block(DEADLINE));
 
             db.sql("UPDATE arte_rbac_role SET status = '3' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
+            var revokedView = service.detail(auth, tenant).block(DEADLINE);
+            assertEquals("updated tenant", revokedView.name());
+            assertFalse(revokedView.actions().contains(com.arte.core.constant.platform.PlatformActions.TENANT_UPDATE.value()));
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
                     assertThrows(PlatformException.class, () -> service.create(auth, command).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED,
                     assertThrows(PlatformException.class, () -> service.update(auth, update).block(DEADLINE)).getCode());
+            db.sql("UPDATE arte_platform_tenant_member SET role = :guest WHERE tenant_id = :tenant AND subject_id = :subject")
+                    .bind("guest", TenantRoleEnum.GUEST.getValue()).bind("tenant", tenant).bind("subject", subject).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () -> service.detail(auth, tenant).block(DEADLINE)).getCode());
         } finally {
             db.sql("""
                             SELECT subject_id FROM arte_platform_principal_identity

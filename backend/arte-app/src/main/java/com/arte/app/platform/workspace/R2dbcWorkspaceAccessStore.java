@@ -94,11 +94,15 @@ public final class R2dbcWorkspaceAccessStore {
     }
 
     Mono<TenantSnapshot> tenantSnapshot(Principal principal, String tenantId, Tenant tenant, Optional<TenantMembership> member) {
+        return tenantSnapshot(principal, tenantId, tenant, member, false);
+    }
+
+    Mono<TenantSnapshot> tenantSnapshot(Principal principal, String tenantId, Tenant tenant, Optional<TenantMembership> member, boolean formalOnly) {
         return Mono.defer(() -> {
             var currentMember = member.orElseThrow(R2dbcWorkspaceAccessStore::missing);
             return tenantPolicy(tenantId).singleOptional()
                     .map(policy -> WorkspaceAccessSupport.validateTenantSnapshot(principal, tenantId, tenant, currentMember,
-                            () -> policy.orElseThrow(R2dbcWorkspaceAccessStore::unavailable).get(), false));
+                            () -> policy.orElseThrow(R2dbcWorkspaceAccessStore::unavailable).get(), formalOnly));
         }).onErrorMap(failure -> !(failure instanceof PlatformException), R2dbcWorkspaceAccessStore::unavailable);
     }
 
