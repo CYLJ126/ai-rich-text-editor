@@ -2,11 +2,14 @@ package com.arte.app.platform.article;
 
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.core.pojo.platform.Scope;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 随正式修订提交检索、语义投影、变更通知和跟随交付的数据库工作项。
@@ -41,22 +44,51 @@ final class R2dbcArticleRevisionProjections {
     }
 
     Mono<Void> metadata(Target target, long version, Instant now) {
+        return enqueue("PRIVATE", target.scope(), target.articleId(), version, now);
+    }
+
+    Mono<Void> lifecycle(Target target, long version, Instant now) {
+        if (!searchEnabled) return Mono.empty();
+        return semantic(target, version, now).then(metadata(target, version, now)).then(notice(target, "LIFECYCLE", now));
+    }
+
+    private Mono<Void> enqueue(String kind, Scope scope, String id, long version, Instant now) {
         if (!searchEnabled) return Mono.empty();
         return database.sql("""
-                SELECT source_version FROM arte_article_search_work WHERE kind = 'PRIVATE' AND resource_id = :article FOR UPDATE
-                """).bind("article", target.articleId()).mapValue(Long.class).one().singleOptional().flatMap(previous -> {
+                SELECT source_version FROM arte_article_search_work WHERE kind = :kind AND resource_id = :id FOR UPDATE
+                """).bind("kind", kind).bind("id", id).mapValue(Long.class).one().singleOptional().flatMap(previous -> {
             if (previous.isEmpty()) {
-                return scoped(target, """
+                return database.sql("""
                         INSERT INTO arte_article_search_work (kind, resource_id, tenant_id, workspace_id, source_version, state, attempts, run_at, fencing)
-                        VALUES ('PRIVATE', :article, :tenant, :space, :version, 'PENDING', 0, :now, 0)
-                        """).bind("version", version).bind("now", now).then();
+                        VALUES (:kind, :id, :tenant, :space, :version, 'PENDING', 0, :now, 0)
+                        """).bind("kind", kind).bind("id", id).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId())
+                        .bind("version", version).bind("now", now).then();
             }
             if (previous.get() >= version) return Mono.empty();
             return database.sql("""
                     UPDATE arte_article_search_work SET source_version = :version, state = 'PENDING', attempts = 0,
-                        run_at = :now, lease_until = NULL, error_code = NULL WHERE kind = 'PRIVATE' AND resource_id = :article
-                    """).bind("article", target.articleId()).bind("version", version).bind("now", now).then();
+                        run_at = :now, lease_until = NULL, error_code = NULL WHERE kind = :kind AND resource_id = :id
+                    """).bind("kind", kind).bind("id", id).bind("version", version).bind("now", now).then();
         });
+    }
+
+    Mono<Void> revokeArticleDelivery(Target target, Instant now) {
+        var items = scoped(target, """
+                UPDATE arte_article_delivery_item SET revoked = TRUE
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revoked = FALSE
+                """).then();
+        var publications = searchEnabled ? scoped(target, """
+                SELECT id, version FROM arte_article_delivery
+                WHERE tenant_id = :tenant AND workspace_id = :space AND source_kind = 'article' AND source_id = :article
+                  AND kind = 'PUBLICATION' AND state = 'ACTIVE' ORDER BY id LIMIT 100 FOR UPDATE
+                """).map((row, metadata) -> Map.entry(row.get("id", String.class), row.get("version", Long.class)))
+                .all().collectList() : Mono.just(List.<Map.Entry<String, Long>>of());
+        return items.then(publications).flatMap(active -> scoped(target, """
+                UPDATE arte_article_delivery SET state = 'REVOKED', version = version + 1, mode_epoch = mode_epoch + 1,
+                    credential_generation = credential_generation + 1, updated_at = :now
+                WHERE tenant_id = :tenant AND workspace_id = :space AND source_kind = 'article' AND source_id = :article AND state = 'ACTIVE'
+                """).bind("now", now).then().thenMany(Flux.fromIterable(active)).concatMap(row ->
+                enqueue("PUBLIC", target.scope(), row.getKey(), Math.incrementExact(row.getValue()), now), 1).then());
     }
 
     private Mono<Void> semantic(Target target, long version, Instant now) {

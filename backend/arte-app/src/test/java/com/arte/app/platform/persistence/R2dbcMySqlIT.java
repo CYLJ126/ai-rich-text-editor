@@ -1219,15 +1219,48 @@ class R2dbcMySqlIT {
                     () -> service.moveArticles(auth, batchMeta, scope, List.of(firstMove, secondMove), folder, confirmation).block(DEADLINE)).getCode());
             assertEquals(List.of(), queries.trashed(auth, scope, new PageQuery(1, 1)).block(DEADLINE));
             var orderedTrash = java.util.stream.Stream.of(article, another).sorted().toList();
+            String publication = RUN + "-trashed-publication";
             scopeSql(scope, """
-                    UPDATE arte_article_document SET state = 'TRASHED', deleted_at = UTC_TIMESTAMP(6) WHERE tenant_id = :tenant AND workspace_id = :workspace
-                      AND id IN (:ids)
-                    """).bind("ids", orderedTrash).then().block(DEADLINE);
+                    INSERT INTO arte_article_delivery (id, tenant_id, workspace_id, source_kind, source_id, kind, state, mode,
+                        mode_epoch, version, content_generation, credential_generation, label, owner_id, published_at, updated_at)
+                    VALUES (:id, :tenant, :workspace, 'article', :article, 'PUBLICATION', 'ACTIVE', 'FIXED', 1, 2, 1, 3,
+                        '', :subject, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                    """).bind("id", publication).bind("article", article).bind("subject", subject).then().then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery_item (tenant_id, workspace_id, delivery_id, content_generation, article_id,
+                                revision_no, position_no, revoked)
+                            VALUES (:tenant, :workspace, :id, 1, :article, 1, 0, FALSE)
+                            """).bind("id", publication).bind("article", article).then()).block(DEADLINE);
+            var trashMeta = new CommandMeta(RUN + "-trash-articles", RUN);
+            long secondVersion = queries.get(auth, anotherTarget).block(DEADLINE).article().articleVersion();
+            var firstTrash = new com.arte.article.application.ArticleCollaborationService.TrashItem(article, 5);
+            var staleTrash = new com.arte.article.application.ArticleCollaborationService.TrashItem(another, secondVersion + 1);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(com.arte.article.contract.ArticleFailure.class,
+                    () -> service.trashArticles(auth, trashMeta, scope, List.of(firstTrash, staleTrash)).block(DEADLINE)).code());
+            assertEquals(List.of(), queries.trashed(auth, scope, new PageQuery(1, 10)).block(DEADLINE));
+            assertEquals("ACTIVE", db.sql("SELECT state FROM arte_article_delivery WHERE id = :id").bind("id", publication).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(Boolean.FALSE, db.sql("SELECT revoked FROM arte_article_delivery_item WHERE delivery_id = :id")
+                    .bind("id", publication).mapValue(Boolean.class).one().block(DEADLINE));
+
+            var selectedTrash = List.of(firstTrash, new com.arte.article.application.ArticleCollaborationService.TrashItem(another, secondVersion));
+            var discarded = service.trashArticles(auth, trashMeta, scope, selectedTrash).block(DEADLINE);
+            assertEquals(List.of(article, another), discarded.value().articles().stream().map(value -> value.target().articleId()).toList());
+            assertEquals(List.of(6L, secondVersion + 1), discarded.value().articles().stream().map(value -> value.articleVersion()).toList());
+            assertEquals(CommandDeliveryEnum.REPLAYED, service.trashArticles(auth, trashMeta, scope, selectedTrash).block(DEADLINE).delivery());
+            assertEquals("REVOKED", db.sql("SELECT state FROM arte_article_delivery WHERE id = :id").bind("id", publication).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(4L, db.sql("SELECT credential_generation FROM arte_article_delivery WHERE id = :id")
+                    .bind("id", publication).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(Boolean.TRUE, db.sql("SELECT revoked FROM arte_article_delivery_item WHERE delivery_id = :id")
+                    .bind("id", publication).mapValue(Boolean.class).one().block(DEADLINE));
+            assertEquals(3L, db.sql("SELECT source_version FROM arte_article_search_work WHERE kind = 'PUBLIC' AND resource_id = :id")
+                    .bind("id", publication).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals(4L, countOrganizationRows("arte_platform_audit", "operation_id", discarded.operationId()));
             assertEquals(orderedTrash.getFirst(), queries.trashed(auth, scope, new PageQuery(1, 1)).block(DEADLINE).getFirst().articleId());
             assertEquals(orderedTrash.getLast(), queries.trashed(auth, scope, new PageQuery(2, 1)).block(DEADLINE).getFirst().articleId());
             assertEquals(List.of(), queries.trashed(auth, new Scope(RUN + "-foreign-tenant", scope.workspaceId()), new PageQuery(1, 1)).block(DEADLINE));
 
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.trashArticles(auth, trashMeta, scope, selectedTrash).block(DEADLINE)).getCode());
             assertEquals(List.of(another), queries.trashed(auth, scope, new PageQuery(1, 1)).block(DEADLINE).stream()
                     .map(ArticleWriting.Summary::articleId).toList());
             assertEquals(List.of(), queries.trashed(auth, scope, new PageQuery(2, 1)).block(DEADLINE));
@@ -1255,7 +1288,8 @@ class R2dbcMySqlIT {
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
                         (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                     """).bind("tenant", scope.tenantId()).then()
-                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_comment", "arte_article_comment_thread",
+                    .thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_delivery_item", "arte_article_delivery",
+                            "arte_article_comment", "arte_article_comment_thread",
                             "arte_article_share_job", "arte_article_share_rule", "arte_article_collection_item", "arte_article_collection",
                             "arte_article_notice", "arte_article_search_work", "arte_article_document_tag", "arte_article_tag", "arte_article_folder_membership",
                             "arte_article_location", "arte_article_revision",

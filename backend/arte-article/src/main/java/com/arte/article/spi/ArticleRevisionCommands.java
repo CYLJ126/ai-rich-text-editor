@@ -1,6 +1,7 @@
 package com.arte.article.spi;
 
 import com.arte.article.application.ArticleOrganizationService.MoveItem;
+import com.arte.article.application.ArticleCollaborationService.TrashItem;
 import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.Save;
@@ -9,6 +10,7 @@ import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCollaboration.Anchor;
 import com.arte.article.contract.ArticleCollaboration.Comment;
+import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
 import com.arte.article.contract.ArticleOrganization.Personal;
 import com.arte.article.contract.ArticleOrganization.Position;
@@ -86,6 +88,8 @@ public interface ArticleRevisionCommands {
 
     Mono<CommandReceipt<ThreadView>> changeThread(Authentication authentication, CommandMeta meta, Target target, String threadId,
                                                  long expected, String operation, Anchor anchor);
+
+    Mono<CommandReceipt<LifecycleBatch>> trashArticles(Authentication authentication, CommandMeta meta, Scope scope, List<TrashItem> items);
 
     Mono<CommandReceipt<DraftReceipt>> createDraft(Authentication authentication, CommandMeta meta, Target target, String editorInstance,
                                                   long baseVersion, long baseRevision, DocumentInput document);

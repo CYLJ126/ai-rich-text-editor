@@ -8,6 +8,7 @@ import com.arte.app.service.platform.PlatformUtcTimes;
 import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCollaborationService;
+import com.arte.article.application.ArticleCollaborationService.TrashItem;
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.application.ArticleCatalogOrder;
 import com.arte.article.application.ArticleWhiteboardSource;
@@ -21,6 +22,8 @@ import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCollaboration.Anchor;
 import com.arte.article.contract.ArticleCollaboration.Binary;
 import com.arte.article.contract.ArticleCollaboration.Comment;
+import com.arte.article.contract.ArticleCollaboration.Lifecycle;
+import com.arte.article.contract.ArticleCollaboration.LifecycleBatch;
 import com.arte.article.contract.ArticleCollaboration.ThreadView;
 import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
@@ -126,6 +129,7 @@ import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleCollaboration.COMMENT_RESULT;
 import static com.arte.article.contract.ArticleCollaboration.THREAD_RESULT;
+import static com.arte.article.contract.ArticleCollaboration.TRASH_BATCH_RESULT;
 import static com.arte.article.contract.ArticleOrganization.PERSONAL_RESULT;
 import static com.arte.article.contract.ArticleOrganization.POSITION_RESULT;
 import static com.arte.article.contract.ArticleOrganization.POSITIONS_RESULT;
@@ -138,6 +142,7 @@ import static com.arte.article.contract.ArticleWriting.CHECKPOINT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.DRAFT_RESULT_SCHEMA;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_RESTORE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_DELETE;
@@ -161,6 +166,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 @Component
 @ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
 public final class R2dbcArticleRevisionCommands implements ArticleRevisionCommands {
+    private static final String TRASH_ARTICLES = "article:trash";
     private static final String CHECKPOINT = "article:revision:checkpoint";
     private static final int FOLDER_CHILD_BATCH = 100;
 
@@ -1483,6 +1489,73 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     @Override
+    public Mono<CommandReceipt<LifecycleBatch>> trashArticles(Authentication auth, CommandMeta meta, Scope scope, List<TrashItem> items) {
+        var requested = List.copyOf(items);
+        var idsInOrder = requested.stream().map(TrashItem::articleId).toList();
+        if (requested.isEmpty() || requested.size() > 50 || new HashSet<>(idsInOrder).size() != requested.size()) {
+            return Mono.error(new IllegalArgumentException("invalid trash selection"));
+        }
+        var digest = DefaultCommandExecutor.digest(requested.stream()
+                .flatMap(item -> java.util.stream.Stream.of(item.articleId(), Long.toString(item.expectedVersion()))).toList());
+        var actor = identities.requireCurrentActor(auth);
+        return transactions.required(() -> actor.flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    TRASH_ARTICLES, meta.operationKey());
+            return access.folderOptionsWorkspace(principal, scope, false).flatMap(snapshot -> receipts.findCurrent(identity)
+                    .flatMap(stored -> replayArticleTrash(stored, principal, snapshot, identity, meta, digest, idsInOrder))
+                    .switchIfEmpty(Mono.defer(() -> {
+                        var accepted = PlatformTimes.businessNow(clock);
+                        String operation = ids.nextId();
+                        return Flux.fromIterable(requested)
+                                .concatMap(item -> access.folderOptionsWorkspace(principal, scope, false)
+                                        .flatMap(currentWorkspace -> trashArticle(new Target(scope, item.articleId()), item.expectedVersion(),
+                                                currentWorkspace, identity, meta, operation)), 1)
+                                .collectList().flatMap(applied -> save(identity, digest, meta, operation, accepted,
+                                        TRASH_BATCH_RESULT, new LifecycleBatch(applied), 0));
+                    })));
+        }));
+    }
+
+    private Mono<CommandReceipt<LifecycleBatch>> replayArticleTrash(StoredCommandReceipt stored, Principal principal, WorkspaceSnapshot snapshot,
+                                                                    CommandIdentity identity, CommandMeta meta, String digest, List<String> ids) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!stored.identity().equals(identity) || !TRASH_BATCH_RESULT.equals(stored.resultSchema())
+                || receipt.status() != CommandStatusEnum.APPLIED || receipt.resultVersion() != 0
+                || !(receipt.value() instanceof LifecycleBatch saved)
+                || !ids.equals(saved.articles().stream().map(item -> item.target().articleId()).toList())
+                || saved.articles().stream().anyMatch(item -> !"TRASHED".equals(item.state()) || !snapshot.workspace().scope().equals(item.target().scope()))) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return Flux.fromIterable(saved.articles())
+                .concatMap(item -> requireRestorableArticle(principal, snapshot, item.target()), 1)
+                .then(replayed(stored, saved));
+    }
+
+    private Mono<Lifecycle> trashArticle(Target target, long expected, WorkspaceSnapshot snapshot, CommandIdentity identity,
+                                         CommandMeta meta, String operation) {
+        var principal = snapshot.tenant().principal();
+        var ref = new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId());
+        var request = new AccessRequest(target.scope(), ref, ARTICLE_DELETE, "article-organization");
+        return access.require(principal, snapshot, request).then(Mono.defer(() -> {
+            long version = Math.incrementExact(expected);
+            ArticleContracts.version(version);
+            var now = PlatformTimes.businessNow(clock);
+            return changedOne(scoped(target, """
+                            UPDATE arte_article_document SET state = 'TRASHED', deleted_at = :now,
+                                version = :next, updated_by = :subject, updated_at = :now
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'ACTIVE' AND version = :expected
+                            """).bind("now", now).bind("next", version).bind("subject", principal.subjectId()).bind("expected", expected))
+                    .then(projections.lifecycle(target, version, now))
+                    .then(projections.revokeArticleDelivery(target, now))
+                    .then(Mono.defer(() -> containerSourceChanged(target, ref, identity, meta, snapshot, operation, now)))
+                    .then(Mono.defer(() -> emitContainer(target, identity, meta, "article:trashed", operation, version, now)))
+                    .thenReturn(new Lifecycle(target, "TRASHED", version));
+        }));
+    }
+
+    @Override
     public Mono<CommandReceipt<ThreadView>> createThread(Authentication auth, CommandMeta meta, Target target, Anchor anchor, String body) {
         String text = ArticleCollaborationService.commentBody(body);
         var fields = new ArrayList<>(List.of(target.articleId(), text));
@@ -1494,7 +1567,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     Instant now = PlatformTimes.businessNow(clock);
                     var thread = new ThreadView(ids.nextId(), target, valid, subject, "OPEN", false, 0, now);
                     var comment = new Comment(ids.nextId(), thread.id(), subject, text, "ACTIVE", 0, now, now);
-                    return discussionWrite(scoped(target, """
+                    return changedOne(scoped(target, """
                             INSERT INTO arte_article_comment_thread (id, tenant_id, workspace_id, article_id, anchor_json, creator, state, version, created_at)
                             VALUES (:thread, :tenant, :space, :article, :anchor, :subject, 'OPEN', 0, :now)
                             """).bind("thread", thread.id()).bind("anchor", json.write(valid)).bind("subject", subject).bind("now", now))
@@ -1525,7 +1598,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     }
 
     private Mono<Void> insertDiscussionComment(Target target, Comment comment) {
-        return discussionWrite(scoped(target, """
+        return changedOne(scoped(target, """
                 INSERT INTO arte_article_comment (id, tenant_id, workspace_id, article_id, thread_id, author_id, body, state,
                     version, created_at, updated_at)
                 VALUES (:comment, :tenant, :space, :article, :thread, :author, :body, 'ACTIVE', 0, :now, :now)
@@ -1579,7 +1652,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                             ArticleContracts.version(version);
                             var next = new Comment(old.id(), old.threadId(), old.author(), text, delete ? "DELETED" : "ACTIVE",
                                     version, old.createdAt(), PlatformTimes.businessNow(clock));
-                            return discussionWrite(scoped(target, """
+                            return changedOne(scoped(target, """
                                     UPDATE arte_article_comment SET body = :body, state = :state, version = :next, updated_at = :now
                                     WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
                                       AND thread_id = :thread AND id = :comment AND state = 'ACTIVE' AND version = :expected
@@ -1683,7 +1756,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         long version = old.version() + 1;
         ArticleContracts.version(version);
         var next = new ThreadView(old.id(), old.target(), anchor, old.creator(), state, false, version, old.createdAt());
-        return discussionWrite(scoped(old.target(), """
+        return changedOne(scoped(old.target(), """
                 UPDATE arte_article_comment_thread SET state = :state, anchor_json = :anchor, version = :next
                 WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :thread AND version = :expected
                 """).bind("state", state).bind("anchor", json.write(anchor)).bind("next", version).bind("thread", old.id())
@@ -1709,7 +1782,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
-    private static Mono<Void> discussionWrite(DatabaseClient.GenericExecuteSpec statement) {
+    private static Mono<Void> changedOne(DatabaseClient.GenericExecuteSpec statement) {
         return statement.fetch().rowsUpdated().filter(rows -> rows == 1)
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
     }

@@ -280,8 +280,8 @@ public class ArticleCollaborationController {
 
     /** 将指定文章移入回收站。 */
     @PostMapping("/articles/{operation:trash|batchTrash}")
-    public ResultContext<?> trash(@RequestHeader("Idempotency-Key") String key, @RequestBody TrashCommand body) {
-        return mutate(actor -> collaboration.trash(actor, body.scope(), meta(key), list(body.items())));
+    public Mono<ResultContext<?>> trash(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody TrashCommand body) {
+        return revisions.trashArticles(authentication, meta(key), body.scope(), list(body.items())).map(ResultContext::success);
     }
 
     /** 分页查询回收站中可管理的文章。 */
