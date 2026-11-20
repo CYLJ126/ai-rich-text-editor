@@ -10,6 +10,8 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
 import com.arte.app.platform.workspace.R2dbcWorkspacePolicyService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceDirectoryService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
+import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.workspace.PersonalWorkspaceService;
 import com.arte.core.api.platform.CommandReceiptQueryService;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
@@ -57,6 +59,15 @@ final class PlatformServiceTestFactory {
                 .withBean(R2dbcMembershipAcceptanceService.class, () -> mock(R2dbcMembershipAcceptanceService.class))
                 .withBean(R2dbcMembershipManagementService.class, () -> mock(R2dbcMembershipManagementService.class))
                 .withBean(R2dbcPersonalWorkspaceService.class, () -> mock(R2dbcPersonalWorkspaceService.class));
+    }
+
+    static R2dbcWorkspaceDisplayAccess workspaceAccessFixture(PlatformAuthenticatedExecutor authenticated, AuthorizationService authorization) {
+        var display = mock(R2dbcWorkspaceDisplayAccess.class);
+        when(display.check(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> authorization.check(actor, call.getArgument(1))));
+        when(display.batchCheck(nullable(Authentication.class), any())).thenAnswer(call ->
+                authenticated.call(call.getArgument(0), actor -> authorization.batchCheck(actor, call.getArgument(1))));
+        return display;
     }
 
     static R2dbcWorkspaceClosureService receiptQueryFixture(PlatformAuthenticatedExecutor authenticated, CommandReceiptQueryService receipts) {

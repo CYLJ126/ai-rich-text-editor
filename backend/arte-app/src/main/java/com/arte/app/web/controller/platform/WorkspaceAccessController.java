@@ -1,6 +1,6 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
@@ -34,9 +34,9 @@ import java.util.Locale;
 @PreAuthorize("isAuthenticated()")
 @ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class WorkspaceAccessController {
-    private final ReactiveWorkspaceOperations operations;
+    private final R2dbcWorkspaceDisplayAccess operations;
 
-    public WorkspaceAccessController(ReactiveWorkspaceOperations operations) {
+    public WorkspaceAccessController(R2dbcWorkspaceDisplayAccess operations) {
         this.operations = operations;
     }
 

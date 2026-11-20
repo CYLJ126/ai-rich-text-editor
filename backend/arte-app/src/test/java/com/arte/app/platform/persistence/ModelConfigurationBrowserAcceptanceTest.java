@@ -151,7 +151,8 @@ class ModelConfigurationBrowserAcceptanceTest {
                                 new NewAiConfigurationController(context.getBean(ChatConfigurationQueryService.class), aiHttp, context.getBean(NewAiProperties.class)),
                                 new NewAiBudgetController(context.getBean(BudgetAccountQueryService.class), aiHttp, context.getBean(NewAiProperties.class)),
                                 new ResourceAccessController(executor, services.resources(), context.getBean("platformAuthorizationService", AuthorizationService.class)),
-                                new WorkspaceAccessController(context.getBean(ReactiveWorkspaceOperations.class)))) {
+                                new WorkspaceAccessController(
+                                        PlatformServiceTestFactory.workspaceAccessFixture(executor, services.authorization())))) {
                             serve(context, fixture, http, actors, home, target, origin);
                         }
                     });

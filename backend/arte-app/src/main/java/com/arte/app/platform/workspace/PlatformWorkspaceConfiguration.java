@@ -293,12 +293,9 @@ public class PlatformWorkspaceConfiguration {
      * 装配可信会话到空间公共服务的响应式适配器，供 HTTP 和其他响应式调用方使用。
      * 调用时复制最小会话身份，空间回执通过各命令所属服务重查当前权限。
      *
-     * @param identities 将认证会话映射为可信主体并核验当前身份的 RBAC 身份提供者
-     * @param executor 将同步持久化调用及事务调度到数据库工作线程的执行器
      * @param personal 个人租户及默认空间的响应式初始化服务
      * @param tenants 组织租户治理及回执查询
      * @param directory 空间目录与显式计数的响应式查询
-     * @param authorization 平台授权服务
      * @param policies 租户及空间政策服务
      * @param browser 公开游标与核心目录浏览之间的适配器
      * @param writes 工作区创建和改名的响应式事务
@@ -308,16 +305,14 @@ public class PlatformWorkspaceConfiguration {
      * @return 空间公共服务的响应式调用入口
      */
     @Bean
-    ReactiveWorkspaceOperations reactiveWorkspaceOperations(RbacIdentityProvider identities,
-                                                            PlatformPersistenceExecutor executor, R2dbcPersonalWorkspaceService personal,
+    ReactiveWorkspaceOperations reactiveWorkspaceOperations(R2dbcPersonalWorkspaceService personal,
                                                             R2dbcTenantGovernanceService tenants,
                                                             R2dbcWorkspaceDirectoryService directory,
-                                                            @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                             R2dbcWorkspacePolicyService policies,
                                                             WorkspaceDirectoryBrowser browser,
                                                             R2dbcWorkspaceWriteService writes, R2dbcWorkspaceClosureService lifecycle,
                                                             R2dbcMembershipAcceptanceService acceptance, R2dbcMembershipManagementService membership) {
-        return new ReactiveWorkspaceOperations(identities, executor, personal, tenants, directory, authorization, policies, browser,
+        return new ReactiveWorkspaceOperations(personal, tenants, directory, policies, browser,
                 writes, lifecycle, acceptance, membership);
     }
 

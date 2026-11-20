@@ -7,6 +7,7 @@ import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
 import com.arte.app.platform.workspace.ReactiveTenantQueries;
 import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
 import com.arte.app.platform.workspace.TenantDirectoryBrowser;
 import com.arte.app.platform.workspace.WorkspaceDirectoryBrowser;
 import com.arte.app.pojo.rbac.JwtUserDto;
@@ -88,16 +89,16 @@ class WorkspaceHttpIntegrationTest {
         when(acceptance.receipt(nullable(Authentication.class), anyString())).thenReturn(Mono.empty());
         when(membership.receipt(nullable(Authentication.class), anyString())).thenReturn(Mono.empty());
         var lifecycle = PlatformServiceTestFactory.receiptQueryFixture(authenticated, services.receiptQueries());
-        operations = new ReactiveWorkspaceOperations(identities, executor,
+        operations = new ReactiveWorkspaceOperations(
                 PlatformServiceTestFactory.personalWorkspaceFixture(authenticated, services.personal(), services.preferences()), creation, directory,
-                services.authorization(),
                 PlatformServiceTestFactory.workspacePolicyFixture(authenticated, services.policies()),
                 new WorkspaceDirectoryBrowser(directory, cursors),
                 PlatformServiceTestFactory.workspaceWriteFixture(authenticated, services.workspaces(), services.scopes()), lifecycle, acceptance, membership);
         var proxyFactory = new AspectJProxyFactory(new WorkspaceController(operations));
         proxyFactory.setProxyTargetClass(true);
         proxyFactory.addAspect(new WebAspect());
-        var accessProxy = new AspectJProxyFactory(new WorkspaceAccessController(operations));
+        var accessProxy = new AspectJProxyFactory(new WorkspaceAccessController(
+                PlatformServiceTestFactory.workspaceAccessFixture(authenticated, services.authorization())));
         accessProxy.setProxyTargetClass(true);
         accessProxy.addAspect(new WebAspect());
         var tenantProxy = new AspectJProxyFactory(new TenantDirectoryController(
@@ -753,6 +754,7 @@ class WorkspaceHttpIntegrationTest {
                 });
         new ApplicationContextRunner().withUserConfiguration(WorkspaceController.class, WorkspaceAccessController.class)
                 .withBean(ReactiveWorkspaceOperations.class, () -> operations)
+                .withBean(R2dbcWorkspaceDisplayAccess.class, () -> mock(R2dbcWorkspaceDisplayAccess.class))
                 .withPropertyValues("arte.platform.workspace.enabled=true")
                 .run(context -> {
                     assertNotNull(context.getBean(WorkspaceController.class));

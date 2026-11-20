@@ -1,27 +1,16 @@
 package com.arte.app.platform.workspace;
 
-import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
-import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
-import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.workspace.*;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.access.AccessDecision;
-import com.arte.core.pojo.access.AccessRequest;
-import com.arte.core.pojo.access.VerifiedAccess;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.*;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
-import java.util.List;
-import java.util.function.Function;
-
 /**
  * 可信会话到公共 API 的响应式适配，不实现空间领域规则。
  * 调用时复制最小会话身份。空间命令和回执使用 R2DBC 事务。
- * 通用授权在订阅后由有界数据库线程核验身份并执行同步调用。
  * 不读取 UserContext，不缓存权限、不自动重试或改变 operationKey。
  *
  * @author CYLJ126 ≧◔◡◔≦
@@ -29,11 +18,9 @@ import java.util.function.Function;
  */
 public final class ReactiveWorkspaceOperations {
 
-    private final PlatformAuthenticatedExecutor authenticated;
     private final R2dbcPersonalWorkspaceService personal;
     private final R2dbcTenantGovernanceService tenants;
     private final R2dbcWorkspaceDirectoryService directory;
-    private final AuthorizationService authorization;
     private final R2dbcWorkspacePolicyService policies;
     private final WorkspaceDirectoryBrowser browser;
     private final R2dbcWorkspaceWriteService writes;
@@ -41,19 +28,15 @@ public final class ReactiveWorkspaceOperations {
     private final R2dbcMembershipAcceptanceService acceptance;
     private final R2dbcMembershipManagementService membership;
 
-    public ReactiveWorkspaceOperations(RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
-                                       R2dbcPersonalWorkspaceService personal, R2dbcTenantGovernanceService tenants,
+    public ReactiveWorkspaceOperations(R2dbcPersonalWorkspaceService personal, R2dbcTenantGovernanceService tenants,
                                        R2dbcWorkspaceDirectoryService directory,
-                                       AuthorizationService authorization,
                                        R2dbcWorkspacePolicyService policies,
                                        WorkspaceDirectoryBrowser browser, R2dbcWorkspaceWriteService writes,
                                        R2dbcWorkspaceClosureService lifecycle, R2dbcMembershipAcceptanceService acceptance,
                                        R2dbcMembershipManagementService membership) {
-        this.authenticated = new PlatformAuthenticatedExecutor(identities, executor);
         this.personal = personal;
         this.tenants = tenants;
         this.directory = directory;
-        this.authorization = authorization;
         this.policies = policies;
         this.browser = browser;
         this.writes = writes;
@@ -133,22 +116,5 @@ public final class ReactiveWorkspaceOperations {
 
     public Mono<VerifiedScope> verifyScope(Authentication authentication, Scope scope) {
         return writes.verifyScope(authentication, scope);
-    }
-
-    public Mono<AccessDecision> check(Authentication authentication, AccessRequest request) {
-        return call(authentication, actor -> authorization.check(actor, request));
-    }
-
-    public Mono<VerifiedAccess> require(Authentication authentication, AccessRequest request) {
-        return call(authentication, actor -> authorization.require(actor, request));
-    }
-
-    public Mono<List<AccessDecision>> batchCheck(Authentication authentication, List<AccessRequest> requests) {
-        var snapshot = List.copyOf(requests);
-        return call(authentication, actor -> authorization.batchCheck(actor, snapshot));
-    }
-
-    private <T> Mono<T> call(Authentication authentication, Function<TrustedActor, T> work) {
-        return authenticated.call(authentication, work);
     }
 }

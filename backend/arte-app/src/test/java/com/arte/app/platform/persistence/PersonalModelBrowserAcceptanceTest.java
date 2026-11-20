@@ -29,7 +29,6 @@ import com.arte.ainew.web.controller.NewAiConfigurationController;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
 import com.arte.app.web.controller.platform.*;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
@@ -99,7 +98,8 @@ class PersonalModelBrowserAcceptanceTest {
                         new NewAiConfigurationController(c.getBean(ChatConfigurationQueryService.class), aiHttp, c.getBean(NewAiProperties.class)),
                         new NewAiBudgetController(c.getBean(BudgetAccountQueryService.class), aiHttp, c.getBean(NewAiProperties.class)),
                         new ResourceAccessController(executor, services.resources(), c.getBean("platformAuthorizationService", AuthorizationService.class)),
-                        new WorkspaceAccessController(c.getBean(ReactiveWorkspaceOperations.class)))) {
+                        new WorkspaceAccessController(
+                                        PlatformServiceTestFactory.workspaceAccessFixture(executor, services.authorization())))) {
                     HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 15203), 0);
                     java.util.concurrent.ExecutorService requests = Executors.newFixedThreadPool(4);
                     server.setExecutor(requests);

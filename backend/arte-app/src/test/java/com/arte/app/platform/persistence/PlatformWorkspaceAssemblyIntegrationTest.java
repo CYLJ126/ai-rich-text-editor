@@ -337,9 +337,10 @@ class PlatformWorkspaceAssemblyIntegrationTest {
             assertEquals(scope, updated.value().startupScope());
             assertEquals(defaultScope, updated.value().defaultScope());
             var request = read(scope);
-            assertTrue(api.check(auth, request).block(WAIT).allowed());
-            assertNotNull(api.require(auth, request).block(WAIT));
-            assertTrue(api.batchCheck(auth, List.of(request)).block(WAIT).getFirst().allowed());
+            var displayAccess = PlatformServiceTestFactory.workspaceAccessFixture(
+                    c.getBean(com.arte.app.platform.identity.PlatformAuthenticatedExecutor.class), fixture.services.authorization());
+            assertTrue(displayAccess.check(auth, request).block(WAIT).allowed());
+            assertTrue(displayAccess.batchCheck(auth, List.of(request)).block(WAIT).getFirst().allowed());
             assertEquals(2, fixture.count("workspace"));
             assertTrue(fixture.count("audit") > 0);
             assertEquals(fixture.count("audit"), fixture.count("outbox"));

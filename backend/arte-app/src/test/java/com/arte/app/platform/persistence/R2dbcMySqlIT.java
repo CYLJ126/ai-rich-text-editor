@@ -204,6 +204,12 @@ import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
 import com.arte.app.platform.workspace.TenantDirectoryBrowser;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
+import com.arte.core.application.access.DefaultAuthorizationService;
+import com.arte.core.constant.platform.PlatformActions;
+import com.arte.core.enums.access.AccessReasonEnum;
+import com.arte.core.pojo.access.AccessDecision;
+import com.arte.core.pojo.access.Action;
 import com.arte.app.platform.workspace.R2dbcWorkspaceDirectoryService;
 import com.arte.app.platform.workspace.PlatformWorkspaceProperties;
 import com.arte.app.platform.workspace.WorkspaceDirectoryBrowser;
@@ -5412,6 +5418,68 @@ class R2dbcMySqlIT {
             } finally {
                 redis.shutdown();
             }
+        }
+    }
+
+    @Test
+    void workspaceDisplayChecksPreserveBatchOrderAndCurrentAuthority() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var rules = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var display = new R2dbcWorkspaceDisplayAccess(db, transactions, json, identity, clock);
+        var auth = authentication(actorCreatedAt, "EnvironmentTenants:update");
+        String subject = transactions.required(() -> identity.requireCurrentActor(auth))
+                .block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-display-space", RUN + "-display-workspace");
+        var personal = new Scope(RUN + "-display-personal", RUN + "-display-default");
+        var absent = new Scope(RUN + "-display-absent", scope.workspaceId());
+        var read = DefaultAuthorizationService.workspaceRequest(scope, PlatformActions.WORKSPACE_READ, "http-display");
+        var update = DefaultAuthorizationService.tenantRequest(scope.tenantId(), PlatformActions.TENANT_UPDATE, "http-display");
+        var invalid = DefaultAuthorizationService.workspaceRequest(scope, new Action("unknown:display"), "http-display");
+        var wrongType = DefaultAuthorizationService.workspaceRequest(scope, PlatformActions.TENANT_READ, "http-display");
+        var archive = DefaultAuthorizationService.workspaceRequest(personal, PlatformActions.WORKSPACE_ARCHIVE, "http-display");
+        var missing = DefaultAuthorizationService.workspaceRequest(absent, PlatformActions.WORKSPACE_READ, "http-display");
+        var reconcile = DefaultAuthorizationService.workspaceRequest(scope, PlatformActions.WORKSPACE_RECONCILE, "http-display");
+        try {
+            seedWorkspaceTenant(scope.tenantId(), subject, json)
+                    .then(seedWorkspaceTenant(personal.tenantId(), subject, json))
+                    .then(db.sql("""
+                            UPDATE arte_platform_tenant SET type = 0, personal_subject_id = :subject WHERE id = :tenant
+                            """).bind("subject", subject).bind("tenant", personal.tenantId()).then())
+                    .then(seedDirectoryWorkspace(scope, subject, json, actorCreatedAt))
+                    .then(seedDirectoryWorkspace(personal, subject, json, actorCreatedAt))
+                    .then(scopeSql(personal, """
+                            INSERT INTO arte_platform_workspace_preference (subject_id, default_tenant_id, default_workspace_id, favorites, version)
+                            VALUES (:subject, :tenant, :workspace, '{"scopes":[]}', 0)
+                            """).bind("subject", subject).then()).block(FIXTURE_DEADLINE);
+
+            var batch = display.batchCheck(auth, List.of(archive, read, update, missing, invalid, wrongType, read)).block(DEADLINE);
+            assertEquals(List.of(AccessReasonEnum.POLICY_DENIED, AccessReasonEnum.ALLOWED, AccessReasonEnum.ACTION_NOT_GRANTED,
+                            AccessReasonEnum.NOT_FOUND, AccessReasonEnum.UNKNOWN_ACTION, AccessReasonEnum.ACTION_NOT_GRANTED, AccessReasonEnum.ALLOWED),
+                    batch.stream().map(AccessDecision::reason).toList());
+            assertEquals(4L, batch.get(1).versions().workspaceEpoch());
+            assertNull(batch.getFirst().versions());
+
+            grant(ACTOR, "user_to_operation", "EnvironmentTenants:update").block(DEADLINE);
+            assertTrue(display.check(auth, update).block(DEADLINE).allowed());
+            scopeSql(scope, "UPDATE arte_platform_workspace SET state = :state WHERE tenant_id = :tenant AND id = :workspace")
+                    .bind("state", WorkspaceStateEnum.CLOSING.getValue()).then().block(DEADLINE);
+            var closing = display.batchCheck(auth, List.of(read, reconcile)).block(DEADLINE);
+            assertEquals(List.of(AccessReasonEnum.LIFECYCLE_DENIED, AccessReasonEnum.ALLOWED), closing.stream().map(AccessDecision::reason).toList());
+            scopeSql(scope, "UPDATE arte_platform_workspace_member SET state = 1 WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                    .then().block(DEADLINE);
+            assertEquals(AccessReasonEnum.NOT_FOUND, display.check(auth, reconcile).block(DEADLINE).reason());
+
+            db.sql("DELETE FROM arte_platform_tenant_policy WHERE tenant_id = :tenant").bind("tenant", personal.tenantId()).then().block(DEADLINE);
+            assertEquals(AccessReasonEnum.AUTHORITY_UNAVAILABLE, display.check(auth, archive).block(DEADLINE).reason());
+            assertEquals(PlatformErrorCodeEnum.UNAUTHENTICATED, assertThrows(PlatformException.class,
+                    () -> display.check(authentication(actorCreatedAt.plusSeconds(1), "EnvironmentTenants:update"), update).block(DEADLINE)).getCode());
+        } finally {
+            db.sql("DELETE FROM arte_platform_workspace_preference WHERE subject_id = :subject").bind("subject", subject).then()
+                    .then(purgeWorkspaceTenantRows(scope.tenantId())).then(purgeWorkspaceTenant(personal.tenantId(), subject))
+                    .block(FIXTURE_DEADLINE);
         }
     }
 

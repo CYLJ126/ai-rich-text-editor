@@ -37,6 +37,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 
@@ -133,6 +135,18 @@ public final class R2dbcWorkspaceAccessStore {
     }
 
     Flux<TenantSnapshot> directoryTenants(Principal principal, List<String> candidates) {
+        return tenantRows(principal, candidates, row -> directoryTenant(principal, row, true))
+                .handle((tenant, sink) -> tenant.ifPresent(sink::next));
+    }
+
+    Mono<Map<String, Mono<TenantSnapshot>>> displayTenants(Principal principal, List<String> ids) {
+        if (ids.isEmpty()) return Mono.just(Map.of());
+        return tenantRows(principal, ids, row -> Map.entry(row.get("id", String.class),
+                        displayFact(() -> readTenantSnapshot(principal, row, false))))
+                .collectMap(Map.Entry::getKey, Map.Entry::getValue);
+    }
+
+    private <T> Flux<T> tenantRows(Principal principal, List<String> candidates, Function<Row, T> mapper) {
         return database.sql("""
                         SELECT t.id, t.name, t.type, t.personal_subject_id, t.state, t.created_by, t.version, t.auth_epoch,
                                t.created_at, t.updated_at, m.id AS member_id, m.role, m.state AS member_state, m.generation,
@@ -143,24 +157,28 @@ public final class R2dbcWorkspaceAccessStore {
                         LEFT JOIN arte_platform_tenant_policy p ON p.tenant_id = t.id
                         WHERE t.id IN (:candidates)
                         """).bind("subject", principal.subjectId()).bind("candidates", candidates)
-                .map((row, metadata) -> directoryTenant(principal, row, true)).all().handle((tenant, sink) -> tenant.ifPresent(sink::next));
+                .map((row, metadata) -> mapper.apply(row)).all();
     }
 
     private Optional<TenantSnapshot> directoryTenant(Principal principal, Row row, boolean formalOnly) {
-        var tenant = readTenant(row);
-        var member = new TenantMembership(row.get("member_id", String.class), tenant.id(), principal.subjectId(),
-                value(TenantRoleEnum.values(), TenantRoleEnum::getValue, row.get("role", Integer.class)),
-                value(MembershipStateEnum.values(), MembershipStateEnum::getValue, row.get("member_state", Integer.class)),
-                row.get("generation", Long.class), row.get("member_version", Long.class));
         try {
-            return Optional.of(WorkspaceAccessSupport.validateTenantSnapshot(principal, tenant.id(), tenant, member,
-                    () -> readTenantPolicy(row, "policy_tenant_id", "policy_version").get(), formalOnly));
+            return Optional.of(readTenantSnapshot(principal, row, formalOnly));
         } catch (PlatformException failure) {
             if (failure.getCode() == PlatformErrorCodeEnum.NOT_FOUND || failure.getCode() == PlatformErrorCodeEnum.TENANT_INACTIVE) {
                 return Optional.empty();
             }
             throw failure;
         }
+    }
+
+    private TenantSnapshot readTenantSnapshot(Principal principal, Row row, boolean formalOnly) {
+        var tenant = readTenant(row);
+        var member = new TenantMembership(row.get("member_id", String.class), tenant.id(), principal.subjectId(),
+                value(TenantRoleEnum.values(), TenantRoleEnum::getValue, row.get("role", Integer.class)),
+                value(MembershipStateEnum.values(), MembershipStateEnum::getValue, row.get("member_state", Integer.class)),
+                row.get("generation", Long.class), row.get("member_version", Long.class));
+        return WorkspaceAccessSupport.validateTenantSnapshot(principal, tenant.id(), tenant, member,
+                () -> readTenantPolicy(row, "policy_tenant_id", "policy_version").get(), formalOnly);
     }
 
     private static Tenant readTenant(Row row) {
@@ -194,7 +212,21 @@ public final class R2dbcWorkspaceAccessStore {
     }
 
     Mono<Map<Scope, WorkspaceSnapshot>> directoryWorkspaces(Principal principal, List<WorkspaceCandidateKey> candidates) {
-        var scopes = candidates.stream().map(key -> new Object[]{key.scope().tenantId(), key.scope().workspaceId()}).toList();
+        return workspaceRows(principal, candidates.stream().map(WorkspaceCandidateKey::scope).toList(),
+                        row -> directoryWorkspace(principal, row))
+                .<WorkspaceSnapshot>handle((workspace, sink) -> workspace.ifPresent(sink::next))
+                .collectMap(snapshot -> snapshot.workspace().scope());
+    }
+
+    Mono<Map<Scope, Mono<WorkspaceSnapshot>>> displayWorkspaces(Principal principal, Set<Scope> scopes, boolean reconciliation) {
+        if (scopes.isEmpty()) return Mono.just(Map.of());
+        return workspaceRows(principal, List.copyOf(scopes), row -> Map.entry(scope(row),
+                        displayFact(() -> readWorkspaceSnapshot(readTenantSnapshot(principal, row, false), row, reconciliation))))
+                .collectMap(Map.Entry::getKey, Map.Entry::getValue);
+    }
+
+    private <T> Flux<T> workspaceRows(Principal principal, List<Scope> candidates, Function<Row, T> mapper) {
+        var scopes = candidates.stream().map(key -> new Object[]{key.tenantId(), key.workspaceId()}).toList();
         return database.sql("""
                         SELECT t.id, t.name, t.type, t.personal_subject_id, t.state, t.created_by, t.version, t.auth_epoch,
                                t.created_at, t.updated_at, m.id AS member_id, m.role, m.state AS member_state, m.generation,
@@ -215,36 +247,47 @@ public final class R2dbcWorkspaceAccessStore {
                         LEFT JOIN arte_platform_workspace_policy wp ON wp.tenant_id = w.tenant_id AND wp.workspace_id = w.id
                         WHERE (w.tenant_id, w.id) IN (:scopes)
                         """).bind("subject", principal.subjectId()).bind("scopes", scopes)
-                .map((row, metadata) -> directoryWorkspace(principal, row)).all()
-                .<WorkspaceSnapshot>handle((workspace, sink) -> workspace.ifPresent(sink::next))
-                .collectMap(snapshot -> snapshot.workspace().scope());
+                .map((row, metadata) -> mapper.apply(row)).all();
     }
 
     private Optional<WorkspaceSnapshot> directoryWorkspace(Principal principal, Row row) {
         var tenant = directoryTenant(principal, row, false);
         if (tenant.isEmpty()) return Optional.empty();
+        try {
+            return Optional.of(readWorkspaceSnapshot(tenant.get(), row, false));
+        } catch (PlatformException failure) {
+            if (failure.getCode() == PlatformErrorCodeEnum.NOT_FOUND || failure.getCode() == PlatformErrorCodeEnum.SPACE_CLOSING) {
+                return Optional.empty();
+            }
+            throw failure;
+        }
+    }
+
+    private WorkspaceSnapshot readWorkspaceSnapshot(TenantSnapshot tenant, Row row, boolean reconciliation) {
         Scope scope = scope(row);
         var workspace = new Workspace(scope, row.get("workspace_name", String.class), row.get("description", String.class),
                 value(WorkspaceStateEnum.values(), WorkspaceStateEnum::getValue, row.get("workspace_state", Integer.class)),
                 row.get("workspace_creator", String.class), row.get("workspace_version", Long.class), row.get("workspace_epoch", Long.class),
                 PlatformUtcTimes.decode(row.get("workspace_created_at", LocalDateTime.class)),
                 PlatformUtcTimes.decode(row.get("workspace_updated_at", LocalDateTime.class)));
-        var member = new WorkspaceMembership(row.get("ws_member_id", String.class), scope, principal.subjectId(),
+        var member = new WorkspaceMembership(row.get("ws_member_id", String.class), scope, tenant.principal().subjectId(),
                 WorkspaceRoleEnum.fromValue(row.get("ws_role", Integer.class)),
                 value(MembershipStateEnum.values(), MembershipStateEnum::getValue, row.get("ws_member_state", Integer.class)),
                 row.get("ws_generation", Long.class), row.get("ws_member_version", Long.class));
+        return WorkspaceAccessSupport.validateWorkspaceSnapshot(tenant, scope, workspace, member, () -> {
+            if (row.get("ws_policy_id", String.class) == null) throw unavailable();
+            return new WorkspacePolicy(scope, json.read(row.get("ws_rules", String.class), PolicyRules.class),
+                    row.get("ws_policy_schema", Integer.class), row.get("ws_role_preset", Integer.class),
+                    row.get("ws_policy_version", Long.class));
+        }, reconciliation, clock);
+    }
+
+    private static <T> Mono<T> displayFact(Supplier<T> mapper) {
+        // 在行回调中取值，失败只影响引用该事实的请求。
         try {
-            return Optional.of(WorkspaceAccessSupport.validateWorkspaceSnapshot(tenant.get(), scope, workspace, member, () -> {
-                if (row.get("ws_policy_id", String.class) == null) throw unavailable();
-                return new WorkspacePolicy(scope, json.read(row.get("ws_rules", String.class), PolicyRules.class),
-                        row.get("ws_policy_schema", Integer.class), row.get("ws_role_preset", Integer.class),
-                        row.get("ws_policy_version", Long.class));
-            }, false, clock));
-        } catch (PlatformException failure) {
-            if (failure.getCode() == PlatformErrorCodeEnum.NOT_FOUND || failure.getCode() == PlatformErrorCodeEnum.SPACE_CLOSING) {
-                return Optional.empty();
-            }
-            throw failure;
+            return Mono.just(mapper.get());
+        } catch (RuntimeException failure) {
+            return Mono.error(failure);
         }
     }
 
