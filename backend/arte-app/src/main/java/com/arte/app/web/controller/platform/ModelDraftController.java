@@ -4,6 +4,7 @@ import com.arte.ainew.api.model.ModelDraftService;
 import com.arte.ainew.api.model.ModelResourceService;
 import com.arte.ainew.pojo.model.ModelDrafts.*;
 import com.arte.ainew.pojo.model.ModelListFilter;
+import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelConnectionValidator;
 import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
@@ -18,6 +19,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -56,28 +58,30 @@ public class ModelDraftController {
     private final ModelConnectionValidator validator;
     private final R2dbcModelAclOperations reactiveModels;
     private final ModelCredentialCipher cursorCipher;
+    private final ObjectProvider<ModelGateway> gateways;
     private final boolean publicationEnabled;
 
     public ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator, ModelResourceService models) {
-        this(executor, service, validator, models, null, null, false);
+        this(executor, service, validator, models, null, null, null, false);
     }
 
     @Autowired
     public ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator,
-                                R2dbcModelAclOperations reactiveModels, ModelCredentialCipher cursorCipher,
+                                R2dbcModelAclOperations reactiveModels, ModelCredentialCipher cursorCipher, ObjectProvider<ModelGateway> gateways,
                                 @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
-        this(executor, service, validator, null, reactiveModels, cursorCipher, publicationEnabled);
+        this(executor, service, validator, null, reactiveModels, cursorCipher, gateways, publicationEnabled);
     }
 
     private ModelDraftController(PlatformAuthenticatedExecutor executor, ModelDraftService service, ModelConnectionValidator validator,
                                  ModelResourceService models, R2dbcModelAclOperations reactiveModels, ModelCredentialCipher cursorCipher,
-                                 boolean publicationEnabled) {
+                                 ObjectProvider<ModelGateway> gateways, boolean publicationEnabled) {
         this.executor = executor;
         this.service = service;
         this.models = models;
         this.validator = validator;
         this.reactiveModels = reactiveModels;
         this.cursorCipher = cursorCipher;
+        this.gateways = gateways;
         this.publicationEnabled = publicationEnabled;
     }
 
@@ -129,8 +133,14 @@ public class ModelDraftController {
     @PostMapping("/saveModelDraft")
     public Mono<ResultContext<CommandReceipt<Draft>>> save(Authentication auth, @Valid @RequestBody SaveRequest request,
                                                            @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
-        return executor.call(auth, actor -> service.save(actor, meta(key, http), request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()),
-                request.expectedVersion(), request.name(), request.settings().value())).map(v -> ok(v, locale));
+        var scope = request.scope();
+        var ref = ModelResourcePayload.ref(scope, request.resourceId());
+        var command = meta(key, http);
+        var settings = request.settings().value();
+        Mono<CommandReceipt<Draft>> saved = reactiveModels == null
+                ? executor.call(auth, actor -> service.save(actor, command, scope, ref, request.expectedVersion(), request.name(), settings))
+                : reactiveModels.saveDraft(auth, command, scope, ref, request.expectedVersion(), request.name(), settings, gateways.getIfAvailable());
+        return saved.map(value -> ok(value, locale));
     }
 
     /**

@@ -14,6 +14,7 @@ import com.arte.ainew.pojo.model.ModelResourceCommands.Disable;
 import com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind;
 import com.arte.ainew.pojo.model.ModelResourceVersion;
 import com.arte.ainew.pojo.model.ModelSharingPolicy;
+import com.arte.ainew.pojo.model.ReviewedModelPlan;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
@@ -69,6 +70,7 @@ import com.arte.core.pojo.workspace.TenantMembership;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.platform.PlatformChecks;
 import io.r2dbc.spi.Row;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -79,6 +81,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
 
 import java.net.URI;
@@ -128,6 +131,7 @@ public final class R2dbcModelAclOperations {
     private static final String MODEL_CREATE_RESULT = "model:resource:v2";
     private static final String MODEL_SHARING_RESULT = "model:sharing:v1";
     private static final String CREDENTIAL_RESULT = "model:credential:view:v1";
+    private static final String DRAFT_RESULT = "model:draft:v2";
     private final DatabaseClient database;
     private final PlatformJson json;
     private final Clock clock;
@@ -237,9 +241,7 @@ public final class R2dbcModelAclOperations {
             return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
         }
         return transactions.required(() -> lockManagementModel(auth, scope, ref).flatMap(locked ->
-                requireModelAction(locked, MODEL_EDIT).then(R2dbcModelDispatchControl.currentCatalog(database, json))
-                        .filter(current -> current.getT1() > 0)
-                        .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)))
+                requireModelAction(locked, MODEL_EDIT).then(reviewedCatalog())
                         .flatMap(current -> availableTemplates(locked.snapshot(), current.getT2()).map(templates ->
                                 DefaultModelDraftService.reviewedPlanPage(current.getT2().reviewedPlans(), current.getT1(), cipher,
                                         locked.snapshot().tenant().principal().subjectId(), scope, ref, cursor, size, plan ->
@@ -253,6 +255,30 @@ public final class R2dbcModelAclOperations {
         return R2dbcModelDispatchEligibility.currentEgress(database, json).map(egress ->
                 ReviewedModelConnectionTemplates.available(candidates, workspace.tenant().policy().rules(), workspace.policy().rules(),
                         egress.origins().stream().map(URI::create).toList()));
+    }
+
+    private Mono<Tuple2<Long, AiControlData.Catalog>> reviewedCatalog() {
+        return R2dbcModelDispatchControl.currentCatalog(database, json).filter(current -> current.getT1() > 0)
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
+    }
+
+    private Mono<ReviewedModelPlan> requireReviewedPlan(WorkspaceSnapshot workspace, ModelDrafts.Settings settings, ModelGateway gateway) {
+        return reviewedCatalog().flatMap(current -> {
+            var catalog = current.getT2();
+            var plan = catalog.reviewedPlans().stream().filter(candidate -> candidate.planRef().equals(settings.planRef())).findFirst()
+                    .orElseThrow(() -> error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+            if (settings.contextWindowTokens() > plan.contextWindowTokens()) {
+                return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+            }
+            return availableTemplates(workspace, catalog).map(templates -> {
+                var connection = templates.stream().filter(candidate -> candidate.definition().equals(plan.connection())).findFirst()
+                        .orElseThrow(() -> error(PlatformErrorCodeEnum.ACCESS_DENIED));
+                if (!DefaultModelDraftService.supportsPlan(gateway, plan, connection)) {
+                    throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
+                }
+                return plan;
+            });
+        });
     }
 
     public Mono<ModelDrafts.DraftView> managedDraft(Authentication authentication, Scope scope, ResourceRef ref, boolean publicationEnabled) {
@@ -279,6 +305,63 @@ public final class R2dbcModelAclOperations {
                     }
                     return draft;
                 }).one();
+    }
+
+    public Mono<CommandReceipt<ModelDrafts.Draft>> saveDraft(Authentication auth, CommandMeta meta, Scope scope, ResourceRef ref,
+                                                           long expected, String name, ModelDrafts.Settings settings, ModelGateway gateway) {
+        String displayName = PlatformChecks.name(name);
+        String digest = DefaultCommandExecutor.digest(List.of(ref.resourceId(), Long.toString(expected), displayName,
+                settings.planRef().id(), settings.planRef().version(), Long.toString(settings.contextWindowTokens()),
+                Integer.toString(settings.maxOutputTokens())));
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "model:draft:save", meta.operationKey());
+            var editable = workspaces.currentSnapshot(principal, scope).flatMap(snapshot -> lockModel(scope, ref, snapshot))
+                    .flatMap(locked -> requireModelAction(locked, MODEL_EDIT).thenReturn(locked));
+            return workspaces.lockGovernanceScope(principal, scope).then(receipts.findCurrent(identity))
+                    .flatMap(stored -> replayDraft(stored, digest, meta, ref, scope).flatMap(receipt -> editable.thenReturn(receipt)))
+                    .switchIfEmpty(Mono.defer(() -> editable.flatMap(locked ->
+                            requireReviewedPlan(locked.snapshot(), settings, gateway).flatMap(plan ->
+                                    currentDraft(scope, ref).singleOptional().flatMap(old -> {
+                                        if (old.map(ModelDrafts.Draft::version).orElse(0L) != expected) {
+                                            return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+                                        }
+                                        return writeDraft(identity, digest, ref, scope, expected, displayName, settings, plan);
+                                    })))));
+        }));
+    }
+
+    private static Mono<CommandReceipt<ModelDrafts.Draft>> replayDraft(StoredCommandReceipt stored, String digest, CommandMeta meta,
+                                                                     ResourceRef ref, Scope scope) {
+        if (!digest.equals(stored.requestDigest())) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        }
+        var receipt = stored.receipt();
+        if (!DRAFT_RESULT.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof ModelDrafts.Draft result) || !ref.equals(result.resource()) || !scope.equals(result.scope())
+                || result.version() != receipt.resultVersion()) {
+            return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
+        }
+        return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, result,
+                receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private Mono<CommandReceipt<ModelDrafts.Draft>> writeDraft(CommandIdentity identity, String digest, ResourceRef ref, Scope scope,
+                                                              long expected, String name, ModelDrafts.Settings settings, ReviewedModelPlan plan) {
+        Instant accepted = PlatformTimes.businessNow(clock);
+        String operation = ids.nextId();
+        long version = Math.incrementExact(expected);
+        var draft = new ModelDrafts.Draft(ref, scope, name, settings, plan, version, PlatformTimes.businessNow(clock));
+        var write = expected == 0
+                ? database.sql("INSERT INTO arte_ai_model_draft (resource_key, version, payload) VALUES (:key, :version, :payload)")
+                : database.sql("""
+                        UPDATE arte_ai_model_draft SET version = :version, payload = :payload WHERE resource_key = :key AND version = :expected
+                        """).bind("expected", expected);
+        return inserted(write.bind("key", resourceKey(ref)).bind("version", version).bind("payload", json.write(draft)))
+                .then(Mono.defer(() -> acl.appendChange(identity, "model:draft:saved", operation, PlatformTimes.businessNow(clock),
+                        version, ids, outbox, Map.of("resourceId", ref.resourceId(), "operationId", operation))))
+                .then(Mono.defer(() -> saveReceipt(identity, DRAFT_RESULT, digest, operation, accepted, draft, version)));
     }
 
     private Mono<ModelPublications.Release> currentDraftRelease(LockedModel locked, Scope scope, boolean enabled) {
