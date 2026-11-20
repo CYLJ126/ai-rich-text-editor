@@ -39,6 +39,7 @@ import java.security.MessageDigest;
 import java.net.URI;
 import java.time.Clock;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import static com.arte.app.platform.ai.AiControlData.*;
@@ -323,7 +324,10 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
      */
     public String selectionBlocker(Scope scope, String resourceId, DefinitionRef binding) {
         rules(scope, true);
-        WorkspaceConfiguration configuration = configuration(scope, true);
+        return selectionBlocker(configuration(scope, true), resourceId, binding);
+    }
+
+    static String selectionBlocker(WorkspaceConfiguration configuration, String resourceId, DefinitionRef binding) {
         if (configuration == null) {
             return "WORKSPACE_AI_NOT_PREPARED";
         }
@@ -341,12 +345,16 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
      * 只暴露允许的补救操作；实际写入仍需原治理或本人准备端点重新授权。
      */
     public List<String> usageActions(TrustedActor actor, Scope scope, String reason) {
+        return usageActions(reason, () -> canManage(actor, scope));
+    }
+
+    static List<String> usageActions(String reason, BooleanSupplier canManage) {
         List<String> result = new ArrayList<>();
         if ("BUDGET_NOT_PREPARED".equals(reason)) {
             result.add("PREPARE_OWN_BUDGET");
         }
         if (Set.of("WORKSPACE_AI_NOT_PREPARED", "WORKSPACE_AI_DISABLED", "MODEL_NOT_ENABLED", "MODEL_VERSION_NOT_ENABLED",
-                "BUDGET_RULE_NOT_CONFIGURED", "BUDGET_RULE_ZERO").contains(reason) && canManage(actor, scope)) {
+                "BUDGET_RULE_NOT_CONFIGURED", "BUDGET_RULE_ZERO").contains(reason) && canManage.getAsBoolean()) {
             result.add("CONFIGURE_WORKSPACE_AI");
         }
         return List.copyOf(result);

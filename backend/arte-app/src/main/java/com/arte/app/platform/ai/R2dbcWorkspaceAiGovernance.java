@@ -479,7 +479,7 @@ public final class R2dbcWorkspaceAiGovernance {
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
     }
 
-    private Mono<ConfigurationState> configurationState(Scope scope) {
+    Mono<ConfigurationState> configurationState(Scope scope) {
         var settings = database.sql("""
                         SELECT payload, version FROM arte_ai_workspace_configuration WHERE tenant_id = :tenant AND workspace_id = :space FOR UPDATE
                         """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).map((row, metadata) -> {
@@ -539,6 +539,6 @@ public final class R2dbcWorkspaceAiGovernance {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 01:02 ✾
      */
-    private record ConfigurationState(WorkspaceConfiguration configuration, BudgetRules rules) {
+    record ConfigurationState(WorkspaceConfiguration configuration, BudgetRules rules) {
     }
 }

@@ -479,17 +479,21 @@ public final class R2dbcModelAclOperations {
     }
 
     Mono<ModelResourceVersion> lockedPublicationVersion(ModelPublications.Release release) {
-        var ref = release.resource();
-        var binding = release.binding();
+        return lockedVersion(release.resource(), release.binding())
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
+    }
+
+    Mono<ModelResourceVersion> lockedVersion(ResourceRef ref, DefinitionRef binding) {
         return database.sql("""
                         SELECT binding_key, resource_key, tenant_id, binding_id, binding_version, snapshot_digest, payload
-                        FROM arte_ai_model_version WHERE binding_key = :key FOR UPDATE
+                        FROM arte_ai_model_version WHERE binding_key = :key AND resource_key = :resource FOR UPDATE
                         """).bind("key", R2dbcModelDispatchEligibility.bindingKey(ref.tenantId(), binding))
+                .bind("resource", resourceKey(ref))
                 .map((row, metadata) -> {
                     var current = version(ref, resourceKey(ref), row);
                     if (!binding.equals(current.publication().binding().definition())) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
                     return current;
-                }).one().switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)));
+                }).one();
     }
 
     public Mono<ManagedSharing> managedSharing(Authentication authentication, Scope scope, ResourceRef ref) {
@@ -1278,6 +1282,11 @@ public final class R2dbcModelAclOperations {
         return acl.currentAccess(model.descriptor()).switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)));
     }
 
+    Mono<ModelResource> requireCurrentUse(WorkspaceSnapshot snapshot, ResourceRef ref) {
+        return scopedModel(snapshot.workspace().scope(), ref).flatMap(model -> currentAccess(model).flatMap(root ->
+                acl.currentGrants(ref).flatMap(grants -> requireAction(model, root, snapshot, grants, MODEL_USE))).thenReturn(model));
+    }
+
     private boolean allowed(ResourceAccess root, WorkspaceSnapshot snapshot, List<ResourceGrant> grants, Action action) {
         var now = clock.instant();
         return grants.stream().anyMatch(grant -> action.equals(grant.action()) && grant.source() != GrantSourceEnum.COLLECTION
@@ -1344,7 +1353,7 @@ public final class R2dbcModelAclOperations {
         return sharingPolicy(model.resource(), lock).map(policy -> policy.workspaceIds().contains(scope.workspaceId()));
     }
 
-    private Mono<ModelSharingPolicy> sharingPolicy(ResourceRef ref, boolean lock) {
+    Mono<ModelSharingPolicy> sharingPolicy(ResourceRef ref, boolean lock) {
         String key = resourceKey(ref);
         return database.sql("""
                         SELECT resource_key, tenant_id, payload, version FROM arte_ai_model_sharing WHERE resource_key = :key

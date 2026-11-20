@@ -5801,15 +5801,15 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void aiWorkspaceConfigurationWritesAndReplaysWithExactModelAuthority() {
+    void aiWorkspaceConfigurationAndPersonalModelStatusUseCurrentAuthority() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var models = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
-        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null,
-                workspaceAiGovernance(json, clock, identities, models));
+        var governance = workspaceAiGovernance(json, clock, identities, models);
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
         var servlet = new org.springframework.mock.web.MockHttpServletRequest();
@@ -5826,6 +5826,8 @@ class R2dbcMySqlIT {
         var root = new ResourceAccess(ref, owner, ResourceVisibilityEnum.EXPLICIT, 0);
         var read = new ResourceGrant(RUN + "-ai-view-read", ref, new GrantTarget.Subject(subject, new CommandScope(scope.tenantId(), scope.workspaceId()), 0),
                 PlatformActions.MODEL_READ, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var use = new ResourceGrant(RUN + "-ai-view-use", ref, read.target(), PlatformActions.MODEL_USE,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
         var price = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
         var rate = new RateDefinition(new DefinitionRef("rate", RUN + "-ai-view-rate", "v1"), price, price, null);
         var template = new ConnectionDefinition(new DefinitionRef("connection", RUN + "-ai-view-template", "v1"), "deepseek",
@@ -5852,6 +5854,25 @@ class R2dbcMySqlIT {
         var selection = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelSelectionFields(ref.resourceId(), binding.definition());
         var updateRequest = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.UpdateRequest(scope, 1L, 0L, true, List.of(selection));
         var update = http.update(auth, updateRequest, RUN + "-ai-view-update", servlet, locale).map(result -> result.getData());
+        var gateway = org.mockito.Mockito.mock(ModelGateway.class);
+        org.mockito.Mockito.when(gateway.supportsTextChat(binding, connection)).thenReturn(true);
+        var gatewayBeans = new StaticListableBeanFactory(Map.of("gateway", gateway));
+        var codec = new JacksonExecutionRecordCodec();
+        var usage = new com.arte.app.platform.ai.R2dbcModelUsagePreparation(db, transactions, identities, governance, models,
+                json, codec, gatewayBeans.getBeanProvider(ModelGateway.class), clock);
+        var usageBeans = new StaticListableBeanFactory(Map.of("usage", usage));
+        var usageHttp = new com.arte.app.web.controller.platform.ModelUsagePreparationController(null, null,
+                usageBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelUsagePreparation.class));
+        var usageRequest = new com.arte.app.web.platform.ModelUsagePreparationPayload.Request(scope, ref.resourceId(), binding.definition());
+        var status = usageHttp.status(auth, usageRequest, locale).map(result -> result.getData());
+        var base = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
+        var allowModel = new PolicyRules(base.allowedCreationTypes(), base.extraCreationRoles(), base.guestAiAllowed(), true,
+                Set.of(template.protocol().id()), Set.of(template.providerId()), Set.of(template.endpoint().getHost()),
+                base.exportTypes(), base.egressTypes(), base.shareTargetKinds());
+        var budgetOwner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), subject);
+        var budget = new ControlConfiguration.Budget(RUN + "-ai-view-budget", budgetOwner, price, rate.definition());
+        var zero = new Money(BigDecimal.ZERO, price.currency());
+        var account = new BudgetCommands.Account(budget.budgetRef(), budgetOwner, price, zero, zero, rate.definition(), 0);
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 seedRenameWorkspace(scope, subject, json).then(seedDispatchCatalog(catalog, subject, json))
                         .then(seedModelPublication(json, model, new ModelResourceVersion(ref, publication, subject, at), release, credential))
@@ -5870,6 +5891,11 @@ class R2dbcMySqlIT {
                                 VALUES (:id, :key, :source, :payload, 0)
                                 """).bind("id", read.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(read))
                                 .bind("payload", json.write(read)).then())
+                        .then(db.sql("""
+                                INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                VALUES (:id, :key, :source, :payload, 0)
+                                """).bind("id", use.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(use))
+                                .bind("payload", json.write(use)).then())
                         .then(http.modelOptions(auth, optionsRequest, locale).doOnNext(result -> {
                             var option = result.getData().items().getFirst();
                             assertEquals(ref.resourceId(), option.resourceId());
@@ -5913,6 +5939,35 @@ class R2dbcMySqlIT {
                         .then(scopeSql(scope, """
                                 SELECT COUNT(*) FROM arte_ai_budget_definition WHERE tenant_id = :tenant AND workspace_id = :workspace
                                 """).mapValue(Long.class).one().doOnNext(total -> assertEquals(0L, total)))
+                        .then(status.doOnNext(current -> {
+                            assertEquals("TEMPLATE_UNAVAILABLE", current.reason());
+                            assertEquals(com.arte.ainew.pojo.model.ModelUsagePreparation.State.BLOCKED, current.state());
+                        }))
+                        .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                                .bind("tenant", scope.tenantId()).bind("rules", json.write(allowModel)).then())
+                        .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                                .bind("rules", json.write(allowModel)).then())
+                        .then(db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
+                                .bind("payload", json.write(List.of("https://example.com"))).then())
+                        .then(status.doOnNext(current -> {
+                            assertEquals("BUDGET_NOT_PREPARED", current.reason());
+                            assertEquals(com.arte.ainew.pojo.model.ModelUsagePreparation.State.PREPARABLE, current.state());
+                            assertEquals(List.of("PREPARE_OWN_BUDGET"), current.allowedActions());
+                            assertEquals(price, current.approvedLimit());
+                        }))
+                        .then(scopeSql(scope, """
+                                INSERT INTO arte_ai_budget_definition (budget_ref, tenant_id, workspace_id, subject_id, payload, version)
+                                VALUES (:budget, :tenant, :workspace, :subject, :payload, 0)
+                                """).bind("budget", budget.budgetRef()).bind("subject", subject).bind("payload", json.write(budget)).then())
+                        .then(db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :snapshot)")
+                                .bind("id", DatabaseAiControlService.hash(account.budgetRef()))
+                                .bind("owner", DatabaseAiControlService.hash(scope.tenantId(), scope.workspaceId(), subject))
+                                .bind("snapshot", codec.encode(account)).then())
+                        .then(status.doOnNext(current -> {
+                            assertEquals("READY", current.reason());
+                            assertEquals(com.arte.ainew.pojo.model.ModelUsagePreparation.State.READY, current.state());
+                            assertEquals(List.of(account.budgetRef()), current.budgetRefs());
+                        }))
                         .then(scopeSql(scope, """
                                 SELECT COUNT(*) FROM arte_platform_audit WHERE tenant_id = :tenant AND workspace_id = :workspace
                                 AND action IN ('workspace:ai:prepared', 'workspace:ai:updated')
