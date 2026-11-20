@@ -199,12 +199,15 @@ public class WorkspaceAiConfigurationController {
 
     @PostMapping("/getBudgetRules")
     public Mono<ResultContext<BudgetRulesView>> budgetRules(Authentication auth, @Valid @RequestBody ScopeRequest request, Locale locale) {
-        return call(auth, locale, actor -> governance.getRules(actor, request.scope()));
+        return reactiveGovernance == null ? call(auth, locale, actor -> governance.getRules(actor, request.scope()))
+                : reactiveGovernance.budgetRules(auth, request.scope()).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listBudgetRateOptions")
     public Mono<ResultContext<BudgetRateOptions>> rateOptions(Authentication auth, @Valid @RequestBody OptionsRequest request, Locale locale) {
-        return call(auth, locale, actor -> governance.rateOptions(actor, request.scope(), request.cursor()));
+        return reactiveGovernance == null ? call(auth, locale, actor -> governance.rateOptions(actor, request.scope(), request.cursor()))
+                : reactiveGovernance.rateOptions(auth, request.scope(), request.cursor())
+                        .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/updateBudgetRules")

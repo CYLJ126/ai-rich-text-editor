@@ -5601,6 +5601,81 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void aiBudgetRulesExposeFrozenCapsAndCurrentRateCursor() {
+        var json = new PlatformJson();
+        var clock = Clock.systemUTC();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var governance = new com.arte.app.platform.ai.R2dbcWorkspaceAiGovernance(db, transactions, identities, json, clock);
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
+        var auth = authentication(actorCreatedAt, "user:list");
+        var locale = java.util.Locale.CHINA;
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-rules-tenant", RUN + "-rules-workspace");
+        var currency = Currency.getInstance("CNY");
+        var unit = new Money(BigDecimal.ONE, currency);
+        var rates = java.util.stream.IntStream.range(0, 101).mapToObj(index ->
+                new ControlConfiguration.Rate(new DefinitionRef("rate", RUN + "-rules-rate-" + index, "1"), unit, unit, null)).toList();
+        var rate = rates.getFirst().definition();
+        var configured = new AiControlData.BudgetPreset(rate, new Money(new BigDecimal("100"), currency));
+        var frozen = new AiControlData.BudgetPreset(rate, new Money(new BigDecimal("300"), currency));
+        var current = new AiControlData.BudgetPreset(rate, new Money(new BigDecimal("200"), currency));
+        var rules = new AiControlData.BudgetRules(scope, List.of(configured), 1);
+        var frozenCatalog = new AiControlData.Catalog(List.of(), List.of(), List.of(), rates, List.of(), List.of(),
+                new AiControlData.Preset(false, List.of(), List.of(frozen)));
+        var currentCatalog = new AiControlData.Catalog(List.of(), List.of(), List.of(), rates, List.of(), List.of(),
+                new AiControlData.Preset(false, List.of(), List.of(current)));
+        var request = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ScopeRequest(scope);
+        var firstPage = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.OptionsRequest(scope, null);
+        try {
+            seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    seedDispatchCatalog(frozenCatalog, subject, json)
+                            .then(db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one())
+                            .flatMap(version -> scopeSql(scope, """
+                                    INSERT INTO arte_ai_workspace_configuration (tenant_id, workspace_id, payload, version)
+                                    VALUES (:tenant, :workspace, :settings, 0)
+                                    """).bind("settings", json.write(new AiControlData.WorkspaceConfiguration(scope, true, List.of(), version, 0))).then())
+                            .then(scopeSql(scope, """
+                                    INSERT INTO arte_ai_workspace_budget_rule (tenant_id, workspace_id, payload, version)
+                                    VALUES (:tenant, :workspace, :rules, 1)
+                                    """).bind("rules", json.write(rules)).then())
+                            .then(seedDispatchCatalog(currentCatalog, subject, json))
+                            .then(http.budgetRules(auth, request, locale).doOnNext(result -> {
+                                var data = result.getData();
+                                assertEquals(rules, data.configuration());
+                                assertEquals(List.of(frozen), data.approvedCaps());
+                                assertEquals(0, data.workspaceVersion());
+                                assertTrue(data.canManage());
+                            }))
+                            .then(http.rateOptions(auth, firstPage, locale))
+                            .flatMap(first -> {
+                                var data = first.getData();
+                                assertEquals(100, data.items().size());
+                                assertEquals(1L, data.ruleVersion());
+                                assertNotNull(data.nextCursor());
+                                var nextPage = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.OptionsRequest(scope, data.nextCursor());
+                                return http.rateOptions(auth, nextPage, locale).doOnNext(second -> {
+                                    assertEquals(1, second.getData().items().size());
+                                    assertNull(second.getData().nextCursor());
+                                    assertEquals(1L, java.util.stream.Stream.concat(data.items().stream(), second.getData().items().stream())
+                                            .filter(AiControlData.BudgetRateOption::configured).count());
+                                }).then(seedDispatchCatalog(currentCatalog, subject, json))
+                                        .then(http.rateOptions(auth, nextPage, locale))
+                                        .flatMap(stale -> Mono.error(new AssertionError("Expected catalog-bound cursor rejection")))
+                                        .onErrorResume(PlatformException.class, failure -> {
+                                            assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, failure.getCode());
+                                            return Mono.empty();
+                                        });
+                            })
+                            .then(Mono.error(new IllegalStateException("budget rule read fixture rollback")))).block(FIXTURE_DEADLINE));
+            assertEquals("budget rule read fixture rollback", rollback.getMessage());
+        } finally {
+            purgeWorkspaceTenant(scope.tenantId(), subject).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void aiCatalogCommandsPublishImmutableRevisionsAndReplay() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();

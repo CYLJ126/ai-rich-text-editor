@@ -294,18 +294,24 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
     public BudgetRateOptions rateOptions(TrustedActor actor, Scope scope, String cursor) {
         return gate(actor, scope, true, () -> {
             BudgetRules rules = rules(scope, true);
-            Set<DefinitionRef> configured = rules == null ? Set.of() : rules.rules().stream().map(BudgetPreset::rate).collect(java.util.stream.Collectors.toSet());
             CatalogView catalog = catalog();
-            List<BudgetRateOption> values = catalog.catalog() == null ? List.of() : catalog.catalog().rates().stream()
-                    .map(rate -> new BudgetRateOption(rate.definition(), rate.toolPerCall() == null ? "MODEL" : "TOOL", rate.currency().getCurrencyCode(),
-                            configured.contains(rate.definition()), amount(rate.inputPerMillion()), amount(rate.outputPerMillion()),
-                            amount(rate.toolPerCall()))).sorted(Comparator.comparing(item -> json.write(item.rate()))).toList();
+            var values = rateValues(json, catalog.catalog(), rules);
             int offset = offset(actor, scope, "rates", values, cursor);
             int end = Math.min(offset + 100, values.size());
             return new BudgetRateOptions(values.subList(offset, end),
                     end < values.size() ? cursor(actor, scope, "rates", values, end) : null,
                     scope, workspace(scope).version(), rules == null ? null : rules.version(), catalog.version());
         });
+    }
+
+    static List<BudgetRateOption> rateValues(PlatformJson json, Catalog catalog, BudgetRules rules) {
+        if (catalog == null) return List.of();
+        Set<DefinitionRef> configured = rules == null ? Set.of()
+                : rules.rules().stream().map(BudgetPreset::rate).collect(java.util.stream.Collectors.toSet());
+        return catalog.rates().stream().map(rate -> new BudgetRateOption(rate.definition(), rate.toolPerCall() == null ? "MODEL" : "TOOL",
+                        rate.currency().getCurrencyCode(), configured.contains(rate.definition()), amount(rate.inputPerMillion()),
+                        amount(rate.outputPerMillion()), amount(rate.toolPerCall())))
+                .sorted(Comparator.comparing(item -> json.write(item.rate()))).toList();
     }
 
     private static String amount(Money price) {
@@ -471,17 +477,16 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
     }
 
     private List<BudgetPreset> caps(WorkspaceConfiguration configuration, BudgetRules rules, CatalogView current) {
+        var template = configuration == null ? List.<BudgetPreset>of() : control.getObject().workspaceTemplate(configuration.templateVersion()).budgets();
+        var defaults = current.catalog() == null ? List.<BudgetPreset>of() : current.catalog().defaults().budgets();
+        return approvedCaps(template, defaults, rules);
+    }
+
+    static List<BudgetPreset> approvedCaps(List<BudgetPreset> template, List<BudgetPreset> defaults, BudgetRules rules) {
         Map<DefinitionRef, BudgetPreset> result = new LinkedHashMap<>();
-        List<BudgetPreset> values = new ArrayList<>();
-        if (configuration != null) {
-            values.addAll(control.getObject().workspaceTemplate(configuration.templateVersion()).budgets());
-        }
-        if (current.catalog() != null) {
-            values.addAll(current.catalog().defaults().budgets());
-        }
-        if (rules != null) {
-            values.addAll(rules.rules());
-        }
+        var values = new ArrayList<>(template);
+        values.addAll(defaults);
+        if (rules != null) values.addAll(rules.rules());
         for (BudgetPreset value : values) {
             result.merge(value.rate(), value, (a, b) -> a.limit().amount().compareTo(b.limit().amount()) >= 0 ? a : b);
         }
@@ -495,10 +500,14 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
     }
 
     private String cursor(TrustedActor actor, Scope scope, String kind, Object values, int offset) {
+        return optionsCursor(json, cursorSecret, actor.principal().subjectId(), scope, kind, catalog().version(), values, offset);
+    }
+
+    static String optionsCursor(PlatformJson json, byte[] secret, String subject, Scope scope, String kind, long revision, Object values, int offset) {
         try {
             javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
-            mac.init(new javax.crypto.spec.SecretKeySpec(cursorSecret, "HmacSHA256"));
-            String input = json.write(List.of(actor.principal().subjectId(), scope, kind, catalog().version(), values, offset));
+            mac.init(new javax.crypto.spec.SecretKeySpec(secret, "HmacSHA256"));
+            String input = json.write(List.of(subject, scope, kind, revision, values, offset));
             return offset + "." + HexFormat.of().formatHex(mac.doFinal(input.getBytes(StandardCharsets.UTF_8)));
         } catch (java.security.GeneralSecurityException failure) {
             throw new IllegalStateException(failure);
@@ -506,13 +515,20 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
     }
 
     private int offset(TrustedActor actor, Scope scope, String kind, List<?> values, String value) {
-        if (value == null) {
-            return 0;
+        if (value == null) return 0;
+        try {
+            return optionsOffset(json, cursorSecret, actor.principal().subjectId(), scope, kind, catalog().version(), values, value);
+        } catch (RuntimeException failure) {
+            throw error(PlatformErrorCodeEnum.INVALID_ARGUMENT);
         }
+    }
+
+    static int optionsOffset(PlatformJson json, byte[] secret, String subject, Scope scope, String kind, long revision, List<?> values, String value) {
+        if (value == null) return 0;
         try {
             int offset = Integer.parseInt(value.substring(0, value.indexOf('.')));
             if (offset <= 0 || offset >= values.size() || !MessageDigest.isEqual(value.getBytes(StandardCharsets.UTF_8),
-                    cursor(actor, scope, kind, values, offset).getBytes(StandardCharsets.UTF_8))) {
+                    optionsCursor(json, secret, subject, scope, kind, revision, values, offset).getBytes(StandardCharsets.UTF_8))) {
                 throw new IllegalArgumentException();
             }
             return offset;
