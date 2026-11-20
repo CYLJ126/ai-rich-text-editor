@@ -12,7 +12,6 @@ import com.arte.ainew.web.NewAiHttpContext;
 import com.arte.ainew.web.request.ConversationRequests;
 import com.arte.app.platform.assistant.AssistantTrialService;
 import com.arte.app.platform.assistant.AssistantTrialService.AcceptedTrial;
-import com.arte.app.platform.assistant.PlatformAssistantExecutionAccess;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
@@ -45,14 +44,11 @@ public class AssistantTrialController {
     private final AssistantTrialService trials;
     private final NewAiHttpContext http;
     private final Duration queryTimeout;
-    private final PlatformAssistantExecutionAccess assistantAccess;
     private final R2dbcAssistantTrialStore trialStore;
     private final ConversationService conversations;
 
     public AssistantTrialController(AssistantTrialService trials, NewAiHttpContext http, NewAiProperties properties,
-                                    PlatformAssistantExecutionAccess assistantAccess, ConversationService conversations,
-                                    R2dbcAssistantTrialStore trialStore) {
-        this.assistantAccess = assistantAccess;
+                                    ConversationService conversations, R2dbcAssistantTrialStore trialStore) {
         this.conversations = conversations;
         this.trials = trials;
         this.trialStore = trialStore;
@@ -88,7 +84,7 @@ public class AssistantTrialController {
     public Mono<ResultContext<ConversationAssistant>> getConversationAssistant(@Valid @RequestBody ConversationRequests.Find request, Locale locale) {
         return http.read(request.scope(), Set.of(AdmissionAuthorization.CONVERSATION), queryTimeout, false,
                         context -> conversations.find(request.conversationId(), context)
-                                .flatMap(value -> assistantAccess.conversationAssistant(context, value.chatProfile())))
+                                .flatMap(value -> trialStore.conversationAssistant(context, value.chatProfile())))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale))
                 .switchIfEmpty(Mono.fromSupplier(() -> ResultContext.success(null, ResultCodeEnum.SUCCESS, locale)));
     }

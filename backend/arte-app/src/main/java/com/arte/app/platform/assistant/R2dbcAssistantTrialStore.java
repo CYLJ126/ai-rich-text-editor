@@ -6,9 +6,11 @@ import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.pojo.assistant.Assistants.Content;
+import com.arte.ainew.pojo.assistant.Assistants.ConversationAssistant;
 import com.arte.ainew.pojo.assistant.Assistants.Draft;
 import com.arte.ainew.pojo.assistant.Assistants.Page;
 import com.arte.ainew.pojo.assistant.Assistants.State;
+import com.arte.ainew.pojo.assistant.Assistants.Summary;
 import com.arte.ainew.pojo.assistant.Assistants.Trial;
 import com.arte.ainew.pojo.assistant.Assistants.TrialHistory;
 import com.arte.ainew.pojo.context.ContextSnapshot;
@@ -21,13 +23,16 @@ import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceOwnership;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.r2dbc.spi.Row;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -126,6 +131,46 @@ public final class R2dbcAssistantTrialStore {
                                 : new Page<>(items.subList(0, limit), items.get(limit - 1).trialId())))));
     }
 
+    public Mono<ConversationAssistant> conversationAssistant(ExecutionContext context, DefinitionRef profile) {
+        if (profile == null || !"chat-profile".equals(profile.type())) return Mono.empty();
+        var scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
+        long version = DefaultAssistantManager.parseVersion(profile.version());
+        return transactions.required(() -> workspace(context).onErrorResume(AdmissionException.class, ignored -> Mono.empty()).singleOptional()
+                .flatMap(current -> database.sql("""
+                            SELECT r.assistant_id, r.state, r.version, r.created_by, p.schema_version, p.content_digest, p.display_name,
+                                   p.description, p.system_instruction, p.expected_output, p.example_prompts
+                            FROM arte_ai_assistant_resource r JOIN arte_ai_assistant_release p ON p.assistant_id = r.assistant_id
+                            WHERE r.tenant_id = :tenant AND r.workspace_id = :workspace AND r.chat_profile_id = :profile
+                              AND p.release_version = :version
+                            """ + (current.isPresent() ? " FOR SHARE" : "")).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId())
+                        .bind("profile", profile.id()).bind("version", version).map((row, metadata) -> {
+                            var content = content(row);
+                            if (row.get("schema_version", Integer.class) != 1
+                                    || !DefaultAssistantManager.contentDigest(content).equals(row.get("content_digest", String.class))) {
+                                throw new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "assistant-release");
+                            }
+                            var resource = descriptor(scope, row.get("assistant_id", String.class), row);
+                            return new PublishedSummary(resource, new Summary(resource.resource().resourceId(), content.displayName(),
+                                    content.description(), content.examplePrompts(), profile));
+                        }).one().flatMap(published -> {
+                            var resource = published.resource();
+                            var available = State.ACTIVE.name().equals(resource.domainState()) && current.isPresent()
+                                    ? acl.allows(resource, current.get(), List.of(ASSISTANT_USE)).onErrorReturn(PlatformException.class, false)
+                                    : Mono.just(false);
+                            return available.map(allowed -> new ConversationAssistant(published.summary(), allowed,
+                                    State.DISABLED.name().equals(resource.domainState())));
+                        })));
+    }
+
+    /**
+     * 会话固定助手的历史摘要与当前资源事实。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/20 09:09 ✾
+     */
+    private record PublishedSummary(ResourceDescriptor resource, Summary summary) {
+    }
+
     private Mono<WorkspaceSnapshot> workspace(ExecutionContext context) {
         Scope scope = new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
         return identities.requireCurrentExecutionPrincipal(context.authorization().principal())
@@ -140,10 +185,20 @@ public final class R2dbcAssistantTrialStore {
                         SELECT state, version, created_by FROM arte_ai_assistant_resource
                         WHERE tenant_id = :tenant AND workspace_id = :workspace AND assistant_id = :id FOR UPDATE
                         """).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).bind("id", assistant)
-                .map((row, metadata) -> new ResourceDescriptor(new ResourceRef(scope.tenantId(), ASSISTANT, assistant),
-                        new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId()),
-                        State.fromCode(row.get("state", Integer.class)).name(), row.get("version", Long.class), row.get("created_by", String.class)))
+                .map((row, metadata) -> descriptor(scope, assistant, row))
                 .one();
+    }
+
+    private static ResourceDescriptor descriptor(Scope scope, String assistant, Row row) {
+        return new ResourceDescriptor(new ResourceRef(scope.tenantId(), ASSISTANT, assistant),
+                new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId()),
+                State.fromCode(row.get("state", Integer.class)).name(), row.get("version", Long.class), row.get("created_by", String.class));
+    }
+
+    private Content content(Row row) {
+        return new Content(row.get("display_name", String.class), row.get("description", String.class),
+                row.get("system_instruction", String.class), row.get("expected_output", String.class),
+                List.of(json.read(row.get("example_prompts", String.class), String[].class)));
     }
 
     private Mono<Draft> draft(WorkspaceSnapshot workspace, String assistant, long revision) {
@@ -154,9 +209,7 @@ public final class R2dbcAssistantTrialStore {
                         FROM arte_ai_assistant_draft WHERE assistant_id = :id FOR UPDATE
                         """).bind("id", assistant).map((row, metadata) -> {
                     if (row.get("draft_revision", Long.class) != revision) throw new AdmissionException(AI_VERSION_CONFLICT);
-                    var content = new Content(row.get("display_name", String.class), row.get("description", String.class),
-                            row.get("system_instruction", String.class), row.get("expected_output", String.class),
-                            List.of(json.read(row.get("example_prompts", String.class), String[].class)));
+                    var content = content(row);
                     DefaultAssistantManager.requireComplete(content);
                     return new Draft(assistant, revision, content, row.get("updated_by", String.class),
                             row.get("updated_at", LocalDateTime.class).toInstant(ZoneOffset.UTC));

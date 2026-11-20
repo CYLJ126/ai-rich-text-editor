@@ -156,35 +156,6 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
     }
 
     /**
-     * 读取会话绑定版本的助手摘要，并单独计算当前主体的使用资格和助手停用状态。
-     * <p>
-     * 调用方先校验会话读取权限。助手停用或使用权限撤销后，仍可通过有权读取的会话查看历史摘要。
-     *
-     * @param context 用于定位租户和工作空间并核对当前主体的可信执行上下文。
-     * @param profile 已有会话绑定的精确聊天配置引用，普通会话传空。
-     * @return 固定发布版本的摘要和当前状态。缺少助手引用、引用类型不符或找不到对应发布记录时返回空流。
-     */
-    public Mono<ConversationAssistant> conversationAssistant(ExecutionContext context, DefinitionRef profile) {
-        if (profile == null || !"chat-profile".equals(profile.type())) {
-            return Mono.empty();
-        }
-        return executor.read(() -> store.findByProfile(scope(context), profile.id(), false)
-                .flatMap(resource -> store.release(resource.id(), DefaultAssistantManager.parseVersion(profile.version()))
-                        .map(release -> {
-                            ExecutionPrincipal principal = context.authorization().principal();
-                            boolean available = resource.state() == State.ACTIVE && identities.findBySubjectId(principal.subjectId())
-                                    .filter(principal::sameIdentityAs).filter(value -> value.status() == PrincipalStatusEnum.ACTIVE)
-                                    .map(value -> authorization.check(new TrustedActor(value, clock.instant()),
-                                            new AccessRequest(resource.scope(), resource.ref(), ASSISTANT_USE, "assistant-execution")).allowed())
-                                    .orElse(false);
-                            Content content = release.content();
-                            return new ConversationAssistant(new Summary(release.assistantId(), content.displayName(),
-                                    content.description(), content.examplePrompts(), profile), available, resource.state() == State.DISABLED);
-                        }))
-                .orElse(null));
-    }
-
-    /**
      * 在校验试用权限后锁定并读取草稿，确认修订号匹配且内容完整。
      */
     Draft draftForTrial(ExecutionContext context, String assistantId, long revision) {

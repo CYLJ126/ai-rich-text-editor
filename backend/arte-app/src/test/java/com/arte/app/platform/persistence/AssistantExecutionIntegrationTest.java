@@ -30,7 +30,6 @@ import com.arte.ainew.web.NewAiHttpContext;
 import com.arte.ainew.web.request.ConversationRequests;
 import com.arte.app.platform.assistant.AssistantTrialService;
 import com.arte.app.platform.assistant.PlatformAssistantConfiguration;
-import com.arte.app.platform.assistant.PlatformAssistantExecutionAccess;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.app.web.controller.platform.AssistantTrialController;
 import com.arte.core.enums.ResultCodeEnum;
@@ -114,7 +113,6 @@ class AssistantExecutionIntegrationTest {
                         var scope = fixture.f.scope;
                         var manager = context.getBean(AssistantManager.class);
                         var trials = context.getBean(AssistantTrialService.class);
-                        var assistantAccess = context.getBean(PlatformAssistantExecutionAccess.class);
                         var conversations = context.getBean(ConversationService.class);
                         var chat = context.getBean(ChatService.class);
                         var initial = manager.create(actor, scope,
@@ -125,7 +123,7 @@ class AssistantExecutionIntegrationTest {
                                 model.definition(), 4096, GENERATION, TIMEOUT);
                         var properties = context.getBean(NewAiProperties.class);
                         var http = new NewAiHttpContext(context.getBean(ExecutionContextFactory.class), properties);
-                        var controller = new AssistantTrialController(trials, http, properties, assistantAccess, conversations,
+                        var controller = new AssistantTrialController(trials, http, properties, conversations,
                                 org.mockito.Mockito.mock(R2dbcAssistantTrialStore.class));
                         var trialContext = fixture.f.execution(context, "trial-v1");
                         var trialRequest = new AssistantTrialController.Request(
@@ -177,13 +175,9 @@ class AssistantExecutionIntegrationTest {
                                 SELECT trial_id FROM arte_ai_assistant_trial WHERE assistant_id = ? AND actor_id = ?
                                 """, String.class, assistantId, actor.principal().subjectId());
                         assertEquals(java.util.Set.of(trial.trialId(), trialV2.trialId()), java.util.Set.copyOf(trialIds));
-                        var findRequest = new ConversationRequests.Find(trialRequest.scope(), conversation.conversationId());
-                        var historyBeforeDisable = asSubject(subject, () -> controller.getConversationAssistant(findRequest, Locale.ROOT));
-                        assertTrue(historyBeforeDisable.available());
-                        assertEquals(v1.chatProfile(), historyBeforeDisable.summary().chatProfile());
-
                         var retry = fixture.f.execution(context, "regenerate-v1");
                         var current = conversations.find(conversation.conversationId(), retry).block(WAIT);
+                        assertEquals(v1.chatProfile(), current.chatProfile());
                         var regenerated = chat.regenerate(new EntryRequests.Regenerate(accepted.executionId(), current.version(), options(retry)), retry).block(WAIT);
                         assertNotNull(regenerated);
                         assertSucceeded(dispatch(context));
@@ -207,10 +201,7 @@ class AssistantExecutionIntegrationTest {
                         var summary = trials.executionAssistant(accepted.executionId(), fixture.f.execution(context, "assistant-history")).block(WAIT);
                         assertEquals(v1.chatProfile(), summary.chatProfile());
                         assertEquals("Outline", summary.displayName());
-                        var historical = asSubject(subject, () -> controller.getConversationAssistant(findRequest, Locale.ROOT));
-                        assertFalse(historical.available());
-                        assertTrue(historical.disabled());
-                        assertEquals(historyBeforeDisable.summary(), historical.summary());
+                        assertEquals(v1.chatProfile(), conversations.find(conversation.conversationId(), pendingContext).block(WAIT).chatProfile());
                         assertEquals(4, persistence.jdbc.queryForObject(
                                 "SELECT COUNT(*) FROM arte_ai_settlement WHERE evidence_kind='PROVIDER_BILL'", Integer.class));
                         var conflict = assertThrows(AdmissionException.class, () -> trials.submit(inputV2,

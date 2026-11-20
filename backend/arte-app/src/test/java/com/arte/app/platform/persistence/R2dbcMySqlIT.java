@@ -2765,6 +2765,7 @@ class R2dbcMySqlIT {
         var context = new ExecutionContext(RUN + "-trial-execution", RUN, new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(),
                 Set.of("ai:invoke"), RUN), now.plusSeconds(120), null, null, RUN, RUN + "-trial-command");
         String assistant = java.util.UUID.randomUUID().toString();
+        var profile = new DefinitionRef("chat-profile", UUID.randomUUID().toString(), "1");
         String trial = java.util.UUID.randomUUID().toString();
         var content = new Content("Trial fixture", "Exercises frozen inputs", "Apply the instruction", "Provide text", List.of("Example"));
         var source = new AssistantSource(assistant, null, trial, 1, DefaultAssistantManager.contentDigest(content), content.displayName(), context.deadline());
@@ -2782,6 +2783,7 @@ class R2dbcMySqlIT {
                 ResourceVisibilityEnum.EXPLICIT, 0);
         var permits = List.of(com.arte.core.constant.platform.PlatformActions.ASSISTANT_EDIT,
                 com.arte.core.constant.platform.PlatformActions.ASSISTANT_USE, com.arte.core.constant.platform.PlatformActions.ASSISTANT_READ);
+        String useGrantId = UUID.randomUUID().toString();
         String ownOtherTrial = UUID.randomUUID().toString();
         String otherActorTrial = UUID.randomUUID().toString();
         var ownTrials = java.util.stream.Stream.of(trial, ownOtherTrial).sorted().toList();
@@ -2799,7 +2801,7 @@ class R2dbcMySqlIT {
                                 INSERT INTO arte_ai_assistant_resource (assistant_id, tenant_id, workspace_id, chat_profile_id, state,
                                     version, created_by, created_at, updated_by, updated_at)
                                 VALUES (:id, :tenant, :workspace, :profile, 0, 0, :subject, UTC_TIMESTAMP(6), :subject, UTC_TIMESTAMP(6))
-                                """).bind("id", assistant).bind("profile", java.util.UUID.randomUUID().toString()).bind("subject", owner.subjectId()).then())
+                                """).bind("id", assistant).bind("profile", profile.id()).bind("subject", owner.subjectId()).then())
                         .then(db.sql("""
                                 INSERT INTO arte_ai_assistant_draft (assistant_id, draft_revision, display_name, description, system_instruction,
                                     expected_output, example_prompts, updated_by, updated_at)
@@ -2812,7 +2814,8 @@ class R2dbcMySqlIT {
                                 VALUES (:key, :tenant, :workspace, 'assistant', :id, :payload, 0)
                                 """).bind("key", resourceKey).bind("id", assistant).bind("payload", json.write(acl)).then())
                         .thenMany(Flux.fromIterable(permits).concatMap(action -> {
-                            var grant = new ResourceGrant(java.util.UUID.randomUUID().toString(), ref,
+                            String id = action.equals(com.arte.core.constant.platform.PlatformActions.ASSISTANT_USE) ? useGrantId : UUID.randomUUID().toString();
+                            var grant = new ResourceGrant(id, ref,
                                     new GrantTarget.Subject(owner.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()), 0),
                                     action, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, owner.subjectId(), now, 0);
                             return db.sql("""
@@ -2837,6 +2840,34 @@ class R2dbcMySqlIT {
                                 assertNull(second.nextCursor());
                             });
                         }).switchIfEmpty(Mono.error(new AssertionError("Trial history page was not returned")))
+                        .then(db.sql("""
+                                INSERT INTO arte_ai_assistant_release (assistant_id, release_version, source_draft_revision, trial_id,
+                                    schema_version, content_digest, published_by, published_at, display_name, description, system_instruction,
+                                    expected_output, example_prompts)
+                                VALUES (:id, 1, 1, :trial, 1, :digest, :subject, UTC_TIMESTAMP(6), :name, :description, :instruction, :output, :prompts)
+                                """).bind("id", assistant).bind("trial", trial).bind("digest", source.contentDigest()).bind("subject", owner.subjectId())
+                                .bind("name", content.displayName()).bind("description", content.description()).bind("instruction", content.systemInstruction())
+                                .bind("output", content.expectedOutput()).bind("prompts", json.write(content.examplePrompts())).then())
+                        .then(db.sql("UPDATE arte_ai_assistant_resource SET state = 1, current_release_version = 1 WHERE assistant_id = :id")
+                                .bind("id", assistant).then())
+                        .then(store.conversationAssistant(context, profile)).flatMap(published -> {
+                            assertEquals(profile, published.summary().chatProfile());
+                            assertEquals(content.displayName(), published.summary().displayName());
+                            assertTrue(published.available());
+                            assertFalse(published.disabled());
+                            return db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", useGrantId).then()
+                                    .then(store.conversationAssistant(context, profile)).doOnNext(revoked -> {
+                                        assertFalse(revoked.available());
+                                        assertFalse(revoked.disabled());
+                                        assertEquals(published.summary(), revoked.summary());
+                                    }).switchIfEmpty(Mono.error(new AssertionError("The published summary must survive removal of assistant use")))
+                                    .then(db.sql("UPDATE arte_ai_assistant_resource SET state = 2 WHERE assistant_id = :id").bind("id", assistant).then())
+                                    .then(store.conversationAssistant(context, profile)).doOnNext(disabled -> {
+                                        assertFalse(disabled.available());
+                                        assertTrue(disabled.disabled());
+                                        assertEquals(published.summary(), disabled.summary());
+                                    });
+                        }).switchIfEmpty(Mono.error(new AssertionError("The historical assistant summary was not returned")))
                         .then(Mono.error(new IllegalStateException("rollback trial fixture")))).block(FIXTURE_DEADLINE));
         assertEquals("rollback trial fixture", rollback.getMessage());
         assertNull(reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
