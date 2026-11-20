@@ -1,11 +1,16 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ainew.application.tool.discovery.StaticToolRegistry;
+import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.config.NewAiToolApprovalProperties;
 import com.arte.ainew.infrastructure.http.HttpHealthToolAdapter;
 import com.arte.ainew.infrastructure.http.McpHealthToolAdapter;
 import com.arte.ainew.infrastructure.http.ModelScopeBingToolAdapter;
+import com.arte.ainew.pojo.tool.ToolChatRunSnapshot;
 import com.arte.ainew.spi.auth.ToolApprovalAccess;
+import com.arte.ainew.spi.auth.ToolChatAccess;
+import com.arte.ainew.spi.auth.ToolInvocationAccess;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ToolApprovalStore;
 import com.arte.app.platform.ai.tool.*;
@@ -24,9 +29,13 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.security.access.AccessDeniedException;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
 import java.time.Clock;
+import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * 正式应用的静态工具目录与执行授权装配；不开启功能开关，不自动发布、建绑或授予角色。
@@ -40,20 +49,42 @@ import java.time.Clock;
 public class PlatformToolExecutionConfiguration {
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-tool-chat", name = "enabled", havingValue = "true")
-    com.arte.ainew.spi.auth.ToolChatAccess toolChatAccess(PlatformToolManagementAccess platform,
-                                                          com.arte.ainew.spi.auth.ToolInvocationAccess controls) {
-        return (current, cancelling) -> {
-            var owner = com.arte.ainew.common.execution.ExecutionOwners.from(current);
-            reactor.core.publisher.Mono<Runnable> check = cancelling
-                    ? controls.authorizeOwner(owner, current, com.arte.ainew.spi.auth.ToolInvocationAccess.Operation.CANCEL)
-                    .map(p -> p::requireInCurrentTransaction)
-                    : platform.authorizeUse(current).map(p -> () -> p.requireInCurrentTransaction(java.util.Set.of("ai:invoke")));
-            return check.map(guard -> snapshot -> {
-                if (!owner.equals(com.arte.ainew.common.execution.ExecutionOwners.from(snapshot.context()))
-                        || !current.authorization().principal().equals(snapshot.context().authorization().principal()))
-                    throw new org.springframework.security.access.AccessDeniedException("Tool chat owner mismatch");
-                guard.run();
-            });
+    ToolChatAccess toolChatAccess(PlatformToolManagementAccess platform, ToolInvocationAccess controls) {
+        return (current, cancelling) -> cancelling
+                ? controls.authorizeOwner(ExecutionOwners.from(current), current, ToolInvocationAccess.Operation.CANCEL)
+                        .map(permit -> toolChatPermit(current, permit::requireInCurrentTransaction,
+                                permit.supportsReactiveTransaction() ? permit::requireInReactiveTransaction : null))
+                : platform.authorizeUse(current).map(permit -> toolChatPermit(current,
+                        () -> permit.requireInCurrentTransaction(Set.of("ai:invoke")), null));
+    }
+
+    private static ToolChatAccess.Permit toolChatPermit(ExecutionContext current, Runnable synchronous, Supplier<Mono<Void>> reactive) {
+        return new ToolChatAccess.Permit() {
+            private void requireOwner(ToolChatRunSnapshot snapshot) {
+                if (!ExecutionOwners.from(current).equals(ExecutionOwners.from(snapshot.context()))
+                        || !current.authorization().principal().equals(snapshot.context().authorization().principal())) {
+                    throw new AccessDeniedException("Tool chat owner mismatch");
+                }
+            }
+
+            @Override
+            public void requireInCurrentTransaction(ToolChatRunSnapshot snapshot) {
+                requireOwner(snapshot);
+                synchronous.run();
+            }
+
+            @Override
+            public boolean supportsReactiveTransaction() {
+                return reactive != null;
+            }
+
+            @Override
+            public Mono<Void> requireInReactiveTransaction(ToolChatRunSnapshot snapshot) {
+                return Mono.defer(() -> {
+                    requireOwner(snapshot);
+                    return reactive == null ? ToolChatAccess.Permit.super.requireInReactiveTransaction(snapshot) : reactive.get();
+                });
+            }
         };
     }
 

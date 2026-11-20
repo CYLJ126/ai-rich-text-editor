@@ -237,7 +237,9 @@ public final class ToolChatService {
     public Mono<ToolChatRun> cancel(String runId, String commandKey, ExecutionContext current) {
         return conversationsForControl(runId, current).flatMap(run -> access.authorize(current, true)
                 .switchIfEmpty(Mono.error(new org.springframework.security.access.AccessDeniedException("Run cancel denied")))
-                .flatMap(permit -> runs.cancel(run.owner(), runId, commandKey, actual -> permit.requireInCurrentTransaction(actual.snapshot())))
+                .flatMap(permit -> runs.supportsReactiveCancellation() && permit.supportsReactiveTransaction()
+                        ? runs.cancelReactive(run.owner(), runId, commandKey, actual -> permit.requireInReactiveTransaction(actual.snapshot()))
+                        : runs.cancel(run.owner(), runId, commandKey, actual -> permit.requireInCurrentTransaction(actual.snapshot())))
                 .flatMap(ToolChatService::applied));
     }
 

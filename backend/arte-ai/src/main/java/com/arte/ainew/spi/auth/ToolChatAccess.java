@@ -21,5 +21,13 @@ public interface ToolChatAccess {
          * 在 Run 原写事务内重查当前资格；必须同时核验实际胜出的快照归属。
          */
         void requireInCurrentTransaction(ToolChatRunSnapshot snapshot);
+
+        default boolean supportsReactiveTransaction() {
+            return false;
+        }
+
+        default Mono<Void> requireInReactiveTransaction(ToolChatRunSnapshot snapshot) {
+            return Mono.error(new IllegalStateException("Reactive Run authorization is required"));
+        }
     }
 }

@@ -11176,6 +11176,7 @@ class R2dbcMySqlIT {
                     assertEquals("TOOL", allocation.chargeKind());
                     assertEquals(quote, allocation.quote());
                     verifyNativeRunReads(nativeRuns, owner, runId, step, codec);
+                    verifyNativeRunCancellation(nativeRuns, owner, runId);
                 } else {
                     assertNull(allocation);
                 }
@@ -11290,6 +11291,45 @@ class R2dbcMySqlIT {
                 })).then();
     }
 
+    private void verifyNativeRunCancellation(R2dbcToolChatRunStore runs, ExecutionOwner owner, String runId) {
+        String key = CanonicalJson.key(runId);
+        long leaseUntil = Instant.now().plusSeconds(60).toEpochMilli();
+        db.sql("""
+                INSERT INTO arte_ai_tool_chat_run_work (run_key, available_at, enabled, worker_id, lease_until, fence, signal_version)
+                VALUES (:run, 0, FALSE, 'fixture-run-worker', :until, 7, 3)
+                """).bind("run", key).bind("until", leaseUntil).then().block(DEADLINE);
+        var before = runs.find(owner, runId).block(DEADLINE);
+        assertEquals(StoreOutcome.applied(before), runs.wake(owner, runId).block(DEADLINE));
+        assertEquals(4L, runWorkSignal(key, leaseUntil));
+
+        String command = RUN + "-root-stop";
+        var guards = new AtomicInteger();
+        var rollback = new IllegalStateException("fixture rollback after Run cancellation");
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                runs.cancelReactive(owner, runId, command, guard -> transactions.requireWritable().doOnSuccess(ignored -> {
+                    assertEquals(before, guard.run());
+                    assertEquals(runId, guard.snapshot().context().executionId());
+                    guards.incrementAndGet();
+                })).doOnNext(result -> assertEquals(StoreOutcome.applied(before), result)).then(Mono.error(rollback))).block(DEADLINE)));
+        assertEquals(2, guards.get());
+        assertEquals(false, runs.cancellationRequested(owner, runId).block(DEADLINE));
+        assertEquals(4L, runWorkSignal(key, leaseUntil));
+
+        assertEquals(StoreOutcome.applied(before), runs.cancelReactive(owner, runId, command, ignored -> transactions.requireWritable()).block(DEADLINE));
+        assertEquals(true, runs.cancellationRequested(owner, runId).block(DEADLINE));
+        assertEquals(5L, runWorkSignal(key, leaseUntil));
+        assertEquals(StoreOutcome.replayed(before), runs.cancelReactive(owner, runId, command, ignored -> transactions.requireWritable()).block(DEADLINE));
+        assertEquals(5L, runWorkSignal(key, leaseUntil));
+        assertEquals(before, runs.find(owner, runId).block(DEADLINE));
+    }
+
+    private long runWorkSignal(String key, long leaseUntil) {
+        return db.sql("""
+                SELECT signal_version FROM arte_ai_tool_chat_run_work WHERE run_key = :run AND fence = 7
+                  AND worker_id = 'fixture-run-worker' AND lease_until = :until AND enabled = TRUE
+                """).bind("run", key).bind("until", leaseUntil).mapValue(Long.class).one().block(DEADLINE);
+    }
+
     private Mono<Void> clearToolRun(String runId) {
         String key = CanonicalJson.key(runId);
         return db.sql("DELETE FROM arte_ai_tool_chat_budget_allocation WHERE run_key = :id").bind("id", key).then()
@@ -11297,6 +11337,7 @@ class R2dbcMySqlIT {
                 .then(db.sql("DELETE FROM arte_ai_tool_chat_link WHERE run_key = :id").bind("id", key).then())
                 .then(db.sql("DELETE FROM arte_ai_tool_chat_run_step WHERE run_key = :id").bind("id", key).then())
                 .then(db.sql("DELETE FROM arte_ai_tool_chat_run_command WHERE run_key = :id").bind("id", key).then())
+                .then(db.sql("DELETE FROM arte_ai_tool_chat_run_work WHERE run_key = :id").bind("id", key).then())
                 .then(db.sql("DELETE FROM arte_ai_tool_chat_budget WHERE run_key = :id").bind("id", key).then())
                 .then(db.sql("DELETE FROM arte_ai_tool_chat_run WHERE run_key = :id").bind("id", key).then());
     }

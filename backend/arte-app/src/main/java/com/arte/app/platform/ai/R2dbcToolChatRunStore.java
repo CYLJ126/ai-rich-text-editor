@@ -25,16 +25,22 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.function.Tuples;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
+import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
+import static com.arte.ainew.pojo.execution.StoreOutcome.Code.OWNER_MISMATCH;
 import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
- * 响应式读取工具 Run、固定输入、步骤、会话关联及账本。
+ * 响应式存储工具 Run、固定输入、停止命令及工作信号。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/21 05:42 ✾
@@ -60,27 +66,20 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
 
     @Override
     public Mono<ToolChatRun> find(ExecutionOwner owner, String runId) {
-        return state(owner, "run_key", runKey(runId));
+        return state(owner, "run_key", runKey(runId), false);
     }
 
     @Override
     public Mono<ToolChatRun> accepted(ExecutionOwner owner, String idempotencyKey) {
-        return state(owner, "idempotency_key", runKey(idempotencyKey));
+        return state(owner, "idempotency_key", runKey(idempotencyKey), false);
     }
 
-    private Mono<ToolChatRun> state(ExecutionOwner owner, String column, String id) {
+    private Mono<ToolChatRun> state(ExecutionOwner owner, String column, String id, boolean lock) {
         return database.sql("""
                 SELECT run_key, version, state_digest, state_snapshot FROM arte_ai_tool_chat_run WHERE owner_key = :owner AND
-                """ + column + " = :id").bind("owner", ownerKey(owner)).bind("id", id).map((row, metadata) ->
-                new StoredState(row.get("run_key", String.class), row.get("version", Long.class),
-                        row.get("state_digest", String.class), row.get("state_snapshot", String.class)))
-                .one().publishOn(Schedulers.boundedElastic()).map(stored -> {
-                    var run = decode(stored.payload(), stored.digest(), ToolChatRun.class);
-                    if (!stored.run().equals(key(run.runId())) || !owner.equals(run.owner()) || stored.version() != run.version()) {
-                        throw new IllegalStateException("Run index mismatch");
-                    }
-                    return run;
-                });
+                """ + column + " = :id" + (lock ? " FOR UPDATE" : ""))
+                .bind("owner", ownerKey(owner)).bind("id", id).map((row, metadata) -> storedState(row))
+                .one().publishOn(Schedulers.boundedElastic()).map(stored -> state(owner, stored));
     }
 
     @Override
@@ -88,19 +87,48 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
         return database.sql("""
                 SELECT idempotency_key, submission_digest, input_digest, input_snapshot, deadline
                 FROM arte_ai_tool_chat_run WHERE owner_key = :owner AND run_key = :id
-                """).bind("owner", ownerKey(owner)).bind("id", runKey(runId)).map((row, metadata) ->
-                new StoredInput(row.get("idempotency_key", String.class), row.get("submission_digest", String.class),
-                        row.get("input_digest", String.class), row.get("input_snapshot", String.class), row.get("deadline", Long.class)))
-                .one().publishOn(Schedulers.boundedElastic()).map(stored -> {
-                    var input = decode(stored.payload(), stored.digest(), ToolChatRunSnapshot.class);
-                    var context = input.context();
-                    if (!runId.equals(context.executionId()) || !owner.equals(ExecutionOwners.from(context))
-                            || !stored.command().equals(key(context.idempotencyKey())) || context.deadline().toEpochMilli() != stored.deadline()
-                            || !stored.submission().equals(ToolChatRunDigests.submission(input))) {
-                        throw new IllegalStateException("Run fixed input mismatch");
-                    }
-                    return input;
-                });
+                """).bind("owner", ownerKey(owner)).bind("id", runKey(runId)).map((row, metadata) -> storedInput(row))
+                .one().publishOn(Schedulers.boundedElastic()).map(stored -> input(owner, runId, stored));
+    }
+
+    private Mono<ToolChatCommands.Guard> guard(ExecutionOwner owner, String runId, boolean lock) {
+        return database.sql("""
+                SELECT run_key, version, state_digest, state_snapshot,
+                       idempotency_key, submission_digest, input_digest, input_snapshot, deadline
+                FROM arte_ai_tool_chat_run WHERE owner_key = :owner AND run_key = :id
+                """ + (lock ? " FOR UPDATE" : "")).bind("owner", ownerKey(owner)).bind("id", runKey(runId))
+                .map((row, metadata) -> Tuples.of(storedInput(row), storedState(row))).one()
+                .publishOn(Schedulers.boundedElastic())
+                .map(stored -> new ToolChatCommands.Guard(input(owner, runId, stored.getT1()), state(owner, stored.getT2())));
+    }
+
+    private static StoredState storedState(Row row) {
+        return new StoredState(row.get("run_key", String.class), row.get("version", Long.class),
+                row.get("state_digest", String.class), row.get("state_snapshot", String.class));
+    }
+
+    private static StoredInput storedInput(Row row) {
+        return new StoredInput(row.get("idempotency_key", String.class), row.get("submission_digest", String.class),
+                row.get("input_digest", String.class), row.get("input_snapshot", String.class), row.get("deadline", Long.class));
+    }
+
+    private ToolChatRun state(ExecutionOwner owner, StoredState stored) {
+        var run = decode(stored.payload(), stored.digest(), ToolChatRun.class);
+        if (!stored.run().equals(key(run.runId())) || !owner.equals(run.owner()) || stored.version() != run.version()) {
+            throw new IllegalStateException("Run index mismatch");
+        }
+        return run;
+    }
+
+    private ToolChatRunSnapshot input(ExecutionOwner owner, String runId, StoredInput stored) {
+        var input = decode(stored.payload(), stored.digest(), ToolChatRunSnapshot.class);
+        var context = input.context();
+        if (!runId.equals(context.executionId()) || !owner.equals(ExecutionOwners.from(context))
+                || !stored.command().equals(key(context.idempotencyKey())) || context.deadline().toEpochMilli() != stored.deadline()
+                || !stored.submission().equals(ToolChatRunDigests.submission(input))) {
+            throw new IllegalStateException("Run fixed input mismatch");
+        }
+        return input;
     }
 
     @Override
@@ -161,9 +189,14 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
 
     @Override
     public Mono<Boolean> cancellationRequested(ExecutionOwner owner, String runId) {
-        return read(() -> ownedRun(owner, runId).flatMap(run -> database.sql("""
+        return read(() -> ownedRun(owner, runId).flatMap(run -> markerExists(run, false)).defaultIfEmpty(false));
+    }
+
+    private Mono<Boolean> markerExists(String run, boolean lock) {
+        return database.sql("""
                 SELECT command_key FROM arte_ai_tool_chat_run_command WHERE run_key = :run AND command_key = :command
-                """).bind("run", run).bind("command", ToolChatCommands.CANCEL_MARKER).mapValue(String.class).one().hasElement()).defaultIfEmpty(false));
+                """ + (lock ? " FOR UPDATE" : ""))
+                .bind("run", run).bind("command", ToolChatCommands.CANCEL_MARKER).mapValue(String.class).one().hasElement();
     }
 
     private Mono<String> ownedRun(ExecutionOwner owner, String runId) {
@@ -232,13 +265,74 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
     }
 
     @Override
+    public boolean supportsReactiveCancellation() {
+        return true;
+    }
+
+    @Override
+    public Mono<StoreOutcome<ToolChatRun>> cancelReactive(ExecutionOwner owner, String runId, String commandKey,
+                                                         Function<ToolChatCommands.Guard, Mono<Void>> authorization) {
+        String runKey = runKey(runId);
+        String command = key("tool-chat-cancel-command-v1", ContractChecks.id(commandKey, "Run cancellation command"));
+        // 公共授权锁先于根 Run，根 Run 行锁持有期间再次校验固定输入与当前状态。
+        return transactions.required(() -> guard(owner, runId, false)
+                .switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND))).flatMap(authorization)
+                .then(guard(owner, runId, true).switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND))))
+                .flatMap(locked -> authorization.apply(locked).then(cancelLocked(locked.run(), runKey, command))))
+                .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    private Mono<StoreOutcome<ToolChatRun>> cancelLocked(ToolChatRun run, String runKey, String command) {
+        return database.sql("""
+                SELECT payload_digest, snapshot FROM arte_ai_tool_chat_run_command
+                WHERE run_key = :run AND command_key = :command FOR UPDATE
+                """).bind("run", runKey).bind("command", command)
+                .map((row, metadata) -> Tuples.of(row.get("snapshot", String.class), row.get("payload_digest", String.class))).one()
+                .publishOn(Schedulers.boundedElastic()).map(stored -> {
+                    var receipt = decode(stored.getT1(), stored.getT2(), ToolChatCommands.Receipt.class);
+                    if (!run.runId().equals(receipt.run().runId()) || !run.owner().equals(receipt.run().owner())) {
+                        throw rejected(OWNER_MISMATCH);
+                    }
+                    return StoreOutcome.replayed(receipt.run());
+                }).switchIfEmpty(Mono.defer(() -> {
+                    String payload = codec.encode(new ToolChatCommands.Receipt(run, List.of()));
+                    var persist = insertReceipt(runKey, command, command, payload);
+                    if (!run.state().terminal()) {
+                        persist = persist.then(markerExists(runKey, true).flatMap(marked -> marked ? Mono.empty()
+                                : insertReceipt(runKey, ToolChatCommands.CANCEL_MARKER, command, payload))).then(signal(runKey));
+                    }
+                    return persist.thenReturn(StoreOutcome.applied(run));
+                }));
+    }
+
+    private Mono<Void> insertReceipt(String run, String command, String requestDigest, String payload) {
+        return writeOne(database.sql("""
+                INSERT INTO arte_ai_tool_chat_run_command (run_key, command_key, request_digest, payload_digest, snapshot)
+                VALUES (:run, :command, :request, :digest, :payload)
+                """).bind("run", run).bind("command", command).bind("request", requestDigest)
+                .bind("digest", CanonicalJson.sha256(payload)).bind("payload", payload));
+    }
+
+    @Override
     public Mono<StoreOutcome<ToolChatCommands.Receipt>> advance(ToolChatCommands.Advance command, Consumer<ToolChatCommands.Guard> authorization) {
         return writes.advance(command, authorization);
     }
 
     @Override
     public Mono<StoreOutcome<ToolChatRun>> wake(ExecutionOwner owner, String runId) {
-        return writes.wake(owner, runId);
+        String run = runKey(runId);
+        return transactions.required(() -> state(owner, "run_key", run, true)
+                .switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)))
+                .flatMap(current -> current.state().terminal() ? Mono.just(StoreOutcome.replayed(current))
+                        : signal(run).thenReturn(StoreOutcome.applied(current))))
+                .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
+    private Mono<Void> signal(String run) {
+        return budgets.databaseTime().flatMap(now -> writeOne(database.sql("""
+                UPDATE arte_ai_tool_chat_run_work SET available_at = :now, enabled = TRUE, signal_version = signal_version + 1
+                WHERE run_key = :run
+                """).bind("now", now.toEpochMilli()).bind("run", run)));
     }
 
     /**

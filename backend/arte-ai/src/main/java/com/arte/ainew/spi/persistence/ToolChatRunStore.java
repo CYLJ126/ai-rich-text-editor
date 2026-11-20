@@ -9,6 +9,7 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * Run、检查点、步骤和独立唤醒工作项同库提交；内部端口的查询／领取不授予用户读取或子调用资格。
@@ -42,6 +43,15 @@ public interface ToolChatRunStore {
 
     default Mono<Boolean> cancellationRequested(ExecutionOwner owner, String runId) {
         return Mono.error(new UnsupportedOperationException("Run cancellation read required"));
+    }
+
+    default boolean supportsReactiveCancellation() {
+        return false;
+    }
+
+    default Mono<StoreOutcome<ToolChatRun>> cancelReactive(ExecutionOwner owner, String runId, String commandKey,
+                                                           Function<ToolChatCommands.Guard, Mono<Void>> authorization) {
+        return Mono.error(new UnsupportedOperationException("Reactive Run cancellation is required"));
     }
 
     Mono<StoreOutcome<ToolChatRun>> accept(ToolChatRunSnapshot snapshot, Consumer<ToolChatRunSnapshot> authorization);
