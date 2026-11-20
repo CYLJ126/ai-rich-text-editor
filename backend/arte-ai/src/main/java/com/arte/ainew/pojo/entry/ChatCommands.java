@@ -181,4 +181,18 @@ public final class ChatCommands {
                          AcceptedExecution.Kind kind, String executionId, String turnId, Instant acceptedAt,
                          String reason) {
     }
+
+    /**
+     * 聊天发送的固定登记和当前回执，供事务受理与重放读取。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 04:50 ✾
+     */
+    public record CommandRecord(Registered command, Status status) {
+        public static CommandRecord from(Registered command, String operation, State state, Long acceptedMillis, String reason) {
+            return new CommandRecord(command, new Status(command.conversationId(), operation, state, command.deadline(), command.kind(),
+                    acceptedMillis == null ? null : command.executionId(), acceptedMillis == null ? null : command.turnId(),
+                    acceptedMillis == null ? null : Instant.ofEpochMilli(acceptedMillis), reason));
+        }
+    }
 }

@@ -90,15 +90,15 @@ public final class ChatCommandService {
     private final Clock clock;
     private final NewAiProperties.Limits limits;
     private final boolean newSends;
-    private ReactiveChatPreparation reactivePreparation;
+    private ReactiveChatStore reactiveChatStore;
 
     /**
-     * 响应式聊天默认设置、发送预检凭证和确认范围。
+     * 响应式聊天设置、确认范围及发送登记的持久化入口。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 04:16 ✾
      */
-    public interface ReactiveChatPreparation {
+    public interface ReactiveChatStore {
         Mono<Void> initialize(Conversation conversation, Settings settings);
 
         Mono<Defaults> defaults(Conversation conversation);
@@ -114,15 +114,22 @@ public final class ChatCommandService {
         Mono<ConfirmedScope> confirmedScope(Conversation conversation);
 
         Mono<Boolean> revokeScope(Conversation conversation, long expectedVersion, Supplier<Mono<Void>> requireCurrent);
+
+        Mono<CommandRecord> register(Conversation conversation, String operation, String digest, String confirmation, Ticket ticket,
+                                     Confirmation mode, ExecutionContext context, Supplier<Mono<Void>> requireCurrent);
+
+        Mono<CommandRecord> readCommand(Conversation conversation, String operation);
+
+        Mono<List<Status>> recentCommands(Conversation conversation);
     }
 
-    public ChatCommandService reactivePreparation(ReactiveChatPreparation store) {
-        this.reactivePreparation = store;
+    public ChatCommandService reactiveChatStore(ReactiveChatStore store) {
+        this.reactiveChatStore = store;
         return this;
     }
 
     public boolean supportsReactiveLinkedCreation() {
-        return reactivePreparation != null;
+        return reactiveChatStore != null;
     }
 
     public ChatCommandService(JdbcChatCommandStore store, ConversationService conversations, DefaultChatService chat,
@@ -166,20 +173,20 @@ public final class ChatCommandService {
         return authorization.requireWrite(current, AdmissionAuthorization.CONVERSATION).flatMap(trusted ->
                 conversations.find(conversationId, trusted).flatMap(c ->
                         appliedDefaults(c, key, request).switchIfEmpty(Mono.defer(() -> {
-                            var write = reactivePreparation == null ? store.applyDefaults(c, key, request,
+                            var write = reactiveChatStore == null ? store.applyDefaults(c, key, request,
                                     () -> authorization.requireInCurrentTransaction(trusted, AdmissionAuthorization.CONVERSATION))
-                                    : reactivePreparation.applyDefaults(c, key, request,
+                                    : reactiveChatStore.applyDefaults(c, key, request,
                                     () -> authorization.requireInReactiveTransaction(trusted, AdmissionAuthorization.CONVERSATION));
                             return validateSettings(request.settings(), session, trusted).then(write);
                         }))));
     }
 
     private Mono<Defaults> defaults(Conversation conversation) {
-        return reactivePreparation == null ? store.defaults(conversation) : reactivePreparation.defaults(conversation);
+        return reactiveChatStore == null ? store.defaults(conversation) : reactiveChatStore.defaults(conversation);
     }
 
     private Mono<Defaults> appliedDefaults(Conversation conversation, String key, ApplyDefaults request) {
-        return reactivePreparation == null ? store.appliedDefaults(conversation, key, request) : reactivePreparation.appliedDefaults(conversation, key, request);
+        return reactiveChatStore == null ? store.appliedDefaults(conversation, key, request) : reactiveChatStore.appliedDefaults(conversation, key, request);
     }
 
     public boolean sendsEnabled() {
@@ -199,10 +206,10 @@ public final class ChatCommandService {
     public Mono<Conversation> createLinkedReactive(String title, String requestDigest, Settings settings,
                                                    ToolManagementAccess.Session session, ExecutionContext context,
                                                    Function<Conversation, Mono<Void>> associate) {
-        if (reactivePreparation == null) return Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
+        if (reactiveChatStore == null) return Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
         return createLinked(requestDigest, settings, session, context, () ->
                 conversations.createLinkedReactive(title, requestDigest, context, conversation ->
-                        reactivePreparation.initialize(conversation, settings).then(Mono.defer(() -> associate.apply(conversation)))));
+                        reactiveChatStore.initialize(conversation, settings).then(Mono.defer(() -> associate.apply(conversation)))));
     }
 
     private Mono<Conversation> createLinked(String requestDigest, Settings settings, ToolManagementAccess.Session session,
@@ -257,14 +264,14 @@ public final class ChatCommandService {
 
     public Mono<Status> existing(Intent intent, String confirmation, Confirmation mode, String key, ExecutionContext read) {
         String digest = requestDigest(intent, confirmation, mode);
-        return conversations.find(intent.conversationId(), read).flatMap(c -> store.read(c, key))
+        return conversations.find(intent.conversationId(), read).flatMap(c -> readCommand(c, key))
                 .map(record -> original(record, digest));
     }
 
     public Mono<Status> send(Intent intent, String confirmation, Confirmation mode, String key,
                              ToolManagementAccess.Session session, ExecutionContext current) {
         String digest = requestDigest(intent, confirmation, mode);
-        return conversations.find(intent.conversationId(), current).flatMap(c -> store.read(c, key)
+        return conversations.find(intent.conversationId(), current).flatMap(c -> readCommand(c, key)
                 .flatMap(prior -> {
                     original(prior, digest);
                     return continueCommand(c, prior, session, current);
@@ -280,8 +287,9 @@ public final class ChatCommandService {
                                         prepare(intent, ticket.plan().settings(), session, checked, confirmation))
                                 .flatMap(prepared -> {
                                     require(ticket.plan().equals(prepared.plan()), AI_VERSION_CONFLICT);
-                                    return store.register(c, key, digest, confirmation, ticket, mode, trusted,
-                                            () -> requireWriteInTransaction(trusted));
+                                    return reactiveChatStore == null
+                                            ? store.register(c, key, digest, confirmation, ticket, mode, trusted, () -> requireWriteInTransaction(trusted))
+                                            : reactiveChatStore.register(c, key, digest, confirmation, ticket, mode, trusted, () -> requireWriteInReactiveTransaction(trusted));
                                 })
                                 .flatMap(record -> {
                                     original(record, digest);
@@ -297,36 +305,45 @@ public final class ChatCommandService {
         authorization.requireInCurrentTransaction(context, AdmissionAuthorization.INVOKE);
     }
 
+    private Mono<Void> requireWriteInReactiveTransaction(ExecutionContext context) {
+        return Mono.defer(() -> {
+            if (!context.authorization().scopes().contains(AdmissionAuthorization.INVOKE)) {
+                return Mono.error(new AccessDeniedException("Execution scope denied"));
+            }
+            return authorization.requireInReactiveTransaction(context, AdmissionAuthorization.CONVERSATION);
+        });
+    }
+
     public Mono<ConfirmedScope> confirmedScope(String conversationId, ExecutionContext read) {
         return conversations.find(conversationId, read).flatMap(this::confirmedScope);
     }
 
     private Mono<ConfirmedScope> confirmedScope(Conversation conversation) {
-        return reactivePreparation == null ? store.confirmedScope(conversation) : reactivePreparation.confirmedScope(conversation);
+        return reactiveChatStore == null ? store.confirmedScope(conversation) : reactiveChatStore.confirmedScope(conversation);
     }
 
     private Mono<Ticket> saveTicket(Conversation conversation, String confirmation, Plan plan, Instant limit) {
-        return reactivePreparation == null ? store.saveTicket(conversation, confirmation, plan, limit)
-                : reactivePreparation.saveTicket(conversation, confirmation, plan, limit);
+        return reactiveChatStore == null ? store.saveTicket(conversation, confirmation, plan, limit)
+                : reactiveChatStore.saveTicket(conversation, confirmation, plan, limit);
     }
 
     private Mono<Ticket> ticket(Conversation conversation, String confirmation) {
-        return reactivePreparation == null ? store.ticket(conversation, confirmation) : reactivePreparation.ticket(conversation, confirmation);
+        return reactiveChatStore == null ? store.ticket(conversation, confirmation) : reactiveChatStore.ticket(conversation, confirmation);
     }
 
     public Mono<Boolean> revokeScope(String conversationId, long version, ExecutionContext current) {
-        return conversations.find(conversationId, current).flatMap(c -> reactivePreparation == null
+        return conversations.find(conversationId, current).flatMap(c -> reactiveChatStore == null
                 ? store.revokeScope(c, version, () -> authorization.requireInCurrentTransaction(current, AdmissionAuthorization.CONVERSATION))
-                : reactivePreparation.revokeScope(c, version, () -> authorization.requireInReactiveTransaction(current, AdmissionAuthorization.CONVERSATION)));
+                : reactiveChatStore.revokeScope(c, version, () -> authorization.requireInReactiveTransaction(current, AdmissionAuthorization.CONVERSATION)));
     }
 
     public Mono<Status> status(String conversationId, String key, ExecutionContext read) {
-        return conversations.find(conversationId, read).flatMap(c -> store.read(c, key))
-                .map(JdbcChatCommandStore.Record::status);
+        return conversations.find(conversationId, read).flatMap(c -> readCommand(c, key))
+                .map(CommandRecord::status);
     }
 
     public Mono<List<Status>> recent(String conversationId, ExecutionContext read) {
-        return conversations.find(conversationId, read).flatMap(store::recent);
+        return conversations.find(conversationId, read).flatMap(c -> reactiveChatStore == null ? store.recent(c) : reactiveChatStore.recentCommands(c));
     }
 
     public Mono<Status> continueSend(String conversationId, String key, ToolManagementAccess.Session session, ExecutionContext current) {
@@ -338,14 +355,18 @@ public final class ChatCommandService {
         return conversations.find(conversationId, current).flatMap(c -> store.close(c, key,
                         withdraw ? "WITHDRAWN" : AI_DEADLINE_EXCEEDED.name(), !withdraw,
                         () -> authorization.requireInCurrentTransaction(current, AdmissionAuthorization.CONVERSATION)))
-                .map(JdbcChatCommandStore.Record::status);
+                .map(CommandRecord::status);
     }
 
-    private Mono<JdbcChatCommandStore.Record> find(Conversation c, String key) {
-        return store.read(c, key).switchIfEmpty(Mono.error(new AdmissionException(AI_NOT_FOUND)));
+    private Mono<CommandRecord> find(Conversation c, String key) {
+        return readCommand(c, key).switchIfEmpty(Mono.error(new AdmissionException(AI_NOT_FOUND)));
     }
 
-    private Mono<Status> continueCommand(Conversation c, JdbcChatCommandStore.Record record,
+    private Mono<CommandRecord> readCommand(Conversation conversation, String operation) {
+        return reactiveChatStore == null ? store.read(conversation, operation) : reactiveChatStore.readCommand(conversation, operation);
+    }
+
+    private Mono<Status> continueCommand(Conversation c, CommandRecord record,
                                          ToolManagementAccess.Session session, ExecutionContext current) {
         var status = record.status();
         if (status.state() != State.PENDING || !newSends) return Mono.just(status);
@@ -363,13 +384,13 @@ public final class ChatCommandService {
                     // S1 pending plans lack the resource and candidate evidence required by this version.
                     require(original.plan().equals(plan.plan()), AI_VERSION_CONFLICT);
                     return authorization.prepare(fixed, SEND_SCOPES, true, refreshed -> plan.submit().get())
-                            .then(find(c, status.operationKey())).map(JdbcChatCommandStore.Record::status);
+                            .then(find(c, status.operationKey())).map(CommandRecord::status);
                 });
             }).onErrorResume(error -> {
                 String reason = rejection(error);
                 if (reason != null)
-                    return store.close(c, status.operationKey(), reason, false).map(JdbcChatCommandStore.Record::status);
-                return find(c, status.operationKey()).map(JdbcChatCommandStore.Record::status)
+                    return store.close(c, status.operationKey(), reason, false).map(CommandRecord::status);
+                return find(c, status.operationKey()).map(CommandRecord::status)
                         .filter(actual -> actual.state() != State.PENDING).switchIfEmpty(Mono.error(error));
             });
         });
@@ -520,7 +541,7 @@ public final class ChatCommandService {
         return intent.historyMode() == null ? ContextRequest.HistoryMode.DEFAULT : intent.historyMode();
     }
 
-    private static Status original(JdbcChatCommandStore.Record record, String digest) {
+    private static Status original(CommandRecord record, String digest) {
         require(record.command().requestDigest().equals(digest), AI_IDEMPOTENCY_CONFLICT);
         return record.status();
     }

@@ -4838,6 +4838,79 @@ class R2dbcMySqlIT {
         }
     }
 
+    @Test
+    void nativeChatRegistrationClaimsTicketScopeAndSendTogether() {
+        var codec = new JacksonExecutionRecordCodec();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var states = new R2dbcConversationStateStore(db, transactions, codec,
+                new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties()), budgets);
+        var owner = new ExecutionOwner(RUN + "-register-tenant", RUN + "-register-space", RUN + "-register-user");
+        var now = db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
+                .mapValue(Long.class).one().map(Instant::ofEpochMilli).block(DEADLINE);
+        var conversation = new Conversation(RUN + "-native-chat-registration", owner, "聊天登记", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
+        String id = CanonicalJson.key(conversation.conversationId());
+        String creation = RUN + "-register-create";
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String lock = CanonicalJson.key("conversation-creation", ownerKey, CanonicalJson.key(creation));
+        String confirmation = RUN + "-register-confirmation";
+        String operation = RUN + "-register-operation";
+        String second = RUN + "-register-behind-active";
+        var ticketKeys = List.of(CanonicalJson.key(confirmation), CanonicalJson.key(second));
+        var binding = new DefinitionRef("binding", "register-model", "1");
+        var settings = new ChatCommands.Settings(null, List.of());
+        var intent = new ChatCommands.Intent(conversation.conversationId(), 0, 0, "发送登记", binding,
+                new DefinitionRef("capability", "generation", "1"), "register-budget", 512, new GenerationOptions(64, null, null, List.of()),
+                180, null, null, null, List.of(), Map.of());
+        String digest = CanonicalJson.sha256("native chat registration fixture");
+        var plan = new ChatCommands.Plan(intent, settings, AcceptedExecution.Kind.INVOCATION, digest, digest, List.of(), List.of(),
+                3, digest, List.of(), null);
+        var ticket = new ChatCommands.Ticket(ownerKey, plan, now.plus(Duration.ofMinutes(15)), 0);
+        var principal = new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER);
+        var execution = new ExecutionContext(RUN + "-register-execution", RUN, new ExecutionAuthorization(principal, owner.tenantId(),
+                owner.workspaceId(), Set.of("ai:conversation", "ai:invoke"), RUN), ticket.expiresAt(), null, null, RUN, operation);
+        var rollback = new IllegalStateException("chat registration rollback");
+        try {
+            states.createConversationOnce(conversation, creation, digest).block(DEADLINE);
+            Flux.fromIterable(ticketKeys).concatMap(key -> db.sql("""
+                            INSERT INTO arte_ai_chat_confirmation (ticket_key, expires_ms, payload) VALUES (:id, :expires, :payload)
+                            """).bind("id", key).bind("expires", ticket.expiresAt().toEpochMilli()).bind("payload", codec.encode(ticket)).then())
+                    .then().block(FIXTURE_DEADLINE);
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    states.register(conversation, operation, digest, confirmation, ticket, ChatCommands.Confirmation.REMEMBER, execution,
+                            transactions::requireWritable).then(Mono.error(rollback))).block(DEADLINE)));
+            assertNull(states.readCommand(conversation, operation).block(DEADLINE));
+            assertNull(states.confirmedScope(conversation).block(DEADLINE));
+
+            var sent = states.register(conversation, operation, digest, confirmation, ticket, ChatCommands.Confirmation.REMEMBER,
+                    execution, transactions::requireWritable).block(DEADLINE);
+            assertEquals(ChatCommands.State.PENDING, sent.status().state());
+            assertEquals(plan, sent.command().plan());
+            assertTrue(states.confirmedScope(conversation).block(DEADLINE).matches(plan));
+            assertEquals(1L, states.confirmedScope(conversation).block(DEADLINE).version());
+            assertEquals(sent, states.readCommand(conversation, null).block(DEADLINE));
+            assertEquals(List.of(sent.status()), states.recentCommands(conversation).block(DEADLINE));
+            assertEquals(sent, states.register(conversation, operation, digest, confirmation, ticket, ChatCommands.Confirmation.REMEMBER,
+                    execution, transactions::requireWritable).block(DEADLINE));
+            assertEquals(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT, assertThrows(AdmissionException.class, () ->
+                    states.register(conversation, operation, "0".repeat(64), confirmation, ticket, ChatCommands.Confirmation.REMEMBER,
+                            execution, transactions::requireWritable).block(DEADLINE)).getResultCode());
+            assertEquals(ResultCodeEnum.AI_CONVERSATION_BUSY, assertThrows(AdmissionException.class, () ->
+                    states.register(conversation, second, digest, second, ticket, ChatCommands.Confirmation.ONCE,
+                            execution, transactions::requireWritable).block(DEADLINE)).getResultCode());
+            var claimed = db.sql("SELECT claimed_by FROM arte_ai_chat_confirmation WHERE ticket_key = :id AND claimed_by IS NOT NULL")
+                    .bind("id", ticketKeys.getFirst()).mapValue(String.class).one().block(DEADLINE);
+            assertEquals(CanonicalJson.key("public-chat-v1", "send", ownerKey, conversation.conversationId(), operation), claimed);
+        } finally {
+            db.sql("DELETE FROM arte_ai_chat_command WHERE conversation_key = :id").bind("id", id).then()
+                    .then(db.sql("DELETE FROM arte_ai_chat_confirmation WHERE ticket_key IN (:ids)").bind("ids", ticketKeys).then())
+                    .then(db.sql("DELETE FROM arte_ai_chat_confirmation_scope WHERE conversation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id").bind("id", lock).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
     private static ArticleEditPlan replaceParagraph(ArticleWriting.Target target, com.arte.article.contract.ArticleAi.Base base,
                                                     ArticleContracts.DocumentInput source, String editor, String text) {
         var mapper = tools.jackson.databind.json.JsonMapper.builder().build();

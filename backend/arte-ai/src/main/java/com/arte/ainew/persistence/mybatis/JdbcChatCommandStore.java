@@ -43,7 +43,7 @@ public final class JdbcChatCommandStore {
     private final TransactionTemplate tx;
     private final ExecutionRecordCodec codec;
     private final Scheduler scheduler;
-    private final RowMapper<Record> recordMapper;
+    private final RowMapper<CommandRecord> recordMapper;
 
     public JdbcChatCommandStore(DataSource source, ExecutionRecordCodec codec, Scheduler scheduler) {
         this.source = source;
@@ -56,13 +56,8 @@ public final class JdbcChatCommandStore {
             var payload = codec.decode(rs.getString("payload"), Registered.class);
             State state = State.valueOf(rs.getString("state"));
             Long accepted = rs.getObject("accepted_ms", Long.class);
-            return new Record(payload, new Status(payload.conversationId(), rs.getString("operation_key"),
-                    state, payload.deadline(), payload.kind(), accepted == null ? null : payload.executionId(),
-                    accepted == null ? null : payload.turnId(), accepted == null ? null : Instant.ofEpochMilli(accepted), rs.getString("reason")));
+            return CommandRecord.from(payload, rs.getString("operation_key"), state, accepted, rs.getString("reason"));
         };
-    }
-
-    public record Record(Registered command, Status status) {
     }
 
     public Mono<Defaults> defaults(Conversation conversation) {
@@ -133,7 +128,7 @@ public final class JdbcChatCommandStore {
         });
     }
 
-    public Mono<Record> read(Conversation c, String operation) {
+    public Mono<CommandRecord> read(Conversation c, String operation) {
         return io(() -> operation != null ? byKey(commandKey(c, "send", operation), false) : one(jdbc.query(
                 "SELECT " + COLUMNS + " FROM arte_ai_chat_command WHERE active_key=?", recordMapper, key(c.conversationId()))));
     }
@@ -142,10 +137,10 @@ public final class JdbcChatCommandStore {
         return io(() -> jdbc.query("SELECT " + COLUMNS + """
                  FROM arte_ai_chat_command WHERE conversation_key=?
                  ORDER BY registered_ms DESC,command_key DESC LIMIT ?
-                """, recordMapper, key(c.conversationId()), RECENT_LIMIT).stream().map(Record::status).toList());
+                """, recordMapper, key(c.conversationId()), RECENT_LIMIT).stream().map(CommandRecord::status).toList());
     }
 
-    public Mono<Record> register(Conversation c, String operation, String digest, String confirmation, Ticket ticket, Confirmation mode, ExecutionContext context,
+    public Mono<CommandRecord> register(Conversation c, String operation, String digest, String confirmation, Ticket ticket, Confirmation mode, ExecutionContext context,
                                  Runnable requireAuthorization) {
         return write(() -> {
             requireAuthorization.run();
@@ -224,12 +219,12 @@ public final class JdbcChatCommandStore {
                 acceptedAt.toEpochMilli(), codec.encode(plan.withoutInput()), key(execution.executionId()));
     }
 
-    public Mono<Record> close(Conversation conversation, String operation, String reason, boolean onlyExpired) {
+    public Mono<CommandRecord> close(Conversation conversation, String operation, String reason, boolean onlyExpired) {
         return close(conversation, operation, reason, onlyExpired, () -> {
         });
     }
 
-    public Mono<Record> close(Conversation conversation, String operation, String reason, boolean onlyExpired,
+    public Mono<CommandRecord> close(Conversation conversation, String operation, String reason, boolean onlyExpired,
                               Runnable requireAuthorization) {
         return write(() -> {
             requireAuthorization.run();
@@ -268,7 +263,7 @@ public final class JdbcChatCommandStore {
         jdbc.queryForList("SELECT " + COLUMNS + ",registered_ms,expires_ms,active_key,execution_key FROM arte_ai_chat_command WHERE 1=0");
     }
 
-    private Record closeLocked(String id, String reason, boolean onlyExpired) {
+    private CommandRecord closeLocked(String id, String reason, boolean onlyExpired) {
         var current = byKey(id, true);
         if (current == null || current.status().state() != State.PENDING) return current;
         if (onlyExpired && now().isBefore(current.command().deadline())) return current;
@@ -277,7 +272,7 @@ public final class JdbcChatCommandStore {
         return byKey(id, true);
     }
 
-    private Record byKey(String id, boolean lock) {
+    private CommandRecord byKey(String id, boolean lock) {
         return one(jdbc.query("SELECT " + COLUMNS + " FROM arte_ai_chat_command WHERE command_key=?" + (lock ? " FOR UPDATE" : ""),
                 recordMapper, id));
     }

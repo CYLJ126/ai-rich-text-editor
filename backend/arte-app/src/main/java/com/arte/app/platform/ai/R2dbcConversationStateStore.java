@@ -1,12 +1,19 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.entry.ChatCommandService.ReactiveChatPreparation;
+import com.arte.ainew.application.entry.ChatCommandService.ReactiveChatStore;
 import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.common.execution.AcceptedExecution;
+import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.pojo.entry.ChatCommands.ApplyDefaults;
+import com.arte.ainew.pojo.entry.ChatCommands.CommandRecord;
+import com.arte.ainew.pojo.entry.ChatCommands.Confirmation;
 import com.arte.ainew.pojo.entry.ChatCommands.ConfirmedScope;
 import com.arte.ainew.pojo.entry.ChatCommands.Defaults;
 import com.arte.ainew.pojo.entry.ChatCommands.Plan;
+import com.arte.ainew.pojo.entry.ChatCommands.Registered;
 import com.arte.ainew.pojo.entry.ChatCommands.Settings;
+import com.arte.ainew.pojo.entry.ChatCommands.State;
+import com.arte.ainew.pojo.entry.ChatCommands.Status;
 import com.arte.ainew.pojo.entry.ChatCommands.Ticket;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.validation.ContractChecks;
@@ -23,6 +30,7 @@ import com.arte.ainew.spi.persistence.ConversationStateStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.r2dbc.spi.Row;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -32,6 +40,7 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -42,6 +51,8 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 import static com.arte.core.enums.ResultCodeEnum.AI_CONVERSATION_NOT_ACTIVE;
 import static com.arte.core.enums.ResultCodeEnum.AI_CONVERSATION_NOT_FOUND;
+import static com.arte.core.enums.ResultCodeEnum.AI_CONVERSATION_BUSY;
+import static com.arte.core.enums.ResultCodeEnum.AI_CHAT_SELECTION_NOT_SUPPORTED;
 import static com.arte.core.enums.ResultCodeEnum.AI_DEADLINE_EXCEEDED;
 import static com.arte.core.enums.ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT;
 import static com.arte.core.enums.ResultCodeEnum.AI_VERSION_CONFLICT;
@@ -55,7 +66,10 @@ import static com.arte.core.enums.ResultCodeEnum.AI_VERSION_CONFLICT;
 @Component
 @Primary
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
-public final class R2dbcConversationStateStore implements ConversationStateStore, ReactiveChatPreparation {
+public final class R2dbcConversationStateStore implements ConversationStateStore, ReactiveChatStore {
+    private static final String COMMAND_SELECT = """
+            SELECT operation_key, state, accepted_ms, reason, payload FROM arte_ai_chat_command WHERE conversation_key = :conversation
+            """;
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
@@ -115,7 +129,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
 
     @Override
     public Mono<Defaults> appliedDefaults(Conversation conversation, String operation, ApplyDefaults request) {
-        String id = defaultsCommandKey(conversation, operation);
+        String id = commandKey(conversation, "defaults", operation);
         String digest = CanonicalJson.digest(request);
         return read(() -> defaultsReceipt(id, digest, false));
     }
@@ -130,7 +144,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
 
     @Override
     public Mono<Defaults> applyDefaults(Conversation conversation, String operation, ApplyDefaults request, Supplier<Mono<Void>> requireCurrent) {
-        String id = defaultsCommandKey(conversation, operation);
+        String id = commandKey(conversation, "defaults", operation);
         String digest = CanonicalJson.digest(request);
         return transactions.required(() -> Mono.defer(requireCurrent)
                 .then(findConversation(conversation.owner(), conversation.conversationId(), true))
@@ -156,8 +170,8 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
         return writeOne(database.sql(sql).bind("id", key(conversation)).bind("payload", codec.encode(defaults)));
     }
 
-    private static String defaultsCommandKey(Conversation conversation, String operation) {
-        return key("public-chat-v1", "defaults", ownerKey(conversation.owner()), conversation.conversationId(), ContractChecks.id(operation, "operationKey"));
+    private static String commandKey(Conversation conversation, String domain, String operation) {
+        return key("public-chat-v1", domain, ownerKey(conversation.owner()), conversation.conversationId(), ContractChecks.id(operation, "operationKey"));
     }
 
     @Override
@@ -201,11 +215,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
                 .then(confirmationScope(id, true)).flatMap(scope -> {
                     if (scope.confirmed() == null) return Mono.just(true);
                     if (scope.version() != expectedVersion) return Mono.error(new AdmissionException(AI_VERSION_CONFLICT));
-                    return writeOne(database.sql("""
-                            UPDATE arte_ai_chat_confirmation_scope SET version_no = :next, payload = NULL
-                            WHERE conversation_key = :id AND version_no = :previous
-                            """).bind("id", key(id)).bind("previous", scope.version()).bind("next", Math.incrementExact(scope.version())))
-                            .thenReturn(true);
+                    return writeScope(id, scope.version(), null).thenReturn(true);
                 }));
     }
 
@@ -224,6 +234,129 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
      * @since 2026/11/21 04:43 ✾
      */
     private record ConfirmationScope(long version, ConfirmedScope confirmed) {
+    }
+
+    @Override
+    public Mono<CommandRecord> register(Conversation conversation, String operation, String digest, String confirmation,
+                                         Ticket ticket, Confirmation mode, ExecutionContext context, Supplier<Mono<Void>> requireCurrent) {
+        String id = commandKey(conversation, "send", operation);
+        return transactions.required(() -> Mono.defer(requireCurrent)
+                .then(gate(conversation.owner(), conversation.conversationId(), true))
+                .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_CONVERSATION_NOT_FOUND)))
+                .flatMap(current -> command(conversation, operation, true).doOnNext(previous -> {
+                    if (!digest.equals(previous.command().requestDigest())) throw new AdmissionException(AI_IDEMPOTENCY_CONFLICT);
+                }).switchIfEmpty(Mono.defer(() -> registerNew(current, id, operation, digest, confirmation, ticket, mode, context)))));
+    }
+
+    private Mono<CommandRecord> registerNew(Gate gate, String id, String operation, String digest, String confirmation,
+                                            Ticket ticket, Confirmation mode, ExecutionContext context) {
+        var conversation = gate.conversation();
+        var plan = ticket.plan();
+        var intent = plan.intent();
+        String conversationKey = key(conversation.conversationId());
+        return execution.databaseTime().flatMap(now -> {
+            if (!now.isBefore(ticket.expiresAt()) || !ownerKey(conversation.owner()).equals(ticket.ownerKey())
+                    || !conversation.conversationId().equals(intent.conversationId())) return Mono.error(new AdmissionException(AI_VERSION_CONFLICT));
+            if (conversation.state() != Conversation.State.ACTIVE) return Mono.error(new AdmissionException(AI_CONVERSATION_NOT_ACTIVE));
+            return defaults(conversation, true).flatMap(defaults -> {
+                if (conversation.version() != intent.conversationVersion() || defaults.version() != intent.defaultsVersion()) {
+                    return Mono.error(new AdmissionException(AI_VERSION_CONFLICT));
+                }
+                if (gate.active() != null) return Mono.error(new AdmissionException(AI_CONVERSATION_BUSY));
+                return database.sql("SELECT command_key FROM arte_ai_chat_command WHERE active_key = :id FOR UPDATE")
+                        .bind("id", conversationKey).mapValue(String.class).one().hasElement().flatMap(pending -> {
+                            if (pending) return Mono.error(new AdmissionException(AI_CONVERSATION_BUSY));
+                            Instant deadline = registrationDeadline(plan, now, context.deadline());
+                            if (!deadline.isAfter(now)) return Mono.error(new AdmissionException(AI_DEADLINE_EXCEEDED));
+                            return claimConfirmation(id, confirmation, now)
+                                    .then(Mono.defer(() -> applyConfirmation(conversation, ticket, mode, now)))
+                                    .then(Mono.defer(() -> insertCommand(conversation, id, operation, digest, plan, context, now, deadline)));
+                        });
+            });
+        });
+    }
+
+    private Mono<Void> claimConfirmation(String command, String confirmation, Instant now) {
+        return database.sql("""
+                UPDATE arte_ai_chat_confirmation SET claimed_by = :command
+                WHERE ticket_key = :ticket AND claimed_by IS NULL AND expires_ms > :now
+                """).bind("command", command).bind("ticket", key(confirmation)).bind("now", now.toEpochMilli())
+                .fetch().rowsUpdated().filter(updated -> updated == 1)
+                .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_VERSION_CONFLICT))).then();
+    }
+
+    private Mono<Void> applyConfirmation(Conversation conversation, Ticket ticket, Confirmation mode, Instant now) {
+        if (mode == Confirmation.ONCE) return Mono.empty();
+        return confirmationScope(conversation.conversationId(), true).flatMap(scope -> {
+            var plan = ticket.plan();
+            if (scope.version() != ticket.scopeVersion()) return Mono.error(new AdmissionException(AI_VERSION_CONFLICT));
+            if (plan.reusableScopeDigest() == null) return Mono.error(new AdmissionException(AI_CHAT_SELECTION_NOT_SUPPORTED));
+            if (mode == Confirmation.REUSE) {
+                return scope.confirmed() != null && scope.confirmed().matches(plan) ? Mono.empty() : Mono.error(new AdmissionException(AI_VERSION_CONFLICT));
+            }
+            var confirmed = new ConfirmedScope(Math.incrementExact(scope.version()), plan.reusableScopeDigest(), plan.settings(),
+                    plan.intent().binding(), plan.fees(), plan.accountRefs(), now);
+            return writeScope(conversation.conversationId(), scope.version(), confirmed);
+        });
+    }
+
+    private Mono<Void> writeScope(String conversation, long previous, ConfirmedScope confirmed) {
+        String sql = previous == 0 ? """
+                INSERT INTO arte_ai_chat_confirmation_scope (conversation_key, version_no, payload) VALUES (:id, :next, :payload)
+                """ : """
+                UPDATE arte_ai_chat_confirmation_scope SET version_no = :next, payload = :payload
+                WHERE conversation_key = :id AND version_no = :previous
+                """;
+        var query = database.sql(sql).bind("id", key(conversation)).bind("next", Math.incrementExact(previous));
+        if (previous != 0) query = query.bind("previous", previous);
+        return writeOne(confirmed == null ? query.bindNull("payload", String.class) : query.bind("payload", codec.encode(confirmed)));
+    }
+
+    private Mono<CommandRecord> insertCommand(Conversation conversation, String id, String operation, String digest, Plan plan,
+                                               ExecutionContext context, Instant now, Instant deadline) {
+        var registered = new Registered(conversation.conversationId(), plan.kind(), plan, digest, UUID.randomUUID().toString(),
+                UUID.randomUUID().toString(), key("public-chat-admission-v1", id, UUID.randomUUID().toString()), context.releaseRef(), deadline);
+        return writeOne(database.sql("""
+                INSERT INTO arte_ai_chat_command (command_key, conversation_key, active_key, execution_key, operation_key,
+                    expires_ms, registered_ms, state, payload)
+                VALUES (:id, :conversation, :conversation, :execution, :operation, :expires, :registered, 'PENDING', :payload)
+                """).bind("id", id).bind("conversation", key(conversation.conversationId())).bind("execution", key(registered.executionId()))
+                .bind("operation", operation).bind("expires", deadline.toEpochMilli()).bind("registered", now.toEpochMilli())
+                .bind("payload", codec.encode(registered))).thenReturn(CommandRecord.from(registered, operation, State.PENDING, null, null));
+    }
+
+    private static Instant registrationDeadline(Plan plan, Instant now, Instant maximum) {
+        var deadline = now.plusSeconds(plan.intent().timeoutSeconds());
+        if (maximum.isBefore(deadline)) deadline = maximum;
+        if (plan.kind() == AcceptedExecution.Kind.RUN) {
+            var run = now.plus(plan.intent().toolLimits().timeout());
+            if (run.isBefore(deadline)) deadline = run;
+        }
+        return deadline;
+    }
+
+    @Override
+    public Mono<CommandRecord> readCommand(Conversation conversation, String operation) {
+        return read(() -> command(conversation, operation, false));
+    }
+
+    private Mono<CommandRecord> command(Conversation conversation, String operation, boolean lock) {
+        String keyColumn = operation == null ? "active_key" : "command_key";
+        String id = operation == null ? key(conversation.conversationId()) : commandKey(conversation, "send", operation);
+        return database.sql(COMMAND_SELECT + " AND " + keyColumn + " = :id" + (lock ? " FOR UPDATE" : ""))
+                .bind("conversation", key(conversation.conversationId())).bind("id", id).map((row, metadata) -> command(row)).one();
+    }
+
+    @Override
+    public Mono<List<Status>> recentCommands(Conversation conversation) {
+        return read(() -> database.sql(COMMAND_SELECT + " ORDER BY registered_ms DESC, command_key DESC LIMIT 10")
+                .bind("conversation", key(conversation.conversationId())).map((row, metadata) -> command(row).status()).all().collectList());
+    }
+
+    private CommandRecord command(Row row) {
+        var payload = codec.decode(row.get("payload", String.class), Registered.class);
+        return CommandRecord.from(payload, row.get("operation_key", String.class), State.valueOf(row.get("state", String.class)),
+                row.get("accepted_ms", Long.class), row.get("reason", String.class));
     }
 
     private Mono<Void> insertConversation(Conversation conversation, String id, String owner, String command, String digest) {
@@ -287,19 +420,23 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
 
     @Override
     public Mono<ConversationExecutionState> conversationExecutionState(ExecutionOwner owner, String id) {
+        return read(() -> gate(owner, id, false).flatMap(gate -> gate.active() == null
+                ? execution.databaseTime().map(now -> new ConversationExecutionState(id, gate.conversation().version(), null, now))
+                : activeExecution(gate).flatMap(active -> execution.databaseTime()
+                        .map(now -> new ConversationExecutionState(id, gate.conversation().version(), active, now)))));
+    }
+
+    private Mono<Gate> gate(ExecutionOwner owner, String id, boolean lock) {
         ContractChecks.id(id, "conversationId");
-        return read(() -> database.sql("""
+        return database.sql("""
                         SELECT version_no, active_invocation, active_kind, workspace_snapshot
                         FROM arte_ai_conversation WHERE id_key = :id AND owner_key = :owner
-                        """).bind("id", key(id)).bind("owner", ownerKey(owner)).map((row, metadata) -> {
+                        """ + (lock ? " FOR UPDATE" : "")).bind("id", key(id)).bind("owner", ownerKey(owner)).map((row, metadata) -> {
                     var conversation = ownedConversation(owner, row.get("workspace_snapshot", String.class));
                     if (!id.equals(conversation.conversationId()) || conversation.version() != row.get("version_no", Long.class))
                         throw new IllegalStateException("Conversation execution version or identity mismatch");
                     return new Gate(conversation, row.get("active_invocation", String.class), row.get("active_kind", String.class));
-                }).one().flatMap(gate -> gate.active() == null
-                        ? execution.databaseTime().map(now -> new ConversationExecutionState(id, gate.conversation().version(), null, now))
-                        : activeExecution(gate).flatMap(active -> execution.databaseTime()
-                                .map(now -> new ConversationExecutionState(id, gate.conversation().version(), active, now)))));
+                }).one();
     }
 
     private Mono<ConversationExecutionState.ActiveExecution> activeExecution(Gate gate) {
