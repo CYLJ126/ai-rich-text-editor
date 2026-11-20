@@ -7,6 +7,8 @@ import com.arte.core.i18n.MessageUtils;
 import cn.hutool.core.lang.Assert;
 import com.arte.app.api.rbac.RoleService;
 import com.arte.app.api.rbac.UserService;
+import com.arte.app.api.rbac.RbacRelationService;
+import com.arte.app.common.enums.RbacRelationEnum;
 import com.arte.app.pojo.rbac.RoleDto;
 import com.arte.app.pojo.rbac.param.RoleParam;
 import com.arte.core.enums.ResultCodeEnum;
@@ -15,6 +17,7 @@ import com.arte.core.pojo.ResultContext;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -42,6 +45,9 @@ public class RoleController {
 
     @Resource
     private UserService userService;
+
+    @Resource
+    private RbacRelationService rbacRelationService;
 
     @PostMapping("/addRole")
     @PreAuthorize("@pcs.check('role:add')")
@@ -94,16 +100,16 @@ public class RoleController {
 
     @PostMapping("/assignMenusToRole")
     @PreAuthorize("@pcs.check('role:update')")
-    public ResultContext<Boolean> assignMenusToRole(@RequestBody RoleParam param) {
+    public Mono<ResultContext<Boolean>> assignMenusToRole(Authentication authentication, @RequestBody RoleParam param, Locale locale) {
         Assert.notBlank(param.getRoleCode(), MessageUtils.get("error.field.roleCodeRequired"));
-        return ResultContext.wrap(param, roleService::assignMenusToRole);
+        return replaceBindings(authentication, param.getRoleCode(), param.getMenus(), RbacRelationEnum.ROLE_TO_MENU, locale);
     }
 
     @PostMapping("/assignOperationsToRole")
     @PreAuthorize("@pcs.check('role:update')")
-    public ResultContext<Boolean> assignOperationsToRole(@RequestBody RoleParam param) {
+    public Mono<ResultContext<Boolean>> assignOperationsToRole(Authentication authentication, @RequestBody RoleParam param, Locale locale) {
         Assert.notBlank(param.getRoleCode(), MessageUtils.get("error.field.roleCodeRequired"));
-        return ResultContext.wrap(param, roleService::assignOperationsToRole);
+        return replaceBindings(authentication, param.getRoleCode(), param.getMenuOperations(), RbacRelationEnum.ROLE_TO_OPERATION, locale);
     }
 
     @PostMapping("/listRolesByUser")
@@ -117,4 +123,11 @@ public class RoleController {
         return roleService.listRolesByUser(userName, locale);
     }
 
+
+    private Mono<ResultContext<Boolean>> replaceBindings(Authentication authentication, String source, List<String> targets,
+                                                         RbacRelationEnum type, Locale locale) {
+        return Mono.defer(() -> rbacRelationService.replaceBindings(authentication.getName(), source, targets, type))
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+                .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
+    }
 }

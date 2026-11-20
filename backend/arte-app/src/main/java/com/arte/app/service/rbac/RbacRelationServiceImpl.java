@@ -11,10 +11,15 @@ import com.arte.app.pojo.rbac.RbacRelationPo;
 import com.arte.app.pojo.rbac.RoleDto;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
 import com.arte.core.cache.CacheTypeEnum;
+import com.arte.core.spi.platform.PublicOutboxStore;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import jakarta.annotation.Resource;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Objects;
@@ -32,6 +37,15 @@ public class RbacRelationServiceImpl extends ServiceImpl<RbacRelationMapper, Rba
 
     @Resource
     private RbacCaches caches;
+
+    @Resource
+    private DatabaseClient databaseClient;
+
+    @Resource
+    private PublicTransactionRunner publicTransactionRunner;
+
+    @Resource
+    private PublicOutboxStore publicOutboxStore;
 
     @Override
     public List<RoleDto> listRolesByUserName(String userName) {
@@ -70,6 +84,36 @@ public class RbacRelationServiceImpl extends ServiceImpl<RbacRelationMapper, Rba
         }
         recordInvalidation(type);
         return true;
+    }
+
+    @Override
+    public Mono<Boolean> replaceBindings(String actor, String source, List<String> targets, RbacRelationEnum type) {
+        var requested = targets == null ? List.<String>of() : targets.stream().distinct().toList();
+        boolean roleSource = type == RbacRelationEnum.ROLE_TO_MENU || type == RbacRelationEnum.ROLE_TO_OPERATION;
+        var invalidations = roleSource ? new CacheTypeEnum[]{CacheTypeEnum.ROLE, CacheTypeEnum.USER}
+                : new CacheTypeEnum[]{CacheTypeEnum.USER};
+        String lock = roleSource ? "SELECT id FROM arte_rbac_role WHERE role_code = :source FOR UPDATE"
+                : "SELECT id FROM arte_rbac_user WHERE user_name = :source FOR UPDATE";
+        return publicTransactionRunner.required(() -> databaseClient.sql(lock).bind("source", source).mapValue(Long.class).one().hasElement()
+                .flatMap(sourceExists -> {
+                    if (type == RbacRelationEnum.USER_TO_ROLE && !sourceExists) return Mono.just(false);
+                    return databaseClient.sql("""
+                                    DELETE FROM arte_rbac_relation WHERE source = :source AND binding_type = :type
+                                    """).bind("source", source).bind("type", type.getValue()).fetch().rowsUpdated()
+                            .flatMap(removed -> Flux.fromIterable(requested).concatMap(target -> insertBinding(actor, source, target, type), 1)
+                                    .then(removed == 0 && requested.isEmpty() ? Mono.empty() : Mono.defer(() ->
+                                            caches.record(publicTransactionRunner, publicOutboxStore, invalidations)))
+                                    .thenReturn(true));
+                }));
+    }
+
+    private Mono<Void> insertBinding(String actor, String source, String target, RbacRelationEnum type) {
+        return databaseClient.sql("""
+                        INSERT INTO arte_rbac_relation (source, target, binding_type, create_by, create_time)
+                        VALUES (:source, :target, :type, :actor, CURRENT_TIMESTAMP)
+                        """).bind("source", source).bind("target", target).bind("type", type.getValue()).bind("actor", actor)
+                .fetch().rowsUpdated().filter(rows -> rows == 1)
+                .switchIfEmpty(Mono.error(() -> new IllegalStateException("RBAC binding was not saved"))).then();
     }
 
     @Transactional(rollbackFor = Throwable.class)

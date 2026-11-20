@@ -225,11 +225,6 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
         return role == null || !StatusEnum.isNormal(role.getStatus()) ? Set.of() : Set.copyOf(role.getMenuOperations());
     }
 
-    @Override
-    public Boolean assignOperationsToRole(RoleParam param) {
-        return rbacRelationService.bind(param.getRoleCode(), param.getMenuOperations(), RbacRelationEnum.ROLE_TO_OPERATION);
-    }
-
     @Transactional(rollbackFor = Exception.class)
     @Override
     public void cancelOperationsToRole(Collection<String> roleCodes, Collection<String> operationCodes) {
@@ -245,11 +240,6 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
         if (!relations.isEmpty() && rbacRelationService.removeBatchByIds(relations)) {
             caches.record(CacheTypeEnum.ROLE, CacheTypeEnum.USER);
         }
-    }
-
-    @Override
-    public Boolean assignMenusToRole(RoleParam roleParam) {
-        return rbacRelationService.bind(roleParam.getRoleCode(), roleParam.getMenus(), RbacRelationEnum.ROLE_TO_MENU);
     }
 
     private static QueryWrapper<RoleDto> getQueryWrapper(RoleParam roleParam) {

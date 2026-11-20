@@ -461,6 +461,63 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void reactiveRbacBindingReplacementCommitsRelationsAndCacheEventsAtomically() {
+        var relations = new com.arte.app.service.rbac.RbacRelationServiceImpl();
+        ReflectionTestUtils.setField(relations, "databaseClient", db);
+        ReflectionTestUtils.setField(relations, "publicTransactionRunner", transactions);
+        ReflectionTestUtils.setField(relations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
+        ReflectionTestUtils.setField(relations, "caches", new RbacCaches(null, null, null, true, false));
+        var userBinding = com.arte.app.common.enums.RbacRelationEnum.USER_TO_ROLE;
+        var roleBinding = com.arte.app.common.enums.RbacRelationEnum.ROLE_TO_MENU;
+        try {
+            db.sql("""
+                    INSERT INTO arte_rbac_role (role_code, role_name, status, create_by, update_by)
+                    VALUES (:code, :code, '1', :audit, :audit)
+                    """).bind("code", ROLE).bind("audit", RUN).then()
+                    .then(grant(ACTOR, userBinding.getValue(), "prior-role"))
+                    .then(grant(ROLE, roleBinding.getValue(), "prior-menu")).block(DEADLINE);
+            assertFalse(relations.replaceBindings(ACTOR, RUN + "-missing", List.of("role"), userBinding).block(DEADLINE));
+            assertEquals("binding rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    relations.replaceBindings(ACTOR, ACTOR, List.of(ROLE, ROLE), userBinding)
+                            .then(relations.replaceBindings(ACTOR, ROLE, List.of("menu-one", "menu-two"), roleBinding))
+                            .then(Mono.error(new IllegalStateException("binding rollback")))).block(DEADLINE)).getMessage());
+            assertEquals(List.of("prior-role"), bindingTargets(ACTOR, userBinding.getValue()));
+            assertEquals(List.of("prior-menu"), bindingTargets(ROLE, roleBinding.getValue()));
+            assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_platform_outbox WHERE id IN (:events)")
+                    .bind("events", List.copyOf(EVENT_IDS)).mapValue(Long.class).one().block(DEADLINE));
+
+            assertTrue(transactions.required(() -> relations.replaceBindings(ACTOR, ACTOR, List.of(ROLE, ROLE), userBinding)
+                    .then(relations.replaceBindings(ACTOR, ROLE, List.of("menu-two", "menu-one"), roleBinding))).block(DEADLINE));
+            assertEquals(List.of(ROLE), bindingTargets(ACTOR, userBinding.getValue()));
+            assertEquals(List.of("menu-one", "menu-two"), bindingTargets(ROLE, roleBinding.getValue()));
+            assertEquals(ACTOR, db.sql("""
+                    SELECT create_by FROM arte_rbac_relation WHERE source = :source AND binding_type = :type
+                    """).bind("source", ACTOR).bind("type", userBinding.getValue()).mapValue(String.class).one().block(DEADLINE));
+            var cacheNames = db.sql("""
+                    SELECT JSON_UNQUOTE(JSON_EXTRACT(event, '$.attributes.cacheName')) AS name
+                    FROM arte_platform_outbox WHERE id IN (:events)
+                    """).bind("events", List.copyOf(EVENT_IDS)).mapValue(String.class).all().collectList().block(DEADLINE);
+            assertEquals(2, cacheNames.size());
+            assertEquals(Set.of(com.arte.core.cache.CacheTypeEnum.USER.getCacheName(), com.arte.core.cache.CacheTypeEnum.ROLE.getCacheName()),
+                    Set.copyOf(cacheNames));
+
+            assertTrue(relations.replaceBindings(ACTOR, ROLE, null, roleBinding).block(DEADLINE));
+            assertEquals(List.of(), bindingTargets(ROLE, roleBinding.getValue()));
+            var alreadyRemoved = Set.copyOf(EVENT_IDS);
+            assertTrue(relations.replaceBindings(ACTOR, ROLE, List.of(), roleBinding).block(DEADLINE));
+            assertEquals(alreadyRemoved, EVENT_IDS);
+        } finally {
+            clearGrants().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private static List<String> bindingTargets(String source, String type) {
+        return db.sql("""
+                        SELECT target FROM arte_rbac_relation WHERE source = :source AND binding_type = :type ORDER BY target
+                        """).bind("source", source).bind("type", type).mapValue(String.class).all().collectList().block(DEADLINE);
+    }
+
+    @Test
     void rbacDisplayDetailsUseDatabaseClientWithExistingFiltersAndRelations() {
         String roleCode = RUN + "-detail";
         String activeRole = roleCode + "-2";

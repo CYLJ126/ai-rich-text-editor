@@ -40,24 +40,6 @@ public interface UserService extends IService<UserDto> {
     Collection<String> getGroups(UserParam user);
 
     /**
-     * 为当前用户分配若干角色
-     *
-     * @param user 请求参数
-     * @return 是否分配成功
-     */
-    Boolean assignRolesToUser(UserParam user);
-
-    Boolean assignOperationsToUser(UserParam param);
-
-    /**
-     * 为当前用户分配若干菜单
-     *
-     * @param param 请求参数
-     * @return 是否分配成功
-     */
-    Boolean assignMenusToUser(UserParam param);
-
-    /**
      * 分配当前角色给对应用户
      *
      * @param param 请求参数

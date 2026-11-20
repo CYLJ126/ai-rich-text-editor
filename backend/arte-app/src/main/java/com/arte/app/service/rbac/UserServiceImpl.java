@@ -334,24 +334,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
 
     @Transactional(rollbackFor = Throwable.class)
     @Override
-    public Boolean assignRolesToUser(UserParam userParam) {
-        String userName = userParam.getUserName();
-        if (getByName(userName) == null) return false;
-        return rbacRelationService.bind(userName, userParam.getRoles(), RbacRelationEnum.USER_TO_ROLE);
-    }
-
-    @Override
-    public Boolean assignOperationsToUser(UserParam param) {
-        return rbacRelationService.bind(param.getUserName(), param.getMenuOperations(), RbacRelationEnum.USER_TO_OPERATION);
-    }
-
-    @Override
-    public Boolean assignMenusToUser(UserParam param) {
-        return rbacRelationService.bind(param.getUserName(), param.getMenus(), RbacRelationEnum.USER_TO_MENU);
-    }
-
-    @Transactional(rollbackFor = Throwable.class)
-    @Override
     public Boolean assignRoleToUsers(RoleParam param) {
         if (param.getAssignOrCancel()) {
             return innerAssignRoleToUsers(param);

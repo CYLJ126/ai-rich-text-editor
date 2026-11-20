@@ -4,9 +4,12 @@ import com.arte.core.i18n.MessageUtils;
 
 import cn.hutool.core.lang.Assert;
 import com.arte.app.api.rbac.UserService;
+import com.arte.app.api.rbac.RbacRelationService;
+import com.arte.app.common.enums.RbacRelationEnum;
 import com.arte.app.platform.identity.R2dbcRbacAccountService;
 import com.arte.app.pojo.rbac.UserDto;
 import com.arte.app.pojo.rbac.param.UserParam;
+import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
 import jakarta.annotation.Resource;
@@ -19,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -34,6 +38,9 @@ public class UserController {
 
     @Resource
     private UserService userService;
+
+    @Resource
+    private RbacRelationService rbacRelationService;
 
     @Resource
     private R2dbcRbacAccountService r2dbcAccounts;
@@ -83,22 +90,29 @@ public class UserController {
 
     @PostMapping("/assignRolesToUser")
     @PreAuthorize("@pcs.check('user:update')")
-    public ResultContext<Boolean> assignRolesToUser(@RequestBody UserParam param) {
+    public Mono<ResultContext<Boolean>> assignRolesToUser(Authentication authentication, @RequestBody UserParam param, Locale locale) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
-        return ResultContext.wrap(param, userService::assignRolesToUser);
+        return replaceBindings(authentication, param.getUserName(), param.getRoles(), RbacRelationEnum.USER_TO_ROLE, locale);
     }
 
     @PostMapping("/assignMenusToUser")
     @PreAuthorize("@pcs.check('user:update')")
-    public ResultContext<Boolean> assignMenusToUser(@RequestBody UserParam param) {
+    public Mono<ResultContext<Boolean>> assignMenusToUser(Authentication authentication, @RequestBody UserParam param, Locale locale) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
-        return ResultContext.wrap(param, userService::assignMenusToUser);
+        return replaceBindings(authentication, param.getUserName(), param.getMenus(), RbacRelationEnum.USER_TO_MENU, locale);
     }
 
     @PostMapping("/assignOperationsToUser")
     @PreAuthorize("@pcs.check('user:update')")
-    public ResultContext<Boolean> assignOperationsToUser(@RequestBody UserParam param) {
+    public Mono<ResultContext<Boolean>> assignOperationsToUser(Authentication authentication, @RequestBody UserParam param, Locale locale) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
-        return ResultContext.wrap(param, userService::assignOperationsToUser);
+        return replaceBindings(authentication, param.getUserName(), param.getMenuOperations(), RbacRelationEnum.USER_TO_OPERATION, locale);
+    }
+
+    private Mono<ResultContext<Boolean>> replaceBindings(Authentication authentication, String source, List<String> targets,
+                                                         RbacRelationEnum type, Locale locale) {
+        return Mono.defer(() -> rbacRelationService.replaceBindings(authentication.getName(), source, targets, type))
+                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+                .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 }
