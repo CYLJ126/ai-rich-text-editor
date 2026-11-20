@@ -3803,6 +3803,22 @@ class R2dbcMySqlIT {
                     SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = :type
                       AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
                     """).bind("type", ArticleRevisionCommitted.EVENT_TYPE).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+            String expired = RUN + "-expired-temp-attachment";
+            scopeSql(scope, """
+                    INSERT INTO arte_article_attachment (id, tenant_id, workspace_id, owner_id, file_name, media_type, byte_size,
+                        digest, state, version, expires_at, created_at)
+                    VALUES (:id, :tenant, :workspace, :owner, 'expired.bin', 'application/octet-stream', 1,
+                        :digest, 'UPLOADING', 0, '2020-01-01', UTC_TIMESTAMP(6))
+                    """).bind("id", expired).bind("owner", subject).bind("digest", "b".repeat(64)).then()
+                    .then(db.sql("UPDATE arte_article_attachment SET expires_at = '2020-01-01' WHERE id = :id")
+                            .bind("id", attachment).then()).block(DEADLINE);
+            Mono.when(revisions.cleanTemporaryAttachments(), revisions.cleanTemporaryAttachments()).block(FIXTURE_DEADLINE);
+            var storageStates = db.sql("SELECT id, state FROM arte_article_attachment WHERE id IN (:ids)").bind("ids", List.of(expired, attachment))
+                    .map((row, columns) -> Map.entry(row.get("id", String.class), row.get("state", String.class)))
+                    .all().collectMap(Map.Entry::getKey, Map.Entry::getValue).block(DEADLINE);
+            assertEquals(Map.of(expired, "RETIRED", attachment, "READY"), storageStates);
+            assertEquals(1L, db.sql("SELECT version FROM arte_article_attachment WHERE id = :id").bind("id", expired).mapValue(Long.class)
+                    .one().block(DEADLINE));
         } finally {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (:key, :attachment)").bind("key", key).bind("attachment", attachmentKey).then()
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key IN (:key, :attachment)").bind("key", key)

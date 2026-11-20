@@ -565,21 +565,6 @@ public final class ArticleAttachmentService implements AutoCloseable {
         }
     }
 
-    @Scheduled(fixedDelay = 60000)
-    public void cleanTemporary() {
-        List<Row> expired = transactions.readOnly(() -> store.expired(commands.now()));
-        for (Row candidate : expired) {
-            transactions.required(() -> {
-                Attachment sample = candidate.view();
-                Attachment locked = get(sample.scope(), sample.id(), true).view();
-                if (!locked.expiresAt().isAfter(commands.now()) && !store.referenced(locked.id())) {
-                    store.retire(locked.scope(), locked.id(), locked.version(), commands.now(), "article-attachment-cleanup");
-                }
-                return null;
-            });
-        }
-    }
-
     @Scheduled(fixedDelay = 15000)
     public void processStorage() {
         if (objectStore == null) {

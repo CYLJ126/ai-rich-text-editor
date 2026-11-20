@@ -184,12 +184,6 @@ public final class ArticleAttachmentStore {
                 timestamp(next), task.id(), task.state());
     }
 
-    public List<Row> expired(Instant now) {
-        return jdbc.query("SELECT " + HEAD + " FROM arte_article_attachment a WHERE a.state IN ('UPLOADING','READY') "
-                + "AND a.expires_at<=? AND NOT EXISTS (SELECT 1 FROM arte_article_attachment_link l WHERE l.attachment_id=a.id) "
-                + "ORDER BY a.expires_at,a.id LIMIT 30", METADATA, timestamp(now));
-    }
-
     public Optional<Stored> bytes(Scope scope, String id) {
         return jdbc.query("SELECT file_name,media_type,byte_size,digest,payload,storage_state FROM arte_article_attachment WHERE "
                         + SCOPE + "id=? AND state='READY'", ArticleAttachmentStore::stored, scope.tenantId(), scope.workspaceId(), id)

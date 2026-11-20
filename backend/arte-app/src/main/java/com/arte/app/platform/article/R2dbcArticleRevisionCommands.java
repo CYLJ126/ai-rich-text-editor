@@ -635,22 +635,52 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                                                        CommandIdentity identity, String request, CommandMeta meta) {
         var accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
-        return database.sql("SELECT attachment_id FROM arte_article_attachment_link WHERE attachment_id = :id LIMIT 1 FOR UPDATE")
-                .bind("id", attachment.id()).mapValue(String.class).one().hasElement().flatMap(referenced -> {
-                    if (referenced) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
-                    return scoped(target, """
-                                    SELECT storage_state FROM arte_article_attachment
-                                    WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'READY' FOR UPDATE
-                                    """).mapValue(String.class).one().map(state -> state.endsWith("_PARTS")).defaultIfEmpty(false)
-                            .flatMap(parts -> retireAttachmentRow(principal, target, attachment.version(), accepted)
-                                    .then(Mono.defer(() -> parts ? database.sql("""
-                                                    DELETE FROM arte_article_attachment_part WHERE attachment_id = :id
-                                                    """).bind("id", attachment.id()).then() : Mono.empty())));
-                }).then(ownedAttachment(principal, target)).flatMap(retired ->
-                        saveAttachmentCommand(target, identity, request, meta, operation, accepted, retired, "article:attachment:retired"));
+        return attachmentReferenced(target).flatMap(referenced -> {
+            if (referenced) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+            return retireAttachmentStorage(target, principal.subjectId(), attachment.version(), accepted);
+        }).then(ownedAttachment(principal, target)).flatMap(retired ->
+                saveAttachmentCommand(target, identity, request, meta, operation, accepted, retired, "article:attachment:retired"));
     }
 
-    private Mono<Void> retireAttachmentRow(Principal principal, Target target, long expectedVersion, Instant now) {
+    @Scheduled(fixedDelay = 60000)
+    public Mono<Void> cleanTemporaryAttachments() {
+        if (!attachmentsEnabled) return Mono.empty();
+        return Mono.defer(() -> database.sql("""
+                        SELECT a.tenant_id, a.workspace_id, a.id FROM arte_article_attachment a
+                        WHERE a.state IN ('UPLOADING', 'READY') AND a.expires_at <= :now
+                          AND NOT EXISTS (SELECT 1 FROM arte_article_attachment_link l WHERE l.attachment_id = a.id)
+                        ORDER BY a.expires_at, a.id LIMIT 30
+                        """).bind("now", PlatformTimes.businessNow(clock)).map((row, metadata) ->
+                        new Target(new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)), row.get("id", String.class)))
+                .all().collectList().flatMapMany(Flux::fromIterable).concatMap(target -> transactions.required(() -> {
+                    var now = PlatformTimes.businessNow(clock);
+                    return scoped(target, """
+                                    SELECT version FROM arte_article_attachment
+                                    WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                                      AND state IN ('UPLOADING', 'READY') AND expires_at <= :now FOR UPDATE
+                                    """).bind("now", now).mapValue(Long.class).one().flatMap(version ->
+                            attachmentReferenced(target).flatMap(referenced -> referenced ? Mono.empty()
+                                    : retireAttachmentStorage(target, "article-attachment-cleanup", version, now)));
+                }), 1).then());
+    }
+
+    private Mono<Boolean> attachmentReferenced(Target target) {
+        return database.sql("SELECT attachment_id FROM arte_article_attachment_link WHERE attachment_id = :id LIMIT 1 FOR UPDATE")
+                .bind("id", target.articleId()).mapValue(String.class).one().hasElement();
+    }
+
+    private Mono<Void> retireAttachmentStorage(Target target, String subject, long expectedVersion, Instant now) {
+        return scoped(target, """
+                        SELECT storage_state FROM arte_article_attachment
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND state = 'READY' FOR UPDATE
+                        """).mapValue(String.class).one().map(state -> state.endsWith("_PARTS")).defaultIfEmpty(false)
+                .flatMap(parts -> retireAttachmentRow(target, subject, expectedVersion, now)
+                        .then(Mono.defer(() -> parts ? database.sql("""
+                                        DELETE FROM arte_article_attachment_part WHERE attachment_id = :id
+                                        """).bind("id", target.articleId()).then() : Mono.empty())));
+    }
+
+    private Mono<Void> retireAttachmentRow(Target target, String subject, long expectedVersion, Instant now) {
         return scoped(target, """
                         UPDATE arte_article_attachment SET state = 'RETIRED', version = version + 1, payload = NULL,
                             retired_at = :now, retired_by = :actor,
@@ -660,7 +690,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                 WHEN storage_state IN ('PENDING_PARTS', 'EXTERNAL_PARTS') THEN 'DELETE_PARTS' ELSE 'LOCAL' END
                         WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article AND version = :version
                           AND state IN ('READY', 'UPLOADING')
-                        """).bind("now", now).bind("actor", principal.subjectId()).bind("retryAt", now.plusSeconds(120))
+                        """).bind("now", now).bind("actor", subject).bind("retryAt", now.plusSeconds(120))
                 .bind("version", expectedVersion).fetch().rowsUpdated().filter(updated -> updated == 1)
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
     }
