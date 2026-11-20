@@ -34,6 +34,12 @@ public interface ArticleWritingSettingsCommands {
 
     Mono<List<ArticleGovernance.Template>> templates(Authentication authentication, Scope scope);
 
+    Mono<CommandReceipt<ArticleGovernance.Changed>> registerTemplate(Authentication authentication, CommandMeta meta,
+                                                                      ArticleGovernance.CreateTemplate input);
+
+    Mono<CommandReceipt<ArticleGovernance.Changed>> disableTemplate(Authentication authentication, CommandMeta meta,
+                                                                     ArticleGovernance.DisableTemplate input);
+
     Mono<CommandReceipt<ArticleGovernance.Changed>> maintain(Authentication authentication, CommandMeta meta,
                                                             ArticleGovernance.ChangeMaintenance input);
 

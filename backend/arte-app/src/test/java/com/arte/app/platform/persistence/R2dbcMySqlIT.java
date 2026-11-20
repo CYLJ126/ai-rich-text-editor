@@ -1413,13 +1413,35 @@ class R2dbcMySqlIT {
             assertEquals(1, queries.notices(auth, target, eventPage.next()).block(DEADLINE).items().size());
             String source = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-reminder-source", RUN), scope, null,
                     "引用来源", ResourceAclIntegrationTest.articleDocument("来源正文"))).block(DEADLINE).value().articleId();
-            String templateId = RUN + "-active-template";
-            scopeSql(scope, """
-                    INSERT INTO arte_article_template (id, tenant_id, workspace_id, article_id, revision_no, name, active, version, created_at)
-                    VALUES (:active, :tenant, :workspace, :source, 1, '固定模板', TRUE, 1, UTC_TIMESTAMP(6)),
-                           (:disabled, :tenant, :workspace, :source, 1, '停用模板', FALSE, 2, UTC_TIMESTAMP(6))
-                    """).bind("active", templateId).bind("disabled", RUN + "-disabled-template").bind("source", source).then().block(DEADLINE);
             var fixedTemplate = new ArticleGovernance.Fixed(new ArticleWriting.Target(scope, source), 1, null);
+            var createTemplate = new ArticleGovernance.CreateTemplate(fixedTemplate, "  固定模板  ");
+            var templateMeta = new CommandMeta(RUN + "-register-template", RUN);
+            assertThrows(IllegalArgumentException.class, () -> settings.registerTemplate(auth, templateMeta,
+                    new ArticleGovernance.CreateTemplate(new ArticleGovernance.Fixed(fixedTemplate.target(), 1, "p1"), "锚点模板")).block(DEADLINE));
+            var sourceRestriction = scopeSql(scope, """
+                    UPDATE arte_article_document SET access_restriction_mode = :mode WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :source
+                    """).bind("source", source);
+            sourceRestriction.bind("mode", "DENY_LIST").then().block(DEADLINE);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED, assertThrows(ArticleFailure.class, () ->
+                    settings.registerTemplate(auth, templateMeta, createTemplate).block(DEADLINE)).code());
+            sourceRestriction.bind("mode", "UNRESTRICTED").then().block(DEADLINE);
+            assertEquals("template rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    settings.registerTemplate(auth, templateMeta, createTemplate).then(Mono.error(new IllegalStateException("template rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertTrue(settings.templates(auth, scope).block(DEADLINE).isEmpty());
+            var registeredTemplate = settings.registerTemplate(auth, templateMeta, createTemplate).block(DEADLINE);
+            String templateId = registeredTemplate.value().id();
+            assertEquals(CommandDeliveryEnum.REPLAYED, settings.registerTemplate(auth, templateMeta, createTemplate).block(DEADLINE).delivery());
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", registeredTemplate.operationId()));
+            var disabledCandidate = settings.registerTemplate(auth, new CommandMeta(RUN + "-template-to-disable", RUN),
+                    new ArticleGovernance.CreateTemplate(fixedTemplate, "停用模板")).block(DEADLINE);
+            String disabledId = disabledCandidate.value().id();
+            var disableMeta = new CommandMeta(RUN + "-disable-template", RUN);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    settings.disableTemplate(auth, disableMeta, new ArticleGovernance.DisableTemplate(scope, disabledId, 0)).block(DEADLINE)).code());
+            var disableTemplate = new ArticleGovernance.DisableTemplate(scope, disabledId, 1);
+            assertEquals(2L, settings.disableTemplate(auth, disableMeta, disableTemplate).block(DEADLINE).resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, settings.disableTemplate(auth, disableMeta, disableTemplate).block(DEADLINE).delivery());
             assertEquals(List.of(new ArticleGovernance.Template(templateId, fixedTemplate, "固定模板", true, 1)),
                     settings.templates(auth, scope).block(DEADLINE));
             assertTrue(settings.templates(otherAuth, scope).block(DEADLINE).isEmpty());

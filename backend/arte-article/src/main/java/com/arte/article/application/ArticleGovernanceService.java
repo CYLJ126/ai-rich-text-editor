@@ -115,7 +115,7 @@ public final class ArticleGovernanceService {
 
     public CommandReceipt<Changed> registerTemplate(TrustedActor actor, CreateTemplate input, CommandMeta meta) {
         Target source = input.source().target();
-        String name = text(input.name(), 120, true);
+        String name = normalizeTemplateName(input.name());
         if (input.source().nodeId() != null) {
             throw new IllegalArgumentException("Template requires a full revision");
         }
@@ -127,6 +127,10 @@ public final class ArticleGovernanceService {
                     commands.changed(actor, source.scope(), "article:template:created", operation, source.articleId(), 1);
                     return new Changed(template.id(), 1);
                 });
+    }
+
+    public static String normalizeTemplateName(String input) {
+        return text(input, 120, true);
     }
 
     public CommandReceipt<Changed> disableTemplate(TrustedActor actor, DisableTemplate input, CommandMeta meta) {

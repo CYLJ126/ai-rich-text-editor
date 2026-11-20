@@ -7,6 +7,7 @@ import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.application.ArticleAnchors;
+import com.arte.article.application.ArticleAttachmentService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleGovernance.AccessApplication;
@@ -15,6 +16,8 @@ import com.arte.article.contract.ArticleGovernance.ChangeProfile;
 import com.arte.article.contract.ArticleGovernance.ChangeTerms;
 import com.arte.article.contract.ArticleGovernance.Changed;
 import com.arte.article.contract.ArticleGovernance.CreateLink;
+import com.arte.article.contract.ArticleGovernance.CreateTemplate;
+import com.arte.article.contract.ArticleGovernance.DisableTemplate;
 import com.arte.article.contract.ArticleGovernance.Fixed;
 import com.arte.article.contract.ArticleGovernance.Link;
 import com.arte.article.contract.ArticleGovernance.Links;
@@ -87,9 +90,13 @@ import static com.arte.article.application.ArticleGovernanceService.EMPTY_PROFIL
 import static com.arte.article.application.ArticleGovernanceService.EMPTY_TERMS;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleGovernance.CHANGE_SCHEMA;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 
@@ -246,6 +253,76 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                 row.get("version", Long.class));
     }
 
+    @Override
+    public Mono<CommandReceipt<Changed>> registerTemplate(Authentication authentication, CommandMeta meta, CreateTemplate input) {
+        String name = ArticleGovernanceService.normalizeTemplateName(input.name());
+        var source = input.source();
+        if (source.nodeId() != null) return Mono.error(new IllegalArgumentException("Template requires a full revision"));
+        var target = source.target();
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            return articleAccess.requireActions(principal, target, List.of(ARTICLE_READ, ARTICLE_EDIT, ARTICLE_EXPORT))
+                    .then(Mono.defer(() -> executeChange(principal, meta, target, "article:template:create", "article:template:created",
+                            input, null, () -> requireReusable(source).then(Mono.defer(() -> insertTemplate(source, name))))));
+        }));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Changed>> disableTemplate(Authentication authentication, CommandMeta meta, DisableTemplate input) {
+        ArticleContracts.resourceId(input.id());
+        return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
+            var principal = current.actor().principal();
+            return template(input.scope(), input.id()).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                    .flatMap(existing -> {
+                        var target = existing.source().target();
+                        return articleAccess.requireRead(principal, target)
+                                .onErrorMap(R2dbcArticleWritingSettingsCommands::visibilityFailure, ignored -> new ArticleFailure(NOT_FOUND))
+                                .then(articleAccess.requireReadAndEdit(principal, target))
+                                .then(Mono.defer(() -> executeChange(principal, meta, target, "article:template:disable",
+                                        "article:template:disabled", input, input.id(), () -> disableTemplate(input, target))));
+                    });
+        }));
+    }
+
+    private Mono<Template> template(Scope scope, String id) {
+        return range(scope, """
+                        SELECT id, article_id, revision_no, name, active, version FROM arte_article_template
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :id
+                        """).bind("id", id).map((row, metadata) -> template(scope, row)).one();
+    }
+
+    private Mono<Void> requireReusable(Fixed source) {
+        return article(source.target(), """
+                        SELECT d.access_restriction_mode, r.canonical_json
+                        FROM arte_article_document d JOIN arte_article_revision r
+                          ON r.tenant_id = d.tenant_id AND r.workspace_id = d.workspace_id AND r.article_id = d.id
+                        WHERE d.tenant_id = :tenant AND d.workspace_id = :workspace AND d.id = :article AND r.revision_no = :revision
+                        FOR UPDATE
+                        """).bind("revision", source.revisionNo()).map((row, metadata) -> "UNRESTRICTED".equals(row.get("access_restriction_mode", String.class))
+                        && ArticleAttachmentService.locatedReferences(row.get("canonical_json", String.class)).isEmpty()).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .filter(Boolean::booleanValue).switchIfEmpty(Mono.error(() -> new ArticleFailure(PROPAGATION_DENIED))).then();
+    }
+
+    private Mono<Changed> insertTemplate(Fixed source, String name) {
+        String id = ids.nextId();
+        return article(source.target(), """
+                INSERT INTO arte_article_template (id, tenant_id, workspace_id, article_id, revision_no, name, active, version, created_at)
+                VALUES (:id, :tenant, :workspace, :article, :revision, :name, TRUE, 1, :now)
+                """).bind("id", id).bind("revision", source.revisionNo()).bind("name", name).bind("now", PlatformTimes.businessNow(clock))
+                .then().thenReturn(new Changed(id, 1));
+    }
+
+    private Mono<Changed> disableTemplate(DisableTemplate input, Target target) {
+        return article(target, """
+                        UPDATE arte_article_template SET active = FALSE, version = version + 1
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article
+                          AND id = :id AND version = :version AND active = TRUE
+                        """).bind("id", input.id()).bind("version", input.version()).fetch().rowsUpdated()
+                .filter(rows -> rows == 1).switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
+                .thenReturn(new Changed(input.id(), Math.incrementExact(input.version())));
+    }
+
     private <T> Mono<T> inArticleSnapshot(Authentication authentication, Target target,
                                           BiFunction<Principal, WorkspaceSnapshot, Mono<T>> read) {
         return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {
@@ -345,21 +422,27 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     private Mono<CommandReceipt<Changed>> changeReference(Authentication authentication, CommandMeta meta, Target target,
                                                            String type, String event, Object body, String resultId,
                                                            Function<Principal, Mono<Void>> checkSource, Supplier<Mono<Changed>> change) {
-        var scope = target.scope();
-        String digest = DefaultCommandExecutor.digest(List.of(CanonicalJson.digest(body)));
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
             var principal = current.actor().principal();
-            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
-                    type, meta.operationKey());
             return articleAccess.requireReadAndEdit(principal, target)
                     .then(Mono.defer(() -> checkSource.apply(principal)))
-                    .then(receipts.findCurrent(identity)).flatMap(saved -> replay(saved, digest, resultId, meta))
-                    .switchIfEmpty(Mono.defer(() -> {
-                        var accepted = PlatformTimes.businessNow(clock);
-                        var operation = ids.nextId();
-                        return change.get().flatMap(changed -> finishChange(target, identity, digest, meta, operation, event, accepted, changed));
-                    }));
+                    .then(Mono.defer(() -> executeChange(principal, meta, target, type, event, body, resultId, change)));
         }));
+    }
+
+    private Mono<CommandReceipt<Changed>> executeChange(Principal principal, CommandMeta meta, Target target,
+                                                         String type, String event, Object body, String resultId,
+                                                         Supplier<Mono<Changed>> change) {
+        var scope = target.scope();
+        String digest = DefaultCommandExecutor.digest(List.of(CanonicalJson.digest(body)));
+        var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                type, meta.operationKey());
+        return receipts.findCurrent(identity).flatMap(saved -> replay(saved, digest, resultId, meta))
+                .switchIfEmpty(Mono.defer(() -> {
+                    var accepted = PlatformTimes.businessNow(clock);
+                    var operation = ids.nextId();
+                    return change.get().flatMap(changed -> finishChange(target, identity, digest, meta, operation, event, accepted, changed));
+                }));
     }
 
     private Mono<Changed> insertLink(Fixed origin, Fixed source) {

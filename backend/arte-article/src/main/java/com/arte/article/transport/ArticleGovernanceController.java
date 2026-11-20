@@ -55,16 +55,18 @@ public class ArticleGovernanceController {
      * 将固定文章修订登记为模板。
      */
     @PostMapping("/templates/create")
-    public ResultContext<?> createTemplate(@RequestBody CreateTemplate input, @RequestHeader("Idempotency-Key") String key) {
-        return write(actor -> governance.registerTemplate(actor, input, meta(key)));
+    public Mono<ResultContext<?>> createTemplate(Authentication authentication, @RequestBody CreateTemplate input,
+                                                   @RequestHeader("Idempotency-Key") String key) {
+        return settings.registerTemplate(authentication, meta(key), input).map(ResultContext::success);
     }
 
     /**
      * 停用指定版本的文章模板。
      */
     @PostMapping("/templates/disable")
-    public ResultContext<?> disableTemplate(@RequestBody DisableTemplate input, @RequestHeader("Idempotency-Key") String key) {
-        return write(actor -> governance.disableTemplate(actor, input, meta(key)));
+    public Mono<ResultContext<?>> disableTemplate(Authentication authentication, @RequestBody DisableTemplate input,
+                                                    @RequestHeader("Idempotency-Key") String key) {
+        return settings.disableTemplate(authentication, meta(key), input).map(ResultContext::success);
     }
 
     /** 按固定模板修订创建私有文章。 */
