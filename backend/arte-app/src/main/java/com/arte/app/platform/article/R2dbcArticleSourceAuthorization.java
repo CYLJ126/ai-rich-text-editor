@@ -232,7 +232,7 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
         }));
     }
 
-    private Mono<Void> requireCurrentBase(Scope scope, ResourceVersionRef ref, ArticleAi.Base base, String subject) {
+    Mono<Void> requireCurrentBase(Scope scope, ResourceVersionRef ref, ArticleAi.Base base, String subject) {
         if (base == null) return Mono.error(new ArticleFailure(STALE_ANCHOR));
         return article(scope, ref, """
                 SELECT version, current_revision FROM arte_article_document

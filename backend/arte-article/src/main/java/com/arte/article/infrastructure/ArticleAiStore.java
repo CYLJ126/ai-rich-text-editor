@@ -33,7 +33,7 @@ import java.util.*;
 public final class ArticleAiStore {
 
     private final JdbcTemplate jdbc;
-    private final JsonMapper json = JsonMapper.builder().build();
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     /**
      * 恢复 AI 操作所需的固定请求和输入版本。
@@ -125,7 +125,7 @@ public final class ArticleAiStore {
 
     public Optional<TemplateSource> templateSource(String subject, String sourceId, Instant now) {
         return jdbc.query("SELECT plan_json FROM arte_article_ai_preparation WHERE id = ? AND expires_ms > ?",
-                (r, n) -> json.readValue(r.getString(1), TemplateSource.class), templateSourceKey(subject, sourceId), now.toEpochMilli())
+                (r, n) -> JSON.readValue(r.getString(1), TemplateSource.class), templateSourceKey(subject, sourceId), now.toEpochMilli())
                 .stream().findFirst();
     }
 
@@ -143,15 +143,15 @@ public final class ArticleAiStore {
         }
         jdbc.update("INSERT INTO arte_article_ai_preparation (id, expires_ms, plan_json) VALUES (?,?,?)",
                 key, expiry.toEpochMilli(),
-                json.writeValueAsString(plan));
+                JSON.writeValueAsString(plan));
     }
 
     public Optional<Plan> preparation(String subject, Target target, String prepareId) {
         return jdbc.query("SELECT plan_json FROM arte_article_ai_preparation WHERE id = ?",
-                (r, n) -> json.readValue(r.getString(1), Plan.class), preparationKey(subject, target, prepareId)).stream().findFirst();
+                (r, n) -> decodePlan(r.getString(1)), preparationKey(subject, target, prepareId)).stream().findFirst();
     }
 
-    private static String preparationKey(String subject, Target target, String prepareId) {
+    public static String preparationKey(String subject, Target target, String prepareId) {
         return ContentDigests.key("article-ai-preparation", subject, target.scope().tenantId(), target.scope().workspaceId(),
                 target.articleId(), prepareId);
     }
@@ -168,14 +168,14 @@ public final class ArticleAiStore {
         for (String expiredId : expired)
             jdbc.update("DELETE FROM arte_article_chat_proposal WHERE id=? AND expires_ms<=?", expiredId, now);
         jdbc.update("INSERT INTO arte_article_chat_proposal (id,expires_ms,payload) VALUES (?,?,?)",
-                proposalKey(subject, target, proposal), fixed.expiresAt().toEpochMilli(), json.writeValueAsString(fixed));
+                proposalKey(subject, target, proposal), fixed.expiresAt().toEpochMilli(), JSON.writeValueAsString(fixed));
     }
 
     public Optional<ArticleChatProposal.Fixed> chatProposal(String subject, Target target, String proposal, boolean current) {
         long now = java.util.Objects.requireNonNull(jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(3)", Timestamp.class)).getTime();
         return jdbc.query("SELECT payload FROM arte_article_chat_proposal WHERE id=? AND expires_ms>?"
                                 + (current ? " FOR UPDATE" : ""),
-                        (r, n) -> json.readValue(r.getString(1), ArticleChatProposal.Fixed.class), proposalKey(subject, target, proposal), now)
+                        (r, n) -> JSON.readValue(r.getString(1), ArticleChatProposal.Fixed.class), proposalKey(subject, target, proposal), now)
                 .stream().findFirst();
     }
 
@@ -188,7 +188,7 @@ public final class ArticleAiStore {
             jdbc.update("""
                     INSERT INTO arte_article_ai_conversation (id,tenant_id,workspace_id,subject_id,article_id,conversation_id,created_at)
                     VALUES (?,?,?,?,?,?,?)
-                    """, id(subject, target.scope(), conversation), target.scope().tenantId(), target.scope().workspaceId(), subject, target.articleId(), conversation, Timestamp.from(now));
+                    """, scopedId(subject, target.scope(), conversation), target.scope().tenantId(), target.scope().workspaceId(), subject, target.articleId(), conversation, Timestamp.from(now));
         } catch (DuplicateKeyException failure) {
             if (!linkedArticle(subject, target.scope(), conversation, true).filter(target.articleId()::equals).isPresent()) {
                 throw failure;
@@ -261,7 +261,7 @@ public final class ArticleAiStore {
     private DirectoryCursor unpack(String raw, DirectoryFilter filter, boolean pinned) {
         if (raw == null) return null;
         try {
-            var cursor = json.readValue(Base64.getUrlDecoder().decode(raw), DirectoryCursor.class);
+            var cursor = JSON.readValue(Base64.getUrlDecoder().decode(raw), DirectoryCursor.class);
             ContractChecks.id(cursor.id(), "conversationId");
             ContractChecks.require(cursor.scope().equals(cursorScope(filter, pinned)), "Directory cursor scope changed");
             return cursor;
@@ -294,7 +294,7 @@ public final class ArticleAiStore {
         String next = null;
         if (more) {
             var last = page.getLast();
-            next = Base64.getUrlEncoder().withoutPadding().encodeToString(json.writeValueAsBytes(
+            next = Base64.getUrlEncoder().withoutPadding().encodeToString(JSON.writeValueAsBytes(
                     new DirectoryCursor(cursorScope(filter, pinned), last.activity(), last.item().conversationId())));
         }
         return new ConversationList.Page(page.stream().map(DirectoryRow::item).toList(), next, more, count);
@@ -326,13 +326,13 @@ public final class ArticleAiStore {
     public Optional<String> linkedArticle(String subject, Scope scope, String id, boolean current) {
         return jdbc.queryForList("""
                 SELECT article_id FROM arte_article_ai_conversation WHERE id=?
-                """ + (current ? " FOR UPDATE" : ""), String.class, id(subject, scope, id)).stream().findFirst();
+                """ + (current ? " FOR UPDATE" : ""), String.class, scopedId(subject, scope, id)).stream().findFirst();
     }
 
     public Optional<Row> operation(String subject, Scope scope, String key, boolean current) {
         return jdbc.query("""
                 SELECT operation_key,request_digest,plan_json,invocation_id,accepted_at FROM arte_article_ai_operation WHERE id=?
-                """ + (current ? " FOR UPDATE" : ""), (r, n) -> row(r), id(subject, scope, key)).stream().findFirst();
+                """ + (current ? " FOR UPDATE" : ""), (r, n) -> row(r), scopedId(subject, scope, key)).stream().findFirst();
     }
 
     public void insert(String subject, String key, String digest, Plan plan, Instant now) {
@@ -340,14 +340,14 @@ public final class ArticleAiStore {
         jdbc.update("""
                         INSERT INTO arte_article_ai_operation (id,tenant_id,workspace_id,subject_id,article_id,operation_key,request_digest,plan_json,created_at)
                         VALUES (?,?,?,?,?,?,?,?,?)
-                        """, id(subject, target.scope(), key), target.scope().tenantId(), target.scope().workspaceId(), subject,
-                target.articleId(), key, digest, json.writeValueAsString(plan), Timestamp.from(now));
+                        """, scopedId(subject, target.scope(), key), target.scope().tenantId(), target.scope().workspaceId(), subject,
+                target.articleId(), key, digest, encodePlan(plan), Timestamp.from(now));
     }
 
     public void associate(String subject, Scope scope, String key, String invocation, Instant acceptedAt) {
         int updated = jdbc.update("""
                 UPDATE arte_article_ai_operation SET invocation_id=?,accepted_at=? WHERE id=? AND invocation_id IS NULL
-                """, invocation, Timestamp.from(acceptedAt), id(subject, scope, key));
+                """, invocation, Timestamp.from(acceptedAt), scopedId(subject, scope, key));
         if (updated == 0 && operation(subject, scope, key, true).filter(row -> invocation.equals(row.invocationId())).isEmpty()) {
             throw new IllegalStateException("Article AI acceptance mismatch");
         }
@@ -395,14 +395,22 @@ public final class ArticleAiStore {
         }
     }
 
+    public static Plan decodePlan(String body) {
+        return JSON.readValue(body, Plan.class);
+    }
+
+    public static String encodePlan(Plan plan) {
+        return JSON.writeValueAsString(plan);
+    }
+
     private Row row(ResultSet result) throws SQLException {
-        Plan plan = json.readValue(result.getString("plan_json"), Plan.class);
+        Plan plan = decodePlan(result.getString("plan_json"));
         Timestamp accepted = result.getTimestamp("accepted_at");
         return new Row(result.getString("operation_key"), result.getString("request_digest"), plan,
                 result.getString("invocation_id"), accepted == null ? null : accepted.toInstant());
     }
 
-    private static String id(String subject, Scope scope, String key) {
+    public static String scopedId(String subject, Scope scope, String key) {
         return ContentDigests.key(subject, scope.tenantId(), scope.workspaceId(), key);
     }
 }

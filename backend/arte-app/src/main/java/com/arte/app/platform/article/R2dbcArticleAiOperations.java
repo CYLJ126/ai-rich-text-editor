@@ -1,0 +1,212 @@
+package com.arte.app.platform.article;
+
+import com.arte.ainew.common.execution.AcceptedExecution;
+import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.article.application.ArticleAiService.ReactiveOperations;
+import com.arte.article.contract.ArticleAi.Operation;
+import com.arte.article.contract.ArticleAi.Submit;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.infrastructure.ArticleAiStore;
+import com.arte.article.infrastructure.ArticleAiStore.Plan;
+import com.arte.article.infrastructure.ArticleAiStore.Row;
+import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.AI_OPERATION_EXPIRED;
+import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
+import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
+
+/**
+ * 使用当前文章权限登记、恢复及关联文章 AI 操作。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/21 03:48 ✾
+ */
+@Component
+@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled",
+        "arte.ai-new.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
+public final class R2dbcArticleAiOperations implements ReactiveOperations {
+    private static final String SELECT = """
+            SELECT operation_key, request_digest, plan_json, invocation_id, accepted_at FROM arte_article_ai_operation
+            WHERE tenant_id = :tenant AND workspace_id = :space AND subject_id = :subject
+            """;
+
+    private final DatabaseClient database;
+    private final PublicTransactionRunner transactions;
+    private final R2dbcRbacIdentityService identities;
+    private final R2dbcWorkspaceAccessStore workspaces;
+    private final R2dbcArticleWriteAccess access;
+    private final R2dbcArticleSourceAuthorization sources;
+    private final Clock clock;
+
+    public R2dbcArticleAiOperations(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                    PlatformJson json, R2dbcArticleSourceAuthorization sources, @Qualifier("platformWorkspaceClock") Clock clock,
+                                    @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled) {
+        this.database = database;
+        this.transactions = transactions;
+        this.identities = identities;
+        this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
+        this.access = new R2dbcArticleWriteAccess(database, workspaces, json, clock, organizationEnabled);
+        this.sources = sources;
+        this.clock = clock;
+    }
+
+    @Override
+    public Mono<Row> find(TrustedActor actor, Target target, String key) {
+        return read(actor, target, () -> operation(actor.principal().subjectId(), target.scope(), key, false));
+    }
+
+    @Override
+    public Mono<Row> invocation(TrustedActor actor, Target target, String invocation) {
+        return read(actor, target, () -> rows(scoped(actor.principal().subjectId(), target.scope(), SELECT + """
+                AND article_id = :article AND invocation_id = :invocation
+                """).bind("article", target.articleId()).bind("invocation", invocation)).next());
+    }
+
+    @Override
+    public Mono<List<Row>> recent(TrustedActor actor, Target target) {
+        return read(actor, target, () -> rows(scoped(actor.principal().subjectId(), target.scope(), SELECT + """
+                AND article_id = :article ORDER BY created_at DESC, id DESC LIMIT 40
+                """).bind("article", target.articleId())).collectList());
+    }
+
+    @Override
+    public Mono<Row> registerPrepared(TrustedActor actor, Submit request, String key, String digest) {
+        Target target = request.target();
+        String subject = actor.principal().subjectId();
+        return register(actor, target, key, digest, request.task().insertsAtCursor(), () -> database.sql("""
+                SELECT plan_json FROM arte_article_ai_preparation WHERE id = :id
+                """).bind("id", ArticleAiStore.preparationKey(subject, target, request.prepareId())).mapValue(String.class).one()
+                .publishOn(Schedulers.boundedElastic()).map(ArticleAiStore::decodePlan)
+                .filter(plan -> plan.prepared() != null && plan.prepared().expiresAt().isAfter(clock.instant()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(AI_OPERATION_EXPIRED)))
+                .flatMap(plan -> {
+                    requireDigest(CanonicalJson.digest(plan.request()), digest);
+                    return sources.requireCurrentBase(target.scope(), plan.target(), request.selection().base(), subject).thenReturn(plan);
+                }));
+    }
+
+    @Override
+    public Mono<Row> register(TrustedActor actor, String key, String digest, Plan plan) {
+        return register(actor, plan.request().target(), key, digest, false, () -> Mono.just(plan));
+    }
+
+    private Mono<Row> register(TrustedActor actor, Target target, String key, String digest, boolean edit, Supplier<Mono<Plan>> preparation) {
+        return write(actor, principal -> {
+            String subject = principal.subjectId();
+            var actions = edit ? List.of(ARTICLE_READ, ARTICLE_EDIT) : List.of(ARTICLE_READ);
+            return access.requireActions(principal, target, actions)
+                    .then(operation(subject, target.scope(), key, true).doOnNext(row -> requireDigest(row.digest(), digest)))
+                    .switchIfEmpty(Mono.defer(preparation).flatMap(plan -> insert(subject, key, digest, plan)));
+        });
+    }
+
+    @Override
+    public Mono<Operation> associate(TrustedActor actor, Row row, AcceptedExecution accepted) {
+        Target target = row.plan().request().target();
+        return write(actor, principal -> access.requireRead(principal, target)
+                .then(operation(principal.subjectId(), target.scope(), row.key(), true))
+                .filter(stored -> stored.digest().equals(row.digest()) && stored.plan().request().target().equals(target))
+                .switchIfEmpty(Mono.error(R2dbcArticleAiOperations::acceptanceMismatch))
+                .flatMap(stored -> {
+                    if (stored.invocationId() != null) {
+                        if (!stored.invocationId().equals(accepted.executionId())) return Mono.error(acceptanceMismatch());
+                        return Mono.just(stored.view());
+                    }
+                    return scoped(principal.subjectId(), target.scope(), """
+                            UPDATE arte_article_ai_operation SET invocation_id = :invocation, accepted_at = :accepted
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND subject_id = :subject
+                              AND id = :id AND article_id = :article AND invocation_id IS NULL
+                            """).bind("id", ArticleAiStore.scopedId(principal.subjectId(), target.scope(), row.key()))
+                            .bind("article", target.articleId()).bind("invocation", accepted.executionId()).bind("accepted", accepted.acceptedAt())
+                            .fetch().rowsUpdated().filter(updated -> updated == 1)
+                            .switchIfEmpty(Mono.error(R2dbcArticleAiOperations::acceptanceMismatch))
+                            .thenReturn(new Row(stored.key(), stored.digest(), stored.plan(), accepted.executionId(), accepted.acceptedAt()).view());
+                }));
+    }
+
+    private <T> Mono<T> read(TrustedActor actor, Target target, Supplier<Mono<T>> work) {
+        return transactions.readOnly(() -> identities.findExecutionActorInSnapshot(actor.principal().subjectId())
+                .map(current -> current.actor().principal()).filter(actor.principal()::equals)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                .flatMap(principal -> workspaces.displaySnapshot(principal, target.scope())
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                        .flatMap(snapshot -> access.requireReadInSnapshot(principal, target, snapshot).then(Mono.defer(work)))));
+    }
+
+    private <T> Mono<T> write(TrustedActor actor, Function<Principal, Mono<T>> work) {
+        return transactions.required(() -> identities.requireCurrentExecutionActor(actor.principal().subjectId())
+                .map(current -> current.actor().principal()).filter(actor.principal()::equals)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED))).flatMap(work));
+    }
+
+    private Mono<Row> operation(String subject, Scope scope, String key, boolean lock) {
+        return rows(scoped(subject, scope, SELECT + " AND id = :id" + (lock ? " FOR UPDATE" : ""))
+                .bind("id", ArticleAiStore.scopedId(subject, scope, key))).next();
+    }
+
+    private Mono<Row> insert(String subject, String key, String digest, Plan plan) {
+        Target target = plan.request().target();
+        return Mono.fromCallable(() -> ArticleAiStore.encodePlan(plan)).subscribeOn(Schedulers.boundedElastic()).flatMap(encoded ->
+                scoped(subject, target.scope(), """
+                        INSERT INTO arte_article_ai_operation (id, tenant_id, workspace_id, subject_id, article_id, operation_key,
+                            request_digest, plan_json, created_at)
+                        VALUES (:id, :tenant, :space, :subject, :article, :key, :digest, :plan, :created)
+                        """).bind("id", ArticleAiStore.scopedId(subject, target.scope(), key)).bind("article", target.articleId())
+                        .bind("key", key).bind("digest", digest).bind("plan", encoded).bind("created", clock.instant())
+                        .fetch().rowsUpdated().filter(updated -> updated == 1)
+                        .switchIfEmpty(Mono.error(() -> new IllegalStateException("Article AI operation registration failed")))
+                        .thenReturn(new Row(key, digest, plan, null, null)));
+    }
+
+    private static Flux<Row> rows(DatabaseClient.GenericExecuteSpec query) {
+        return query.map((row, metadata) -> new StoredOperation(row.get("operation_key", String.class), row.get("request_digest", String.class),
+                        row.get("plan_json", String.class), row.get("invocation_id", String.class), row.get("accepted_at", Instant.class)))
+                .all().publishOn(Schedulers.boundedElastic()).map(stored ->
+                        new Row(stored.key(), stored.digest(), ArticleAiStore.decodePlan(stored.plan()), stored.invocation(), stored.acceptedAt()));
+    }
+
+    private DatabaseClient.GenericExecuteSpec scoped(String subject, Scope scope, String sql) {
+        return database.sql(sql).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("subject", subject);
+    }
+
+    private static void requireDigest(String actual, String expected) {
+        if (!actual.equals(expected)) throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
+    }
+
+    private static IllegalStateException acceptanceMismatch() {
+        return new IllegalStateException("Article AI acceptance mismatch");
+    }
+
+    /**
+     * 文章 AI 操作及其尚未解码的固定计划。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 03:48 ✾
+     */
+    private record StoredOperation(String key, String digest, String plan, String invocation, Instant acceptedAt) {
+    }
+}

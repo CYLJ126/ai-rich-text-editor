@@ -101,6 +101,32 @@ public final class ArticleAiService {
     private final Clock clock;
     private PreparedActionService preparedActions;
     private ArticleAiContextAdapter templateSources;
+    private ReactiveOperations reactiveOperations;
+
+    /**
+     * 文章 AI 操作登记、回执关联及读取使用的响应式存储入口。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 03:48 ✾
+     */
+    public interface ReactiveOperations {
+        Mono<Row> find(TrustedActor actor, Target target, String key);
+
+        Mono<Row> invocation(TrustedActor actor, Target target, String invocation);
+
+        Mono<List<Row>> recent(TrustedActor actor, Target target);
+
+        Mono<Row> registerPrepared(TrustedActor actor, Submit request, String key, String digest);
+
+        Mono<Row> register(TrustedActor actor, String key, String digest, Plan plan);
+
+        Mono<Operation> associate(TrustedActor actor, Row row, AcceptedExecution accepted);
+    }
+
+    public ArticleAiService reactiveOperations(ReactiveOperations store) {
+        this.reactiveOperations = store;
+        return this;
+    }
 
     public ArticleAiService templateTrials(ArticleAiContextAdapter sources) {
         this.templateSources = Objects.requireNonNull(sources);
@@ -245,14 +271,12 @@ public final class ArticleAiService {
     }
 
     public Mono<TaskPreview> prepareRepeat(TrustedActor actor, Authentication auth, Target target, String invocationId) {
-        return database(() -> {
-            writing.get(actor, target);
-            var row = operations.invocation(subject(actor), target, invocationId)
-                    .filter(value -> value.plan().prepared() != null).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-            requireNewPreparation(row.plan().request().task());
-            requireBase(actor, row.plan(), false);
-            return row.plan();
-        }).flatMap(original -> contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.AUTOMATION,
+        return findInvocation(actor, target, invocationId).filter(row -> row.plan().prepared() != null)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(row -> database(() -> {
+                    requireNewPreparation(row.plan().request().task());
+                    requireBase(actor, row.plan(), false);
+                    return row.plan();
+                })).flatMap(original -> contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.AUTOMATION,
                 Duration.ofSeconds(original.request().timeoutSeconds()), original.request().budgetRef(),
                 properties.releaseRef(), null, current -> {
                     sameActor(actor, current);
@@ -409,6 +433,9 @@ public final class ArticleAiService {
     }
 
     public Mono<List<Operation>> recent(TrustedActor actor, Target target) {
+        if (reactiveOperations != null) {
+            return reactiveOperations.recent(actor, target).map(rows -> rows.stream().map(Row::view).toList());
+        }
         return database(() -> {
             writing.get(actor, target);
             return operations.operations(subject(actor), target).stream().map(Row::view).toList();
@@ -424,10 +451,7 @@ public final class ArticleAiService {
             throw new IllegalArgumentException("Invalid timeout");
         }
         String digest = CanonicalJson.digest(request);
-        return database(() -> {
-            writing.get(actor, request.target());
-            return operations.operation(subject(actor), request.target().scope(), key, false);
-        }).flatMap(existing -> {
+        return findOperation(actor, request.target(), key).singleOptional().flatMap(existing -> {
             if (existing.isPresent()) {
                 Row row = existing.get();
                 if (!row.digest().equals(digest)) {
@@ -443,6 +467,7 @@ public final class ArticleAiService {
 
     private Mono<Row> registerPrepared(TrustedActor actor, Submit request, String key, String digest) {
         requireNewPreparation(request.task());
+        if (reactiveOperations != null) return reactiveOperations.registerPrepared(actor, request, key, digest);
         return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, taskAccess(request), () -> {
             var existing = operations.operation(subject(actor), request.target().scope(), key, true);
             if (existing.isPresent()) {
@@ -471,49 +496,63 @@ public final class ArticleAiService {
                             current.executionId(), current.deadline(), fixed.guidance(), null, action);
                     Mono<Void> enabled = request.task() != null && preparedActions != null
                             ? preparedActions.requireEnabled(request.task().action().id(), current) : Mono.empty();
-                    return enabled.then(Mono.defer(() -> requestDigest(plan, current))).flatMap(hash ->
-                            database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(request.target())), () -> {
-                                Optional<Row> existing = operations.operation(subject(actor), request.target().scope(), key, true);
-                                if (existing.isPresent()) {
-                                    if (!existing.get().digest().equals(digest)) {
-                                        throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
-                                    }
-                                    return existing.get();
-                                }
-                                Plan recorded = new Plan(request, plan.target(), plan.references(), hash,
-                                        current.executionId(), current.deadline(), plan.writingGuidance(), null, plan.selectedAction());
-                                operations.insert(subject(actor), key, digest, recorded, clock.instant());
-                                return new Row(key, digest, recorded, null, null);
-                            }))).flatMap(row -> current.executionId().equals(row.plan().preparedExecutionId())
-                                    ? execute(actor, row, current)
-                                    : recover(actor, auth, request.target(), row).switchIfEmpty(Mono.defer(() -> dispatch(actor, auth, row)))));
+                    return enabled.then(Mono.defer(() -> requestDigest(plan, current))).flatMap(hash -> {
+                        Plan recorded = new Plan(request, plan.target(), plan.references(), hash,
+                                current.executionId(), current.deadline(), plan.writingGuidance(), null, plan.selectedAction());
+                        return register(actor, key, digest, recorded).flatMap(row -> current.executionId().equals(row.plan().preparedExecutionId())
+                                ? execute(actor, row, current)
+                                : recover(actor, auth, request.target(), row).switchIfEmpty(Mono.defer(() -> dispatch(actor, auth, row))));
+                    });
                 }));
+    }
+
+    private Mono<Row> register(TrustedActor actor, String key, String digest, Plan plan) {
+        if (reactiveOperations != null) return reactiveOperations.register(actor, key, digest, plan);
+        Target target = plan.request().target();
+        return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target)), () -> {
+            Optional<Row> existing = operations.operation(subject(actor), target.scope(), key, true);
+            if (existing.isPresent()) {
+                if (!existing.get().digest().equals(digest)) throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
+                return existing.get();
+            }
+            operations.insert(subject(actor), key, digest, plan, clock.instant());
+            return new Row(key, digest, plan, null, null);
+        })));
+    }
+
+    private Mono<Row> findOperation(TrustedActor actor, Target target, String key) {
+        if (reactiveOperations != null) return reactiveOperations.find(actor, target, key);
+        return database(() -> {
+            writing.get(actor, target);
+            return operations.operation(subject(actor), target.scope(), key, false).orElse(null);
+        });
+    }
+
+    private Mono<Row> findInvocation(TrustedActor actor, Target target, String invocation) {
+        if (reactiveOperations != null) return reactiveOperations.invocation(actor, target, invocation);
+        return database(() -> {
+            writing.get(actor, target);
+            return operations.invocation(subject(actor), target, invocation).orElse(null);
+        });
     }
 
     public Mono<Operation> lookup(TrustedActor actor, Authentication auth, Target target, String key) {
         ContractChecks.id(key, "operationKey");
-        return database(() -> {
-            writing.get(actor, target);
-            return operations.operation(subject(actor), target.scope(), key, false).filter(row -> row.plan().request().target().equals(target))
-                    .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-        }).flatMap(row -> recover(actor, auth, target, row).defaultIfEmpty(row.view()));
+        return findOperation(actor, target, key).filter(row -> row.plan().request().target().equals(target))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(row -> recover(actor, auth, target, row).defaultIfEmpty(row.view()));
     }
 
     public Mono<Operation> resume(TrustedActor actor, Authentication auth, Target target, String key) {
         ContractChecks.id(key, "operationKey");
-        return database(() -> {
-            writing.get(actor, target);
-            return operations.operation(subject(actor), target.scope(), key, false)
-                    .filter(row -> row.plan().request().target().equals(target)).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-        }).flatMap(row -> recover(actor, auth, target, row).switchIfEmpty(Mono.defer(() -> dispatch(actor, auth, row))));
+        return findOperation(actor, target, key).filter(row -> row.plan().request().target().equals(target))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(row -> recover(actor, auth, target, row).switchIfEmpty(Mono.defer(() -> dispatch(actor, auth, row))));
     }
 
     public Mono<Operation> repeat(TrustedActor actor, Authentication auth, Target target, String invocationId, String key) {
-        return database(() -> {
-            writing.get(actor, target);
-            return operations.invocation(subject(actor), target, invocationId).filter(row -> row.plan().request().task() != null)
-                    .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-        }).flatMap(row -> readContext(auth, target, false, current -> {
+        return findInvocation(actor, target, invocationId).filter(row -> row.plan().request().task() != null)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(row -> readContext(auth, target, false, current -> {
             sameActor(actor, current);
             return execution.status(invocationId, current).map(value -> {
                 if (!value.state().terminal() || value.state() == Invocation.State.UNKNOWN) {
@@ -585,6 +624,7 @@ public final class ArticleAiService {
     }
 
     private Mono<Operation> associate(TrustedActor actor, Row row, AcceptedExecution accepted) {
+        if (reactiveOperations != null) return reactiveOperations.associate(actor, row, accepted);
         Target target = row.plan().request().target();
         return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target)), () -> {
             operations.associate(subject(actor), target.scope(), row.key(), accepted.executionId(), accepted.acceptedAt());
@@ -833,10 +873,7 @@ public final class ArticleAiService {
     }
 
     Mono<Evidence> evidence(TrustedActor actor, Authentication auth, Target target, String id) {
-        return database(() -> {
-            writing.get(actor, target);
-            return operations.invocation(subject(actor), target, id);
-        }).flatMap(registered -> readContext(auth, target,
+        return findInvocation(actor, target, id).singleOptional().flatMap(registered -> readContext(auth, target,
                 registered.map(row -> row.plan().request().conversationId() != null).orElse(true), current -> {
                     sameActor(actor, current);
                     return execution.status(id, current).flatMap(value -> registered
@@ -918,8 +955,7 @@ public final class ArticleAiService {
         }
         return conversations.turn(link.conversationId(), link.turnId(), current)
                 .flatMap(turn -> Mono.justOrEmpty(turn.invocationIds().stream().findFirst()))
-                .flatMap(originalId -> database(() -> operations.invocation(subject(actor), target, originalId)))
-                .flatMap(Mono::justOrEmpty)
+                .flatMap(originalId -> findInvocation(actor, target, originalId))
                 .filter(row -> link.conversationId().equals(row.plan().request().conversationId()))
                 .flatMap(row -> execution.status(row.invocationId(), current)
                         .filter(original -> original.requestDigest().equals(row.plan().requestDigest())

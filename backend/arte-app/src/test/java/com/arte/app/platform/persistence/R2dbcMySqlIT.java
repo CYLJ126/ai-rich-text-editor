@@ -190,6 +190,8 @@ import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.application.ArticleCanvasDocument;
+import com.arte.article.infrastructure.ArticleAiStore;
+import com.arte.app.platform.article.R2dbcArticleAiOperations;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.pojo.ArticleContentLimits;
@@ -4529,6 +4531,88 @@ class R2dbcMySqlIT {
                     assertEquals(expected, failure.code());
                     return Mono.empty();
                 });
+    }
+
+    @Test
+    void articleAiOperationsKeepPreparedPlanIdempotencyReceiptAndRollback() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var beans = new StaticListableBeanFactory();
+        var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, false,
+                beans.getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
+        var operations = new R2dbcArticleAiOperations(db, transactions, identities, json, sources, clock, false);
+        var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
+        var articles = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
+                json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, clock,
+                true, true, false, false, false, false, false,
+                beans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var auth = authentication(actorCreatedAt, "user:list");
+        var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
+        String subject = actor.principal().subjectId();
+        var scope = new Scope(RUN + "-ai-operation-tenant", RUN + "-ai-operation-space");
+        var document = ResourceAclIntegrationTest.articleDocument("固定文章动作正文");
+        String key = RUN + "-article-ai-operation";
+        String prepId = RUN + "-article-ai-prepared";
+        String preparationKey = null;
+        try {
+            seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            var created = articles.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-ai-operation-create", RUN),
+                    scope, null, "文章 AI 操作", document)).block(DEADLINE);
+            var target = new ArticleWriting.Target(scope, created.value().articleId());
+            var original = preparedWriting(target, new ArticleAi.Base(1, 1, null, null));
+            var submit = original.withPrepareId(prepId);
+            String digest = com.arte.ainew.serialization.CanonicalJson.digest(submit);
+            String contentDigest = codec.validate(document).digest();
+            var reference = new ResourceVersionRef("article", target.articleId(), "1", null, null, contentDigest);
+            var action = new com.arte.ainew.api.entry.ActionConfigurations.Active(
+                    com.arte.ainew.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT, new DefinitionRef("action", "title", "2"), null, true);
+            var now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+            var expires = now.plus(Duration.ofHours(1));
+            var plan = new ArticleAiStore.Plan(submit, reference, List.of(reference), digest, RUN + "-plan-operation", expires,
+                    null, new ArticleAiStore.Prepared(prepId, expires, action, contentDigest));
+
+            assertEquals(ArticleErrorCode.AI_OPERATION_EXPIRED, assertThrows(ArticleFailure.class, () ->
+                    operations.registerPrepared(actor, submit, key, digest).block(DEADLINE)).code());
+            preparationKey = ArticleAiStore.preparationKey(subject, target, prepId);
+            db.sql("INSERT INTO arte_article_ai_preparation (id, expires_ms, plan_json) VALUES (:id, :expires, :plan)")
+                    .bind("id", preparationKey).bind("expires", expires.toEpochMilli()).bind("plan", ArticleAiStore.encodePlan(plan)).then().block(DEADLINE);
+            var row = operations.registerPrepared(actor, submit, key, digest).block(DEADLINE);
+            assertEquals(plan, row.plan());
+            assertEquals(row, operations.registerPrepared(actor, submit, key, digest).block(DEADLINE));
+            assertEquals(ArticleErrorCode.IDEMPOTENCY_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    operations.registerPrepared(actor, submit, key, "0".repeat(64)).block(DEADLINE)).code());
+
+            String invocation = RUN + "-article-ai-invocation";
+            var accepted = new AcceptedExecution(invocation, AcceptedExecution.Kind.INVOCATION, now);
+            assertEquals(invocation, operations.associate(actor, row, accepted).block(DEADLINE).invocationId());
+            var replay = new AcceptedExecution(invocation, AcceptedExecution.Kind.INVOCATION, now.plusSeconds(1));
+            assertEquals(now, operations.associate(actor, row, replay).block(DEADLINE).acceptedAt());
+            var other = new AcceptedExecution(RUN + "-wrong-invocation", AcceptedExecution.Kind.INVOCATION, now);
+            assertThrows(IllegalStateException.class, () -> operations.associate(actor, row, other).block(DEADLINE));
+            var current = operations.find(actor, target, key).block(DEADLINE);
+            assertEquals(current, operations.invocation(actor, target, invocation).block(DEADLINE));
+            assertEquals(List.of(current), operations.recent(actor, target).block(DEADLINE));
+
+            String retry = RUN + "-article-ai-rollback";
+            var unprepared = new ArticleAiStore.Plan(original, reference, List.of(reference), digest, RUN + "-without-preparation", expires);
+            var rollback = new IllegalStateException("article AI operation rollback");
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    operations.register(actor, retry, digest, unprepared).then(Mono.error(rollback))).block(DEADLINE)));
+            assertNull(operations.find(actor, target, retry).block(DEADLINE));
+        } finally {
+            if (preparationKey != null) {
+                db.sql("DELETE FROM arte_article_ai_preparation WHERE id = :id").bind("id", preparationKey).then().block(DEADLINE);
+            }
+            String tenant = scope.tenantId();
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
+                    .bind("tenant", tenant).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_ai_operation",
+                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision", "arte_article_document"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
+                    .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
+        }
     }
 
     private static ArticleEditPlan replaceParagraph(ArticleWriting.Target target, com.arte.article.contract.ArticleAi.Base base,

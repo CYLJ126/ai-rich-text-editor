@@ -168,10 +168,11 @@ class ArticleAiConfiguration {
                                       ExecutionReceiptService receipts, ExecutionControl execution, ExecutionEventService events,
                                       ContextService snapshots, NewAiProperties properties, ObjectProvider<ArticleCollectionService> collections,
                                       ObjectProvider<ArticleGovernanceService> governance, ObjectProvider<PreparedActionService> prepared,
+                                      ObjectProvider<ArticleAiService.ReactiveOperations> reactiveOperations,
                                       ListableBeanFactory beans, ArticleAiContextAdapter sources) {
         var service = new ArticleAiService(store, articles, writing, authorization, guard, persistence.transactions(), contexts,
                 conversations, chat, actions, bindings, receipts, execution, events, snapshots, properties, Clock.systemUTC(),
-                collections.getIfAvailable(), governance.getIfAvailable());
+                collections.getIfAvailable(), governance.getIfAvailable()).reactiveOperations(reactiveOperations.getIfAvailable());
         var action = prepared.getIfAvailable();
         if (action == null) return service;
         if (persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class)) {
