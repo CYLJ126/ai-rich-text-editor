@@ -1,7 +1,6 @@
 package com.arte.app.api.rbac;
 
 import reactor.core.publisher.Mono;
-import com.baomidou.mybatisplus.extension.service.IService;
 import com.arte.app.pojo.rbac.MenuOperationDto;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
@@ -17,7 +16,7 @@ import java.util.Locale;
  * @author zhangsc
  * @since 2025-03-13
  */
-public interface MenuOperationService extends IService<MenuOperationDto> {
+public interface MenuOperationService {
 
     Mono<PageView<MenuOperationDto>> selectMenuOperations(MenuOperationParam param, Locale locale);
 

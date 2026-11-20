@@ -2,9 +2,7 @@ package com.arte.app.service.rbac;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.text.CharSequenceUtil;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.arte.app.api.rbac.MenuOperationService;
-import com.arte.app.mapper.rbac.MenuOperationMapper;
 import com.arte.app.pojo.rbac.MenuOperationDto;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
@@ -35,7 +33,7 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Service
-public class MenuOperationServiceImpl extends ServiceImpl<MenuOperationMapper, MenuOperationDto> implements MenuOperationService {
+public class MenuOperationServiceImpl implements MenuOperationService {
 
     @Resource
     private RbacCaches caches;

@@ -6,10 +6,7 @@ import com.arte.app.api.rbac.UserService;
 import com.arte.app.common.enums.RbacRelationEnum;
 import com.arte.app.common.enums.TagTypeEnum;
 import com.arte.app.config.bean.WebSecurityProperties;
-import com.arte.app.mapper.rbac.UserMapper;
-import com.arte.app.pojo.BaseDto;
 import com.arte.app.pojo.rbac.*;
-import com.arte.app.pojo.rbac.param.RbacRelationParam;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
@@ -17,8 +14,6 @@ import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.spi.platform.PublicOutboxStore;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import io.r2dbc.spi.Row;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -45,7 +40,7 @@ import java.util.*;
  */
 @Slf4j
 @Service
-public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements UserService, UserDetailsService {
+public class UserServiceImpl implements UserService, UserDetailsService {
 
     @Resource
     private WebSecurityProperties webSecurityProperties;
@@ -108,26 +103,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
                 .bind("actor", actor).bind("id", user.getId());
         return publicTransactionRunner.required(() -> statement.fetch().rowsUpdated().flatMap(updated -> updated != 1 ? Mono.just(false)
                 : caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.USER).thenReturn(true)));
-    }
-
-    @Override
-    public UserDto getUser(UserParam userParam) {
-        UserDto user = this.getOne(getQueryWrapper(userParam));
-        if (user == null) return null;
-        List<RbacRelationDto> menuOperations = rbacRelationService.listOperationsBySource(new RbacRelationParam()
-                .setSource(user.getUserName()).setBindingType(RbacRelationEnum.USER_TO_OPERATION));
-        user.setMenuOperations(menuOperations.stream().map(RbacRelationDto::getTarget).toList());
-        List<RoleDto> roles = rbacRelationService.listRolesByUserName(user.getUserName());
-        user.setRoles(new ArrayList<>(roles.stream().map(RoleDto::getRoleCode).toList()));
-        List<MenuDto> menus = rbacRelationService.listMenusByUserName(user.getUserName());
-        user.setMenus(menus.stream().map(MenuDto::getMenuCode).toList());
-        return user;
-    }
-
-    @Override
-    public UserDto getByName(String name) {
-        if (CharSequenceUtil.isBlank(name)) return null;
-        return getUser(new UserParam().setUserName(name));
     }
 
     @Override
@@ -344,19 +319,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, UserDto> implements
                         .bind("active", StatusEnum.DOING.getValue().toString()).bind("oldHash", oldHash)
                         .fetch().rowsUpdated().flatMap(updated -> updated != 1 ? Mono.just(false)
                                 : caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.USER).thenReturn(true))));
-    }
-
-    private static QueryWrapper<UserDto> getQueryWrapper(UserParam param) {
-        QueryWrapper<UserDto> wrapper = new QueryWrapper<>();
-        wrapper.eq(Objects.nonNull(param.getId()), UserPo.COL_ID, param.getId());
-        wrapper.eq(CharSequenceUtil.isNotBlank(param.getUserName()), UserPo.COL_USER_NAME, param.getUserName());
-        wrapper.eq(CharSequenceUtil.isNotBlank(param.getMobile()), UserPo.COL_MOBILE, param.getMobile());
-        wrapper.eq(CharSequenceUtil.isNotBlank(param.getEmail()), UserPo.COL_EMAIL, param.getEmail());
-        wrapper.eq(Objects.nonNull(param.getStatus()), UserPo.COL_STATUS, param.getStatus());
-        wrapper.eq(CharSequenceUtil.isNotBlank(param.getCreateBy()), BaseDto.COL_CREATE_BY, param.getCreateBy());
-        wrapper.ge(Objects.nonNull(param.getCreateTimeFloor()), BaseDto.COL_CREATE_TIME, param.getCreateTimeFloor());
-        wrapper.le(Objects.nonNull(param.getCreateTimeCeil()), BaseDto.COL_CREATE_TIME, param.getCreateTimeCeil());
-        return wrapper;
     }
 
     private Mono<Void> initializeAfterCommit(Long id, String name) {

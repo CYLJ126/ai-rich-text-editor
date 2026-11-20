@@ -1,7 +1,6 @@
 package com.arte.app.api.rbac;
 
 
-import com.baomidou.mybatisplus.extension.service.IService;
 import com.arte.app.pojo.rbac.UserDto;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.core.pojo.PageView;
@@ -15,17 +14,13 @@ import java.util.Locale;
  * @author zhangsc
  * @since 2025/1/15 13:40
  */
-public interface UserService extends IService<UserDto> {
+public interface UserService {
 
     Mono<Boolean> addUser(String actor, UserDto user);
 
     Mono<Boolean> updateUser(String actor, UserDto user);
 
-    UserDto getUser(UserParam user);
-
     Mono<UserDto> getDisplayByName(String userName);
-
-    UserDto getByName(String name);
 
     Mono<UserOnlineInfo> refreshSessionPermissions(UserOnlineInfo session);
 

@@ -3,14 +3,9 @@ package com.arte.app.service.rbac;
 import reactor.core.publisher.Mono;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.text.CharSequenceUtil;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.arte.app.api.rbac.MenuOperationService;
 import com.arte.app.api.rbac.MenuService;
-import com.arte.app.mapper.rbac.MenuMapper;
-import com.arte.app.pojo.BaseDto;
 import com.arte.app.pojo.rbac.MenuDto;
-import com.arte.app.pojo.rbac.MenuPo;
 import com.arte.app.pojo.rbac.param.MenuOperationParam;
 import com.arte.app.pojo.rbac.param.MenuParam;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
@@ -41,7 +36,7 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Service
-public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements MenuService {
+public class MenuServiceImpl implements MenuService {
 
     @Resource
     private MenuOperationService menuOperationService;
@@ -173,20 +168,6 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
     }
 
     @Override
-    public MenuDto getMenu(MenuParam param) {
-        if (CharSequenceUtil.isNotBlank(param.getMenuCode())) {
-            return getMenuByCode(param.getMenuCode());
-        }
-        return this.getOne(getQueryWrapper(param));
-    }
-
-    @Override
-    public MenuDto getMenuByCode(String menuCode) {
-        if (CharSequenceUtil.isBlank(menuCode)) return null;
-        return this.getOne(getQueryWrapper(new MenuParam().setMenuCode(menuCode)));
-    }
-
-    @Override
     public Mono<MenuDto> getDisplayByCode(String menuCode) {
         if (CharSequenceUtil.isBlank(menuCode)) return Mono.empty();
         var source = databaseClient.sql("SELECT " + DISPLAY_COLUMNS + """
@@ -287,19 +268,4 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
         return menu;
     }
 
-    private static QueryWrapper<MenuDto> getQueryWrapper(MenuParam param) {
-        QueryWrapper<MenuDto> wrapper = new QueryWrapper<>();
-        wrapper.eq(Objects.nonNull(param.getId()), MenuPo.COL_ID, param.getId());
-        wrapper.eq(CharSequenceUtil.isNotBlank(param.getMenuCode()), MenuPo.COL_MENU_CODE, param.getMenuCode());
-        wrapper.eq(CharSequenceUtil.isNotBlank(param.getMenuName()), MenuPo.COL_MENU_NAME, param.getMenuName());
-        wrapper.eq(CharSequenceUtil.isNotBlank(param.getMenuUrl()), MenuPo.COL_MENU_URL, param.getMenuUrl());
-        wrapper.eq(Objects.nonNull(param.getFatherId()), MenuPo.COL_PARENT_ID, param.getFatherId());
-        wrapper.eq(Objects.nonNull(param.getStatus()), MenuPo.COL_STATUS, param.getStatus());
-        wrapper.eq(Objects.nonNull(param.getShowFlag()), MenuPo.COL_SHOW_FLAG, param.getShowFlag());
-        wrapper.eq(CharSequenceUtil.isNotBlank(param.getCreateBy()), BaseDto.COL_CREATE_BY, param.getCreateBy());
-        wrapper.ge(Objects.nonNull(param.getCreateTimeFloor()), BaseDto.COL_CREATE_TIME, param.getCreateTimeFloor());
-        wrapper.le(Objects.nonNull(param.getCreateTimeCeil()), BaseDto.COL_CREATE_TIME, param.getCreateTimeCeil());
-        wrapper.orderByAsc(MenuPo.COL_ORDER_ID);
-        return wrapper;
-    }
 }

@@ -1,17 +1,9 @@
 package com.arte.app.service.rbac;
 
 import cn.hutool.core.text.CharSequenceUtil;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.arte.app.api.rbac.RbacRelationService;
 import com.arte.app.api.rbac.RoleService;
 import com.arte.app.common.enums.RbacRelationEnum;
-import com.arte.app.mapper.rbac.RoleMapper;
-import com.arte.app.pojo.BaseDto;
-import com.arte.app.pojo.rbac.RbacRelationDto;
 import com.arte.app.pojo.rbac.RoleDto;
-import com.arte.app.pojo.rbac.RolePo;
-import com.arte.app.pojo.rbac.param.RbacRelationParam;
 import com.arte.app.pojo.rbac.param.RoleParam;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.enums.StatusEnum;
@@ -34,10 +26,7 @@ import java.util.*;
  */
 @Slf4j
 @Service
-public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements RoleService {
-
-    @Resource
-    private RbacRelationService rbacRelationService;
+public class RoleServiceImpl implements RoleService {
 
     @Resource
     private RbacCaches caches;
@@ -89,24 +78,6 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
                             if (Long.valueOf(1).equals(row.get("assigned", Long.class))) item.setAssigned(true);
                             return item;
                         }).all().collectList().map(rows -> PageView.success(rows, locale))));
-    }
-
-    @Override
-    public RoleDto getRole(RoleParam param) {
-        RoleDto role = this.getOne(getQueryWrapper(param));
-        if (role == null) {
-            return null;
-        }
-        role.setMenuOperations(rbacRelationService.listOperationsBySource(new RbacRelationParam()
-                .setBindingType(RbacRelationEnum.ROLE_TO_OPERATION).setSource(role.getRoleCode())).stream().map(RbacRelationDto::getTarget).toList());
-        role.setMenus(rbacRelationService.listBySource(role.getRoleCode(), RbacRelationEnum.ROLE_TO_MENU).stream().map(RbacRelationDto::getTarget).toList());
-        return role;
-    }
-
-    @Override
-    public RoleDto getRoleByCode(String roleCode) {
-        if (CharSequenceUtil.isBlank(roleCode)) return null;
-        return getRole(new RoleParam().setRoleCode(roleCode));
     }
 
     @Override
@@ -246,21 +217,4 @@ public class RoleServiceImpl extends ServiceImpl<RoleMapper, RoleDto> implements
                 : caches.record(publicTransactionRunner, publicOutboxStore, CacheTypeEnum.ROLE, CacheTypeEnum.USER).thenReturn(true));
     }
 
-    @Override
-    public Collection<String> getAuthorities(RoleParam param) {
-        RoleDto role = getRoleByCode(param.getRoleCode());
-        return role == null || !StatusEnum.isNormal(role.getStatus()) ? Set.of() : Set.copyOf(role.getMenuOperations());
-    }
-
-    private static QueryWrapper<RoleDto> getQueryWrapper(RoleParam roleParam) {
-        QueryWrapper<RoleDto> wrapper = new QueryWrapper<>();
-        wrapper.eq(Objects.nonNull(roleParam.getId()), "id", roleParam.getId());
-        wrapper.eq(CharSequenceUtil.isNotBlank(roleParam.getRoleCode()), RolePo.COL_ROLE_CODE, roleParam.getRoleCode());
-        wrapper.eq(CharSequenceUtil.isNotBlank(roleParam.getRoleName()), RolePo.COL_ROLE_NAME, roleParam.getRoleName());
-        wrapper.eq(Objects.nonNull(roleParam.getStatus()), RolePo.COL_STATUS, roleParam.getStatus());
-        wrapper.eq(CharSequenceUtil.isNotBlank(roleParam.getCreateBy()), BaseDto.COL_CREATE_BY, roleParam.getCreateBy());
-        wrapper.ge(Objects.nonNull(roleParam.getCreateTimeFloor()), BaseDto.COL_CREATE_TIME, roleParam.getCreateTimeFloor());
-        wrapper.le(Objects.nonNull(roleParam.getCreateTimeCeil()), BaseDto.COL_CREATE_TIME, roleParam.getCreateTimeCeil());
-        return wrapper;
-    }
 }

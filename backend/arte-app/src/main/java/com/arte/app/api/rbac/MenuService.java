@@ -1,7 +1,6 @@
 package com.arte.app.api.rbac;
 
 import reactor.core.publisher.Mono;
-import com.baomidou.mybatisplus.extension.service.IService;
 import com.arte.app.pojo.rbac.MenuDto;
 import com.arte.app.pojo.rbac.param.MenuParam;
 import com.arte.app.pojo.rbac.param.RbacRelationParam;
@@ -18,7 +17,7 @@ import java.util.Locale;
  * @author zhangsc
  * @since 2025-03-15
  */
-public interface MenuService extends IService<MenuDto> {
+public interface MenuService {
 
     Mono<List<MenuDto>> listRecursive(MenuDto param);
 
@@ -27,10 +26,6 @@ public interface MenuService extends IService<MenuDto> {
     Mono<Boolean> updateMenu(String actor, MenuDto param);
 
     Mono<Boolean> deactivateMenu(String actor, MenuParam param);
-
-    MenuDto getMenu(MenuParam param);
-
-    MenuDto getMenuByCode(String menuCode);
 
     Mono<MenuDto> getDisplayByCode(String menuCode);
 
