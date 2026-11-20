@@ -40,9 +40,9 @@ public class MenuController {
 
     @PostMapping("/listRecursiveMenus")
     @PreAuthorize("@pcs.check('menu:list')")
-    public ResultContext<List<MenuDto>> listRecursiveMenus(@RequestBody MenuDto param) {
-        // TODO 从 MenuContext 中拿到用户信息，根据其权限过滤后再返回
-        return ResultContext.wrap(param, menuService::listRecursive);
+    public Mono<ResultContext<List<MenuDto>>> listRecursiveMenus(@RequestBody MenuDto param, Locale locale) {
+        return menuService.listRecursive(param).map(menus -> ResultContext.success(menus, ResultCodeEnum.SUCCESS, locale))
+                .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 
     @PostMapping("/addMenu")

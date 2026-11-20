@@ -63,8 +63,36 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
             """;
 
     @Override
-    public List<MenuDto> listRecursive(MenuDto param) {
-        List<MenuDto> list = baseMapper.listRecursive(param);
+    public Mono<List<MenuDto>> listRecursive(MenuDto param) {
+        var bindings = new LinkedHashMap<String, Object>();
+        var sql = new StringBuilder("""
+                SELECT id, menu_code, menu_name, icon, menu_url, father_id, status, show_flag, order_id
+                FROM arte_rbac_menu WHERE 1 = 1
+                """);
+        treeFilter(sql, bindings, "id = :id", "id", param.getId());
+        treeFilter(sql, bindings, "menu_code = :code", "code", param.getMenuCode());
+        treeFilter(sql, bindings, "menu_name = :name", "name", param.getMenuName());
+        treeFilter(sql, bindings, "menu_url = :url", "url", param.getMenuUrl());
+        treeFilter(sql, bindings, "status = :status", "status", param.getStatus() == null ? null : param.getStatus().getValue());
+        treeFilter(sql, bindings, "show_flag = :show", "show", param.getShowFlag() == null ? null : param.getShowFlag().getValue().toString());
+        treeFilter(sql, bindings, "description LIKE CONCAT('%', :text, '%')", "text", param.getDescription());
+        treeFilter(sql, bindings, "father_id = :father", "father", param.getFatherId());
+        treeFilter(sql, bindings, "create_by = :creator", "creator", param.getCreateBy());
+        treeFilter(sql, bindings, "update_by = :updater", "updater", param.getUpdateBy());
+        treeFilter(sql, bindings, "create_time = :created", "created", param.getCreateTime());
+        treeFilter(sql, bindings, "update_time = :updated", "updated", param.getUpdateTime());
+        return databaseClient.sql(sql.append(" ORDER BY order_id, id").toString()).bindValues(bindings)
+                .map((row, metadata) -> treeMenu(row)).all().collectList().map(MenuServiceImpl::menuTree);
+    }
+
+    private static void treeFilter(StringBuilder sql, Map<String, Object> bindings, String predicate, String parameter, Object value) {
+        if (value != null && (!(value instanceof String text) || !text.isEmpty())) {
+            sql.append(" AND ").append(predicate);
+            bindings.put(parameter, value);
+        }
+    }
+
+    private static List<MenuDto> menuTree(List<MenuDto> list) {
         if (CollUtil.isEmpty(list)) {
             return Collections.emptyList();
         }
@@ -213,6 +241,17 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
     }
 
     private static MenuDto displayMenu(Row row) {
+        var menu = treeMenu(row);
+        menu.setDescription(row.get("description", String.class));
+        menu.setRowVersion(row.get("row_version", Integer.class));
+        menu.setCreateBy(row.get("create_by", String.class));
+        menu.setCreateTime(row.get("create_time", LocalDateTime.class));
+        menu.setUpdateBy(row.get("update_by", String.class));
+        menu.setUpdateTime(row.get("update_time", LocalDateTime.class));
+        return menu;
+    }
+
+    private static MenuDto treeMenu(Row row) {
         var menu = new MenuDto();
         menu.setId(row.get("id", Integer.class));
         menu.setMenuCode(row.get("menu_code", String.class));
@@ -222,13 +261,7 @@ public class MenuServiceImpl extends ServiceImpl<MenuMapper, MenuDto> implements
         menu.setFatherId(row.get("father_id", Integer.class));
         menu.setOrderId(row.get("order_id", Integer.class));
         menu.setStatus(StatusEnum.fromValue(row.get("status", Integer.class)));
-        menu.setDescription(row.get("description", String.class));
         menu.setShowFlag(YesOrNoEnum.fromValue(Integer.parseInt(row.get("show_flag", String.class))));
-        menu.setRowVersion(row.get("row_version", Integer.class));
-        menu.setCreateBy(row.get("create_by", String.class));
-        menu.setCreateTime(row.get("create_time", LocalDateTime.class));
-        menu.setUpdateBy(row.get("update_by", String.class));
-        menu.setUpdateTime(row.get("update_time", LocalDateTime.class));
         return menu;
     }
 

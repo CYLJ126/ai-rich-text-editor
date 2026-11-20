@@ -584,6 +584,22 @@ class R2dbcMySqlIT {
             var assigned = menus.listMenusBySource(assignment, java.util.Locale.US).block(DEADLINE);
             assertEquals(Boolean.TRUE, assigned.stream().filter(item -> menuCode.equals(item.getMenuCode())).findFirst().orElseThrow().getAssigned());
             assertEquals(Boolean.FALSE, assigned.stream().filter(item -> otherMenuCode.equals(item.getMenuCode())).findFirst().orElseThrow().getAssigned());
+            db.sql("""
+                    UPDATE arte_rbac_menu SET father_id = :parent, description = 'fixture child', order_id = 10 WHERE menu_code = :code
+                    """).bind("parent", menu.getId()).bind("code", otherMenuCode).then().block(DEADLINE);
+            var tree = menus.listRecursive(new com.arte.app.pojo.rbac.MenuDto()).block(DEADLINE);
+            var root = tree.stream().filter(item -> menuCode.equals(item.getMenuCode())).findFirst().orElseThrow();
+            assertEquals(List.of(otherMenuCode), root.getChildren().stream().map(item -> item.getMenuCode()).toList());
+            assertNull(root.getChildren().getFirst().getDescription());
+            var filteredTree = new com.arte.app.pojo.rbac.MenuDto();
+            filteredTree.setStatus(StatusEnum.DOING);
+            var filteredRoot = menus.listRecursive(filteredTree).block(DEADLINE).stream()
+                    .filter(item -> menuCode.equals(item.getMenuCode())).findFirst().orElseThrow();
+            assertNull(filteredRoot.getChildren());
+            var orphanFilter = new com.arte.app.pojo.rbac.MenuDto();
+            orphanFilter.setDescription("fixture child");
+            assertTrue(menus.listRecursive(orphanFilter).block(DEADLINE).isEmpty());
+
 
             var user = users.getDisplayByName(TARGET).block(DEADLINE);
             assertNotNull(user);

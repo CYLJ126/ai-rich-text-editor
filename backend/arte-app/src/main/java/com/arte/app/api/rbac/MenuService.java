@@ -20,7 +20,7 @@ import java.util.Locale;
  */
 public interface MenuService extends IService<MenuDto> {
 
-    List<MenuDto> listRecursive(MenuDto param);
+    Mono<List<MenuDto>> listRecursive(MenuDto param);
 
     Boolean addMenu(MenuDto param);
 
