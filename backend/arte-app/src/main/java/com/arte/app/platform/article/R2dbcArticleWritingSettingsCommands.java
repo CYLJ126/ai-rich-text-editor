@@ -8,11 +8,14 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleGovernance.AccessApplication;
+import com.arte.article.contract.ArticleGovernance.ChangeMaintenance;
 import com.arte.article.contract.ArticleGovernance.ChangeProfile;
 import com.arte.article.contract.ArticleGovernance.ChangeTerms;
 import com.arte.article.contract.ArticleGovernance.Changed;
 import com.arte.article.contract.ArticleGovernance.MarkRead;
 import com.arte.article.contract.ArticleGovernance.Maintenance;
+import com.arte.article.contract.ArticleGovernance.MaintenanceState;
+import com.arte.article.contract.ArticleGovernance.MaintenanceView;
 import com.arte.article.contract.ArticleGovernance.Notice;
 import com.arte.article.contract.ArticleGovernance.NoticeKind;
 import com.arte.article.contract.ArticleGovernance.NoticeView;
@@ -38,15 +41,17 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.utils.ContentDigests;
+import com.arte.core.utils.platform.PlatformChecks;
 import io.r2dbc.spi.Row;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -62,9 +67,12 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 import static com.arte.article.application.ArticleGovernanceService.EMPTY_PROFILE;
 import static com.arte.article.application.ArticleGovernanceService.EMPTY_TERMS;
+import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.article.contract.ArticleGovernance.CHANGE_SCHEMA;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
@@ -90,20 +98,15 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     private final R2dbcArticleWriteAccess articleAccess;
     private final PlatformJson json;
     private final PlatformIdGenerator ids;
+    private final PublicOutboxStore outbox;
     private final Clock clock;
     private String reminderCursor = "";
 
     public R2dbcArticleWritingSettingsCommands(DatabaseClient database, PublicTransactionRunner transactions,
                                                R2dbcRbacIdentityService identities, R2dbcCommandReceiptStore receipts,
-                                               PlatformJson json, PlatformIdGenerator ids, Clock clock) {
-        this(database, transactions, identities, receipts, json, ids, clock, false);
-    }
-
-    @Autowired
-    public R2dbcArticleWritingSettingsCommands(DatabaseClient database, PublicTransactionRunner transactions,
-                                               R2dbcRbacIdentityService identities, R2dbcCommandReceiptStore receipts,
                                                PlatformJson json, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock,
-                                               @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled) {
+                                               @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
+                                               PublicOutboxStore outbox) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
@@ -111,6 +114,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
         this.json = json;
         this.ids = ids;
         this.clock = clock;
+        this.outbox = outbox;
         this.access = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.articleAccess = new R2dbcArticleWriteAccess(database, access, json, clock, organizationEnabled);
     }
@@ -169,6 +173,87 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                 SELECT created_by FROM arte_article_document
                 WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :article AND state = 'ACTIVE'
                 """ + (lock ? " FOR UPDATE" : "")).mapValue(String.class).one();
+    }
+
+    @Override
+    public Mono<MaintenanceView> maintenance(Authentication authentication, Target target) {
+        return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {
+            var principal = current.actor().principal();
+            return transactions.readOnly(() -> identities.displayName(principal.subjectId())
+                    .flatMap(ignored -> access.displaySnapshot(principal, target.scope()))
+                    .filterWhen(snapshot -> mayRead(principal, target, snapshot, false))
+                    .onErrorResume(R2dbcArticleWritingSettingsCommands::visibilityFailure, ignored -> Mono.empty())
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                    .flatMap(snapshot -> maintenance(target, false).flatMap(plan -> maintenanceView(principal, snapshot, plan, false))));
+        });
+    }
+
+    @Override
+    public Mono<CommandReceipt<Changed>> maintain(Authentication authentication, CommandMeta meta, ChangeMaintenance input) {
+        PlatformChecks.id(input.owner(), "owner");
+        String applicability = ArticleGovernanceService.normalizeMaintenanceApplicability(input.applicability());
+        String digest = DefaultCommandExecutor.digest(List.of(CanonicalJson.digest(input)));
+        var target = input.target();
+        var scope = target.scope();
+        return transactions.required(() -> identities.requireCurrentActor(authentication, input.owner()).flatMap(pair -> {
+            var principal = pair.current().actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "article:maintenance:save", meta.operationKey());
+            return articleAccess.requireReadAndEdit(principal, target)
+                    .then(receipts.findCurrent(identity)).flatMap(saved -> replay(saved, digest, target.articleId(), meta))
+                    .switchIfEmpty(Mono.defer(() -> Mono.justOrEmpty(pair.related())
+                            .filter(owner -> owner.status() == PrincipalStatusEnum.ACTIVE)
+                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                            .flatMap(owner -> articleAccess.requireRead(owner, target))
+                            .then(maintenance(target, true).singleOptional())
+                            .flatMap(previous -> applyMaintenance(input, previous.orElse(null), applicability, identity, digest, meta))));
+        }));
+    }
+
+    private Mono<CommandReceipt<Changed>> applyMaintenance(ChangeMaintenance input, Maintenance previous, String applicability,
+                                                           CommandIdentity identity, String digest, CommandMeta meta) {
+        var target = input.target();
+        long version = previous == null ? 0 : previous.version();
+        if (input.version() != version) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
+        var accepted = PlatformTimes.businessNow(clock);
+        Mono<Void> verified = input.verifyRevision() == null ? Mono.empty()
+                : currentRevision(target, true).filter(input.verifyRevision()::equals)
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT))).then();
+        Long verifiedRevision = input.verifyRevision() != null ? input.verifyRevision() : previous == null ? null : previous.verifiedRevision();
+        Instant verifiedAt = input.verifyRevision() != null ? accepted : previous == null ? null : previous.verifiedAt();
+        var plan = new Maintenance(target, input.owner(), applicability, verifiedRevision, verifiedAt, input.dueAt(),
+                Math.incrementExact(version));
+        String operation = ids.nextId();
+        String event = "article:maintenance:changed";
+        return verified.then(writeMaintenance(plan, version))
+                .then(Mono.defer(() -> range(target.scope(), """
+                        INSERT INTO arte_platform_audit
+                            (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason, occurred_sec, occurred_nano)
+                        VALUES (:id, :actor, :tenant, :workspace, :action, :operation, :resource, :sec, :nanos)
+                        """).bind("id", ids.nextId()).bind("actor", identity.actorSubjectId()).bind("action", event)
+                        .bind("operation", operation).bind("resource", target.articleId()).bind("sec", accepted.getEpochSecond())
+                        .bind("nanos", accepted.getNano()).then()))
+                .then(Mono.defer(() -> outbox.append(new PublicEvent(ids.nextId(), identity.scope(), event, 1, plan.version(), accepted,
+                        Map.of("resourceId", target.articleId())))))
+                .then(Mono.defer(() -> storeReceipt(identity, digest, operation, new Changed(target.articleId(), plan.version()), accepted, meta)));
+    }
+
+    private Mono<Void> writeMaintenance(Maintenance plan, long previous) {
+        var write = previous == 0 ? article(plan.target(), """
+                INSERT INTO arte_article_maintenance (tenant_id, workspace_id, article_id, owner_id, applicability,
+                    verified_revision, verified_at, due_at, version)
+                VALUES (:tenant, :workspace, :article, :owner, :applicability, :revision, :verified, :due, :version)
+                """) : article(plan.target(), """
+                UPDATE arte_article_maintenance SET owner_id = :owner, applicability = :applicability, verified_revision = :revision,
+                    verified_at = :verified, due_at = :due, version = :version
+                WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article AND version = :previous
+                """).bind("previous", previous);
+        write = write.bind("owner", plan.owner()).bind("applicability", plan.applicability()).bind("version", plan.version());
+        write = plan.verifiedRevision() == null ? write.bindNull("revision", Long.class) : write.bind("revision", plan.verifiedRevision());
+        write = plan.verifiedAt() == null ? write.bindNull("verified", Instant.class) : write.bind("verified", plan.verifiedAt());
+        return (plan.dueAt() == null ? write.bindNull("due", Instant.class) : write.bind("due", plan.dueAt())).fetch().rowsUpdated()
+                .filter(rows -> rows == 1).switchIfEmpty(Mono.error(() -> new ArticleFailure(VERSION_CONFLICT)))
+                .onErrorMap(DuplicateKeyException.class, failure -> new ArticleFailure(VERSION_CONFLICT)).then();
     }
 
     private Mono<WorkspaceSnapshot> readableWorkspace(Principal principal, Scope scope) {
@@ -256,7 +341,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                     var principal = current.actor().principal();
                     var scope = plan.target().scope();
                     return readableWorkspace(principal, scope).flatMap(snapshot -> mayRead(principal, plan.target(), snapshot)
-                            .filter(Boolean::booleanValue).flatMap(allowed -> currentMaintenance(plan.target()))
+                            .filter(Boolean::booleanValue).flatMap(allowed -> maintenance(plan.target(), true))
                             .filter(currentPlan -> currentPlan.owner().equals(principal.subjectId()))
                             .flatMap(currentPlan -> muted(scope, principal.subjectId()).flatMap(muted -> muted ? Mono.empty()
                                     : remind(principal, snapshot, currentPlan))));
@@ -268,11 +353,11 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                         }), 1).then());
     }
 
-    private Mono<Maintenance> currentMaintenance(Target target) {
+    private Mono<Maintenance> maintenance(Target target, boolean lock) {
         return article(target, """
                 SELECT tenant_id, workspace_id, article_id, owner_id, applicability, verified_revision, verified_at, due_at, version
-                FROM arte_article_maintenance WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article FOR UPDATE
-                """).map((row, metadata) -> maintenance(row)).one();
+                FROM arte_article_maintenance WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article
+                """ + (lock ? " FOR UPDATE" : "")).map((row, metadata) -> maintenance(row)).one();
     }
 
     private static Maintenance maintenance(Row row) {
@@ -283,26 +368,37 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     }
 
     private Mono<Void> remind(Principal principal, WorkspaceSnapshot snapshot, Maintenance plan) {
-        var target = plan.target();
-        return article(target, """
-                        SELECT current_revision FROM arte_article_document
-                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :article
-                        """).mapValue(Long.class).one()
-                .flatMap(revision -> {
-                    boolean expired = plan.dueAt() != null && !PlatformTimes.businessNow(clock).isBefore(plan.dueAt());
-                    Mono<Boolean> sourceChanged = plan.verifiedAt() == null ? Mono.just(false)
-                            : sourceChanged(principal, snapshot, plan, "", INBOX_REFRESH_PAGES);
-                    return sourceChanged.flatMap(changed -> {
-                        Mono<Void> due = expired ? notice(principal.subjectId(), target, NoticeKind.MAINTENANCE_DUE, plan.dueAt()) : Mono.empty();
-                        boolean outdated = !expired && plan.verifiedRevision() != null && !plan.verifiedRevision().equals(revision);
-                        return outdated || changed
-                                ? due.then(notice(principal.subjectId(), target, NoticeKind.SOURCE_CHANGED, plan.verifiedAt()))
-                                : due;
-                    });
-                });
+        return maintenanceView(principal, snapshot, plan, true).flatMap(view -> {
+            var target = plan.target();
+            var subject = principal.subjectId();
+            Mono<Void> due = view.state() == MaintenanceState.EXPIRED
+                    ? notice(subject, target, NoticeKind.MAINTENANCE_DUE, plan.dueAt()) : Mono.empty();
+            return view.state() == MaintenanceState.NEEDS_UPDATE || view.sourceChanged()
+                    ? due.then(notice(subject, target, NoticeKind.SOURCE_CHANGED, plan.verifiedAt())) : due;
+        });
     }
 
-    private Mono<Boolean> sourceChanged(Principal principal, WorkspaceSnapshot snapshot, Maintenance plan, String after, int pagesLeft) {
+    private Mono<MaintenanceView> maintenanceView(Principal principal, WorkspaceSnapshot snapshot, Maintenance plan, boolean lock) {
+        return currentRevision(plan.target(), lock).flatMap(revision -> {
+            Mono<Boolean> changed = plan.verifiedAt() == null ? Mono.just(false)
+                    : sourceChanged(principal, snapshot, plan, "", INBOX_REFRESH_PAGES, lock);
+            return changed.map(sourceChanged -> {
+                boolean expired = plan.dueAt() != null && !PlatformTimes.businessNow(clock).isBefore(plan.dueAt());
+                var state = expired ? MaintenanceState.EXPIRED : plan.verifiedRevision() == null ? MaintenanceState.UNVERIFIED
+                        : !plan.verifiedRevision().equals(revision) || sourceChanged ? MaintenanceState.NEEDS_UPDATE : MaintenanceState.VERIFIED;
+                return new MaintenanceView(plan, state, sourceChanged);
+            });
+        });
+    }
+
+    private Mono<Long> currentRevision(Target target, boolean lock) {
+        return article(target, """
+                SELECT current_revision FROM arte_article_document
+                WHERE tenant_id = :tenant AND workspace_id = :workspace AND id = :article
+                """ + (lock ? " FOR UPDATE" : "")).mapValue(Long.class).one();
+    }
+
+    private Mono<Boolean> sourceChanged(Principal principal, WorkspaceSnapshot snapshot, Maintenance plan, String after, int pagesLeft, boolean lock) {
         var target = plan.target();
         return article(target, """
                         SELECT ref.id, ref.source_id, ref.source_revision, doc.current_revision, doc.updated_at
@@ -317,9 +413,9 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                             && !row.get("source_revision", Long.class).equals(row.get("current_revision", Long.class));
                     return new ReferenceVersion(row.get("id", String.class), source, changed);
                 }).all().collectList().flatMap(page -> Flux.fromIterable(page).concatMap(reference ->
-                                mayRead(principal, reference.source(), snapshot).map(readable -> !readable || reference.changed()), 1)
+                                mayRead(principal, reference.source(), snapshot, lock).map(readable -> !readable || reference.changed()), 1)
                         .any(Boolean::booleanValue).flatMap(changed -> !changed && pagesLeft > 1 && page.size() == MAINTENANCE_PAGE_SIZE
-                                ? sourceChanged(principal, snapshot, plan, page.getLast().id(), pagesLeft - 1) : Mono.just(changed)));
+                                ? sourceChanged(principal, snapshot, plan, page.getLast().id(), pagesLeft - 1, lock) : Mono.just(changed)));
     }
 
     /**
@@ -331,7 +427,12 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     private record ReferenceVersion(String id, Target source, boolean changed) { }
 
     private Mono<Boolean> mayRead(Principal principal, Target target, WorkspaceSnapshot snapshot) {
-        return articleAccess.requireRead(principal, target, snapshot).thenReturn(true)
+        return mayRead(principal, target, snapshot, true);
+    }
+
+    private Mono<Boolean> mayRead(Principal principal, Target target, WorkspaceSnapshot snapshot, boolean lock) {
+        return (lock ? articleAccess.requireRead(principal, target, snapshot) : articleAccess.requireReadInSnapshot(principal, target, snapshot))
+                .thenReturn(true)
                 .onErrorResume(R2dbcArticleWritingSettingsCommands::visibilityFailure, ignored -> Mono.just(false));
     }
 
@@ -445,15 +546,19 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                     long nextVersion = Math.incrementExact(version);
                     var accepted = PlatformTimes.businessNow(clock);
                     String operation = ids.nextId();
-                    return write(scope, settingsId, version, json.write(value)).then(Mono.defer(() -> {
-                        var receipt = new CommandReceipt<>(operation, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
-                                new Changed(resultId, nextVersion), nextVersion, accepted, PlatformTimes.notBefore(clock, accepted));
-                        return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, CHANGE_SCHEMA, receipt, 0))
-                                .filter(Boolean::booleanValue)
-                                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, meta.traceId())))
-                                .thenReturn(receipt);
-                    }));
+                    return write(scope, settingsId, version, json.write(value)).then(Mono.defer(() ->
+                            storeReceipt(identity, digest, operation, new Changed(resultId, nextVersion), accepted, meta)));
                 });
+    }
+
+    private Mono<CommandReceipt<Changed>> storeReceipt(CommandIdentity identity, String digest, String operation, Changed changed,
+                                                       Instant accepted, CommandMeta meta) {
+        var receipt = new CommandReceipt<>(operation, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
+                changed, changed.version(), accepted, PlatformTimes.notBefore(clock, accepted));
+        return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, CHANGE_SCHEMA, receipt, 0))
+                .filter(Boolean::booleanValue)
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, meta.traceId())))
+                .thenReturn(receipt);
     }
 
     private Mono<Void> write(Scope scope, String id, long previous, String payload) {

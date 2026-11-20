@@ -117,14 +117,15 @@ public class ArticleGovernanceController {
 
     /** 读取文章的维护计划。 */
     @PostMapping("/maintenance/get")
-    public ResultContext<?> maintenance(@RequestBody Target target) {
-        return ResultContext.success(governance.maintenance(actors.currentActor(), target));
+    public Mono<ResultContext<MaintenanceView>> maintenance(Authentication authentication, @RequestBody Target target) {
+        return settings.maintenance(authentication, target).map(ResultContext::success).defaultIfEmpty(ResultContext.success(null));
     }
 
     /** 更新维护计划或确认验证修订。 */
     @PostMapping("/maintenance/save")
-    public ResultContext<?> maintain(@RequestBody ChangeMaintenance input, @RequestHeader("Idempotency-Key") String key) {
-        return write(actor -> governance.maintain(actor, input, meta(key)));
+    public Mono<ResultContext<?>> maintain(Authentication authentication, @RequestBody ChangeMaintenance input,
+                                            @RequestHeader("Idempotency-Key") String key) {
+        return settings.maintain(authentication, meta(key), input).map(ResultContext::success);
     }
 
     /** 查询当前用户的站内通知。 */

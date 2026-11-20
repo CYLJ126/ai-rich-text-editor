@@ -1,6 +1,7 @@
 package com.arte.article.spi;
 
 import com.arte.article.contract.ArticleGovernance;
+import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
@@ -22,6 +23,11 @@ public interface ArticleWritingSettingsCommands {
     Mono<List<ArticleGovernance.NoticeView>> inbox(Authentication authentication, Scope scope);
 
     Mono<Void> requestAccess(Authentication authentication, ArticleGovernance.AccessApplication input);
+
+    Mono<ArticleGovernance.MaintenanceView> maintenance(Authentication authentication, Target target);
+
+    Mono<CommandReceipt<ArticleGovernance.Changed>> maintain(Authentication authentication, CommandMeta meta,
+                                                            ArticleGovernance.ChangeMaintenance input);
 
     Mono<ArticleGovernance.WritingSettings> settings(Authentication authentication, Scope scope);
 

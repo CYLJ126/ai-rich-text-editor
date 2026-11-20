@@ -1206,7 +1206,7 @@ class R2dbcMySqlIT {
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, service, json, false);
         var settings = new R2dbcArticleWritingSettingsCommands(db, transactions, identities, receipts, json,
-                () -> UUID.randomUUID().toString(), clock);
+                () -> UUID.randomUUID().toString(), clock, true, context.getBean(PublicOutboxStore.class));
         var auth = authentication(actorCreatedAt, "user:list");
         var otherAuth = authenticationFor(TARGET);
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -1413,17 +1413,36 @@ class R2dbcMySqlIT {
             assertEquals(1, queries.notices(auth, target, eventPage.next()).block(DEADLINE).items().size());
             String source = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-reminder-source", RUN), scope, null,
                     "引用来源", ResourceAclIntegrationTest.articleDocument("来源正文"))).block(DEADLINE).value().articleId();
+            assertNull(settings.maintenance(auth, target).block(DEADLINE));
+            var planMeta = new CommandMeta(RUN + "-maintenance", RUN);
+            var plan = new ArticleGovernance.ChangeMaintenance(target, 0, subject, " 解释 ", Instant.parse("2025-06-01T00:00:00Z"), 1L);
+            assertEquals(com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () -> settings.maintain(auth,
+                    planMeta, new ArticleGovernance.ChangeMaintenance(target, 0, subject, "", null, 2L)).block(DEADLINE)).code());
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
+                    settings.maintain(otherAuth, planMeta, plan).block(DEADLINE)).getCode());
+            assertEquals("maintenance rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    settings.maintain(auth, planMeta, plan).then(Mono.error(new IllegalStateException("maintenance rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertNull(settings.maintenance(auth, target).block(DEADLINE));
+            var savedPlan = settings.maintain(auth, planMeta, plan).block(DEADLINE);
+            assertEquals(1L, savedPlan.resultVersion());
+            assertEquals(CommandDeliveryEnum.REPLAYED, settings.maintain(auth, planMeta, plan).block(DEADLINE).delivery());
+            assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", savedPlan.operationId()));
+            assertEquals(1L, db.sql("""
+                    SELECT COUNT(*) FROM arte_platform_outbox WHERE event_type = 'article:maintenance:changed'
+                       AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.scope.tenantId')) = :tenant
+                    """).bind("tenant", scope.tenantId()).mapValue(Long.class).one().block(DEADLINE));
+            assertEquals("解释", settings.maintenance(auth, target).block(DEADLINE).plan().applicability());
             scopeSql(scope, """
-                    INSERT INTO arte_article_maintenance (tenant_id, workspace_id, article_id, owner_id, applicability,
-                        verified_revision, verified_at, due_at, version)
-                    VALUES (:tenant, :workspace, :article, :subject, '', 1, '2025-01-01', '2025-06-01', 1)
-                    """).bind("article", article).bind("subject", subject).then().then(scopeSql(scope, """
                     INSERT INTO arte_article_reference (id, tenant_id, workspace_id, article_id, article_revision, source_id,
                         source_revision, created_at)
                     VALUES (:id, :tenant, :workspace, :article, 1, :source, 1, UTC_TIMESTAMP(6))
-                    """).bind("id", RUN + "-reminder-reference").bind("article", article).bind("source", source).then()).block(DEADLINE);
+                    """).bind("id", RUN + "-reminder-reference").bind("article", article).bind("source", source).then().block(DEADLINE);
             service.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-reminder-revise", RUN), scope, source, 1,
                     ArticleContracts.SaveReason.MANUAL_SAVE, "引用来源", ResourceAclIntegrationTest.articleDocument("修订正文"))).block(DEADLINE);
+            var expired = settings.maintenance(auth, target).block(DEADLINE);
+            assertEquals(ArticleGovernance.MaintenanceState.EXPIRED, expired.state());
+            assertTrue(expired.sourceChanged());
             assertEquals("inbox rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     settings.inbox(auth, scope).then(Mono.error(new IllegalStateException("inbox rollback")))).block(DEADLINE)).getMessage());
             assertEquals(2L, countOrganizationRows("arte_article_inbox", "article_id", article));
@@ -1431,10 +1450,13 @@ class R2dbcMySqlIT {
             assertEquals(Set.of("MAINTENANCE_DUE", "SOURCE_CHANGED", "COMMENT_REPLY"),
                     reminders.stream().map(notice -> notice.kind().name()).collect(java.util.stream.Collectors.toSet()));
             assertTrue(reminders.stream().allMatch(notice -> "批注".equals(notice.title())));
-            scopeSql(scope, """
-                    UPDATE arte_article_maintenance SET due_at = '2025-07-01'
-                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :article
-                    """).bind("article", article).then().block(DEADLINE);
+            var updatedPlan = new ArticleGovernance.ChangeMaintenance(target, 1, other, "更新", Instant.parse("2025-07-01T00:00:00Z"), null);
+            assertEquals(2L, settings.maintain(auth, new CommandMeta(RUN + "-maintenance-other", RUN), updatedPlan).block(DEADLINE).resultVersion());
+            var transferred = settings.maintenance(auth, target).block(DEADLINE).plan();
+            assertEquals(other, transferred.owner());
+            assertEquals(expired.plan().verifiedAt(), transferred.verifiedAt());
+            var returnedPlan = new ArticleGovernance.ChangeMaintenance(target, 2, subject, "更新", transferred.dueAt(), null);
+            assertEquals(3L, settings.maintain(auth, new CommandMeta(RUN + "-maintenance-owner", RUN), returnedPlan).block(DEADLINE).resultVersion());
             settings.processMaintenanceReminders().block(FIXTURE_DEADLINE);
             assertEquals(5L, countOrganizationRows("arte_article_inbox", "article_id", article));
             assertEquals(4, settings.inbox(auth, scope).block(DEADLINE).size());
@@ -1452,6 +1474,8 @@ class R2dbcMySqlIT {
                     () -> settings.inbox(otherAuth, scope).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
                     () -> settings.requestAccess(otherAuth, requestAccess).block(DEADLINE)).getCode());
+            assertEquals(com.arte.article.contract.ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                    () -> settings.maintenance(otherAuth, target).block(DEADLINE)).code());
         } finally {
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key IN
@@ -3089,7 +3113,8 @@ class R2dbcMySqlIT {
         var identity = new R2dbcRbacIdentityService(db, transactions, rules);
         var json = new PlatformJson();
         var settings = new R2dbcArticleWritingSettingsCommands(db, transactions, identity,
-                new R2dbcCommandReceiptStore(db, transactions, json), json, () -> UUID.randomUUID().toString(), Clock.systemUTC());
+                new R2dbcCommandReceiptStore(db, transactions, json), json, () -> UUID.randomUUID().toString(), Clock.systemUTC(), false,
+                context.getBean(PublicOutboxStore.class));
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-settings-tenant", RUN + "-settings-space");

@@ -344,7 +344,7 @@ public final class ArticleGovernanceService {
         Target target = input.target();
         String owner = input.owner();
         PlatformChecks.id(owner, "owner");
-        String applicability = text(input.applicability(), 1000, false);
+        String applicability = normalizeMaintenanceApplicability(input.applicability());
         return withRecipient(actor, owner, () -> change(actor, target.scope(), meta, "article:maintenance:save", input,
                 List.of(article(target, ARTICLE_READ), article(target, ARTICLE_EDIT)), operation -> {
                     requireRecipient(owner, target, ARTICLE_READ);
@@ -362,6 +362,10 @@ public final class ArticleGovernanceService {
                     commands.changed(actor, target.scope(), "article:maintenance:changed", operation, target.articleId(), next.version());
                     return new Changed(target.articleId(), next.version());
                 }));
+    }
+
+    public static String normalizeMaintenanceApplicability(String input) {
+        return text(input, 1000, false);
     }
 
     private MaintenanceView maintenanceView(TrustedActor actor, Maintenance plan, boolean current) {
