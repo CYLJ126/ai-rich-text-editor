@@ -38,6 +38,7 @@ public final class ActionConfigurationService {
     private final JdbcActionConfigurationStore store;
     private final JdbcTransactionRunner transactions;
     private final Scheduler scheduler;
+    private Function<String, Mono<State>> reactiveLock;
 
     public ActionConfigurationService(List<ActionPresetDefinition> published, JdbcActionConfigurationStore store,
                                       JdbcTransactionRunner transactions, Scheduler scheduler) {
@@ -48,6 +49,15 @@ public final class ActionConfigurationService {
         this.store = store;
         this.transactions = transactions;
         this.scheduler = scheduler;
+    }
+
+    public ActionConfigurationService reactiveLock(Function<String, Mono<State>> lock) {
+        this.reactiveLock = lock;
+        return this;
+    }
+
+    boolean hasReactiveLock() {
+        return reactiveLock != null;
     }
 
     public Mono<Page<Summary>> list(Session session, Scope scope, String cursor, String keyword, VersionFilter versionFilter) {
@@ -226,6 +236,10 @@ public final class ActionConfigurationService {
     public void requireEnabledInCurrentTransaction(ExecutionOwner owner, String entryId) {
         transactions.requireWritable();
         checkEnabled(store.lock(id(owner, entryId)));
+    }
+
+    Mono<Void> requireEnabledInReactiveTransaction(ExecutionOwner owner, String entryId) {
+        return reactiveLock.apply(id(owner, entryId)).doOnNext(ActionConfigurationService::checkEnabled).then();
     }
 
     private static void checkEnabled(State state) {

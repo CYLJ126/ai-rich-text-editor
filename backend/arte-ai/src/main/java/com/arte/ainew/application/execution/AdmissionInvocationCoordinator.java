@@ -87,10 +87,15 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
 
     @Override
     public Mono<AcceptedExecution> submitPreparedAction(InvocationSubmission<?> submission, Runnable claim) {
-        return submit(submission, java.util.Objects.requireNonNull(claim));
+        return submit(submission, new PreparedClaim(java.util.Objects.requireNonNull(claim), null));
     }
 
-    private Mono<AcceptedExecution> submit(InvocationSubmission<?> submission, Runnable claim) {
+    @Override
+    public Mono<AcceptedExecution> submitPreparedActionReactive(InvocationSubmission<?> submission, java.util.function.Supplier<Mono<Void>> claim) {
+        return submit(submission, new PreparedClaim(null, java.util.Objects.requireNonNull(claim)));
+    }
+
+    private Mono<AcceptedExecution> submit(InvocationSubmission<?> submission, PreparedClaim claim) {
         var action = submission.snapshot() == null ? null : submission.snapshot().preparedAction();
         if ((action == null) != (claim == null) || action != null && (submission.conversation() != null
                 || submission.request().context().parentExecutionId() != null || submission.snapshot().sources().isEmpty()
@@ -144,12 +149,12 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
         this.definitions = definitions;
     }
 
-    private Mono<AcceptedExecution> admit(InvocationSubmission<GenerationRequest> submission, ResolvedBinding binding, Runnable claim) {
+    private Mono<AcceptedExecution> admit(InvocationSubmission<GenerationRequest> submission, ResolvedBinding binding, PreparedClaim claim) {
         return policies.current(submission.request().context()).flatMap(policy -> admit(submission, binding,
                 policy.intersect(ExecutionPolicies.from(properties.limits())), claim));
     }
 
-    private Mono<AcceptedExecution> admit(InvocationSubmission<GenerationRequest> submission, ResolvedBinding binding, AiExecutionPolicy policy, Runnable claim) {
+    private Mono<AcceptedExecution> admit(InvocationSubmission<GenerationRequest> submission, ResolvedBinding binding, AiExecutionPolicy policy, PreparedClaim claim) {
         var request = submission.request();
         var snapshot = submission.snapshot();
         if (request.context().parentExecutionId() == null) {
@@ -235,14 +240,20 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
     }
 
     private Mono<StoreOutcome<Invocation>> accept(ExecutionCommands.Accept command, ContextSnapshot snapshot, ExecutionOwner owner,
-                                                  AiAdmissionAuthorizationGuard.Permit permit, Runnable claim) {
+                                                  AiAdmissionAuthorizationGuard.Permit permit, PreparedClaim claim) {
         var invocation = command.invocation();
         var request = invocation.request();
         var context = request.context();
         var refs = snapshot.sources().stream().map(SourceRef::resource).toList();
-        if (reactiveAdmission != null && permit.supportsReactiveAdmission() && claim == null && context.parentExecutionId() == null) {
-            return reactiveAdmission.accept(command, snapshot, () -> permit.requireInReactiveTransaction(request)
-                    .then(admissionAuthorization.resourceContexts().requireInReactiveTransaction(refs, Purpose.ADMISSION, context)));
+        if (reactiveAdmission != null && permit.supportsReactiveAdmission() && (claim == null || claim.reactive() != null)
+                && context.parentExecutionId() == null) {
+            java.util.function.Supplier<Mono<Void>> authority = () -> permit.requireInReactiveTransaction(request)
+                    .then(admissionAuthorization.resourceContexts().requireInReactiveTransaction(refs, Purpose.ADMISSION, context));
+            return claim == null ? reactiveAdmission.accept(command, snapshot, authority)
+                    : reactiveAdmission.acceptPrepared(command, snapshot, authority, claim.reactive());
+        }
+        if (claim != null && claim.reactive() != null) {
+            return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
         }
         if (refs.isEmpty()) {
             return contextSnapshotStore.put(owner, snapshot).flatMap(saved -> {
@@ -254,10 +265,19 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
             permit.requireInCurrentTransaction(request);
             admissionAuthorization.resourceContexts().requireInCurrentTransaction(refs, Purpose.ADMISSION, context);
         }, () -> {
-            if (claim != null) claim.run();
+            if (claim != null) claim.legacy().run();
             var stored = contextSnapshotStore.putInCurrentTransaction(owner, snapshot);
             if (!stored.successful()) throw AdmissionException.fromStoreRejection(stored.code());
         });
+    }
+
+    /**
+     * 与一次动作受理绑定的凭证领取及当前目标复核。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 02:58 ✾
+     */
+    private record PreparedClaim(Runnable legacy, java.util.function.Supplier<Mono<Void>> reactive) {
     }
 
     private static AcceptedExecution receipt(Invocation value) {

@@ -8425,6 +8425,87 @@ class R2dbcMySqlIT {
         }
     }
 
+    @Test
+    void preparedTemplateTrialClaimsTicketWithInvocationAndReplaysWithoutReclaiming() {
+        var codec = new JacksonExecutionRecordCodec();
+        var clock = Clock.systemUTC();
+        var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, newAiExecutionProperties());
+        var snapshots = new R2dbcContextSnapshotStore(db, transactions, codec);
+        var admission = new R2dbcGenerationAdmissionStore(db, transactions, codec, snapshots, budget, outbox, new LocalDispatchNotifier(), true);
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
+        var tickets = new com.arte.app.platform.ai.R2dbcPreparedActionTicketStore(db, transactions, codec, clock);
+        var configurations = new com.arte.app.platform.ai.R2dbcActionConfigurationStore(db, transactions);
+        var actionConfig = new com.arte.ainew.application.entry.ActionConfigurationService(List.of(), null, null, Schedulers.immediate())
+                .reactiveLock(configurations::lock);
+        var owner = new ExecutionOwner(RUN + "-template-tenant", RUN + "-template-space", RUN + "-template-user");
+        var action = new DefinitionRef("action", RUN + "-trial-template", "v1");
+        var capability = new DefinitionRef("capability", RUN + "-trial-capability", "v1");
+        var binding = new DefinitionRef("binding", RUN + "-trial-binding", "v1");
+        var author = new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER);
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        var context = new ExecutionContext(RUN + "-template-invocation", RUN, new ExecutionAuthorization(author,
+                owner.tenantId(), owner.workspaceId(), Set.of(AdmissionAuthorization.INVOKE), RUN),
+                now.plusSeconds(700), null, null, RUN, RUN + "-template-key");
+        var options = new ExecutionOptions(context.deadline(), 1, 8192, 0, 0, null);
+        String text = "模板试用输入";
+        var digest = ContentDigests.sha256(text);
+        var source = new com.arte.ainew.common.reference.SourceRef("article-source",
+                new ResourceVersionRef("article", RUN + "-template-article", "1", null, null, digest), digest);
+        var fragments = List.of(new ContextSnapshot.Fragment(ContextSnapshot.Origin.TARGET, source, text, text.length()));
+        var messages = List.of(new ChatMessage("trial-system", ChatMessage.Role.SYSTEM, List.of(new ChatMessage.Text("分析输入")), List.of(), null),
+                new ChatMessage("trial-user", ChatMessage.Role.USER, List.of(new ChatMessage.Text(text)), List.of(), null));
+        var snapshot = new ContextSnapshot(UUID.randomUUID().toString(), null, binding, messages, fragments,
+                new ContextBudget(4096, 1024, 128, 0), TextInputs.estimatedTokens(messages), true, TextInputs.TOKENIZER, List.of(),
+                TextInputs.contentDigest(messages), now, context.deadline(), null, List.of(), null, action);
+        var generation = new GenerationRequest(messages, new GenerationOptions(128, null, null, List.of()), List.of(),
+                new GenerationRequest.TextOutput(), snapshot.sources(), action);
+        var request = new InvocationRequest<>(capability, binding, CapabilityDescriptor.Kind.GENERATION, generation, options, context);
+        var invocation = new Invocation(request, digest, null, snapshot.snapshotId(), null, Invocation.State.ACCEPTED, 0, null, null, null, now, now);
+        var command = new ExecutionCommands.Accept(invocation, null, new DispatchPlan(OutboxMessage.WorkClass.GENERATION, "fixture-provider"));
+        var selected = new com.arte.ainew.api.entry.ActionConfigurations.Active(
+                com.arte.ainew.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT, action, null, true);
+        var plan = new com.arte.ainew.spi.persistence.PreparedActionTicketStore.Plan(selected, capability, binding, null, RUN,
+                options, snapshot.contentDigest(), new DefinitionRef("schema", RUN + "-trial-result", "v1"), 256, false, null,
+                com.arte.ainew.spi.persistence.PreparedActionTicketStore.Purpose.TEMPLATE_TRIAL, digest);
+        var pending = new com.arte.ainew.spi.persistence.PreparedActionTicketStore.Pending(snapshot, plan);
+        String configurationId = CanonicalJson.key("action-configuration", owner.tenantId(), owner.workspaceId(), owner.subjectId(), action.id());
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.Supplier<Mono<Void>> claim = () -> {
+            attempts.incrementAndGet();
+            Mono<Void> enabled = ReflectionTestUtils.invokeMethod(actionConfig, "requireEnabledInReactiveTransaction", owner, action.id());
+            return enabled.then(tickets.claim(owner, snapshot.snapshotId(), context.idempotencyKey()));
+        };
+        var accept = admission.acceptPrepared(command, snapshot, transactions::requireWritable, claim);
+        var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                tickets.save(owner, context.deadline(), List.of(pending))
+                        .then(configurations.lock(configurationId).doOnNext(state -> assertTrue(state.enabled())))
+                        .then(db.sql("UPDATE arte_ai_action_configuration SET enabled = FALSE WHERE id = :id").bind("id", configurationId).then())
+                        .then(accept.flatMap(unexpected -> Mono.error(new AssertionError("Disabled action must reject trial")))
+                                .onErrorResume(AdmissionException.class, failure -> {
+                                    assertEquals(ResultCodeEnum.AI_CAPABILITY_DISABLED, failure.getResultCode());
+                                    return Mono.empty();
+                                }))
+                        .then(tickets.find(owner, snapshot.snapshotId()).doOnNext(ticket -> {
+                            assertNull(ticket.operationHash());
+                            assertEquals(snapshot, ticket.snapshot());
+                        }))
+                        .then(db.sql("UPDATE arte_ai_action_configuration SET enabled = TRUE WHERE id = :id").bind("id", configurationId).then())
+                        .then(accept.doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code())))
+                        .then(tickets.find(owner, snapshot.snapshotId()).doOnNext(ticket -> {
+                            assertEquals(com.arte.ainew.spi.persistence.PreparedActionTicketStore.operationHash(context.idempotencyKey()), ticket.operationHash());
+                            assertNull(ticket.snapshot());
+                        }))
+                        .then(reads.findSnapshot(owner, snapshot.snapshotId()).switchIfEmpty(Mono.error(new AssertionError("Missing execution snapshot")))
+                                .doOnNext(stored -> assertEquals(snapshot, stored)))
+                        .then(accept.doOnNext(result -> assertEquals(StoreOutcome.Code.REPLAYED, result.code())))
+                        .then(Mono.error(new IllegalStateException("template trial action admission fixture rollback")))).block(FIXTURE_DEADLINE));
+        assertEquals("template trial action admission fixture rollback", rollback.getMessage());
+        assertEquals(2, attempts.get());
+        assertNull(admission.findAccepted(owner, capability.id(), context.idempotencyKey()).block(DEADLINE));
+        assertNull(tickets.find(owner, snapshot.snapshotId()).block(DEADLINE));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"standalone", "legacy-chat", "registered-chat"})
     void generationAdmissionCommitsSnapshotReceiptEventsAndDispatchAtomically(String scenario) {

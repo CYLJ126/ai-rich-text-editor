@@ -19,7 +19,9 @@ import java.time.Instant;
 import java.util.List;
 
 import static com.arte.ainew.spi.persistence.PreparedActionTicketStore.ownerHash;
+import static com.arte.ainew.spi.persistence.PreparedActionTicketStore.operationHash;
 import static com.arte.core.enums.ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID;
+import static com.arte.core.enums.ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT;
 
 /**
  * 使用 R2DBC 保存动作准备凭证，成对试用的两个凭证同时提交。
@@ -73,5 +75,26 @@ public final class R2dbcPreparedActionTicketStore implements PreparedActionTicke
             return new Ticket(JSON.readValue(row.get("plan_json", String.class), Plan.class), Instant.ofEpochMilli(row.get("expires_ms", Long.class)),
                     row.get("operation_hash", String.class), encoded == null ? null : codec.decode(encoded, ContextSnapshot.class));
         }).one();
+    }
+
+    @Override
+    public Mono<Void> claim(ExecutionOwner owner, String prepareId, String operationKey) {
+        String ownerKey = ownerHash(owner);
+        return transactions.requireWritable().then(database.sql("""
+                        SELECT expires_ms, operation_hash FROM arte_ai_action_preparation
+                        WHERE prepare_id = :id AND owner_hash = :owner FOR UPDATE
+                        """).bind("id", prepareId).bind("owner", ownerKey).map((row, metadata) -> {
+                    if (row.get("operation_hash", String.class) != null) throw new AdmissionException(AI_IDEMPOTENCY_CONFLICT);
+                    if (!Instant.ofEpochMilli(row.get("expires_ms", Long.class)).isAfter(clock.instant())) {
+                        throw new AdmissionException(AI_CONTEXT_EXPIRED_OR_INVALID);
+                    }
+                    return prepareId;
+                }).one().switchIfEmpty(Mono.error(() -> new AdmissionException(AI_CONTEXT_EXPIRED_OR_INVALID))))
+                .then(database.sql("""
+                        UPDATE arte_ai_action_preparation SET operation_hash = :operation, snapshot_json = NULL
+                        WHERE prepare_id = :id AND owner_hash = :owner AND operation_hash IS NULL
+                        """).bind("operation", operationHash(operationKey)).bind("id", prepareId).bind("owner", ownerKey)
+                        .fetch().rowsUpdated().filter(count -> count == 1)
+                        .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_IDEMPOTENCY_CONFLICT)))).then();
     }
 }

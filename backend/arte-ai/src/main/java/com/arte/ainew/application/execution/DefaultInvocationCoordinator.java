@@ -58,6 +58,13 @@ public final class DefaultInvocationCoordinator implements InvocationCoordinator
     }
 
     @Override
+    public Mono<AcceptedExecution> submitPreparedActionReactive(InvocationSubmission<?> submission, java.util.function.Supplier<Mono<Void>> claim) {
+        if (generationDispatcher == null)
+            return Mono.error(new AdmissionException(ResultCodeEnum.AI_UNSUPPORTED_CAPABILITY));
+        return admissionInvocationCoordinator.submitPreparedActionReactive(submission, claim);
+    }
+
+    @Override
     public Mono<Void> dispatch(OutboxMessage message, ExecutionRuntimeContext runtime) {
         boolean tool = message.workClass() == OutboxMessage.WorkClass.TOOL_SHORT || message.workClass() == OutboxMessage.WorkClass.TOOL_LONG;
         var loading = tool ? ToolObservation.mono(ToolObservation.Stage.DISPATCH_ROUTING, runtime.execution(),

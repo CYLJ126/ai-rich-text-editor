@@ -6,6 +6,8 @@ import com.arte.ainew.context.ExecutionRuntimeContext;
 import com.arte.ainew.pojo.execution.*;
 import reactor.core.publisher.Mono;
 
+import java.util.function.Supplier;
+
 /**
  * 执行协调器
  * <p>
@@ -33,6 +35,10 @@ public interface InvocationCoordinator {
      */
     default Mono<AcceptedExecution> submitPreparedAction(InvocationSubmission<?> submission, Runnable claim) {
         return Mono.error(new UnsupportedOperationException("Prepared action admission unavailable"));
+    }
+
+    default Mono<AcceptedExecution> submitPreparedActionReactive(InvocationSubmission<?> submission, Supplier<Mono<Void>> claim) {
+        return Mono.error(new UnsupportedOperationException("Reactive prepared action admission unavailable"));
     }
 
     /**

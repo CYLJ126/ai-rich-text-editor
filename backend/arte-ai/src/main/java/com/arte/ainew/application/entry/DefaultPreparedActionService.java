@@ -453,7 +453,13 @@ public final class DefaultPreparedActionService implements PreparedActionService
                 || !plan.contentDigest().equals(snapshot.contentDigest())
                 || !plan.action().definitionRef().equals(snapshot.preparedAction()))
             return Mono.error(new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT));
-        return coordinator.submitPreparedAction(submission(plan, snapshot, fixed), () -> {
+        var submission = submission(plan, snapshot, fixed);
+        if (plan.trial() && reactiveTickets != null && configurations.hasReactiveLock()) {
+            return coordinator.submitPreparedActionReactive(submission, () ->
+                    configurations.requireEnabledInReactiveTransaction(owner, plan.action().definitionRef().id())
+                            .then(reactiveTickets.claim(owner, prepareId, fixed.idempotencyKey())));
+        }
+        return coordinator.submitPreparedAction(submission, () -> {
             requireCurrentTarget.run();
             if (!plan.repeat() && !plan.trial()) {
                 configurations.requireActiveInCurrentTransaction(owner, plan.action());

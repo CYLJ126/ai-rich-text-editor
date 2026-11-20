@@ -19,4 +19,9 @@ public interface GenerationAdmissionStore {
     Mono<Invocation> findAccepted(ExecutionOwner owner, String capabilityId, String idempotencyKey);
 
     Mono<StoreOutcome<Invocation>> accept(Accept command, ContextSnapshot snapshot, Supplier<Mono<Void>> authorization);
+
+    default Mono<StoreOutcome<Invocation>> acceptPrepared(Accept command, ContextSnapshot snapshot, Supplier<Mono<Void>> authorization,
+                                                          Supplier<Mono<Void>> claim) {
+        return Mono.error(new UnsupportedOperationException("Reactive prepared action admission unavailable"));
+    }
 }

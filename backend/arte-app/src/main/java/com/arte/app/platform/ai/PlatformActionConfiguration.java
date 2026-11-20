@@ -72,12 +72,14 @@ public class PlatformActionConfiguration {
                                                           @Qualifier("appDataSource") DataSource source,
                                                           @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
                                                           @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
-                                                          NewAiProperties properties) {
+                                                          NewAiProperties properties, ObjectProvider<R2dbcActionConfigurationStore> reactiveStore) {
         if (!"appDataSource".equals(properties.dataSourceBean()))
             throw new IllegalStateException("Action configuration requires appDataSource");
         var presets = java.util.stream.Stream.concat(definitions.orderedStream(),
                 registrations.orderedStream().map(WritingActionRegistration::preset)).toList();
-        return new ActionConfigurationService(presets, new JdbcActionConfigurationStore(source), transactions, scheduler);
+        var configuration = new ActionConfigurationService(presets, new JdbcActionConfigurationStore(source), transactions, scheduler);
+        var reactive = reactiveStore.getIfAvailable();
+        return reactive == null ? configuration : configuration.reactiveLock(reactive::lock);
     }
 
     @Bean

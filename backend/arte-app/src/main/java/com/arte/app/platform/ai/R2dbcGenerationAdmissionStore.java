@@ -76,6 +76,17 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
 
     @Override
     public Mono<StoreOutcome<Invocation>> accept(Accept command, ContextSnapshot snapshot, Supplier<Mono<Void>> authorization) {
+        return accept(command, snapshot, authorization, null);
+    }
+
+    @Override
+    public Mono<StoreOutcome<Invocation>> acceptPrepared(Accept command, ContextSnapshot snapshot, Supplier<Mono<Void>> authorization,
+                                                         Supplier<Mono<Void>> claim) {
+        return accept(command, snapshot, authorization, Objects.requireNonNull(claim, "claim"));
+    }
+
+    private Mono<StoreOutcome<Invocation>> accept(Accept command, ContextSnapshot snapshot, Supplier<Mono<Void>> authorization,
+                                                   Supplier<Mono<Void>> claim) {
         Objects.requireNonNull(authorization, "authorization");
         var candidate = command.invocation();
         var request = candidate.request();
@@ -87,16 +98,21 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
             require(request.kind() == CapabilityDescriptor.Kind.GENERATION && request.input() instanceof GenerationRequest
                     && context.parentExecutionId() == null && (candidate.conversation() != null || candidate.replacesInvocationId() == null),
                     INVALID_STATE);
+            var generation = (GenerationRequest) request.input();
             require(snapshot != null && snapshot.snapshotId().equals(candidate.contextSnapshotId())
-                    && snapshot.modelBinding().equals(request.binding()) && snapshot.preparedAction() == null
-                    && ((GenerationRequest) request.input()).messages().equals(snapshot.messages())
-                    && ((GenerationRequest) request.input()).sources().equals(snapshot.sources()), INVALID_STATE);
+                    && snapshot.modelBinding().equals(request.binding()) && (snapshot.preparedAction() == null) == (claim == null)
+                    && generation.messages().equals(snapshot.messages()) && generation.sources().equals(snapshot.sources()), INVALID_STATE);
+            if (claim != null) {
+                require(candidate.conversation() == null && snapshot.preparedAction().equals(generation.action())
+                        && !snapshot.sources().isEmpty() && generation.tools().isEmpty(), INVALID_STATE);
+            }
             return Mono.defer(authorization).then(outbox.lockKey(key("acceptance", scope, idempotency)))
                     .then(accepted(owner, request.capability().id(), context.idempotencyKey(), true)
                             .map(found -> {
                                 require(candidate.requestDigest().equals(found.requestDigest()), IDEMPOTENCY_CONFLICT);
                                 return StoreOutcome.replayed(found);
-                            }).switchIfEmpty(Mono.defer(() -> insert(command, snapshot, owner, scope, idempotency))));
+                            }).switchIfEmpty(Mono.defer(() -> (claim == null ? Mono.<Void>empty() : Mono.defer(claim))
+                                    .then(insert(command, snapshot, owner, scope, idempotency)))));
         })).onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 

@@ -23,6 +23,8 @@ public interface PreparedActionTicketStore {
 
     Mono<Ticket> find(ExecutionOwner owner, String prepareId);
 
+    Mono<Void> claim(ExecutionOwner owner, String prepareId, String operationKey);
+
     static String operationHash(String key) {
         return CanonicalJson.key("action-operation", key);
     }
