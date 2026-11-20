@@ -135,7 +135,7 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
 
                                     @Override
                                     public boolean supportsReactiveAdmission() {
-                                        return check.boundary() == Boundary.ADMISSION && reactiveDispatch != null
+                                        return (check.boundary() == Boundary.ADMISSION || check.boundary() == Boundary.TOOL_CHAT) && reactiveDispatch != null
                                                 && entitlement.source() == AiEntitlement.Source.DATABASE && entitlement.modelAccess() != null;
                                     }
 

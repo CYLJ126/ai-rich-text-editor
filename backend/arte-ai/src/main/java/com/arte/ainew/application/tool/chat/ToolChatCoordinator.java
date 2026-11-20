@@ -23,10 +23,12 @@ import com.arte.ainew.serialization.ToolCatalogDigests;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.ToolChatAccess;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
-import com.arte.ainew.spi.persistence.ToolAdmissionStore;
+import com.arte.ainew.spi.persistence.InvocationControlStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
+import com.arte.ainew.spi.persistence.ToolExecutionSnapshotReader;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
@@ -50,14 +52,15 @@ import static com.arte.ainew.pojo.tool.ToolChatRun.Phase.*;
 public final class ToolChatCoordinator {
 
     private final ToolChatRunStore runs;
-    private final ExecutionStore executions;
+    private final ExecutionLookupStore executions;
+    private final InvocationControlStore controls;
     private final ExecutionResultStore results;
     private final InvocationCoordinator invocations;
     private final ToolAdmissionService tools;
     private final ToolChatBudgetSelector budgets;
     private final AdmissionAuthorization authorization;
     private final ToolChatAccess access;
-    private final ToolAdmissionStore toolSnapshots;
+    private final ToolExecutionSnapshotReader toolSnapshots;
     private final NewAiProperties properties;
     private final Clock clock;
     private final Duration poll;
@@ -67,10 +70,20 @@ public final class ToolChatCoordinator {
 
     public ToolChatCoordinator(ToolChatRunStore runs, ExecutionStore executions, ExecutionResultStore results,
                                InvocationCoordinator invocations, ToolAdmissionService tools, ToolChatBudgetSelector budgets,
-                               AdmissionAuthorization authorization, ToolChatAccess access, ToolAdmissionStore toolSnapshots, NewAiProperties properties,
+                               AdmissionAuthorization authorization, ToolChatAccess access, ToolExecutionSnapshotReader toolSnapshots, NewAiProperties properties,
                                Clock clock, Duration poll, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard) {
+        this(runs, executions, results, invocations, tools, budgets, authorization, access, toolSnapshots, properties, clock, poll, policies, guard, null);
+    }
+
+    public ToolChatCoordinator(ToolChatRunStore runs, ExecutionLookupStore executions, ExecutionResultStore results,
+                               InvocationCoordinator invocations, ToolAdmissionService tools, ToolChatBudgetSelector budgets,
+                               AdmissionAuthorization authorization, ToolChatAccess access, ToolExecutionSnapshotReader toolSnapshots, NewAiProperties properties,
+                               Clock clock, Duration poll, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
+                               InvocationControlStore controls) {
+        if (controls == null && !(executions instanceof ExecutionStore)) throw new IllegalArgumentException("Run child control is required");
         this.runs = runs;
         this.executions = executions;
+        this.controls = controls;
         this.results = results;
         this.invocations = invocations;
         this.tools = tools;
@@ -403,7 +416,10 @@ public final class ToolChatCoordinator {
                     String key = CanonicalJson.key("tool-chat-stop-child-v1", run.runId(), id);
                     var control = new ExecutionControlRequest(key, id, key, ControlReceipt.Command.CANCEL);
                     // 受信基础设施传播根停止，不使用到期的用户执行凭据取得新的调用权限。
-                    return executions.requestControl(run.owner(), control, () -> verifyChild(fixed, step, child)).flatMap(ToolChatCoordinator::applied).then();
+                    Runnable guard = () -> verifyChild(fixed, step, child);
+                    var stopped = controls == null ? ((ExecutionStore) executions).requestControl(run.owner(), control, guard)
+                            : controls.requestControl(run.owner(), control, () -> Mono.fromRunnable(guard));
+                    return stopped.flatMap(ToolChatCoordinator::applied).then();
                 }))).then(advance(lease, run, fixed, state, FINISHED, run.checkpoint().roundIndex(), List.of(), null, error, permit));
     }
 

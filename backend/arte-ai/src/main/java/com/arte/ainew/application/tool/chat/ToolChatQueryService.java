@@ -13,7 +13,7 @@ import com.arte.ainew.pojo.tool.ToolChatLink;
 import com.arte.ainew.pojo.tool.ToolChatRun;
 import com.arte.ainew.pojo.tool.ToolChatRunEvent;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
-import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
 import com.arte.core.enums.ResultCodeEnum;
 import reactor.core.publisher.Mono;
@@ -31,11 +31,11 @@ public final class ToolChatQueryService {
     private final ToolChatRunStore runs;
     private final ConversationService conversations;
     private final AdmissionAuthorization authorization;
-    private final ExecutionStore executions;
+    private final ExecutionLookupStore executions;
     private final ExecutionResultStore results;
 
     public ToolChatQueryService(ToolChatRunStore runs, ConversationService conversations, AdmissionAuthorization authorization,
-                                ExecutionStore executions, ExecutionResultStore results) {
+                                ExecutionLookupStore executions, ExecutionResultStore results) {
         this.runs = runs;
         this.conversations = conversations;
         this.authorization = authorization;

@@ -5806,7 +5806,7 @@ class R2dbcMySqlIT {
         String subject = principal.subjectId();
         var scope = new Scope(RUN + "-model-eligibility-t", RUN + "-model-eligibility-w");
         var actor = new ExecutionContext(RUN + "-eligible-model", RUN, new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(),
-                Set.of("ai:invoke"), RUN), Instant.now().plusSeconds(90), null, RUN + "-model-budget", RUN, RUN + "-eligible-op");
+                Set.of("ai:invoke"), RUN), Instant.now().plus(Duration.ofMinutes(10)), null, RUN + "-model-budget", RUN, RUN + "-eligible-op");
         var ref = new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.MODEL, RUN + "-model");
         String family = DefaultModelPublicationService.family(ref);
         var template = new ConnectionDefinition(new DefinitionRef("connection", RUN + "-template", "1"), "deepseek",
@@ -8047,7 +8047,8 @@ class R2dbcMySqlIT {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var props = newAiExecutionProperties();
         var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, new R2dbcExecutionOutboxStore(db, transactions, budgets, props), budgets, props);
-        var runtime = new NewAiProperties(true, "appDataSource", actor.releaseRef(), null, null);
+        var runtime = new NewAiProperties(true, "appDataSource", actor.releaseRef(), null,
+                new NewAiProperties.Limits(65_536, 4096, 1_048_576, Duration.ofMinutes(10), Duration.ofMinutes(15)));
         var admission = new AdmissionAuthorization((name, tenant, workspace, scopes) ->
                 Mono.error(new AssertionError("Expected directly locked authority")), Clock.systemUTC(),
                 org.mockito.Mockito.mock(AiControlConfigurationSource.class), Schedulers.immediate(), null);
@@ -8064,11 +8065,18 @@ class R2dbcMySqlIT {
         var now = Instant.now();
         var snapshot = new ContextSnapshot(RUN + "-native-dispatch-input", null, binding.definition(), messages, List.of(),
                 new ContextBudget(4096, 1024, 128, 0), TextInputs.estimatedTokens(messages), true, TextInputs.TOKENIZER, List.of(),
-                TextInputs.contentDigest(messages), now, now.plusSeconds(90));
+                TextInputs.contentDigest(messages), now, actor.deadline());
         var input = new GenerationRequest(messages, new GenerationOptions(128, null, null, List.of()), List.of(), new GenerationRequest.TextOutput());
         var request = new InvocationRequest<>(binding.capability().definition(), binding.definition(), CapabilityDescriptor.Kind.GENERATION, input,
                 new ExecutionOptions(actor.deadline(), 1, 4096, 0, 0), actor);
         var check = new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, null, AiAdmissionAuthorizationGuard.Boundary.DISPATCH);
+        var runActor = new ExecutionContext(actor.executionId() + "-root", actor.traceId(), actor.authorization(), actor.deadline(),
+                null, null, actor.releaseRef(), actor.idempotencyKey());
+        var runRequest = new InvocationRequest<>(request.capability(), request.binding(), request.kind(), input, request.options(), runActor);
+        var runCheck = new AiAdmissionAuthorizationGuard.Check(runRequest, binding, snapshot, null,
+                AiAdmissionAuthorizationGuard.Boundary.TOOL_CHAT, actor.budgetRef());
+        var invalidRunBudget = new AiAdmissionAuthorizationGuard.Check(runRequest, binding, snapshot, null,
+                AiAdmissionAuthorizationGuard.Boundary.TOOL_CHAT, RUN + "-missing-budget");
         var attemptId = RUN + "-native-dispatch-attempt";
         var invocation = new Invocation(request, "1".repeat(64), null, snapshot.snapshotId(), null, Invocation.State.RUNNING, 1, attemptId, null, null, now, now);
         var invocationReads = org.mockito.Mockito.mock(ExecutionReadStore.class);
@@ -8084,7 +8092,7 @@ class R2dbcMySqlIT {
         var zero = new Money(BigDecimal.ZERO, quote.currency());
         var budget = new ControlConfiguration.Budget(actor.budgetRef(), owner, quote, rate.definition());
         var account = new BudgetCommands.Account(actor.budgetRef(), owner, quote, zero, zero, rate.definition(), 0);
-        var attempt = new Attempt(attemptId, actor.executionId(), 1, RUN, 1, now.plusSeconds(90), 0,
+        var attempt = new Attempt(attemptId, actor.executionId(), 1, RUN, 1, actor.deadline(), 0,
                 Attempt.State.CREATED, Attempt.Dispatch.NOT_STARTED, null, null, Usage.unknown(), null, now, now);
         String invocationKey = CanonicalJson.key(actor.executionId());
         return scopeSql(scope, """
@@ -8103,6 +8111,13 @@ class R2dbcMySqlIT {
                         .bind("id", CanonicalJson.key(account.budgetRef())).bind("owner", ownerKey).bind("data", codec.encode(account)).then())
                 .then(nativeGuard.require(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, null,
                         AiAdmissionAuthorizationGuard.Boundary.ADMISSION), entitlement))
+                .then(nativeGuard.require(runCheck, entitlement))
+                .then(nativeGuard.require(invalidRunBudget, entitlement)
+                        .then(Mono.<Void>error(new AssertionError("Missing Run model budget was accepted")))
+                        .onErrorResume(AdmissionException.class, denied -> {
+                            assertEquals(com.arte.core.enums.ResultCodeEnum.AI_BUDGET_NOT_AVAILABLE, denied.getResultCode());
+                            return Mono.empty();
+                        }))
                 .then(budgets.reserve(new BudgetCommands.Reserve(ExecutionCommands.Guard.from(owner, invocation, attempt),
                         RUN + "-native-dispatch-hold", quote, rate.definition(), Duration.ofMinutes(1))))
                 .doOnNext(reserved -> assertEquals(StoreOutcome.Code.APPLIED, reserved.code()))

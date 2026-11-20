@@ -28,7 +28,7 @@ import com.arte.ainew.spi.auth.ToolManagementAccess;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.AiResourceEntitlementService;
 import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.persistence.AdmissionCatalogStore;
+import com.arte.ainew.spi.persistence.ConversationStateStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.Scope;
@@ -51,7 +51,7 @@ public final class ToolChatService {
 
     private final ToolChatRunStore runs;
     private final ConversationService conversations;
-    private final AdmissionCatalogStore catalogStore;
+    private final ConversationStateStore states;
     private final AiResourceEntitlementService entitlements;
     private final ContextService contexts;
     private final ToolSetService sets;
@@ -64,13 +64,13 @@ public final class ToolChatService {
     private final AiExecutionPolicyProvider policies;
     private final AiAdmissionAuthorizationGuard modelGuard;
 
-    public ToolChatService(ToolChatRunStore runs, ConversationService conversations, AdmissionCatalogStore catalogStore,
+    public ToolChatService(ToolChatRunStore runs, ConversationService conversations, ConversationStateStore states,
                            AiResourceEntitlementService entitlements, ContextService contexts, ToolSetService sets, ToolChatBudgetSelector budgets,
                            AdmissionAuthorization authorization, ToolChatAccess access, NewAiProperties properties, Clock clock,
                            Supplier<ModelGateway> gateway, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard) {
         this.runs = runs;
         this.conversations = conversations;
-        this.catalogStore = catalogStore;
+        this.states = states;
         this.entitlements = entitlements;
         this.contexts = contexts;
         this.sets = sets;
@@ -161,7 +161,7 @@ public final class ToolChatService {
     }
 
     public Mono<AcceptedExecution> submitPrepared(ToolChatSubmission input, ToolChatRunSnapshot fixed, String turnId, ExecutionContext current) {
-        return catalogStore.nextTurnSequence(ExecutionOwners.from(current), input.conversationId())
+        return states.nextTurnSequence(ExecutionOwners.from(current), input.conversationId())
                 .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND)))
                 .flatMap(sequence -> commit(fixed, input.conversationId(), turnId, sequence, input.expectedVersion(), current));
     }

@@ -248,8 +248,12 @@ public final class R2dbcModelDispatchControl {
         }
 
         BudgetDefinition requireBudget(ExecutionContext context, DefinitionRef expectedRate, List<ControlConfiguration.Rate> rates) {
+            return requireBudget(context, context.budgetRef(), expectedRate, rates);
+        }
+
+        BudgetDefinition requireBudget(ExecutionContext context, String budgetRef, DefinitionRef expectedRate, List<ControlConfiguration.Rate> rates) {
             var activeRefs = activeBudgetRefs();
-            var budget = definitions.stream().filter(definition -> definition.budgetRef().equals(context.budgetRef()) && activeRefs.contains(definition.budgetRef()))
+            var budget = definitions.stream().filter(definition -> definition.budgetRef().equals(budgetRef) && activeRefs.contains(definition.budgetRef()))
                     .findFirst().orElseThrow(() -> new AdmissionException(ResultCodeEnum.AI_BUDGET_NOT_AVAILABLE));
             if (!budget.rate().equals(expectedRate) || !budget.owner().equals(ExecutionOwners.from(context))
                     || rates.stream().noneMatch(rate -> rate.definition().equals(expectedRate) && rate.currency().equals(budget.limit().currency()))) {

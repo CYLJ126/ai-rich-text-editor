@@ -16,7 +16,7 @@ import com.arte.ainew.spi.conversation.ConversationArchiveReader;
 import com.arte.ainew.spi.conversation.ConversationContentVisibility;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
-import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -61,7 +61,7 @@ public class NewAiToolChatConfiguration {
     ToolChatQueryService toolChatQueryService(ToolChatRunStore runs,
                                               ConversationService conversations,
                                               AdmissionAuthorization authorization,
-                                              ExecutionStore executions, ExecutionResultStore results) {
+                                              ExecutionLookupStore executions, ExecutionResultStore results) {
         return new ToolChatQueryService(runs, conversations, authorization, executions, results);
     }
 

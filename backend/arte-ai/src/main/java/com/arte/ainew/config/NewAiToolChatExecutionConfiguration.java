@@ -7,16 +7,18 @@ import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.execution.GenerationDispatcher;
 import com.arte.ainew.application.tool.admission.ToolAdmissionService;
 import com.arte.ainew.application.tool.chat.*;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.ToolChatAccess;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.AiResourceEntitlementService;
 import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ainew.spi.persistence.ConversationStateStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
-import com.arte.ainew.spi.persistence.ToolAdmissionStore;
+import com.arte.ainew.spi.persistence.ExecutionResultStore;
+import com.arte.ainew.spi.persistence.InvocationControlStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
+import com.arte.ainew.spi.persistence.ToolExecutionSnapshotReader;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -46,22 +48,24 @@ public class NewAiToolChatExecutionConfiguration {
     }
 
     @Bean
-    ToolChatService toolChatService(ToolChatRunStore runs, ConversationService conversations, MybatisExecutionPersistence executions,
+    ToolChatService toolChatService(ToolChatRunStore runs, ConversationService conversations, ConversationStateStore states,
                                     AiResourceEntitlementService entitlements, ContextService contexts, ToolSetService sets, ToolChatBudgetSelector budgets,
                                     AdmissionAuthorization authorization, ToolChatAccess access, NewAiProperties properties,
                                     @Qualifier("newAiClock") Clock clock, ObjectProvider<ModelGateway> gateways, AiExecutionPolicyProvider policies,
                                     AiAdmissionAuthorizationGuard guard) {
-        return new ToolChatService(runs, conversations, executions, entitlements, contexts, sets, budgets, authorization, access, properties, clock, gateways::getIfAvailable, policies, guard);
+        return new ToolChatService(runs, conversations, states, entitlements, contexts, sets, budgets, authorization, access, properties, clock, gateways::getIfAvailable, policies, guard);
     }
 
     @Bean
-    ToolChatCoordinator toolChatCoordinator(ToolChatRunStore runs, MybatisExecutionPersistence executions, MybatisPayloadPersistence results,
+    ToolChatCoordinator toolChatCoordinator(ToolChatRunStore runs, ExecutionLookupStore executions, ExecutionResultStore results,
                                             InvocationCoordinator invocations, ToolAdmissionService tools, ToolChatBudgetSelector budgets,
-                                            AdmissionAuthorization authorization, ToolChatAccess access, ToolAdmissionStore toolSnapshots,
+                                            AdmissionAuthorization authorization, ToolChatAccess access, ToolExecutionSnapshotReader toolSnapshots,
                                             NewAiProperties properties, @Qualifier("newAiClock") Clock clock, NewAiToolChatProperties chat,
-                                            GenerationDispatcher generation, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard) {
+                                            GenerationDispatcher generation, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
+                                            ObjectProvider<InvocationControlStore> controls) {
         generation.toolChats(runs);
-        return new ToolChatCoordinator(runs, executions, results, invocations, tools, budgets, authorization, access, toolSnapshots, properties, clock, chat.pollInterval(), policies, guard);
+        return new ToolChatCoordinator(runs, executions, results, invocations, tools, budgets, authorization, access, toolSnapshots,
+                properties, clock, chat.pollInterval(), policies, guard, controls.getIfAvailable());
     }
 
     @Bean

@@ -68,7 +68,7 @@ public final class R2dbcGenerationDispatchAuthorization implements ReactiveDispa
         return Mono.defer(() -> {
             var request = check.request();
             var context = request.context();
-            if ((check.boundary() != Boundary.DISPATCH && check.boundary() != Boundary.ADMISSION)
+            if ((check.boundary() != Boundary.DISPATCH && check.boundary() != Boundary.ADMISSION && check.boundary() != Boundary.TOOL_CHAT)
                     || check.snapshot() == null || expected.source() != AiEntitlement.Source.DATABASE
                     || expected.modelAccess() == null || !expected.executionOwner().equals(ExecutionOwners.from(context))
                     || !check.binding().equals(expected.binding()) || !context.releaseRef().equals(expected.releaseRef())
@@ -80,7 +80,7 @@ public final class R2dbcGenerationDispatchAuthorization implements ReactiveDispa
                             var configuration = configuration(context, control, model.selectedPublications());
                             authorization.requireConfigurationScope(configuration, context, AdmissionAuthorization.INVOKE);
                             ControlDefinitionChecks.validate(configuration);
-                            control.requireBudget(context, check.binding().rate(), configuration.rates());
+                            control.requireBudget(context, check.budgetRef(), check.binding().rate(), configuration.rates());
                             var spend = request.options().spendLimit();
                             if (spend != null && (spend.egressRevision() != model.egress().version()
                                     || !HttpEgressPolicy.allows(model.egress().origins().stream().map(URI::create).toList(), expected.connection().endpoint()))) {
