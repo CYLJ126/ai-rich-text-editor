@@ -426,6 +426,7 @@ import org.springframework.transaction.support.DefaultTransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.BaseSubscriber;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 import reactor.core.scheduler.Scheduler;
@@ -12430,7 +12431,7 @@ class R2dbcMySqlIT {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"before", "unknown", "partial", "success", "cancel-wins", "completion-wins", "paid-stop-first", "paid-terminal-first"})
+    @ValueSource(strings = {"before", "unknown", "partial", "success", "cancel-wins", "completion-wins", "paid-stop-first", "paid-terminal-first", "slow-watch"})
     void modelCompletionPreservesDurableEvidenceConversationAndReplay(String path) {
         var codec = new JacksonExecutionRecordCodec();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
@@ -12450,7 +12451,8 @@ class R2dbcMySqlIT {
         boolean cancellationWins = path.equals("cancel-wins");
         boolean completionWins = path.equals("completion-wins");
         boolean before = path.equals("before") || cancellationWins;
-        boolean success = path.equals("success") || completionWins;
+        boolean slowWatch = path.equals("slow-watch");
+        boolean success = path.equals("success") || completionWins || slowWatch;
         boolean partial = path.equals("partial");
         boolean paid = path.startsWith("paid-");
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
@@ -12577,7 +12579,9 @@ class R2dbcMySqlIT {
             assertEquals(success ? 2L : 0L, countOrganizationRows("arte_ai_event", "invocation_key", executionKey));
             assertEquals(executionKey, db.sql("SELECT active_invocation FROM arte_ai_conversation WHERE id_key = :id")
                     .bind("id", conversationKey).mapValue(String.class).one().block(DEADLINE));
-            var completed = write.block(DEADLINE).value();
+            var completed = slowWatch
+                    ? completeWhileWatchHasNoDemand(owner, invocation, attempt, codec, events, reactiveResults, write)
+                    : write.block(DEADLINE).value();
             assertEquals(state, completed.state());
             assertEquals(ref, completed.result());
             assertEquals(completed, legacy.find(owner, execution).block(DEADLINE));
@@ -12616,6 +12620,69 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_conversation_message_fact WHERE conversation_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private static Invocation completeWhileWatchHasNoDemand(
+            ExecutionOwner owner, Invocation running, Attempt heldAttempt, JacksonExecutionRecordCodec codec,
+            R2dbcExecutionEventStore events, R2dbcExecutionResultStore results, Mono<StoreOutcome<Invocation>> write) {
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
+        var authorization = org.mockito.Mockito.mock(AdmissionAuthorization.class);
+        org.mockito.Mockito.when(authorization.require(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq(AdmissionAuthorization.READ)))
+                .thenAnswer(call -> Mono.just(call.getArgument(0)));
+        org.mockito.Mockito.when(authorization.readInvocation(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(call -> Mono.just(call.getArgument(0)));
+        var clock = Clock.systemUTC();
+        var service = new DefaultExecutionEventService(authorization, reads, events, results, new LocalExecutionEventNotifier(), clock);
+        var authority = new ExecutionAuthorization(running.request().context().authorization().principal(), owner.tenantId(),
+                owner.workspaceId(), Set.of(AdmissionAuthorization.READ), RUN);
+        var execution = heldAttempt.invocationId();
+        var watch = new ExecutionContext(execution, RUN, authority, clock.instant().plusSeconds(3), null, null, RUN, null);
+        var first = Sinks.<Long>one();
+        var stopped = Sinks.<Integer>one();
+        var received = new AtomicInteger();
+        var slow = new BaseSubscriber<ExecutionEvent<?>>() {
+            @Override
+            protected void hookOnSubscribe(org.reactivestreams.Subscription subscription) {
+                request(1);
+            }
+
+            @Override
+            protected void hookOnNext(ExecutionEvent<?> event) {
+                received.incrementAndGet();
+                first.tryEmitValue(event.sequence());
+            }
+
+            @Override
+            protected void hookOnError(Throwable failure) {
+                first.tryEmitError(failure);
+                stopped.tryEmitError(failure);
+            }
+
+            @Override
+            protected void hookOnComplete() {
+                stopped.tryEmitValue(received.get());
+            }
+        };
+        service.watch(new ExecutionEvent.Cursor(execution, 0), watch).subscribe(slow);
+        try {
+            assertEquals(1L, first.asMono().block(DEADLINE));
+            assertEquals(running, reads.find(owner, execution).block(DEADLINE));
+            assertEquals(heldAttempt, reads.findAttempt(owner, execution, heldAttempt.attemptId()).block(DEADLINE));
+            var outcome = write.block(DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, outcome.code());
+            assertEquals(1, stopped.asMono().block(DEADLINE));
+
+            var resumed = new ExecutionContext(execution, RUN, authority, clock.instant().plusSeconds(3), null, null, RUN, null);
+            var cursor = new ExecutionEvent.Cursor(execution, 1);
+            var replay = service.watch(cursor, resumed).collectList().block(DEADLINE);
+            assertEquals(List.of(2L, 3L), replay.stream().map(ExecutionEvent::sequence).toList());
+            assertEquals(events.replay(owner, cursor, 64).block(DEADLINE).value().events(), replay);
+            assertEquals(outcome.value(), reads.find(owner, execution).block(DEADLINE));
+            return outcome.value();
+        } finally {
+            slow.dispose();
         }
     }
 
