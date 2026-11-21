@@ -60,6 +60,24 @@ public class ArticlePersistenceConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(prefix = "arte.article", name = {"writing.enabled", "organization.enabled", "collaboration.enabled", "search.enabled"},
+            havingValue = "true")
+    ConnectionFactoryInitializer articleSearchSchemaCheck(ConnectionFactory connectionFactory,
+                                                          @Value("${arte.article.search.elasticsearch.enabled:false}") boolean semantic) {
+        var initializer = new ConnectionFactoryInitializer();
+        initializer.setConnectionFactory(connectionFactory);
+        initializer.setDatabasePopulator(connection -> Flux.just(
+                        "SELECT fencing, applied_version FROM arte_article_search_work WHERE 1 = 0",
+                        "SELECT active_generation, build_generation FROM arte_article_search_scope WHERE 1 = 0",
+                        "SELECT sequence_no, kind FROM arte_article_notice WHERE 1 = 0")
+                .concatMap(sql -> probe(connection, sql), 1)
+                .then(Mono.defer(() -> semantic
+                        ? probe(connection, "SELECT applied_model, applied_version, applied_fence, cleanup_pending FROM arte_article_semantic_work WHERE 1 = 0")
+                        : Mono.empty())));
+        return initializer;
+    }
+
+    @Bean
     @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled", "arte.ai-new.enabled",
             "arte.ai-new-execution.enabled", "arte.ai-new-action.enabled"}, havingValue = "true")
     public ConnectionFactoryInitializer articleCanvasAiSchemaCheck(ConnectionFactory connectionFactory, R2dbcArticleCanvasAiHistory canvas,

@@ -1739,6 +1739,10 @@ class R2dbcMySqlIT {
 
     @Test
     void articleIncrementalProjectionKeepsSourceSnapshotAndLeaseFence() {
+        org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer schema =
+                ReflectionTestUtils.invokeMethod(new com.arte.app.platform.article.ArticlePersistenceConfiguration(),
+                        "articleSearchSchemaCheck", factory, true);
+        schema.afterPropertiesSet();
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
         var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);

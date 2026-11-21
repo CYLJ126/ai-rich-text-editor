@@ -24,8 +24,14 @@ public final class ArticleSemanticStore {
     private final JdbcTemplate jdbc;
 
     public ArticleSemanticStore(ArticlePersistenceContext context) {
+        this(context, true);
+    }
+
+    public ArticleSemanticStore(ArticlePersistenceContext context, boolean verifySchema) {
         jdbc = new JdbcTemplate(context.dataSource());
-        jdbc.queryForList("SELECT applied_model,applied_version,applied_fence,cleanup_pending FROM arte_article_semantic_work WHERE 1=0");
+        if (verifySchema) {
+            jdbc.queryForList("SELECT applied_model,applied_version,applied_fence,cleanup_pending FROM arte_article_semantic_work WHERE 1=0");
+        }
     }
 
     public record Work(Target target, long version, long fence, int attempts) {}

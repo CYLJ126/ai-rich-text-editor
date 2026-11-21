@@ -45,8 +45,9 @@ class ArticleSearchConfiguration {
         }
 
         @Bean
-        ArticleSemanticStore articleSemanticStore(ArticlePersistenceContext context) {
-            return new ArticleSemanticStore(context);
+        ArticleSemanticStore articleSemanticStore(ArticlePersistenceContext context,
+                                                    ObjectProvider<ArticleSemanticProjection.ReactiveState> reactiveState) {
+            return new ArticleSemanticStore(context, reactiveState.getIfAvailable() == null);
         }
 
         @Bean
@@ -77,9 +78,10 @@ class ArticleSearchConfiguration {
     }
 
     @Bean
-    ArticleSearchStore articleSearchStore(ArticlePersistenceContext context, ObjectProvider<ArticleSemanticStore> semantic) {
+    ArticleSearchStore articleSearchStore(ArticlePersistenceContext context, ObjectProvider<ArticleSemanticStore> semantic,
+                                          ObjectProvider<ArticleWritingQueries> queries) {
         ArticleSearchStore store = new ArticleSearchStore(context, semantic.getIfAvailable());
-        store.verifySchema();
+        if (queries.getIfAvailable() == null) store.verifySchema();
         return store;
     }
 
