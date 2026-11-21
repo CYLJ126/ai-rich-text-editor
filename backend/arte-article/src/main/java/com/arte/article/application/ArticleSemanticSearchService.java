@@ -8,6 +8,8 @@ import com.arte.article.contract.ArticleSearch.Mode;
 import com.arte.article.contract.ArticleSearch.Query;
 import com.arte.article.contract.ArticleSearch.Results;
 import com.arte.article.contract.ArticleWriting.Summary;
+import com.arte.article.contract.ArticleWriting.Metadata;
+import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleJdbcStore.Cursor;
@@ -30,9 +32,14 @@ import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.*;
 import java.util.function.Function;
+import java.util.function.BooleanSupplier;
+import java.util.concurrent.Callable;
 
 import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
@@ -100,18 +107,8 @@ public final class ArticleSemanticSearchService {
     Results query(TrustedActor actor, Query query) {
         List<Scope> scopes = query.workspaceFilters();
         String tag = query.tag() == null ? null : ArticleOrganizationService.normalizeTag(query.tag());
-        String subject = actor.principal().subjectId();
-        List<String> fields = new ArrayList<>(List.of("article-search", subject, projection.model().key(), query.mode().name(),
-                query.keyword(), query.view().name(), tag == null ? "" : tag, Integer.toString(query.limit())));
-        if (query.filters() != null) fields.add(query.filters().cursorDigest());
-        if (query.titleOnly()) fields.add("title-only");
-        ArticleTagAdapter.appendFilterIdentity(fields, query.tagSelection());
-        String binding = ContentDigests.key(fields.toArray(String[]::new));
-        String encodedCursor = query.cursor();
-        if (encodedCursor != null && !encodedCursor.startsWith("s.")) {
-            throw new IllegalArgumentException("invalid article search cursor");
-        }
-        ScoreCursor cursor = encodedCursor == null ? null : cursors.decodeScore(encodedCursor.substring(2), binding, scopes);
+        String binding = scoreBinding(actor.principal().subjectId(), query);
+        ScoreCursor cursor = scoreCursor(query, binding);
 
         if (query.tagSelection() != null) tx.readOnly(() -> {
             ArticleTagAdapter.requireFilter(articles, authorization, actor, query.tagSelection());
@@ -129,13 +126,132 @@ public final class ArticleSemanticSearchService {
                         ? recallWithinScope(actor, query, tag, text, vectors)
                         : recallPassages(query, null, query.mode() == Mode.INDEXED ? null : projection.queryVector(query.keyword()), text, vectors);
             }
-            if (query.mode() != Mode.SEMANTIC) limited |= recallTitles(query, titleHits);
+            if (query.mode() != Mode.SEMANTIC) limited |= recallTitles(query, titleHits, () -> articles.publicTags());
         } catch (IllegalStateException | IllegalArgumentException failure) {
             LOG.debug("Article search unavailable ({})", failure.getClass().getSimpleName());
             throw new ArticleFailure(INDEX_NOT_READY);
         }
         boolean scanLimited = limited;
         return tx.readOnly(() -> results(actor, query, tag, cursor, binding, text, vectors, titleHits, scanLimited));
+    }
+
+    private String scoreBinding(String subject, Query query) {
+        String tag = query.tag() == null ? "" : ArticleOrganizationService.normalizeTag(query.tag());
+        List<String> fields = new ArrayList<>(List.of("article-search", subject, projection.model().key(), query.mode().name(),
+                query.keyword(), query.view().name(), tag, Integer.toString(query.limit())));
+        if (query.filters() != null) fields.add(query.filters().cursorDigest());
+        if (query.titleOnly()) fields.add("title-only");
+        ArticleTagAdapter.appendFilterIdentity(fields, query.tagSelection());
+        return ContentDigests.key(fields.toArray(String[]::new));
+    }
+
+    private ScoreCursor scoreCursor(Query query, String binding) {
+        String cursor = query.cursor();
+        if (cursor != null && !cursor.startsWith("s.")) throw new IllegalArgumentException("invalid article search cursor");
+        return cursor == null ? null : cursors.decodeScore(cursor.substring(2), binding, query.workspaceFilters());
+    }
+
+    /**
+     * 私有索引候选的数据库资格与固定正文，绑定当前搜索主体及过滤条件。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:20 ✾
+     */
+    public interface IndexedFacts {
+        boolean publicTags();
+
+        Mono<Void> validateFilters();
+
+        Flux<List<String>> visibleScopeBatches(int size);
+
+        Mono<Results> verify(Set<Target> targets, String model, Function<VerifiedIndex, Mono<Results>> query);
+    }
+
+    /**
+     * 当前数据库快照中的正文、状态与索引代次。正文按实际匹配按需读取。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:20 ✾
+     */
+    public record VerifiedIndex(Map<Target, Summary> articles, Map<String, Applied> applied,
+                                Map<Scope, String> generations, Function<Summary, Mono<IndexedRevision>> revision) {
+    }
+
+    /**
+     * 通过过滤条件复核的固定修订。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:20 ✾
+     */
+    public record IndexedRevision(Metadata metadata, Document document) {
+    }
+
+    public Mono<Results> queryIndexed(String subject, Query query, IndexedFacts facts) {
+        return Mono.defer(() -> {
+            if ((query.mode() == Mode.SEMANTIC || query.mode() == Mode.HYBRID) && !semanticAvailable())
+                return Mono.error(new ArticleFailure(INDEX_NOT_READY));
+            var binding = scoreBinding(subject, query);
+            var cursor = scoreCursor(query, binding);
+            Map<Version, Hit> text = new HashMap<>();
+            Map<Version, Hit> vectors = new HashMap<>();
+            List<TitleHit> titleHits = new ArrayList<>();
+            return facts.validateFilters().then(Mono.defer(() -> recallIndexed(query, facts, text, vectors)))
+                    .flatMap(limited -> query.mode() == Mode.SEMANTIC ? Mono.just(limited)
+                            : indexOperation(() -> recallTitles(query, titleHits, facts::publicTags) || limited))
+                    .flatMap(limited -> {
+                        Set<Target> targets = new HashSet<>();
+                        text.values().forEach(hit -> targets.add(hit.target()));
+                        vectors.values().forEach(hit -> targets.add(hit.target()));
+                        titleHits.forEach(hit -> targets.add(hit.target()));
+                        return facts.verify(targets, projection.model().key(), verified -> {
+                            var ranked = rank(query.mode(), current(text.values(), verified.articles(), verified.applied()),
+                                    current(vectors.values(), verified.articles(), verified.applied()), titleHits, verified.articles(),
+                                    scope -> verified.generations().getOrDefault(scope, ArticleSearchStore.INITIAL_GENERATION));
+                            return Flux.fromIterable(ranked).filter(hit -> after(hit, cursor)).concatMap(hit ->
+                                            verified.revision().apply(verified.articles().get(hit.target()))
+                                                    .publishOn(Schedulers.boundedElastic()).mapNotNull(revision ->
+                                                            renderCurrent(verified.articles().get(hit.target()), hit.passage(), query,
+                                                                    revision.metadata(), revision.document()))
+                                                    .map(match -> Map.entry(hit, match)), 1)
+                                    .take(query.limit() + 1L).collectList().map(matches -> {
+                                        boolean more = matches.size() > query.limit();
+                                        var page = matches.subList(0, Math.min(query.limit(), matches.size()));
+                                        String next = null;
+                                        if (more) {
+                                            var last = page.getLast().getKey();
+                                            next = "s." + cursors.encodeScore(new ScoreCursor(last.score(), last.target().articleId()),
+                                                    binding, query.workspaceFilters());
+                                        }
+                                        return new Results(page.stream().map(Map.Entry::getValue).toList(), next, limited, query.mode());
+                                    });
+                        });
+                    });
+        });
+    }
+
+    private Mono<Boolean> recallIndexed(Query query, IndexedFacts facts, Map<Version, Hit> text, Map<Version, Hit> vectors) {
+        if (query.titleOnly()) return Mono.just(false);
+        var filters = query.filters();
+        boolean scoped = query.tagSelection() != null || query.tag() != null || filters != null
+                && (filters.catalogId() != null || filters.author() != null
+                || facts.publicTags() && (!filters.tagIds().isEmpty() || !filters.tagNames().isEmpty()));
+        var vector = query.mode() == Mode.INDEXED ? Mono.just(Optional.<float[]>empty())
+                : indexOperation(() -> Optional.of(projection.queryVector(query.keyword()))).cache();
+        if (!scoped) return vector.flatMap(queryVector -> indexOperation(() ->
+                recallPassages(query, null, queryVector.orElse(null), text, vectors)));
+        return facts.visibleScopeBatches(SCOPE_BATCH).filter(ids -> !ids.isEmpty()).concatMap(ids ->
+                vector.flatMap(queryVector -> indexOperation(() -> {
+                    boolean limited = recallPassages(query, ids, queryVector.orElse(null), text, vectors);
+                    limited |= keepBest(text);
+                    limited |= keepBest(vectors);
+                    return limited;
+                })), 1).reduce(false, (left, right) -> left || right);
+    }
+
+    private static <T> Mono<T> indexOperation(Callable<T> operation) {
+        return Mono.fromCallable(operation).subscribeOn(Schedulers.boundedElastic())
+                .onErrorMap(failure -> failure instanceof IllegalStateException || failure instanceof IllegalArgumentException,
+                        failure -> new ArticleFailure(INDEX_NOT_READY));
     }
 
     private boolean recallWithinScope(TrustedActor actor, Query query, String tag,
@@ -198,11 +314,11 @@ public final class ArticleSemanticSearchService {
         return true;
     }
 
-    private boolean recallTitles(Query query, List<TitleHit> hits) {
+    private boolean recallTitles(Query query, List<TitleHit> hits, BooleanSupplier publicTags) {
         if (titles == null) return false;
         Set<String> seen = new HashSet<>();
         var filters = query.filters();
-        if (filters != null && (!filters.tagIds().isEmpty() || !filters.tagNames().isEmpty()) && articles.publicTags()) {
+        if (filters != null && (!filters.tagIds().isEmpty() || !filters.tagNames().isEmpty()) && publicTags.getAsBoolean()) {
             filters = new com.arte.article.contract.ArticleSearch.Filters(filters.author(), filters.catalogId(),
                     filters.minCharacterCount(), filters.maxCharacterCount(), null, null,
                     filters.updatedFrom(), filters.updatedTo(), filters.createdFrom(), filters.createdTo());
@@ -230,7 +346,8 @@ public final class ArticleSemanticSearchService {
         Map<String, Applied> versions = ids.isEmpty() ? Map.of() : store.applied(projection.model().key(), ids);
         List<Hit> textHits = current(text.values(), allowed, versions);
         List<Hit> vectorHits = current(vectors.values(), allowed, versions);
-        List<Ranked> ranked = rank(query.mode(), textHits, vectorHits, titles, allowed);
+        List<Ranked> ranked = rank(query.mode(), textHits, vectorHits, titles, allowed,
+                scope -> search.generation(scope, false).view().activeGeneration());
         List<Match> matches = new ArrayList<>();
         Ranked last = null;
         boolean more = false;
@@ -256,7 +373,8 @@ public final class ArticleSemanticSearchService {
                 && new Applied(hit.version(), hit.fence()).equals(versions.get(hit.target().articleId()))).sorted(RANK).toList();
     }
 
-    private List<Ranked> rank(Mode mode, List<Hit> text, List<Hit> vectors, List<TitleHit> titles, Map<Target, Summary> allowed) {
+    private List<Ranked> rank(Mode mode, List<Hit> text, List<Hit> vectors, List<TitleHit> titles, Map<Target, Summary> allowed,
+                              Function<Scope, String> generations) {
         if (mode == Mode.SEMANTIC) {
             return vectors.stream().map(hit -> new Ranked(hit.target(), hit, hit.score())).toList();
         }
@@ -271,7 +389,7 @@ public final class ArticleSemanticSearchService {
                 .thenComparing(item -> item.target().articleId())).toList()) {
             Summary article = allowed.get(hit.target());
             if (article == null || article.revisionNo() != hit.revision()) continue;
-            String generation = active.computeIfAbsent(hit.target().scope(), scope -> search.generation(scope, false).view().activeGeneration());
+            String generation = active.computeIfAbsent(hit.target().scope(), generations);
             if (generation.equals(hit.generation()) && seen.add(hit.target())) {
                 scores.merge(hit.target(), 1.0 / (RRF_OFFSET + ++rank), Double::sum);
             }
@@ -293,13 +411,18 @@ public final class ArticleSemanticSearchService {
         ArticleJdbcStore.RevisionData revision = articles.revision(target, article.revisionNo()).orElse(null);
         if (revision == null) return null;
         if (query.filters() != null && !articles.matchesFacets(target, revision, query.filters())) return null;
-        Summary preview = article.withMetadata(revision.view().metadata());
+        return renderCurrent(article, hit, query, revision.view().metadata(), new Document(
+                revision.view().document().canonicalJson(), revision.digest(), revision.plainText()));
+    }
+
+    private Match renderCurrent(Summary article, Hit hit, Query query, Metadata metadata, Document document) {
+        Summary preview = article.withMetadata(metadata);
         if (hit == null) return new Match(preview, preview.summary(), null);
         if (query.mode() != Mode.SEMANTIC) {
-            var exact = ArticleSearchText.find(revision.view().document().canonicalJson(), query.keyword());
+            var exact = ArticleSearchText.find(document.json(), query.keyword());
             if (exact != null) return new Match(preview, exact.excerpt(), exact.nodeId());
         }
-        Chunk chunk = projection.chunks(target, revision).stream().filter(c -> c.id().equals(hit.chunkId())).findFirst().orElse(null);
+        Chunk chunk = projection.chunks(hit.target(), document).stream().filter(c -> c.id().equals(hit.chunkId())).findFirst().orElse(null);
         if (chunk == null || hit.from() < 0 || hit.to() <= hit.from() || hit.to() > chunk.text().length()) return null;
         String nodeId = chunk.sources().stream().filter(source -> source.textEnd() > hit.from() && source.textStart() < hit.to())
                 .map(TiptapJsonParser.SourceRange::nodeId).findFirst().orElse(null);

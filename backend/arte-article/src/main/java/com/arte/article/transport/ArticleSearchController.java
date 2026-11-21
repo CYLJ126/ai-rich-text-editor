@@ -31,15 +31,13 @@ public class ArticleSearchController {
 
     private final ArticleSearchService search;
     private final ArticleProjectionService projection;
-    private final ArticleActorResolver actors;
     private final ArticleWritingQueries queries;
     private final ArticleRevisionCommands commands;
 
     public ArticleSearchController(ArticleSearchService search, ArticleProjectionService projection,
-                                   ArticleActorResolver actors, ArticleWritingQueries queries, ArticleRevisionCommands commands) {
+                                   ArticleWritingQueries queries, ArticleRevisionCommands commands) {
         this.search = search;
         this.projection = projection;
-        this.actors = actors;
         this.queries = queries;
         this.commands = commands;
     }
@@ -58,7 +56,7 @@ public class ArticleSearchController {
     @PostMapping("/search/query")
     public Mono<ResponseEntity<?>> query(Authentication authentication, @RequestBody Query query) {
         var result = search.usesSql(query) ? queries.searchSql(authentication, query)
-                : Mono.just(search.query(actors.currentActor(), query));
+                : queries.searchIndexed(authentication, query);
         return result.map(value -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(ResultContext.success(value)));
     }
 

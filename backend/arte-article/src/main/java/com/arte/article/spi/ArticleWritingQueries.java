@@ -77,6 +77,8 @@ public interface ArticleWritingQueries {
 
     Mono<Results> searchSql(Authentication authentication, Query query);
 
+    Mono<Results> searchIndexed(Authentication authentication, Query query);
+
     Mono<ResourceRetrievalProvider.Candidates> retrieveAiSources(ResourceRetrievalProvider.Query query, ExecutionContext context);
 
     Mono<DetachedCatalogPage> detachedCatalog(Authentication authentication, String cursor, int limit);

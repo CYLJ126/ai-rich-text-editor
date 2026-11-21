@@ -3,7 +3,6 @@ package com.arte.article.configuration;
 import com.arte.ainew.spi.gateway.LocalEmbeddingModel;
 import com.arte.article.application.*;
 import com.arte.article.infrastructure.*;
-import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticlePublicDeliveryQueries;
 import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.spi.ArticleRevisionCommands;
@@ -113,8 +112,8 @@ class ArticleSearchConfiguration {
 
     @Bean
     ArticleSearchController articleSearchController(ArticleSearchService search, ArticleProjectionService projection,
-                                                    ArticleActorResolver actors, ArticleWritingQueries queries, ArticleRevisionCommands commands) {
-        return new ArticleSearchController(search, projection, actors, queries, commands);
+                                                    ArticleWritingQueries queries, ArticleRevisionCommands commands) {
+        return new ArticleSearchController(search, projection, queries, commands);
     }
 
     @Bean

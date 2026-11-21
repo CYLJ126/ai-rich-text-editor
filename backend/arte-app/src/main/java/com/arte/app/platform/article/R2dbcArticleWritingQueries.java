@@ -19,6 +19,17 @@ import com.arte.article.application.ArticleFeedCursor;
 import com.arte.article.application.ArticleFeedCursor.CatalogCursor;
 import com.arte.article.application.ArticleOrganizationService;
 import com.arte.article.application.ArticleSearchService;
+import com.arte.article.application.ArticleDocumentCodec.Document;
+import com.arte.article.application.ArticleSemanticSearchService;
+import com.arte.article.application.ArticleSemanticSearchService.IndexedFacts;
+import com.arte.article.application.ArticleSemanticSearchService.IndexedRevision;
+import com.arte.article.application.ArticleSemanticSearchService.VerifiedIndex;
+import com.arte.article.infrastructure.ArticleSearchStore;
+import com.arte.article.infrastructure.ArticleSemanticStore.Applied;
+import com.arte.article.spi.ArticleSearchIndex;
+import com.arte.article.spi.ArticleSearchIndex.Ref;
+import com.arte.article.contract.ArticleSearch.Kind;
+import org.springframework.beans.factory.ObjectProvider;
 import com.arte.article.application.ArticleTagAdapter;
 import com.arte.article.application.ArticleSharingService;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
@@ -126,6 +137,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -142,6 +154,7 @@ import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_DELETE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
@@ -193,24 +206,34 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private final ArticleFeedCursor feedCursors = new ArticleFeedCursor();
     private final ArticleFeedCursor catalogCursors = new ArticleFeedCursor();
     private final ArticleFeedCursor searchCursors;
+    private final ObjectProvider<ArticleSearchIndex> searchIndexes;
+    private final ObjectProvider<ArticleSemanticSearchService> semanticSearch;
 
     public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json, boolean canvasEnabled) {
-        this(database, transactions, identities, receipts, articles, json, canvasEnabled, false, null);
+        this(database, transactions, identities, receipts, articles, json, canvasEnabled, false, null, null, null);
+    }
+
+    public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                       R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
+                                       boolean canvasEnabled, Environment environment) {
+        this(database, transactions, identities, receipts, articles, json, canvasEnabled, environment, null, null);
     }
 
     @Autowired
     public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
-                                       @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled, Environment environment) {
+                                       @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled, Environment environment,
+                                       ObjectProvider<ArticleSearchIndex> searchIndexes, ObjectProvider<ArticleSemanticSearchService> semanticSearch) {
         this(database, transactions, identities, receipts, articles, json, canvasEnabled, ArticleTagConfiguration.enabled(environment),
                 environment.getProperty("arte.article.search.enabled", Boolean.class, false)
-                        ? environment.getProperty("arte.article.search.cursor-key") : null);
+                        ? environment.getProperty("arte.article.search.cursor-key") : null, searchIndexes, semanticSearch);
     }
 
-    private R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+    public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                         R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
-                                        boolean canvasEnabled, boolean publicTags, String searchCursorKey) {
+                                        boolean canvasEnabled, boolean publicTags, String searchCursorKey,
+                                        ObjectProvider<ArticleSearchIndex> searchIndexes, ObjectProvider<ArticleSemanticSearchService> semanticSearch) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
@@ -221,6 +244,8 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         this.canvasEnabled = canvasEnabled;
         this.publicTags = publicTags;
         this.searchCursors = new ArticleFeedCursor(searchCursorKey);
+        this.searchIndexes = searchIndexes;
+        this.semanticSearch = semanticSearch;
     }
 
     @Override
@@ -294,6 +319,11 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
 
     private Mono<List<FeedCandidate>> feedCandidates(List<Scope> scopes, FeedView view, String subject, String tag, TagSelection selection,
                                                       Filters filters, ArticleJdbcStore.Cursor after, int limit) {
+        return feedCandidates(scopes, view, subject, tag, selection, filters, after, limit, Set.of());
+    }
+
+    private Mono<List<FeedCandidate>> feedCandidates(List<Scope> scopes, FeedView view, String subject, String tag, TagSelection selection,
+                                                      Filters filters, ArticleJdbcStore.Cursor after, int limit, Set<Target> targets) {
         String order = switch (view) {
             case RECENT -> "p.read_at";
             case FAVORITES -> "p.favorite_at";
@@ -321,6 +351,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         if (catalog != null) sql.append(SEARCH_CATALOG);
         var tags = publicTags ? searchTagFilters(sql, filters, false) : Map.<String, String>of();
         if (!scopes.isEmpty()) sql.append(" AND (d.tenant_id, d.workspace_id) IN (:scopes)");
+        if (!targets.isEmpty()) sql.append(" AND (d.tenant_id, d.workspace_id, d.id) IN (:targets)");
         if (after != null) sql.append(" AND (").append(order).append(" < :time OR (")
                 .append(order).append(" = :time AND d.id < :afterId))");
         sql.append(" ORDER BY ").append(order).append(" DESC, d.id DESC LIMIT :limit");
@@ -334,6 +365,8 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         if (!tags.isEmpty()) statement = statement.bindValues(tags);
         if (!scopes.isEmpty()) statement = statement.bind("scopes", scopes.stream()
                 .map(scope -> new Object[]{scope.tenantId(), scope.workspaceId()}).toList());
+        if (!targets.isEmpty()) statement = statement.bind("targets", targets.stream()
+                .map(target -> new Object[]{target.scope().tenantId(), target.scope().workspaceId(), target.articleId()}).toList());
         if (after != null) statement = statement.bind("time", after.updatedAt()).bind("afterId", after.articleId());
         return statement.map((row, metadata) -> new FeedCandidate(new Summary(
                 new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)), row.get("id", String.class),
@@ -422,20 +455,229 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         return displayRead(authentication, principal -> searchSql(principal, query, false));
     }
 
+    @Override
+    public Mono<Results> searchIndexed(Authentication authentication, Query query) {
+        return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {
+            var principal = current.actor().principal();
+            var semantic = semanticSearch == null ? null : semanticSearch.getIfAvailable();
+            if (semantic != null) return semantic.queryIndexed(principal.subjectId(), query, new CurrentIndexFacts(principal, query));
+            if (query.mode() != Mode.INDEXED) return Mono.error(new ArticleFailure(INDEX_NOT_READY));
+            var index = searchIndexes == null ? null : searchIndexes.getIfAvailable();
+            if (index == null || query.titleOnly()) return snapshot(principal, () -> searchSql(principal, query, false));
+            var binding = searchBinding(principal, query);
+            var cursor = searchCursors.decode(query.cursor(), binding, query.workspaceFilters());
+            return indexedPage(principal, query, index, binding, cursor, 0, new ArrayList<>())
+                    .onErrorResume(ArticleFailure.class, failure -> failure.code() == INDEX_NOT_READY
+                            ? snapshot(principal, () -> searchSql(principal, query, false)) : Mono.error(failure));
+        });
+    }
+
+    private Mono<Results> indexedPage(Principal principal, Query query, ArticleSearchIndex index, String binding,
+                                      ArticleJdbcStore.Cursor after, int batch, List<Match> selected) {
+        return snapshot(principal, () -> requireSearchFilters(principal, query).then(searchCandidates(principal, query, after, SEARCH_BATCH, Set.of()))
+                .flatMap(rows -> readableFeed(principal, rows).collectList().flatMap(visible ->
+                        generations(visible.stream().map(row -> row.summary().scope()).collect(Collectors.toSet()))
+                                .map(active -> new IndexWindow(rows, visible, active)))))
+                .flatMap(window -> {
+                    if (window.rows().isEmpty()) return Mono.just(new Results(List.copyOf(selected), null, false, Mode.INDEXED));
+                    return matchingIndexTargets(index, window, query.keyword())
+                            .flatMap(targets -> verifyIndexedPage(principal, query, window, targets, query.limit() - selected.size()))
+                            .flatMap(matches -> {
+                                matches.forEach(match -> selected.add(match.getValue()));
+                                boolean filled = selected.size() == query.limit();
+                                boolean fullBatch = window.rows().size() == SEARCH_BATCH;
+                                var last = filled ? matches.getLast().getKey() : window.rows().getLast();
+                                var next = new ArticleJdbcStore.Cursor(last.time(), last.summary().articleId());
+                                if (!filled && fullBatch && batch + 1 < SEARCH_SCAN_BATCHES)
+                                    return indexedPage(principal, query, index, binding, next, batch + 1, selected);
+                                boolean hasMore = fullBatch || filled && !last.equals(window.rows().getLast());
+                                return Mono.just(new Results(List.copyOf(selected), hasMore ? searchCursors.encode(next, binding, query.workspaceFilters())
+                                        : null, !filled && fullBatch, Mode.INDEXED));
+                            });
+                });
+    }
+
+    private static Mono<Set<Target>> matchingIndexTargets(ArticleSearchIndex index, IndexWindow window, String keyword) {
+        return Mono.<Set<Target>>fromCallable(() -> {
+            var byScope = window.visible().stream().map(FeedCandidate::summary).collect(Collectors.groupingBy(Summary::scope));
+            if (byScope.size() > 8) throw new ArticleFailure(INDEX_NOT_READY);
+            Set<Target> matched = new HashSet<>();
+            for (var group : byScope.entrySet()) {
+                var scope = group.getKey();
+                var articles = group.getValue();
+                var hits = index.match(generation(window.generations(), scope), Kind.PRIVATE, scope,
+                        articles.stream().map(Summary::articleId).toList(), keyword);
+                articles.stream().filter(article -> hits.contains(new Ref(article.articleId(), article.revisionNo())))
+                        .map(R2dbcArticleWritingQueries::target).forEach(matched::add);
+            }
+            return matched;
+        }).subscribeOn(Schedulers.boundedElastic())
+                .onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY));
+    }
+
+    private Mono<List<Map.Entry<FeedCandidate, Match>>> verifyIndexedPage(Principal principal, Query query, IndexWindow window,
+                                                                          Set<Target> targets, int limit) {
+        return snapshot(principal, () -> requireSearchFilters(principal, query).then(Mono.defer(() -> {
+            if (targets.isEmpty()) return Mono.just(List.of());
+            return visibleIndexCandidates(principal, query, targets).flatMap(current -> {
+                var scopes = targets.stream().map(Target::scope).collect(Collectors.toSet());
+                return generations(scopes).flatMap(active -> {
+                    var verified = window.visible().stream().filter(row -> {
+                        var before = row.summary();
+                        var scope = before.scope();
+                        var now = current.get(target(before));
+                        return now != null && now.revisionNo() == before.revisionNo()
+                                && generation(active, scope).equals(generation(window.generations(), scope));
+                    }).map(row -> new FeedCandidate(current.get(target(row.summary())), row.time())).toList();
+                    var original = window.visible().stream().collect(Collectors.toMap(row -> target(row.summary()), Function.identity()));
+                    return searchKeywordMatches(verified, query).flatMapMany(ids -> Flux.fromIterable(verified)
+                                    .filter(row -> ids.contains(row.summary().articleId()))
+                                    .concatMap(row -> renderSearchMatch(row.summary(), query, false)
+                                            .map(match -> Map.entry(original.get(target(row.summary())), match)), 1))
+                            .take(limit).collectList();
+                });
+            });
+        })));
+    }
+
+    private Mono<List<FeedCandidate>> searchCandidates(Principal principal, Query query, ArticleJdbcStore.Cursor after, int limit, Set<Target> targets) {
+        return feedCandidates(query.workspaceFilters(), query.view(), principal.subjectId(), normalizedTag(query), query.tagSelection(),
+                query.filters(), after, limit, targets);
+    }
+
+    private Mono<Map<Target, Summary>> visibleIndexCandidates(Principal principal, Query query, Set<Target> targets) {
+        if (targets.isEmpty()) return Mono.just(Map.of());
+        return searchCandidates(principal, query, null, targets.size(), targets)
+                .flatMapMany(rows -> readableFeed(principal, rows)).map(FeedCandidate::summary)
+                .collectMap(R2dbcArticleWritingQueries::target);
+    }
+
+    private Mono<Map<Scope, String>> generations(Set<Scope> scopes) {
+        if (scopes.isEmpty()) return Mono.just(Map.of());
+        var keys = scopes.stream().map(scope -> new Object[]{scope.tenantId(), scope.workspaceId()}).toList();
+        return database.sql("""
+                        SELECT tenant_id, workspace_id, active_generation FROM arte_article_search_scope
+                        WHERE (tenant_id, workspace_id) IN (:keys)
+                        """).bind("keys", keys).map((row, metadata) -> Map.entry(new Scope(row.get("tenant_id", String.class),
+                        row.get("workspace_id", String.class)), row.get("active_generation", String.class))).all()
+                .collectMap(Map.Entry::getKey, Map.Entry::getValue);
+    }
+
+    private Mono<Map<String, Applied>> applied(String model, Set<Target> targets) {
+        if (targets.isEmpty()) return Mono.just(Map.of());
+        var keys = targets.stream().map(target -> new Object[]{target.scope().tenantId(), target.scope().workspaceId(), target.articleId()}).toList();
+        return database.sql("""
+                        SELECT article_id, applied_version, applied_fence FROM arte_article_semantic_work
+                        WHERE applied_model = :model AND (tenant_id, workspace_id, article_id) IN (:keys)
+                        """).bind("model", model).bind("keys", keys).map((row, metadata) -> Map.entry(row.get("article_id", String.class),
+                        new Applied(row.get("applied_version", Long.class), row.get("applied_fence", Long.class)))).all()
+                .collectMap(Map.Entry::getKey, Map.Entry::getValue);
+    }
+
+    private static String generation(Map<Scope, String> generations, Scope scope) {
+        return generations.getOrDefault(scope, ArticleSearchStore.INITIAL_GENERATION);
+    }
+
+    private static Target target(Summary summary) {
+        return new Target(summary.scope(), summary.articleId());
+    }
+
+    /**
+     * 索引查询前的候选页、已读授权和活动代次。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:22 ✾
+     */
+    private record IndexWindow(List<FeedCandidate> rows, List<FeedCandidate> visible, Map<Scope, String> generations) {
+    }
+
+    /**
+     * 私有文章检索使用的当前数据库快照，固定每次请求的认证主体和过滤条件。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:22 ✾
+     */
+    private final class CurrentIndexFacts implements IndexedFacts {
+        private final Principal principal;
+        private final Query query;
+
+        private CurrentIndexFacts(Principal principal, Query query) {
+            this.principal = principal;
+            this.query = query;
+        }
+
+        @Override
+        public boolean publicTags() {
+            return publicTags;
+        }
+
+        @Override
+        public Mono<Void> validateFilters() {
+            return snapshot(principal, () -> requireFeedTag(principal, query.tagSelection()));
+        }
+
+        @Override
+        public Flux<List<String>> visibleScopeBatches(int size) {
+            return readScopeBatch(size, null).expand(batch -> batch.next() == null ? Mono.empty() : readScopeBatch(size, batch.next()))
+                    .map(ScopeBatch::ids);
+        }
+
+        private Mono<ScopeBatch> readScopeBatch(int size, ArticleJdbcStore.Cursor after) {
+            return snapshot(principal, () -> searchCandidates(principal, query, after, size, Set.of())
+                    .flatMap(rows -> readableFeed(principal, rows).map(row -> row.summary().articleId()).collectList().map(ids -> {
+                        if (rows.size() < size) return new ScopeBatch(ids, null);
+                        var last = rows.getLast();
+                        return new ScopeBatch(ids, new ArticleJdbcStore.Cursor(last.time(), last.summary().articleId()));
+                    })));
+        }
+
+        @Override
+        public Mono<Results> verify(Set<Target> targets, String model, Function<VerifiedIndex, Mono<Results>> results) {
+            return snapshot(principal, () -> requireFeedTag(principal, query.tagSelection())
+                    .then(visibleIndexCandidates(principal, query, targets))
+                    .flatMap(visible -> applied(model, visible.keySet()).flatMap(applied ->
+                            generations(visible.keySet().stream().map(Target::scope).collect(Collectors.toSet())).flatMap(active ->
+                                    results.apply(new VerifiedIndex(visible, applied, active, article -> searchRevision(article, query, false)
+                                            .map(revision -> new IndexedRevision(ArticleJdbcStore.readRevisionMetadata(revision.metadata()).metadata(),
+                                                    new Document(revision.canonical(), revision.digest(), revision.plainText())))))))));
+        }
+    }
+
+    /**
+     * 范围检索中通过权限的文章标识及候选页末尾位置。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:22 ✾
+     */
+    private record ScopeBatch(List<String> ids, ArticleJdbcStore.Cursor next) {
+    }
+
     private Mono<Results> searchSql(Principal principal, Query query, boolean requireEgress) {
-        var bindingFields = new ArrayList<>(List.of(principal.subjectId(), query.keyword(), query.view().name(),
-                Objects.toString(query.tag(), ""), query.mode().name(), Integer.toString(query.limit())));
-        if (query.filters() != null) bindingFields.add(query.filters().cursorDigest());
-        if (query.titleOnly()) bindingFields.add("title-only");
-        ArticleTagAdapter.appendFilterIdentity(bindingFields, query.tagSelection());
-        var binding = DefaultCommandExecutor.digest(bindingFields);
-        String tag = query.tag() == null ? null : ArticleOrganizationService.normalizeTag(query.tag());
-        var catalog = query.filters() == null || query.filters().catalogId() == null ? Mono.empty()
-                : searchableCatalog(principal, query.workspaceFilters(), query.filters().catalogId()).then();
-        return catalog.then(requireFeedTag(principal, query.tagSelection())).then(Mono.defer(() -> {
+        var binding = searchBinding(principal, query);
+        var tag = normalizedTag(query);
+        return requireSearchFilters(principal, query).then(Mono.defer(() -> {
             var after = searchCursors.decode(query.cursor(), binding, query.workspaceFilters());
             return searchPage(principal, query, tag, binding, requireEgress, after, 0, new ArrayList<>());
         }));
+    }
+
+    private String searchBinding(Principal principal, Query query) {
+        var fields = new ArrayList<>(List.of(principal.subjectId(), query.keyword(), query.view().name(),
+                Objects.toString(query.tag(), ""), query.mode().name(), Integer.toString(query.limit())));
+        if (query.filters() != null) fields.add(query.filters().cursorDigest());
+        if (query.titleOnly()) fields.add("title-only");
+        ArticleTagAdapter.appendFilterIdentity(fields, query.tagSelection());
+        return DefaultCommandExecutor.digest(fields);
+    }
+
+    private static String normalizedTag(Query query) {
+        return query.tag() == null ? null : ArticleOrganizationService.normalizeTag(query.tag());
+    }
+
+    private Mono<Void> requireSearchFilters(Principal principal, Query query) {
+        var folder = query.filters() == null || query.filters().catalogId() == null ? Mono.empty()
+                : searchableCatalog(principal, query.workspaceFilters(), query.filters().catalogId()).then();
+        return folder.then(requireFeedTag(principal, query.tagSelection()));
     }
 
     @Override
@@ -474,7 +716,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                     if (rows.isEmpty()) return Mono.just(new Results(List.copyOf(selected), null, false, Mode.SQL));
                     return readableFeed(principal, rows, requireEgress).collectList().flatMap(readable -> searchKeywordMatches(readable, query)
                             .flatMapMany(ids -> Flux.fromIterable(readable).filter(row -> ids.contains(row.summary().articleId()))
-                                    .concatMap(row -> renderSearchMatch(row.summary(), query).map(match -> Map.entry(row, match)), 1))
+                                    .concatMap(row -> renderSearchMatch(row.summary(), query, true).map(match -> Map.entry(row, match)), 1))
                             .take(query.limit() - selected.size()).collectList()).flatMap(matches -> {
                         matches.forEach(match -> selected.add(match.getValue()));
                         boolean filled = selected.size() == query.limit();
@@ -508,9 +750,15 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                 """ + match).bind("keys", keys).bind("keyword", query.keyword()).mapValue(String.class).all().collect(Collectors.toUnmodifiableSet());
     }
 
-    private Mono<Match> renderSearchMatch(Summary article, Query query) {
+    private Mono<Match> renderSearchMatch(Summary article, Query query, boolean strict) {
+        return searchRevision(article, query, strict)
+                .map(revision -> ArticleSearchService.formatMatch(article, ArticleJdbcStore.readRevisionMetadata(revision.metadata()).metadata(),
+                        revision.canonical(), revision.plainText(), query));
+    }
+
+    private Mono<SearchRevision> searchRevision(Summary article, Query query, boolean strict) {
         var sql = new StringBuilder("""
-                SELECT r.metadata_snapshot, r.canonical_json, r.plain_text, d.created_at, d.updated_at, d.author_display, l.folder_id
+                SELECT r.metadata_snapshot, r.canonical_json, r.plain_text, r.content_digest, d.created_at, d.updated_at, d.author_display, l.folder_id
                 FROM arte_article_revision r JOIN arte_article_document d
                 ON d.tenant_id = r.tenant_id AND d.workspace_id = r.workspace_id AND d.id = r.article_id
                 LEFT JOIN arte_article_location l ON l.tenant_id = d.tenant_id AND l.workspace_id = d.workspace_id AND l.article_id = d.id
@@ -520,12 +768,10 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         var statement = scoped(new Target(article.scope(), article.articleId()), sql.toString()).bind("revision", article.revisionNo());
         if (!tags.isEmpty()) statement = statement.bindValues(tags);
         var result = statement.map((row, metadata) -> new SearchRevision(row.get("metadata_snapshot", String.class), row.get("canonical_json", String.class),
-                row.get("plain_text", String.class), row.get("created_at", Instant.class), row.get("updated_at", Instant.class),
+                row.get("plain_text", String.class), row.get("content_digest", String.class), row.get("created_at", Instant.class), row.get("updated_at", Instant.class),
                 row.get("author_display", String.class), row.get("folder_id", String.class))).one();
-        return (tags.isEmpty() ? result.switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))) : result)
-                .publishOn(Schedulers.boundedElastic()).filter(revision -> matchingFacets(revision, query.filters()))
-                .map(revision -> ArticleSearchService.formatMatch(article, ArticleJdbcStore.readRevisionMetadata(revision.metadata()).metadata(),
-                        revision.canonical(), revision.plainText(), query));
+        return (strict && tags.isEmpty() ? result.switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))) : result)
+                .publishOn(Schedulers.boundedElastic()).filter(revision -> matchingFacets(revision, query.filters()));
     }
 
     private Map<String, String> searchTagFilters(StringBuilder sql, Filters filters, boolean exact) {
@@ -564,7 +810,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/20 20:52 ✾
      */
-    private record SearchRevision(String metadata, String canonical, String plainText, Instant created, Instant updated, String author, String catalog) {
+    private record SearchRevision(String metadata, String canonical, String plainText, String digest, Instant created, Instant updated, String author, String catalog) {
     }
 
     private String feedTagPredicate(String filter) {
@@ -651,12 +897,14 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     private <T> Mono<T> displayRead(Authentication auth, Function<Principal, Mono<T>> read) {
-        return transactions.required(() -> identities.requireCurrentActor(auth)).flatMap(current -> {
-            var principal = current.actor().principal();
-            return transactions.readOnly(() -> identities.displayName(principal.subjectId())
-                    .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Article actor is no longer active")))
-                    .then(Mono.defer(() -> read.apply(principal))));
-        });
+        return transactions.required(() -> identities.requireCurrentActor(auth))
+                .flatMap(current -> snapshot(current.actor().principal(), () -> read.apply(current.actor().principal())));
+    }
+
+    private <T> Mono<T> snapshot(Principal principal, Supplier<Mono<T>> read) {
+        return transactions.readOnly(() -> identities.displayName(principal.subjectId())
+                .switchIfEmpty(Mono.error(() -> new AccessDeniedException("Article actor is no longer active")))
+                .then(Mono.defer(read)));
     }
 
     private Mono<DetachedCatalogPage> catalogPage(Principal principal, CatalogCursor cursor, int limit, int batches,

@@ -1743,6 +1743,124 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void privateArticleIndexesRecheckCurrentAclGenerationAndSemanticFence() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var auth = authentication(actorCreatedAt, "user:list");
+        var subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-private-search-tenant", RUN + "-private-search-space");
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json, () -> UUID.randomUUID().toString(),
+                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
+                true, true, true, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var titleIndex = org.mockito.Mockito.mock(ArticleSearchIndex.class);
+        var beans = new StaticListableBeanFactory(Map.of("index", titleIndex));
+        var queries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, service, json, false, false, null,
+                beans.getBeanProvider(ArticleSearchIndex.class), null);
+        String keyword = "固定检索正文";
+        var indexed = new ArticleSearch.Query(List.of(scope), keyword, null, 20, ArticleSearch.Mode.INDEXED, null, null);
+        try {
+            seedRenameWorkspace(scope, subject, json).then(scopeSql(scope, """
+                            INSERT INTO arte_article_search_scope (tenant_id, workspace_id, active_generation, build_generation, state,
+                                version, phase, after_id, indexed_count, attempts, run_at, fencing)
+                            VALUES (:tenant, :workspace, 'private-active', NULL, 'READY', 1, 'PRIVATE', '', 0, 0, UTC_TIMESTAMP(6), 0)
+                            """).then()).block(FIXTURE_DEADLINE);
+            String article = service.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-private-search-article", RUN),
+                    scope, null, "私有索引", articleWithSection(keyword))).block(DEADLINE).value().articleId();
+            var target = new ArticleWriting.Target(scope, article);
+            org.mockito.Mockito.when(titleIndex.match("private-active", ArticleSearch.Kind.PRIVATE, scope, List.of(article), keyword))
+                    .thenReturn(Set.of(new ArticleSearchIndex.Ref(article, 1)))
+                    .thenReturn(Set.of(new ArticleSearchIndex.Ref(article, 0)))
+                    .thenAnswer(call -> {
+                        scopeSql(scope, """
+                                        UPDATE arte_article_search_scope SET active_generation = 'private-next'
+                                        WHERE tenant_id = :tenant AND workspace_id = :workspace
+                                        """).then().block(DEADLINE);
+                        return Set.of(new ArticleSearchIndex.Ref(article, 1));
+                    });
+            var result = queries.searchIndexed(auth, indexed).block(DEADLINE);
+            assertEquals(ArticleSearch.Mode.INDEXED, result.mode());
+            assertEquals(List.of(article), result.items().stream().map(match -> match.article().articleId()).toList());
+            assertTrue(queries.searchIndexed(auth, indexed).block(DEADLINE).items().isEmpty());
+            assertTrue(queries.searchIndexed(auth, indexed).block(DEADLINE).items().isEmpty());
+
+            org.mockito.Mockito.when(titleIndex.match("private-next", ArticleSearch.Kind.PRIVATE, scope, List.of(article), keyword))
+                    .thenThrow(new IllegalStateException("fixture index unavailable"));
+            var fallback = queries.searchIndexed(auth, indexed).block(DEADLINE);
+            assertEquals(ArticleSearch.Mode.SQL, fallback.mode());
+            assertEquals(result.items(), fallback.items());
+
+            var embedding = org.mockito.Mockito.mock(ArticleEmbeddingPort.class);
+            org.mockito.Mockito.when(embedding.dimension()).thenReturn(2);
+            org.mockito.Mockito.when(embedding.modelVersion()).thenReturn(RUN + "-indexed-model");
+            org.mockito.Mockito.when(embedding.tokenCount(org.mockito.ArgumentMatchers.anyString())).thenReturn(32);
+            org.mockito.Mockito.when(embedding.embed(org.mockito.ArgumentMatchers.anyString())).thenReturn(new float[]{1, 0});
+            var passages = org.mockito.Mockito.mock(ArticleSemanticIndex.class);
+            var projection = new com.arte.article.application.ArticleSemanticProjection(embedding, passages, null, null, null, null, clock);
+            ArticleSemanticIndex.Model model = ReflectionTestUtils.invokeMethod(projection, "model");
+            var search = new com.arte.article.application.ArticleSemanticSearchService(projection, passages, null, null, null, null, null, titleIndex, null);
+            var semanticBeans = new StaticListableBeanFactory(Map.of("semantic", search));
+            var semantic = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, service, json, false, false, null,
+                    beans.getBeanProvider(ArticleSearchIndex.class),
+                    semanticBeans.getBeanProvider(com.arte.article.application.ArticleSemanticSearchService.class));
+            var document = scopeSql(scope, """
+                            SELECT canonical_json, content_digest, plain_text FROM arte_article_revision
+                            WHERE tenant_id = :tenant AND workspace_id = :workspace AND article_id = :id AND revision_no = 1
+                            """).bind("id", article).map((row, metadata) -> new ArticleDocumentCodec.Document(row.get("canonical_json", String.class),
+                            row.get("content_digest", String.class), row.get("plain_text", String.class))).one().block(DEADLINE);
+            List<com.arte.article.application.TiptapJsonParser.Chunk> chunks = ReflectionTestUtils.invokeMethod(projection, "chunks", target, document);
+            var chunk = chunks.getFirst();
+            var hit = new ArticleSemanticIndex.Hit(target, 1, 2, 1, chunk.id(), 0, chunk.text().length(), 1);
+            org.mockito.Mockito.when(passages.nearest(org.mockito.ArgumentMatchers.eq(model), org.mockito.ArgumentMatchers.eq(List.of(scope)),
+                            org.mockito.ArgumentMatchers.any(float[].class), org.mockito.ArgumentMatchers.anySet(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(List.of(hit));
+            org.mockito.Mockito.when(passages.fullText(org.mockito.ArgumentMatchers.eq(model), org.mockito.ArgumentMatchers.eq(List.of(scope)),
+                            org.mockito.ArgumentMatchers.eq(keyword), org.mockito.ArgumentMatchers.anySet(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(List.of(hit));
+            scopeSql(scope, """
+                        INSERT INTO arte_article_semantic_work (article_id, tenant_id, workspace_id, source_version, state, attempts,
+                            fencing, run_at, applied_version, applied_fence, applied_model)
+                        VALUES (:id, :tenant, :workspace, 1, 'DONE', 0, 2, UTC_TIMESTAMP(6), 1, 2, :model)
+                        """).bind("id", article).bind("model", model.key()).then().block(DEADLINE);
+
+            var vector = new ArticleSearch.Query(List.of(scope), keyword, null, 20, ArticleSearch.Mode.SEMANTIC, null, null);
+            var hybrid = new ArticleSearch.Query(List.of(scope), keyword, null, 20, ArticleSearch.Mode.HYBRID, null, null);
+            org.mockito.Mockito.when(passages.nearest(org.mockito.ArgumentMatchers.eq(model), org.mockito.ArgumentMatchers.eq(List.of(scope)),
+                            org.mockito.ArgumentMatchers.any(float[].class), org.mockito.ArgumentMatchers.anySet(),
+                            org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.eq(true))).thenReturn(List.of(hit));
+            var hybridResult = semantic.searchIndexed(auth, hybrid).block(DEADLINE);
+            assertEquals(ArticleSearch.Mode.HYBRID, hybridResult.mode());
+            assertEquals(List.of(article), hybridResult.items().stream().map(match -> match.article().articleId()).toList());
+            var vectorResult = semantic.searchIndexed(auth, vector).block(DEADLINE);
+            assertEquals(ArticleSearch.Mode.SEMANTIC, vectorResult.mode());
+            assertEquals(List.of(article), vectorResult.items().stream().map(match -> match.article().articleId()).toList());
+            assertEquals(List.of(article), semantic.searchIndexed(auth, indexed).block(DEADLINE).items().stream()
+                    .map(match -> match.article().articleId()).toList());
+            db.sql("UPDATE arte_article_semantic_work SET applied_fence = 3 WHERE article_id = :id").bind("id", article).then().block(DEADLINE);
+            assertTrue(semantic.searchIndexed(auth, vector).block(DEADLINE).items().isEmpty());
+            db.sql("UPDATE arte_article_semantic_work SET applied_fence = 2 WHERE article_id = :id").bind("id", article).then().block(DEADLINE);
+            db.sql("""
+                    DELETE FROM arte_platform_resource_grant WHERE resource_key = :key
+                    AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) = :read
+                    """).bind("key", PlatformJson.resourceKey(new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, article)))
+                    .bind("read", PlatformActions.ARTICLE_READ.value()).then().block(DEADLINE);
+            assertTrue(semantic.searchIndexed(auth, vector).block(DEADLINE).items().isEmpty());
+        } finally {
+            db.sql("""
+                            DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                                (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                            """).bind("tenant", scope.tenantId()).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_article_search_work", "arte_article_search_scope", "arte_article_semantic_work",
+                                    "arte_article_notice", "arte_platform_resource_access", "arte_article_location", "arte_article_revision", "arte_article_document"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then(), 1))
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void articleIncrementalProjectionKeepsSourceSnapshotAndLeaseFence() {
         org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer schema =
                 ReflectionTestUtils.invokeMethod(new com.arte.app.platform.article.ArticlePersistenceConfiguration(),

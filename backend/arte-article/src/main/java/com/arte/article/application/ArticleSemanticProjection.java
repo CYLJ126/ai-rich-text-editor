@@ -123,7 +123,11 @@ public final class ArticleSemanticProjection {
     }
 
     List<Chunk> chunks(Target target, RevisionData revision) {
-        return parser.parse(target, new Document(revision.view().document().canonicalJson(), revision.digest(), revision.plainText()));
+        return chunks(target, new Document(revision.view().document().canonicalJson(), revision.digest(), revision.plainText()));
+    }
+
+    List<Chunk> chunks(Target target, Document document) {
+        return parser.parse(target, document);
     }
 
     /**

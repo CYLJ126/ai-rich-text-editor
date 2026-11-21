@@ -2004,6 +2004,9 @@ class ResourceAclIntegrationTest {
             var indexed = new ArticleSearch.Query(List.of(scope), "测试", null, 20, ArticleSearch.Mode.INDEXED,
                     FeedView.ALL, null, null, false, selection);
             assertEquals(1, search.query(bob, indexed).items().size());
+            var queries = context.getBean(ArticleWritingQueries.class);
+            org.mockito.Mockito.when(queries.searchIndexed(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> search.query(alice, call.getArgument(1))));
             var indexedRequest = mvc.perform(post("/arte/article/search/query").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                     .content(mapper.writeValueAsString(indexed))).andReturn();
             mvc.perform(asyncDispatch(indexedRequest)).andExpect(status().isOk())
