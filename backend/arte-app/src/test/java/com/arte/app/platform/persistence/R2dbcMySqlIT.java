@@ -12236,7 +12236,7 @@ class R2dbcMySqlIT {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"before", "unknown", "partial", "success", "cancel-wins", "completion-wins"})
+    @ValueSource(strings = {"before", "unknown", "partial", "success", "cancel-wins", "completion-wins", "paid-stop-first", "paid-terminal-first"})
     void modelCompletionPreservesDurableEvidenceConversationAndReplay(String path) {
         var codec = new JacksonExecutionRecordCodec();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
@@ -12258,15 +12258,23 @@ class R2dbcMySqlIT {
         boolean before = path.equals("before") || cancellationWins;
         boolean success = path.equals("success") || completionWins;
         boolean partial = path.equals("partial");
+        boolean paid = path.startsWith("paid-");
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        String budgetRef = execution + "-budget";
+        String reservationId = execution + "-reservation";
+        String attemptId = execution + "-attempt";
+        var quote = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
+        var rate = new DefinitionRef("rate", "fixture-completion", "1");
+        var account = new BudgetCommands.Account(budgetRef, owner, quote, quote, new Money(BigDecimal.ZERO, quote.currency()), rate, 1);
+        var held = new BudgetReservation(reservationId, budgetRef, execution, attemptId, quote, rate,
+                BudgetReservation.State.RESERVED, 0, now, now.plusSeconds(600));
         var actor = new ExecutionContext(execution, RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR,
                 ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN),
-                now.plusSeconds(600), null, null, RUN, RUN + "-complete-key");
+                now.plusSeconds(600), null, paid ? budgetRef : null, RUN, RUN + "-complete-key");
         var user = new ChatMessage("user", ChatMessage.Role.USER, List.of(new ChatMessage.Text("terminal evidence")), List.of(), null);
         var request = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"), new DefinitionRef("binding", RUN, "1"),
                 CapabilityDescriptor.Kind.GENERATION, new GenerationRequest(List.of(user), new GenerationOptions(64, null, null, List.of()),
                 List.of(), new GenerationRequest.TextOutput()), new ExecutionOptions(actor.deadline(), 2, 4096, 0, 0), actor);
-        String attemptId = execution + "-attempt";
         String previous = execution + "-old";
         var conversation = new Conversation(execution + "-conversation", owner, "terminal fixture", 4L, null, List.of(), Conversation.State.ACTIVE, now, now);
         var turn = new Turn(execution + "-turn", conversation.conversationId(), 1, null, null, user,
@@ -12277,7 +12285,7 @@ class R2dbcMySqlIT {
                 execution + "-input", success ? previous : null, before ? Invocation.State.ACCEPTED : Invocation.State.RUNNING, 1L,
                 before ? null : attemptId, null, null, now, now);
         var attempt = new Attempt(attemptId, execution, 1, RUN, 1L, now.plusSeconds(600), 0L, Attempt.State.RUNNING,
-                Attempt.Dispatch.MAY_HAVE_EXECUTED, execution + "-remote", null, Usage.unknown(), null, now, now);
+                Attempt.Dispatch.MAY_HAVE_EXECUTED, execution + "-remote", paid ? reservationId : null, Usage.unknown(), null, now, now);
         var guard = ExecutionCommands.Guard.from(owner, invocation, attempt);
         var append = new ExecutionCommands.Append(guard, "first-batch", List.of(
                 new ExecutionPayload.OutputBatch(List.of(new GenerationEvent.TextDelta("已完成"))),
@@ -12291,6 +12299,14 @@ class R2dbcMySqlIT {
                             INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
                             VALUES (:id, :invocation, 1, 'EXECUTE', :snapshot)
                             """).bind("id", CanonicalJson.key(attemptId)).bind("invocation", executionKey).bind("snapshot", codec.encode(attempt)).then())
+                    .then(paid ? db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :payload)")
+                            .bind("id", CanonicalJson.key(budgetRef)).bind("owner", ownerKey).bind("payload", codec.encode(account)).then()
+                            .then(db.sql("""
+                                    INSERT INTO arte_ai_reservation (id_key, account_key, invocation_key, attempt_key, workspace_snapshot)
+                                    VALUES (:id, :account, :execution, :attempt, :payload)
+                                    """).bind("id", CanonicalJson.key(reservationId)).bind("account", CanonicalJson.key(budgetRef))
+                                    .bind("execution", executionKey).bind("attempt", CanonicalJson.key(attemptId))
+                                    .bind("payload", codec.encode(held)).then()) : Mono.empty())
                     .then(db.sql("""
                             INSERT INTO arte_ai_conversation (id_key, owner_key, version_no, active_invocation, active_kind, workspace_snapshot)
                             VALUES (:key, :owner, 4, :active, 'INVOCATION', :snapshot)
@@ -12349,11 +12365,15 @@ class R2dbcMySqlIT {
                         complete.completionKey(), terminal, Usage.unknown(), "model-result:wrong")).block(DEADLINE).code());
             }
             var write = before ? completions.commitCompletion(completeBefore) : completions.commitCompletion(complete);
-            if (cancellationWins || completionWins) {
+            if (cancellationWins || completionWins || paid) {
                 var control = new R2dbcInvocationControlStore(db, transactions, codec, budget, outbox, completions);
                 var stop = new ExecutionControlRequest(execution + "-cancel", execution, "cancel-race", ControlReceipt.Command.CANCEL);
                 var cancel = control.requestControl(owner, stop, transactions::requireWritable);
-                assertStopAndCompletionRace(cancellationWins, owner, invocation, executionKey, attemptId, cancel, write, events, legacy, ref);
+                if (paid) {
+                    assertPaidStopAndCompletionRace(path.equals("paid-stop-first"), owner, invocation, account, held, cancel, write, budget, events, legacy);
+                } else {
+                    assertStopAndCompletionRace(cancellationWins, owner, invocation, executionKey, attemptId, cancel, write, events, legacy, ref);
+                }
                 return;
             }
             assertEquals("terminal rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() -> write
@@ -12389,7 +12409,11 @@ class R2dbcMySqlIT {
                 assertEquals(3L, events.replay(owner, new ExecutionEvent.Cursor(execution, 2), 4).block(DEADLINE).value().events().getFirst().sequence());
             }
         } finally {
-            Flux.fromIterable(List.of("arte_ai_result", "arte_ai_outbox", "arte_ai_event", "arte_ai_operation", "arte_ai_attempt"))
+            var cleanBill = paid ? db.sql("DELETE FROM arte_ai_settlement WHERE reservation_key = :id")
+                    .bind("id", CanonicalJson.key(reservationId)).then()
+                    .then(db.sql("DELETE FROM arte_ai_reservation WHERE id_key = :id").bind("id", CanonicalJson.key(reservationId)).then())
+                    .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", CanonicalJson.key(budgetRef)).then()) : Mono.<Void>empty();
+            cleanBill.thenMany(Flux.fromIterable(List.of("arte_ai_result", "arte_ai_outbox", "arte_ai_event", "arte_ai_operation", "arte_ai_attempt")))
                     .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE invocation_key = :id").bind("id", executionKey).then())
                     .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", executionKey).then())
                     .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key = :id")
@@ -12399,6 +12423,48 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then()).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private static void assertPaidStopAndCompletionRace(boolean stopFirst, ExecutionOwner owner, Invocation initial,
+                                                        BudgetCommands.Account account, BudgetReservation reservation,
+                                                        Mono<StoreOutcome<ControlReceipt>> cancel, Mono<StoreOutcome<Invocation>> completion,
+                                                        R2dbcBudgetSettlementService budgets, R2dbcExecutionEventStore events,
+                                                        MybatisExecutionPersistence reads) {
+        var written = Sinks.<Void>one();
+        var contenderReady = Sinks.<Void>one();
+        var stopped = stopFirst ? holdWinner(cancel, written, contenderReady) : awaitWinner(cancel, written, contenderReady);
+        var completed = stopFirst ? awaitWinner(completion, written, contenderReady) : holdWinner(completion, written, contenderReady);
+        var outcomes = Mono.zip(stopped, completed).block(FIXTURE_DEADLINE);
+        assertEquals(StoreOutcome.Code.APPLIED, outcomes.getT1().code());
+        assertEquals(stopFirst ? ControlReceipt.Outcome.ACCEPTED : ControlReceipt.Outcome.ALREADY_TERMINAL, outcomes.getT1().value().outcome());
+        assertEquals(StoreOutcome.Code.APPLIED, outcomes.getT2().code());
+        var terminal = outcomes.getT2().value();
+        assertEquals(Invocation.State.UNKNOWN, terminal.state());
+        assertEquals(initial.version() + 1, terminal.version());
+        assertEquals(ExecutionError.Certainty.UNKNOWN, terminal.error().certainty());
+        assertEquals(StoreOutcome.replayed(terminal), completion.block(DEADLINE));
+        assertEquals(StoreOutcome.replayed(outcomes.getT1().value()), cancel.block(DEADLINE));
+        assertEquals(reservation, budgets.reservation(owner, reservation.reservationId()).block(DEADLINE));
+        var attempt = reads.findAttempt(owner, reservation.invocationId(), reservation.attemptId()).block(DEADLINE);
+        assertEquals(Attempt.Dispatch.MAY_HAVE_EXECUTED, attempt.dispatch());
+        assertEquals(Attempt.State.UNKNOWN, attempt.state());
+        var unknown = new BudgetSettlement(CanonicalJson.key(attempt.attemptId(), "dispatch-settlement"), reservation.reservationId(),
+                BudgetSettlement.State.PENDING_RECONCILIATION, Usage.unknown(), null, attempt.updatedAt());
+        var settle = new BudgetCommands.Settle(owner, reservation.version(), unknown, BudgetCommands.Evidence.UNKNOWN_COST, null);
+        var pending = budgets.settle(settle).block(DEADLINE);
+        assertEquals(StoreOutcome.Code.APPLIED, pending.code());
+        assertEquals(BudgetReservation.State.PENDING_RECONCILIATION, pending.value().state());
+        assertEquals(StoreOutcome.replayed(pending.value()), budgets.settle(settle).block(DEADLINE));
+        assertEquals(account, budgets.account(owner, reservation.budgetRef()).block(DEADLINE));
+        assertNull(budgets.finalSettlement(owner, reservation.reservationId()).block(DEADLINE));
+        var durable = events.replay(owner, new ExecutionEvent.Cursor(reservation.invocationId(), 0), 10).block(DEADLINE).value().events();
+        assertEquals(1L, durable.stream().filter(event -> event.payload() instanceof ExecutionPayload.Terminal).count());
+        assertEquals(1L, durable.stream().filter(event -> event.payload() instanceof ExecutionPayload.Control).count());
+        String key = CanonicalJson.key(reservation.invocationId());
+        assertEquals(durable.size(), countOrganizationRows("arte_ai_outbox", "invocation_key", key));
+        assertEquals(1L, countOrganizationRows("arte_ai_attempt", "invocation_key", key));
+        assertEquals(1L, countOrganizationRows("arte_ai_settlement", "reservation_key", CanonicalJson.key(reservation.reservationId())));
+        assertEquals(terminal, reads.find(owner, reservation.invocationId()).block(DEADLINE));
     }
 
     private static void assertStopAndCompletionRace(boolean cancellationWins, ExecutionOwner owner, Invocation initial, String executionKey,
