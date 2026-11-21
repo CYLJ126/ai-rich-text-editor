@@ -717,9 +717,18 @@ public class RegenerationReconciliationIntegrationTest {
 
     private org.springframework.test.web.servlet.MockMvc mvc(com.arte.ainew.testing.TestAiConfiguration properties, ManagedAccess managed) {
         var clock = Clock.systemUTC();
-        var resolver = new TestAuthorizationResolver(properties);
-        var auth = com.arte.ainew.testing.TestAuthorizations.create(resolver, properties, clock);
-        var accounts = new BudgetAccountQueryService(new com.arte.ainew.testing.TestControlCatalog(properties, auth, clock).readAdapter(), auth, first.executions);
+        var reviewGrants = properties.grants().stream().map(grant -> {
+            var scopes = new HashSet<>(grant.scopes());
+            if (scopes.contains(AdmissionAuthorization.READ)) scopes.add(AdmissionAuthorization.RECONCILIATION);
+            return new com.arte.ainew.pojo.control.ControlConfiguration.Grant(grant.subjectName(), grant.subjectId(), grant.principalKind(),
+                    grant.tenantId(), grant.workspaceId(), grant.grantRef(), grant.enabled(), scopes, grant.bindingIds(), grant.budgetRefs());
+        }).toList();
+        var reviewProperties = new com.arte.ainew.testing.TestAiConfiguration(properties.enabled(), properties.dataSourceBean(),
+                properties.releaseRef(), properties.persistence(), properties.limits(), reviewGrants, properties.capabilities(),
+                properties.bindings(), properties.connections(), properties.rates(), properties.budgets());
+        var resolver = new TestAuthorizationResolver(reviewProperties);
+        var auth = TestAuthorizations.create(resolver, reviewProperties, clock);
+        var accounts = new BudgetAccountQueryService(new com.arte.ainew.testing.TestControlCatalog(reviewProperties, auth, clock).readAdapter(), auth, first.executions);
         var http = new com.arte.ainew.web.NewAiHttpContext(new com.arte.ainew.context.ExecutionContextFactory(resolver, clock), properties.deployment());
         var validator = new org.springframework.validation.beanvalidation.LocalValidatorFactoryBean();
         validator.afterPropertiesSet();

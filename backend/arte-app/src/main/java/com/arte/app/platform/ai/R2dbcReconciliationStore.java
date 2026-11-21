@@ -5,7 +5,6 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.BudgetSettlement;
@@ -25,6 +24,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -65,17 +65,15 @@ public final class R2dbcReconciliationStore implements ReconciliationStore {
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
     private final R2dbcBudgetSettlementService budgets;
-    private final ReconciliationStore legacy;
     private final ObjectProvider<R2dbcBudgetReviewAuthorization> reviewAuthorization;
 
     public R2dbcReconciliationStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
-                                    R2dbcBudgetSettlementService budgets, MybatisExecutionPersistence legacy,
+                                    R2dbcBudgetSettlementService budgets,
                                     ObjectProvider<R2dbcBudgetReviewAuthorization> reviewAuthorization) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;
         this.budgets = budgets;
-        this.legacy = legacy;
         this.reviewAuthorization = reviewAuthorization;
     }
 
@@ -172,7 +170,7 @@ public final class R2dbcReconciliationStore implements ReconciliationStore {
     public Mono<StoreOutcome<Reconciliation.Receipt>> confirmReconciliation(Reconciliation.Confirm command, BudgetReconciliationAccess.Permit permit) {
         var authorization = reviewAuthorization.getIfAvailable();
         var actor = permit.actorContext();
-        if (authorization == null || actor.isEmpty()) return legacyTransaction(() -> legacy.confirmReconciliation(command, permit));
+        if (authorization == null || actor.isEmpty()) return missingAuthority();
         var context = actor.get();
         return confirmTransaction(() -> {
             require(permit.allowsConfirmation(), INVALID_STATE);
@@ -291,21 +289,19 @@ public final class R2dbcReconciliationStore implements ReconciliationStore {
 
     @Override
     public Mono<ConversationPage<Reconciliation.Pending>> pendingReconciliations(BudgetReconciliationAccess.Permit permit, long current, long size) {
-        return withReadPermit(permit, () -> pendingReconciliations(permit.account().owner(), permit.account().budgetRef(), current, size),
-                () -> legacy.pendingReconciliations(permit, current, size));
+        return withReadPermit(permit, () -> pendingReconciliations(permit.account().owner(), permit.account().budgetRef(), current, size));
     }
 
     @Override
     public Mono<Reconciliation.Receipt> reconciliationReceipt(BudgetReconciliationAccess.Permit permit, String invocationId, String receiptKey) {
         return withReadPermit(permit, () -> reconciliationReceipt(permit.account().owner(), invocationId, receiptKey)
-                        .filter(receipt -> permit.account().budgetRef().equals(receipt.budgetRef())),
-                () -> legacy.reconciliationReceipt(permit, invocationId, receiptKey));
+                .filter(receipt -> permit.account().budgetRef().equals(receipt.budgetRef())));
     }
 
-    private <T> Mono<T> withReadPermit(BudgetReconciliationAccess.Permit permit, Supplier<Mono<T>> authorized, Supplier<Mono<T>> fallback) {
+    private <T> Mono<T> withReadPermit(BudgetReconciliationAccess.Permit permit, Supplier<Mono<T>> authorized) {
         var authorization = reviewAuthorization.getIfAvailable();
         Optional<ExecutionContext> actor = permit.actorContext();
-        if (authorization == null || actor.isEmpty()) return legacyTransaction(fallback);
+        if (authorization == null || actor.isEmpty()) return missingAuthority();
         var context = actor.get();
         return transactions.required(() -> authorization.lockScope(permit, context)
                 .flatMap(scope -> authorization.requireCurrent(permit, context, scope, false)).then(Mono.defer(authorized)));
@@ -315,10 +311,8 @@ public final class R2dbcReconciliationStore implements ReconciliationStore {
         return transactions.isTransactionActive().flatMap(active -> active ? Mono.defer(work) : transactions.readOnly(work));
     }
 
-    private <T> Mono<T> legacyTransaction(Supplier<Mono<T>> work) {
-        return transactions.isTransactionActive().flatMap(active -> active
-                ? Mono.error(new IllegalStateException("Legacy reconciliation requires its own transaction boundary"))
-                : Mono.defer(work));
+    private static <T> Mono<T> missingAuthority() {
+        return Mono.error(() -> new AccessDeniedException("Current budget reconciliation authority is unavailable"));
     }
 
     private static DatabaseClient.GenericExecuteSpec scope(DatabaseClient.GenericExecuteSpec statement, ExecutionOwner owner, String budgetRef) {

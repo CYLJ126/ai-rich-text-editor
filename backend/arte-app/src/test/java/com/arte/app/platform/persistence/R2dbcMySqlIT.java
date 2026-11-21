@@ -12804,7 +12804,7 @@ class R2dbcMySqlIT {
                 new R2dbcCommandReceiptStore(db, transactions, new PlatformJson()), context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString());
         components.addBean("budgetReviewAuthorization", authorization);
-        var store = new R2dbcReconciliationStore(db, transactions, codec, budgets, legacy, components.getBeanProvider(R2dbcBudgetReviewAuthorization.class));
+        var store = new R2dbcReconciliationStore(db, transactions, codec, budgets, components.getBeanProvider(R2dbcBudgetReviewAuthorization.class));
         var current = transactions.required(() -> identity.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
         var reviewer = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
         var owner = new ExecutionOwner(RUN + "-reconcile-tenant", RUN + "-reconcile-space", RUN + "-reconcile-subject");
@@ -13007,6 +13007,11 @@ class R2dbcMySqlIT {
             var permit = authorization.authorize(ref, reviewScope, true).block(DEADLINE);
             assertTrue(permit.allowsConfirmation());
             assertEquals(owner, permit.account().owner());
+            var noAuthority = new R2dbcReconciliationStore(db, transactions, codec, budgets,
+                    new StaticListableBeanFactory().getBeanProvider(R2dbcBudgetReviewAuthorization.class));
+            assertThrows(AccessDeniedException.class, () -> noAuthority.pendingReconciliations(permit, 1, 1).block(DEADLINE));
+            assertThrows(AccessDeniedException.class, () -> noAuthority.reconciliationReceipt(permit, execution, receiptKey).block(DEADLINE));
+            assertThrows(AccessDeniedException.class, () -> noAuthority.confirmReconciliation(confirm, permit).block(DEADLINE));
             var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> store.confirmReconciliation(confirm, permit)
                     .doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
                     .then(Mono.error(new IllegalStateException("rollback account review")))).block(DEADLINE));
