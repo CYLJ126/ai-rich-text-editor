@@ -38,10 +38,23 @@ public class ArticleCanvasController {
     private static final int MAX_PREVIEW_BYTES = 8 * 1024 * 1024;
     private final ArticleRevisionCommands revisions;
     private final ArticleWritingQueries queries;
+    private final boolean enabled;
+    private final boolean handwritingEnabled;
 
-    public ArticleCanvasController(ArticleRevisionCommands revisions, ArticleWritingQueries queries) {
+    public ArticleCanvasController(ArticleRevisionCommands revisions, ArticleWritingQueries queries,
+                                   boolean enabled, boolean handwritingEnabled) {
         this.revisions = revisions;
         this.queries = queries;
+        this.enabled = enabled;
+        this.handwritingEnabled = enabled && handwritingEnabled;
+    }
+
+    boolean enabled() {
+        return enabled;
+    }
+
+    boolean handwritingEnabled() {
+        return handwritingEnabled;
     }
 
     @PostMapping("/get")

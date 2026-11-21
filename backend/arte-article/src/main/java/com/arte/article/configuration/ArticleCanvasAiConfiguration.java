@@ -6,24 +6,17 @@ import com.arte.ainew.api.entry.WritingActionDefinition;
 import com.arte.ainew.api.entry.WritingActionRegistration;
 import com.arte.ainew.api.execution.ExecutionControl;
 import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.context.ExecutionContextFactory;
-import com.arte.article.application.*;
-import com.arte.article.infrastructure.ArticleCanvasAiStore;
-import com.arte.article.infrastructure.ArticlePersistenceContext;
+import com.arte.article.application.ArticleAiContextAdapter;
+import com.arte.article.application.ArticleAiExecutionContext;
+import com.arte.article.application.ArticleCanvasAiService;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.transport.ArticleCanvasAiController;
-import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.pojo.reference.DefinitionRef;
-import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.*;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Qualifier;
+import com.arte.core.spi.platform.PlatformIdGenerator;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Lazy;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.JsonNodeFactory;
@@ -49,13 +42,6 @@ class ArticleCanvasAiConfiguration {
     ArticleCanvasAiConfiguration(@Value("${arte.article.canvas.enabled:false}") boolean canvases,
                                  @Value("${arte.article.canvas.ai.enabled:false}") boolean ai) {
         newCalls = canvases && ai;
-    }
-
-    @Bean
-    @Lazy
-    @ConditionalOnMissingBean(ArticleCanvasAiService.ReactiveHistory.class)
-    ArticleCanvasAiStore articleCanvasAiStore(ArticlePersistenceContext context) {
-        return new ArticleCanvasAiStore(context);
     }
 
     @Bean
@@ -160,31 +146,12 @@ class ArticleCanvasAiConfiguration {
     }
 
     @Bean(destroyMethod = "close")
-    ArticleCanvasAiService articleCanvasAiService(ArticleAiContextAdapter texts, ObjectProvider<ArticleAiExecutionContext> availableContexts, ExecutionContextFactory factory,
+    ArticleCanvasAiService articleCanvasAiService(ArticleAiContextAdapter texts, ArticleAiExecutionContext contexts,
                                                   PreparedActionService actions, ExecutionControl control, PlatformIdGenerator ids, NewAiProperties properties,
-                                                  ObjectProvider<ArticleCanvasAiService.ReactiveHistory> history,
-                                                  ObjectProvider<ArticleCanvasAiStore> records, ObjectProvider<ArticleCanvasService> canvases,
-                                                  ObjectProvider<ArticleWritingService> writing, ObjectProvider<ArticlePersistenceContext> persistence,
-                                                  ObjectProvider<ArticleOrganizationCommands> existing,
-                                                  @Qualifier("platformAuthorizationService") ObjectProvider<AuthorizationService> authorization,
-                                                  ObjectProvider<WorkspaceWriteGuard> guard, ObjectProvider<IdentityProvider> identities,
-                                                  ObjectProvider<CommandReceiptStore> receipts, ObjectProvider<JdbcOutboxStore> outbox, ObjectProvider<AuditSink> audit,
+                                                  ArticleCanvasAiService.ReactiveHistory history,
                                                   @Value("${arte.article.canvas.ai.enabled:false}") boolean enabled,
                                                   @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled) {
-        Clock clock = Clock.systemUTC();
-        ArticleAiExecutionContext contexts = availableContexts.getIfAvailable(() -> new ArticleAiExecutionContext(factory));
-        var reactive = history.getIfAvailable();
-        if (reactive != null) return new ArticleCanvasAiService(reactive, texts, contexts, actions, control, properties, clock, ids, enabled, canvasEnabled);
-
-        var legacy = records.getObject();
-        var transaction = persistence.getObject().transactions();
-        ArticleOrganizationCommands commands = existing.getIfAvailable(() -> new ArticleOrganizationCommands(authorization.getObject(), guard.getObject(),
-                transaction, identities.getObject(), receipts.getObject(), outbox.getObject(), audit.getObject(), ids, clock));
-        if (enabled && !legacy.available()) {
-            throw new IllegalStateException("请先执行 arte-article-ac11-b2-canvas-ddl-mysql.sql");
-        }
-        return new ArticleCanvasAiService(legacy, canvases.getObject(), writing.getObject(), texts, commands, transaction, contexts, actions, control,
-                properties, clock, enabled);
+        return new ArticleCanvasAiService(history, texts, contexts, actions, control, properties, Clock.systemUTC(), ids, enabled, canvasEnabled);
     }
 
     @Bean

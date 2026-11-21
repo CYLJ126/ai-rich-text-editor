@@ -41,7 +41,7 @@ public class ArticleCapabilitiesController {
     private final ObjectProvider<ArticleAutomationController> automation;
     private final ObjectProvider<AgentRuntime> agents;
     private final ObjectProvider<ArticleTagAdapter> tags;
-    private final ObjectProvider<ArticleCanvasService> canvases;
+    private final ObjectProvider<ArticleCanvasController> canvases;
     private final ObjectProvider<ArticleCanvasAiService> canvasAi;
 
     public ArticleCapabilitiesController(ObjectProvider<ArticleWritingController> writing,
@@ -51,7 +51,7 @@ public class ArticleCapabilitiesController {
                                          ObjectProvider<ArticleGovernanceController> governance,
                                          ObjectProvider<ArticleAutomationController> automation, ObjectProvider<AgentRuntime> agents,
                                          ObjectProvider<ArticleTagAdapter> tags, ObjectProvider<ArticleAiController> aiController,
-                                         ObjectProvider<ArticleCanvasService> canvases, ObjectProvider<ArticleCanvasAiService> canvasAi) {
+                                         ObjectProvider<ArticleCanvasController> canvases, ObjectProvider<ArticleCanvasAiService> canvasAi) {
         this.writing = writing;
         this.organization = organization;
         this.collaboration = collaboration;

@@ -76,37 +76,24 @@ class ArticleWritingConfiguration {
     }
 
     @Bean
-    ArticleCanvasService articleCanvasService(ArticleCanvasStore store, ArticleJdbcStore articles, ArticleWritingService writing,
-                                              ArticleDocumentCodec codec, ObjectProvider<ArticleOrganizationCommands> organization,
-                                              ArticlePersistenceContext context, CommandReceiptStore receipts, Environment environment,
-                                              @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                              WorkspaceWriteGuard guard, IdentityProvider identities,
-                                              JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
-                                              ObjectProvider<ArticleAttachmentService> attachments) {
-        var commands = organization.getIfAvailable(() -> new ArticleOrganizationCommands(authorization, guard, context.transactions(),
-                identities, receipts, outbox, audit, ids, Clock.systemUTC()));
-        if (environment.getProperty("arte.article.canvas.enabled", Boolean.class, false)
-                && environment.getProperty("arte.article.canvas.handwriting.enabled", Boolean.class, false) && attachments.getIfAvailable() == null) {
+    ArticleCanvasController articleCanvasController(ArticleRevisionCommands revisions, ArticleWritingQueries queries,
+                                                   Environment environment, ObjectProvider<ArticleAttachmentService> attachments) {
+        boolean canvas = environment.getProperty("arte.article.canvas.enabled", Boolean.class, false);
+        boolean handwriting = canvas && environment.getProperty("arte.article.canvas.handwriting.enabled", Boolean.class, false);
+        if (handwriting && attachments.getIfAvailable() == null) {
             throw new IllegalStateException("手绘白板需要 AC3 附件链，请安装 AC3 表并启用 arte.article.collaboration.enabled");
         }
-        return new ArticleCanvasService(store, articles, writing, codec, commands, context.transactions(),
-                environment.getProperty("arte.article.canvas.enabled", Boolean.class, false),
-                environment.getProperty("arte.article.canvas.handwriting.enabled", Boolean.class, false), attachments.getIfAvailable());
-    }
-
-    @Bean
-    ArticleCanvasController articleCanvasController(ArticleRevisionCommands revisions, ArticleWritingQueries queries) {
-        return new ArticleCanvasController(revisions, queries);
+        return new ArticleCanvasController(revisions, queries, canvas, handwriting);
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.article.ai-context", name = "enabled", havingValue = "true")
     ArticleAiContextAdapter articleAiContextAdapter(ArticleJdbcStore store, ArticlePersistenceContext context,
                                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                    WorkspaceWriteGuard guard, IdentityProvider identities, ObjectProvider<ArticleCanvasAiStore> canvasMaterials,
+                                                    WorkspaceWriteGuard guard, IdentityProvider identities,
                                                     ObjectProvider<ArticleAiContextAdapter.ReactiveSources> reactiveSources) {
         return new ArticleAiContextAdapter(store, authorization, guard, identities, context.transactions(), Clock.systemUTC())
-                .canvasMaterials(canvasMaterials::getIfAvailable).reactiveSources(reactiveSources.getIfAvailable());
+                .reactiveSources(reactiveSources.getIfAvailable());
     }
 
     @Bean
