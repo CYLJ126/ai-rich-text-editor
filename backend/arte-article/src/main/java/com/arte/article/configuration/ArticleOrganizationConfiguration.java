@@ -6,7 +6,6 @@ import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.transport.ArticleOrganizationController;
 import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.spi.access.ContainerGrantService;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -45,15 +44,6 @@ class ArticleOrganizationConfiguration {
             JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids) {
         return new ArticleOrganizationCommands(authorization, guard, context.transactions(), identities,
                 receipts, outbox, audit, ids, Clock.systemUTC());
-    }
-
-    @Bean
-    ArticleSharingService articleSharingService(ArticleOrganizationStore organization, ArticleSharingStore store,
-                                                ArticleJdbcStore articles,
-                                                @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                ContainerGrantService grants, IdentityProvider identities,
-                                                ArticleOrganizationCommands commands, ArticlePersistenceContext context) {
-        return new ArticleSharingService(organization, store, articles, authorization, grants, identities, commands, context.transactions());
     }
 
     @Bean

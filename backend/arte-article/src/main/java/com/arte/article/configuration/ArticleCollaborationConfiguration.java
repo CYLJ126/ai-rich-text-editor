@@ -1,15 +1,16 @@
 package com.arte.article.configuration;
 
-import com.arte.article.application.*;
-import com.arte.article.infrastructure.*;
+import com.arte.article.infrastructure.ArticleAttachmentStore;
+import com.arte.article.infrastructure.ArticleDeliveryStore;
+import com.arte.article.infrastructure.ArticlePersistenceContext;
+import com.arte.article.infrastructure.ArticleRemoteImages;
+import com.arte.article.infrastructure.ArticleSearchStore;
 import com.arte.article.spi.ArticleWritingQueries;
-import com.arte.article.spi.ArticlePrivateObjectStore;
 import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.article.spi.ArticlePublicDeliveryQueries;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.transport.ArticleCollaborationController;
 import com.arte.article.transport.ArticlePublicController;
-import com.arte.core.api.access.ResourceRegistrationService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -35,15 +36,6 @@ class ArticleCollaborationConfiguration {
     @Bean
     ArticleDeliveryStore articleDeliveryStore(ArticlePersistenceContext context, ObjectProvider<ArticleSearchStore> search) {
         return new ArticleDeliveryStore(context, search.getIfAvailable());
-    }
-
-    @Bean(destroyMethod = "close")
-    ArticleAttachmentService articleAttachmentService(ArticleAttachmentStore attachments, ArticleJdbcStore articles,
-                                                      ArticleOrganizationCommands commands, ArticleResourceAccess descriptors,
-                                                      ResourceRegistrationService registration, ArticlePersistenceContext context,
-                                                      ObjectProvider<ArticlePrivateObjectStore> objects) {
-        return new ArticleAttachmentService(attachments, articles, commands, descriptors, registration,
-                context.transactions(), objects.getIfAvailable());
     }
 
     @Bean

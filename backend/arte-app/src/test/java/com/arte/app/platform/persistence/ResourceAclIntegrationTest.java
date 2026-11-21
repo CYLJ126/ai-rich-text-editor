@@ -904,6 +904,7 @@ class ResourceAclIntegrationTest {
         AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("article-fixture", switches));
         context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
+        registerLegacyArticleWrites(context);
         if (context.getEnvironment().getProperty("arte.article.organization.enabled", Boolean.class, false)) {
             registerLegacyArticleOrganization(context);
         }
@@ -965,6 +966,9 @@ class ResourceAclIntegrationTest {
     }
 
     private void registerLegacyArticleOrganization(AnnotationConfigApplicationContext context) {
+        context.registerBean(ArticleSharingService.class, () -> new ArticleSharingService(context.getBean(ArticleOrganizationStore.class),
+                context.getBean(ArticleSharingStore.class), context.getBean(ArticleJdbcStore.class), services.authorization(),
+                services.resources(), identity, context.getBean(ArticleOrganizationCommands.class), tx));
         if (context.getEnvironment().getProperty("arte.article.governance.enabled", Boolean.class, false)) {
             context.registerBean(ArticleGovernanceStore.class, () -> new ArticleGovernanceStore(context.getBean(ArticlePersistenceContext.class)));
             context.registerBean(ArticleGovernanceService.class, () -> new ArticleGovernanceService(
@@ -983,6 +987,28 @@ class ResourceAclIntegrationTest {
                 context.getBean(ArticleOrganizationCommands.class), tx, context.getBean(ArticleDocumentCodec.class), stores.outbox(),
                 context.getBeanProvider(ArticleAttachmentService.class).getIfAvailable(),
                 context.getBeanProvider(ArticleDeliveryStore.class).getIfAvailable(), context.getBeanProvider(ArticleGovernanceStore.class).getIfAvailable()));
+    }
+
+    private void registerLegacyArticleWrites(AnnotationConfigApplicationContext context) {
+        if (!context.getEnvironment().getProperty("arte.article.writing.enabled", Boolean.class, false)) return;
+        context.registerBean(ArticleCanvasStore.class, () -> {
+            var canvases = new ArticleCanvasStore(context.getBean(ArticlePersistenceContext.class));
+            if (context.getEnvironment().getProperty("arte.article.canvas.enabled", Boolean.class, false)) canvases.verifySchema();
+            return canvases;
+        });
+        if (context.getEnvironment().getProperty("arte.article.organization.enabled", Boolean.class, false)
+                && context.getEnvironment().getProperty("arte.article.collaboration.enabled", Boolean.class, false)) {
+            context.registerBean(ArticleAttachmentService.class, () -> new ArticleAttachmentService(context.getBean(ArticleAttachmentStore.class),
+                    context.getBean(ArticleJdbcStore.class), context.getBean(ArticleOrganizationCommands.class),
+                    context.getBean(ArticleResourceAccess.class), services.resources(), tx,
+                    context.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class).getIfAvailable()));
+        }
+        context.registerBean(ArticleWritingService.class, () -> new ArticleWritingService(context.getBean(ArticleJdbcStore.class),
+                context.getBean(ArticleDocumentCodec.class), context.getBean(ArticleResourceAccess.class), services.authorization(),
+                services.writeGuard(), services.resources(), tx, identity, stores.receipts(), stores.outbox(), stores.audit(),
+                () -> UUID.randomUUID().toString(), Clock.systemUTC(), context.getBeanProvider(ArticleSharingService.class).getIfAvailable(),
+                context.getBeanProvider(ArticleAttachmentService.class).getIfAvailable(), context.getBeanProvider(ArticleDeliveryStore.class).getIfAvailable(),
+                context.getBean(ArticleCanvasStore.class)));
     }
 
     private void allowArticleFiles() {
@@ -1811,6 +1837,7 @@ class ResourceAclIntegrationTest {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("ac2-fixture",
                     Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true")));
             context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
+            registerLegacyArticleWrites(context);
             registerLegacyArticleOrganization(context);
             context.registerBean(ArticleRevisionCommands.class, () -> {
                 var revisions = org.mockito.Mockito.mock(ArticleRevisionCommands.class);

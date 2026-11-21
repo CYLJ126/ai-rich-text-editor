@@ -10,9 +10,8 @@ import com.arte.article.transport.ArticleCanvasController;
 import com.arte.article.transport.ArticleWritingController;
 import com.arte.article.transport.ArticleWritingErrors;
 import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.api.access.ResourceRegistrationService;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.*;
+import com.arte.core.spi.platform.IdentityProvider;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -54,30 +53,8 @@ class ArticleWritingConfiguration {
     }
 
     @Bean
-    ArticleWritingService articleWritingService(ArticleJdbcStore store, ArticleDocumentCodec codec,
-                                                ArticleResourceAccess resources,
-                                                @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                WorkspaceWriteGuard guard, ResourceRegistrationService registration,
-                                                ArticlePersistenceContext context, IdentityProvider identities,
-                                                CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit,
-                                                PlatformIdGenerator ids, ObjectProvider<ArticleSharingService> sharing,
-                                                ObjectProvider<ArticleAttachmentService> attachments,
-                                                ObjectProvider<ArticleDeliveryStore> deliveries, ArticleCanvasStore canvases) {
-        return new ArticleWritingService(store, codec, resources, authorization, guard,
-                registration, context.transactions(), identities, receipts, outbox, audit, ids, Clock.systemUTC(),
-                sharing.getIfAvailable(), attachments.getIfAvailable(), deliveries.getIfAvailable(), canvases);
-    }
-
-    @Bean
-    ArticleCanvasStore articleCanvasStore(ArticlePersistenceContext context, Environment environment) {
-        var store = new ArticleCanvasStore(context);
-        if (!context.hostSchemaChecks() && environment.getProperty("arte.article.canvas.enabled", Boolean.class, false)) store.verifySchema();
-        return store;
-    }
-
-    @Bean
     ArticleCanvasController articleCanvasController(ArticleRevisionCommands revisions, ArticleWritingQueries queries,
-                                                   Environment environment, ObjectProvider<ArticleAttachmentService> attachments) {
+                                                   Environment environment, ObjectProvider<ArticleAttachmentStore> attachments) {
         boolean canvas = environment.getProperty("arte.article.canvas.enabled", Boolean.class, false);
         boolean handwriting = canvas && environment.getProperty("arte.article.canvas.handwriting.enabled", Boolean.class, false);
         if (handwriting && attachments.getIfAvailable() == null) {
