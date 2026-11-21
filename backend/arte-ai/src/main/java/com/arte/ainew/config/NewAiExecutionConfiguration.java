@@ -84,14 +84,15 @@ public class NewAiExecutionConfiguration {
     @ConditionalOnBean(ModelGateway.class)
     GenerationDispatcher dispatcher(AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
                                     PublishedAiCatalog published,
-                                    MybatisExecutionPersistence executions, ExecutionLookupStore lookups, ExecutionAttemptStore attempts,
+                                    ObjectProvider<MybatisExecutionPersistence> executions, ExecutionLookupStore lookups, ExecutionAttemptStore attempts,
                                     ExecutionCompletionStore completions,
                                     ExecutionEventStore events, ExecutionOutboxStore outbox, ExecutionRecoveryStore expired,
                                     ContextSnapshotReader snapshots, ExecutionResultStore results, BudgetService budgets, ModelGateway gateway,
                                     NewAiProperties admission, NewAiExecutionProperties execution, @Qualifier("newAiClock") Clock clock,
                                     LiveTextNotifier liveText, ObjectProvider<com.arte.ainew.spi.persistence.ToolChatRunStore> runs,
                                     ObjectProvider<DispatchPreparationStore> preparations, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard) {
-        var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, executions, events, outbox, snapshots, results,
+        var legacy = attempts instanceof ExecutionAttemptStore.ReactiveDispatch ? null : executions.getObject();
+        var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, legacy, events, outbox, snapshots, results,
                 budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups)
                 .executionAttempts(attempts).executionCompletions(completions);
         var store = runs.getIfAvailable();
@@ -106,13 +107,17 @@ public class NewAiExecutionConfiguration {
     @Bean("newAiInvocationCoordinator")
     InvocationCoordinator coordinator(ObjectProvider<GenerationDispatcher> dispatcher, ObjectProvider<ToolDispatcher> tools,
                                       AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
-                                      MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads, ExecutionLookupStore lookups, BudgetService budgets,
+                                      ObjectProvider<MybatisExecutionPersistence> executions, ObjectProvider<MybatisPayloadPersistence> payloads,
+                                      ExecutionLookupStore lookups, BudgetService budgets,
                                       NewAiProperties properties, @Qualifier("newAiClock") Clock clock,
                                       AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
                                       PublishedAiCatalog published, BudgetDefinitionProvider definitions,
                                       ObjectProvider<GenerationAdmissionStore> reactiveAdmission, ObjectProvider<InvocationControlStore> reactiveControl) {
-        var admission = new AdmissionInvocationCoordinator(authorization, capabilities, bindings, budgets, payloads, executions, properties, clock, policies, guard, published, definitions)
-                .reactiveAdmission(reactiveAdmission.getIfAvailable()).reactiveControl(lookups, reactiveControl.getIfAvailable());
+        var store = reactiveAdmission.getIfAvailable();
+        var admission = new AdmissionInvocationCoordinator(authorization, capabilities, bindings, budgets,
+                store == null ? payloads.getObject() : null, store == null ? executions.getObject() : null,
+                properties, clock, policies, guard, published, definitions)
+                .reactiveAdmission(store).reactiveControl(lookups, store == null ? reactiveControl.getIfAvailable() : reactiveControl.getObject());
         return new DefaultInvocationCoordinator(admission, dispatcher.getIfAvailable(), lookups, tools.getIfAvailable());
     }
 

@@ -147,6 +147,7 @@ public class NewAiAdmissionConfiguration {
      * 按配置名称取得物理数据源，使用独立 MyBatis 工厂和专用调度器，不继承旧 Mapper 插件。
      */
     @Bean("newAiExecutionPersistence")
+    @ConditionalOnMissingBean(GenerationAdmissionStore.class)
     MybatisExecutionPersistence executionPersistence(NewAiProperties properties, ListableBeanFactory beans,
                                                      ExecutionRecordCodec codec, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                                      LocalExecutionEventNotifier notifier, LocalDispatchNotifier dispatchNotifier, NewAiExecutionProperties executionProperties,
@@ -161,6 +162,7 @@ public class NewAiAdmissionConfiguration {
      * 使用与执行存储相同的物理数据源，但字节写入为独立事务；保存快照或结果不推进执行状态。
      */
     @Bean("newAiPayloadPersistence")
+    @ConditionalOnMissingBean(GenerationAdmissionStore.class)
     MybatisPayloadPersistence payloadPersistence(NewAiProperties properties,
                                                  ListableBeanFactory beans,
                                                  ExecutionRecordCodec codec,
@@ -270,6 +272,7 @@ public class NewAiAdmissionConfiguration {
      * 首次按服务器配置建账，重复调用保留已有 held／charged 和版本；注册 Bean 不触发初始化。
      */
     @Bean("newAiBudgetInitializer")
+    @ConditionalOnMissingBean(GenerationAdmissionStore.class)
     BudgetAccountInitializer budgetInitializer(BudgetDefinitionProvider definitions, AdmissionAuthorization authorization, MybatisExecutionPersistence store) {
         return new BudgetAccountInitializer(definitions, authorization, store, store);
     }

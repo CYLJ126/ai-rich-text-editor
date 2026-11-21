@@ -280,6 +280,8 @@ public final class GenerationDispatcher {
                         ? rejectBeforeAttempt(invocation, error).then(Mono.empty()) : Mono.error(error))
                 .doOnNext(prepared -> timing.mark("PREFLIGHT_READY"))
                 .flatMap(prepared -> withPermit(invocation, message, prepared, () -> {
+                    if (executionStore == null && !prepared.permit().supportsReactiveDispatch())
+                        return rejectBeforeAttempt(invocation, new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
                     if (prepared.request().context().parentExecutionId() != null && attempts instanceof ExecutionAttemptStore.ReactiveDispatch) {
                         if (runDispatch == null || !prepared.permit().supportsReactiveDispatch())
                             return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));

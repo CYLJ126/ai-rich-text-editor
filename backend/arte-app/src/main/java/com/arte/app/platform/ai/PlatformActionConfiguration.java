@@ -21,6 +21,9 @@ import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.persistence.ContextSnapshotStore;
+import com.arte.ainew.spi.persistence.ContextSnapshotReader;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
@@ -86,22 +89,29 @@ public class PlatformActionConfiguration {
     @ConditionalOnProperty(prefix = "arte.ai-new-execution", name = "enabled", havingValue = "true")
     PreparedActionService preparedActionService(ObjectProvider<WritingActionDefinition> definitions,
                                                 ObjectProvider<WritingActionRegistration> registrations, ActionConfigurationService configurations,
-                                                @Qualifier("appDataSource") DataSource source, AdmissionAuthorization authorization,
+                                                @Qualifier("appDataSource") ObjectProvider<DataSource> source, AdmissionAuthorization authorization,
                                                 BindingManager bindings, AiExecutionPolicyProvider policies, NewAiProperties properties,
                                                 PublishedAiCatalog catalog, @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
                                                 ObjectProvider<ModelGateway> gateway, BudgetService budgets,
                                                 AiAdmissionAuthorizationGuard guard, InvocationCoordinator coordinator, ExecutionControl control,
-                                                ExecutionStore executions, ExecutionRecordCodec codec, ExecutionResultStore results,
-                                                ContextSnapshotStore snapshots,
-                                                @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
+                                                ObjectProvider<ExecutionStore> executions, ExecutionRecordCodec codec, ExecutionResultStore results,
+                                                ObjectProvider<ContextSnapshotStore> snapshots,
+                                                @Qualifier("platformTransactionRunner") ObjectProvider<JdbcTransactionRunner> transactions,
                                                 @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
+                                                ExecutionLookupStore lookups, ContextSnapshotReader reader, ObjectProvider<GenerationAdmissionStore> admissions,
                                                 ObjectProvider<R2dbcPreparedActionTicketStore> reactiveTickets) {
         var actions = java.util.stream.Stream.concat(definitions.orderedStream(),
                 registrations.orderedStream().map(WritingActionRegistration::action)).toList();
-        return new DefaultPreparedActionService(actions, configurations, new JdbcPreparedActionStore(source, codec),
+        var nativeTickets = reactiveTickets.getIfAvailable();
+        if (nativeTickets != null) {
+            return new DefaultPreparedActionService(actions, configurations, authorization, bindings, policies, properties.limits(), catalog,
+                    egress.getIfAvailable(), gateway.getIfAvailable(), budgets, guard, coordinator, control, lookups, results, reader,
+                    admissions.getObject(), nativeTickets, scheduler, clock);
+        }
+        return new DefaultPreparedActionService(actions, configurations, new JdbcPreparedActionStore(source.getObject(), codec),
                 authorization, bindings, policies, properties.limits(), catalog, egress.getIfAvailable(), gateway.getIfAvailable(), budgets,
                 guard, coordinator,
-                control, executions, results, snapshots, transactions, scheduler, clock).reactiveTickets(reactiveTickets.getIfAvailable());
+                control, executions.getObject(), results, snapshots.getObject(), transactions.getObject(), scheduler, clock);
     }
 
     @Bean

@@ -41,6 +41,9 @@ import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.persistence.ContextSnapshotStore;
+import com.arte.ainew.spi.persistence.ContextSnapshotReader;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -88,13 +91,15 @@ public final class DefaultPreparedActionService implements PreparedActionService
     private final AiAdmissionAuthorizationGuard guard;
     private final InvocationCoordinator coordinator;
     private final ExecutionControl control;
-    private final ExecutionStore executions;
+    private final ExecutionLookupStore executions;
+    private final ExecutionStore legacyExecutions;
+    private final GenerationAdmissionStore admissions;
     private final ExecutionResultStore results;
-    private final ContextSnapshotStore snapshots;
+    private final ContextSnapshotReader snapshots;
     private final JdbcTransactionRunner transactions;
     private final Scheduler scheduler;
     private final Clock clock;
-    private PreparedActionTicketStore reactiveTickets;
+    private final PreparedActionTicketStore reactiveTickets;
 
     public DefaultPreparedActionService(List<WritingActionDefinition> definitions, ActionConfigurationService configurations,
                                         JdbcPreparedActionStore tickets, AdmissionAuthorization authorization, BindingManager bindings,
@@ -102,6 +107,28 @@ public final class DefaultPreparedActionService implements PreparedActionService
                                         HttpEgressPolicy egress, ModelGateway gateway, BudgetService budgets, AiAdmissionAuthorizationGuard guard,
                                         InvocationCoordinator coordinator, ExecutionControl control, ExecutionStore executions,
                                         ExecutionResultStore results, ContextSnapshotStore snapshots, JdbcTransactionRunner transactions, Scheduler scheduler, Clock clock) {
+        this(definitions, configurations, tickets, authorization, bindings, policies, ceiling, catalog, egress, gateway,
+                budgets, guard, coordinator, control, executions, results, snapshots, transactions, scheduler, clock, executions, null, null);
+    }
+
+    public DefaultPreparedActionService(List<WritingActionDefinition> definitions, ActionConfigurationService configurations,
+                                        AdmissionAuthorization authorization, BindingManager bindings, AiExecutionPolicyProvider policies,
+                                        NewAiProperties.Limits ceiling, PublishedAiCatalog catalog, HttpEgressPolicy egress, ModelGateway gateway,
+                                        BudgetService budgets, AiAdmissionAuthorizationGuard guard, InvocationCoordinator coordinator, ExecutionControl control,
+                                        ExecutionLookupStore executions, ExecutionResultStore results, ContextSnapshotReader snapshots,
+                                        GenerationAdmissionStore admissions, PreparedActionTicketStore tickets, Scheduler scheduler, Clock clock) {
+        this(definitions, configurations, null, authorization, bindings, policies, ceiling, catalog, egress, gateway, budgets, guard,
+                coordinator, control, executions, results, snapshots, null, scheduler, clock, null,
+                Objects.requireNonNull(admissions), Objects.requireNonNull(tickets));
+    }
+
+    private DefaultPreparedActionService(List<WritingActionDefinition> definitions, ActionConfigurationService configurations,
+                                         JdbcPreparedActionStore tickets, AdmissionAuthorization authorization, BindingManager bindings,
+                                         AiExecutionPolicyProvider policies, NewAiProperties.Limits ceiling, PublishedAiCatalog catalog,
+                                         HttpEgressPolicy egress, ModelGateway gateway, BudgetService budgets, AiAdmissionAuthorizationGuard guard,
+                                         InvocationCoordinator coordinator, ExecutionControl control, ExecutionLookupStore executions,
+                                         ExecutionResultStore results, ContextSnapshotReader snapshots, JdbcTransactionRunner transactions, Scheduler scheduler,
+                                         Clock clock, ExecutionStore legacyExecutions, GenerationAdmissionStore admissions, PreparedActionTicketStore reactiveTickets) {
         this.definitions = definitions.stream().collect(Collectors.toUnmodifiableMap(WritingActionDefinition::action, Function.identity()));
         this.structuredSchemas = definitions.stream().filter(definition -> definition.structuredOutput() != null)
                 .collect(Collectors.toUnmodifiableMap(WritingActionDefinition::action, definition -> new ActionOutputSchema(definition.structuredOutput().document())));
@@ -120,16 +147,14 @@ public final class DefaultPreparedActionService implements PreparedActionService
         this.coordinator = coordinator;
         this.control = control;
         this.executions = executions;
+        this.legacyExecutions = legacyExecutions;
+        this.admissions = admissions;
         this.results = results;
         this.snapshots = snapshots;
         this.transactions = transactions;
         this.scheduler = scheduler;
         this.clock = clock;
-    }
-
-    public DefaultPreparedActionService reactiveTickets(PreparedActionTicketStore reactiveTickets) {
         this.reactiveTickets = reactiveTickets;
-        return this;
     }
 
     @Override
@@ -276,7 +301,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
             return executions.find(owner, invocationId).flatMap(value -> authorization.readInvocation(value, current))
                     .filter(value -> value.state().terminal() && value.state() != Invocation.State.UNKNOWN)
                     .switchIfEmpty(Mono.error(new AdmissionException(AI_NOT_FOUND)))
-                    .flatMap(value -> ticket(owner, value.contextSnapshotId()).zipWith(snapshots.find(owner, value.contextSnapshotId()))
+                    .flatMap(value -> ticket(owner, value.contextSnapshotId()).zipWith(snapshots.findSnapshot(owner, value.contextSnapshotId()))
                             .switchIfEmpty(Mono.error(new AdmissionException(AI_ACTION_NOT_FOUND)))
                             .flatMap(pair -> {
                                 TextInputs.requireActualSnapshot(value, pair.getT2());
@@ -433,7 +458,10 @@ public final class DefaultPreparedActionService implements PreparedActionService
         String key = context.idempotencyKey();
         if (ticket.operationHash() != null && !ticket.operationHash().equals(PreparedActionTicketStore.operationHash(key)))
             return Mono.error(new AdmissionException(AI_IDEMPOTENCY_CONFLICT));
-        return executions.findAccepted(ExecutionOwners.from(context), ticket.plan().capability().id(), key).flatMap(invocation -> {
+        var owner = ExecutionOwners.from(context);
+        var capability = ticket.plan().capability().id();
+        var accepted = admissions == null ? legacyExecutions.findAccepted(owner, capability, key) : admissions.findAccepted(owner, capability, key);
+        return accepted.flatMap(invocation -> {
             if (!prepareId.equals(invocation.contextSnapshotId())
                     || !(invocation.request().input() instanceof GenerationRequest generation)
                     || !ticket.plan().action().definitionRef().equals(generation.action()))
@@ -476,6 +504,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
                 return target.then(configuration).then(reactiveTickets.claim(owner, prepareId, fixed.idempotencyKey()));
             });
         }
+        if (reactiveTickets != null) return Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
         return coordinator.submitPreparedAction(submission, () -> {
             legacyTarget.run();
             if (!plan.repeat() && !plan.trial()) {
@@ -532,7 +561,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
         return authorization.readInvocation(invocation, context)
                 .then(result(id, invocation, generation, owner, ticket)).flatMap(output -> {
                     if (output.status() == Status.VALID) {
-                        return snapshots.find(owner, invocation.contextSnapshotId())
+                        return snapshots.findSnapshot(owner, invocation.contextSnapshotId())
                                 .flatMap(snapshot -> Mono.justOrEmpty(snapshot.fragments().stream()
                                         .filter(fragment -> fragment.origin() == ContextSnapshot.Origin.TARGET).findFirst()))
                                 .map(target -> new TrialOutput(true, output, null, target.text()))

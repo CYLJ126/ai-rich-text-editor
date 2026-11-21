@@ -251,7 +251,8 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
             return claim == null ? reactiveAdmission.accept(command, snapshot, authority)
                     : reactiveAdmission.acceptPrepared(command, snapshot, authority, claim.reactive());
         }
-        if ((reactiveAdmission != null && context.parentExecutionId() != null) || (claim != null && claim.reactive() != null)) {
+        if (executionStore == null || (reactiveAdmission != null && context.parentExecutionId() != null)
+                || (claim != null && claim.reactive() != null)) {
             return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
         }
         if (refs.isEmpty()) {
@@ -334,6 +335,7 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                                     // 在保存控制命令的同一物理事务内重验并持有公共资格锁，重放也执行。
                                     .flatMap(permit -> reactiveControl != null && permit.supportsReactiveTransaction()
                                             ? reactiveControl.requestControl(ExecutionOwners.from(current), request, permit::requireInReactiveTransaction)
+                                            : executionStore == null ? Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE))
                                             : executionStore.requestControl(ExecutionOwners.from(current), request, permit::requireInCurrentTransaction)));
                 })
                 .flatMap(outcome -> {
