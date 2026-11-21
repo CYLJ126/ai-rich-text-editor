@@ -21,6 +21,7 @@ import com.arte.article.infrastructure.ArticleCanvasAiStore.Material;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Work;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.WorkerInput;
 import com.arte.article.infrastructure.ArticleCanvasStore;
+import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.diagnostics.SafeExceptionDiagnostics;
 import com.arte.core.pojo.access.AccessRequest;
@@ -70,6 +71,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
 
     public static final String OPERATION_SCHEMA = ArticleCanvasAi.OPERATION_RESULT;
     public static final String ADOPTION_SCHEMA = ArticleCanvasAi.ADOPTION_RESULT;
+    public static final String CANCEL_COMMAND = "article:canvas-ai:cancel";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final ArticleCanvasAiStore records;
     private final ArticleCanvasService canvases;
@@ -133,6 +135,8 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         Mono<TrustedActor> workerActor(ExecutionContext context);
 
         Mono<Void> releaseWork(Work work);
+
+        Mono<CommandReceipt<Operation>> cancel(TrustedActor actor, CommandMeta meta, Cancel input, String requestDigest);
     }
 
     private ReactiveHistory reactiveHistory;
@@ -763,7 +767,12 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<CommandReceipt<Operation>> cancel(TrustedActor actor, Cancel input, String key) {
-        return database(() -> commands.execute(actor, input.target().scope(), meta(key), "article:canvas-ai:cancel", OPERATION_SCHEMA, Operation.class,
+        if (reactiveHistory != null) {
+            CommandMeta meta = meta(key);
+            return database(() -> DefaultCommandExecutor.digest(List.of(JSON.writeValueAsString(input))))
+                    .flatMap(digest -> reactiveHistory.cancel(actor, meta, input, digest));
+        }
+        return database(() -> commands.execute(actor, input.target().scope(), meta(key), CANCEL_COMMAND, OPERATION_SCHEMA, Operation.class,
                 List.of(JSON.writeValueAsString(input)), readGates(input.target()), prior -> requireRead(actor, input.target()), operation -> {
                     Turn turn = turn(actor, input.target(), input.turnId(), true);
                     ArticleCanvasAiStore.Thread thread = thread(actor, input.target(), turn.threadId(), true);

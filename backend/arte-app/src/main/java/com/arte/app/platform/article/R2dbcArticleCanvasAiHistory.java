@@ -3,12 +3,15 @@ package com.arte.app.platform.article;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiContextAdapter.Excerpt;
 import com.arte.article.application.ArticleCanvasAiService.CandidateView;
 import com.arte.article.application.ArticleCanvasAiService.ReactiveHistory;
 import com.arte.article.application.ArticleCanvasAiSource;
 import com.arte.article.contract.ArticleCanvasAi.DraftRef;
+import com.arte.article.contract.ArticleCanvasAi.Cancel;
+import com.arte.article.contract.ArticleCanvasAi.Operation;
 import com.arte.article.contract.ArticleCanvasAi.Options;
 import com.arte.article.contract.ArticleCanvasAi.Query;
 import com.arte.article.contract.ArticleCanvasAi.TargetRef;
@@ -21,12 +24,21 @@ import com.arte.article.infrastructure.ArticleCanvasAiStore.Thread;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Work;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.WorkerInput;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.enums.platform.CommandDeliveryEnum;
+import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
+import com.arte.core.pojo.platform.CommandIdentity;
+import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.Principal;
+import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -43,14 +55,20 @@ import tools.jackson.databind.JsonNode;
 import java.time.Clock;
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
+import static com.arte.article.application.ArticleCanvasAiService.CANCEL_COMMAND;
+import static com.arte.article.application.ArticleCanvasAiService.OPERATION_SCHEMA;
+import static com.arte.article.application.ArticleCanvasAiService.settled;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_BASE_CHANGED;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_CANDIDATE_EXPIRED;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.OPERATION_PENDING;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 
 /**
  * 响应式读取画布 AI 历史及保存准备资料，校验文章和稳定主体归属。
@@ -74,12 +92,15 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     private final R2dbcWorkspaceAccessStore workspaces;
     private final R2dbcArticleWriteAccess access;
     private final R2dbcArticleSourceAuthorization sources;
+    private final R2dbcCommandReceiptStore receipts;
+    private final PlatformIdGenerator ids;
     private final PlatformJson json;
     private final Clock clock;
     private final boolean canvasEnabled;
 
     public R2dbcArticleCanvasAiHistory(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
-                                      PlatformJson json, R2dbcArticleSourceAuthorization sources, @Qualifier("platformWorkspaceClock") Clock clock,
+                                      PlatformJson json, R2dbcArticleSourceAuthorization sources, R2dbcCommandReceiptStore receipts,
+                                      PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock,
                                       @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
                                       @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled) {
         this.database = database;
@@ -88,6 +109,8 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.access = new R2dbcArticleWriteAccess(database, workspaces, json, clock, organizationEnabled);
         this.sources = sources;
+        this.receipts = receipts;
+        this.ids = ids;
         this.json = json;
         this.clock = clock;
         this.canvasEnabled = canvasEnabled;
@@ -179,13 +202,8 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
         if (!subject.equals(material.subjectId())) return Mono.error(new ArticleFailure(ACCESS_DENIED));
         TargetRef target = material.request().target();
         return Mono.fromCallable(() -> ArticleCanvasAiStore.encodeMaterial(material)).subscribeOn(Schedulers.boundedElastic())
-                .flatMap(body -> transactions.required(() -> identities.requireCurrentExecutionActor(subject)
-                        .map(current -> current.actor().principal()).filter(actor.principal()::equals)
-                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
-                        .flatMap(principal -> access.requireReadAndEdit(principal, target.target()))
-                        .onErrorMap(AccessDeniedException.class, ignored -> new ArticleFailure(ACCESS_DENIED))
-                        .onErrorMap(PlatformException.class, denied -> denied.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
-                                ? denied : new ArticleFailure(ACCESS_DENIED))
+                .flatMap(body -> write(actor, principal -> access.requireReadAndEdit(principal, target.target())
+                        .onErrorMap(PlatformException.class, denied -> denied.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE ? denied : new ArticleFailure(ACCESS_DENIED))
                         .then(Mono.defer(() -> saveMaterial(target, material, body)))));
     }
 
@@ -271,6 +289,60 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
         return owned(work.target(), work.subjectId(), sql).bind("id", work.turnId()).bind("key", work.operationKey());
     }
 
+    @Override
+    public Mono<CommandReceipt<Operation>> cancel(TrustedActor actor, CommandMeta meta, Cancel input, String digest) {
+        var target = input.target();
+        return write(actor, principal -> access.requireActions(principal, target.target(), List.of(ARTICLE_READ)).flatMap(ignored -> {
+            String subject = principal.subjectId();
+            var identity = new CommandIdentity(subject, new CommandScope(target.scope().tenantId(), target.scope().workspaceId()), CANCEL_COMMAND, meta.operationKey());
+            return receipts.findCurrent(identity).flatMap(stored -> replayOperation(stored, meta, target, digest))
+                    .switchIfEmpty(Mono.defer(() -> {
+                        var accepted = PlatformTimes.businessNow(clock);
+                        return requestCancel(target, subject, input).flatMap(value -> {
+                            var receipt = new CommandReceipt<>(ids.nextId(), CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
+                                    value, value.threadVersion(), accepted, PlatformTimes.notBefore(clock, accepted));
+                            return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, OPERATION_SCHEMA, receipt, 0))
+                                    .filter(Boolean::booleanValue)
+                                    .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, meta.traceId())))
+                                    .thenReturn(receipt);
+                        });
+                    }));
+        }));
+    }
+
+    private Mono<Operation> requestCancel(TargetRef target, String subject, Cancel input) {
+        return turn(target, subject, input.turnId(), true).flatMap(turn -> thread(target, subject, turn.threadId(), true).flatMap(thread -> {
+            if (thread.version() != input.expectedThreadVersion()) return Mono.error(new ArticleFailure(CANVAS_AI_BASE_CHANGED));
+            if (settled(turn.executionState(), turn.candidateState())) return Mono.just(new Operation(target, thread.id(), thread.version(), turn));
+            var next = new Turn(turn.id(), turn.threadId(), turn.parentTurnId(), turn.materialId(), turn.operationKey(), turn.requestDigest(),
+                    turn.invocationId(), "CANCEL_REQUESTED", turn.candidateState(), turn.candidateId(), turn.question(), null, turn.version() + 1,
+                    turn.createdAt(), turn.validation());
+            return updateTurn(target, subject, next).thenReturn(new Operation(target, thread.id(), thread.version(), next));
+        }));
+    }
+
+    private Mono<Void> updateTurn(TargetRef target, String subject, Turn turn) {
+        return Mono.fromCallable(() -> ArticleCanvasAiStore.encodeTurn(turn)).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(body -> owned(target, subject, """
+                        UPDATE arte_article_canvas_ai_turn SET execution_state = :state, candidate_state = :candidate, body_json = :body
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                          AND subject_id = :subject AND owner_key = :owner AND id = :id
+                        """).bind("state", turn.executionState()).bind("candidate", turn.candidateState()).bind("body", body)
+                        .bind("id", turn.id()).fetch().rowsUpdated().filter(count -> count == 1)
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(CANVAS_AI_BASE_CHANGED)))).then();
+    }
+
+    private static Mono<CommandReceipt<Operation>> replayOperation(StoredCommandReceipt stored, CommandMeta meta, TargetRef target, String digest) {
+        if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!OPERATION_SCHEMA.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof Operation value) || !target.equals(value.target()) || value.threadVersion() != receipt.resultVersion()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
+                value, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
     private Mono<Void> verifySources(Principal principal, WorkspaceSnapshot snapshot, Material material) {
         return Flux.fromIterable(material.references()).concatMap(ref -> sources.previewInSnapshot(principal, snapshot, ref), 1).then();
     }
@@ -306,19 +378,39 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     }
 
     private Mono<Void> threadExists(TargetRef target, String subject, String id) {
+        return thread(target, subject, id, false).then();
+    }
+
+    private Mono<Thread> thread(TargetRef target, String subject, String id, boolean lock) {
         if (id == null) return Mono.error(new ArticleFailure(NOT_FOUND));
         return owned(target, subject, """
                 SELECT body_json FROM arte_article_canvas_ai_thread WHERE tenant_id = :tenant AND workspace_id = :space
                   AND article_id = :article AND subject_id = :subject AND owner_key = :owner AND branch_id = :branch AND id = :id
-                """).bind("branch", target.branch().key()).bind("id", id).mapValue(String.class).one()
+                """ + (lock ? " FOR UPDATE" : "")).bind("branch", target.branch().key()).bind("id", id).mapValue(String.class).one()
                 .publishOn(Schedulers.boundedElastic()).map(ArticleCanvasAiStore::decodeThread)
                 .filter(thread -> id.equals(thread.id()) && subject.equals(thread.subjectId())
                         && target.target().equals(thread.target().target()) && target.branch().key().equals(thread.target().branch().key()))
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private Mono<Turn> turn(TargetRef target, String subject, String id, boolean lock) {
+        return owned(target, subject, """
+                SELECT body_json FROM arte_article_canvas_ai_turn WHERE tenant_id = :tenant AND workspace_id = :space
+                  AND article_id = :article AND subject_id = :subject AND owner_key = :owner AND id = :id
+                """ + (lock ? " FOR UPDATE" : "")).bind("id", id).mapValue(String.class).one()
+                .publishOn(Schedulers.boundedElastic()).map(ArticleCanvasAiStore::decodeTurn).filter(turn -> id.equals(turn.id()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
     private <T> Mono<T> read(TrustedActor actor, TargetRef target, Supplier<Mono<T>> query) {
         return read(actor, target, (principal, snapshot) -> query.get());
+    }
+
+    private <T> Mono<T> write(TrustedActor actor, Function<Principal, Mono<T>> action) {
+        return transactions.required(() -> identities.requireCurrentExecutionActor(actor.principal().subjectId())
+                .map(current -> current.actor().principal()).filter(actor.principal()::equals)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                .onErrorMap(AccessDeniedException.class, ignored -> new ArticleFailure(ACCESS_DENIED)).flatMap(action));
     }
 
     private <T> Mono<T> read(TrustedActor actor, TargetRef target, BiFunction<Principal, WorkspaceSnapshot, Mono<T>> query) {

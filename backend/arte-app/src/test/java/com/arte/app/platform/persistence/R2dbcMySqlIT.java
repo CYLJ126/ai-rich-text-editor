@@ -4551,7 +4551,8 @@ class R2dbcMySqlIT {
                 true, true, false, false, false, false, false, new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, true,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
-        var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources, clock, true, true);
+        var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources,
+                new R2dbcCommandReceiptStore(db, transactions, json), () -> UUID.randomUUID().toString(), clock, true, true);
         var auth = authentication(actorCreatedAt, "user:list");
         var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
         String subject = actor.principal().subjectId();
@@ -4691,7 +4692,8 @@ class R2dbcMySqlIT {
         var beans = new StaticListableBeanFactory();
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, true,
                 beans.getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
-        var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources, clock, true, true);
+        var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources,
+                new R2dbcCommandReceiptStore(db, transactions, json), () -> UUID.randomUUID().toString(), clock, true, true);
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
                 true, true, false, false, false, false, false, beans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
@@ -4740,7 +4742,8 @@ class R2dbcMySqlIT {
             assertEquals(prepared, stored);
             assertEquals(ArticleErrorCode.IDEMPOTENCY_CONFLICT,
                     assertThrows(ArticleFailure.class, () -> history.persistMaterial(actor, prepared).block(DEADLINE)).code());
-            verifyCanvasWorkerRecovery(history, prepared, json, clock.instant());
+            var turn = verifyCanvasWorkerRecovery(history, prepared, json, clock.instant());
+            verifyCanvasCancelReceipt(history, actor, target, turn, json);
         } finally {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
                     .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_canvas_ai_turn",
@@ -4751,8 +4754,8 @@ class R2dbcMySqlIT {
         }
     }
 
-    private void verifyCanvasWorkerRecovery(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history,
-                                            com.arte.article.infrastructure.ArticleCanvasAiStore.Material material, PlatformJson json, Instant now) {
+    private ArticleCanvasAi.Turn verifyCanvasWorkerRecovery(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history,
+                                                             com.arte.article.infrastructure.ArticleCanvasAiStore.Material material, PlatformJson json, Instant now) {
         var target = material.request().target();
         String subject = material.subjectId();
         String owner = ContentDigests.sha256(subject);
@@ -4796,6 +4799,33 @@ class R2dbcMySqlIT {
         assertEquals(ArticleErrorCode.OPERATION_PENDING,
                 assertThrows(ArticleFailure.class, () -> history.workerInput(selected).block(DEADLINE)).code());
         history.releaseWork(successor).block(DEADLINE);
+        return turn;
+    }
+
+    private void verifyCanvasCancelReceipt(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history, TrustedActor actor,
+                                           ArticleCanvasAi.TargetRef target, ArticleCanvasAi.Turn turn, PlatformJson json) {
+        var input = new ArticleCanvasAi.Cancel(target, turn.id(), 1);
+        var meta = new CommandMeta(RUN + "-canvas-cancel", RUN);
+        String digest = DefaultCommandExecutor.digest(List.of(json.write(input)));
+        var status = db.sql("SELECT execution_state FROM arte_article_canvas_ai_turn WHERE id = :id")
+                .bind("id", turn.id()).mapValue(String.class).one();
+        var rollback = new IllegalStateException("canvas cancellation rollback");
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() -> history.cancel(actor, meta, input, digest)
+                .then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+        assertEquals("SUBMITTING", status.block(DEADLINE));
+        var latest = history.cancel(actor, meta, input, digest).block(DEADLINE);
+        assertEquals(CommandDeliveryEnum.APPLIED, latest.delivery());
+        assertEquals(1L, latest.resultVersion());
+        assertEquals(2L, latest.value().turn().version());
+        assertEquals("CANCEL_REQUESTED", status.block(DEADLINE));
+        var replayed = history.cancel(actor, meta, input, digest).block(DEADLINE);
+        assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+        assertEquals(latest.operationId(), replayed.operationId());
+        assertEquals(json.write(latest.value()), json.write(replayed.value()));
+        var conflicting = new ArticleCanvasAi.Cancel(target, turn.id(), 2);
+        String conflictDigest = DefaultCommandExecutor.digest(List.of(json.write(conflicting)));
+        assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT,
+                assertThrows(PlatformException.class, () -> history.cancel(actor, meta, conflicting, conflictDigest).block(DEADLINE)).getCode());
     }
 
     @Test

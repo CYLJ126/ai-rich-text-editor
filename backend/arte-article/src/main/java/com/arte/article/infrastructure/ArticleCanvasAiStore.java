@@ -102,6 +102,10 @@ public final class ArticleCanvasAiStore {
         return JSON.readValue(body, Turn.class);
     }
 
+    public static String encodeTurn(Turn turn) {
+        return JSON.writeValueAsString(turn);
+    }
+
     public static Candidate decodeCandidate(String body) {
         return JSON.readValue(body, Candidate.class);
     }
@@ -166,12 +170,12 @@ public final class ArticleCanvasAiStore {
     public void insertTurn(ArticleCanvasAi.TargetRef target, String subject, Turn turn) {
         jdbc.update("INSERT INTO arte_article_canvas_ai_turn(id,thread_id,tenant_id,workspace_id,article_id,subject_id,owner_key,material_id,operation_key,request_digest,execution_state,candidate_state,body_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 turn.id(), turn.threadId(), target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), subject, ContentDigests.sha256(subject), turn.materialId(),
-                turn.operationKey(), turn.requestDigest(), turn.executionState(), turn.candidateState(), JSON.writeValueAsString(turn), Timestamp.from(turn.createdAt()));
+                turn.operationKey(), turn.requestDigest(), turn.executionState(), turn.candidateState(), encodeTurn(turn), Timestamp.from(turn.createdAt()));
     }
 
     public void updateTurn(ArticleCanvasAi.TargetRef target, String subject, Turn turn) {
         jdbc.update("UPDATE arte_article_canvas_ai_turn SET execution_state=?,candidate_state=?,body_json=? WHERE " + OWN + "id=?",
-                turn.executionState(), turn.candidateState(), JSON.writeValueAsString(turn), target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), subject, ContentDigests.sha256(subject), turn.id());
+                turn.executionState(), turn.candidateState(), encodeTurn(turn), target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), subject, ContentDigests.sha256(subject), turn.id());
     }
 
     public void insertCandidate(ArticleCanvasAi.TargetRef target, String subject, Candidate candidate) {
