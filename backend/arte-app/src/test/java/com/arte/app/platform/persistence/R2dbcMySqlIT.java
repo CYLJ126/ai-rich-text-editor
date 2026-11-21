@@ -1909,7 +1909,7 @@ class R2dbcMySqlIT {
         var scope = new Scope(RUN + "-projection-tenant", RUN + "-projection-space");
         var pollTime = Instant.parse("2000-01-01T00:00:01Z");
         var worker = new com.arte.app.platform.article.R2dbcArticleProjectionWorker(db, transactions, Clock.fixed(pollTime, ZoneOffset.UTC), true);
-        var index = org.mockito.Mockito.mock(ArticleSearchIndex.class);
+        var index = interfaceFixture(ArticleSearchIndex.class);
         var snapshots = new LinkedHashMap<String, ArticleSearchIndex.Projection>();
         org.mockito.Mockito.doAnswer(call -> {
             var value = call.<ArticleSearchIndex.Projection>getArgument(1);
@@ -1998,7 +1998,7 @@ class R2dbcMySqlIT {
                 INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
                 VALUES ('TENANT', :tenant, '', 1, :rules), ('WORKSPACE', :tenant, :workspace, 1, :rules)
                 """).bind("rules", new PlatformJson().write(new Rule(1, true, Set.of()))).then().block(DEADLINE);
-        var index = org.mockito.Mockito.mock(ArticleSearchIndex.class);
+        var index = interfaceFixture(ArticleSearchIndex.class);
         var beans = new StaticListableBeanFactory(Map.of("articleSearchIndex", index));
         var exchange = new R2dbcArticleReadSessionExchange(db, transactions, clock, true, null,
                 beans.getBeanProvider(ArticleSearchIndex.class));
@@ -2037,7 +2037,7 @@ class R2dbcMySqlIT {
                 SELECT phase FROM arte_article_search_scope WHERE tenant_id = :tenant AND workspace_id = :workspace
                 """).mapValue(String.class).one().block(DEADLINE));
 
-        var caughtUp = org.mockito.Mockito.mock(ArticleSearchIndex.class);
+        var caughtUp = interfaceFixture(ArticleSearchIndex.class);
         var confirm = new com.arte.app.platform.article.R2dbcArticleProjectionWorker(db, transactions,
                 Clock.fixed(pollTime.plusSeconds(6), ZoneOffset.UTC), true);
         confirm.rebuild(caughtUp, false, model).block(FIXTURE_DEADLINE);
@@ -2057,8 +2057,8 @@ class R2dbcMySqlIT {
 
     private void verifyArticleSemanticProjection(Scope scope, String article, Instant pollTime) {
         var state = new com.arte.app.platform.article.R2dbcArticleSemanticState(db, transactions);
-        var index = org.mockito.Mockito.mock(ArticleSemanticIndex.class);
-        var embedding = org.mockito.Mockito.mock(ArticleEmbeddingPort.class);
+        var index = interfaceFixture(ArticleSemanticIndex.class);
+        var embedding = interfaceFixture(ArticleEmbeddingPort.class);
         org.mockito.Mockito.when(embedding.modelVersion()).thenReturn(RUN + "-test-embedding");
         org.mockito.Mockito.when(embedding.dimension()).thenReturn(2);
         org.mockito.Mockito.when(embedding.tokenCount(org.mockito.ArgumentMatchers.anyString())).thenReturn(32);
@@ -8697,9 +8697,9 @@ class R2dbcMySqlIT {
         var visiblePlans = Set.of(plans.get(1), plans.get(2));
         var catalog = new AiControlData.Catalog(List.of(), List.of(), connections, List.of(configuredRate), List.of(), List.of(),
                 new AiControlData.Preset(false, List.of(), List.of()), Set.of(disabledRef.id()), plans);
-        var gateway = org.mockito.Mockito.mock(ModelGateway.class);
+        var gateway = interfaceFixture(ModelGateway.class);
         org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
-        var cipher = org.mockito.Mockito.mock(ModelCredentialCipher.class);
+        var cipher = interfaceFixture(ModelCredentialCipher.class);
         org.mockito.Mockito.when(cipher.fingerprint(org.mockito.ArgumentMatchers.anyString()))
                 .thenAnswer(call -> ContentDigests.sha256("reviewed-plan-cursor-" + call.<String>getArgument(0)));
         var gateways = new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class);
@@ -14361,6 +14361,10 @@ class R2dbcMySqlIT {
                         """).bind("key", key).bind("invocation", CanonicalJson.key(execution)).bind("execution", execution)
                 .bind("tenant", owner.tenantId()).bind("workspace", owner.workspaceId()).bind("subject", owner.subjectId())
                 .bind("kind", kind.name()).bind("sequence", kind == OutboxMessage.Kind.DISPATCH ? 0 : 1).then();
+    }
+
+    private static <T> T interfaceFixture(Class<T> fixture) {
+        return org.mockito.Mockito.mock(fixture, org.mockito.Mockito.withSettings().mockMaker(org.mockito.MockMakers.PROXY));
     }
 
     private static NewAiExecutionProperties newAiExecutionProperties() {
