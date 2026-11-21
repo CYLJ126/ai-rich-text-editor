@@ -201,6 +201,13 @@ import com.arte.app.platform.ai.R2dbcToolBindingStore;
 import com.arte.app.platform.ai.R2dbcToolCatalogStore;
 import com.arte.app.platform.ai.R2dbcToolDiscoveryManagementStore;
 import com.arte.app.platform.ai.R2dbcToolReleaseStore;
+import com.arte.app.platform.ai.PlatformHttpToolConfiguration;
+import com.arte.app.platform.ai.PlatformMcpToolConfiguration;
+import com.arte.app.platform.ai.tool.HttpHealthToolProperties;
+import com.arte.app.platform.ai.tool.McpHealthToolProperties;
+import com.arte.ainew.api.control.ConnectionManager;
+import com.arte.ainew.config.NewAiHttpProperties;
+import com.arte.ainew.infrastructure.http.HttpConnectionRuntime;
 import com.arte.app.platform.ai.PlatformToolManagementAccess;
 import com.arte.ainew.spi.auth.ToolManagementAccess;
 import com.arte.ainew.pojo.tool.ToolReconciliation;
@@ -11961,6 +11968,60 @@ class R2dbcMySqlIT {
         assertNull(reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
         assertEquals(0L, countOrganizationRows("arte_ai_assistant_trial", "trial_id", trial));
         assertNull(conversations.linkedCreation(owner, conversationOperation, conversationDigest).block(DEADLINE));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HTTP", "MCP"})
+    void remoteToolConnectionRechecksCurrentWorkspaceAndPermissionBeforeSend(String protocol) {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var actor = transactions.required(() -> identity.requireCurrentActor(authentication(actorCreatedAt, "aiTool:invoke"))).block(DEADLINE);
+        var scope = new Scope(RUN + "-remote-tool-" + protocol, RUN + "-remote-workspace");
+        var auth = new ExecutionAuthorization(ExecutionPrincipal.from(actor.actor().principal(), ACTOR), scope.tenantId(), scope.workspaceId(), Set.of("ai:invoke"), RUN);
+        var execution = new ExecutionContext(RUN + "-remote-tool", RUN, auth, clock.instant().plusSeconds(300), null, null, RUN, RUN + "-remote-key");
+        var paid = new ExecutionContext(execution.executionId(), RUN, auth, execution.deadline(), null, RUN + "-paid-account", RUN, execution.idempotencyKey());
+        var manager = new PlatformToolManagementAccess(null, null, null, null, null, null, json, Schedulers.immediate(), clock);
+        ReflectionTestUtils.invokeMethod(manager, "reactive", new R2dbcToolUseAuthorization(db, transactions, identity, json, clock));
+        var http = new NewAiHttpProperties(null, null, null);
+        var origin = java.net.URI.create("https://arte-tool-fixture.example");
+        var endpoint = origin.resolve("/health");
+        boolean mcp = "MCP".equals(protocol);
+        var reference = new DefinitionRef("connection", mcp ? "arte-mcp-health" : "arte-http-health", "v1");
+        HttpConnectionRuntime runtime = mcp
+                ? ReflectionTestUtils.invokeMethod(new PlatformMcpToolConfiguration(), "runtime",
+                        new McpHealthToolProperties(true, "v1", endpoint, List.of(origin)), http, manager, null, clock)
+                : ReflectionTestUtils.invokeMethod(new PlatformHttpToolConfiguration(), "runtime",
+                        new HttpHealthToolProperties(true, "v1", endpoint, List.of(origin)), http, manager, null, clock);
+        try (runtime) {
+            var connections = (ConnectionManager) ReflectionTestUtils.getField(runtime, "connections");
+            var configuration = json.write(new AiControlData.WorkspaceConfiguration(scope, true, List.of(), 1, 0));
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    seedRenameWorkspace(scope, actor.actor().principal().subjectId(), json)
+                            .then(scopeSql(scope, """
+                                    INSERT INTO arte_ai_workspace_configuration (tenant_id,workspace_id,payload,version)
+                                    VALUES (:tenant,:workspace,:payload,0)
+                                    """).bind("payload", configuration).then())
+                            .then(grant(ACTOR, "user_to_operation", "aiTool:invoke"))
+                            .then(connections.resolve(reference, execution)).single()
+                            .doOnNext(value -> assertEquals(endpoint, value.endpoint()))
+                            .then(connections.resolve(reference, paid).flatMap(value -> Mono.<Void>error(new AssertionError("Paid connection admitted")))
+                                    .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
+                            .then(db.sql("DELETE FROM arte_rbac_relation WHERE source=:name AND binding_type='user_to_operation' AND target='aiTool:invoke'")
+                                    .bind("name", ACTOR).then())
+                            .then(connections.resolveCurrent(reference, execution).flatMap(value -> Mono.<Void>error(new AssertionError("Revoked connection admitted")))
+                                    .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
+                            .then(grant(ACTOR, "user_to_operation", "aiTool:invoke"))
+                            .then(scopeSql(scope, """
+                                    UPDATE arte_ai_workspace_configuration SET payload=:payload,version=1
+                                    WHERE tenant_id=:tenant AND workspace_id=:workspace
+                                    """).bind("payload", json.write(new AiControlData.WorkspaceConfiguration(scope, false, List.of(), 1, 1))).then())
+                            .then(connections.resolveCurrent(reference, execution).flatMap(value -> Mono.<Void>error(new AssertionError("Disabled workspace connection admitted")))
+                                    .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
+                            .then(Mono.error(new IllegalStateException("rollback remote tool fixture")))).block(FIXTURE_DEADLINE));
+            assertEquals("rollback remote tool fixture", rollback.getMessage());
+        }
     }
 
     @Test

@@ -41,9 +41,11 @@ public class PlatformHttpToolConfiguration {
                                   AdmissionAuthorization authorization, @Qualifier("newAiClock") Clock clock) {
         var definition = connection(properties);
         // 受理资格不冻结授权；获取连接及真正发送前再次复核当前平台身份、空间、AI 资格和工具使用权。
-        ConnectionManager connections = (reference, context) -> platform.authorizeUse(context).flatMap(permit ->
-                reference.equals(definition.definition()) && context.budgetRef() == null
-                        ? Mono.just(definition) : Mono.error(new org.springframework.security.access.AccessDeniedException("HTTP connection denied")));
+        ConnectionManager connections = (reference, context) -> {
+            if (!reference.equals(definition.definition()) || context.budgetRef() != null)
+                return Mono.error(new org.springframework.security.access.AccessDeniedException("HTTP connection denied"));
+            return platform.authorizeConnectionUse(context).thenReturn(definition);
+        };
         return new HttpConnectionRuntime(connections, authorization,
                 (reference, context) -> Mono.error(new IllegalStateException("HTTP tool credentials unsupported")),
                 http.toolHttp(), clock, new HttpEgressPolicy(properties::allowedOrigins));

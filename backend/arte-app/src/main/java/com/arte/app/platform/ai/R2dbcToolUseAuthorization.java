@@ -73,7 +73,15 @@ public final class R2dbcToolUseAuthorization {
         return beforeDeadline(context, () -> require(context, tool, required));
     }
 
+    Mono<Void> authorizeConnectionUse(ExecutionContext context) {
+        return beforeDeadline(context, () -> require(context, false, Set.of(AdmissionAuthorization.INVOKE))).then();
+    }
+
     Mono<Set<String>> require(ExecutionContext context, DefinitionRef tool, Set<String> required) {
+        return require(context, LocalWorkspaceTools.TOOL.equals(tool), required);
+    }
+
+    private Mono<Set<String>> require(ExecutionContext context, boolean workspaceWrite, Set<String> required) {
         return transactions.requireWritable().then(Mono.defer(() -> {
             var authorization = context.authorization();
             var principal = authorization.principal();
@@ -85,7 +93,7 @@ public final class R2dbcToolUseAuthorization {
                     .flatMap(current -> workspaces.currentSnapshot(current, scope))
                     .flatMap(workspace -> {
                         if (DefaultRolePermissions.workspace(WORKSPACE_AI_USE, workspace) != AccessReasonEnum.ALLOWED
-                                || LocalWorkspaceTools.TOOL.equals(tool)
+                                || workspaceWrite
                                 && DefaultRolePermissions.workspace(WORKSPACE_UPDATE, workspace) != AccessReasonEnum.ALLOWED) {
                             return Mono.error(denied());
                         }

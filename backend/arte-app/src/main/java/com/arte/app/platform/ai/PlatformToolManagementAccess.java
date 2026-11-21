@@ -155,6 +155,10 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
         });
     }
 
+    Mono<Void> authorizeConnectionUse(ExecutionContext context) {
+        return reactive == null ? authorizeUse(context).then() : reactive.authorizeConnectionUse(context);
+    }
+
     /**
      * 以可信上下文中的稳定主体 ID 查找当前启用账户，不将历史上下文直接当作当前资格。
      */

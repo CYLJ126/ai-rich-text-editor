@@ -41,15 +41,11 @@ public class PlatformMcpToolConfiguration {
         var health = connection(properties);
         var bing = ModelScopeBingToolAdapter.connectionDefinition();
         var definitions = Map.of(health.definition(), health, bing.definition(), bing);
-        ConnectionManager connections = (reference, context) ->
-                platform.authorizeUse(context).flatMap(permit -> {
-                    ConnectionDefinition selected = definitions.get(reference);
-                    if (selected == null || context.budgetRef() != null) {
-                        return Mono.error(
-                                new AccessDeniedException("MCP connection denied"));
-                    }
-                    return Mono.just(selected);
-                });
+        ConnectionManager connections = (reference, context) -> {
+            ConnectionDefinition selected = definitions.get(reference);
+            if (selected == null || context.budgetRef() != null) return Mono.error(new AccessDeniedException("MCP connection denied"));
+            return platform.authorizeConnectionUse(context).thenReturn(selected);
+        };
         return new HttpConnectionRuntime(connections, authorization, (reference, context) ->
                 Mono.error(new IllegalStateException("MCP tool credentials unsupported")),
                 http.toolMcp(), clock, new HttpEgressPolicy(properties::allowedOrigins));
