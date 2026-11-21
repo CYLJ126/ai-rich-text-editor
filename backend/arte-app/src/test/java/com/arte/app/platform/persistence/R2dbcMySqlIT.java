@@ -4682,6 +4682,74 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void canvasAiMaterialPreparationPersistsOnceAndRollsBack() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var beans = new StaticListableBeanFactory();
+        var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, true,
+                beans.getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
+        var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources, clock, true, true);
+        var revisions = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
+                json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
+                true, true, false, false, false, false, false, beans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var auth = authentication(actorCreatedAt, "user:list");
+        var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
+        String subject = actor.principal().subjectId();
+        var scope = new Scope(RUN + "-canvas-prepare-tenant", RUN + "-canvas-prepare-space");
+        String id = RUN + "-canvas-prepare-material";
+        var beforeSeal = db.sql("SELECT COUNT(*) FROM arte_article_canvas_ai_material WHERE id = :id AND prepare_id IS NULL")
+                .bind("id", id).mapValue(Long.class).one();
+        try {
+            seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            var document = new ArticleContracts.DocumentInput(ArticleContracts.CANVAS_SCHEMA_VERSION,
+                    "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"nodeId\":\"p1\"}}]}");
+            String article = revisions.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-canvas-prepare-create", RUN), scope,
+                    null, "画布准备", document)).block(DEADLINE).value().articleId();
+            var target = new ArticleCanvasAi.TargetRef(scope, article, new ArticleCanvas.Branch("FORMAL", 1, null));
+            var position = new ArticleCanvas.Position("INSERT_EMPTY", null, null, null, null, null, null);
+            String input = "{\"instruction\":\"整理结构\"}";
+            String digest = ContentDigests.sha256(input);
+            var request = new ArticleCanvasAi.Prepare(target, new ArticleCanvasAi.DraftRef(RUN + "-prepare-draft", 1, "canvas-editor", digest, position),
+                    "mindmap", "GENERATE", "整理结构", new ArticleCanvasAi.Basis("CURRENT_DRAFT", null, digest),
+                    new ArticleCanvasAi.Selection("ALL", null, List.of(), null), null, 0, null, new ArticleCanvasAi.History("NONE", null, 0),
+                    List.of(), new DefinitionRef("capability", "generation", "1"), new DefinitionRef("binding", "fixture", "1"), "fixture-budget", 128, 32, 30);
+            var reference = new ResourceVersionRef("article", article, "1", null, "canvas-material-" + id, digest);
+            var expires = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plusSeconds(600);
+            var draft = new com.arte.article.infrastructure.ArticleCanvasAiStore.Material(id, subject, ACTOR, request, reference, input,
+                    digest, digest, input, digest, List.of(), List.of(), List.of(), RUN + "-canvas-execution", RUN, expires, expires, null);
+            var preview = new com.arte.ainew.api.entry.PreparedActionService.Preview(RUN + "-canvas-prepare", expires.minusSeconds(10), null,
+                    digest, List.of(), List.of(), 10, null);
+            var prepared = new com.arte.article.infrastructure.ArticleCanvasAiStore.Material(id, subject, ACTOR, request, reference, input,
+                    digest, digest, input, digest, List.of(), List.of(), List.of(), draft.preparedExecutionId(), RUN, expires, preview.expiresAt(), preview);
+
+            assertEquals(draft, history.persistMaterial(actor, draft).block(DEADLINE));
+            assertEquals(1L, beforeSeal.block(DEADLINE));
+            var rollback = new IllegalStateException("canvas prepared material rollback");
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() -> history.persistMaterial(actor, prepared)
+                    .then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+            assertEquals(1L, beforeSeal.block(DEADLINE));
+            assertEquals(prepared, history.persistMaterial(actor, prepared).block(DEADLINE));
+            var stored = db.sql("SELECT body_json, expires_at FROM arte_article_canvas_ai_material WHERE id = :id AND prepare_id = :prepare")
+                    .bind("id", id).bind("prepare", preview.prepareId()).map((row, metadata) -> {
+                        assertEquals(preview.expiresAt(), row.get("expires_at", Instant.class));
+                        return com.arte.article.infrastructure.ArticleCanvasAiStore.decodeMaterial(row.get("body_json", String.class));
+                    }).one().block(DEADLINE);
+            assertEquals(prepared, stored);
+            assertEquals(ArticleErrorCode.IDEMPOTENCY_CONFLICT,
+                    assertThrows(ArticleFailure.class, () -> history.persistMaterial(actor, prepared).block(DEADLINE)).code());
+        } finally {
+            db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
+                    .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_canvas_ai_material",
+                            "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision", "arte_article_document"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void articleAiOperationsKeepPreparedPlanIdempotencyReceiptAndRollback() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

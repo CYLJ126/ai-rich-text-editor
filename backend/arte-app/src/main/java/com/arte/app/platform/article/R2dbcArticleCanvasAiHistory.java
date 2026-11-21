@@ -18,6 +18,7 @@ import com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Material;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Thread;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -28,6 +29,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -43,10 +45,11 @@ import java.util.function.Supplier;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_CANDIDATE_EXPIRED;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
+import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 
 /**
- * 响应式读取画布 AI 历史，校验文章、稳定主体及正式或私有分支归属。
+ * 响应式读取画布 AI 历史及保存准备资料，校验文章和稳定主体归属。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/21 07:42 ✾
@@ -158,6 +161,38 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     @Override
     public Mono<Excerpt> reference(TrustedActor actor, TargetRef target, ResourceVersionRef ref) {
         return read(actor, target, (principal, snapshot) -> sources.previewInSnapshot(principal, snapshot, ref));
+    }
+
+    @Override
+    public Mono<Material> persistMaterial(TrustedActor actor, Material material) {
+        String subject = actor.principal().subjectId();
+        if (!subject.equals(material.subjectId())) return Mono.error(new ArticleFailure(ACCESS_DENIED));
+        TargetRef target = material.request().target();
+        return Mono.fromCallable(() -> ArticleCanvasAiStore.encodeMaterial(material)).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(body -> transactions.required(() -> identities.requireCurrentExecutionActor(subject)
+                        .map(current -> current.actor().principal()).filter(actor.principal()::equals)
+                        .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                        .flatMap(principal -> access.requireReadAndEdit(principal, target.target()))
+                        .onErrorMap(AccessDeniedException.class, ignored -> new ArticleFailure(ACCESS_DENIED))
+                        .onErrorMap(PlatformException.class, denied -> denied.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
+                                ? denied : new ArticleFailure(ACCESS_DENIED))
+                        .then(Mono.defer(() -> saveMaterial(target, material, body)))));
+    }
+
+    private Mono<Material> saveMaterial(TargetRef target, Material material, String body) {
+        String subject = material.subjectId();
+        var query = material.preview() == null ? owned(target, subject, """
+                INSERT INTO arte_article_canvas_ai_material (id, tenant_id, workspace_id, article_id, subject_id, owner_key,
+                    prepare_id, body_json, expires_at, created_at)
+                VALUES (:id, :tenant, :space, :article, :subject, :owner, NULL, :body, :expiry, :created)
+                """).bind("created", clock.instant()) : owned(target, subject, """
+                UPDATE arte_article_canvas_ai_material SET prepare_id = :prepare, body_json = :body, expires_at = :expiry
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND subject_id = :subject
+                  AND owner_key = :owner AND id = :id AND prepare_id IS NULL
+                """).bind("prepare", material.preview().prepareId());
+        return query.bind("id", material.id()).bind("body", body).bind("expiry", material.expiresAt())
+                .fetch().rowsUpdated().filter(count -> count == 1)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(IDEMPOTENCY_CONFLICT))).thenReturn(material);
     }
 
     private Mono<Void> verifySources(Principal principal, WorkspaceSnapshot snapshot, Material material) {

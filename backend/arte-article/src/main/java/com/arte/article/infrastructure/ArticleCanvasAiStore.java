@@ -90,6 +90,10 @@ public final class ArticleCanvasAiStore {
         return JSON.readValue(body, Material.class);
     }
 
+    public static String encodeMaterial(Material material) {
+        return JSON.writeValueAsString(material);
+    }
+
     public static Thread decodeThread(String body) {
         return JSON.readValue(body, Thread.class);
     }
@@ -137,12 +141,12 @@ public final class ArticleCanvasAiStore {
         ArticleCanvasAi.TargetRef target = material.request().target();
         jdbc.update("INSERT INTO arte_article_canvas_ai_material(id,tenant_id,workspace_id,article_id,subject_id,owner_key,prepare_id,body_json,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 material.id(), target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), material.subjectId(), ContentDigests.sha256(material.subjectId()), null,
-                JSON.writeValueAsString(material), Timestamp.from(material.expiresAt()), Timestamp.from(Instant.now()));
+                encodeMaterial(material), Timestamp.from(material.expiresAt()), Timestamp.from(Instant.now()));
     }
 
     public void prepared(Material material) {
         jdbc.update("UPDATE arte_article_canvas_ai_material SET prepare_id=?,body_json=?,expires_at=? WHERE " + OWN + "id=? AND prepare_id IS NULL",
-                material.preview().prepareId(), JSON.writeValueAsString(material), Timestamp.from(material.expiresAt()),
+                material.preview().prepareId(), encodeMaterial(material), Timestamp.from(material.expiresAt()),
                 material.request().target().scope().tenantId(), material.request().target().scope().workspaceId(), material.request().target().articleId(), material.subjectId(), ContentDigests.sha256(material.subjectId()), material.id());
     }
 

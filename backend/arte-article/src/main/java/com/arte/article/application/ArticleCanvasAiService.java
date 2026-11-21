@@ -101,7 +101,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     /**
-     * 画布 AI 会话及轮次的响应式历史查询。
+     * 画布 AI 历史查询与准备资料的响应式持久化。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 07:42 ✾
@@ -120,6 +120,8 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         Mono<Void> requireRead(TrustedActor actor, TargetRef target);
 
         Mono<ArticleAiContextAdapter.Excerpt> reference(TrustedActor actor, TargetRef target, ResourceVersionRef ref);
+
+        Mono<Material> persistMaterial(TrustedActor actor, Material material);
     }
 
     private ReactiveHistory reactiveHistory;
@@ -186,11 +188,8 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         return contexts.prepare(auth, input.target().target(), CANVAS_ACTION, Duration.ofSeconds(input.timeoutSeconds()), input.budgetRef(), properties.releaseRef(),
                 UUID.randomUUID().toString(), current -> {
                     same(actor, current);
-                    return database(() -> tx.readOnly(() -> material(actor, input, current))).flatMap(material ->
-                            database(() -> tx.required(() -> {
-                                records.insertMaterial(material);
-                                return material;
-                            })).flatMap(saved -> {
+                    return database(() -> tx.readOnly(() -> material(actor, input, current)))
+                            .flatMap(material -> persistMaterial(actor, material)).flatMap(saved -> {
                                 PreparedActionService.Intent intent = new PreparedActionService.Intent(entry(input.canvasType(), input.task()), saved.reference(), null, null,
                                         List.of(), Map.of(), input.instruction(), input.capability(), input.binding(), input.maxInputTokens(), input.maxOutputTokens());
                                 return actions.prepare(intent, current).flatMap(preview -> {
@@ -203,13 +202,19 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                                     Material prepared = new Material(saved.id(), saved.subjectId(), saved.subjectName(), saved.request(), saved.reference(),
                                             saved.basisSource(), saved.basisDigest(), saved.selectionDigest(), saved.inputJson(), saved.inputDigest(), saved.references(),
                                             saved.historyTurns(), saved.truncations(), saved.preparedExecutionId(), saved.releaseRef(), saved.deadline(), expiry, preview);
-                                    return database(() -> tx.required(() -> {
-                                        records.prepared(prepared);
-                                        return view(prepared);
-                                    }));
+                                    return persistMaterial(actor, prepared).publishOn(Schedulers.boundedElastic()).map(this::view);
                                 });
-                            }));
+                            });
                 });
+    }
+
+    private Mono<Material> persistMaterial(TrustedActor actor, Material material) {
+        if (reactiveHistory != null) return reactiveHistory.persistMaterial(actor, material);
+        return database(() -> tx.required(() -> {
+            if (material.preview() == null) records.insertMaterial(material);
+            else records.prepared(material);
+            return material;
+        }));
     }
 
     private Material material(TrustedActor actor, Prepare input, ExecutionContext current) {
