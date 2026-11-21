@@ -193,8 +193,7 @@ public final class ToolManagementService {
     public Mono<StoreOutcome<ActiveToolBinding>> activateBinding(Session session, Scope scope, String toolId,
                                                                 DefinitionRef revision, long expectedVersion, String key) {
         return session.authorize(scope, Operation.BINDING_WRITE).flatMap(permit ->
-                bindings.activate(permit.owner(), toolId, revision, expectedVersion, key,
-                        () -> permit.requireInCurrentTransaction(Set.of()), permit::requireInCurrentTransaction));
+                bindings.activateAuthorized(permit, toolId, revision, expectedVersion, key));
     }
 
     public Mono<BindingView> binding(Session session, Scope scope, String id) {
@@ -237,7 +236,7 @@ public final class ToolManagementService {
             return required.flatMap(scopes -> {
                 if (!permit.executionScopes().containsAll(scopes))
                     return Mono.error(new AccessDeniedException("Tool scope denied"));
-                return bindings.executeGuarded(permit.actor(), permit.owner(), command, () -> permit.requireInCurrentTransaction(scopes));
+                return bindings.executeAuthorized(permit, command, scopes);
             });
         });
     }

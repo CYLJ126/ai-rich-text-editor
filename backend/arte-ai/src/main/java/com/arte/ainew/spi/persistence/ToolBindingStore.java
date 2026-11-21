@@ -2,6 +2,7 @@ package com.arte.ainew.spi.persistence;
 
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.tool.*;
+import com.arte.ainew.spi.auth.ToolManagementAccess.Permit;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -48,6 +49,11 @@ public interface ToolBindingStore extends ToolBindingCurrentReader {
         return Mono.error(new UnsupportedOperationException("Transactional tool authorization is required"));
     }
 
+    default Mono<StoreOutcome<ToolBindingReceipt>> executeAuthorized(Permit permit, ToolBindingCommand command,
+                                                                      Set<String> requiredScopes) {
+        return executeGuarded(permit.actor(), permit.owner(), command, () -> permit.requireInCurrentTransaction(requiredScopes));
+    }
+
     /**
      * 无写入的升级预览；settings 是完整目标配置，expectedVersion 防止预览过期。
      */
@@ -68,6 +74,12 @@ public interface ToolBindingStore extends ToolBindingCurrentReader {
                                                           long expectedVersion, String operationKey, Runnable authorization,
                                                           Consumer<Set<String>> scopes) {
         return Mono.error(new UnsupportedOperationException("Active tool bindings are not configured"));
+    }
+
+    default Mono<StoreOutcome<ActiveToolBinding>> activateAuthorized(Permit permit, String toolId, DefinitionRef revision,
+                                                                      long expectedVersion, String operationKey) {
+        return activate(permit.owner(), toolId, revision, expectedVersion, operationKey,
+                () -> permit.requireInCurrentTransaction(Set.of()), permit::requireInCurrentTransaction);
     }
 
     /**

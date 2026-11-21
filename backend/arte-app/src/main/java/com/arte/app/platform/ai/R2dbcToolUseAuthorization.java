@@ -128,17 +128,19 @@ public final class R2dbcToolUseAuthorization {
                                                                  ToolManagementAccess.Operation operation, Instant deadline) {
         boolean reconcile = operation == ToolManagementAccess.Operation.RECONCILE;
         boolean manage = operation == ToolManagementAccess.Operation.MANAGE;
-        if (!reconcile && !manage && operation != ToolManagementAccess.Operation.LIST) return Mono.error(denied());
+        boolean write = operation == ToolManagementAccess.Operation.BINDING_WRITE;
+        if (!reconcile && !manage && !write && operation != ToolManagementAccess.Operation.BINDING_DISABLE
+                && operation != ToolManagementAccess.Operation.LIST) return Mono.error(denied());
         return transactions.requireWritable().then(Mono.defer(() -> {
             if (!clock.instant().isBefore(deadline)) return Mono.error(denied());
             return identities.requireCurrentActor(login).flatMap(current -> workspaces.currentSnapshot(current.actor().principal(), scope)
                     .flatMap(workspace -> {
-                        if (DefaultRolePermissions.workspace(WORKSPACE_READ, workspace) != AccessReasonEnum.ALLOWED
+                        if (DefaultRolePermissions.workspace(write ? WORKSPACE_AI_USE : WORKSPACE_READ, workspace) != AccessReasonEnum.ALLOWED
                                 || reconcile && DefaultRolePermissions.workspace(WORKSPACE_UPDATE, workspace) != AccessReasonEnum.ALLOWED)
                             return Mono.error(denied());
                         return managementMenu(current.accountName(), operation).flatMap(allowed -> allowed ? enabled(scope) : Mono.error(denied()))
                                 .map(ai -> {
-                                    if (!clock.instant().isBefore(deadline)) throw denied();
+                                    if ((write && !ai) || !clock.instant().isBefore(deadline)) throw denied();
                                     boolean canInvoke = ai && DefaultRolePermissions.workspace(WORKSPACE_AI_USE, workspace) == AccessReasonEnum.ALLOWED;
                                     return Map.entry(current.actor(), canInvoke ? EXECUTION_SCOPES : Set.of(AdmissionAuthorization.READ));
                                 });
@@ -149,6 +151,8 @@ public final class R2dbcToolUseAuthorization {
     private Mono<Boolean> managementMenu(String account, ToolManagementAccess.Operation operation) {
         if (operation == ToolManagementAccess.Operation.RECONCILE) return operations.permitted(account, "aiTool:reconcile");
         if (operation == ToolManagementAccess.Operation.LIST) return operations.permitted(account, List.of("admin", "aiTool:list"));
+        if (operation == ToolManagementAccess.Operation.BINDING_WRITE || operation == ToolManagementAccess.Operation.BINDING_DISABLE)
+            return operations.permitted(account, List.of("admin", "aiTool:invoke"));
         return operations.current(account).map(grants ->
                 grants.contains("admin") || grants.containsAll(Set.of("aiTool:manage", "aiConfiguration:manage")));
     }

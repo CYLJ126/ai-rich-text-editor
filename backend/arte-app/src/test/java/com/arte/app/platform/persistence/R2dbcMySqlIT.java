@@ -113,6 +113,7 @@ import com.arte.ainew.pojo.tool.ToolInvocation;
 import com.arte.ainew.pojo.tool.ToolApproval;
 import com.arte.ainew.pojo.tool.ToolBindingCommand;
 import com.arte.ainew.pojo.tool.ToolBindingResult;
+import com.arte.ainew.pojo.tool.ToolBindingUpgradePreview;
 import com.arte.ainew.pojo.tool.ToolBindingSettings;
 import com.arte.ainew.pojo.tool.ToolDefinition;
 import com.arte.ainew.pojo.tool.ToolDefinitionRevision;
@@ -195,6 +196,7 @@ import com.arte.app.platform.ai.PlatformPaidToolAccess;
 import com.arte.app.platform.ai.R2dbcToolOutcomeClaimStore;
 import com.arte.app.platform.ai.R2dbcToolOutcomeEvidenceStore;
 import com.arte.app.platform.ai.R2dbcToolReconciliationStore;
+import com.arte.app.platform.ai.R2dbcToolBindingStore;
 import com.arte.app.platform.ai.R2dbcToolCatalogStore;
 import com.arte.app.platform.ai.R2dbcToolDiscoveryManagementStore;
 import com.arte.app.platform.ai.R2dbcToolReleaseStore;
@@ -10900,6 +10902,7 @@ class R2dbcMySqlIT {
             assertEquals(ToolRelease.State.PUBLISHED, releases.executeAuthorized(permit, publish, validation)
                     .block(DEADLINE).value().release().state());
             assertEquals(StoreOutcome.Code.REPLAYED, releases.executeAuthorized(permit, publish, validation).block(DEADLINE).code());
+            verifyNativeToolBindingManagement(session, actor, scope, signed, catalog, releases, codec, clock, json);
 
             db.sql("DELETE FROM arte_rbac_relation WHERE source=:name AND binding_type='user_to_operation' AND target='aiConfiguration:manage'")
                     .bind("name", ACTOR).then().block(DEADLINE);
@@ -10932,6 +10935,113 @@ class R2dbcMySqlIT {
         }
     }
 
+    private static void verifyNativeToolBindingManagement(ToolManagementAccess.Session session, TrustedActor actor, Scope scope,
+                                                          ToolDefinition tool, R2dbcToolCatalogStore catalog, R2dbcToolReleaseStore releases,
+                                                          JacksonExecutionRecordCodec codec, Clock clock, PlatformJson json) {
+        var runtime = new NewAiProperties(true, "appDataSource", RUN, null, null);
+        var current = new R2dbcToolBindingCurrentReader(db, transactions, codec, catalog, releases, clock, runtime, Schedulers.boundedElastic());
+        var bindings = new R2dbcToolBindingStore(db, transactions, codec, current, catalog, releases, clock);
+        var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), actor.principal().subjectId());
+        var settings = new ToolBindingSettings(tool.definition(), ToolBindingSettings.VersionPolicy.PINNED, "Original", true,
+                tool.defaultConfiguration(), Map.of(), null, null);
+        var target = new ToolBindingSettings(tool.definition(), ToolBindingSettings.VersionPolicy.PINNED, "Upgraded", true,
+                tool.defaultConfiguration(), Map.of(), null, null);
+        var create = new ToolBindingCommand(ToolBindingCommand.Action.ENSURE_DEFAULT, null, 0, RUN + "-bind-default", "Verified",
+                settings, null, null, false);
+        String ownerKey = CanonicalJson.key("tool-binding-owner", owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        String bindingId = "default-tool-" + CanonicalJson.key(ownerKey, tool.definition().id());
+        String bindingKey = CanonicalJson.key("tool-binding", bindingId);
+        String slot = CanonicalJson.key("active-tool-binding", ownerKey, tool.definition().id());
+        var required = tool.risk().requiredScopes();
+        String configuration = json.write(new AiControlData.WorkspaceConfiguration(scope, true, List.of(), 1, 0));
+        try {
+            grant(ACTOR, "user_to_operation", "aiTool:invoke").then(scopeSql(scope, """
+                    INSERT INTO arte_ai_workspace_configuration (tenant_id,workspace_id,payload,version)
+                    VALUES (:tenant,:workspace,:payload,0)
+                    """).bind("payload", configuration).then()).block(FIXTURE_DEADLINE);
+            var write = session.authorize(scope, ToolManagementAccess.Operation.BINDING_WRITE).block(DEADLINE);
+            assertEquals("rollback binding creation", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    bindings.executeAuthorized(write, create, required).doOnNext(saved -> assertTrue(saved.value().result().successful()))
+                            .then(Mono.error(new IllegalStateException("rollback binding creation")))).block(DEADLINE)).getMessage());
+            assertNull(bindings.find(owner, bindingId).block(DEADLINE));
+            assertTrue(bindings.history(owner, bindingId, null, 10).block(DEADLINE).items().isEmpty());
+
+            var first = bindings.executeAuthorized(write, create, required).block(DEADLINE).value().result().value();
+            assertEquals(bindingId, first.bindingId());
+            assertEquals(StoreOutcome.Code.REPLAYED, bindings.executeAuthorized(write, create, required).block(DEADLINE).code());
+            assertEquals(List.of(first), bindings.list(owner, null, 10).block(DEADLINE).items());
+            assertEquals(settings, bindings.revision(owner, first.revision()).block(DEADLINE).settings());
+            var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other-user");
+            assertNull(bindings.find(other, bindingId).block(DEADLINE));
+            assertNull(bindings.revision(other, first.revision()).block(DEADLINE));
+
+            var preview = bindings.preview(owner, bindingId, first.version(), target).block(DEADLINE);
+            assertTrue(preview.compatible());
+            assertEquals(List.of(ToolBindingUpgradePreview.Change.NAME), preview.changes());
+            var source = context.getBean(DataSource.class);
+            var legacyCatalog = new com.arte.ainew.persistence.mybatis.MybatisToolCatalogStore(source, codec, Schedulers.boundedElastic(), clock);
+            var legacyRelease = new com.arte.ainew.persistence.mybatis.MybatisToolReleaseStore(source, codec, Schedulers.boundedElastic(), clock);
+            var limits = runtime.limits();
+            var policy = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(),
+                    limits.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.NONE);
+            var legacy = new com.arte.ainew.persistence.mybatis.MybatisToolBindingStore(source, codec, Schedulers.boundedElastic(), clock,
+                    policy, legacyCatalog, legacyRelease);
+            assertEquals(legacy.preview(owner, bindingId, first.version(), target).block(DEADLINE), preview);
+            var stale = new ToolBindingCommand(ToolBindingCommand.Action.UPGRADE, bindingId, first.version(), RUN + "-bind-stale", "Verified",
+                    target, null, "0".repeat(64), false);
+            assertEquals(ToolBindingResult.Rejection.PREVIEW_CHANGED, bindings.executeAuthorized(write, stale, required).block(DEADLINE).value().result().rejection());
+            var change = new ToolBindingCommand(ToolBindingCommand.Action.UPGRADE, bindingId, first.version(), RUN + "-bind-upgrade", "Verified",
+                    target, null, preview.digest(), false);
+            var latest = bindings.executeAuthorized(write, change, required).block(DEADLINE).value().result().value();
+            assertEquals(2L, latest.version());
+            assertEquals(target, bindings.revision(owner, latest.revision()).block(DEADLINE).settings());
+            assertEquals(settings, bindings.revision(owner, first.revision()).block(DEADLINE).settings());
+
+            String activateKey = RUN + "-bind-activate";
+            assertEquals("rollback activation", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    bindings.activateAuthorized(write, tool.definition().id(), latest.revision(), 0, activateKey)
+                            .doOnNext(saved -> assertEquals(StoreOutcome.Code.APPLIED, saved.code()))
+                            .then(Mono.error(new IllegalStateException("rollback activation")))).block(DEADLINE)).getMessage());
+            assertTrue(bindings.active(owner, List.of(tool.definition().id())).block(DEADLINE).isEmpty());
+            assertEquals(0L, countOrganizationRows("arte_ai_tool_binding_resolution", "binding_key", bindingKey));
+            var active = bindings.activateAuthorized(write, tool.definition().id(), latest.revision(), 0, activateKey).block(DEADLINE).value();
+            assertEquals(StoreOutcome.Code.REPLAYED, bindings.activateAuthorized(write, tool.definition().id(), latest.revision(), 0, activateKey).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.VERSION_CONFLICT, bindings.activateAuthorized(write, tool.definition().id(), latest.revision(), 0,
+                    RUN + "-bind-stale-active").block(DEADLINE).code());
+            assertEquals(List.of(active), bindings.active(owner, List.of(tool.definition().id())).block(DEADLINE));
+            assertEquals(active.binding(), bindings.inspectActive(owner, active.binding()).block(DEADLINE).value().definition());
+
+            scopeSql(scope, """
+                    UPDATE arte_ai_workspace_configuration SET version=1,payload=:payload WHERE tenant_id=:tenant AND workspace_id=:workspace
+                    """).bind("payload", json.write(new AiControlData.WorkspaceConfiguration(scope, false, List.of(), 1, 1)))
+                    .then().block(DEADLINE);
+            assertThrows(org.springframework.security.access.AccessDeniedException.class, () ->
+                    bindings.activateAuthorized(write, tool.definition().id(), latest.revision(), 0, activateKey).block(DEADLINE));
+            var disable = session.authorize(scope, ToolManagementAccess.Operation.BINDING_DISABLE).block(DEADLINE);
+            var stop = new ToolBindingCommand(ToolBindingCommand.Action.SET_ENABLED, bindingId, latest.version(), RUN + "-bind-disable", "Verified",
+                    null, false, null, false);
+            assertFalse(bindings.executeAuthorized(disable, stop, Set.of()).block(DEADLINE).value().result().value().enabled());
+            assertEquals(ToolBindingResult.Rejection.BINDING_DISABLED, bindings.fixed(owner, active.binding()).block(DEADLINE).rejection());
+        } finally {
+            db.sql("DELETE FROM arte_ai_tool_active_binding WHERE slot_key=:slot").bind("slot", slot).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_ai_tool_binding_command", "arte_ai_tool_binding_resolution",
+                                    "arte_ai_tool_binding_revision", "arte_ai_tool_binding"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE binding_key=:id").bind("id", bindingKey).then()))
+                    .then(scopeSql(scope, """
+                            DELETE FROM arte_ai_workspace_configuration WHERE tenant_id=:tenant AND workspace_id=:workspace
+                            """).then())
+                    .then(db.sql("DELETE FROM arte_rbac_relation WHERE source=:name AND binding_type='user_to_operation' AND target='aiTool:invoke'")
+                            .bind("name", ACTOR).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private static R2dbcToolBindingCurrentReader toolBindingReader(JacksonExecutionRecordCodec codec, Clock clock,
+                                                                    NewAiProperties runtime, reactor.core.scheduler.Scheduler scheduler) {
+        var catalog = new R2dbcToolCatalogStore(db, transactions, codec, clock);
+        var releases = new R2dbcToolReleaseStore(db, transactions, catalog, codec, clock);
+        return new R2dbcToolBindingCurrentReader(db, transactions, codec, catalog, releases, clock, runtime, scheduler);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"free", "approval", "paid", "run-child"})
     void fixedToolBindingRechecksCurrentReleaseInCallerTransaction(String scenario) {
@@ -10950,7 +11060,7 @@ class R2dbcMySqlIT {
         var policy = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(),
                 limits.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.NONE);
         var legacy = new com.arte.ainew.persistence.mybatis.MybatisToolBindingStore(source, codec, scheduler, clock, policy, catalog, releases);
-        var current = new R2dbcToolBindingCurrentReader(db, transactions, codec, aiOutbox(newAiExecutionProperties()), clock, runtime, scheduler);
+        var current = toolBindingReader(codec, clock, runtime, scheduler);
         var local = new LocalTextTools(clock);
         var base = local.revision();
         var provider = new ToolProviderDefinition(new DefinitionRef("tool-provider", RUN + "-governance", "1"),
@@ -11240,7 +11350,7 @@ class R2dbcMySqlIT {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, exec);
         var prep = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, exec);
-        var bindings = new R2dbcToolBindingCurrentReader(db, transactions, codec, outbox, clock, runtime, scheduler);
+        var bindings = toolBindingReader(codec, clock, runtime, scheduler);
         LocalWorkspaceTools.ReactiveWrite write = ReflectionTestUtils.invokeMethod(PlatformToolExecutionConfiguration.class,
                 "reactiveWorkspaceToolWrite", transactions, prep, authorizations, bindings, workspaces);
         var local = new LocalWorkspaceTools(properties, codec, write);

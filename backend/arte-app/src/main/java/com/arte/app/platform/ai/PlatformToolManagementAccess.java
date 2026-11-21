@@ -91,7 +91,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
         var captured = UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(copy), null, List.of());
         return (scope, operation) -> Mono.defer(() -> {
             var deadline = clock.instant().plus(Duration.ofSeconds(30));
-            if (reactive != null && (operation == Operation.LIST || operation == Operation.RECONCILE || operation == Operation.MANAGE))
+            if (reactive != null && operation != Operation.APPROVE)
                 return reactive.checkReviewLogin(captured, scope, operation, deadline).map(value ->
                         new CurrentPermit(captured, value.getKey(), scope, operation, value.getValue(), deadline));
             // 每次订阅独立授权；仅在本次事务的同步检查内复用身份事实，返回 Permit 前清空。
