@@ -18,12 +18,17 @@ import com.arte.core.utils.ContentDigests;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static com.arte.core.enums.workspace.WorkspaceStateEnum.ACTIVE;
 import static com.arte.core.enums.workspace.WorkspaceStateEnum.ARCHIVED;
@@ -35,6 +40,32 @@ import static com.arte.core.enums.workspace.WorkspaceStateEnum.ARCHIVED;
  * @since 2026/11/13 17:40 ✾
  */
 public final class ArticleSemanticProjection {
+
+    /**
+     * 由应用数据库领取、维护和发布语义投影的可查询版本。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 10:57 ✾
+     */
+    public interface ReactiveState {
+        Mono<List<Work>> due(Instant now);
+        Mono<Work> claim(Work work, Instant now);
+        Mono<WorkRevision> revision(Work work);
+        Mono<Boolean> renew(Work work, Instant now);
+        Mono<Boolean> publish(Work work, String model, Instant now, boolean textOnly);
+        Mono<Void> retry(Work work, Instant now);
+        Mono<List<Cleanup>> pendingCleanup(String model);
+        Mono<Void> cleaned(Cleanup work, String model);
+    }
+
+    /**
+     * 从同一只读快照读取的正式修订及其规范正文。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 10:57 ✾
+     */
+    public record WorkRevision(long number, Document document) {
+    }
 
     private static final Logger LOG = LoggerFactory.getLogger(ArticleSemanticProjection.class);
     private static final String INPUT_VERSION = "article-bge-input-v2";
@@ -50,12 +81,19 @@ public final class ArticleSemanticProjection {
     private final JdbcTransactionRunner tx;
     private final Clock clock;
     private final Model model;
+    private final ReactiveState reactiveState;
 
     private record Input(Chunk chunk, int from, int to, String text, String digest) {
     }
 
     public ArticleSemanticProjection(ArticleEmbeddingPort embedding, ArticleSemanticIndex index, ArticleSemanticStore store,
                                      ArticleJdbcStore articles, WorkspaceStore workspaces, JdbcTransactionRunner tx, Clock clock) {
+        this(embedding, index, store, articles, workspaces, tx, clock, null);
+    }
+
+    public ArticleSemanticProjection(ArticleEmbeddingPort embedding, ArticleSemanticIndex index, ArticleSemanticStore store,
+                                     ArticleJdbcStore articles, WorkspaceStore workspaces, JdbcTransactionRunner tx, Clock clock,
+                                     ReactiveState reactiveState) {
         this.embedding = embedding;
         this.index = index;
         this.store = store;
@@ -63,6 +101,7 @@ public final class ArticleSemanticProjection {
         this.workspaces = workspaces;
         this.tx = tx;
         this.clock = clock;
+        this.reactiveState = reactiveState;
         int dimension = embedding == null ? 0 : embedding.dimension();
         String modelVersion = embedding == null ? "full-text" : embedding.modelVersion();
         this.model = new Model(ContentDigests.key(modelVersion, Integer.toString(dimension),
@@ -97,11 +136,73 @@ public final class ArticleSemanticProjection {
     }
 
     @Scheduled(fixedDelayString = "${arte.article.search.semantic.poll-ms:3000}", scheduler = "articleSemanticScheduler")
+    public Mono<Void> scheduledPoll() {
+        if (reactiveState == null) return Mono.fromRunnable(this::poll).subscribeOn(Schedulers.boundedElastic()).then();
+        return Mono.defer(() -> reactiveState.due(clock.instant())).flatMapMany(Flux::fromIterable)
+                .concatMap(work -> reactiveState.claim(work, clock.instant()).flatMap(this::projectReactive), 1).then()
+                .thenMany(Flux.defer(() -> reactiveState.pendingCleanup(model.key()).flatMapMany(Flux::fromIterable)))
+                .concatMap(this::cleanupReactive, 1).then();
+    }
+
     public void poll() {
         for (Work due : tx.required(() -> store.due(clock.instant()))) {
             tx.required(() -> store.claim(due, clock.instant())).ifPresent(this::project);
         }
         tx.readOnly(() -> store.pendingCleanup(model.key())).forEach(this::cleanup);
+    }
+
+    private Mono<Void> projectReactive(Work work) {
+        return reactiveState.revision(work).publishOn(Schedulers.boundedElastic()).flatMap(revision -> {
+            var inputs = parser.parse(work.target(), revision.document()).stream().flatMap(chunk -> inputs(chunk).stream()).toList();
+            var batches = new ArrayList<List<Input>>();
+            for (int offset = 0; offset < inputs.size(); offset += BATCH) {
+                batches.add(inputs.subList(offset, Math.min(offset + BATCH, inputs.size())));
+            }
+            return Flux.fromIterable(batches).concatMap(batch -> reactiveState.renew(work, clock.instant())
+                            .flatMap(held -> held ? Mono.<Void>fromRunnable(() -> index.put(model, work.target(), work.version(), work.fence(),
+                                            revision.number(), batch.stream().map(input -> passage(work, input)).toList()))
+                                    .subscribeOn(Schedulers.boundedElastic()).thenReturn(true) : Mono.just(false)), 1)
+                    .all(Boolean::booleanValue).flatMap(held -> {
+                        if (!held || embedding == null || batches.isEmpty()) return Mono.just(held);
+                        return reactiveState.publish(work, model.key(), clock.instant(), true).flatMap(published -> !published
+                                ? Mono.just(false)
+                                : Flux.fromIterable(batches).concatMap(batch -> writeVectorsReactive(work, batch), 1).all(Boolean::booleanValue));
+                    });
+        }).defaultIfEmpty(true).filter(Boolean::booleanValue)
+                .flatMap(ignored -> reactiveState.renew(work, clock.instant())).filter(Boolean::booleanValue)
+                .flatMap(ignored -> reactiveState.publish(work, model.key(), clock.instant(), false)).then()
+                .onErrorResume(RuntimeException.class, failure -> {
+                    LOG.warn("Article vector projection failed for {} (attempt {}, {})",
+                            work.target().articleId(), work.attempts(), failure.getClass().getSimpleName());
+                    return reactiveState.retry(work, clock.instant());
+                });
+    }
+
+    private Mono<Boolean> writeVectorsReactive(Work work, List<Input> batch) {
+        return reactiveState.renew(work, clock.instant()).filter(Boolean::booleanValue)
+                .flatMap(ignored -> Mono.fromCallable(() -> new HashMap<>(index.existing(model, work.target(),
+                        batch.stream().map(Input::digest).distinct().toList()))).subscribeOn(Schedulers.boundedElastic()))
+                .flatMap(vectors -> Flux.fromIterable(batch).concatMap(input -> {
+                    var existing = vectors.get(input.digest());
+                    if (existing != null) return Mono.just(Optional.of(new Vector(passageId(work, input), existing)));
+                    return reactiveState.renew(work, clock.instant()).filter(Boolean::booleanValue)
+                            .flatMap(held -> Mono.fromCallable(() -> vector(input.text())).subscribeOn(Schedulers.boundedElastic()))
+                            .doOnNext(value -> vectors.put(input.digest(), value))
+                            .map(value -> Optional.of(new Vector(passageId(work, input), value))).defaultIfEmpty(Optional.empty());
+                }, 1).takeUntil(Optional::isEmpty).filter(Optional::isPresent).map(Optional::orElseThrow).collectList())
+                .filter(updates -> updates.size() == batch.size())
+                .flatMap(updates -> reactiveState.renew(work, clock.instant()).filter(Boolean::booleanValue)
+                        .flatMap(held -> Mono.<Void>fromRunnable(() -> index.putVectors(model, updates))
+                                .subscribeOn(Schedulers.boundedElastic()).thenReturn(true))).defaultIfEmpty(false);
+    }
+
+    private Mono<Void> cleanupReactive(Cleanup work) {
+        return Mono.<Void>fromRunnable(() -> index.prune(model, work.target(), work.version(), work.fence()))
+                .subscribeOn(Schedulers.boundedElastic()).then(Mono.defer(() -> reactiveState.cleaned(work, model.key())))
+                .onErrorResume(RuntimeException.class, failure -> {
+                    LOG.warn("Article vector cleanup failed for {} ({})", work.target().articleId(), failure.getClass().getSimpleName());
+                    return Mono.empty();
+                });
     }
 
     private void project(Work work) {

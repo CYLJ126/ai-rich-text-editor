@@ -59,8 +59,10 @@ class ArticleSearchConfiguration {
 
         @Bean
         ArticleSemanticProjection articleSemanticProjection(ObjectProvider<LocalArticleEmbedding> embedding, ArticleSemanticIndex index,
-                ArticleSemanticStore store, ArticleJdbcStore articles, WorkspaceStore spaces, ArticlePersistenceContext context) {
-            return new ArticleSemanticProjection(embedding.getIfAvailable(), index, store, articles, spaces, context.transactions(), Clock.systemUTC());
+                ArticleSemanticStore store, ArticleJdbcStore articles, WorkspaceStore spaces, ArticlePersistenceContext context,
+                ObjectProvider<ArticleSemanticProjection.ReactiveState> reactiveState) {
+            return new ArticleSemanticProjection(embedding.getIfAvailable(), index, store, articles, spaces, context.transactions(), Clock.systemUTC(),
+                    reactiveState.getIfAvailable());
         }
 
         @Bean

@@ -17,7 +17,7 @@ import java.util.*;
  */
 public final class ArticleSemanticStore {
 
-    private static final int MAX_ATTEMPTS = 6;
+    public static final int MAX_ATTEMPTS = 6;
     private static final RowMapper<Work> WORK = (row, index) -> new Work(
             new Target(new Scope(row.getString("tenant_id"), row.getString("workspace_id")), row.getString("article_id")),
             row.getLong("source_version"), row.getLong("fencing"), row.getInt("attempts"));

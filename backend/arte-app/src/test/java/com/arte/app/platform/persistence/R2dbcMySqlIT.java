@@ -310,7 +310,9 @@ import com.arte.article.contract.ArticleGovernance;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
+import com.arte.article.spi.ArticleEmbeddingPort;
 import com.arte.article.spi.ArticleSearchIndex;
+import com.arte.article.spi.ArticleSemanticIndex;
 import com.arte.core.cache.CacheConfig;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.cache.redis.RedissonCacheManager;
@@ -1818,6 +1820,7 @@ class R2dbcMySqlIT {
             assertEquals(2L, db.sql("SELECT applied_version FROM arte_article_search_work WHERE resource_id = :id")
                     .bind("id", publication).mapValue(Long.class).one().block(DEADLINE));
             verifyArticleProjectionRebuild(scope, article, worker, index, pollTime);
+            verifyArticleSemanticProjection(scope, article, pollTime);
         } finally {
             db.sql("""
                             DELETE FROM arte_platform_resource_grant WHERE resource_key IN
@@ -1861,6 +1864,45 @@ class R2dbcMySqlIT {
                 WHERE tenant_id = :tenant AND workspace_id = :workspace AND build_generation IS NULL
                 """).map((row, metadata) -> List.of(row.get("active_generation", String.class), row.get("state", String.class),
                 Long.toString(row.get("version", Long.class)))).one().block(DEADLINE));
+    }
+
+    private void verifyArticleSemanticProjection(Scope scope, String article, Instant pollTime) {
+        var state = new com.arte.app.platform.article.R2dbcArticleSemanticState(db, transactions);
+        var index = org.mockito.Mockito.mock(ArticleSemanticIndex.class);
+        var embedding = org.mockito.Mockito.mock(ArticleEmbeddingPort.class);
+        org.mockito.Mockito.when(embedding.modelVersion()).thenReturn(RUN + "-test-embedding");
+        org.mockito.Mockito.when(embedding.dimension()).thenReturn(2);
+        org.mockito.Mockito.when(embedding.tokenCount(org.mockito.ArgumentMatchers.anyString())).thenReturn(32);
+        org.mockito.Mockito.when(embedding.embed(org.mockito.ArgumentMatchers.anyString())).thenReturn(new float[]{1, 0});
+        var clock = Clock.offset(Clock.systemUTC(), Duration.between(Instant.now(), pollTime.plusSeconds(20)));
+        var projection = new com.arte.article.application.ArticleSemanticProjection(embedding, index, null, null, null, null, clock, state);
+        var target = new ArticleWriting.Target(scope, article);
+        org.mockito.Mockito.doAnswer(call -> {
+            assertFalse(call.<List<ArticleSemanticIndex.Vector>>getArgument(1).isEmpty());
+            assertEquals("RUNNING", db.sql("""
+                    SELECT state FROM arte_article_semantic_work WHERE article_id = :id AND applied_version = source_version
+                    """).bind("id", article).mapValue(String.class).one().block(DEADLINE));
+            return null;
+        }).when(index).putVectors(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyList());
+        projection.scheduledPoll().block(FIXTURE_DEADLINE);
+        assertEquals("DONE", db.sql("""
+                SELECT state FROM arte_article_semantic_work
+                WHERE article_id = :id AND applied_version = 1 AND applied_fence = 1 AND cleanup_pending = 0
+                """).bind("id", article).mapValue(String.class).one().block(DEADLINE));
+        org.mockito.Mockito.verify(index).prune(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(target),
+                org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.eq(1L));
+        assertFalse(state.renew(new com.arte.article.infrastructure.ArticleSemanticStore.Work(target, 1, 0, 1), clock.instant()).block(DEADLINE));
+
+        db.sql("UPDATE arte_article_semantic_work SET state = 'PENDING', attempts = 0, run_at = :now WHERE article_id = :id")
+                .bind("now", pollTime).bind("id", article).then().block(DEADLINE);
+        org.mockito.Mockito.doThrow(new IllegalStateException("semantic index fixture unavailable")).when(index).put(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(target), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyList());
+        projection.scheduledPoll().block(FIXTURE_DEADLINE);
+        assertEquals("PENDING", db.sql("""
+                SELECT state FROM arte_article_semantic_work
+                WHERE article_id = :id AND attempts = 1 AND fencing = 2 AND applied_fence = 1 AND lease_until IS NULL
+                """).bind("id", article).mapValue(String.class).one().block(DEADLINE));
     }
 
     @Test
