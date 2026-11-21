@@ -2,19 +2,25 @@ package com.arte.app.platform.article;
 
 import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiContextAdapter;
+import com.arte.article.application.ArticleAiAdoptionService.ReactiveSectionSummaries;
 import com.arte.article.application.ArticleAiService.ReactiveOperations;
 import com.arte.article.application.ArticleAiService.SelectionInputs;
+import com.arte.article.contract.ArticleAi.Base;
 import com.arte.article.contract.ArticleAi.CollectionInput;
 import com.arte.article.contract.ArticleAi.Material;
 import com.arte.article.contract.ArticleAi.Operation;
 import com.arte.article.contract.ArticleAi.Reference;
+import com.arte.article.contract.ArticleAi.SaveSection;
+import com.arte.article.contract.ArticleAi.SectionSummary;
 import com.arte.article.contract.ArticleAi.Selection;
 import com.arte.article.contract.ArticleAi.Submit;
 import com.arte.article.contract.ArticleChatDirectory;
@@ -25,15 +31,25 @@ import com.arte.article.infrastructure.ArticleAiStore.Plan;
 import com.arte.article.infrastructure.ArticleAiStore.Row;
 import com.arte.article.infrastructure.ArticleAiStore.TemplateSource;
 import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.enums.platform.CommandDeliveryEnum;
+import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.platform.CommandIdentity;
+import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.platform.CommandReceipt;
+import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.ResourceVersionRef;
+import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -49,10 +65,15 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import static com.arte.article.application.ArticleAiAdoptionService.SECTION_COMMAND;
+import static com.arte.article.application.ArticleAiAdoptionService.SECTION_SCHEMA;
+import static com.arte.article.application.ArticleAiAdoptionService.requireFormalSection;
+import static com.arte.article.application.ArticleAiAdoptionService.sectionDigest;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.AI_OPERATION_EXPIRED;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
@@ -77,7 +98,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 @Component
 @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled",
         "arte.ai-new.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
-public final class R2dbcArticleAiOperations implements ReactiveOperations {
+public final class R2dbcArticleAiOperations implements ReactiveOperations, ReactiveSectionSummaries {
     private static final int COLLECTION_MEMBER_PAGE_SIZE = 100;
     private static final int COLLECTION_REFERENCE_LIMIT = 8;
     private static final String SELECT = """
@@ -91,13 +112,16 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
     private final R2dbcWorkspaceAccessStore workspaces;
     private final R2dbcArticleWriteAccess access;
     private final R2dbcArticleSourceAuthorization sources;
+    private final R2dbcCommandReceiptStore receipts;
+    private final PlatformIdGenerator ids;
     private final R2dbcArticleChatDirectory directory;
     private final ObjectProvider<R2dbcArticleWritingSettingsCommands> writingSettings;
     private final boolean organizationEnabled;
     private final Clock clock;
 
     public R2dbcArticleAiOperations(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
-                                    PlatformJson json, R2dbcArticleSourceAuthorization sources, @Qualifier("platformWorkspaceClock") Clock clock,
+                                    PlatformJson json, R2dbcArticleSourceAuthorization sources, R2dbcCommandReceiptStore receipts, PlatformIdGenerator ids,
+                                    @Qualifier("platformWorkspaceClock") Clock clock,
                                     @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
                                     ObjectProvider<R2dbcArticleWritingSettingsCommands> writingSettings) {
         this.database = database;
@@ -106,6 +130,8 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.access = new R2dbcArticleWriteAccess(database, workspaces, json, clock, organizationEnabled);
         this.sources = sources;
+        this.receipts = receipts;
+        this.ids = ids;
         this.directory = new R2dbcArticleChatDirectory(database);
         this.writingSettings = writingSettings;
         this.organizationEnabled = organizationEnabled;
@@ -234,6 +260,75 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations {
     @Override
     public Mono<Void> requireRead(TrustedActor actor, Target target) {
         return read(actor, target, Mono::empty);
+    }
+
+    @Override
+    public Mono<Optional<SectionSummary>> section(TrustedActor actor, Target target, Base base, String heading) {
+        return read(actor, target, () -> currentSectionDigest(target, base, heading, actor.principal().subjectId(), false).flatMap(digest ->
+                sectionQuery(target, """
+                        SELECT revision_no, section_digest, summary FROM arte_article_section_summary
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
+                          AND heading_id = :heading AND revision_no <= :revision
+                        ORDER BY revision_no DESC LIMIT 1
+                        """).bind("heading", heading).bind("revision", base.revisionNo()).map((row, metadata) -> {
+                    String savedDigest = row.get("section_digest", String.class);
+                    return new SectionSummary(heading, row.get("revision_no", Long.class), savedDigest, row.get("summary", String.class), !digest.equals(savedDigest));
+                }).one())).singleOptional();
+    }
+
+    @Override
+    public Mono<CommandReceipt<SectionSummary>> saveSection(TrustedActor actor, SaveSection input, CommandMeta meta) {
+        var target = input.target();
+        return Mono.fromCallable(() -> DefaultCommandExecutor.digest(List.of(CanonicalJson.digest(input)))).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(digest -> write(actor, principal -> access.requireReadAndEdit(principal, target).flatMap(snapshot -> {
+                    var identity = new CommandIdentity(principal.subjectId(), new CommandScope(target.scope().tenantId(), target.scope().workspaceId()),
+                            SECTION_COMMAND, meta.operationKey());
+                    return receipts.findCurrent(identity).flatMap(stored -> replaySection(stored, digest, meta))
+                            .switchIfEmpty(Mono.defer(() -> saveSection(identity, input, meta, digest)));
+                })));
+    }
+
+    private Mono<CommandReceipt<SectionSummary>> saveSection(CommandIdentity identity, SaveSection input, CommandMeta meta, String digest) {
+        var target = input.target();
+        return currentSectionDigest(target, input.base(), input.headingId(), identity.actorSubjectId(), true).flatMap(sectionDigest -> {
+            String summary = ContractChecks.text(input.summary(), "section summary", 4000);
+            var now = PlatformTimes.businessNow(clock);
+            var saved = new SectionSummary(input.headingId(), input.base().revisionNo(), sectionDigest, summary, false);
+            var receipt = new CommandReceipt<>(ids.nextId(), CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
+                    saved, saved.revisionNo(), now, PlatformTimes.notBefore(clock, now));
+            return sectionQuery(target, """
+                    INSERT INTO arte_article_section_summary (article_id, tenant_id, workspace_id, heading_id, revision_no, section_digest, summary, updated_at)
+                    VALUES (:article, :tenant, :space, :heading, :revision, :digest, :summary, :now)
+                    ON DUPLICATE KEY UPDATE section_digest = :digest, summary = :summary, updated_at = :now
+                    """).bind("heading", saved.headingId()).bind("revision", saved.revisionNo())
+                    .bind("digest", sectionDigest).bind("summary", summary).bind("now", now).then()
+                    .then(receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, SECTION_SCHEMA, receipt, 0)))
+                    .filter(Boolean::booleanValue).switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, meta.traceId())))
+                    .thenReturn(receipt);
+        });
+    }
+
+    private static Mono<CommandReceipt<SectionSummary>> replaySection(StoredCommandReceipt stored, String digest, CommandMeta meta) {
+        if (!digest.equals(stored.requestDigest())) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!SECTION_SCHEMA.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof SectionSummary saved) || saved.revisionNo() != receipt.resultVersion()) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+        }
+        return Mono.just(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
+                saved, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private Mono<String> currentSectionDigest(Target target, Base base, String heading, String subject, boolean lock) {
+        return Mono.defer(() -> {
+            requireFormalSection(base);
+            return sources.selectionBase(target, base, subject, lock).publishOn(Schedulers.boundedElastic())
+                    .map(canonical -> sectionDigest(canonical, heading));
+        });
+    }
+
+    private DatabaseClient.GenericExecuteSpec sectionQuery(Target target, String sql) {
+        return database.sql(sql).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId()).bind("article", target.articleId());
     }
 
     @Override

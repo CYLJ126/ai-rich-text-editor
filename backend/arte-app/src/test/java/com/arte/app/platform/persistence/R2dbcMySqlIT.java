@@ -5073,13 +5073,14 @@ class R2dbcMySqlIT {
         var settings = new R2dbcArticleWritingSettingsCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), clock, false, context.getBean(PublicOutboxStore.class), codec, articles);
         beans.addBean("writingSettings", settings);
-        var operations = new R2dbcArticleAiOperations(db, transactions, identities, json, sources, clock, true,
+        var sectionReceipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var operations = new R2dbcArticleAiOperations(db, transactions, identities, json, sources, sectionReceipts, () -> UUID.randomUUID().toString(), clock, true,
                 beans.getBeanProvider(R2dbcArticleWritingSettingsCommands.class));
         var auth = authentication(actorCreatedAt, "user:list");
         var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
         String subject = actor.principal().subjectId();
         var scope = new Scope(RUN + "-ai-operation-tenant", RUN + "-ai-operation-space");
-        var document = ResourceAclIntegrationTest.articleDocument("固定文章动作正文");
+        var document = articleWithSection("固定文章动作正文");
         String key = RUN + "-article-ai-operation";
         String prepId = RUN + "-article-ai-prepared";
         String sourceId = RUN + "-article-ai-trial-source";
@@ -5181,7 +5182,7 @@ class R2dbcMySqlIT {
             String collectionId = collectionTarget.resourceId();
             var none = new ArticleAi.Selection(ArticleAi.Material.NONE, null, null, false, false, null);
             var v0 = new ArticleAi.CollectionInput(collectionId, 0);
-            var disabledCollections = new R2dbcArticleAiOperations(db, transactions, identities, json, sources, clock, false,
+            var disabledCollections = new R2dbcArticleAiOperations(db, transactions, identities, json, sources, sectionReceipts, () -> UUID.randomUUID().toString(), clock, false,
                     beans.getBeanProvider(R2dbcArticleWritingSettingsCommands.class));
             assertEquals(ArticleErrorCode.CAPABILITY_NOT_READY, assertThrows(ArticleFailure.class, () ->
                     disabledCollections.selectionInputs(actor, target, none, conversation, v0, List.of(), false, false).block(DEADLINE)).code());
@@ -5208,18 +5209,58 @@ class R2dbcMySqlIT {
                     operations.link(actor, target, missing).then(Mono.error(rollback))).block(DEADLINE)));
             assertNull(operations.linkedArticle(actor, scope, missing).block(DEADLINE));
             verifyLinkedArticleConversation(actor, target, operations, now);
+            verifyArticleSectionSummary(actor, auth, target, articles, operations);
         } finally {
             var preparationKeys = preparationKey == null ? List.of(sourceKey, expiredKey) : List.of(sourceKey, expiredKey, preparationKey);
             db.sql("DELETE FROM arte_article_ai_preparation WHERE id IN (:ids)").bind("ids", preparationKeys).then().block(DEADLINE);
             String tenant = scope.tenantId();
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
                     .bind("tenant", tenant).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_ai_operation", "arte_article_ai_conversation",
-                            "arte_article_writing_profile", "arte_article_collection_item", "arte_article_collection", "arte_article_draft",
+                            "arte_article_writing_profile", "arte_article_collection_item", "arte_article_collection", "arte_article_draft", "arte_article_section_summary",
                             "arte_article_location", "arte_article_folder_membership",
                             "arte_article_notice", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", tenant).then()))
                     .then(purgeWorkspaceTenant(tenant, subject)).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private static ArticleContracts.DocumentInput articleWithSection(String body) {
+        return new ArticleContracts.DocumentInput(ArticleContracts.SCHEMA_VERSION, """
+                {"type":"doc","content":[{"type":"heading","attrs":{"nodeId":"h1","level":2},"content":[{"type":"text","text":"章节"}]},
+                  {"type":"paragraph","attrs":{"nodeId":"p1"},"content":[{"type":"text","text":"%s"}]}]}
+                """.formatted(body));
+    }
+
+    private void verifyArticleSectionSummary(TrustedActor actor, Authentication auth, ArticleWriting.Target target, R2dbcArticleRevisionCommands articles,
+                                             R2dbcArticleAiOperations operations) {
+        var base = new ArticleAi.Base(1, 1, null, null);
+        var input = new ArticleAi.SaveSection(target, base, "h1", "已确认章节摘要");
+        var meta = new CommandMeta(RUN + "-section-summary", RUN);
+        assertTrue(operations.section(actor, target, base, "h1").block(DEADLINE).isEmpty());
+        var rollback = new IllegalStateException("article section summary rollback");
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                operations.saveSection(actor, input, meta).then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+        assertTrue(operations.section(actor, target, base, "h1").block(DEADLINE).isEmpty());
+        var saved = operations.saveSection(actor, input, meta).block(DEADLINE);
+        assertEquals(saved.value(), operations.section(actor, target, base, "h1").block(DEADLINE).orElseThrow());
+        var changed = new ArticleAi.SaveSection(target, base, "h1", "同键不同摘要");
+        assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT,
+                assertThrows(PlatformException.class, () -> operations.saveSection(actor, changed, meta).block(DEADLINE)).getCode());
+        var replaced = operations.saveSection(actor, changed, new CommandMeta(RUN + "-section-replace", RUN)).block(DEADLINE);
+        assertEquals(replaced.value(), operations.section(actor, target, base, "h1").block(DEADLINE).orElseThrow());
+        var written = articles.save(auth, new ArticleContracts.Save(new CommandMeta(RUN + "-section-change", RUN),
+                target.scope(), target.articleId(), 1, ArticleContracts.SaveReason.MANUAL_SAVE, "文章 AI 操作",
+                articleWithSection("章节正文已经更新"))).block(DEADLINE).value();
+        var latest = new ArticleAi.Base(written.articleVersion(), written.revisionNo(), null, null);
+        var inherited = operations.section(actor, target, latest, "h1").block(DEADLINE).orElseThrow();
+        assertEquals(1L, inherited.revisionNo());
+        assertEquals(replaced.value().summary(), inherited.summary());
+        assertTrue(inherited.stale());
+        var replayed = operations.saveSection(actor, input, meta).block(DEADLINE);
+        assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+        assertEquals(saved.value(), replayed.value());
+        assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                operations.saveSection(actor, input, new CommandMeta(RUN + "-section-stale", RUN)).block(DEADLINE)).code());
     }
 
     private void verifyLinkedArticleConversation(TrustedActor actor, ArticleWriting.Target target, R2dbcArticleAiOperations operations, Instant now) {

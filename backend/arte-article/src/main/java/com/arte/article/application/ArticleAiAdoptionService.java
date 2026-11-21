@@ -47,12 +47,31 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 public final class ArticleAiAdoptionService {
 
     public static final String COMMAND = "article:ai:adopt";
+    public static final String SECTION_COMMAND = "article:section:summary";
     public static final String SECTION_SCHEMA = "article:section-summary:v1";
     public static final String SCHEMA = "article:ai-adopt:v1";
     public static final String UNDO_COMMAND = "article:ai:undo-continuation";
     public static final String CHAT_COMMAND = "article:chat:adopt";
     private ChatResultEvidenceService chatResults;
     private Clock proposalClock;
+    private ReactiveSectionSummaries reactiveSectionSummaries;
+
+    /**
+     * 正文章节摘要的响应式读取及保存。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 09:33 ✾
+     */
+    public interface ReactiveSectionSummaries {
+        Mono<Optional<SectionSummary>> section(TrustedActor actor, Target target, Base base, String heading);
+
+        Mono<CommandReceipt<SectionSummary>> saveSection(TrustedActor actor, SaveSection input, CommandMeta meta);
+    }
+
+    public ArticleAiAdoptionService reactiveSectionSummaries(ReactiveSectionSummaries summaries) {
+        this.reactiveSectionSummaries = summaries;
+        return this;
+    }
 
     public ArticleAiAdoptionService publicChat(ChatResultEvidenceService chatResults, Clock clock) {
         store.verifyChatProposalSchema();
@@ -340,6 +359,7 @@ public final class ArticleAiAdoptionService {
 
     public Mono<Optional<SectionSummary>> section(TrustedActor actor, Target target, Base base, String heading) {
         ArticleContracts.resourceId(heading);
+        if (reactiveSectionSummaries != null) return reactiveSectionSummaries.section(actor, target, base, heading);
         return database(() -> tx.readOnly(() -> {
             authorization.require(actor, read(target));
             String digest = sectionDigest(actor, target, base, heading, false);
@@ -349,9 +369,10 @@ public final class ArticleAiAdoptionService {
     }
 
     public Mono<CommandReceipt<SectionSummary>> saveSection(TrustedActor actor, SaveSection input, CommandMeta meta) {
+        if (reactiveSectionSummaries != null) return reactiveSectionSummaries.saveSection(actor, input, meta);
         Target target = input.target();
         return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target), edit(target)), () ->
-                commands.execute(actor, meta, scope(target), "article:section:summary", SECTION_SCHEMA, SectionSummary.class,
+                commands.execute(actor, meta, scope(target), SECTION_COMMAND, SECTION_SCHEMA, SectionSummary.class,
                         List.of(CanonicalJson.digest(input)), () -> {
                         }, previous -> authorization.requireInCurrentTransaction(actor, read(target)),
                         ignored -> new DefaultCommandExecutor.Result<>(persistSection(actor, target, input.base(), input.headingId(), input.summary()),
@@ -367,10 +388,18 @@ public final class ArticleAiAdoptionService {
     }
 
     private String sectionDigest(TrustedActor actor, Target target, Base base, String heading, boolean current) {
+        requireFormalSection(base);
+        return sectionDigest(ai.base(actor, target, base, current), heading);
+    }
+
+    public static void requireFormalSection(Base base) {
         if (base == null || base.draftId() != null) {
             throw new IllegalArgumentException("Section summary requires a formal revision");
         }
-        String section = ArticleSections.canonical(ai.base(actor, target, base, current), heading);
+    }
+
+    public static String sectionDigest(String canonical, String heading) {
+        String section = ArticleSections.canonical(canonical, heading);
         if (section == null) {
             throw new ArticleFailure(STALE_ANCHOR);
         }
