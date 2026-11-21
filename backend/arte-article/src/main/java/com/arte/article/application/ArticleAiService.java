@@ -124,6 +124,8 @@ public final class ArticleAiService {
 
         Mono<Void> savePreparation(TrustedActor actor, Plan plan, boolean requireEdit);
 
+        Mono<Void> requirePreparationBase(TrustedActor actor, Plan plan);
+
         Mono<TemplateSource> saveTemplateSource(String sourceId, TemplateSource source, ExecutionContext context);
 
         Mono<TemplateSource> templateSource(TrustedActor actor, String sourceId);
@@ -299,11 +301,15 @@ public final class ArticleAiService {
 
     public Mono<TaskPreview> prepareRepeat(TrustedActor actor, Authentication auth, Target target, String invocationId) {
         return findInvocation(actor, target, invocationId).filter(row -> row.plan().prepared() != null)
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(row -> database(() -> {
-                    requireNewPreparation(row.plan().request().task());
-                    requireBase(actor, row.plan(), false);
-                    return row.plan();
-                })).flatMap(original -> contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.AUTOMATION,
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(row -> {
+                    var plan = row.plan();
+                    requireNewPreparation(plan.request().task());
+                    if (reactiveOperations != null) return reactiveOperations.requirePreparationBase(actor, plan).thenReturn(plan);
+                    return database(() -> {
+                        requireBase(actor, plan, false);
+                        return plan;
+                    });
+                }).flatMap(original -> contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.AUTOMATION,
                 Duration.ofSeconds(original.request().timeoutSeconds()), original.request().budgetRef(),
                 properties.releaseRef(), null, current -> {
                     sameActor(actor, current);

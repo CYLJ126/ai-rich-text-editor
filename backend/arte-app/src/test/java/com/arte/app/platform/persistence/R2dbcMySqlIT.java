@@ -5115,6 +5115,12 @@ class R2dbcMySqlIT {
                     .bind("id", expiredKey).then().block(DEADLINE);
             operations.savePreparation(actor, plan, false).block(DEADLINE);
             assertEquals(0L, countOrganizationRows("arte_article_ai_preparation", "id", expiredKey));
+            operations.requirePreparationBase(actor, plan).block(DEADLINE);
+            var changedSource = new ResourceVersionRef("article", target.articleId(), "1", null, null, "0".repeat(64));
+            var changedPlan = new ArticleAiStore.Plan(submit, changedSource, List.of(reference), digest, plan.preparedExecutionId(), expires,
+                    null, plan.prepared());
+            assertEquals(ArticleErrorCode.STALE_ANCHOR, assertThrows(ArticleFailure.class,
+                    () -> operations.requirePreparationBase(actor, changedPlan).block(DEADLINE)).code());
             var row = operations.registerPrepared(actor, submit, key, digest).block(DEADLINE);
             assertEquals(plan, row.plan());
             assertEquals(row, operations.registerPrepared(actor, submit, key, digest).block(DEADLINE));
@@ -5215,6 +5221,8 @@ class R2dbcMySqlIT {
             assertNull(operations.linkedArticle(actor, scope, missing).block(DEADLINE));
             verifyLinkedArticleConversation(actor, target, operations, now);
             verifyArticleSectionSummary(actor, auth, target, articles, operations);
+            assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class,
+                    () -> operations.requirePreparationBase(actor, plan).block(DEADLINE)).code());
             verifyArticleAdoptionReceipts(actor, auth, target, articles, operations, sectionReceipts, now);
             verifyArticleAdoptionWrites(actor, auth, target, operations, now);
             verifyArticleContinuationUndo(actor, auth, target, articles, operations, now);

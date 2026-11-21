@@ -317,6 +317,16 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     }
 
     @Override
+    public Mono<Void> requirePreparationBase(TrustedActor actor, Plan plan) {
+        var request = plan.request();
+        var target = request.target();
+        return read(actor, target, (principal, snapshot) -> sources.selectionBase(target, request.selection().base(), principal.subjectId(), false)
+                .publishOn(Schedulers.boundedElastic())
+                .filter(canonical -> plan.target() != null && ContentDigests.sha256(canonical).equals(plan.target().contentDigest()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(STALE_ANCHOR))).then());
+    }
+
+    @Override
     public Mono<StoredCommandReceipt> adoptionReceipt(TrustedActor actor, Target target, String command, String key) {
         var identity = new CommandIdentity(actor.principal().subjectId(), new CommandScope(target.scope().tenantId(), target.scope().workspaceId()),
                 command, key);
