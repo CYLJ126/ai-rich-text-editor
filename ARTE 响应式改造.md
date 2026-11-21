@@ -1966,7 +1966,7 @@ RBAC Mapper 清理后，使用 `clean verify` 和同一验收环境复跑 104 �
   集合 HTTP 入口已迁移，供检索、AI 和分享等内部调用的同步集合适配仍需随其调用方迁移。
 - 租户和工作区的展示型权限查询、RBAC 角色和菜单管理请求、账号新增及提交后的默认数据初始化、登录读取、存量会话核验与权限刷新已迁移。通用 ACL HTTP 展示检查及工作区写工具已迁移。部分同步内部调用仍通过公共 ACL 存储和 JDBC 事务内身份核验。文章检索增量、重建、语义后台及站内和公开索引候选复核已走 R2DBC，AI 会话检索候选回查、定位、扫描、回填、对账、同步账本及索引代次的数据库锁已走 R2DBC。ES 客户端及索引验收归 R5。
 
-审批矩阵剩余项是 HTTP／MCP 联合对照。当前 MCP Server 装配的业务工具未暴露审批决定入口，须先确认 5.8.1 的 MCP 入口对应的现有业务动作，再用同一审批事实验证，不能用 HTTP 的成功结果代替。
+审批矩阵剩余项是 HTTP／MCP 联合对照。打包应用连接 `arte_verify`，启用当前 MCP Server 后，以验收账号请求 `initialize` 和 `tools/list`，均为 HTTP 200。实际目录只有 `article.v1.list_collections`、`article.v1.prepare_edit`、`article.v1.read_version` 和 `article.v1.search`，没有读取或提交 AI 工具审批决定的入口。5.8.1 保持部分通过，等待明确其 MCP 审批对照所指的业务入口。
 
 ### R5：ES 9 响应式检索和投影
 
