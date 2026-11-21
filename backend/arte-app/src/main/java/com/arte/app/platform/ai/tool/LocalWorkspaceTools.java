@@ -24,11 +24,13 @@ import com.arte.core.application.access.DefaultAuthorizationService;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
+import com.arte.core.pojo.workspace.WorkspaceViews.WorkspaceView;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.ObjectProvider;
@@ -44,6 +46,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
 
@@ -56,6 +59,17 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
  * @since 2026/10/20 09:48 ✾
  */
 public final class LocalWorkspaceTools implements ToolUsagePolicy {
+
+    /**
+     * 在审批与调用租约保护下提交工作区命令和回执。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 12:45 ✾
+     */
+    public interface ReactiveWrite {
+        Mono<ToolResult> execute(GatewayCall<ToolInvocation> call, WorkspaceCommands.RenameWorkspace command,
+                                 Function<CommandReceipt<WorkspaceView>, ToolResult> result);
+    }
 
     public static final DefinitionRef TOOL = ref("tool", "workspace.updateDetails");
     public static final DefinitionRef ADAPTER = ref("tool-adapter", "arte-workspace-details");
@@ -70,6 +84,7 @@ public final class LocalWorkspaceTools implements ToolUsagePolicy {
     private final ObjectProvider<ToolApprovalStore> approvals;
     private final ExecutionRecordCodec codec;
     private final Clock clock;
+    private final ReactiveWrite reactiveWrite;
     private final ToolProviderDefinition provider = new ToolProviderDefinition(ref("tool-provider", "arte.local-workspace"),
             ToolProviderDefinition.Kind.LOCAL, ref("tool-provider-adapter", "arte-workspace-source"), null);
     private final ToolSchemaDefinition input = schema("arte-workspace-details-input", Map.of(
@@ -85,6 +100,17 @@ public final class LocalWorkspaceTools implements ToolUsagePolicy {
     public LocalWorkspaceTools(LocalToolWriteProperties properties, WorkspaceService workspaces, PlatformToolManagementAccess platform,
                                RbacIdentityProvider identities, AuthorizationService authorization, WorkspaceGovernanceLocks locks,
                                JdbcTransactionRunner transactions, ObjectProvider<ToolApprovalStore> approvals, ExecutionRecordCodec codec, Clock clock) {
+        this(properties, workspaces, platform, identities, authorization, locks, transactions, approvals, codec, clock, null);
+    }
+
+    public LocalWorkspaceTools(LocalToolWriteProperties properties, ExecutionRecordCodec codec, ReactiveWrite reactiveWrite) {
+        this(properties, null, null, null, null, null, null, null, codec, null, reactiveWrite);
+    }
+
+    private LocalWorkspaceTools(LocalToolWriteProperties properties, WorkspaceService workspaces, PlatformToolManagementAccess platform,
+                                RbacIdentityProvider identities, AuthorizationService authorization, WorkspaceGovernanceLocks locks,
+                                JdbcTransactionRunner transactions, ObjectProvider<ToolApprovalStore> approvals, ExecutionRecordCodec codec,
+                                Clock clock, ReactiveWrite reactiveWrite) {
         this.properties = properties;
         this.workspaces = workspaces;
         this.platform = platform;
@@ -95,6 +121,7 @@ public final class LocalWorkspaceTools implements ToolUsagePolicy {
         this.approvals = approvals;
         this.codec = codec;
         this.clock = clock;
+        this.reactiveWrite = reactiveWrite;
         var unsigned = new ToolDefinition(TOOL, provider.definition().id(), "更新当前工作空间名称与说明",
                 "仅修改本次已选择工作空间的名称与说明，不改变成员、权限、归属或 AI 配置。须当前空间管理资格、原版本及人工确认。说明为空将清空。",
                 Set.of("工作空间", "业务写入"), ref("capability", "arte-workspace-details"), input.definition(), output.definition(), configuration.definition(), EMPTY,
@@ -131,6 +158,7 @@ public final class LocalWorkspaceTools implements ToolUsagePolicy {
     @Override
     public void requireResource(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
         requireFree(input, binding);
+        if (reactiveWrite != null) throw new AccessDeniedException("Workspace write admission requires a reactive transaction");
         transactions.required(() -> {
             requireActor(context);
             return null;
@@ -155,12 +183,16 @@ public final class LocalWorkspaceTools implements ToolUsagePolicy {
             }
 
             public Mono<ToolResult> invoke(GatewayCall<ToolInvocation> call) {
-                return Mono.fromCallable(() -> {
+                return Mono.defer(() -> {
                     if (!properties.enabled() || !TOOL.equals(call.request().input().tool()) || !new ExecutionTarget.Local(ADAPTER).equals(call.binding().target()))
                         throw new AccessDeniedException("Workspace write disabled or target mismatch");
                     var args = arguments(call.request().input().arguments());
-                    try {
-                        return transactions.required(() -> {
+                    var scope = new Scope(call.runtime().execution().authorization().tenantId(), call.runtime().execution().authorization().workspaceId());
+                    var command = new WorkspaceCommands.RenameWorkspace(new CommandMeta(operationKey(call), call.request().context().traceId()),
+                            scope, args.version(), args.name(), args.description());
+                    var write = reactiveWrite != null
+                            ? reactiveWrite.execute(call, command, receipt -> checkedResult(call, scope, receipt))
+                            : Mono.fromCallable(() -> transactions.required(() -> {
                             var store = approvals.getIfAvailable();
                             if (store == null)
                                 throw new AccessDeniedException("Transactional approval fence unavailable");
@@ -169,39 +201,34 @@ public final class LocalWorkspaceTools implements ToolUsagePolicy {
                             platform.requireUseInCurrentTransaction(call.runtime().execution(), Set.of(AdmissionAuthorization.INVOKE));
                             var actor = requireActor(call.runtime().execution());
                             store.requireCurrentBindingInCurrentTransaction(call);
-                            var scope = new Scope(call.runtime().execution().authorization().tenantId(), call.runtime().execution().authorization().workspaceId());
-                            // 原 Invocation 派生，绝不使用 Attempt、审批者或新随机键；同一领域命令能安全重放。
-                            var command = new WorkspaceCommands.RenameWorkspace(new CommandMeta(operationKey(call), call.request().context().traceId()),
-                                    scope, args.version(), args.name(), args.description());
-                            var receipt = workspaces.rename(actor, command);
-                            var result = new ToolResult(call.request().input().callId(), ToolResult.Outcome.SUCCEEDED,
-                                    object(Map.of("workspaceId", text(scope.workspaceId()), "name", text(receipt.value().name()), "version", text(Long.toString(receipt.resultVersion())),
-                                            "operationId", text(receipt.operationId()))), List.of(), List.of(), ExecutionError.SideEffect.CONFIRMED, null);
-                            // 结果字节也在提交前核验，不能先改业务再发现本次请求连成功信封都放不下。
-                            if (CanonicalJson.normalize(codec.encode(new InvocationResult.Tool(result))).getBytes(StandardCharsets.UTF_8).length
-                                    > call.request().options().maxOutputBytes()) throw new OutputLimit();
+                            var result = checkedResult(call, scope, workspaces.rename(actor, command));
                             // 版本冲突／取消／失租／到期导致本事务整体回滚，不留下孤立领域写入或回执。
                             store.requireApprovedInCurrentTransaction(call);
                             return result;
-                        });
-                    } catch (OutputLimit error) {
-                        return failed(call, "TOOL_OUTPUT_LIMIT");
-                    } catch (AccessDeniedException error) {
-                        return failed(call, "TOOL_RESOURCE_ACCESS_DENIED");
-                    } catch (PlatformException error) {
-                        // 只有明确拒绝且事务回滚的领域错误才能报告未生效；基础设施及未知提交故障继续交给网关保守处理。
-                        return switch (error.getCode()) {
-                            case VERSION_CONFLICT -> failed(call, "TOOL_RESOURCE_VERSION_CONFLICT");
-                            case IDEMPOTENCY_CONFLICT -> failed(call, "TOOL_DOMAIN_IDEMPOTENCY_CONFLICT");
+                            })).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+                    return write.onErrorResume(OutputLimit.class, error -> Mono.just(failed(call, "TOOL_OUTPUT_LIMIT")))
+                        .onErrorResume(AccessDeniedException.class, error -> Mono.just(failed(call, "TOOL_RESOURCE_ACCESS_DENIED")))
+                        .onErrorResume(PlatformException.class, error -> switch (error.getCode()) {
+                            case VERSION_CONFLICT -> Mono.just(failed(call, "TOOL_RESOURCE_VERSION_CONFLICT"));
+                            case IDEMPOTENCY_CONFLICT -> Mono.just(failed(call, "TOOL_DOMAIN_IDEMPOTENCY_CONFLICT"));
                             case UNAUTHENTICATED, ACCESS_DENIED, POLICY_DENIED, NOT_FOUND, SPACE_READ_ONLY,
                                  SPACE_CLOSING, CAPABILITY_NOT_ENABLED, TENANT_INACTIVE, IDENTITY_CONFLICT ->
-                                    failed(call, "TOOL_RESOURCE_ACCESS_DENIED");
-                            default -> throw error;
-                        };
-                    }
+                                    Mono.just(failed(call, "TOOL_RESOURCE_ACCESS_DENIED"));
+                            default -> Mono.error(error);
+                            });
                 });
             }
         };
+    }
+
+    private ToolResult checkedResult(GatewayCall<ToolInvocation> call, Scope scope, CommandReceipt<WorkspaceView> receipt) {
+        var result = new ToolResult(call.request().input().callId(), ToolResult.Outcome.SUCCEEDED,
+                object(Map.of("workspaceId", text(scope.workspaceId()), "name", text(receipt.value().name()),
+                        "version", text(Long.toString(receipt.resultVersion())), "operationId", text(receipt.operationId()))),
+                List.of(), List.of(), ExecutionError.SideEffect.CONFIRMED, null);
+        if (CanonicalJson.normalize(codec.encode(new InvocationResult.Tool(result))).getBytes(StandardCharsets.UTF_8).length
+                > call.request().options().maxOutputBytes()) throw new OutputLimit();
+        return result;
     }
 
     public static String operationKey(GatewayCall<ToolInvocation> call) {

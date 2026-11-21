@@ -8,6 +8,7 @@ import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands;
+import com.arte.ainew.pojo.execution.GatewayCall;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.tool.ToolApproval;
@@ -275,6 +276,43 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                 }));
     }
 
+    Mono<Void> lockApprovedWrite(GatewayCall<ToolInvocation> call) {
+        var context = call.request().context();
+        var owner = ExecutionOwners.from(context);
+        return transactions.requireWritable().then(budgets.lockInvocation(owner, context.executionId()))
+                .flatMap(fact -> {
+                    var invocation = fact.invocation();
+                    require(invocation.request().equals(call.request()) && invocation.state() == Invocation.State.RUNNING
+                            && call.attempt().attemptId().equals(invocation.activeAttemptId()), INVALID_STATE);
+                    return approvedSnapshot(owner, invocation).flatMap(fixed -> {
+                        require(fixed.binding().resolvedBinding().equals(call.binding()), INVALID_STATE);
+                        return requireWriteLive(call);
+                    });
+                });
+    }
+
+    Mono<Void> requireWriteLive(GatewayCall<ToolInvocation> call) {
+        return transactions.requireWritable().then(budgets.lockAttempt(call.attempt().attemptId()))
+                .switchIfEmpty(Mono.error(() -> rejected(LEASE_LOST)))
+                .flatMap(attempt -> writeCancelled(call.request().context().executionId()).flatMap(cancelled -> budgets.databaseTime().doOnNext(now -> {
+                    require(attempt.attemptId().equals(call.attempt().attemptId())
+                            && attempt.invocationId().equals(call.request().context().executionId())
+                            && Objects.equals(attempt.remoteRequestId(), call.attempt().remoteRequestId())
+                            && attempt.fencingToken() == call.attempt().fencingToken()
+                            && attempt.workerId().equals(call.attempt().workerId())
+                            && attempt.state() == Attempt.State.RUNNING && attempt.dispatch() == Attempt.Dispatch.MAY_HAVE_EXECUTED
+                            && attempt.leaseExpiresAt().isAfter(now), LEASE_LOST);
+                    require(!cancelled && call.request().options().deadline().isAfter(now), INVALID_STATE);
+                }))).then();
+    }
+
+    private Mono<Boolean> writeCancelled(String invocationId) {
+        return database.sql("""
+                SELECT operation_key FROM arte_ai_operation WHERE invocation_key = :id AND operation_key = :cancel
+                """).bind("id", key(invocationId)).bind("cancel", CANCEL_REQUEST_KEY)
+                .mapValue(String.class).one().hasElement();
+    }
+
     private Mono<Instant> verifyStart(Command command, R2dbcBudgetSettlementService.ExecutionFact fact) {
         var invocation = fact.invocation();
         require(invocation.activeAttemptId() == null && !invocation.state().terminal()
@@ -282,9 +320,7 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
         var approval = invocation.state() == Invocation.State.QUEUED
                 ? approvedSnapshot(command.invocation().owner(), invocation).then() : Mono.<Void>empty();
         return approval.then(attempts.requireQueueDeadline(fact))
-                .then(database.sql("""
-                        SELECT operation_key FROM arte_ai_operation WHERE invocation_key = :id AND operation_key = :cancel
-                        """).bind("id", key(fact.executionId())).bind("cancel", CANCEL_REQUEST_KEY).mapValue(String.class).one().hasElement())
+                .then(writeCancelled(fact.executionId()))
                 .flatMap(cancelled -> budgets.databaseTime().map(now -> {
                     require(!cancelled && invocation.request().options().deadline().isAfter(now), INVALID_STATE);
                     return now;

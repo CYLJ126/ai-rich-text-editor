@@ -56,11 +56,14 @@ public final class AssistantAccessAdapter implements ResourceDescriptorProvider,
         if (!request.scope().workspaceId().equals(descriptor.ownership().workspaceId())) {
             return AccessReasonEnum.DOMAIN_DENIED;
         }
-        var action = request.action();
+        return domainDecision(request.action(), descriptor.domainState());
+    }
+
+    static AccessReasonEnum domainDecision(Action action, String state) {
         if (ASSISTANT_SHARE.equals(action) || RESOURCE_ACCESS_MANAGE.equals(action)) {
             return AccessReasonEnum.DOMAIN_DENIED;
         }
-        if (ASSISTANT_USE.equals(action) && State.DISABLED.name().equals(descriptor.domainState())) {
+        if (ASSISTANT_USE.equals(action) && State.DISABLED.name().equals(state)) {
             return AccessReasonEnum.DOMAIN_DENIED;
         }
         return AccessReasonEnum.ALLOWED;

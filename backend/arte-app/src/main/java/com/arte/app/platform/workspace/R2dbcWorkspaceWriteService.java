@@ -1,5 +1,7 @@
 package com.arte.app.platform.workspace;
 
+import com.arte.ainew.common.execution.ExecutionContext;
+
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
@@ -731,21 +733,31 @@ public final class R2dbcWorkspaceWriteService {
     }
 
     public Mono<CommandReceipt<WorkspaceView>> rename(Authentication authentication, RenameWorkspace command) {
-        var actor = identities.requireCurrentActor(authentication);
+        return transactions.required(() -> identities.requireCurrentActor(authentication)
+                .flatMap(current -> rename(current.actor().principal(), command)));
+    }
+
+    public Mono<CommandReceipt<WorkspaceView>> renameFromExecution(ExecutionContext context, RenameWorkspace command) {
+        var authority = context.authorization();
+        if (!command.scope().equals(new Scope(authority.tenantId(), authority.workspaceId()))) {
+            return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED, command.meta()));
+        }
+        return transactions.requireWritable().then(identities.requireCurrentExecutionPrincipal(authority.principal()))
+                .flatMap(principal -> rename(principal, command));
+    }
+
+    private Mono<CommandReceipt<WorkspaceView>> rename(Principal principal, RenameWorkspace command) {
         var scope = command.scope();
         var commandScope = new CommandScope(scope.tenantId(), scope.workspaceId());
         String digest = DefaultCommandExecutor.digest(List.of(
                 Long.toString(command.expectedVersion()), command.name(), command.description()));
-        return transactions.required(() -> actor.flatMap(current -> {
-            var principal = current.actor().principal();
-            var identity = new CommandIdentity(principal.subjectId(), commandScope, RENAME, command.meta().operationKey());
-            return access.lock(principal, scope).flatMap(locked -> {
-                Mono<WorkspaceSnapshot> snapshot = membershipSnapshot(principal, scope, locked);
-                return receipts.findCurrent(identity)
-                        .flatMap(saved -> replay(saved, command.meta(), digest, commandScope, ignored -> snapshot))
-                        .switchIfEmpty(Mono.defer(() -> snapshot.flatMap(value -> apply(command, identity, digest, value))));
-            });
-        }));
+        var identity = new CommandIdentity(principal.subjectId(), commandScope, RENAME, command.meta().operationKey());
+        return access.lock(principal, scope).flatMap(locked -> {
+            Mono<WorkspaceSnapshot> snapshot = membershipSnapshot(principal, scope, locked);
+            return receipts.findCurrent(identity)
+                    .flatMap(saved -> replay(saved, command.meta(), digest, commandScope, ignored -> snapshot))
+                    .switchIfEmpty(Mono.defer(() -> snapshot.flatMap(value -> apply(command, identity, digest, value))));
+        });
     }
 
     public Mono<CommandReceipt<WorkspaceView>> archive(Authentication authentication, ChangeWorkspaceState command) {

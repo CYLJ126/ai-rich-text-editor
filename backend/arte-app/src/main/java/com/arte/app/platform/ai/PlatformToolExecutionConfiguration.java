@@ -17,10 +17,12 @@ import com.arte.app.platform.ai.tool.*;
 import com.arte.app.platform.article.R2dbcArticleRevisionCommands;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
+import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -111,14 +113,45 @@ public class PlatformToolExecutionConfiguration {
     }
 
     @Bean
-    LocalWorkspaceTools localWorkspaceTools(LocalToolWriteProperties properties, WorkspaceService workspaces,
-                                            PlatformToolManagementAccess platform, RbacIdentityProvider identities, AuthorizationService authorization,
-                                            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions, TenantStore tenants, WorkspaceStore spaces,
-                                            TenantMembershipStore tenantMembers, WorkspaceMembershipStore workspaceMembers, PreferenceStore preferences,
-                                            ObjectProvider<ToolApprovalStore> approvals, ExecutionRecordCodec codec, @Qualifier("newAiClock") Clock clock) {
-        return new LocalWorkspaceTools(properties, workspaces, platform, identities, authorization,
-                new WorkspaceGovernanceLocks(transactions, tenants, spaces, tenantMembers, workspaceMembers, preferences),
-                transactions, approvals, codec, clock);
+    LocalWorkspaceTools localWorkspaceTools(LocalToolWriteProperties properties, ObjectProvider<WorkspaceService> workspaces,
+                                           ObjectProvider<PlatformToolManagementAccess> platform, ObjectProvider<RbacIdentityProvider> identities,
+                                           @Qualifier("platformAuthorizationService") ObjectProvider<AuthorizationService> authorization,
+                                           @Qualifier("platformTransactionRunner") ObjectProvider<JdbcTransactionRunner> transactions,
+                                           ObjectProvider<TenantStore> tenants, ObjectProvider<WorkspaceStore> spaces,
+                                           ObjectProvider<TenantMembershipStore> tenantMembers, ObjectProvider<WorkspaceMembershipStore> workspaceMembers,
+                                           ObjectProvider<PreferenceStore> preferences, ObjectProvider<ToolApprovalStore> approvals,
+                                           ExecutionRecordCodec codec, @Qualifier("newAiClock") Clock clock,
+                                           ObjectProvider<PublicTransactionRunner> reactiveTransactions,
+                                           ObjectProvider<R2dbcToolDispatchPreparation> dispatch,
+                                           ObjectProvider<R2dbcToolUseAuthorization> toolAccess,
+                                           ObjectProvider<R2dbcToolBindingCurrentReader> bindings,
+                                           ObjectProvider<R2dbcWorkspaceWriteService> workspaceWrites) {
+        var dispatchPreparation = dispatch.getIfAvailable();
+        if (dispatchPreparation != null) {
+            return new LocalWorkspaceTools(properties, codec, reactiveWorkspaceToolWrite(reactiveTransactions.getObject(),
+                    dispatchPreparation, toolAccess.getObject(), bindings.getObject(), workspaceWrites.getObject()));
+        }
+        var tx = transactions.getObject();
+        return new LocalWorkspaceTools(properties, workspaces.getObject(), platform.getObject(), identities.getObject(), authorization.getObject(),
+                new WorkspaceGovernanceLocks(tx, tenants.getObject(), spaces.getObject(), tenantMembers.getObject(),
+                        workspaceMembers.getObject(), preferences.getObject()), tx, approvals, codec, clock);
+    }
+
+    static LocalWorkspaceTools.ReactiveWrite reactiveWorkspaceToolWrite(PublicTransactionRunner transactions, R2dbcToolDispatchPreparation dispatch,
+            R2dbcToolUseAuthorization authorization, R2dbcToolBindingCurrentReader bindings, R2dbcWorkspaceWriteService workspaces) {
+        return (call, command, result) -> transactions.required(() -> {
+            var context = call.runtime().execution();
+            var owner = ExecutionOwners.from(call.request().context());
+            return dispatch.lockApprovedWrite(call)
+                    .then(Mono.defer(() -> authorization.require(context, LocalWorkspaceTools.TOOL, Set.of(com.arte.ainew.application.auth.AdmissionAuthorization.INVOKE))))
+                    .then(Mono.defer(() -> bindings.fixedInCurrentTransaction(owner, call.request().binding())))
+                    .filter(fixed -> fixed.successful() && fixed.value().resolvedBinding().equals(call.binding()))
+                    .switchIfEmpty(Mono.error(() -> R2dbcBudgetSettlementService.rejected(
+                            com.arte.ainew.pojo.execution.StoreOutcome.Code.INVALID_STATE)))
+                    .then(Mono.defer(() -> workspaces.renameFromExecution(context, command)))
+                    .map(result)
+                    .flatMap(value -> dispatch.requireWriteLive(call).thenReturn(value));
+        });
     }
 
     /**

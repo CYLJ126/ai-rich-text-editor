@@ -26,6 +26,8 @@ import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceAccess;
+import com.arte.core.pojo.access.AccessDecision;
+import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.GrantRecipient;
 import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
@@ -287,12 +289,22 @@ public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliatio
                 });
     }
 
+    public Mono<AccessDecision> checkInSnapshot(AccessRequest request, WorkspaceSnapshot snapshot) {
+        return accountDescriptor(request.scope().requireWorkspace(), request.resource(), false)
+                .flatMap(descriptor -> acl.checkInSnapshot(descriptor, snapshot, request.action(), AccessReasonEnum.ALLOWED));
+    }
+
     private Mono<ResourceAccess> currentManagedAccount(Scope scope, ResourceRef ref) {
-        return budgets.reviewAccount(ref.resourceId(), true).filter(account ->
+        return accountDescriptor(scope, ref, true).flatMap(acl::currentAccess)
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)));
+    }
+
+    private Mono<ResourceDescriptor> accountDescriptor(Scope scope, ResourceRef ref, boolean lock) {
+        return budgets.reviewAccount(ref.resourceId(), lock).filter(account ->
                         ref.equals(BudgetAccountQueryService.accountRef(account)) && scope.tenantId().equals(account.owner().tenantId())
                                 && scope.workspaceId().equals(account.owner().workspaceId()))
-                .flatMap(account -> acl.currentAccess(new ResourceDescriptor(ref, new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE,
-                        scope.tenantId(), scope.workspaceId()), "ACTIVE", 0, account.owner().subjectId())))
+                .map(account -> new ResourceDescriptor(ref, new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE,
+                        scope.tenantId(), scope.workspaceId()), "ACTIVE", 0, account.owner().subjectId()))
                 .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND)));
     }
 

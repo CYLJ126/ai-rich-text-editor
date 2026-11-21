@@ -15,6 +15,8 @@ import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.Action;
+import com.arte.core.pojo.access.AccessDecision;
+import com.arte.core.pojo.platform.AuthorizationVersions;
 import com.arte.core.pojo.access.GrantRecipient;
 import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.ResourceAccess;
@@ -78,6 +80,31 @@ public final class R2dbcResourceAcl {
             return actions.stream().allMatch(action -> grants.stream().anyMatch(grant -> action.equals(grant.action())
                     && grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, acl, snapshot, now)));
         })).defaultIfEmpty(false);
+    }
+
+    public Mono<AccessDecision> checkInSnapshot(ResourceDescriptor descriptor, WorkspaceSnapshot snapshot, Action action,
+                                                AccessReasonEnum domain) {
+        return access(descriptor, false).switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "resource-acl")))
+                .flatMap(root -> {
+                    var policy = ResourceAclSupport.policy(action, snapshot, false);
+                    if (policy != AccessReasonEnum.ALLOWED) return Mono.just(decision(snapshot, descriptor, root, policy, clock.instant()));
+                    return grants(descriptor.resource(), false).map(grants -> {
+                        var now = clock.instant();
+                        boolean allowed = grants.stream().anyMatch(grant -> action.equals(grant.action())
+                                && grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, root, snapshot, now));
+                        return decision(snapshot, descriptor, root, allowed ? domain : AccessReasonEnum.ACTION_NOT_GRANTED, now);
+                    });
+                });
+    }
+
+    public static AccessDecision decision(WorkspaceSnapshot snapshot, ResourceDescriptor descriptor, ResourceAccess root,
+                                          AccessReasonEnum reason, Instant now) {
+        boolean allowed = reason == AccessReasonEnum.ALLOWED;
+        var previous = snapshot.verified().versions();
+        var versions = allowed ? new AuthorizationVersions(previous.tenantEpoch(), previous.workspaceEpoch(),
+                previous.tenantMembershipGeneration(), previous.tenantMembershipVersion(), previous.workspaceMembershipGeneration(),
+                previous.workspaceMembershipVersion(), root.aclVersion(), descriptor.version()) : null;
+        return new AccessDecision(allowed, reason, versions, now);
     }
 
     public Mono<ResourceAccess> currentAccess(ResourceDescriptor descriptor) {

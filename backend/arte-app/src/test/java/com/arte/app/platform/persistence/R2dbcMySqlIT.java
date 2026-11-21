@@ -1,5 +1,10 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
+import com.arte.app.platform.ai.tool.LocalToolWriteProperties;
+import com.arte.app.platform.ai.PlatformToolExecutionConfiguration;
+import com.arte.ainew.pojo.execution.GatewayCall;
+import com.arte.ainew.context.ExecutionRuntimeContext;
 import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
 import com.arte.ainew.application.execution.LocalDispatchNotifier;
 import com.arte.ainew.application.execution.DefaultExecutionEventService;
@@ -3344,12 +3349,32 @@ class R2dbcMySqlIT {
             assertEquals(smallCopy, service.copyAttachmentsForPaste(auth, meta, source, target, List.of(small))
                     .block(DEADLINE).attachments().get(small).id());
             assertEquals(4L, countOrganizationRows("arte_article_attachment", "tenant_id", tenant));
+            var display = new R2dbcWorkspaceDisplayAccess(db, transactions, json, identity, clock);
+            var aclBeans = new StaticListableBeanFactory(Map.of("articles", service, "queries", queries, "display", display));
+            var aclHttp = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null,
+                    aclBeans.getBeanProvider(com.arte.article.spi.ArticleRevisionCommands.class),
+                    aclBeans.getBeanProvider(com.arte.article.spi.ArticleWritingQueries.class), null, null,
+                    aclBeans.getBeanProvider(R2dbcWorkspaceDisplayAccess.class),
+                    aclBeans.getBeanProvider(R2dbcArticleRevisionCommands.class), null);
+            var attachment = new com.arte.app.web.platform.ResourceAccessPayload.Target(source, attachmentType.value(), small);
+            var read = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(attachment, "article-attachment:read");
+            var wrongSpace = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(
+                    new com.arte.app.web.platform.ResourceAccessPayload.Target(destination, attachmentType.value(), small),
+                    read.action());
+            var article = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(
+                    new com.arte.app.web.platform.ResourceAccessPayload.Target(destination, "article", target.articleId()), "article:read");
+            var batch = new com.arte.app.web.platform.ResourceAccessPayload.BatchRequest(List.of(read, wrongSpace, article));
+            assertEquals(List.of("ALLOWED", "NOT_FOUND", "ALLOWED"),
+                    aclHttp.batchCheckResourceAccess(auth, batch, java.util.Locale.CHINA).block(DEADLINE).getData().stream()
+                            .map(com.arte.app.web.platform.ResourceAccessPayload.CheckResult::reason).toList());
             String key = PlatformJson.resourceKey(new ResourceRef(tenant, attachmentType, small));
             assertTrue(db.sql("""
                             DELETE FROM arte_platform_resource_grant WHERE resource_key = :key
                             AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) = :action
                             """).bind("key", key).bind("action", com.arte.core.constant.platform.PlatformActions.ARTICLE_ATTACHMENT_READ.value())
                     .fetch().rowsUpdated().block(DEADLINE) > 0);
+            assertEquals("ACTION_NOT_GRANTED", aclHttp.checkResourceAccess(auth, read, java.util.Locale.CHINA)
+                    .block(DEADLINE).getData().reason());
             assertThrows(PlatformException.class, () ->
                     service.copyAttachmentsForPaste(auth, meta, source, target, List.of(small)).block(DEADLINE));
             assertEquals(4L, countOrganizationRows("arte_article_attachment", "tenant_id", tenant));
@@ -6903,16 +6928,22 @@ class R2dbcMySqlIT {
         String key = PlatformJson.resourceKey(ref);
         var acl = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
-        var beans = new StaticListableBeanFactory(Map.of("modelAclOperations", acl));
+        var display = new R2dbcWorkspaceDisplayAccess(db, transactions, json, identities, clock);
+        var beans = new StaticListableBeanFactory(Map.of("modelAclOperations", acl, "workspaceDisplayAccess", display));
         var controller = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null, null,
-                beans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), null);
+                beans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), null,
+                beans.getBeanProvider(R2dbcWorkspaceDisplayAccess.class), null, null);
         var target = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, ref.type().value(), ref.resourceId());
         var missingTarget = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, ref.type().value(), RUN + "-missing-model-check");
         var allowed = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(target, use.value());
         var unknown = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(target, "model:unknown");
         var ungranted = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(target, "model:edit");
         var missing = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(missingTarget, use.value());
-        var batch = new com.arte.app.web.platform.ResourceAccessPayload.BatchRequest(List.of(unknown, allowed, missing, ungranted, allowed));
+        var workspace = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(
+                new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, "workspace", scope.workspaceId()), "workspace:read");
+        var wrongWorkspace = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(
+                new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, "workspace", RUN + "-different-workspace"), "workspace:read");
+        var batch = new com.arte.app.web.platform.ResourceAccessPayload.BatchRequest(List.of(unknown, allowed, workspace, missing, ungranted, allowed));
         try {
             seedRenameWorkspace(scope, subject, json).then(scopeSql(scope, """
                             INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
@@ -6930,8 +6961,10 @@ class R2dbcMySqlIT {
             var locale = java.util.Locale.CHINA;
             assertTrue(controller.checkResourceAccess(auth, allowed, locale).block(DEADLINE).getData().allowed());
             var checks = controller.batchCheckResourceAccess(auth, batch, locale).block(DEADLINE).getData();
-            assertEquals(List.of("UNKNOWN_ACTION", "ALLOWED", "NOT_FOUND", "ACTION_NOT_GRANTED", "ALLOWED"),
+            assertEquals(List.of("UNKNOWN_ACTION", "ALLOWED", "ALLOWED", "NOT_FOUND", "ACTION_NOT_GRANTED", "ALLOWED"),
                     checks.stream().map(com.arte.app.web.platform.ResourceAccessPayload.CheckResult::reason).toList());
+            assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, assertThrows(PlatformException.class, () ->
+                    controller.checkResourceAccess(auth, wrongWorkspace, locale).block(DEADLINE)).getCode());
             db.sql("UPDATE arte_platform_resource_access SET acl_version = 1 WHERE resource_key = :key").bind("key", key).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, assertThrows(PlatformException.class, () ->
                     controller.batchCheckResourceAccess(auth, batch, locale).block(DEADLINE)).getCode());
@@ -10946,6 +10979,181 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void approvedWorkspaceToolCommitsOnlyAuthorizedAndBoundedWrites() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var codec = new JacksonExecutionRecordCodec();
+        var scheduler = Schedulers.boundedElastic();
+        var properties = new LocalToolWriteProperties(true);
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var workspaces = new R2dbcWorkspaceWriteService(db, transactions, identities, receipts, context.getBean(PublicOutboxStore.class),
+                json, () -> UUID.randomUUID().toString(), clock, DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
+        var authorizations = new R2dbcToolUseAuthorization(db, transactions, identities, json, clock);
+        var exec = newAiExecutionProperties();
+        var runtime = new NewAiProperties(true, "appDataSource", RUN, null, null);
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, exec);
+        var prep = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, exec);
+        var bindings = new R2dbcToolBindingCurrentReader(db, transactions, codec, outbox, clock, runtime, scheduler);
+        LocalWorkspaceTools.ReactiveWrite write = ReflectionTestUtils.invokeMethod(PlatformToolExecutionConfiguration.class,
+                "reactiveWorkspaceToolWrite", transactions, prep, authorizations, bindings, workspaces);
+        var local = new LocalWorkspaceTools(properties, codec, write);
+        var adapter = local.registration().localAdapters().get(LocalWorkspaceTools.ADAPTER);
+        var revision = local.revision();
+        var tool = revision.tool();
+        var provider = local.registration().provider();
+        var schemas = local.definitions().schemas();
+        var limits = runtime.limits();
+        var ceiling = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(),
+                limits.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.NONE);
+        var source = context.getBean(DataSource.class);
+        var catalog = new com.arte.ainew.persistence.mybatis.MybatisToolCatalogStore(source, codec, scheduler, clock);
+        var releases = new com.arte.ainew.persistence.mybatis.MybatisToolReleaseStore(source, codec, scheduler, clock);
+        var fixtureBindings = new com.arte.ainew.persistence.mybatis.MybatisToolBindingStore(source, codec, scheduler, clock, ceiling, catalog, releases);
+        var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "aiTool:invoke"))).block(DEADLINE);
+        var subject = current.actor().principal().subjectId();
+        var scope = new Scope(RUN + "-tool-write-tenant", RUN + "-tool-write-space");
+        var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), subject);
+        var ownerKey = CanonicalJson.key("tool-binding-owner", owner.tenantId(), owner.workspaceId(), subject);
+        var toolKey = CanonicalJson.key(tool.definition().type(), tool.definition().id(), tool.definition().version());
+        var preexistingTool = countOrganizationRows("arte_ai_tool_definition", "id_key", toolKey) != 0;
+        var at = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        var review = new ToolReleaseCommand.Review(
+                List.of(new ToolReleaseCommand.Example(tool.defaultConfiguration(), tool.defaultConfiguration())),
+                "Workspace write verification fixture", "Workspace rename uses the invocation idempotency key",
+                tool.defaultPolicy().approvalMode(), null, null);
+        var publication = new ToolRelease.Publication(ToolReleaseDigests.contract(revision, provider, schemas),
+                "1".repeat(64), review, subject, at);
+        var published = new ToolRelease(tool.definition(), ToolRelease.State.PUBLISHED, 1, publication, null, null, at);
+        var releasePayload = CanonicalJson.normalize(codec.encode(published));
+        var configuration = json.write(new AiControlData.WorkspaceConfiguration(scope, true, List.of(), 1, 0));
+        var executions = List.of(RUN + "-write-output-limit", RUN + "-write-approved").stream().map(id -> CanonicalJson.key(id)).toList();
+        try {
+            seedRenameWorkspace(scope, subject, json).then(grant(ACTOR, "user_to_operation", "aiTool:invoke"))
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_ai_workspace_configuration (tenant_id, workspace_id, payload, version)
+                            VALUES (:tenant, :workspace, :payload, 0)
+                            """).bind("payload", configuration).then()).block(FIXTURE_DEADLINE);
+            assertTrue(catalog.put(new ToolCatalogStore.Batch(List.of(provider), schemas, List.of(revision))).block(DEADLINE).successful());
+            db.sql("""
+                    INSERT IGNORE INTO arte_ai_tool_release (tool_key, compatible_from_key, row_version, state, payload_digest, release_snapshot, updated_micros)
+                    VALUES (:id, NULL, 1, 'PUBLISHED', :digest, :snapshot, :at)
+                    """).bind("id", toolKey).bind("snapshot", releasePayload).bind("digest", CanonicalJson.sha256(releasePayload))
+                    .bind("at", at.getEpochSecond() * 1_000_000 + at.getNano() / 1000).then().block(DEADLINE);
+            var settings = new ToolBindingSettings(tool.definition(), ToolBindingSettings.VersionPolicy.PINNED, "Fixture", true,
+                    tool.defaultConfiguration(), Map.of(), null, null);
+            var command = new ToolBindingCommand(ToolBindingCommand.Action.SAVE, null, 0, RUN + "-write-binding",
+                    settings.name(), settings, null, null, false);
+            var header = fixtureBindings.execute(current.actor(), owner, command).block(DEADLINE).value().result().value();
+            var binding = fixtureBindings.resolve(owner, header.bindingId()).block(DEADLINE).value();
+
+            var limited = seedApprovedWorkspaceTool(codec, binding, schemas, RUN + "-write-output-limit", 1);
+            var tooLarge = adapter.invoke(limited).block(DEADLINE);
+            assertEquals(ToolResult.Outcome.FAILED, tooLarge.outcome());
+            assertEquals("TOOL_OUTPUT_LIMIT", tooLarge.error().code());
+            assertEquals(0L, countOrganizationRows("arte_platform_command", "actor_id", subject));
+            assertEquals(0L, countOrganizationRows("arte_platform_audit", "actor_subject_id", subject));
+            assertEquals("old name", scopeSql(scope, """
+                    SELECT name FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace
+                    """).mapValue(String.class).one().block(DEADLINE));
+
+            var approved = seedApprovedWorkspaceTool(codec, binding, schemas, RUN + "-write-approved", 4096);
+            var attempt = approved.attempt();
+            var stale = new Attempt(attempt.attemptId(), attempt.invocationId(), attempt.attemptNumber(), attempt.workerId(),
+                    attempt.fencingToken() + 1, attempt.leaseExpiresAt(), attempt.version(), attempt.state(), attempt.dispatch(),
+                    attempt.remoteRequestId(), attempt.budgetReservationId(), attempt.usage(), null, attempt.createdAt(), attempt.updatedAt());
+            var wrongFence = new GatewayCall<>(approved.request(), approved.binding(), stale, approved.runtime());
+            assertEquals(StoreOutcome.Code.LEASE_LOST.name(),
+                    assertThrows(RuntimeException.class, () -> adapter.invoke(wrongFence).block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_platform_command", "actor_id", subject));
+
+            var succeeded = adapter.invoke(approved).block(DEADLINE);
+            assertEquals(ToolResult.Outcome.SUCCEEDED, succeeded.outcome());
+            assertEquals(succeeded, adapter.invoke(approved).block(DEADLINE));
+            var output = (StructuredValue.ObjectValue) succeeded.output();
+            var operation = ((StructuredValue.StringValue) output.fields().get("operationId")).value();
+            assertWorkspaceRenameWrites(scope, subject, operation);
+
+            scopeSql(scope, """
+                    UPDATE arte_platform_workspace_member SET role = 2 WHERE tenant_id = :tenant AND workspace_id = :workspace
+                    """).then().block(DEADLINE);
+            assertEquals("TOOL_RESOURCE_ACCESS_DENIED", adapter.invoke(approved).block(DEADLINE).error().code());
+            assertWorkspaceRenameWrites(scope, subject, operation);
+        } finally {
+            Flux.fromIterable(List.of("arte_ai_tool_approval", "arte_ai_tool_execution_snapshot", "arte_ai_attempt"))
+                    .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE invocation_key IN (:ids)").bind("ids", executions).then()).then()
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key IN (:ids)").bind("ids", executions).then())
+                    .then(db.sql("""
+                            DELETE FROM arte_ai_tool_binding_resolution WHERE binding_key IN
+                                (SELECT binding_key FROM arte_ai_tool_binding WHERE owner_key = :owner)
+                            """).bind("owner", ownerKey).then())
+                    .then(db.sql("""
+                            DELETE FROM arte_ai_tool_binding_revision WHERE binding_key IN
+                                (SELECT binding_key FROM arte_ai_tool_binding WHERE owner_key = :owner)
+                            """).bind("owner", ownerKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_binding_command WHERE owner_key = :owner").bind("owner", ownerKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_binding WHERE owner_key = :owner").bind("owner", ownerKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_release WHERE tool_key = :id AND payload_digest = :digest").bind("id", toolKey)
+                            .bind("digest", CanonicalJson.sha256(releasePayload)).then())
+                    .then(preexistingTool ? Mono.empty() : db.sql("DELETE FROM arte_ai_tool_definition WHERE id_key = :id").bind("id", toolKey).then())
+                    .then(scopeSql(scope, "DELETE FROM arte_ai_workspace_configuration WHERE tenant_id = :tenant AND workspace_id = :workspace").then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private GatewayCall<ToolInvocation> seedApprovedWorkspaceTool(JacksonExecutionRecordCodec codec, ToolBindingResolution binding,
+            List<ToolSchemaDefinition> schemas, String id, long maxOutput) {
+        var owner = binding.owner();
+        var ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        var key = CanonicalJson.key(id);
+        var tool = binding.tool().tool();
+        var policy = binding.effectivePolicy();
+        var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        var actor = new ExecutionContext(id, RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR,
+                ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN),
+                now.plus(policy.timeout()), null, null, RUN, id);
+        var args = new StructuredValue.ObjectValue(Map.of("name", new StructuredValue.StringValue("new name"),
+                "description", new StructuredValue.StringValue("new description"), "expectedVersion", new StructuredValue.StringValue("0")));
+        var input = new ToolAdmissionInput(binding.definition().id(), args, null, null, null);
+        var request = new InvocationRequest<>(tool.capability(), binding.definition(), CapabilityDescriptor.Kind.TOOL,
+                new ToolInvocation(ToolAdmissionDigests.callId(owner, input.bindingId(), actor.idempotencyKey()), tool.definition(), args),
+                new ExecutionOptions(actor.deadline(), 1, maxOutput, 0, 0, policy.timeout()), actor);
+        var fixed = new ToolExecutionSnapshot(input, request, binding, policy, schemas, now);
+        var plan = new ToolApproval.Plan(policy.approvalMode(), Set.of(), actor.deadline().minusSeconds(30), Duration.ofSeconds(30));
+        var approval = ToolApproval.pending(fixed, plan).decided(ToolApproval.State.APPROVED, owner.subjectId(), now);
+        var attempt = new Attempt(id + "-attempt", id, 1, RUN, 1, actor.deadline(), 1,
+                Attempt.State.RUNNING, Attempt.Dispatch.MAY_HAVE_EXECUTED, id + "-remote", null, Usage.unknown(), null, now, now);
+        var invocation = new Invocation(request, fixed.requestDigest(), null, null, null, Invocation.State.RUNNING, 1,
+                attempt.attemptId(), null, null, now, now);
+        var frozen = codec.encode(fixed);
+        var approved = codec.encode(approval);
+        transactions.required(() -> db.sql("""
+                        INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                            next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :payload, 1, 1, 0, 0, 0)
+                        """).bind("id", key).bind("owner", ownerKey).bind("payload", codec.encode(invocation)).then()
+                .then(db.sql("""
+                        INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
+                        VALUES (:id, :execution, 1, 'EXECUTE', :payload)
+                        """).bind("id", CanonicalJson.key(attempt.attemptId())).bind("execution", key).bind("payload", codec.encode(attempt)).then())
+                .then(db.sql("""
+                        INSERT INTO arte_ai_tool_execution_snapshot (invocation_key, owner_key, binding_key, idempotency_key,
+                            submission_digest, request_digest, payload_digest, snapshot)
+                        VALUES (:id, :owner, :binding, :operation, :submission, :request, :digest, :payload)
+                        """).bind("id", key).bind("owner", ownerKey).bind("binding", CanonicalJson.key(input.bindingId()))
+                        .bind("operation", CanonicalJson.key(actor.idempotencyKey())).bind("submission", fixed.submissionDigest())
+                        .bind("request", fixed.requestDigest()).bind("digest", CanonicalJson.sha256(frozen)).bind("payload", frozen).then())
+                .then(db.sql("""
+                        INSERT INTO arte_ai_tool_approval (invocation_key, owner_key, approval_key, state, version_no, expires_at, payload_digest, snapshot)
+                        VALUES (:id, :owner, :approval, 'APPROVED', :version, :expiry, :digest, :payload)
+                        """).bind("id", key).bind("owner", ownerKey).bind("approval", CanonicalJson.key(approval.approvalId()))
+                        .bind("version", approval.version()).bind("expiry", plan.expiresAt().toEpochMilli())
+                        .bind("digest", CanonicalJson.sha256(approved)).bind("payload", approved).then())).block(FIXTURE_DEADLINE);
+        return new GatewayCall<>(request, binding.resolvedBinding(), attempt, ExecutionRuntimeContext.start(actor));
+    }
+
+    @Test
     void toolApprovalExpiryClosesAudienceAndCommitsOnlyAProvenUnsentTerminal() {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
@@ -11139,9 +11347,18 @@ class R2dbcMySqlIT {
         String resourceKey = PlatformJson.resourceKey(ref);
         var acl = new ResourceAccess(ref, new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId()),
                 ResourceVisibilityEnum.EXPLICIT, 0);
+        var clock = Clock.systemUTC();
+        var assistantAcl = new com.arte.app.platform.assistant.R2dbcAssistantAclOperations(db, identities, transactions, json,
+                new R2dbcCommandReceiptStore(db, transactions, json), R2dbcMySqlIT.context.getBean(PublicOutboxStore.class),
+                () -> UUID.randomUUID().toString(), clock);
+        var accessStore = new R2dbcWorkspaceAccessStore(db, transactions, json, clock);
         var permits = List.of(com.arte.core.constant.platform.PlatformActions.ASSISTANT_EDIT,
                 com.arte.core.constant.platform.PlatformActions.ASSISTANT_USE, com.arte.core.constant.platform.PlatformActions.ASSISTANT_READ);
         String useGrantId = UUID.randomUUID().toString();
+        var aclAuth = authentication(actorCreatedAt, "user:list");
+        var revoke = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(new CommandMeta(RUN + "-revoke-trial-use", RUN),
+                scope, ref, useGrantId, 0, 0);
+        var useRequest = new com.arte.core.pojo.access.AccessRequest(scope, ref, PlatformActions.ASSISTANT_USE, "fixture-assistant-acl");
         String ownOtherTrial = UUID.randomUUID().toString();
         String otherActorTrial = UUID.randomUUID().toString();
         var ownTrials = java.util.stream.Stream.of(trial, ownOtherTrial).sorted().toList();
@@ -11249,7 +11466,20 @@ class R2dbcMySqlIT {
                                     .then(executionAccess.resolve(context, profile).doOnNext(historical -> assertEquals(profile, historical.source().profile())))
                                     .then(db.sql("UPDATE arte_ai_assistant_resource SET current_release_version = 1 WHERE assistant_id = :id")
                                             .bind("id", assistant).then())
-                                    .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", useGrantId).then())
+                                    .then(accessStore.currentSnapshot(current.actor().principal(), scope)
+                                            .flatMap(authority -> assistantAcl.checkInSnapshot(useRequest, authority)))
+                                    .doOnNext(decision -> {
+                                        assertTrue(decision.allowed());
+                                        assertEquals(0L, decision.versions().aclVersion());
+                                    })
+                                    .then(assistantAcl.revoke(aclAuth, revoke)).flatMap(applied -> {
+                                        assertEquals(CommandDeliveryEnum.APPLIED, applied.delivery());
+                                        assertEquals(1L, applied.resultVersion());
+                                        return assistantAcl.revoke(aclAuth, revoke).doOnNext(replayed -> {
+                                            assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+                                            assertEquals(applied.operationId(), replayed.operationId());
+                                        });
+                                    }).switchIfEmpty(Mono.error(new AssertionError("Missing assistant ACL receipt")))
                                     .then(store.conversationAssistant(context, profile)).doOnNext(revoked -> {
                                         assertFalse(revoked.available());
                                         assertFalse(revoked.disabled());

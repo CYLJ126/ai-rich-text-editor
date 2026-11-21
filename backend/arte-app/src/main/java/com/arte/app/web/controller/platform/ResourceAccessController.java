@@ -3,6 +3,9 @@ package com.arte.app.web.controller.platform;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
+import com.arte.app.platform.article.R2dbcArticleRevisionCommands;
+import com.arte.app.platform.assistant.R2dbcAssistantAclOperations;
+import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.PlatformHttpViews;
 import com.arte.app.web.platform.ResourceAccessPayload;
@@ -12,12 +15,14 @@ import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.access.ResourceAccessService;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.access.ResourceVisibilityEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.access.AccessDecision;
+import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceAccessCommands;
 import com.arte.core.pojo.access.ResourceAccessViews;
@@ -28,6 +33,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
+import com.arte.core.pojo.platform.Scope;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -44,7 +50,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import static com.arte.core.constant.platform.PlatformActions.ASSISTANT_SHARE;
+import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
+import static com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 import static com.arte.core.constant.platform.PlatformResourceTypes.BUDGET_ACCOUNT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
@@ -70,17 +80,29 @@ public class ResourceAccessController {
     private final ObjectProvider<ArticleWritingQueries> articleQueries;
     private final ObjectProvider<R2dbcModelAclOperations> models;
     private final ObjectProvider<R2dbcBudgetReviewAuthorization> budgets;
+    private final R2dbcWorkspaceDisplayAccess display;
+    private final ObjectProvider<R2dbcArticleRevisionCommands> articleChecks;
+    private final ObjectProvider<R2dbcAssistantAclOperations> assistants;
 
     public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization) {
         this(executor, resources, authorization, null, null, null, null);
     }
 
-    @Autowired
     public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                     ObjectProvider<ArticleRevisionCommands> articles, ObjectProvider<ArticleWritingQueries> articleQueries,
                                     ObjectProvider<R2dbcModelAclOperations> models, ObjectProvider<R2dbcBudgetReviewAuthorization> budgets) {
+        this(executor, resources, authorization, articles, articleQueries, models, budgets, null, null, null);
+    }
+
+    @Autowired
+    public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
+                                    @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+                                    ObjectProvider<ArticleRevisionCommands> articles, ObjectProvider<ArticleWritingQueries> articleQueries,
+                                    ObjectProvider<R2dbcModelAclOperations> models, ObjectProvider<R2dbcBudgetReviewAuthorization> budgets,
+                                    ObjectProvider<R2dbcWorkspaceDisplayAccess> display, ObjectProvider<R2dbcArticleRevisionCommands> articleChecks,
+                                    ObjectProvider<R2dbcAssistantAclOperations> assistants) {
         this.executor = executor;
         this.resources = resources;
         this.authorization = authorization;
@@ -88,6 +110,9 @@ public class ResourceAccessController {
         this.articleQueries = articleQueries;
         this.models = models;
         this.budgets = budgets;
+        this.display = display == null ? null : display.getIfAvailable();
+        this.articleChecks = articleChecks;
+        this.assistants = assistants;
     }
 
     /**
@@ -107,6 +132,8 @@ public class ResourceAccessController {
             result = model.get(auth, scope, ref);
         } else if (budget != null) {
             result = budget.managedAccess(auth, scope, ref);
+        } else if (display != null) {
+            result = denyManagement(auth, scope, ref, RESOURCE_ACCESS_MANAGE);
         } else {
             result = executor.call(auth, actor -> resources.getAccess(actor, scope, ref));
         }
@@ -132,6 +159,8 @@ public class ResourceAccessController {
             result = model.list(auth, scope, ref, page);
         } else if (budget != null) {
             result = budget.managedGrants(auth, scope, ref, page);
+        } else if (display != null) {
+            result = denyManagement(auth, scope, ref, RESOURCE_ACCESS_MANAGE);
         } else {
             result = executor.call(auth, actor -> resources.listGrants(actor, scope, ref, page));
         }
@@ -157,6 +186,8 @@ public class ResourceAccessController {
             receipt = model.grant(auth, command);
         } else if (budget != null) {
             receipt = budget.grant(auth, command);
+        } else if (display != null) {
+            receipt = denyManagement(auth, command.scope(), command.resource(), ASSISTANT_SHARE);
         } else {
             receipt = executor.call(auth, actor -> resources.grant(actor, command));
         }
@@ -182,6 +213,10 @@ public class ResourceAccessController {
             receipt = model.revoke(auth, command);
         } else if (budget != null) {
             receipt = budget.revoke(auth, command);
+        } else if (display != null) {
+            var assistant = assistantAcl(command.resource());
+            receipt = assistant == null ? denyManagement(auth, command.scope(), command.resource(), RESOURCE_ACCESS_MANAGE)
+                    : assistant.revoke(auth, command);
         } else {
             receipt = executor.call(auth, actor -> resources.revoke(actor, command));
         }
@@ -207,6 +242,8 @@ public class ResourceAccessController {
             receipt = article.changeShareVisibility(auth, command);
         } else if (model != null) {
             receipt = model.changeVisibility(auth, command);
+        } else if (display != null) {
+            receipt = denyManagement(auth, command.scope(), command.resource(), RESOURCE_ACCESS_MANAGE);
         } else {
             receipt = executor.call(auth, actor -> resources.changeVisibility(actor, command));
         }
@@ -221,7 +258,8 @@ public class ResourceAccessController {
     public Mono<ResultContext<CheckResult>> checkResourceAccess(Authentication auth, @Valid @RequestBody CheckRequest request, Locale locale) {
         AccessRequest target = request.request();
         var model = modelAcl(target.resource());
-        var decision = model == null ? executor.call(auth, actor -> authorization.check(actor, target))
+        var decision = display != null ? display.batchCheckResources(auth, List.of(target), this::checkInSnapshot).map(List::getFirst)
+                : model == null ? executor.call(auth, actor -> authorization.check(actor, target))
                 : model.check(auth, List.of(target)).map(List::getFirst);
         return decision.map(value -> CheckResult.from(request, value))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
@@ -235,9 +273,39 @@ public class ResourceAccessController {
         List<AccessRequest> targets = request.requests().stream().map(CheckRequest::request).toList();
         var model = !targets.isEmpty() && targets.stream().allMatch(target -> MODEL.equals(target.resource().type()))
                 ? modelAcl(targets.getFirst().resource()) : null;
-        var decisions = model == null ? executor.call(auth, actor -> authorization.batchCheck(actor, targets)) : model.check(auth, targets);
+        var decisions = display != null ? display.batchCheckResources(auth, targets, this::checkInSnapshot)
+                : model == null ? executor.call(auth, actor -> authorization.batchCheck(actor, targets)) : model.check(auth, targets);
         return decisions.map(values -> checked(request.requests(), values))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+    }
+
+    private Mono<AccessDecision> checkInSnapshot(AccessRequest request, WorkspaceSnapshot snapshot) {
+        var ref = request.resource();
+        var model = modelAcl(ref);
+        if (model != null) return model.checkInSnapshot(request, snapshot);
+        var budget = budgetAcl(ref);
+        if (budget != null) return budget.checkInSnapshot(request, snapshot);
+        var assistant = assistantAcl(ref);
+        if (assistant != null) return assistant.checkInSnapshot(request, snapshot);
+        var article = articleChecks(ref);
+        if (article != null) return article.checkInSnapshot(request, snapshot);
+        return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, "resource-acl"));
+    }
+
+    private <T> Mono<T> denyManagement(Authentication auth, Scope scope, ResourceRef ref, Action action) {
+        var assistant = assistantAcl(ref);
+        if (assistant != null) return assistant.denyManagement(auth, scope, ref, action);
+        return display.batchCheckResources(auth, List.of(new AccessRequest(scope, ref, RESOURCE_ACCESS_MANAGE, "resource-acl")),
+                        this::checkInSnapshot)
+                .flatMap(decisions -> Mono.error(new PlatformException(switch (decisions.getFirst().reason()) {
+                    case SUBJECT_INACTIVE -> PlatformErrorCodeEnum.UNAUTHENTICATED;
+                    case TENANT_INACTIVE -> PlatformErrorCodeEnum.TENANT_INACTIVE;
+                    case NOT_FOUND, MEMBERSHIP_REQUIRED -> PlatformErrorCodeEnum.NOT_FOUND;
+                    case LIFECYCLE_DENIED -> PlatformErrorCodeEnum.SPACE_READ_ONLY;
+                    case POLICY_DENIED -> PlatformErrorCodeEnum.POLICY_DENIED;
+                    case AUTHORITY_UNAVAILABLE -> PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE;
+                    default -> action.equals(ASSISTANT_SHARE) ? PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED : PlatformErrorCodeEnum.ACCESS_DENIED;
+                }, "resource-acl")));
     }
 
     private static List<CheckResult> checked(List<CheckRequest> requests, List<AccessDecision> decisions) {
@@ -256,11 +324,11 @@ public class ResourceAccessController {
     }
 
     private ArticleRevisionCommands articleCommands(ResourceRef ref) {
-        return articles != null && articleResource(ref) ? articles.getIfAvailable() : null;
+        return articles != null && articleResource(ref) && (display == null || articleChecks(ref) != null) ? articles.getIfAvailable() : null;
     }
 
     private ArticleWritingQueries articleQueries(ResourceRef ref) {
-        return articleQueries != null && articleResource(ref) ? articleQueries.getIfAvailable() : null;
+        return articleQueries != null && articleResource(ref) && (display == null || articleChecks(ref) != null) ? articleQueries.getIfAvailable() : null;
     }
 
     private R2dbcModelAclOperations modelAcl(ResourceRef ref) {
@@ -271,7 +339,17 @@ public class ResourceAccessController {
         return budgets != null && BUDGET_ACCOUNT.equals(ref.type()) ? budgets.getIfAvailable() : null;
     }
 
+    private R2dbcArticleRevisionCommands articleChecks(ResourceRef ref) {
+        if (articleChecks == null || !articleResource(ref)) return null;
+        var commands = articleChecks.getIfAvailable();
+        return commands != null && commands.supportsAcl(ref) ? commands : null;
+    }
+
+    private R2dbcAssistantAclOperations assistantAcl(ResourceRef ref) {
+        return assistants != null && ASSISTANT.equals(ref.type()) ? assistants.getIfAvailable() : null;
+    }
+
     private static boolean articleResource(ResourceRef ref) {
-        return Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION).contains(ref.type());
+        return Set.of(ARTICLE, ARTICLE_FOLDER, COLLECTION, ARTICLE_ATTACHMENT).contains(ref.type());
     }
 }

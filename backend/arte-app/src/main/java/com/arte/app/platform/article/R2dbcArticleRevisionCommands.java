@@ -131,6 +131,7 @@ import com.arte.core.enums.workspace.TenantStateEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessRequest;
+import com.arte.core.pojo.access.AccessDecision;
 import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.GrantRecipient;
 import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
@@ -3068,12 +3069,20 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 .then(access.currentResourceAccess(container.scope(), container.resource())).map(DefaultResourceAccessService::view);
     }
 
+    public boolean supportsAcl(ResourceRef ref) {
+        return !ARTICLE_ATTACHMENT.equals(ref.type()) || attachmentsEnabled;
+    }
+
+    public Mono<AccessDecision> checkInSnapshot(AccessRequest request, WorkspaceSnapshot snapshot) {
+        return access.checkInSnapshot(request, snapshot);
+    }
+
     Mono<AccessView> managedResourceAccess(Principal principal, Container container) {
         var scope = container.scope();
         var ref = container.resource();
         return access.currentWorkspace(principal, scope)
                 .flatMap(snapshot -> access.requireResourceAction(principal, snapshot, ref, RESOURCE_ACCESS_MANAGE)
-                        .then(access.currentResourceAccess(scope, ref)))
+                        .then(Mono.defer(() -> access.currentResourceAccess(scope, ref))))
                 .map(DefaultResourceAccessService::view);
     }
 
@@ -3115,7 +3124,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var scope = command.scope();
         var ref = command.resource();
         var target = new Target(scope, ref.resourceId());
-        var share = R2dbcArticleWriteAccess.shareAction(ref.type());
+        var share = ARTICLE_ATTACHMENT.equals(ref.type()) ? null : R2dbcArticleWriteAccess.shareAction(ref.type());
         var related = command.recipient() instanceof GrantRecipient.Subject subject ? List.of(subject.subjectId()) : List.<String>of();
         String digest = DefaultCommandExecutor.digest(DefaultResourceAccessService.grantFields(command));
         var requested = command.actions().stream().sorted(Comparator.comparing(Action::value)).toList();
@@ -3139,7 +3148,9 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                                                  List<Action> actions) {
         return access.requireResourceAction(principal, snapshot, ref, RESOURCE_ACCESS_MANAGE).thenReturn(true)
                 .onErrorReturn(PlatformException.class, false).flatMap(manager -> {
-                    var permission = manager ? Mono.<Void>empty() : access.requireResourceAction(principal, snapshot, ref, share);
+                    var permission = manager ? Mono.<Void>empty() : share == null
+                            ? Mono.<Void>error(resourceError(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED))
+                            : access.requireResourceAction(principal, snapshot, ref, share);
                     return permission.thenMany(Flux.fromIterable(actions).concatMap(action -> {
                         var definition = ACTIONS.find(action).orElseThrow(() -> resourceError(PlatformErrorCodeEnum.UNKNOWN_ACTION));
                         if (!definition.resourceTypes().contains(ref.type()) || !manager && !definition.shareDelegable()) {
@@ -3198,7 +3209,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var scope = command.scope();
         var ref = command.resource();
         var target = new Target(scope, ref.resourceId());
-        var share = R2dbcArticleWriteAccess.shareAction(ref.type());
+        var share = ARTICLE_ATTACHMENT.equals(ref.type()) ? null : R2dbcArticleWriteAccess.shareAction(ref.type());
         String digest = DefaultCommandExecutor.digest(DefaultResourceAccessService.revokeFields(command));
         return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current -> {
             var principal = current.actor().principal();
@@ -3234,6 +3245,10 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private Mono<Void> requireRevokePermission(Principal principal, WorkspaceSnapshot snapshot, RevokeGrant command, Action share) {
         if (DefaultRolePermissions.workspace(WORKSPACE_RESOURCE_GOVERN, snapshot) == AccessReasonEnum.ALLOWED) return Mono.empty();
         var ref = command.resource();
+        if (share == null) {
+            return access.requireResourceAction(principal, snapshot, ref, RESOURCE_ACCESS_MANAGE)
+                    .onErrorMap(PlatformException.class, denied -> resourceError(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED));
+        }
         return access.requireReduction(principal, snapshot, ref, RESOURCE_ACCESS_MANAGE).onErrorResume(PlatformException.class, denied ->
                 access.requireReduction(principal, snapshot, ref, share)
                         .onErrorMap(PlatformException.class, ignored -> resourceError(PlatformErrorCodeEnum.ACCESS_DENIED))

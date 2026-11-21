@@ -1209,6 +1209,10 @@ public final class R2dbcModelAclOperations {
         });
     }
 
+    public Mono<AccessDecision> checkInSnapshot(AccessRequest request, WorkspaceSnapshot snapshot) {
+        return prepareDecision(request, Mono.just(snapshot));
+    }
+
     private Mono<AccessDecision> prepareDecision(AccessRequest request, Mono<WorkspaceSnapshot> facts) {
         var action = request.action();
         var definition = ACTIONS.find(action);

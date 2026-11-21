@@ -31,10 +31,13 @@ import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 import static com.arte.core.constant.platform.PlatformActions.*;
+import static com.arte.core.constant.platform.PlatformResourceTypes.BUDGET_ACCOUNT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.TENANT;
+import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 
 /**
  * 以同一数据库快照作出租户和工作区的展示型授权判断。
@@ -69,6 +72,12 @@ public final class R2dbcWorkspaceDisplayAccess {
     }
 
     public Mono<List<AccessDecision>> batchCheck(Authentication authentication, List<AccessRequest> requests) {
+        return batchCheckResources(authentication, requests,
+                (request, snapshot) -> Mono.just(decision(AccessReasonEnum.AUTHORITY_UNAVAILABLE, null)));
+    }
+
+    public Mono<List<AccessDecision>> batchCheckResources(Authentication authentication, List<AccessRequest> requests,
+            BiFunction<AccessRequest, WorkspaceSnapshot, Mono<AccessDecision>> resourceCheck) {
         List<AccessRequest> inputs = List.copyOf(requests);
         if (inputs.size() > 100) return Mono.error(problem(PlatformErrorCodeEnum.INVALID_ARGUMENT));
         var actor = identities.requireCurrentActor(authentication);
@@ -77,7 +86,7 @@ public final class R2dbcWorkspaceDisplayAccess {
                     var principal = current.actor().principal();
                     return transactions.readOnly(() -> identities.displayName(principal.subjectId())
                             .switchIfEmpty(Mono.error(() -> problem(PlatformErrorCodeEnum.UNAUTHENTICATED)))
-                            .flatMap(name -> evaluate(principal, name, inputs)));
+                            .flatMap(name -> evaluate(principal, name, inputs, resourceCheck)));
                 })
                 .onErrorMap(failure -> !(failure instanceof PlatformException), failure -> {
                     var unavailable = problem(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
@@ -86,7 +95,8 @@ public final class R2dbcWorkspaceDisplayAccess {
                 });
     }
 
-    private Mono<List<AccessDecision>> evaluate(Principal principal, String account, List<AccessRequest> inputs) {
+    private Mono<List<AccessDecision>> evaluate(Principal principal, String account, List<AccessRequest> inputs,
+            BiFunction<AccessRequest, WorkspaceSnapshot, Mono<AccessDecision>> resourceCheck) {
         List<String> tenantIds = inputs.stream().map(request -> request.scope().tenantId()).distinct().toList();
         Set<Scope> ordinary = workspaceScopes(inputs, false);
         Set<Scope> reconciliation = workspaceScopes(inputs, true);
@@ -96,15 +106,28 @@ public final class R2dbcWorkspaceDisplayAccess {
                         .zipWhen(workspaces -> defaultScopes(inputs, workspaces))
                         .zipWhen(workspaceFacts -> access.displayWorkspaces(principal, reconciliation, true))
                         .flatMap(spaceFacts -> Flux.fromIterable(inputs).concatMap(request -> {
-                            var workspaces = request.action().equals(WORKSPACE_RECONCILE) ? spaceFacts.getT2() : spaceFacts.getT1().getT1();
-                            return decide(request, tenantFacts.getT1(), workspaces, spaceFacts.getT1().getT2(), tenantFacts.getT2());
+                            var workspaces = reconciliation(request) ? spaceFacts.getT2() : spaceFacts.getT1().getT1();
+                            return decide(request, tenantFacts.getT1(), workspaces, spaceFacts.getT1().getT2(), tenantFacts.getT2(), resourceCheck);
                         }).collectList()));
     }
 
     private static Set<Scope> workspaceScopes(List<AccessRequest> inputs, boolean reconciliation) {
-        return inputs.stream().filter(request -> !request.resource().type().equals(TENANT)
-                        && request.action().equals(WORKSPACE_RECONCILE) == reconciliation)
+        return inputs.stream().filter(request -> !tenantRoot(request) && request.scope().workspaceId() != null
+                        && reconciliation(request) == reconciliation)
                 .map(request -> request.scope().requireWorkspace()).collect(Collectors.toSet());
+    }
+
+    private static boolean tenantRoot(AccessRequest request) {
+        return TENANT.equals(request.resource().type()) && request.resource().resourceId().equals(request.scope().tenantId());
+    }
+
+    private static boolean workspaceRoot(AccessRequest request) {
+        return WORKSPACE.equals(request.resource().type()) && request.resource().resourceId().equals(request.scope().workspaceId());
+    }
+
+    private static boolean reconciliation(AccessRequest request) {
+        return workspaceRoot(request) && WORKSPACE_RECONCILE.equals(request.action())
+                || BUDGET_ACCOUNT.equals(request.resource().type()) && BUDGET_ACCOUNT_RECONCILE.equals(request.action());
     }
 
     private Mono<Map<String, Scope>> defaultScopes(List<AccessRequest> inputs, Map<Scope, Mono<WorkspaceSnapshot>> workspaces) {
@@ -129,7 +152,7 @@ public final class R2dbcWorkspaceDisplayAccess {
 
     private Mono<Boolean> mayUpdateTenant(String account, List<AccessRequest> inputs, Map<String, Mono<TenantSnapshot>> tenants) {
         return Flux.fromIterable(inputs)
-                .filter(request -> request.resource().type().equals(TENANT) && request.action().equals(TENANT_UPDATE))
+                .filter(request -> tenantRoot(request) && request.action().equals(TENANT_UPDATE))
                 .map(request -> request.scope().tenantId()).distinct()
                 .concatMap(tenant -> tenants.getOrDefault(tenant, Mono.empty()).onErrorResume(failure -> Mono.empty()))
                 .any(snapshot -> DefaultRolePermissions.tenant(TENANT_POLICY_WRITE, snapshot) == AccessReasonEnum.ALLOWED)
@@ -138,16 +161,21 @@ public final class R2dbcWorkspaceDisplayAccess {
     }
 
     private Mono<AccessDecision> decide(AccessRequest request, Map<String, Mono<TenantSnapshot>> tenants,
-                                        Map<Scope, Mono<WorkspaceSnapshot>> workspaces, Map<String, Scope> defaults, boolean mayUpdate) {
+                                        Map<Scope, Mono<WorkspaceSnapshot>> workspaces, Map<String, Scope> defaults, boolean mayUpdate,
+                                        BiFunction<AccessRequest, WorkspaceSnapshot, Mono<AccessDecision>> resourceCheck) {
         var tenant = tenants.getOrDefault(request.scope().tenantId(), Mono.error(() -> problem(PlatformErrorCodeEnum.NOT_FOUND)));
-        Mono<AccessDecision> decision;
-        if (request.resource().type().equals(TENANT)) {
-            decision = tenant.map(snapshot -> tenantDecision(request, snapshot, mayUpdate));
-        } else {
-            Scope scope = request.scope().requireWorkspace();
-            decision = tenant.then(workspaces.getOrDefault(scope, Mono.error(() -> problem(PlatformErrorCodeEnum.NOT_FOUND))))
-                    .map(snapshot -> workspaceDecision(request, snapshot, defaults));
-        }
+        var decision = Mono.defer(() -> {
+            if (tenantRoot(request)) return tenant.map(snapshot -> tenantDecision(request, snapshot, mayUpdate));
+            boolean workspaceRoot = workspaceRoot(request);
+            if (!workspaceRoot) {
+                var invalid = invalidAction(request);
+                if (invalid != null) return Mono.just(decision(invalid, null));
+            }
+            var workspace = tenant.then(workspaces.getOrDefault(request.scope().requireWorkspace(),
+                    Mono.error(() -> problem(PlatformErrorCodeEnum.NOT_FOUND))));
+            return workspaceRoot ? workspace.map(snapshot -> workspaceDecision(request, snapshot, defaults))
+                    : workspace.flatMap(snapshot -> resourceCheck.apply(request, snapshot));
+        });
         return decision.onErrorResume(failure -> Mono.just(decision(failureReason(failure), null)));
     }
 
