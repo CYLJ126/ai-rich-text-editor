@@ -5,6 +5,8 @@ import com.arte.ainew.application.execution.LocalDispatchNotifier;
 import com.arte.ainew.application.execution.DefaultExecutionEventService;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.assistant.DefaultAssistantManager;
+import com.arte.ainew.application.conversation.DefaultConversationService;
+import com.arte.ainew.application.entry.DefaultExecutionReceiptService;
 import com.arte.ainew.application.support.TextInputs;
 import com.arte.ainew.application.control.BudgetAccountQueryService;
 import com.arte.ainew.application.model.ModelDraftChecks;
@@ -41,6 +43,7 @@ import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.pojo.conversation.ConversationExecutionState;
 import com.arte.ainew.pojo.conversation.AnswerCandidate;
 import com.arte.ainew.api.entry.ChatResultEvidenceService;
+import com.arte.ainew.api.entry.ExecutionReceiptService;
 import com.arte.ainew.pojo.assistant.Assistants.Content;
 import com.arte.ainew.pojo.assistant.Assistants.Draft;
 import com.arte.ainew.pojo.conversation.Turn;
@@ -10103,25 +10106,34 @@ class R2dbcMySqlIT {
         String invocationKey = CanonicalJson.key(execution);
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         var actor = new ExecutionContext(execution, RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR,
-                ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN),
+                ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(),
+                Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), RUN),
                 now.plusSeconds(600), null, null, RUN, RUN + "-accept-key");
         var messages = List.of(new ChatMessage("user", ChatMessage.Role.USER, List.of(new ChatMessage.Text("atomic input")), List.of(), null));
         var capability = new DefinitionRef("capability", RUN, "1");
         var binding = new DefinitionRef("binding", RUN, "1");
+        boolean chat = !scenario.equals("standalone");
+        boolean registered = scenario.equals("registered-chat");
+        var action = chat ? null : new DefinitionRef("action", RUN, "1");
         var request = new InvocationRequest<>(capability, binding, CapabilityDescriptor.Kind.GENERATION,
-                new GenerationRequest(messages, new GenerationOptions(64, null, null, List.of()), List.of(), new GenerationRequest.TextOutput()),
+                new GenerationRequest(messages, new GenerationOptions(64, null, null, List.of()), List.of(), new GenerationRequest.TextOutput(),
+                        List.of(), action),
                 new ExecutionOptions(actor.deadline(), 1, 4096, 0, 0), actor);
         var snapshot = new ContextSnapshot(execution + "-input", null, binding, messages, List.of(),
                 new ContextBudget(4096, 1024, 128, 0), TextInputs.estimatedTokens(messages), true, TextInputs.TOKENIZER,
                 List.of(), TextInputs.contentDigest(messages), now, now.plusSeconds(600));
-        boolean chat = !scenario.equals("standalone");
-        boolean registered = scenario.equals("registered-chat");
         var conversation = new Conversation(execution + "-chat", owner, "Conversation fixture", 0, null, List.of(),
                 Conversation.State.ACTIVE, now, now);
         var turn = new Turn(execution + "-turn", conversation.conversationId(), 1, null, null, messages.getFirst(),
                 List.of(execution), null, 0, now, now);
         var link = chat ? new Invocation.ConversationLink(conversation.conversationId(), conversation.version(), turn.turnId()) : null;
         var candidate = new Invocation(request, "1".repeat(64), link, snapshot.snapshotId(), null, Invocation.State.ACCEPTED, 0, null, null, null, now, now);
+        var authorization = new AdmissionAuthorization((name, tenant, workspace, scopes) -> Mono.just(actor.authorization()),
+                Clock.systemUTC(), org.mockito.Mockito.mock(AiControlConfigurationSource.class), Schedulers.immediate(), null);
+        var conversations = new DefaultConversationService(null, authorization, Clock.systemUTC()).states(states);
+        var receipts = new DefaultExecutionReceiptService(authorization, conversations, store);
+        var receiptQuery = new ExecutionReceiptService.Query(capability, action, chat ? conversation.conversationId() : null,
+                actor.idempotencyKey(), candidate.requestDigest());
         var plan = new DispatchPlan(OutboxMessage.WorkClass.GENERATION, "fixture-provider");
         var command = new ExecutionCommands.Accept(candidate, chat ? turn : null, plan);
         String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
@@ -10176,6 +10188,7 @@ class R2dbcMySqlIT {
                             .then(Mono.error(new IllegalStateException("rollback generation admission")))).block(DEADLINE)).getMessage());
             assertEquals(0, commits.get());
             assertNull(store.findAccepted(owner, capability.id(), actor.idempotencyKey()).block(DEADLINE));
+            assertNull(receipts.find(receiptQuery, actor).block(DEADLINE));
             assertNull(reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
             assertEquals(0L, countOrganizationRows("arte_ai_invocation", "id_key", invocationKey));
             assertEquals(0L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
@@ -10191,6 +10204,15 @@ class R2dbcMySqlIT {
             var saved = store.accept(command, snapshot, transactions::requireWritable).block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, saved.code());
             assertEquals(saved.value(), legacy.findAccepted(owner, capability.id(), actor.idempotencyKey()).block(DEADLINE));
+            assertEquals(new AcceptedExecution(execution, AcceptedExecution.Kind.INVOCATION, saved.value().acceptedAt()),
+                    receipts.find(receiptQuery, actor).block(DEADLINE));
+            var differentTarget = new ExecutionReceiptService.Query(capability, chat ? null : new DefinitionRef("action", RUN, "2"),
+                    chat ? execution + "-another-chat" : null, actor.idempotencyKey(), candidate.requestDigest());
+            assertNull(receipts.find(differentTarget, actor).block(DEADLINE));
+            var differentDigest = new ExecutionReceiptService.Query(capability, action, receiptQuery.conversationId(),
+                    actor.idempotencyKey(), "2".repeat(64));
+            assertEquals(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT,
+                    assertThrows(AdmissionException.class, () -> receipts.find(differentDigest, actor).block(DEADLINE)).getResultCode());
             assertEquals(saved.value(), transactions.required(() -> reads.lockInvocation(owner, execution)).block(DEADLINE));
             assertEquals(snapshot, reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
             assertEquals(1L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));

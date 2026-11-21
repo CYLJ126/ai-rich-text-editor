@@ -7,12 +7,16 @@ import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
+import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.platform.ExecutionOwner;
 import reactor.core.publisher.Mono;
 
 import java.util.Objects;
+import java.util.function.BiFunction;
 
 /**
  * 只读应用入口复用当前执行和会话资格。
@@ -24,18 +28,27 @@ public final class DefaultExecutionReceiptService implements ExecutionReceiptSer
 
     private final AdmissionAuthorization authorization;
     private final ConversationService conversations;
-    private final ExecutionStore executions;
+    private final BiFunction<ExecutionOwner, Query, Mono<Invocation>> accepted;
 
     public DefaultExecutionReceiptService(AdmissionAuthorization authorization, ConversationService conversations, ExecutionStore executions) {
+        this(authorization, conversations, (owner, query) -> executions.findAccepted(owner, query.capability().id(), query.operationKey()));
+    }
+
+    public DefaultExecutionReceiptService(AdmissionAuthorization authorization, ConversationService conversations, GenerationAdmissionStore admissions) {
+        this(authorization, conversations, (owner, query) -> admissions.findAccepted(owner, query.capability().id(), query.operationKey()));
+    }
+
+    private DefaultExecutionReceiptService(AdmissionAuthorization authorization, ConversationService conversations,
+                                           BiFunction<ExecutionOwner, Query, Mono<Invocation>> accepted) {
         this.authorization = authorization;
         this.conversations = conversations;
-        this.executions = executions;
+        this.accepted = accepted;
     }
 
     @Override
     public Mono<AcceptedExecution> find(Query query, ExecutionContext context) {
         return authorization.require(context, AdmissionAuthorization.READ).flatMap(current ->
-                executions.findAccepted(ExecutionOwners.from(current), query.capability().id(), query.operationKey())
+                accepted.apply(ExecutionOwners.from(current), query)
                         .filter(record -> record.request().capability().equals(query.capability())
                                 && record.request().input() instanceof GenerationRequest input
                                 && Objects.equals(input.action(), query.action())

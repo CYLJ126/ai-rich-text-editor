@@ -421,8 +421,11 @@ public class NewAiAdmissionConfiguration {
 
     @Bean
     ExecutionReceiptService executionReceiptService(AdmissionAuthorization authorization, ConversationService conversations,
-                                                    MybatisExecutionPersistence executions) {
-        return new DefaultExecutionReceiptService(authorization, conversations, executions);
+                                                    ObjectProvider<GenerationAdmissionStore> admissions,
+                                                    ObjectProvider<MybatisExecutionPersistence> executions) {
+        var store = admissions.getIfAvailable();
+        return store == null ? new DefaultExecutionReceiptService(authorization, conversations, executions.getObject())
+                : new DefaultExecutionReceiptService(authorization, conversations, store);
     }
 
     @Bean
