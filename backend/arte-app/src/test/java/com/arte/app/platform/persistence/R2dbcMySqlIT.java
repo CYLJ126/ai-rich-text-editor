@@ -1808,7 +1808,7 @@ class R2dbcMySqlIT {
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
                 true, true, true, false, false, false, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
-        var titleIndex = articleSearchFixture();
+        var titleIndex = articleIndexFixture(ArticleSearchIndex.class);
         var beans = new StaticListableBeanFactory(Map.of("index", titleIndex));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, service, json, false, false, null,
                 beans.getBeanProvider(ArticleSearchIndex.class), null);
@@ -1850,7 +1850,7 @@ class R2dbcMySqlIT {
             org.mockito.Mockito.when(embedding.modelVersion()).thenReturn(RUN + "-indexed-model");
             org.mockito.Mockito.when(embedding.tokenCount(org.mockito.ArgumentMatchers.anyString())).thenReturn(32);
             org.mockito.Mockito.when(embedding.embed(org.mockito.ArgumentMatchers.anyString())).thenReturn(new float[]{1, 0});
-            var passages = org.mockito.Mockito.mock(ArticleSemanticIndex.class);
+            var passages = articleIndexFixture(ArticleSemanticIndex.class);
             var projection = new com.arte.article.application.ArticleSemanticProjection(embedding, passages, null, null, null, null, clock);
             ArticleSemanticIndex.Model model = ReflectionTestUtils.invokeMethod(projection, "model");
             var search = new com.arte.article.application.ArticleSemanticSearchService(projection, passages, null, null, null, null, null, titleIndex, null);
@@ -1894,12 +1894,68 @@ class R2dbcMySqlIT {
             db.sql("UPDATE arte_article_semantic_work SET applied_fence = 3 WHERE article_id = :id").bind("id", article).then().block(DEADLINE);
             assertTrue(semantic.searchIndexed(auth, vector).block(DEADLINE).items().isEmpty());
             db.sql("UPDATE arte_article_semantic_work SET applied_fence = 2 WHERE article_id = :id").bind("id", article).then().block(DEADLINE);
-            db.sql("""
-                    DELETE FROM arte_platform_resource_grant WHERE resource_key = :key
-                    AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) = :read
-                    """).bind("key", PlatformJson.resourceKey(new ResourceRef(scope.tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, article)))
-                    .bind("read", PlatformActions.ARTICLE_READ.value()).then().block(DEADLINE);
-            assertTrue(semantic.searchIndexed(auth, vector).block(DEADLINE).items().isEmpty());
+            var assembly = verificationElasticsearch();
+            if (assembly == null) {
+                revokeArticleRead(target);
+                assertTrue(semantic.searchIndexed(auth, vector).block(DEADLINE).items().isEmpty());
+            } else {
+                String namespace = "r5-" + RUN;
+                String chunkIndex = "arte-article-chunks-" + ArticleSemanticIndex.SCHEMA_VERSION + "-" + namespace + "-" + model.key();
+                String titleIndexName = "arte-article-private-v2-" + namespace + "-private-next";
+                try (var rest = assembly.rest5Client()) {
+                    var client = assembly.reactiveElasticsearchClient(assembly.elasticsearchTransport(rest));
+                    var nativePassages = new com.arte.article.infrastructure.search.ArticleElasticsearchSemanticIndex(client, namespace);
+                    var nativeTitles = new com.arte.article.infrastructure.search.ArticleElasticsearchIndex(client, namespace);
+                    var state = new com.arte.app.platform.article.R2dbcArticleSemanticState(db, transactions);
+                    var nativeProjection = new com.arte.article.application.ArticleSemanticProjection(embedding, nativePassages, clock, state);
+                    var nativeSearch = new com.arte.article.application.ArticleSemanticSearchService(nativeProjection, nativePassages,
+                            null, null, null, null, null, nativeTitles, null);
+                    var searchBeans = new StaticListableBeanFactory(Map.of("index", nativeTitles, "semantic", nativeSearch));
+                    var nativeQueries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, service, json, false, false, null,
+                            searchBeans.getBeanProvider(ArticleSearchIndex.class),
+                            searchBeans.getBeanProvider(com.arte.article.application.ArticleSemanticSearchService.class));
+                    try {
+                        nativeTitles.putBatch("private-next", List.of(new ArticleSearchIndex.Projection(scope, ArticleSearch.Kind.PRIVATE,
+                                article, 1, 1, List.of(new ArticleSearchIndex.Text("私有索引", "", keyword))))).block(DEADLINE);
+                        nativeTitles.refreshReactive("private-next").block(DEADLINE);
+                        var obsolete = new ArticleSemanticIndex.Passage("obsolete", chunk.id(), 0, "TEXT", List.of(), List.of(),
+                                0, chunk.text().length(), ContentDigests.sha256(chunk.text()), chunk.text());
+                        nativePassages.putReactive(model, target, 1, 2, 1, List.of(obsolete))
+                                .then(nativePassages.putVectorsReactive(model, List.of(new ArticleSemanticIndex.Vector("obsolete", new float[]{1, 0}))))
+                                .block(DEADLINE);
+                        db.sql("""
+                                UPDATE arte_article_semantic_work SET state = 'PENDING', run_at = :due WHERE article_id = :id
+                                """).bind("due", clock.instant().minusSeconds(1)).bind("id", article).then().block(DEADLINE);
+                        nativeProjection.scheduledPoll().block(FIXTURE_DEADLINE);
+                        assertEquals("DONE", db.sql("""
+                                SELECT state FROM arte_article_semantic_work
+                                WHERE article_id = :id AND applied_version = 1 AND applied_fence = 3 AND cleanup_pending = 0
+                                """).bind("id", article).mapValue(String.class).one().block(DEADLINE));
+                        var hits = nativePassages.nearestReactive(model, List.of(scope), new float[]{1, 0}, List.of(), 10, false, null)
+                                .block(DEADLINE);
+                        assertFalse(hits.isEmpty());
+                        assertTrue(hits.stream().allMatch(candidate -> candidate.fence() == 3));
+                        for (var query : List.of(indexed, vector, hybrid)) {
+                            var nativeResult = nativeQueries.searchIndexed(auth, query).block(DEADLINE);
+                            assertEquals(query.mode(), nativeResult.mode());
+                            assertEquals(List.of(article), nativeResult.items().stream().map(match -> match.article().articleId()).toList());
+                        }
+                        db.sql("UPDATE arte_article_semantic_work SET applied_fence = 4 WHERE article_id = :id")
+                                .bind("id", article).then().block(DEADLINE);
+                        assertTrue(nativeQueries.searchIndexed(auth, vector).block(DEADLINE).items().isEmpty());
+                        db.sql("UPDATE arte_article_semantic_work SET applied_fence = 3 WHERE article_id = :id")
+                                .bind("id", article).then().block(DEADLINE);
+                        revokeArticleRead(target);
+                        assertTrue(nativeQueries.searchIndexed(auth, hybrid).block(DEADLINE).items().isEmpty());
+                    } finally {
+                        client.indices().delete(request -> request.index(chunkIndex, titleIndexName,
+                                        "arte-article-public-v1-" + namespace + "-private-next").ignoreUnavailable(true)).block(DEADLINE);
+                    }
+                } catch (java.io.IOException failure) {
+                    throw new java.io.UncheckedIOException(failure);
+                }
+            }
+
         } finally {
             db.sql("""
                             DELETE FROM arte_platform_resource_grant WHERE resource_key IN
@@ -1910,6 +1966,15 @@ class R2dbcMySqlIT {
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then(), 1))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private static void revokeArticleRead(ArticleWriting.Target target) {
+        var resource = new ResourceRef(target.scope().tenantId(), com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE, target.articleId());
+        db.sql("""
+                DELETE FROM arte_platform_resource_grant WHERE resource_key = :key
+                AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) = :read
+                """).bind("key", PlatformJson.resourceKey(resource))
+                .bind("read", PlatformActions.ARTICLE_READ.value()).then().block(DEADLINE);
     }
 
     @Test
@@ -1936,7 +2001,7 @@ class R2dbcMySqlIT {
         var scope = new Scope(RUN + "-projection-tenant", RUN + "-projection-space");
         var pollTime = Instant.parse("2000-01-01T00:00:01Z");
         var worker = new com.arte.app.platform.article.R2dbcArticleProjectionWorker(db, transactions, Clock.fixed(pollTime, ZoneOffset.UTC), true);
-        var index = articleSearchFixture();
+        var index = articleIndexFixture(ArticleSearchIndex.class);
         var snapshots = new LinkedHashMap<String, ArticleSearchIndex.Projection>();
         org.mockito.Mockito.doAnswer(call -> {
             var value = call.<ArticleSearchIndex.Projection>getArgument(1);
@@ -2026,7 +2091,7 @@ class R2dbcMySqlIT {
                 INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
                 VALUES ('TENANT', :tenant, '', 1, :rules), ('WORKSPACE', :tenant, :workspace, 1, :rules)
                 """).bind("rules", new PlatformJson().write(new Rule(1, true, Set.of()))).then().block(DEADLINE);
-        var index = articleSearchFixture();
+        var index = articleIndexFixture(ArticleSearchIndex.class);
         var beans = new StaticListableBeanFactory(Map.of("articleSearchIndex", index));
         var exchange = new R2dbcArticleReadSessionExchange(db, transactions, clock, true, null,
                 beans.getBeanProvider(ArticleSearchIndex.class));
@@ -2110,7 +2175,7 @@ class R2dbcMySqlIT {
                 SELECT phase FROM arte_article_search_scope WHERE tenant_id = :tenant AND workspace_id = :workspace
                 """).mapValue(String.class).one().block(DEADLINE));
 
-        var caughtUp = articleSearchFixture();
+        var caughtUp = articleIndexFixture(ArticleSearchIndex.class);
         var confirm = new com.arte.app.platform.article.R2dbcArticleProjectionWorker(db, transactions,
                 Clock.fixed(pollTime.plusSeconds(6), ZoneOffset.UTC), true);
         confirm.rebuild(caughtUp, false, model).block(FIXTURE_DEADLINE);
@@ -2130,7 +2195,7 @@ class R2dbcMySqlIT {
 
     private void verifyArticleSemanticProjection(Scope scope, String article, Instant pollTime) {
         var state = new com.arte.app.platform.article.R2dbcArticleSemanticState(db, transactions);
-        var index = interfaceFixture(ArticleSemanticIndex.class);
+        var index = articleIndexFixture(ArticleSemanticIndex.class);
         var embedding = interfaceFixture(ArticleEmbeddingPort.class);
         org.mockito.Mockito.when(embedding.modelVersion()).thenReturn(RUN + "-test-embedding");
         org.mockito.Mockito.when(embedding.dimension()).thenReturn(2);
@@ -14878,8 +14943,8 @@ class R2dbcMySqlIT {
                 .bind("kind", kind.name()).bind("sequence", kind == OutboxMessage.Kind.DISPATCH ? 0 : 1).then();
     }
 
-    private static ArticleSearchIndex articleSearchFixture() {
-        return org.mockito.Mockito.mock(ArticleSearchIndex.class, org.mockito.Mockito.withSettings()
+    private static <T> T articleIndexFixture(Class<T> type) {
+        return org.mockito.Mockito.mock(type, org.mockito.Mockito.withSettings()
                 .mockMaker(org.mockito.MockMakers.PROXY).defaultAnswer(call -> call.getMethod().isDefault()
                         ? call.callRealMethod() : org.mockito.Mockito.RETURNS_DEFAULTS.answer(call)));
     }

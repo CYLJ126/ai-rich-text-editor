@@ -59,11 +59,11 @@ class ArticleElasticsearchSemanticIndexTest {
         Level previousLevel = LogManager.getLogger(httpLogger).getLevel();
         Configurator.setLevel(httpLogger, Level.INFO);
         try (Rest5Client client = builder.build()) {
-            var index = new ArticleElasticsearchSemanticIndex(client, namespace);
+            var reactive = new ReactiveElasticsearchClient(new Rest5ClientTransport(client, new Jackson3JsonpMapper()));
+            var index = new ArticleElasticsearchSemanticIndex(reactive, namespace);
             Target article = new Target(new Scope("tenant", "space"), "doc");
             Target other = new Target(new Scope("tenant", "other"), "other");
             try {
-                var reactive = new ReactiveElasticsearchClient(new Rest5ClientTransport(client, new Jackson3JsonpMapper()));
                 var metadata = new ArticleElasticsearchIndex(reactive, namespace);
                 Instant created = Instant.parse("2026-11-12T00:00:00Z");
                 Instant updated = Instant.parse("2026-11-13T00:00:00Z");
@@ -119,7 +119,7 @@ class ArticleElasticsearchSemanticIndexTest {
                     assertEquals(3, source.at("/source_ranges/0/source_start").asInt(-1));
                     assertEquals(2, source.at("/source_ranges/0/text_end").asInt(-1));
                 }
-                var secondWriter = new ArticleElasticsearchSemanticIndex(client, namespace);
+                var secondWriter = new ArticleElasticsearchSemanticIndex(reactive, namespace);
                 secondWriter.put(model, other, 1, 1, 1, List.of(passage("two", "c2", "other")));
                 secondWriter.putVectors(model, List.of(vector("two")));
                 assertArrayEquals(new float[]{1, 0, 0}, index.existing(model, article, List.of("same")).get("same"));

@@ -3,6 +3,8 @@ package com.arte.article.spi;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.utils.ContentDigests;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.Collection;
 import java.util.List;
@@ -65,6 +67,38 @@ public interface ArticleSemanticIndex {
 
     List<Hit> fullText(Model model, List<Scope> scopes, String query, Collection<String> excludedVersions, int limit,
                        List<String> articleIds);
+
+    default Mono<Map<String, float[]>> existingReactive(Model model, Target target, Collection<String> digests) {
+        return Mono.fromCallable(() -> existing(model, target, digests)).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    default Mono<Void> putReactive(Model model, Target target, long version, long fence, long revision, List<Passage> passages) {
+        return Mono.<Void>fromRunnable(() -> put(model, target, version, fence, revision, passages))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    default Mono<Void> putVectorsReactive(Model model, List<Vector> vectors) {
+        return Mono.<Void>fromRunnable(() -> putVectors(model, vectors)).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    default Mono<Void> pruneReactive(Model model, Target target, long beforeVersion, long beforeFence) {
+        return Mono.<Void>fromRunnable(() -> prune(model, target, beforeVersion, beforeFence)).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    default Mono<List<Hit>> nearestReactive(Model model, List<Scope> scopes, float[] query, Collection<String> excludedVersions,
+                                            int limit, boolean missingAllowed, List<String> articleIds) {
+        return Mono.fromCallable(() -> {
+            if (articleIds != null) return nearest(model, scopes, query, excludedVersions, limit, missingAllowed, articleIds);
+            return missingAllowed ? nearest(model, scopes, query, excludedVersions, limit, true)
+                    : nearest(model, scopes, query, excludedVersions, limit);
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    default Mono<List<Hit>> fullTextReactive(Model model, List<Scope> scopes, String query, Collection<String> excludedVersions,
+                                             int limit, List<String> articleIds) {
+        return Mono.fromCallable(() -> articleIds == null ? fullText(model, scopes, query, excludedVersions, limit)
+                : fullText(model, scopes, query, excludedVersions, limit, articleIds)).subscribeOn(Schedulers.boundedElastic());
+    }
 
     static String articleKey(String articleId, long version, long fence) {
         return ContentDigests.key(articleId, Long.toString(version), Long.toString(fence));

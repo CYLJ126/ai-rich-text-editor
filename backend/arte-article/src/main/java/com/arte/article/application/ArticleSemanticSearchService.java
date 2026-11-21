@@ -3,6 +3,7 @@ package com.arte.article.application;
 import com.arte.article.application.ArticleFeedCursor.ScoreCursor;
 import com.arte.article.application.TiptapJsonParser.Chunk;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleSearch;
 import com.arte.article.contract.ArticleSearch.Match;
 import com.arte.article.contract.ArticleSearch.Mode;
 import com.arte.article.contract.ArticleSearch.Query;
@@ -39,7 +40,6 @@ import reactor.core.scheduler.Schedulers;
 import java.util.*;
 import java.util.function.Function;
 import java.util.function.BooleanSupplier;
-import java.util.concurrent.Callable;
 
 import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
@@ -197,7 +197,8 @@ public final class ArticleSemanticSearchService {
             List<TitleHit> titleHits = new ArrayList<>();
             return facts.validateFilters().then(Mono.defer(() -> recallIndexed(query, facts, text, vectors)))
                     .flatMap(limited -> query.mode() == Mode.SEMANTIC ? Mono.just(limited)
-                            : indexOperation(() -> recallTitles(query, titleHits, facts::publicTags) || limited))
+                            : recallTitlesReactive(query, titleHits, titleFilters(query, facts::publicTags), new HashSet<>(), 0)
+                                    .map(titleLimited -> titleLimited || limited))
                     .flatMap(limited -> {
                         Set<Target> targets = new HashSet<>();
                         text.values().forEach(hit -> targets.add(hit.target()));
@@ -236,22 +237,57 @@ public final class ArticleSemanticSearchService {
                 && (filters.catalogId() != null || filters.author() != null
                 || facts.publicTags() && (!filters.tagIds().isEmpty() || !filters.tagNames().isEmpty()));
         var vector = query.mode() == Mode.INDEXED ? Mono.just(Optional.<float[]>empty())
-                : indexOperation(() -> Optional.of(projection.queryVector(query.keyword()))).cache();
-        if (!scoped) return vector.flatMap(queryVector -> indexOperation(() ->
-                recallPassages(query, null, queryVector.orElse(null), text, vectors)));
+                : Mono.fromCallable(() -> Optional.of(projection.queryVector(query.keyword())))
+                        .subscribeOn(Schedulers.boundedElastic())
+                        .onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY)).cache();
+        if (!scoped) return vector.flatMap(queryVector -> recallPassagesReactive(query, null, queryVector.orElse(null), text, vectors));
         return facts.visibleScopeBatches(SCOPE_BATCH).filter(ids -> !ids.isEmpty()).concatMap(ids ->
-                vector.flatMap(queryVector -> indexOperation(() -> {
-                    boolean limited = recallPassages(query, ids, queryVector.orElse(null), text, vectors);
-                    limited |= keepBest(text);
-                    limited |= keepBest(vectors);
-                    return limited;
-                })), 1).reduce(false, (left, right) -> left || right);
+                vector.flatMap(queryVector -> recallPassagesReactive(query, ids, queryVector.orElse(null), text, vectors))
+                        .map(limited -> {
+                            boolean textLimited = keepBest(text);
+                            boolean vectorLimited = keepBest(vectors);
+                            return limited || textLimited || vectorLimited;
+                        }), 1).reduce(false, (left, right) -> left || right);
     }
 
-    private static <T> Mono<T> indexOperation(Callable<T> operation) {
-        return Mono.fromCallable(operation).subscribeOn(Schedulers.boundedElastic())
-                .onErrorMap(failure -> failure instanceof IllegalStateException || failure instanceof IllegalArgumentException,
-                        failure -> new ArticleFailure(INDEX_NOT_READY));
+    private Mono<Boolean> recallPassagesReactive(Query query, List<String> ids, float[] vector,
+                                                   Map<Version, Hit> text, Map<Version, Hit> vectors) {
+        var scopes = query.workspaceFilters();
+        var model = projection.model();
+        Mono<Boolean> lexical = query.mode() == Mode.SEMANTIC ? Mono.just(false)
+                : recallReactive(text, excluded -> index.fullTextReactive(model, scopes, query.keyword(), excluded, CHUNK_WINDOW, ids),
+                        new HashSet<>(), 0);
+        if (vector == null) return lexical;
+        return lexical.flatMap(limited -> recallReactive(vectors, excluded ->
+                        index.nearestReactive(model, scopes, vector, excluded, CHUNK_WINDOW, query.mode() == Mode.HYBRID, ids),
+                        new HashSet<>(), 0)
+                .map(vectorLimited -> limited || vectorLimited));
+    }
+
+    private static Mono<Boolean> recallReactive(Map<Version, Hit> ranked, Function<Set<String>, Mono<List<Hit>>> query,
+                                                 Set<String> seen, int window) {
+        return Mono.defer(() -> query.apply(seen)).onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY))
+                .flatMap(hits -> {
+                    mergeRecall(ranked, seen, hits);
+                    if (hits.size() < CHUNK_WINDOW) return Mono.just(false);
+                    if (window + 1 == MAX_WINDOWS) return Mono.just(true);
+                    return recallReactive(ranked, query, seen, window + 1);
+                });
+    }
+
+    private Mono<Boolean> recallTitlesReactive(Query query, List<TitleHit> hits, ArticleSearch.Filters filters,
+                                                Set<String> seen, int window) {
+        if (titles == null) return Mono.just(false);
+        var scopes = query.tagSelection() == null ? query.workspaceFilters() : List.of(query.tagSelection().scope());
+        return Mono.defer(() -> titles.searchTitlesReactive(scopes, query.keyword(), seen, CHUNK_WINDOW, filters, query.titleOnly()))
+                .onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY))
+                .flatMap(page -> {
+                    hits.addAll(page);
+                    page.forEach(hit -> seen.add(ArticleSearchIndex.projectionKey(hit.target().articleId(), hit.generation())));
+                    if (page.size() < CHUNK_WINDOW) return Mono.just(false);
+                    if (window + 1 == MAX_WINDOWS) return Mono.just(true);
+                    return recallTitlesReactive(query, hits, filters, seen, window + 1);
+                });
     }
 
     private boolean recallWithinScope(TrustedActor actor, Query query, String tag,
@@ -305,24 +341,33 @@ public final class ArticleSemanticSearchService {
         Set<String> seen = new HashSet<>();
         for (int i = 0; i < MAX_WINDOWS; i++) {
             List<Hit> hits = query.apply(seen);
-            for (Hit hit : hits) {
-                ranked.merge(new Version(hit), hit, (a, b) -> RANK.compare(a, b) <= 0 ? a : b);
-                seen.add(ArticleSemanticIndex.articleKey(hit.target().articleId(), hit.version(), hit.fence()));
-            }
+            mergeRecall(ranked, seen, hits);
             if (hits.size() < CHUNK_WINDOW) return false;
         }
         return true;
     }
 
+    private static void mergeRecall(Map<Version, Hit> ranked, Set<String> seen, List<Hit> hits) {
+        for (Hit hit : hits) {
+            ranked.merge(new Version(hit), hit, (a, b) -> RANK.compare(a, b) <= 0 ? a : b);
+            seen.add(ArticleSemanticIndex.articleKey(hit.target().articleId(), hit.version(), hit.fence()));
+        }
+    }
+
+    private static ArticleSearch.Filters titleFilters(Query query, BooleanSupplier publicTags) {
+        var filters = query.filters();
+        if (filters != null && (!filters.tagIds().isEmpty() || !filters.tagNames().isEmpty()) && publicTags.getAsBoolean()) {
+            return new ArticleSearch.Filters(filters.author(), filters.catalogId(), filters.minCharacterCount(),
+                    filters.maxCharacterCount(), null, null, filters.updatedFrom(), filters.updatedTo(),
+                    filters.createdFrom(), filters.createdTo());
+        }
+        return filters;
+    }
+
     private boolean recallTitles(Query query, List<TitleHit> hits, BooleanSupplier publicTags) {
         if (titles == null) return false;
         Set<String> seen = new HashSet<>();
-        var filters = query.filters();
-        if (filters != null && (!filters.tagIds().isEmpty() || !filters.tagNames().isEmpty()) && publicTags.getAsBoolean()) {
-            filters = new com.arte.article.contract.ArticleSearch.Filters(filters.author(), filters.catalogId(),
-                    filters.minCharacterCount(), filters.maxCharacterCount(), null, null,
-                    filters.updatedFrom(), filters.updatedTo(), filters.createdFrom(), filters.createdTo());
-        }
+        var filters = titleFilters(query, publicTags);
         var scopes = query.tagSelection() == null ? query.workspaceFilters() : List.of(query.tagSelection().scope());
         for (int i = 0; i < MAX_WINDOWS; i++) {
             List<TitleHit> page = query.titleOnly()

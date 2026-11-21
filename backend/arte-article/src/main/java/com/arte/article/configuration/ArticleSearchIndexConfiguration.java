@@ -1,6 +1,5 @@
 package com.arte.article.configuration;
 
-import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import com.arte.article.infrastructure.search.ArticleElasticsearchIndex;
 import com.arte.article.infrastructure.search.ArticleElasticsearchSemanticIndex;
 import com.arte.article.spi.ArticleSearchIndex;
@@ -28,7 +27,7 @@ public class ArticleSearchIndexConfiguration {
     }
 
     @Bean
-    ArticleSemanticIndex articleSemanticIndex(Rest5Client client,
+    ArticleSemanticIndex articleSemanticIndex(ReactiveElasticsearchClient client,
                                               @Value("${arte.article.search.elasticsearch.namespace:local}") String namespace) {
         return new ArticleElasticsearchSemanticIndex(client, namespace);
     }

@@ -167,9 +167,8 @@ public final class ArticleSemanticProjection {
                 batches.add(inputs.subList(offset, Math.min(offset + BATCH, inputs.size())));
             }
             return Flux.fromIterable(batches).concatMap(batch -> reactiveState.renew(work, clock.instant())
-                            .flatMap(held -> held ? Mono.<Void>fromRunnable(() -> index.put(model, work.target(), work.version(), work.fence(),
-                                            revision.number(), batch.stream().map(input -> passage(work, input)).toList()))
-                                    .subscribeOn(Schedulers.boundedElastic()).thenReturn(true) : Mono.just(false)), 1)
+                            .flatMap(held -> held ? index.putReactive(model, work.target(), work.version(), work.fence(),
+                                            revision.number(), batch.stream().map(input -> passage(work, input)).toList()).thenReturn(true) : Mono.just(false)), 1)
                     .all(Boolean::booleanValue).flatMap(held -> {
                         if (!held || embedding == null || batches.isEmpty()) return Mono.just(held);
                         return reactiveState.publish(work, model.key(), clock.instant(), true).flatMap(published -> !published
@@ -188,8 +187,7 @@ public final class ArticleSemanticProjection {
 
     private Mono<Boolean> writeVectorsReactive(Work work, List<Input> batch) {
         return reactiveState.renew(work, clock.instant()).filter(Boolean::booleanValue)
-                .flatMap(ignored -> Mono.fromCallable(() -> new HashMap<>(index.existing(model, work.target(),
-                        batch.stream().map(Input::digest).distinct().toList()))).subscribeOn(Schedulers.boundedElastic()))
+                .flatMap(ignored -> index.existingReactive(model, work.target(), batch.stream().map(Input::digest).distinct().toList()).map(HashMap::new))
                 .flatMap(vectors -> Flux.fromIterable(batch).concatMap(input -> {
                     var existing = vectors.get(input.digest());
                     if (existing != null) return Mono.just(Optional.of(new Vector(passageId(work, input), existing)));
@@ -200,13 +198,11 @@ public final class ArticleSemanticProjection {
                 }, 1).takeUntil(Optional::isEmpty).filter(Optional::isPresent).map(Optional::orElseThrow).collectList())
                 .filter(updates -> updates.size() == batch.size())
                 .flatMap(updates -> reactiveState.renew(work, clock.instant()).filter(Boolean::booleanValue)
-                        .flatMap(held -> Mono.<Void>fromRunnable(() -> index.putVectors(model, updates))
-                                .subscribeOn(Schedulers.boundedElastic()).thenReturn(true))).defaultIfEmpty(false);
+                        .flatMap(held -> index.putVectorsReactive(model, updates).thenReturn(true))).defaultIfEmpty(false);
     }
 
     private Mono<Void> cleanupReactive(Cleanup work) {
-        return Mono.<Void>fromRunnable(() -> index.prune(model, work.target(), work.version(), work.fence()))
-                .subscribeOn(Schedulers.boundedElastic()).then(Mono.defer(() -> reactiveState.cleaned(work, model.key())))
+        return Mono.defer(() -> index.pruneReactive(model, work.target(), work.version(), work.fence())).then(Mono.defer(() -> reactiveState.cleaned(work, model.key())))
                 .onErrorResume(RuntimeException.class, failure -> {
                     LOG.warn("Article vector cleanup failed for {} ({})", work.target().articleId(), failure.getClass().getSimpleName());
                     return Mono.empty();
