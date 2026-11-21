@@ -2,7 +2,7 @@ package com.arte.core.enums;
 
 import com.arte.core.i18n.MessageUtils;
 
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.data.convert.ReadingConverter;
@@ -15,13 +15,14 @@ import org.springframework.data.convert.WritingConverter;
  * @since 2025/2/5 21:21 ✾
  */
 @Getter
-public enum StatusEnum implements IEnum<Integer>, MyEnum<Integer> {
+public enum StatusEnum implements MyEnum<Integer> {
     INITIAL(0, "初始"),
     DOING(1, "正常，启用，进行中"),
     DONE(2, "完成"),
     CLOSED(3, "关闭，禁用，注销"),
     ;
 
+    @EnumValue
     private final int value;
 
     private final String description;

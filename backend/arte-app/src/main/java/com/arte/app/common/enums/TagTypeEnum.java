@@ -1,6 +1,6 @@
 package com.arte.app.common.enums;
 
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
@@ -14,7 +14,7 @@ import lombok.Getter;
  */
 @JsonFormat(shape = JsonFormat.Shape.OBJECT)
 @Getter
-public enum TagTypeEnum implements IEnum<String>, MyEnum<String> {
+public enum TagTypeEnum implements MyEnum<String> {
     DAILY_WORK("daily_work", "日课"),
     TRACE("trace", "时刻留痕"),
     NEWS("news", "新闻资讯"),
@@ -22,6 +22,7 @@ public enum TagTypeEnum implements IEnum<String>, MyEnum<String> {
     ARTICLE("article", "文章"),
     OTHER("other", "其他");
 
+    @EnumValue
     private final String value;
     private final String description;
 

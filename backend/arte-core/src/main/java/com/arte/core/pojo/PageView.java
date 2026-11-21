@@ -5,9 +5,8 @@ import cn.hutool.core.lang.Pair;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.i18n.MessageUtils;
 import com.arte.core.utils.ExceptionUtil;
-import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.Setter;
@@ -17,6 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.i18n.LocaleContextHolder;
 
 import java.io.Serial;
+import java.io.Serializable;
 import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -38,11 +38,19 @@ import java.util.stream.Stream;
 @Setter
 @ToString
 @Accessors(chain = true)
-@EqualsAndHashCode(callSuper = true)
-public class PageView<T> extends Page<T> implements IResult {
+@EqualsAndHashCode
+public class PageView<T> implements IResult, Serializable {
     @Serial
     private static final long serialVersionUID = 6763151138770152002L;
 
+    private long current = 1;
+    private long size = 10;
+    private long total;
+    private List<T> records = Collections.emptyList();
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private List<SortOrder> orders = Collections.emptyList();
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private boolean searchCount = true;
     private String code;
     private String desc;
     private Boolean success;
@@ -73,12 +81,34 @@ public class PageView<T> extends Page<T> implements IResult {
         return result;
     }
 
-    @Override
     public List<T> getRecords() {
-        if (CollUtil.isEmpty(super.getRecords())) {
-            return Collections.emptyList();
+        return CollUtil.isEmpty(records) ? Collections.emptyList() : records;
+    }
+
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    public long getPages() {
+        if (size == 0) return 0;
+        return total / size + (total % size == 0 ? 0 : 1);
+    }
+
+    public List<SortOrder> orders() {
+        return orders;
+    }
+
+    public boolean searchCount() {
+        return total >= 0 && searchCount;
+    }
+
+    /**
+     * 查询分页的排序字段和方向。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 22:00 ✾
+     */
+    public record SortOrder(String column, Boolean asc) implements Serializable {
+        public SortOrder {
+            asc = asc == null || asc;
         }
-        return super.getRecords();
     }
 
     public Stream<T> stream() {
@@ -97,20 +127,11 @@ public class PageView<T> extends Page<T> implements IResult {
         }
     }
 
-    public static <T> PageView<T> success(IPage<T> page) {
-        return success(page, LocaleContextHolder.getLocale());
-    }
-
     /**
-     * 按显式请求语言将查询分页转换为成功响应。
+     * 按显式请求语言构建已分页的成功响应。
      */
-    public static <T> PageView<T> success(IPage<T> page, Locale locale) {
-        PageView<T> result = new PageView<>(locale);
-        result.setCurrent(page.getCurrent());
-        result.setSize(page.getSize());
-        result.setTotal(page.getTotal());
-        result.setRecords(page.getRecords());
-        return result;
+    public static <T> PageView<T> success(long current, long size, long total, List<T> records, Locale locale) {
+        return new PageView<T>(locale).setCurrent(current).setSize(size).setTotal(total).setRecords(records);
     }
 
     public static <T> PageView<T> empty() {

@@ -110,6 +110,18 @@
                     <!-- 关键：使用分类器，避免覆盖默认 jar；可运行 jar 用于启动服务；默认 library jar 用于为其他模块提供依赖 -->
                     <classifier>boot</classifier>
                     <finalName>${project.name}</finalName>
+                    <!-- 保留旧存储对照测试的编译依赖，服务启动包仅使用 R2DBC。 -->
+                    <excludeGroupIds>com.baomidou,org.mybatis,org.mybatis.spring.boot,com.github.jsqlparser,com.zaxxer</excludeGroupIds>
+                    <excludes>
+                        <exclude>
+                            <groupId>org.springframework</groupId>
+                            <artifactId>spring-jdbc</artifactId>
+                        </exclude>
+                        <exclude>
+                            <groupId>org.springframework.boot</groupId>
+                            <artifactId>spring-boot-jdbc</artifactId>
+                        </exclude>
+                    </excludes>
                 </configuration>
                 <executions>
                     <execution>

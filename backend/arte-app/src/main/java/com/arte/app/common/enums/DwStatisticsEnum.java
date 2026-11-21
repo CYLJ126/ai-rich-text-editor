@@ -1,6 +1,6 @@
 package com.arte.app.common.enums;
 
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
@@ -13,7 +13,7 @@ import lombok.Getter;
  */
 @JsonFormat(shape = JsonFormat.Shape.OBJECT)
 @Getter
-public enum DwStatisticsEnum implements IEnum<String>, MyEnum<String> {
+public enum DwStatisticsEnum implements MyEnum<String> {
     DAILY("daily", "每日"),
     WEEKLY("weekly", "每周"),
     MONTHLY("monthly", "每月"),
@@ -21,6 +21,7 @@ public enum DwStatisticsEnum implements IEnum<String>, MyEnum<String> {
     SEMIANNUAL("semiannual", "每半年"),
     ANNUAL("annual", "每年");
 
+    @EnumValue
     private final String value;
     private final String description;
 

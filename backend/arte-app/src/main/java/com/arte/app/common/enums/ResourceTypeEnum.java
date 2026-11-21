@@ -1,6 +1,6 @@
 package com.arte.app.common.enums;
 
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
 
@@ -11,10 +11,11 @@ import lombok.Getter;
  * @since 2026/5/24
  */
 @Getter
-public enum ResourceTypeEnum implements IEnum<String>, MyEnum<String> {
+public enum ResourceTypeEnum implements MyEnum<String> {
     CATALOG("CATALOG", "目录"),
     ARTICLE("ARTICLE", "文章");
 
+    @EnumValue
     private final String value;
     private final String description;
 

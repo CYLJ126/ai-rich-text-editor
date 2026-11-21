@@ -1,7 +1,7 @@
 package com.arte.core.enums.workspace;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import lombok.Getter;
 import org.jspecify.annotations.NonNull;
@@ -18,12 +18,13 @@ import org.springframework.data.convert.WritingConverter;
  * @since 2026/10/09 14:25 ✾
  */
 @Getter
-public enum WorkspaceRoleEnum implements IEnum<Integer>, MyEnum<Integer> {
+public enum WorkspaceRoleEnum implements MyEnum<Integer> {
     OWNER(0, "负责人"),
     ADMIN(1, "管理员"),
     MEMBER(2, "成员"),
     GUEST(3, "访客");
 
+    @EnumValue
     private final Integer value;
     private final String description;
 

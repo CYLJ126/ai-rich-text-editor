@@ -1919,10 +1919,10 @@ RBAC Mapper 清理后，使用 `clean verify` 和同一验收环境复跑 104 �
 
 | 门禁 | 结果 | 实际证据与剩余项 |
 | --- | --- | --- |
-| D5 | 未通过 | 启动包 `BOOT-INF/lib` 已移除 Druid 与 MySQL JDBC 驱动，仍含 MyBatis 3.5.19、MyBatis-Plus 和 Spring JDBC 7.0.10。 |
+| D5 | 通过 | 构建的 `arte-app-boot.jar` 不含 MyBatis、MyBatis-Plus、Druid、Hikari、MySQL JDBC 驱动、Spring JDBC 或 JDBC 自动配置。以该启动包运行，未装配 JDBC 事务管理器、数据源或 MyBatis 会话工厂。 |
 | D6 | 通过 | 单池装配用例核对唯一的 ConnectionFactory、DatabaseClient 和响应式事务管理器共享同一池，关闭上下文后池释放。打包应用仅配置 `arte_verify` 的 R2DBC 连接，在执行与仅受理两种配置下启动，均未创建 JDBC 数据源、事务管理器或 MyBatis 会话工厂。 |
 | 5.8.1 | 部分通过 | 已复验同事务派发、常规模型与工具终态、普通文本 UNKNOWN、工具恢复、结果字节与终态回滚，以及无预留和有预留且外呼不明的停止／终态竞态。真实发布、共享模型、助手试用、外发后取消、HTTP 审批到 Run 成功、SSE 断开后模型继续及游标补读均有实库证据。仍待用真实 Worker 或受控 HTTP 端点验证数据库提交结果不明后按原回执恢复且外呼次数不增加，并补齐观看超时和慢消费者场景。 |
-| R4 出口 | 未通过 | D5 和完整 5.8.1 尚未通过，R5 尚未开始。 |
+| R4 出口 | 未通过 | D5、D6 已通过，待完成 5.8.1 剩余故障与观看场景后进入 R5。 |
 
 2026-11-21 直接调用 DeepSeek 官方接口验证两个验收模型。模型目录列出 `deepseek-flash` 和 `deepseek-v4-pro`，两者的普通请求均返回 HTTP 200 与 usage，流式请求均收到正文、usage 帧和结束标记。另一次 `deepseek-flash` 流式请求在首个正文帧后关闭客户端，关闭前尚无 usage 或结束标记。远端执行结果、最终费用及本应用停止后的待核对状态需用同一执行号和账本复验。供应商直连结果单独记录。
 
@@ -1976,6 +1976,8 @@ AI 控制面由 R2DBC 准入实现直接提供当前身份、权限、固定配�
 稳定主体绑定切换生产装配后，在 `arte_verify` 复验登录、账户停用、会话代次、角色撤销、邀请锁定及文章会话主体。全功能包的登录和批量 ACL 正常，启动只创建 R2DBC 身份服务，未创建身份 Mapper、旧身份提供者和 JDBC 身份存储。旧手工配置用例对不可达的本地 JDBC 测试端口持续重试后终止，保留专门的 71 项旧版身份、账号读取、工作区和 AI 控制面回归作为对照。
 
 单池改造后通过 6 项 `arte_verify` 实库及 38 项回归，1 项延用既有前置条件跳过。全功能包的已发布模型 `60e83905-da57-4f52-8b7b-4239e42d5e68` 实际外呼一次，HTTP 结果可读，账本为 `SUCCEEDED/SETTLED`，各一条 Attempt、受理回执、派发和结算。仅受理配置关闭执行及依赖执行的工具，以相同数据库受理调用 `4cf168b1-c849-4c42-9ace-71aa3a2d5207` 返回 HTTP 202，确认只有原受理回执和待领派发，未写 Attempt 或结算。该配置仍使用同一响应式事务校验已发布模型资格。
+
+启动包依赖收口后通过 8 项 `arte_verify` 实库和 81 项回归，1 项沿用对照测试原前置条件跳过。分页响应保留原字段和页数计算，便笺复核 `orders`、`searchCount` 和读写权限。枚举已有值和旧表编码未改变。模型草稿、发布和旧空间出口规则的同步装配由对照测试显式启用。Maven 保留对照测试的编译依赖，以可运行包的清单和实际启动作为 D5 证据。无 JDBC 库的启动包在 `arte_verify` 完成登录、发布模型读取、受理和 Worker 执行，调用 `dd8be782-ecb9-4334-ad93-b806edd362b4` 外呼一次，返回 `SUCCEEDED/SETTLED`，HTTP 结果可读。
 
 打包应用连接 `arte_verify`，启用当前 MCP Server 后，以验收账号复跑 `initialize` 和 `tools/list`，均为 HTTP 200。目录只有 `article.v1.list_collections`、`article.v1.prepare_edit`、`article.v1.read_version` 和 `article.v1.search`。AI 工具审批现有入口为 HTTP `getApproval`、`decideApproval` 等。按修订后的矩阵，前述审批经 Worker 至 Run 成功终态的实测通过审批项。
 

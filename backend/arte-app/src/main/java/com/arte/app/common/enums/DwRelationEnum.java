@@ -1,6 +1,6 @@
 package com.arte.app.common.enums;
 
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -10,9 +10,10 @@ import lombok.Getter;
  * @since 2025/2/25 20:33
  */
 @Getter
-public enum DwRelationEnum implements IEnum<String> {
+public enum DwRelationEnum {
     TARGET_WEEK("target_week", "目标与周 ID 的对应关系");
 
+    @EnumValue
     private final String value;
     private final String description;
 

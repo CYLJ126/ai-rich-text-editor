@@ -1,7 +1,7 @@
 package com.arte.core.enums.platform;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -13,7 +13,7 @@ import lombok.Getter;
  * @since 2026/10/09 14:25 ✾
  */
 @Getter
-public enum PlatformErrorCodeEnum implements IEnum<Integer>, MyEnum<Integer> {
+public enum PlatformErrorCodeEnum implements MyEnum<Integer> {
     INVALID_ARGUMENT(100, "参数无效"),
     UNKNOWN_ACTION(101, "动作未登记"),
     UNAUTHENTICATED(102, "未认证"),
@@ -38,6 +38,7 @@ public enum PlatformErrorCodeEnum implements IEnum<Integer>, MyEnum<Integer> {
     TAG_INVALID_PARENT(121, "标签无法移动到自身或其子节点下"),
     TAG_ARCHIVED(122, "标签已归档，请重新选择");
 
+    @EnumValue
     private final Integer value;
     private final String description;
 

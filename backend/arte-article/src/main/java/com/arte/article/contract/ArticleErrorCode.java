@@ -1,7 +1,6 @@
 package com.arte.article.contract;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.IEnum;
 import lombok.Getter;
 
 /**
@@ -12,7 +11,7 @@ import lombok.Getter;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 19:50 ✾
  */
-public enum ArticleErrorCode implements IEnum<String>, MyEnum<String> {
+public enum ArticleErrorCode implements MyEnum<String> {
 
     // 资源不存在或对当前用户不可见
     NOT_FOUND(404, "资源不存在或不可见"),

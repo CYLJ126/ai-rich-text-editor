@@ -46,7 +46,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
@@ -72,7 +71,6 @@ import static com.arte.core.constant.platform.PlatformActions.*;
  * @since 2026/10/13 17:22 ✾
  */
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
-@Import(WorkspaceAiGovernanceConfiguration.class)
 public class DatabaseAiControlService implements ExecutionReadAuthorizationResolver, ExecutionPreparationAuthorizationResolver, AiControlConfigurationSource {
 
     static final String MANAGE_EGRESS = "aiSecurity:manageEgress";

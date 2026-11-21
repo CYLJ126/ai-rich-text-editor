@@ -2,7 +2,7 @@ package com.arte.core.enums;
 
 import com.arte.core.i18n.MessageUtils;
 
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.data.convert.ReadingConverter;
@@ -15,12 +15,13 @@ import org.springframework.data.convert.WritingConverter;
  * @since 2025/2/5 21:21 ✾
  */
 @Getter
-public enum YesOrNoEnum implements IEnum<Integer>, MyEnum<Integer> {
+public enum YesOrNoEnum implements MyEnum<Integer> {
     // 不能设置为 false 和 true，不然前端转换器报错
     YES(1, "是"),
     NO(0, "否"),
     ;
 
+    @EnumValue
     private final Integer value;
     private final String description;
 

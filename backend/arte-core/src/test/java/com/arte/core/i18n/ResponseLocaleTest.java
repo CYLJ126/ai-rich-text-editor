@@ -87,8 +87,7 @@ class ResponseLocaleTest {
                     assertEquals("Failure", ResultContext.fail(ResultCodeEnum.FAIL,
                             "result.fail", requestLocale).getDesc());
                     assertEquals("Success", PageView.success(List.of("record"), requestLocale).getDesc());
-                    assertEquals("Success", PageView.success(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(),
-                            requestLocale).getDesc());
+                    assertEquals("Success", PageView.success(2, 3, 4, List.of("record"), requestLocale).getDesc());
                     assertEquals("Success", PageView.empty(requestLocale).getDesc());
                     assertEquals("Failure", PageView.fail(ResultCodeEnum.FAIL, requestLocale).getDesc());
                     assertEquals("Failure", PageView.fail(ResultCodeEnum.FAIL, "result.fail", requestLocale).getDesc());

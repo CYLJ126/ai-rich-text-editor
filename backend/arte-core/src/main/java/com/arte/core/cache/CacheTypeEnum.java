@@ -1,6 +1,6 @@
 package com.arte.core.cache;
 
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
 
@@ -11,12 +11,13 @@ import lombok.Getter;
  * @since 2026/3/5 18:04 ✾
  */
 @Getter
-public enum CacheTypeEnum implements IEnum<String>, MyEnum<String> {
+public enum CacheTypeEnum implements MyEnum<String> {
     USER("user", "用户"),
     MENU("menu", "菜单"),
     ROLE("role", "角色"),
     MENU_OPERATION("menuOperation", "菜单操作");
 
+    @EnumValue
     private final String value;
     private final String cacheName;
     private final String description;

@@ -68,6 +68,7 @@ class DatabaseAiControlIntegrationTest {
 
     @Configuration(proxyBeanMethods = false)
     @ComponentScan(basePackageClasses = AuditSinkServiceImpl.class)
+    @org.springframework.context.annotation.Import(com.arte.app.platform.ai.LegacyWorkspaceAiGovernanceConfiguration.class)
     static class Stores {
     }
 

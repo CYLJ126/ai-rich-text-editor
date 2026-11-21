@@ -9,7 +9,6 @@ import com.arte.core.pojo.IResult;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.UserContext;
-import com.baomidou.mybatisplus.core.metadata.IPage;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.Part;
@@ -173,7 +172,7 @@ public class WebAspect {
             if (value instanceof Collection<?> collection) {
                 return value.getClass().getSimpleName() + "{size=" + collection.size() + "}";
             }
-            if (value instanceof IPage<?> page) {
+            if (value instanceof PageView<?> page) {
                 return "Page{current=" + page.getCurrent()
                         + ", size=" + page.getSize()
                         + ", total=" + page.getTotal() + "}";

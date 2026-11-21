@@ -42,6 +42,14 @@ class ResultSerializationTest {
         assertNoTypeMetadata(json);
         var tree = httpMapper.readTree(json);
         assertTrue(tree.has("records"));
+        assertEquals(2, tree.get("pages").asLong());
+        assertFalse(tree.has("orders"));
+        assertFalse(tree.has("searchCount"));
+        var requested = httpMapper.readValue("""
+                {"orders":[{"column":"id"},{"column":"updated_at","asc":false}],"searchCount":false}
+                """, new TypeReference<PageView<Payload>>() {});
+        assertEquals(List.of(new PageView.SortOrder("id", true), new PageView.SortOrder("updated_at", false)), requested.orders());
+        assertFalse(requested.searchCount());
         assertFalse(tree.has("data"));
         assertNoTypeMetadata(httpMapper.writerFor(IResult.class).writeValueAsString(result));
         var restored = httpMapper.readValue(json, new TypeReference<PageView<Payload>>() {});

@@ -1,7 +1,7 @@
 package com.arte.app.common.enums;
 
 import cn.hutool.core.text.CharSequenceUtil;
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
@@ -16,7 +16,7 @@ import java.util.Arrays;
  */
 @JsonFormat(shape = JsonFormat.Shape.OBJECT)
 @Getter
-public enum WebsiteInfoTypeEnum implements IEnum<String>, MyEnum<String> {
+public enum WebsiteInfoTypeEnum implements MyEnum<String> {
     TECHNOLOGY("technology", "技术"),
     AI("ai", "AI"),
     PRODUCT("product", "产品"),
@@ -31,6 +31,7 @@ public enum WebsiteInfoTypeEnum implements IEnum<String>, MyEnum<String> {
     OTHER("other", "其他"),
     ;
 
+    @EnumValue
     private final String value;
     private final String description;
 

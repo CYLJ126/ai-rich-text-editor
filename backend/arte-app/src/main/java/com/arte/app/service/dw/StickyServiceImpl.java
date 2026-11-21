@@ -55,25 +55,23 @@ public class StickyServiceImpl implements StickyService {
             long offset = size > 0 ? Math.multiplyExact(Math.max(current - 1, 0), size) : 0;
             var count = countEnabled ? filtered("COUNT(*)", owner, param, "").mapValue(Long.class).one() : Mono.just(0L);
             return count.flatMap(total -> {
-                var page = new PageView<StickyDto>(locale);
-                page.setCurrent(current).setSize(size).setTotal(total);
-                if ((countEnabled && total <= offset) || size == 0) return Mono.just(page);
+                if ((countEnabled && total <= offset) || size == 0) {
+                    return Mono.just(PageView.success(current, size, total, List.of(), locale));
+                }
                 String sort = orderBy(param);
                 var rows = filtered(COLUMNS, owner, param, sort + (size >= 0 ? " LIMIT :size OFFSET :offset" : ""));
                 if (size >= 0) rows = rows.bind("size", size).bind("offset", offset);
-                return rows.map((row, metadata) -> sticky(row)).all().collectList().map(records -> {
-                    page.setRecords(records);
-                    return page;
-                });
+                return rows.map((row, metadata) -> sticky(row)).all().collectList()
+                        .map(records -> PageView.success(current, size, total, records, locale));
             });
         });
     }
 
     private String orderBy(StickyParam param) {
         String specified = param.orders().stream().map(order -> {
-            String column = order.getColumn().toLowerCase(Locale.ROOT);
+            String column = order.column().toLowerCase(Locale.ROOT);
             if (!SORT_COLUMNS.contains(column)) throw new IllegalArgumentException("Unsupported sticky sort column");
-            return "sticky." + column + (order.isAsc() ? " ASC" : " DESC");
+            return "sticky." + column + (order.asc() ? " ASC" : " DESC");
         }).collect(Collectors.joining(", "));
         return specified.isEmpty() ? " ORDER BY sticky.id" : " ORDER BY " + specified + ", sticky.id";
     }

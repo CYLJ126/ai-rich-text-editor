@@ -1,6 +1,6 @@
 package com.arte.core.enums;
 
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 import java.util.regex.Pattern;
@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  * @since 2025/9/27 15:03
  */
 @Getter
-public enum MyTimeUnit implements IEnum<String>, MyEnum<String> {
+public enum MyTimeUnit implements MyEnum<String> {
     YEAR("y", "第%d年", "年"), // 1 年 有 4 季，12 个月，52 周，365 天
     QUARTER("q", "第%d季", "季"), // 1 季 有 3 个月，13 周，91 天
     MONTH("m", "第%d月", "月"), // 1 月 有 4 周，30 天
@@ -33,6 +33,7 @@ public enum MyTimeUnit implements IEnum<String>, MyEnum<String> {
             "-?(\\d+(?:\\.\\d+)?)(ms|min|us|ns|[yqmdhws])"
     );
 
+    @EnumValue
     private final String value;
     private final String format;
     private final String description;

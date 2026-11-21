@@ -3,7 +3,7 @@ package com.arte.app.platform.persistence;
 import com.arte.ainew.api.model.ModelDraftService;
 import com.arte.ainew.api.model.ModelResourceService;
 import com.arte.ainew.pojo.model.ModelResourceCommands;
-import com.arte.app.platform.ai.PlatformModelDraftConfiguration;
+import com.arte.app.platform.ai.LegacyModelDraftConfiguration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,7 +44,7 @@ class ModelDraftAssemblyIntegrationTest {
 
     @Test
     void preparationIsDisabledByDefaultAndDoesNotAlterExistingRuntime() {
-        f.context().withUserConfiguration(PlatformModelDraftConfiguration.class).run(c -> {
+        f.context().withUserConfiguration(LegacyModelDraftConfiguration.class).run(c -> {
             assertNull(c.getStartupFailure());
             assertFalse(c.containsBean("modelDraftService"));
             assertNotNull(c.getBean(ModelResourceService.class));
@@ -53,7 +53,7 @@ class ModelDraftAssemblyIntegrationTest {
 
     @Test
     void preparationWiresRealStoresAndListsPrivateDraftWithoutAiTemplateOrPlatformPermission() {
-        f.context().withUserConfiguration(PlatformModelDraftConfiguration.class).withPropertyValues(
+        f.context().withUserConfiguration(LegacyModelDraftConfiguration.class).withPropertyValues(
                         "arte.ai-new-model-management.enabled=true", "arte.ai-new-model-management.active-key-id=primary",
                         "arte.ai-new-model-management.fingerprint-key-id=primary", "arte.ai-new-model-management.encryption-keys.primary=" + Base64.getEncoder().encodeToString(new byte[16]))
                 .run(c -> {
@@ -68,7 +68,7 @@ class ModelDraftAssemblyIntegrationTest {
 
     @Test
     void explicitlyEnabledPreparationRejectsMissingEncryptionKeysAtStartup() {
-        f.context().withUserConfiguration(PlatformModelDraftConfiguration.class).withPropertyValues("arte.ai-new-model-management.enabled=true")
+        f.context().withUserConfiguration(LegacyModelDraftConfiguration.class).withPropertyValues("arte.ai-new-model-management.enabled=true")
                 .run(c -> assertNotNull(c.getStartupFailure()));
     }
 }

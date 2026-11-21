@@ -79,7 +79,7 @@ class MybatisPlusInterceptorCompatibilityTest {
         try (var session=factory.openSession()) {
             var queryPage=MybatisPages.<Row>from(request.getPage());
             var result=session.getMapper(Mapper.class).selectPage(queryPage,Wrappers.<Row>query().orderByAsc("id"));
-            var response=PageView.success(result);
+            var response=PageView.success(result.getCurrent(), result.getSize(), result.getTotal(), result.getRecords(), java.util.Locale.ROOT);
             assertSame(queryPage,result);
             assertNotSame(queryPage,response);
             assertTrue(response.getSuccess());

@@ -1,7 +1,7 @@
 package com.arte.core.enums.access;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -11,7 +11,7 @@ import lombok.Getter;
  * @since 2026/10/09 14:25 ✾
  */
 @Getter
-public enum AccessReasonEnum implements IEnum<Integer>, MyEnum<Integer> {
+public enum AccessReasonEnum implements MyEnum<Integer> {
     ALLOWED(0, "允许"),
     SUBJECT_INACTIVE(1, "主体失效"),
     MEMBERSHIP_REQUIRED(2, "缺少有效成员资格"),
@@ -24,6 +24,7 @@ public enum AccessReasonEnum implements IEnum<Integer>, MyEnum<Integer> {
     AUTHORITY_UNAVAILABLE(9, "无法确认当前授权"),
     TENANT_INACTIVE(10, "租户已停用或关闭中");
 
+    @EnumValue
     private final Integer value;
     private final String description;
 

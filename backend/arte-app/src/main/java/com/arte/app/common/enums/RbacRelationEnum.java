@@ -1,6 +1,6 @@
 package com.arte.app.common.enums;
 
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
 
@@ -11,7 +11,7 @@ import lombok.Getter;
  * @since 2025/2/25 20:33
  */
 @Getter
-public enum RbacRelationEnum implements IEnum<String>, MyEnum<String> {
+public enum RbacRelationEnum implements MyEnum<String> {
     USER_TO_ROLE("user_to_role", "用户与角色的对应关系"),
     USER_TO_MENU("user_to_menu", "用户与菜单的对应关系"),
     USER_TO_OPERATION("user_to_operation", "用户与操作的对应关系"),
@@ -20,6 +20,7 @@ public enum RbacRelationEnum implements IEnum<String>, MyEnum<String> {
     USER_TO_DEPARTMENT("user_to_department", "用户与部门的对应关系"),
     USER_TO_GROUP("user_to_group", "用户与用户组的对应关系");
 
+    @EnumValue
     private final String value;
     private final String description;
 

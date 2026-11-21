@@ -116,7 +116,7 @@ class PersonalModelPublicationIntegrationTest {
     }
 
     ApplicationContextRunner personalConfiguration(ApplicationContextRunner base) {
-        return base.withUserConfiguration(PlatformModelDraftConfiguration.class, PlatformModelPublicationConfiguration.class)
+        return base.withUserConfiguration(LegacyModelDraftConfiguration.class, LegacyModelPublicationConfiguration.class)
                 .withPropertyValues("arte.ai-new-model-management.enabled=true", "arte.ai-new-model-publication.enabled=true",
                         "arte.ai-new-model-management.active-key-id=primary", "arte.ai-new-model-management.fingerprint-key-id=primary",
                         "arte.ai-new-model-management.encryption-keys.primary=" + Base64.getEncoder().encodeToString(new byte[16]));

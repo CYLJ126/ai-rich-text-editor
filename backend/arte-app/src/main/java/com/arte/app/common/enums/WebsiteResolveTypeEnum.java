@@ -1,6 +1,6 @@
 package com.arte.app.common.enums;
 
-import com.baomidou.mybatisplus.annotation.IEnum;
+import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
 
@@ -13,12 +13,13 @@ import lombok.Getter;
  * @since 2025/4/16 15:20
  */
 @Getter
-public enum WebsiteResolveTypeEnum implements IEnum<String>, MyEnum<String> {
+public enum WebsiteResolveTypeEnum implements MyEnum<String> {
     JSON("json", "解析 json 格式内容"),
     HTML("html", "解析 html 格式内容"),
     STRING("string", "解析 string 格式内容"),
     ESCAPE_STR("escape", "解析被转义的 string 格式内容");
 
+    @EnumValue
     private final String value;
     private final String description;
 

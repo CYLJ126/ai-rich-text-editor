@@ -1,7 +1,6 @@
 package com.arte.app.pojo;
 
 import com.arte.core.pojo.PageView;
-import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import lombok.Getter;
@@ -21,7 +20,7 @@ import java.util.Set;
 /**
  * 无主键类型的公共查询字段；各具体参数自行声明 Integer、Long 等类型的主键。
  * <p>
- * 由于 {@link PaginationInnerInterceptor} 中返回结果时的 Page 包装器是入参，所以需要在此继承 PageView，返回数据库查询结果时，才能用 PageView 承接
+ * 继承现有分页字段以保持查询参数契约。
  * <p>
  * Jackson 3.1.0 反序列化带泛型的参数时，需要在参数上注解 @JsonTypeInfo(use = JsonTypeInfo.Id.NONE)，避免因原内容中没有 @class 属性，无法确定要解析为什么类，导致解析异常
  * <p>

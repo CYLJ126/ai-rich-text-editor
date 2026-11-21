@@ -717,6 +717,13 @@ class R2dbcMySqlIT {
             assertEquals(second.getId(), stickies.listStickies(ACTOR, filters, locale).block(DEADLINE)
                     .getRecords().getFirst().getId());
             filters.setCurrent(1);
+            filters.setOrders(List.of(new com.arte.core.pojo.PageView.SortOrder("id", false)));
+            filters.setSearchCount(false);
+            var uncounted = stickies.listStickies(ACTOR, filters, locale).block(DEADLINE);
+            assertEquals(0, uncounted.getTotal());
+            assertEquals(second.getId(), uncounted.getRecords().getFirst().getId());
+            filters.setOrders(List.of());
+            filters.setSearchCount(true);
             db.sql("""
                             INSERT INTO arte_base_tag (name, status, order_id, create_by, update_by)
                             VALUES (:label, '1', 1, :actor, :actor), (:label, '1', 1, :target, :target),
@@ -8363,11 +8370,9 @@ class R2dbcMySqlIT {
     @Test
     void modelQuoteAndTransportUseCurrentR2dbcEgressPolicy() {
         var json = new PlatformJson();
-        var legacy = org.mockito.Mockito.mock(DatabaseAiControlService.class);
-        var beans = new StaticListableBeanFactory(Map.of("databaseClient", db, "legacy", legacy));
         com.arte.ainew.infrastructure.http.HttpEgressPolicy policy = ReflectionTestUtils.invokeMethod(
                 new com.arte.app.platform.ai.WorkspaceAiGovernanceConfiguration(), "modelEgressPolicy",
-                beans.getBeanProvider(DatabaseAiControlService.class), beans.getBeanProvider(DatabaseClient.class), json);
+                db, json);
         assertNotNull(policy);
         var origin = "http://127.0.0.1:39281";
         var endpoint = java.net.URI.create(origin + "/v1");
@@ -8400,7 +8405,6 @@ class R2dbcMySqlIT {
                                 }))
                         .then(Mono.error(new IllegalStateException("model transport egress fixture rollback")))).block(FIXTURE_DEADLINE));
         assertEquals("model transport egress fixture rollback", rollback.getMessage());
-        org.mockito.Mockito.verifyNoInteractions(legacy);
     }
 
     @Test
