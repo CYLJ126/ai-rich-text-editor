@@ -57,7 +57,7 @@ public final class ArticleAiAdoptionService {
     public static final String CHAT_COMMAND = "article:chat:adopt";
     private ChatResultEvidenceService chatResults;
     private Clock proposalClock;
-    private ReactiveAdoptions reactiveAdoptions;
+    private final ReactiveAdoptions reactiveAdoptions;
 
     /**
      * AI 采纳回执及正文章节摘要的响应式持久化。
@@ -92,11 +92,6 @@ public final class ArticleAiAdoptionService {
         Mono<CommandReceipt<SectionSummary>> saveSection(TrustedActor actor, SaveSection input, CommandMeta meta);
     }
 
-    public ArticleAiAdoptionService reactiveAdoptions(ReactiveAdoptions summaries) {
-        this.reactiveAdoptions = summaries;
-        return this;
-    }
-
     public ArticleAiAdoptionService publicChat(ChatResultEvidenceService chatResults, Clock clock) {
         if (reactiveAdoptions == null) store.verifyChatProposalSchema();
         this.chatResults = java.util.Objects.requireNonNull(chatResults);
@@ -119,6 +114,17 @@ public final class ArticleAiAdoptionService {
     public ArticleAiAdoptionService(ArticleAiService ai, ArticleAiStore store, ArticleWritingService writing, ArticleJdbcStore articles, ArticleDocumentCodec codec,
                                     ArticleAiContextAdapter sources, AuthorizationService authorization, WorkspaceWriteGuard guard,
                                     JdbcTransactionRunner tx, DefaultCommandExecutor commands, CommandReceiptStore receipts) {
+        this(ai, store, writing, articles, codec, sources, authorization, guard, tx, commands, receipts, null);
+    }
+
+    public ArticleAiAdoptionService(ArticleAiService ai, ReactiveAdoptions adoptions) {
+        this(ai, null, null, null, null, null, null, null, null, null, null, java.util.Objects.requireNonNull(adoptions));
+    }
+
+    private ArticleAiAdoptionService(ArticleAiService ai, ArticleAiStore store, ArticleWritingService writing, ArticleJdbcStore articles,
+                                     ArticleDocumentCodec codec, ArticleAiContextAdapter sources, AuthorizationService authorization,
+                                     WorkspaceWriteGuard guard, JdbcTransactionRunner tx, DefaultCommandExecutor commands,
+                                     CommandReceiptStore receipts, ReactiveAdoptions reactiveAdoptions) {
         this.ai = ai;
         this.store = store;
         this.writing = writing;
@@ -130,6 +136,7 @@ public final class ArticleAiAdoptionService {
         this.tx = tx;
         this.commands = commands;
         this.receipts = receipts;
+        this.reactiveAdoptions = reactiveAdoptions;
     }
 
     public Mono<CommandReceipt<Adopted>> adopt(TrustedActor actor, Authentication auth, Apply input, CommandMeta meta) {

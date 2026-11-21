@@ -57,6 +57,10 @@ public final class ArticleAutomationDrafts {
     private final JdbcTransactionRunner transactions;
     private final ReactiveWrite reactiveWrite;
 
+    public ArticleAutomationDrafts(ReactiveWrite reactiveWrite) {
+        this(null, null, null, null, null, java.util.Objects.requireNonNull(reactiveWrite));
+    }
+
     public ArticleAutomationDrafts(ArticleWritingService writing, ArticleAiContextAdapter sources, ArticleJdbcStore articles,
                                    WorkspaceWriteGuard guard, JdbcTransactionRunner transactions) {
         this(writing, sources, articles, guard, transactions, null);

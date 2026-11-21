@@ -101,7 +101,7 @@ public final class ArticleAiService {
     private final Clock clock;
     private PreparedActionService preparedActions;
     private ArticleAiContextAdapter templateSources;
-    private ReactiveOperations reactiveOperations;
+    private final ReactiveOperations reactiveOperations;
 
     /**
      * 文章 AI 操作登记、回执关联及读取使用的响应式存储入口。
@@ -155,11 +155,6 @@ public final class ArticleAiService {
      * @since 2026/11/21 07:34 ✾
      */
     public record SelectionInputs(String canonical, List<ResourceVersionRef> references, String guidance) {
-    }
-
-    public ArticleAiService reactiveOperations(ReactiveOperations store) {
-        this.reactiveOperations = store;
-        return this;
     }
 
     public ArticleAiService templateTrials(ArticleAiContextAdapter sources) {
@@ -372,6 +367,24 @@ public final class ArticleAiService {
                             BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
                             ExecutionEventService events, ContextService snapshots, NewAiProperties properties, Clock clock,
                             ArticleCollectionService collections, ArticleGovernanceService governance) {
+        this(operations, articles, writing, authorization, guard, tx, contexts, conversations, chat, actions, bindings,
+                receipts, execution, events, snapshots, properties, clock, collections, governance, null);
+    }
+
+    public ArticleAiService(ReactiveOperations operations, ArticleAiExecutionContext contexts,
+                            ConversationService conversations, ChatService chat, AiActionService actions, BindingManager bindings,
+                            ExecutionReceiptService receipts, ExecutionControl execution, ExecutionEventService events,
+                            ContextService snapshots, NewAiProperties properties, Clock clock) {
+        this(null, null, null, null, null, null, contexts, conversations, chat, actions, bindings, receipts, execution,
+                events, snapshots, properties, clock, null, null, Objects.requireNonNull(operations));
+    }
+
+    private ArticleAiService(ArticleAiStore operations, ArticleJdbcStore articles, ArticleWritingService writing,
+                             AuthorizationService authorization, WorkspaceWriteGuard guard, JdbcTransactionRunner tx,
+                             ArticleAiExecutionContext contexts, ConversationService conversations, ChatService chat, AiActionService actions,
+                             BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
+                             ExecutionEventService events, ContextService snapshots, NewAiProperties properties, Clock clock,
+                             ArticleCollectionService collections, ArticleGovernanceService governance, ReactiveOperations reactiveOperations) {
         this.operations = operations;
         this.articles = articles;
         this.writing = writing;
@@ -391,6 +404,7 @@ public final class ArticleAiService {
         this.snapshots = snapshots;
         this.properties = properties;
         this.clock = clock;
+        this.reactiveOperations = reactiveOperations;
     }
 
     public Mono<ConversationLink> createConversation(TrustedActor actor, Authentication auth, CreateConversation request, String key) {
@@ -419,7 +433,8 @@ public final class ArticleAiService {
                 READ_TIMEOUT, null, properties.releaseRef(), aiKey, current -> {
                     sameActor(actor, current);
                     String digest = CanonicalJson.digest(request);
-                    if (reactiveOperations != null && commands.supportsReactiveLinkedCreation()) {
+                    if (reactiveOperations != null) {
+                        if (!commands.supportsReactiveLinkedCreation()) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
                         return commands.createLinkedReactive(request.title(), digest, request.settings(), session, current,
                                         conversation -> reactiveOperations.link(actor, target, conversation.conversationId()))
                                 .map(conversation -> new ConversationLink(conversation.conversationId(), target, conversation.title(), null));
@@ -665,6 +680,7 @@ public final class ArticleAiService {
                                 () -> templateSources.requireCurrentTarget(plan.request(), plan.target(), current))
                         .flatMap(accepted -> associate(actor, row, accepted));
             }
+            if (reactiveOperations != null) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
             return preparedActions.submitPrepared(plan.prepared().prepareId(), current, () -> {
                 tx.requireWritable();
                 guard.inCurrentTransaction(actor, taskAccess(plan.request()), () -> {

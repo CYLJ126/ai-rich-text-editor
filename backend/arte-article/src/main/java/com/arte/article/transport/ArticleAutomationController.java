@@ -69,13 +69,21 @@ public class ArticleAutomationController {
     private final ArticleAutomationDrafts drafts;
     private final String releaseRef;
 
+    public ArticleAutomationController(ArticleWritingQueries queries, WorkflowRuntime workflow,
+                                       ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
+                                       ArticleAiExecutionContext contexts, ArticleActorResolver actors, Scheduler scheduler,
+                                       ArticleAutomationDrafts drafts, String releaseRef) {
+        this(workflow, agents, skills, null, contexts, actors, scheduler, drafts, releaseRef,
+                java.util.Objects.requireNonNull(queries));
+    }
+
     public ArticleAutomationController(WorkflowRuntime workflow, ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
                                        ArticleWritingService writing, ArticleAiExecutionContext contexts, ArticleActorResolver actors,
                                        Scheduler scheduler, ArticleAutomationDrafts drafts, String releaseRef) {
         this(workflow, agents, skills, writing, contexts, actors, scheduler, drafts, releaseRef, null);
     }
 
-    public ArticleAutomationController(WorkflowRuntime workflow, ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
+    private ArticleAutomationController(WorkflowRuntime workflow, ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
                                        ArticleWritingService writing, ArticleAiExecutionContext contexts, ArticleActorResolver actors,
                                        Scheduler scheduler, ArticleAutomationDrafts drafts, String releaseRef, ArticleWritingQueries queries) {
         this.workflow = workflow;

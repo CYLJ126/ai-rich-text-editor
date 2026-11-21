@@ -5669,7 +5669,7 @@ class R2dbcMySqlIT {
 
     private void verifyArticleAutomationDraft(TrustedActor actor, Authentication auth, ArticleWriting.Target target,
                                                ResourceVersionRef source, R2dbcArticleAiOperations operations) {
-        var drafts = new com.arte.article.application.ArticleAutomationDrafts(null, null, null, null, null, operations);
+        var drafts = new com.arte.article.application.ArticleAutomationDrafts(operations);
         var limit = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
         var intent = new Automation.Start(Automation.Kind.DRAFTING, null, source, List.of(source),
                 new DefinitionRef("capability", RUN, "1"), new DefinitionRef("binding", RUN, "1"), RUN + "-draft-budget", limit,

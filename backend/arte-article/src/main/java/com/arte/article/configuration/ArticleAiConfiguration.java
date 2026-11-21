@@ -13,9 +13,6 @@ import com.arte.ainew.application.entry.ChatCommandService;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.spi.auth.ToolManagementAccess;
 import com.arte.article.application.*;
-import com.arte.article.infrastructure.ArticleAiStore;
-import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleRevisionCommands;
@@ -23,16 +20,7 @@ import com.arte.article.transport.ArticleAiController;
 import com.arte.article.transport.ArticleAutomationController;
 import com.arte.article.transport.ArticleKnowledgeController;
 import com.arte.article.transport.ArticleKnowledgeMcpTools;
-import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.application.platform.CurrentPrincipalResolver;
-import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.pojo.reference.DefinitionRef;
-import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.CommandReceiptStore;
-import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
-import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -42,7 +30,6 @@ import org.springframework.context.annotation.Import;
 import reactor.core.scheduler.Scheduler;
 import tools.jackson.databind.node.JsonNodeFactory;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
@@ -160,67 +147,35 @@ class ArticleAiConfiguration {
     }
 
     @Bean
-    ArticleAiStore articleAiStore(ArticlePersistenceContext persistence,
-                                  ObjectProvider<ArticleAiService.ReactiveOperations> reactiveOperations,
-                                  ObjectProvider<ArticleAiAdoptionService.ReactiveAdoptions> reactiveAdoptions) {
-        return new ArticleAiStore(persistence, reactiveOperations.getIfAvailable() == null || reactiveAdoptions.getIfAvailable() == null);
-    }
-
-    @Bean
-    ArticleAiService articleAiService(ArticleAiStore store, ArticleJdbcStore articles, ArticleWritingService writing,
-                                      @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                      WorkspaceWriteGuard guard, ArticlePersistenceContext persistence, ArticleAiExecutionContext contexts,
+    ArticleAiService articleAiService(ArticleAiService.ReactiveOperations operations, ArticleAiExecutionContext contexts,
                                       ConversationService conversations, ChatService chat, AiActionService actions, BindingManager bindings,
                                       ExecutionReceiptService receipts, ExecutionControl execution, ExecutionEventService events,
-                                      ContextService snapshots, NewAiProperties properties, ObjectProvider<ArticleCollectionService> collections,
-                                      ObjectProvider<ArticleGovernanceService> governance, ObjectProvider<PreparedActionService> prepared,
-                                      ObjectProvider<ArticleAiService.ReactiveOperations> reactiveOperations,
-                                      ObjectProvider<ArticleAiContextAdapter.ReactiveSources> reactiveSources,
-                                      ListableBeanFactory beans, ArticleAiContextAdapter sources) {
-        var operations = reactiveOperations.getIfAvailable();
-        var service = new ArticleAiService(store, articles, writing, authorization, guard, persistence.transactions(), contexts,
-                conversations, chat, actions, bindings, receipts, execution, events, snapshots, properties, Clock.systemUTC(),
-                operations == null ? collections.getIfAvailable() : null,
-                operations == null ? governance.getIfAvailable() : null).reactiveOperations(operations);
+                                      ContextService snapshots, NewAiProperties properties, ObjectProvider<PreparedActionService> prepared,
+                                      ArticleAiContextAdapter sources) {
+        var service = new ArticleAiService(operations, contexts, conversations, chat, actions, bindings, receipts, execution,
+                events, snapshots, properties, Clock.systemUTC());
         var action = prepared.getIfAvailable();
-        if (action == null) return service;
-        if ((operations == null || reactiveSources.getIfAvailable() == null)
-                && persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class)) {
-            throw new IllegalStateException("Prepared article actions require a shared DataSource");
-        }
-        return service.preparedActions(action).templateTrials(sources);
+        return action == null ? service : service.preparedActions(action).templateTrials(sources);
     }
 
     @Bean
-    ArticleAiAdoptionService articleAiAdoptionService(ArticleAiService ai, ArticleAiStore store, ArticleWritingService writing, ArticleJdbcStore articles,
-                                                      ArticleDocumentCodec codec, ArticleAiContextAdapter sources,
-                                                      @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                      WorkspaceWriteGuard guard, ArticlePersistenceContext persistence,
-                                                      IdentityProvider identities, CommandReceiptStore receipts, PlatformIdGenerator ids,
-                                                      ObjectProvider<com.arte.ainew.api.entry.ChatResultEvidenceService> chatResults,
+    ArticleAiAdoptionService articleAiAdoptionService(ArticleAiService ai, ArticleAiAdoptionService.ReactiveAdoptions adoptions,
+                                                      ObjectProvider<ChatResultEvidenceService> chatResults,
                                                       ObjectProvider<ChatCommandService> chatCommands,
-                                                      ObjectProvider<ArticleAiAdoptionService.ReactiveAdoptions> sectionSummaries,
                                                       @org.springframework.beans.factory.annotation.Value("${arte.article.ai-chat-proposal.enabled:false}") boolean publicChat) {
-        JdbcTransactionRunner tx = persistence.transactions();
-        DefaultCommandExecutor commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, Clock.systemUTC());
-        var adoption = new ArticleAiAdoptionService(ai, store, writing, articles, codec, sources, authorization, guard, tx, commands, receipts)
-                .reactiveAdoptions(sectionSummaries.getIfAvailable());
+        var adoption = new ArticleAiAdoptionService(ai, adoptions);
         return publicChat && chatCommands.getIfAvailable() != null ? adoption.publicChat(chatResults.getObject(), Clock.systemUTC()) : adoption;
     }
 
     @Bean
     ArticleAiController articleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors,
                                             ObjectProvider<ChatCommandService> commands, ObjectProvider<ToolManagementAccess> tools,
-                                            ObjectProvider<ArticleAiService.ReactiveOperations> reactiveOperations,
-                                            ArticlePersistenceContext persistence, NewAiProperties properties, ListableBeanFactory beans,
                                             @org.springframework.beans.factory.annotation.Value("${arte.article.ai-chat-proposal.enabled:false}") boolean enabled) {
         if (!enabled) return new ArticleAiController(service, adoption, actors);
         var chatCommands = commands.getIfAvailable();
         if (chatCommands == null) return new ArticleAiController(service, adoption, actors);
-        if (chatCommands.supportsReactiveLinkedCreation()) {
-            reactiveOperations.getObject();
-        } else if (persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class)) {
-            throw new IllegalStateException("Article AI directory and conversation initialization require a shared DataSource");
+        if (!chatCommands.supportsReactiveLinkedCreation()) {
+            throw new IllegalStateException("Article AI directory and conversation initialization require reactive linked creation");
         }
         return new ArticleAiController(service, adoption, actors, chatCommands, tools.getIfAvailable());
     }
@@ -228,14 +183,12 @@ class ArticleAiConfiguration {
     @Bean
     @ConditionalOnProperty(name = {"arte.article.automation.enabled", "arte.ai-new.automation.enabled"}, havingValue = "true")
     ArticleAutomationController articleAutomationController(WorkflowRuntime workflow, ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
-                                                            ArticleWritingService writing, ArticleAiExecutionContext contexts, ArticleActorResolver actors,
-                                                            @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, ArticleAiContextAdapter sources,
-                                                            ArticleJdbcStore articles, WorkspaceWriteGuard guard, ArticlePersistenceContext persistence,
-                                                            ObjectProvider<ArticleWritingQueries> queries, ObjectProvider<ArticleAutomationDrafts.ReactiveWrite> draftWrites,
+                                                            ArticleAiExecutionContext contexts, ArticleActorResolver actors,
+                                                            @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
+                                                            ArticleWritingQueries queries, ArticleAutomationDrafts.ReactiveWrite draftWrites,
                                                             NewAiProperties properties) {
-        return new ArticleAutomationController(workflow, agents, skills, writing, contexts, actors, scheduler,
-                new ArticleAutomationDrafts(writing, sources, articles, guard, persistence.transactions(), draftWrites.getIfAvailable()),
-                properties.releaseRef(), queries.getIfAvailable());
+        return new ArticleAutomationController(queries, workflow, agents, skills, contexts, actors, scheduler,
+                new ArticleAutomationDrafts(draftWrites), properties.releaseRef());
     }
 
     @Bean
