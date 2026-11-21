@@ -9,6 +9,7 @@ import com.arte.ainew.web.response.ChatConfigurationResponse;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
+import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -46,10 +47,10 @@ public class NewAiConfigurationController {
     }
 
     @PostMapping("/discoverChatOptions")
-    public Mono<ResultContext<ChatConfigurationResponse>> discoverChatOptions(
+    public Mono<ResultContext<ChatConfigurationResponse>> discoverChatOptions(Authentication authentication,
             @Valid @RequestBody ConfigurationRequests.DiscoverChatOptions request, Locale locale) {
         // 必须在 MVC 请求线程捕获身份；不需要预算引用或幂等键。
-        return httpContext.read(request.scope(), Set.of(AdmissionAuthorization.INVOKE), queryTimeout, true,
+        return httpContext.read(authentication, request.scope(), Set.of(AdmissionAuthorization.INVOKE), queryTimeout, true,
                         context -> configurations.discover(context, Boolean.TRUE.equals(request.includeUnpreparedModels())))
                 .map(options -> ResultContext.success(ChatConfigurationResponse.from(options), ResultCodeEnum.SUCCESS, locale));
     }

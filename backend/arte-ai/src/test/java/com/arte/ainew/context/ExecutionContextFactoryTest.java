@@ -41,7 +41,7 @@ public class ExecutionContextFactoryTest {
     public void capturesMvcIdentityBeforeThreadSwitchAndDoesNotRetainCredentials() {
         var factory = factory();
         SecurityContextHolder.getContext().setAuthentication(authentication("alice"));
-        Mono<ExecutionContext> pending = factory.createCurrent(request);
+        Mono<ExecutionContext> pending = factory.create(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request);
         SecurityContextHolder.clearContext();
         var context = pending.subscribeOn(Schedulers.parallel()).block(Duration.ofSeconds(5));
         assertNotNull(context);

@@ -737,7 +737,13 @@ public class RegenerationReconciliationIntegrationTest {
         return org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
                         new com.arte.ainew.web.controller.NewAiReconciliationController(manual, http, properties.deployment()),
                         new com.arte.ainew.web.controller.NewAiChatController(first.chat, first.catalog, http, properties.deployment()))
-                .setControllerAdvice(new com.arte.ainew.web.ConversationExceptionHandler()).setValidator(validator).build();
+                .setControllerAdvice(new com.arte.ainew.web.ConversationExceptionHandler()).setValidator(validator)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
     }
 
     private tools.jackson.databind.JsonNode http(org.springframework.test.web.servlet.MockMvc mvc, String path, Map<String, ?> body, String key, int status) throws Exception {

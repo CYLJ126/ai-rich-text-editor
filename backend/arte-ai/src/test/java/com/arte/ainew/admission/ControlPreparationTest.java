@@ -103,7 +103,7 @@ public class ControlPreparationTest {
     public void onePreparationIsSharedAcrossThreadsAndNestedServicesButNotSubscriptions() {
         login("alice");
         var saved = new AtomicReference<ExecutionContext>();
-        var operation = factory.prepareCurrent(request(), context -> {
+        var operation = factory.prepare(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request(), context -> {
             saved.set(context);
             return authorization.prepare(context, AdmissionFixture.REGULAR, false, current ->
                     catalog.resolve(AdmissionFixture.BINDING, AdmissionFixture.CAP, current)
@@ -128,19 +128,19 @@ public class ControlPreparationTest {
     @Test
     public void finalAdmissionAndSendAndRequireWriteBypassEarlierPreparation() {
         login("alice");
-        factory.prepareCurrent(request(), context -> {
+        factory.prepare(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request(), context -> {
             source.revoked = true;
             return authorization.prepare(context, AdmissionFixture.REGULAR, true, Mono::just);
         }).as(value -> assertDenied(value));
         assertEquals(1, source.configurations.get());
         source.revoked = false;
-        factory.prepareCurrent(request(), context -> {
+        factory.prepare(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request(), context -> {
             source.revoked = true;
             return catalog.resolveCurrentConnection(AdmissionFixture.CONNECTION, context);
         }).as(value -> assertDenied(value));
         assertEquals(2, source.configurations.get());
         source.revoked = false;
-        factory.prepareCurrent(request(), context -> {
+        factory.prepare(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request(), context -> {
             source.revoked = true;
             return authorization.requireWrite(context, AdmissionAuthorization.INVOKE);
         }).as(value -> assertDenied(value));
@@ -155,10 +155,10 @@ public class ControlPreparationTest {
     @Test
     public void otherExecutionsAndReadSnapshotsCannotPrepareWrites() {
         login("alice");
-        assertThrows(AccessDeniedException.class, () -> factory.prepareCurrent(request(), context ->
+        assertThrows(AccessDeniedException.class, () -> factory.prepare(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request(), context ->
                         catalog.configuration(context.child("other", context.deadline(), context.authorization().scopes(), null)))
                 .block(Duration.ofSeconds(5)));
-        assertThrows(IllegalStateException.class, () -> factory.readCurrent(request(), true, context ->
+        assertThrows(IllegalStateException.class, () -> factory.read(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request(), true, context ->
                         authorization.prepare(context, Set.of(AdmissionAuthorization.INVOKE), false, Mono::just))
                 .block(Duration.ofSeconds(5)));
         assertEquals(0, source.configurations.get());
@@ -167,7 +167,7 @@ public class ControlPreparationTest {
     @Test
     public void finalSendRejectsChangedBindingEvenWhenTheConnectionIsStillAllowed() {
         login("alice");
-        assertThrows(com.arte.ainew.application.support.AdmissionException.class, () -> factory.prepareCurrent(request(), context -> {
+        assertThrows(com.arte.ainew.application.support.AdmissionException.class, () -> factory.prepare(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request(), context -> {
             var binding = source.properties.bindings().getFirst();
             var changed = new com.arte.ainew.pojo.control.ResolvedBinding(binding.definition(), binding.capability(),
                     binding.connection(), "changed-model", binding.contextWindowTokens(), binding.rate());

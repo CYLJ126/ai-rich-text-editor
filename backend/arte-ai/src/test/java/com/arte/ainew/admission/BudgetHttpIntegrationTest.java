@@ -91,7 +91,13 @@ public class BudgetHttpIntegrationTest {
         var authorization = TestAuthorizations.create(resolver, properties, clock);
         var service = new BudgetAccountQueryService(new TestControlCatalog(properties, authorization, clock).readAdapter(), authorization, fixture.executions);
         mvc = standaloneSetup(new NewAiBudgetController(service, new NewAiHttpContext(new ExecutionContextFactory(resolver, clock), properties.deployment()), properties.deployment()))
-                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000).build();
+                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
     }
 
     @AfterEach
@@ -331,7 +337,7 @@ public class BudgetHttpIntegrationTest {
         var pending = mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(query("alice-budget")))).andReturn();
         SecurityContextHolder.clearContext();
         assertEquals("alice-budget", finish(pending, 200).path("data").path("budgetRef").asString());
-        var method = NewAiBudgetController.class.getMethod("getBudget", BudgetRequests.Query.class, Locale.class);
+        var method = NewAiBudgetController.class.getMethod("getBudget", org.springframework.security.core.Authentication.class, BudgetRequests.Query.class, Locale.class);
         var authorization = AnnotatedElementUtils.findMergedAnnotation(method, PreAuthorize.class);
         if (authorization == null) {
             authorization = AnnotatedElementUtils.findMergedAnnotation(NewAiBudgetController.class, PreAuthorize.class);

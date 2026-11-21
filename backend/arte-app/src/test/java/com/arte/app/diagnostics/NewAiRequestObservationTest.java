@@ -210,7 +210,7 @@ public class NewAiRequestObservationTest {
         @PostMapping(value = "/ai-new/probe", produces = MediaType.TEXT_PLAIN_VALUE)
         Mono<String> probe() {
             var request = new ExecutionContextRequest("tenant", "workspace", Set.of("read"), Duration.ofSeconds(10), RequestObservation.currentTraceId(), null, null, null);
-            return RequestObservation.observe(factory.createCurrent(request).flatMap(context -> Mono.delay(Duration.ofMillis(25))
+            return RequestObservation.observe(factory.create(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request).flatMap(context -> Mono.delay(Duration.ofMillis(25))
                     .flatMap(ignored -> Mono.fromCallable(() -> {
                         read();
                         return context.traceId();
@@ -220,7 +220,7 @@ public class NewAiRequestObservationTest {
         @PostMapping(value = "/ai-new/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
         Mono<org.springframework.http.ResponseEntity<reactor.core.publisher.Flux<org.springframework.http.codec.ServerSentEvent<String>>>> stream() {
             var request = new ExecutionContextRequest("tenant", "workspace", Set.of("read"), Duration.ofSeconds(10), RequestObservation.currentTraceId(), null, null, null);
-            return RequestObservation.observe(factory.createCurrent(request).map(context -> {
+            return RequestObservation.observe(factory.create(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request).map(context -> {
                 var body = reactor.core.publisher.Flux.range(1, 2).delayElements(Duration.ofMillis(25))
                         .concatMap(ignored -> Mono.fromCallable(() -> {
                             read();

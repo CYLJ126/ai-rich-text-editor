@@ -58,7 +58,13 @@ public class ToolChatHttpTest {
         var controller = new NewAiToolChatController(c.queries, new NewAiHttpContext(factory, properties.deployment()), properties.deployment());
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
-        mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).build();
+        mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
         SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("user", "unused", List.of()));
     }
 

@@ -10,6 +10,7 @@ import com.arte.ainew.web.request.ToolObservationRequests;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
+import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -47,17 +48,17 @@ public class NewAiToolObservationController {
     }
 
     @PostMapping("/listExecutions")
-    public Mono<ResultContext<ToolObservation.Page>> list(@Valid @RequestBody ToolObservationRequests.Query request, Locale locale) {
-        return contexts.read(new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()), Set.of(AdmissionAuthorization.READ), timeout,
+    public Mono<ResultContext<ToolObservation.Page>> list(Authentication authentication, @Valid @RequestBody ToolObservationRequests.Query request, Locale locale) {
+        return contexts.read(authentication, new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()), Set.of(AdmissionAuthorization.READ), timeout,
                         false, context -> service.list(request.value(), request.cursor(), request.limit() == null ? 10 : request.limit(), context))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getStatistics")
-    public Mono<ResultContext<ToolObservation.Statistics>> statistics(@Valid @RequestBody ToolObservationRequests.Query request, Locale locale) {
+    public Mono<ResultContext<ToolObservation.Statistics>> statistics(Authentication authentication, @Valid @RequestBody ToolObservationRequests.Query request, Locale locale) {
         if (request.cursor() != null || request.limit() != null)
             throw new IllegalArgumentException("Statistics does not accept pagination");
-        return contexts.read(new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()), Set.of(AdmissionAuthorization.READ), timeout,
+        return contexts.read(authentication, new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()), Set.of(AdmissionAuthorization.READ), timeout,
                 false, context -> service.statistics(request.value(), context)).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 }

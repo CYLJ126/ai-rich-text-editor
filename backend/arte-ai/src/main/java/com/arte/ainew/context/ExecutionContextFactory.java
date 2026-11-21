@@ -14,7 +14,6 @@ import org.springframework.security.authentication.AuthenticationCredentialsNotF
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
-import org.springframework.security.core.context.SecurityContextHolder;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
@@ -34,8 +33,7 @@ import java.util.function.Function;
  * 显式注入权威授权解析器，不自动注册或修改旧认证链路。
  * <p>
  * <ol>
- *     <li>MVC 身份在方法调用时捕获；</li>
- *     <li>WebFlux 身份在订阅时从响应式 SecurityContext 读取；</li>
+ *     <li>支持入口已经提供的身份，以及订阅时从响应式 SecurityContext 提取身份；</li>
  *     <li>不保存 Authentication 或在线用户对象；</li>
  *     <li>无身份、空解析结果或范围不一致均拒绝。</li>
  * * </ol>
@@ -51,29 +49,6 @@ public final class ExecutionContextFactory {
     public ExecutionContextFactory(ExecutionAuthorizationResolver authorizationResolver, Clock clock) {
         this.authorizationResolver = Objects.requireNonNull(authorizationResolver, "authorizationResolver");
         this.clock = Objects.requireNonNull(clock, "clock");
-    }
-
-    /**
-     * 必须在 MVC 请求线程中调用，不能将 SecurityContextHolder 读取延迟到异步线程。
-     */
-    public Mono<ExecutionContext> createCurrent(ExecutionContextRequest request) {
-        return create(SecurityContextHolder.getContext().getAuthentication(), request);
-    }
-
-    /**
-     * 捕获已认证的 MVC 身份，并在每次订阅时为操作准备一次当前资格和配置。
-     * <p>
-     * 必须在 MVC 请求线程调用。延迟执行的操作仅保留捕获的名称，不持有可变认证对象。
-     * 支持准备能力的解析器一次提供当前资格和配置；其他解析器使用普通上下文创建流程。
-     * 每次订阅均取得新的准备结果，请求超时覆盖整个操作。
-     *
-     * @param request 请求的租户、工作空间、权限上限、超时和执行引用
-     * @param work    使用已验证执行上下文执行的操作
-     * @param <T>     操作结果类型
-     * @return 操作结果，或认证、授权、准备、超时错误
-     */
-    public <T> Mono<T> prepareCurrent(ExecutionContextRequest request, Function<ExecutionContext, Mono<T>> work) {
-        return prepare(SecurityContextHolder.getContext().getAuthentication(), request, work);
     }
 
     /**
@@ -110,13 +85,6 @@ public final class ExecutionContextFactory {
     }
 
     /**
-     * MVC 身份仍在调用时捕获；快照按订阅创建，数据库读取完成后才进入本次只读操作。
-     */
-    public <T> Mono<T> readCurrent(ExecutionContextRequest request, boolean includeConfiguration, Function<ExecutionContext, Mono<T>> work) {
-        return read(SecurityContextHolder.getContext().getAuthentication(), request, includeConfiguration, work);
-    }
-
-    /**
      * 从可信入口捕获的认证身份准备一次只读操作。
      */
     public <T> Mono<T> read(Authentication captured, ExecutionContextRequest request, boolean includeConfiguration,
@@ -127,7 +95,7 @@ public final class ExecutionContextFactory {
         if (captured == null || !captured.isAuthenticated() || captured instanceof AnonymousAuthenticationToken) {
             return create(captured, request).flatMap(work);
         }
-        // 与 create 一样，只复制请求线程验证后的名称，订阅闭包不持有在线用户或 Authentication。
+        // 与 create 一样，只复制入口验证后的名称，订阅闭包不持有在线用户或 Authentication。
         String name = captured.getName();
         if (name == null || name.isBlank()) {
             return Mono.error(new AuthenticationCredentialsNotFoundException("Authenticated identity is required"));

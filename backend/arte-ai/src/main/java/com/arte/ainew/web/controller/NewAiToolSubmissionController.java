@@ -12,6 +12,7 @@ import com.arte.ainew.web.response.ToolInvocationPreviewResponse;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
+import org.springframework.security.core.Authentication;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
@@ -51,28 +52,28 @@ public class NewAiToolSubmissionController {
     }
 
     @PostMapping("/availableToolBudgets")
-    public Mono<ResultContext<ToolBudgets>> available(@Valid @RequestBody ToolInvocationRequests.Budgets request, Locale locale) {
-        return contexts.read(new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()),
+    public Mono<ResultContext<ToolBudgets>> available(Authentication authentication, @Valid @RequestBody ToolInvocationRequests.Budgets request, Locale locale) {
+        return contexts.read(authentication, new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()),
                         Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), timeout, true,
                         current -> service().availableBudgets(request.bindingId(), request.activeBinding(), current))
                 .map(value -> ResultContext.success(new ToolBudgets(value.price(), value.accounts().stream().map(com.arte.ainew.web.response.BudgetAccountResponse::from).toList()), ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/previewInvocation")
-    public Mono<ResultContext<ToolInvocationPreviewResponse>> preview(@Valid @RequestBody ToolInvocationRequests.Preview request, Locale locale) {
+    public Mono<ResultContext<ToolInvocationPreviewResponse>> preview(Authentication authentication, @Valid @RequestBody ToolInvocationRequests.Preview request, Locale locale) {
         var input = request.input().value();
-        return contexts.read(new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()),
+        return contexts.read(authentication, new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()),
                         Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), requestTimeout(input.requestedTimeout()), input.budgetRef() != null, "preview",
                         context -> service().previewPlan(input, context))
                 .map(value -> ResultContext.success(ToolInvocationPreviewResponse.from(value), ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/invokeTool")
-    public Mono<ResponseEntity<ResultContext<AcceptedExecution>>> submit(@Valid @RequestBody ToolInvocationRequests.Submit request,
+    public Mono<ResponseEntity<ResultContext<AcceptedExecution>>> submit(Authentication authentication, @Valid @RequestBody ToolInvocationRequests.Submit request,
                                                                          @RequestHeader("Idempotency-Key") String key, Locale locale) {
         ContractChecks.id(key, "Idempotency-Key");
         var input = request.input().value();
-        return contexts.read(new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()),
+        return contexts.read(authentication, new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()),
                         Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), requestTimeout(input.requestedTimeout()), input.budgetRef() != null, key,
                         context -> service().submit(input, request.expectedPlanDigest(), context))
                 .map(value -> ResponseEntity.accepted().body(ResultContext.success(value, ResultCodeEnum.SUCCESS, locale)));

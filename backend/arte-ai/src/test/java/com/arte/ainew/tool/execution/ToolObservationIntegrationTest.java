@@ -126,7 +126,13 @@ public class ToolObservationIntegrationTest {
 
         MockMvc mvc() {
             return standaloneSetup(new NewAiToolObservationController(service, new NewAiHttpContext(new ExecutionContextFactory(resolver, f.clock), properties.deployment()), properties.deployment()))
-                    .setControllerAdvice(new ConversationExceptionHandler()).setAsyncRequestTimeout(20_000).build();
+                    .setControllerAdvice(new ConversationExceptionHandler()).setAsyncRequestTimeout(20_000)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
         }
 
         public void close() throws Exception {
@@ -533,10 +539,10 @@ public class ToolObservationIntegrationTest {
             SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of()));
             var contexts = new NewAiHttpContext(new ExecutionContextFactory(r.resolver, r.f.clock), r.properties.deployment());
             var scope = new com.arte.ainew.web.request.ConversationRequests.Scope("tenant", "workspace");
-            assertThrows(AccessDeniedException.class, () -> contexts.read(scope, Set.of(AdmissionAuthorization.READ), Duration.ofSeconds(10), false,
+            assertThrows(AccessDeniedException.class, () -> contexts.read(SecurityContextHolder.getContext().getAuthentication(), scope, Set.of(AdmissionAuthorization.READ), Duration.ofSeconds(10), false,
                     context -> r.service.list(r.query(), null, 10, context)).block(WAIT));
             r.global.set(true);
-            assertThrows(AccessDeniedException.class, () -> contexts.read(scope, Set.of(AdmissionAuthorization.READ), Duration.ofSeconds(10), false,
+            assertThrows(AccessDeniedException.class, () -> contexts.read(SecurityContextHolder.getContext().getAuthentication(), scope, Set.of(AdmissionAuthorization.READ), Duration.ofSeconds(10), false,
                     context -> r.service.statistics(r.query(), context)).block(WAIT));
             assertEquals(4, r.snapshotReads.get());
             assertEquals(0, r.writeResolves.get());

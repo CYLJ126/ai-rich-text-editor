@@ -12,6 +12,7 @@ import com.arte.ainew.web.request.InvocationRequests;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
+import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -49,10 +50,10 @@ public class NewAiToolInvocationController {
     }
 
     @PostMapping("/cancelToolInvocation")
-    public Mono<ResponseEntity<ResultContext<ControlReceipt>>> cancel(@Valid @RequestBody InvocationRequests.ToolCancel request,
+    public Mono<ResponseEntity<ResultContext<ControlReceipt>>> cancel(Authentication authentication, @Valid @RequestBody InvocationRequests.ToolCancel request,
                                                                       @RequestHeader("Idempotency-Key") String key, Locale locale) {
         ContractChecks.id(key, "Idempotency-Key");
-        return contexts.create(new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()),
+        return contexts.create(authentication, new ConversationRequests.Scope(request.scope().tenantId(), request.scope().workspaceId()),
                         Set.of(AdmissionAuthorization.READ), timeout, null, key)
                 .flatMap(context -> control.request(new ExecutionControlRequest(context.executionId(), request.invocationId(), key,
                         ControlReceipt.Command.CANCEL), context)).map(receipt -> ResponseEntity.status(receipt.outcome() == ControlReceipt.Outcome.ACCEPTED ? 202 : 200)

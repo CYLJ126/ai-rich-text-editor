@@ -9,6 +9,7 @@ import com.arte.ainew.web.response.BudgetAccountResponse;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
+import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -45,10 +46,10 @@ public class NewAiBudgetController {
     }
 
     @PostMapping("/getBudget")
-    public Mono<ResultContext<BudgetAccountResponse>> getBudget(
+    public Mono<ResultContext<BudgetAccountResponse>> getBudget(Authentication authentication,
             @Valid @RequestBody BudgetRequests.Query request, Locale locale) {
         // 在请求线程捕获真实身份；读取不需要预算管理权限或幂等键。
-        return httpContext.read(request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, true,
+        return httpContext.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, true,
                         context -> budgetQueryService.view(request.budgetRef(), context))
                 .map(account -> ResultContext.success(BudgetAccountResponse.from(account.account(), account.handling()), ResultCodeEnum.SUCCESS, locale));
     }

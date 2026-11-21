@@ -181,7 +181,13 @@ public class InvocationHttpIntegrationTest {
                 new NewAiConversationController(fixture.conversations, new ConversationHttpContext(http, properties.deployment())),
                 new NewAiChatController(fixture.chat, fixture.catalog, http, properties.deployment()),
                 new NewAiInvocationController(new DefaultExecutionControl(authorization, fixture.executions, fixture.coordinator), eventService, http, properties.deployment(), new InvocationBudgetStatusResolver(fixture.executions, fixture.executions), new com.arte.ainew.application.conversation.ConversationExecutionPolicy(fixture.executions)))
-                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000).build();
+                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
     }
 
     @AfterEach
@@ -1269,7 +1275,7 @@ public class InvocationHttpIntegrationTest {
         assertEquals(id, finish(pending, 200).path("data").path("invocationId").asString());
         for (var name : List.of("getInvocationStatus", "getInvocationResult", "invocationEvent")) {
             var requestClass = name.equals("invocationEvent") ? InvocationRequests.Replay.class : InvocationRequests.Query.class;
-            var method = NewAiInvocationController.class.getMethod(name, requestClass, Locale.class);
+            var method = NewAiInvocationController.class.getMethod(name, org.springframework.security.core.Authentication.class, requestClass, Locale.class);
             var authorization = AnnotatedElementUtils.findMergedAnnotation(method, PreAuthorize.class);
             if (authorization == null) {
                 authorization = AnnotatedElementUtils.findMergedAnnotation(NewAiInvocationController.class, PreAuthorize.class);

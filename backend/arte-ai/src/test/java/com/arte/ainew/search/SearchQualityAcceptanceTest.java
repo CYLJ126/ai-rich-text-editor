@@ -129,7 +129,13 @@ public class SearchQualityAcceptanceTest {
         mvc = MockMvcBuilders.standaloneSetup(new NewAiConversationSearchController(service, http, props.deployment()),
                         new NewAiConversationController(conversations, new ConversationHttpContext(http, props.deployment())),
                         new NewAiInvocationController(null, events, http, props.deployment(), null, new com.arte.ainew.application.conversation.ConversationExecutionPolicy(store)))
-                .setControllerAdvice(new ConversationExceptionHandler()).build();
+                .setControllerAdvice(new ConversationExceptionHandler())
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
         corpus = json.readTree(new ClassPathResource("search-s5/corpus.json").getInputStream());
         started = System.currentTimeMillis();
         report.put("startedAt", Instant.now().toString());

@@ -22,6 +22,7 @@ import com.arte.ainew.web.response.ChatAcceptedResponse;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
+import org.springframework.security.core.Authentication;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -85,14 +86,14 @@ public class NewAiChatController {
 
     @PostMapping("/turnsForChat")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public Mono<ResultContext<ChatAcceptedResponse>> turnsForChat(
+    public Mono<ResultContext<ChatAcceptedResponse>> turnsForChat(Authentication authentication,
             @Valid @RequestBody ChatRequests.Submit request,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             Locale locale) {
         long started = System.nanoTime();
         var timeout = Duration.ofSeconds(request.timeoutSeconds());
         // 创建执行上下文 → 解析绑定 → 提交请求
-        return httpContext.prepare(request.scope(), Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ),
+        return httpContext.prepare(authentication, request.scope(), Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ),
                         timeout, request.budgetRef(), idempotencyKey,
                         executionContext -> bindingManager.resolve(request.binding(), request.capability(), executionContext)
                         .flatMap(binding -> chatService.submit(chatRequest(request, binding, executionContext, timeout), executionContext)
@@ -114,11 +115,11 @@ public class NewAiChatController {
 
     @PostMapping("/regenerate")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public Mono<ResultContext<com.arte.ainew.common.execution.AcceptedExecution>> regenerate(
+    public Mono<ResultContext<com.arte.ainew.common.execution.AcceptedExecution>> regenerate(Authentication authentication,
             @Valid @RequestBody ChatRequests.Regenerate request,
             @RequestHeader("Idempotency-Key") String idempotencyKey, Locale locale) {
         var timeout = Duration.ofSeconds(request.timeoutSeconds());
-        return httpContext.create(request.scope(), Set.of(AdmissionAuthorization.INVOKE,
+        return httpContext.create(authentication, request.scope(), Set.of(AdmissionAuthorization.INVOKE,
                         AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ), timeout, null, idempotencyKey)
                 .flatMap(context -> chatService.regenerate(new EntryRequests.Regenerate(request.originalInvocationId(),
                         request.expectedConversationVersion(), new ExecutionOptions(context.deadline(), maxAttempts(),

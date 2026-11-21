@@ -4,6 +4,7 @@ import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.web.request.ConversationRequests;
+import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -12,7 +13,7 @@ import java.time.Duration;
 import java.util.Set;
 
 /**
- * 在 MVC 请求线程捕获真实 Authentication；后台线程只使用已解析上下文。
+ * 从 HTTP 入口接收 Authentication，创建会话操作所需的执行上下文。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/7 15:38 ✾
@@ -29,15 +30,15 @@ public final class ConversationHttpContext {
         this.properties = properties;
     }
 
-    public <T> Mono<T> read(ConversationRequests.Scope scope, java.util.function.Function<ExecutionContext, Mono<T>> work) {
+    public <T> Mono<T> read(Authentication authentication, ConversationRequests.Scope scope, java.util.function.Function<ExecutionContext, Mono<T>> work) {
         var timeout = Duration.ofSeconds(30).compareTo(properties.limits().maximumTimeout()) <= 0
                 ? Duration.ofSeconds(30) : properties.limits().maximumTimeout();
-        return httpContext.read(scope, Set.of(AdmissionAuthorization.CONVERSATION), timeout, false, work);
+        return httpContext.read(authentication, scope, Set.of(AdmissionAuthorization.CONVERSATION), timeout, false, work);
     }
 
-    public Mono<ExecutionContext> create(ConversationRequests.Scope scope, String idempotencyKey) {
+    public Mono<ExecutionContext> create(Authentication authentication, ConversationRequests.Scope scope, String idempotencyKey) {
         var timeout = Duration.ofSeconds(30).compareTo(properties.limits().maximumTimeout()) <= 0
                 ? Duration.ofSeconds(30) : properties.limits().maximumTimeout();
-        return httpContext.create(scope, Set.of(AdmissionAuthorization.CONVERSATION), timeout, null, idempotencyKey);
+        return httpContext.create(authentication, scope, Set.of(AdmissionAuthorization.CONVERSATION), timeout, null, idempotencyKey);
     }
 }

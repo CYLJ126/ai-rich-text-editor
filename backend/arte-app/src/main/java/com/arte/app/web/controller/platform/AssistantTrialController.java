@@ -18,6 +18,7 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.reference.DefinitionRef;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -74,15 +75,15 @@ public class AssistantTrialController {
     }
 
     @PostMapping("/listAssistantTrials")
-    public Mono<ResultContext<Page<TrialHistory>>> listAssistantTrials(@Valid @RequestBody HistoryRequest request, Locale locale) {
-        return http.read(request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
+    public Mono<ResultContext<Page<TrialHistory>>> listAssistantTrials(Authentication authentication, @Valid @RequestBody HistoryRequest request, Locale locale) {
+        return http.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
                         context -> trialStore.trialHistory(context, request.assistantId(), request.cursor(), request.limit()))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getConversationAssistant")
-    public Mono<ResultContext<ConversationAssistant>> getConversationAssistant(@Valid @RequestBody ConversationRequests.Find request, Locale locale) {
-        return http.read(request.scope(), Set.of(AdmissionAuthorization.CONVERSATION), queryTimeout, false,
+    public Mono<ResultContext<ConversationAssistant>> getConversationAssistant(Authentication authentication, @Valid @RequestBody ConversationRequests.Find request, Locale locale) {
+        return http.read(authentication, request.scope(), Set.of(AdmissionAuthorization.CONVERSATION), queryTimeout, false,
                         context -> conversations.find(request.conversationId(), context)
                                 .flatMap(value -> trialStore.conversationAssistant(context, value.chatProfile())))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale))
@@ -90,9 +91,9 @@ public class AssistantTrialController {
     }
 
     @PostMapping("/getInvocationAssistant")
-    public Mono<ResultContext<AssistantTrialService.ExecutionAssistant>> getInvocationAssistant(
+    public Mono<ResultContext<AssistantTrialService.ExecutionAssistant>> getInvocationAssistant(Authentication authentication,
             @Valid @RequestBody com.arte.ainew.web.request.InvocationRequests.Query request, Locale locale) {
-        return http.read(request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
+        return http.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
                         context -> trials.executionAssistant(request.invocationId(), context))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale))
                 .switchIfEmpty(Mono.fromSupplier(() -> ResultContext.success(null, ResultCodeEnum.SUCCESS, locale)));
@@ -100,12 +101,12 @@ public class AssistantTrialController {
 
     @PostMapping("/trialAssistantDraft")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public Mono<ResultContext<AcceptedTrial>> trialAssistantDraft(@Valid @RequestBody Request request,
+    public Mono<ResultContext<AcceptedTrial>> trialAssistantDraft(Authentication authentication, @Valid @RequestBody Request request,
                                                                   @RequestHeader("Idempotency-Key") String key, Locale locale) {
         var timeout = Duration.ofSeconds(request.timeoutSeconds());
         var input = new AssistantTrialService.Request(request.assistantId(), request.draftRevision(), request.text(),
                 request.capability(), request.binding(), request.maxInputTokens(), request.generationOptions(), timeout);
-        return http.prepare(request.scope(), Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ),
+        return http.prepare(authentication, request.scope(), Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ),
                         timeout, request.budgetRef(), key, context -> trials.submit(input, context))
                 .timeout(timeout).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }

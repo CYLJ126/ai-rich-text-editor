@@ -114,7 +114,13 @@ public class ChatHttpIntegrationTest {
                         new NewAiConfigurationController(discovery, httpContext, fixture.properties.deployment()),
                         new NewAiConversationController(fixture.conversations, new ConversationHttpContext(httpContext, fixture.properties.deployment())),
                         new NewAiChatController(fixture.chat, fixture.catalog, httpContext, fixture.properties.deployment(), executionBeans.getBeanProvider(com.arte.ainew.config.NewAiExecutionProperties.class), fixture.conversations))
-                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000).build();
+                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
     }
 
     @AfterEach
@@ -208,7 +214,13 @@ public class ChatHttpIntegrationTest {
                         new NewAiConversationController(fixture.conversations, new ConversationHttpContext(http, fixture.properties.deployment()),
                                 java.util.Optional.of(publicCommands)),
                         new NewAiChatController(fixture.chat, fixture.catalog, http, fixture.properties.deployment()))
-                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000).build();
+                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
         return store;
     }
 
@@ -487,7 +499,13 @@ public class ChatHttpIntegrationTest {
             }
         };
         mvc = MockMvcBuilders.standaloneSetup(new NewAiChatController(slow, fixture.catalog, new NewAiHttpContext(fixture.factory, fixture.properties.deployment()), fixture.properties.deployment()))
-                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000).build();
+                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
         var request = request(id, 0, "deadline");
         request.put("timeoutSeconds", 1);
         var response = submit(request, "deadline", 504);
@@ -801,7 +819,7 @@ public class ChatHttpIntegrationTest {
         assertEquals(202, result.getResponse().getStatus());
         var id = body(result).path("data").path("invocationId").asString();
         assertNotNull(fixture.executions.find(new ExecutionOwner("tenant", "workspace", "alice-id"), id).block());
-        var method = NewAiChatController.class.getMethod("turnsForChat", com.arte.ainew.web.request.ChatRequests.Submit.class, String.class, Locale.class);
+        var method = NewAiChatController.class.getMethod("turnsForChat", org.springframework.security.core.Authentication.class, com.arte.ainew.web.request.ChatRequests.Submit.class, String.class, Locale.class);
         var authorization = AnnotatedElementUtils.findMergedAnnotation(method, PreAuthorize.class);
         if (authorization == null) {
             authorization = AnnotatedElementUtils.findMergedAnnotation(NewAiChatController.class, PreAuthorize.class);

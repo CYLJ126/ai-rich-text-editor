@@ -543,7 +543,7 @@ class DatabaseAiControlIntegrationTest {
             org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
                     org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of()));
             try {
-                var discovery = http.read(target, Set.of(AdmissionAuthorization.INVOKE), WAIT, true,
+                var discovery = http.read(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), target, Set.of(AdmissionAuthorization.INVOKE), WAIT, true,
                         c.getBean(ChatConfigurationQueryService.class)::discover);
                 recorded.sql.clear();
                 var options = discovery.block(WAIT).options();
@@ -558,7 +558,7 @@ class DatabaseAiControlIntegrationTest {
                 String budgetRef = c.getBean(com.arte.ainew.spi.control.BudgetDefinitionProvider.class)
                         .available(execution(db, scope, Set.of(AdmissionAuthorization.READ), null), com.arte.ainew.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT).getFirst().budgetRef();
                 recorded.sql.clear();
-                http.read(target, Set.of(AdmissionAuthorization.READ), WAIT, true,
+                http.read(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), target, Set.of(AdmissionAuthorization.READ), WAIT, true,
                         ctx -> c.getBean(com.arte.ainew.application.control.BudgetAccountQueryService.class).account(budgetRef, ctx)).block(WAIT);
                 recorded.assertNoLocks();
                 org.mockito.Mockito.verify(source).readSnapshot("alice", scope.tenantId(), scope.workspaceId(), Set.of(AdmissionAuthorization.READ), true);
@@ -566,7 +566,7 @@ class DatabaseAiControlIntegrationTest {
                 int budgetQueries = recorded.sql.size();
                 assertTrue(budgetQueries <= 21, recorded.sql.toString());
                 recorded.sql.clear();
-                http.read(target, Set.of(AdmissionAuthorization.CONVERSATION), WAIT, false,
+                http.read(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), target, Set.of(AdmissionAuthorization.CONVERSATION), WAIT, false,
                         ctx -> c.getBean(ConversationService.class).find(conversation.conversationId(), ctx)).block(WAIT);
                 recorded.assertNoLocks();
                 org.mockito.Mockito.verify(source).readSnapshot("alice", scope.tenantId(), scope.workspaceId(), Set.of(AdmissionAuthorization.CONVERSATION), false);
@@ -740,6 +740,7 @@ class DatabaseAiControlIntegrationTest {
                     org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of()));
             try {
                 assertThrows(com.arte.ainew.application.support.AdmissionException.class, () -> http.prepare(
+                        org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(),
                         new com.arte.ainew.web.request.ConversationRequests.Scope(scope.tenantId(), scope.workspaceId()),
                         Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ),
                         WAIT, budgetRef, "revoked-chat", ctx -> {

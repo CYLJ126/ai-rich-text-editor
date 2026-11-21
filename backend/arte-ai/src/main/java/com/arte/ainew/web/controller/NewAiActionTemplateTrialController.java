@@ -87,14 +87,14 @@ public class NewAiActionTemplateTrialController {
     }
 
     @PostMapping("/prepareTemplateTrial")
-    public Mono<ResultContext<ActionTemplateTrial.Comparison>> prepare(@Valid @RequestBody Prepare body,
+    public Mono<ResultContext<ActionTemplateTrial.Comparison>> prepare(Authentication authentication, @Valid @RequestBody Prepare body,
                                                                        HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
         var sample = samples.get(body.entryId(), body.sampleId());
         var intent = new PreparedActionService.Intent(body.entryId(), samples.reference(sample, "target"),
                 samples.reference(sample, "before"), samples.reference(sample, "after"), List.of(), Map.of(), body.instruction(),
                 body.capability(), body.binding(), body.maxInputTokens(), body.maxOutputTokens());
-        return contexts.prepare(scope(body.scope()), Set.of(AdmissionAuthorization.INVOKE), Duration.ofSeconds(body.timeoutSeconds()),
+        return contexts.prepare(authentication, scope(body.scope()), Set.of(AdmissionAuthorization.INVOKE), Duration.ofSeconds(body.timeoutSeconds()),
                         body.budgetRef(), null, current -> actions.prepareTemplateTrial(intent, body.variant(), body.compareWithDefault(), null, current))
                 .map(value -> value.withSource(new ActionTemplateTrial.Source("SAMPLE", sample.title(), sample.version(), null)))
                 .map(ResultContext::success);
@@ -102,23 +102,23 @@ public class NewAiActionTemplateTrialController {
 
     @PostMapping("/submitTemplateTrial")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public Mono<ResultContext<AcceptedExecution>> submit(@Valid @RequestBody Submit body,
+    public Mono<ResultContext<AcceptedExecution>> submit(Authentication authentication, @Valid @RequestBody Submit body,
                                                          @RequestHeader("Idempotency-Key") String key) {
-        return contexts.create(scope(body.scope()), Set.of(AdmissionAuthorization.INVOKE), READ_TIMEOUT, null, key)
+        return contexts.create(authentication, scope(body.scope()), Set.of(AdmissionAuthorization.INVOKE), READ_TIMEOUT, null, key)
                 .flatMap(current -> actions.submitTemplateTrial(body.prepareId(), current)).map(ResultContext::success);
     }
 
     @PostMapping("/templateTrialReceipt")
-    public Mono<ResultContext<ReceiptView>> receipt(@Valid @RequestBody Receipt body) {
-        return contexts.read(scope(body.scope()), Set.of(AdmissionAuthorization.INVOKE), READ_TIMEOUT, false, body.operationKey(),
+    public Mono<ResultContext<ReceiptView>> receipt(Authentication authentication, @Valid @RequestBody Receipt body) {
+        return contexts.read(authentication, scope(body.scope()), Set.of(AdmissionAuthorization.INVOKE), READ_TIMEOUT, false, body.operationKey(),
                         current -> actions.templateTrialReceipt(body.prepareId(), current).map(Optional::of).defaultIfEmpty(Optional.empty()))
                 .map(value -> ResultContext.success(new ReceiptView(value.isPresent(), value.orElse(null))));
     }
 
     @PostMapping("/templateTrialResult")
-    public Mono<ResultContext<ActionTemplateTrial.Result>> result(@Valid @RequestBody ResultQuery body, HttpServletResponse response) {
+    public Mono<ResultContext<ActionTemplateTrial.Result>> result(Authentication authentication, @Valid @RequestBody ResultQuery body, HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
-        return contexts.read(scope(body.scope()), Set.of(AdmissionAuthorization.READ), READ_TIMEOUT, false,
+        return contexts.read(authentication, scope(body.scope()), Set.of(AdmissionAuthorization.READ), READ_TIMEOUT, false,
                 current -> actions.templateTrialResult(body.invocationId(), current)).map(ResultContext::success);
     }
 

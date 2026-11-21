@@ -130,12 +130,12 @@ class AssistantExecutionIntegrationTest {
                                 input.text(), input.capability(), input.binding(), trialContext.budgetRef(),
                                 input.maxInputTokens(), input.options(), TIMEOUT.toSeconds());
                         String subject = trialContext.authorization().principal().subjectName();
-                        var trial = asSubject(subject, () -> controller.trialAssistantDraft(trialRequest, "trial-v1", Locale.ROOT));
+                        var trial = asSubject(subject, () -> controller.trialAssistantDraft(SecurityContextHolder.getContext().getAuthentication(), trialRequest, "trial-v1", Locale.ROOT));
                         assertNotNull(trial);
                         var notReady = assertThrows(PlatformException.class, () -> manager.publish(actor, scope, assistantId,
                                 0, 1, trial.trialId(), meta("publish-v1")));
                         assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, notReady.getCode());
-                        assertEquals(trial, asSubject(subject, () -> controller.trialAssistantDraft(trialRequest, "trial-v1", Locale.ROOT)));
+                        assertEquals(trial, asSubject(subject, () -> controller.trialAssistantDraft(SecurityContextHolder.getContext().getAuthentication(), trialRequest, "trial-v1", Locale.ROOT)));
                         assertSucceeded(dispatch(context));
                         var v1 = manager.publish(actor, scope, assistantId, 0, 1, trial.trialId(), meta("publish-v1")).value();
                         var conversation = conversations.create("Pinned", v1.chatProfile(), List.of(), fixture.f.execution(context, "create-chat")).block(WAIT);

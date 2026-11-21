@@ -56,16 +56,16 @@ public class NewAiToolChatCommandController {
                                                          Authentication authentication, Locale locale) {
         var session = access.capture(authentication);
         var input = request.input();
-        return contexts.prepare(request.scope(), Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ),
+        return contexts.prepare(authentication, request.scope(), Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ),
                         input.limits().timeout(), null, key, c -> service.submit(input, session, c))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/cancelRun")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public Mono<ResultContext<ToolChatRunStatusResponse>> cancel(@Valid @RequestBody ToolChatRequests.Query request,
+    public Mono<ResultContext<ToolChatRunStatusResponse>> cancel(Authentication authentication, @Valid @RequestBody ToolChatRequests.Query request,
                                                                  @RequestHeader("Idempotency-Key") String key, Locale locale) {
-        return contexts.create(request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), controlTimeout, null, key)
+        return contexts.create(authentication, request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), controlTimeout, null, key)
                 .flatMap(c -> service.cancel(request.runId(), key, c))
                 .map(run -> ResultContext.success(ToolChatRunStatusResponse.from(run, !run.state().terminal() || run.state() == com.arte.ainew.pojo.tool.ToolChatRun.State.CANCELLED), ResultCodeEnum.SUCCESS, locale));
     }
@@ -77,7 +77,7 @@ public class NewAiToolChatCommandController {
                                                                  Authentication authentication, Locale locale) {
         var session = access.capture(authentication);
         var input = request.input();
-        return contexts.prepare(request.scope(), Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ),
+        return contexts.prepare(authentication, request.scope(), Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ),
                         input.limits().timeout(), null, key, c -> service.submit(input, session, c, true))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }

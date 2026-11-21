@@ -16,6 +16,7 @@ import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.security.core.Authentication;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -57,96 +58,96 @@ public class NewAiConversationController {
     }
 
     @PostMapping("/createDefaultConversation")
-    public Mono<ResultContext<ConversationResponse>> createDefaultConversation(@Valid @RequestBody ConversationRequests.CreateDefault request,
+    public Mono<ResultContext<ConversationResponse>> createDefaultConversation(Authentication authentication, @Valid @RequestBody ConversationRequests.CreateDefault request,
                                                                                @RequestHeader("Idempotency-Key") String key, Locale locale) {
-        return conversationHttpContext.create(request.scope(), key)
+        return conversationHttpContext.create(authentication, request.scope(), key)
                 .flatMap(context -> conversationService.createDefault(request.localDate(), context))
                 .map(value -> ResultContext.success(response(value), ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getConversationMetadata")
-    public Mono<ResultContext<ConversationList.Item>> getConversationMetadata(@Valid @RequestBody ConversationRequests.Find request, Locale locale) {
-        return conversationHttpContext.read(request.scope(), context -> conversationService.metadata(request.conversationId(), context))
+    public Mono<ResultContext<ConversationList.Item>> getConversationMetadata(Authentication authentication, @Valid @RequestBody ConversationRequests.Find request, Locale locale) {
+        return conversationHttpContext.read(authentication, request.scope(), context -> conversationService.metadata(request.conversationId(), context))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listConversationsCursor")
-    public Mono<ResultContext<ConversationList.Page>> listConversationsCursor(@Valid @RequestBody ConversationRequests.CursorQuery request, Locale locale) {
-        return conversationHttpContext.read(request.scope(), context -> conversationService.listCursor(
+    public Mono<ResultContext<ConversationList.Page>> listConversationsCursor(Authentication authentication, @Valid @RequestBody ConversationRequests.CursorQuery request, Locale locale) {
+        return conversationHttpContext.read(authentication, request.scope(), context -> conversationService.listCursor(
                         new ConversationList.Query(request.pinned(), request.size(), request.cursor(), Boolean.TRUE.equals(request.includeTotal())), context))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/queryConversationWindow")
-    public Mono<ResultContext<ConversationList.Window>> queryConversationWindow(@Valid @RequestBody ConversationRequests.WindowQuery request, Locale locale) {
-        return conversationHttpContext.read(request.scope(), context -> conversationService.listWindow(
+    public Mono<ResultContext<ConversationList.Window>> queryConversationWindow(Authentication authentication, @Valid @RequestBody ConversationRequests.WindowQuery request, Locale locale) {
+        return conversationHttpContext.read(authentication, request.scope(), context -> conversationService.listWindow(
                         new ConversationList.WindowQuery(request.normalSize(), request.anchorConversationId()), context))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/renameConversation")
-    public Mono<ResultContext<ConversationList.Receipt>> renameConversation(@Valid @RequestBody ConversationRequests.Rename request,
+    public Mono<ResultContext<ConversationList.Receipt>> renameConversation(Authentication authentication, @Valid @RequestBody ConversationRequests.Rename request,
                                                                             @RequestHeader("Idempotency-Key") String key, Locale locale) {
-        return conversationHttpContext.create(request.scope(), key).flatMap(context -> conversationService.changeMetadata(
+        return conversationHttpContext.create(authentication, request.scope(), key).flatMap(context -> conversationService.changeMetadata(
                         new ConversationList.Command(request.conversationId(), request.expectedMetadataVersion(), request.title(), null, key), context))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/setConversationPinned")
-    public Mono<ResultContext<ConversationList.Receipt>> setConversationPinned(@Valid @RequestBody ConversationRequests.SetPinned request,
+    public Mono<ResultContext<ConversationList.Receipt>> setConversationPinned(Authentication authentication, @Valid @RequestBody ConversationRequests.SetPinned request,
                                                                                @RequestHeader("Idempotency-Key") String key, Locale locale) {
-        return conversationHttpContext.create(request.scope(), key).flatMap(context -> conversationService.changeMetadata(
+        return conversationHttpContext.create(authentication, request.scope(), key).flatMap(context -> conversationService.changeMetadata(
                         new ConversationList.Command(request.conversationId(), request.expectedMetadataVersion(), null, request.pinned(), key), context))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getMetadataCommandReceipt")
-    public Mono<ResultContext<ConversationList.CommandResult>> getMetadataCommandReceipt(@Valid @RequestBody ConversationRequests.ReceiptQuery request, Locale locale) {
-        return conversationHttpContext.read(request.scope(), context -> conversationService.metadataReceipt(request.commandId(), context))
+    public Mono<ResultContext<ConversationList.CommandResult>> getMetadataCommandReceipt(Authentication authentication, @Valid @RequestBody ConversationRequests.ReceiptQuery request, Locale locale) {
+        return conversationHttpContext.read(authentication, request.scope(), context -> conversationService.metadataReceipt(request.commandId(), context))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/createConversation")
-    public Mono<ResultContext<ConversationResponse>> createConversation(@Valid @RequestBody ConversationRequests.Create request,
+    public Mono<ResultContext<ConversationResponse>> createConversation(Authentication authentication, @Valid @RequestBody ConversationRequests.Create request,
                                                                         @RequestHeader("Idempotency-Key") String idempotencyKey,
                                                                         Locale locale, HttpServletRequest http) {
         return ConversationRequestDiagnostics.capture(http, "createConversation", request.scope(), null, null, null,
-                        () -> conversationHttpContext.create(request.scope(), idempotencyKey))
+                        () -> conversationHttpContext.create(authentication, request.scope(), idempotencyKey))
                 .flatMap(context -> conversationService.create(request.title(), request.chatProfile(),
                         request.resources() == null ? List.of() : request.resources(), context))
                 .map(conversation -> ResultContext.success(response(conversation), ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/listConversations")
-    public Mono<PageView<ConversationResponse>> listConversations(@Valid @RequestBody ConversationRequests.ListQuery request, Locale locale, HttpServletRequest http) {
+    public Mono<PageView<ConversationResponse>> listConversations(Authentication authentication, @Valid @RequestBody ConversationRequests.ListQuery request, Locale locale, HttpServletRequest http) {
         ConversationRequestDiagnostics.prepare(http, "listConversations", request.getScope(), null, request.getPage(), null);
-        return conversationHttpContext.read(request.getScope(), context ->
+        return conversationHttpContext.read(authentication, request.getScope(), context ->
                         ConversationRequestDiagnostics.capture(http, "listConversations", request.getScope(), null, request.getPage(), null,
                                 () -> Mono.just(context)).flatMap(current -> conversationService.list(request.getPage(), current)))
                 .map(page -> pageView(page, this::response, locale));
     }
 
     @PostMapping("/getConversation")
-    public Mono<ResultContext<ConversationResponse>> getConversation(@Valid @RequestBody ConversationRequests.Find request, Locale locale, HttpServletRequest http) {
+    public Mono<ResultContext<ConversationResponse>> getConversation(Authentication authentication, @Valid @RequestBody ConversationRequests.Find request, Locale locale, HttpServletRequest http) {
         ConversationRequestDiagnostics.prepare(http, "getConversation", request.scope(), request.conversationId(), null, null);
-        return conversationHttpContext.read(request.scope(), context ->
+        return conversationHttpContext.read(authentication, request.scope(), context ->
                         ConversationRequestDiagnostics.capture(http, "getConversation", request.scope(), request.conversationId(), null, null,
                                 () -> Mono.just(context)).flatMap(current -> conversationService.find(request.conversationId(), current)))
                 .map(conversation -> ResultContext.success(response(conversation), ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getConversationExecutionState")
-    public Mono<ResultContext<ConversationExecutionState>> getConversationExecutionState(
+    public Mono<ResultContext<ConversationExecutionState>> getConversationExecutionState(Authentication authentication,
             @Valid @RequestBody ConversationRequests.Find request, Locale locale) {
-        return conversationHttpContext.read(request.scope(), context ->
+        return conversationHttpContext.read(authentication, request.scope(), context ->
                         conversationService.executionState(request.conversationId(), context))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/queryTurnsOfConversation")
-    public Mono<PageView<ConversationTurnResponse>> queryTurnsOfConversation(@Valid @RequestBody ConversationRequests.TurnsQuery request, Locale locale, HttpServletRequest http) {
+    public Mono<PageView<ConversationTurnResponse>> queryTurnsOfConversation(Authentication authentication, @Valid @RequestBody ConversationRequests.TurnsQuery request, Locale locale, HttpServletRequest http) {
         ConversationRequestDiagnostics.prepare(http, "queryTurnsOfConversation", request.getScope(), request.getConversationId(), request.getPage(), request.getExpectedVersion());
-        return conversationHttpContext.read(request.getScope(), context ->
+        return conversationHttpContext.read(authentication, request.getScope(), context ->
                         ConversationRequestDiagnostics.capture(http, "queryTurnsOfConversation", request.getScope(), request.getConversationId(), request.getPage(), request.getExpectedVersion(),
                                 () -> Mono.just(context)).flatMap(current -> conversationService.turns(request.getConversationId(), request.getExpectedVersion(), request.getPage(), current)))
                 .map(page -> pageView(page, ConversationTurnResponse::from, locale));

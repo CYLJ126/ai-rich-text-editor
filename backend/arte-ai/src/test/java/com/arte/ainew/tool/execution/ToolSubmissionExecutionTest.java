@@ -118,7 +118,13 @@ public class ToolSubmissionExecutionTest {
             return standaloneSetup(new NewAiInvocationController(control, events, http, properties.deployment(), budget, new com.arte.ainew.application.conversation.ConversationExecutionPolicy(f.executions)),
                     new NewAiToolInvocationController(control, http, properties.deployment()), submission(http), management())
                     .setControllerAdvice(new ConversationExceptionHandler(), new ToolManagementExceptionHandler())
-                    .setAsyncRequestTimeout(15000).build();
+                    .setAsyncRequestTimeout(15000)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
         }
 
 

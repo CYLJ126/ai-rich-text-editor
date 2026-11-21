@@ -11,6 +11,7 @@ import com.arte.ainew.web.response.ToolChatRunStatusResponse;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
+import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -53,8 +54,8 @@ public class NewAiToolChatController {
     }
 
     @PostMapping("/getRunStatus")
-    public Mono<ResultContext<ToolChatRunStatusResponse>> status(@Valid @RequestBody ToolChatRequests.Query request, Locale locale) {
-        return contexts.read(request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
+    public Mono<ResultContext<ToolChatRunStatusResponse>> status(Authentication authentication, @Valid @RequestBody ToolChatRequests.Query request, Locale locale) {
+        return contexts.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
                 c -> queries.statusView(request.runId(), c)).map(r -> ResultContext.success(ToolChatRunStatusResponse.from(r.run(), r.cancellationRequested()), ResultCodeEnum.SUCCESS, locale));
     }
 
@@ -62,34 +63,34 @@ public class NewAiToolChatController {
     }
 
     @PostMapping("/discoverToolChat")
-    public Mono<ResultContext<Availability>> discover(@Valid @RequestBody com.arte.ainew.web.request.ConfigurationRequests.DiscoverChatOptions request, Locale locale) {
-        return contexts.read(request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
+    public Mono<ResultContext<Availability>> discover(Authentication authentication, @Valid @RequestBody com.arte.ainew.web.request.ConfigurationRequests.DiscoverChatOptions request, Locale locale) {
+        return contexts.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
                         c -> Mono.just(new Availability(executionEnabled && chatEnabled)))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getRunActions")
-    public Mono<ResultContext<ToolChatQueryService.Actions>> actions(@Valid @RequestBody ToolChatRequests.Query request, Locale locale) {
-        return contexts.read(request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
+    public Mono<ResultContext<ToolChatQueryService.Actions>> actions(Authentication authentication, @Valid @RequestBody ToolChatRequests.Query request, Locale locale) {
+        return contexts.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
                 c -> queries.actions(request.runId(), c)).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getRunBudget")
-    public Mono<ResultContext<List<ToolChatBudgetResponse>>> budgets(@Valid @RequestBody ToolChatRequests.Query request, Locale locale) {
-        return contexts.read(request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
+    public Mono<ResultContext<List<ToolChatBudgetResponse>>> budgets(Authentication authentication, @Valid @RequestBody ToolChatRequests.Query request, Locale locale) {
+        return contexts.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
                         c -> queries.budgets(request.runId(), c)).map(values -> values.stream().map(ToolChatBudgetResponse::from).toList())
                 .map(r -> ResultContext.success(r, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/getRunResult")
-    public Mono<ResultContext<ToolChatQueryService.Answer>> result(@Valid @RequestBody ToolChatRequests.Query request, Locale locale) {
-        return contexts.read(request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
+    public Mono<ResultContext<ToolChatQueryService.Answer>> result(Authentication authentication, @Valid @RequestBody ToolChatRequests.Query request, Locale locale) {
+        return contexts.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
                 c -> queries.result(request.runId(), c)).map(r -> ResultContext.success(r, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/replayRunEvents")
-    public Mono<ResultContext<List<ToolChatRunEvent>>> events(@Valid @RequestBody ToolChatRequests.Events request, Locale locale) {
-        return contexts.read(request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
+    public Mono<ResultContext<List<ToolChatRunEvent>>> events(Authentication authentication, @Valid @RequestBody ToolChatRequests.Events request, Locale locale) {
+        return contexts.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
                 c -> queries.events(request.runId(), request.afterSequence(), request.limit(), c)).map(r -> ResultContext.success(r, ResultCodeEnum.SUCCESS, locale));
     }
 }

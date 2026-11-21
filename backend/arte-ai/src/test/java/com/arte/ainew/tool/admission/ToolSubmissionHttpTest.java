@@ -57,7 +57,13 @@ public class ToolSubmissionHttpTest {
                     new ExecutionPrincipal("subject", name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "test-grant")).delayElement(authorizationDelay), f.clock);
             validator.afterPropertiesSet();
             mvc = standaloneSetup(new NewAiToolSubmissionController(beans.getBeanProvider(com.arte.ainew.application.tool.admission.ToolAdmissionService.class), new NewAiHttpContext(factory, properties.deployment()), properties.deployment())).setControllerAdvice(new ToolManagementExceptionHandler())
-                    .setValidator(validator).setAsyncRequestTimeout(15000).build();
+                    .setValidator(validator).setAsyncRequestTimeout(15000)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
             SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of()));
         }
 

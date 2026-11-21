@@ -10,6 +10,7 @@ import com.arte.ainew.web.response.ConversationTurnResponse;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
+import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -49,8 +50,8 @@ public class NewAiConversationSearchController {
      * 在当前空间内搜索本人可读且未归档的会话标题和消息，支持按游标翻页。
      */
     @PostMapping("/searchConversations")
-    public Mono<ResultContext<ConversationSearch.Page>> search(@Valid @RequestBody ConversationSearchRequests.Search request, Locale locale) {
-        return http.read(request.scope(), Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ), timeout, false,
+    public Mono<ResultContext<ConversationSearch.Page>> search(Authentication authentication, @Valid @RequestBody ConversationSearchRequests.Search request, Locale locale) {
+        return http.read(authentication, request.scope(), Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ), timeout, false,
                         context -> service.search(request.toQuery(), context))
                 .map(page -> ResultContext.success(page, ResultCodeEnum.SUCCESS, locale));
     }
@@ -59,8 +60,8 @@ public class NewAiConversationSearchController {
      * 关闭指定搜索会话，释放活动名额并触发关联搜索快照的清理。
      */
     @PostMapping("/closeSearch")
-    public Mono<ResultContext<Void>> close(@Valid @RequestBody ConversationSearchRequests.Close request, Locale locale) {
-        return http.read(request.scope(), Set.of(AdmissionAuthorization.CONVERSATION), timeout, false, context -> service.close(request.searchSessionId(), context))
+    public Mono<ResultContext<Void>> close(Authentication authentication, @Valid @RequestBody ConversationSearchRequests.Close request, Locale locale) {
+        return http.read(authentication, request.scope(), Set.of(AdmissionAuthorization.CONVERSATION), timeout, false, context -> service.close(request.searchSessionId(), context))
                 .thenReturn(ResultContext.success(null, ResultCodeEnum.SUCCESS, locale));
     }
 
@@ -72,8 +73,8 @@ public class NewAiConversationSearchController {
      * 读取目标轮次附近的聊天历史，或按历史游标前后翻页，用于定位搜索命中的消息。
      */
     @PostMapping("/queryTurnsAround")
-    public Mono<ResultContext<AroundResponse>> around(@Valid @RequestBody ConversationSearchRequests.Around request, Locale locale) {
-        return http.read(request.scope(), Set.of(AdmissionAuthorization.CONVERSATION), timeout, false, context -> service.queryTurnsAround(request.toQuery(), context))
+    public Mono<ResultContext<AroundResponse>> around(Authentication authentication, @Valid @RequestBody ConversationSearchRequests.Around request, Locale locale) {
+        return http.read(authentication, request.scope(), Set.of(AdmissionAuthorization.CONVERSATION), timeout, false, context -> service.queryTurnsAround(request.toQuery(), context))
                 .map(page -> ResultContext.success(new AroundResponse(page.conversationVersion(), page.records().stream().map(ConversationTurnResponse::from).toList(), page.earlierCursor(), page.laterCursor()), ResultCodeEnum.SUCCESS, locale));
     }
 }

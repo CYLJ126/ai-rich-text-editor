@@ -27,6 +27,7 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import jakarta.validation.Valid;
+import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -92,11 +93,11 @@ public class NewAiInvocationController {
      * </ol>
      */
     @PostMapping("/cancelInvocation")
-    public Mono<ResponseEntity<ResultContext<ControlReceipt>>> cancelInvocation(
+    public Mono<ResponseEntity<ResultContext<ControlReceipt>>> cancelInvocation(Authentication authentication,
             @Valid @RequestBody InvocationRequests.Query request,
             @RequestHeader("Idempotency-Key") String key, Locale locale) {
         ContractChecks.id(key, "Idempotency-Key");
-        return httpContext.create(request.scope(), Set.of(AdmissionAuthorization.INVOKE), queryTimeout, null, key)
+        return httpContext.create(authentication, request.scope(), Set.of(AdmissionAuthorization.INVOKE), queryTimeout, null, key)
                 .flatMap(context -> executionControl.request(new ExecutionControlRequest(
                         context.executionId(), request.invocationId(), key, ControlReceipt.Command.CANCEL), context))
                 .map(receipt -> ResponseEntity.status(receipt.outcome() == ControlReceipt.Outcome.ACCEPTED ? 202 : 200)
@@ -104,9 +105,9 @@ public class NewAiInvocationController {
     }
 
     @PostMapping("/getInvocationStatus")
-    public Mono<ResultContext<InvocationStatusResponse>> getInvocationStatus(
+    public Mono<ResultContext<InvocationStatusResponse>> getInvocationStatus(Authentication authentication,
             @Valid @RequestBody InvocationRequests.Query request, Locale locale) {
-        return httpContext.read(request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
+        return httpContext.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
                 context -> executionControl.status(request.invocationId(), context)
                         .flatMap(invocation -> Mono.zip(budgetStatus.resolve(invocation), conversationPolicy.blocksConversation(invocation))
                                 .map(facts -> ResultContext.success(InvocationStatusResponse.from(invocation, facts.getT1(), facts.getT2()), ResultCodeEnum.SUCCESS, locale))));
@@ -117,9 +118,9 @@ public class NewAiInvocationController {
     }
 
     @PostMapping("/getInvocationSnapshots")
-    public Mono<ResultContext<java.util.List<SnapshotResponse>>> getInvocationSnapshots(
+    public Mono<ResultContext<java.util.List<SnapshotResponse>>> getInvocationSnapshots(Authentication authentication,
             @Valid @RequestBody InvocationRequests.Batch request, Locale locale) {
-        return httpContext.read(request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
+        return httpContext.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
                         context -> executionEventService.snapshots(request.invocationIds(), request.knownResultVersions() == null ? java.util.Map.of() : request.knownResultVersions(), context)
                                 .flatMap(values -> Flux.fromIterable(values).concatMap(value -> {
                                     if (value.invocation() == null)
@@ -132,9 +133,9 @@ public class NewAiInvocationController {
     }
 
     @PostMapping("/getInvocationResult")
-    public Mono<ResultContext<InvocationResultResponse>> getInvocationResult(
+    public Mono<ResultContext<InvocationResultResponse>> getInvocationResult(Authentication authentication,
             @Valid @RequestBody InvocationRequests.Query request, Locale locale) {
-        return httpContext.read(request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
+        return httpContext.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
                         context -> executionEventService.result(request.invocationId(), context))
                 .map(result -> ResultContext.success(InvocationResultResponse.from(request.invocationId(), result),
                         ResultCodeEnum.SUCCESS, locale));
@@ -144,9 +145,9 @@ public class NewAiInvocationController {
      * 单页读取已持久化事件；不是 SSE watch，不派发或重新执行调用。
      */
     @PostMapping("/invocationEvent")
-    public Mono<ResultContext<InvocationEventsResponse>> invocationEvent(
+    public Mono<ResultContext<InvocationEventsResponse>> invocationEvent(Authentication authentication,
             @Valid @RequestBody InvocationRequests.Replay request, Locale locale) {
-        return httpContext.read(request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
+        return httpContext.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
                         context -> executionEventService.replay(
                                 new ExecutionEvent.Cursor(request.invocationId(), request.afterSequence()), request.limit(), context))
                 .map(outcome -> {
@@ -171,12 +172,12 @@ public class NewAiInvocationController {
      * @return SSE 响应；事件重放、重新授权及结束判断由执行事件服务负责
      */
     @PostMapping(value = "/watchInvocation", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Mono<ResponseEntity<Flux<ServerSentEvent<Object>>>> watchInvocation(@Valid @RequestBody InvocationRequests.Watch request) {
+    public Mono<ResponseEntity<Flux<ServerSentEvent<Object>>>> watchInvocation(Authentication authentication, @Valid @RequestBody InvocationRequests.Watch request) {
         long started = System.nanoTime();
         // 排他游标：仅接收大于 afterSequence 的事件，支持断线续读。
         var cursor = new ExecutionEvent.Cursor(request.invocationId(), request.afterSequence());
         // 创建本次观看的 READ 上下文，期限独立于模型执行。
-        return httpContext.read(request.scope(), Set.of(AdmissionAuthorization.READ), watchTimeout, false, executionContext ->
+        return httpContext.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ), watchTimeout, false, executionContext ->
                 // 预读一条检查归属及游标，不推进游标；此处失败仍可返回 HTTP 错误。
                 executionEventService.prepareWatch(cursor, executionContext).map(prepared -> {
                     var preflight = prepared.validation();

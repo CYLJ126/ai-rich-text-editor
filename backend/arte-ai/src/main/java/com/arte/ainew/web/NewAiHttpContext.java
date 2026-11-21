@@ -7,6 +7,7 @@ import com.arte.ainew.context.ExecutionContextFactory;
 import com.arte.ainew.context.ExecutionContextRequest;
 import com.arte.ainew.web.request.ConversationRequests;
 import com.arte.core.diagnostics.RequestObservation;
+import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -19,7 +20,7 @@ import java.util.function.Function;
  * HTTP 上下文管理：创建、读取、准备
  * <p>
  * HTTP 入口显式选择所需权限，校验权限并委托给 ExecutionContextFactory 创建出所需上下文。
- * 必须在 MVC 请求线程调用，身份与范围由授权解析器验证。
+ * 从 HTTP 入口接收认证身份，身份与范围由授权解析器校验。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/7 16:28 ✾
@@ -37,9 +38,9 @@ public final class NewAiHttpContext {
     }
 
     /**
-     * 不绑定幂等键，使用当前 MVC 身份的读取上下文执行只读操作。
+     * 不绑定幂等键，使用已认证主体的读取上下文执行只读操作。
      * <p>
-     * 等同于向带幂等键的重载传入 {@code null}，必须在 MVC 请求线程调用。
+     * 等同于向带幂等键的重载传入 {@code null}。
      *
      * @param scope                请求的租户和工作空间范围
      * @param scopes               可信 HTTP 入口申请的权限范围，由授权解析器验证
@@ -49,16 +50,16 @@ public final class NewAiHttpContext {
      * @param <T>                  操作结果类型
      * @return 携带当前请求观测信息的操作结果流
      */
-    public <T> Mono<T> read(ConversationRequests.Scope scope, Set<String> scopes, Duration timeout,
+    public <T> Mono<T> read(Authentication authentication, ConversationRequests.Scope scope, Set<String> scopes, Duration timeout,
                             boolean includeConfiguration, Function<ExecutionContext, Mono<T>> work) {
-        return read(scope, scopes, timeout, includeConfiguration, null, work);
+        return read(authentication, scope, scopes, timeout, includeConfiguration, null, work);
     }
 
     /**
      * 在创建读取快照时固定幂等键，调用链不能改写已绑定的授权上下文。
-     * 校验请求范围和超时，使用当前 MVC 身份的读取上下文执行只读操作。
+     * 校验请求范围和超时，使用已认证主体的读取上下文执行只读操作。
      * <p>
-     * 必须在 MVC 请求线程调用，以捕获当前身份、跟踪 ID 和请求观测信息。
+     * 由调用方传入请求的认证身份。
      * 支持读取快照的解析器按订阅创建快照，否则使用普通上下文创建流程。
      * 幂等键在构造上下文请求时固定，调用链不能改写已绑定的授权上下文；不绑定预算引用。
      *
@@ -71,18 +72,18 @@ public final class NewAiHttpContext {
      * @param <T>                  操作结果类型
      * @return 携带当前请求观测信息的操作结果流
      */
-    public <T> Mono<T> read(ConversationRequests.Scope scope, Set<String> scopes, Duration timeout,
+    public <T> Mono<T> read(Authentication authentication, ConversationRequests.Scope scope, Set<String> scopes, Duration timeout,
                             boolean includeConfiguration, String idempotencyKey, Function<ExecutionContext, Mono<T>> work) {
         validate(scope, timeout, null, idempotencyKey);
         ExecutionContextRequest contextRequest = new ExecutionContextRequest(scope.tenantId(), scope.workspaceId(), scopes,
                 timeout, RequestObservation.currentTraceId(), null, properties.releaseRef(), idempotencyKey);
-        return RequestObservation.observe(executionContextFactory.readCurrent(contextRequest, includeConfiguration, work));
+        return RequestObservation.observe(executionContextFactory.read(authentication, contextRequest, includeConfiguration, work));
     }
 
     /**
-     * 校验请求参数，并根据当前 MVC 身份创建执行上下文。
+     * 校验请求参数，并根据已认证主体创建执行上下文。
      * <p>
-     * 必须在 MVC 请求线程调用，身份、跟踪 ID 及上下文截止时间在调用时确定，授权在订阅时解析。
+     * 身份、跟踪 ID 及上下文截止时间在调用时确定，授权在订阅时解析。
      * 发布引用取自服务端配置；预算引用和幂等键传入上下文，其业务有效性由后续服务校验。
      *
      * @param scope          请求的租户和工作空间范围
@@ -92,18 +93,18 @@ public final class NewAiHttpContext {
      * @param idempotencyKey 可选的业务幂等键
      * @return 携带当前请求观测信息的执行上下文流
      */
-    public Mono<ExecutionContext> create(ConversationRequests.Scope scope, Set<String> scopes, Duration timeout,
+    public Mono<ExecutionContext> create(Authentication authentication, ConversationRequests.Scope scope, Set<String> scopes, Duration timeout,
                                          String budgetRef, String idempotencyKey) {
         validate(scope, timeout, budgetRef, idempotencyKey);
         ExecutionContextRequest contextRequest = new ExecutionContextRequest(scope.tenantId(), scope.workspaceId(), scopes,
                 timeout, RequestObservation.currentTraceId(), budgetRef, properties.releaseRef(), idempotencyKey);
-        return RequestObservation.observe(executionContextFactory.createCurrent(contextRequest));
+        return RequestObservation.observe(executionContextFactory.create(authentication, contextRequest));
     }
 
     /**
-     * 校验请求参数，为当前 MVC 身份准备执行上下文并执行操作。
+     * 校验请求参数，为已认证主体准备执行上下文并执行操作。
      * <p>
-     * 必须在 MVC 请求线程调用，以捕获当前身份、跟踪 ID 和请求观测信息。
+     * 由调用方传入请求的认证身份。
      * 支持准备能力的解析器在每次订阅时提供当前资格和配置，否则使用普通上下文创建流程；
      * 请求超时覆盖上下文准备和操作执行。发布引用取自服务端配置。
      *
@@ -116,12 +117,12 @@ public final class NewAiHttpContext {
      * @param <T>            操作结果类型
      * @return 携带当前请求观测信息的操作结果流
      */
-    public <T> Mono<T> prepare(ConversationRequests.Scope scope, Set<String> scopes, Duration timeout,
+    public <T> Mono<T> prepare(Authentication authentication, ConversationRequests.Scope scope, Set<String> scopes, Duration timeout,
                                String budgetRef, String idempotencyKey, Function<ExecutionContext, Mono<T>> work) {
         validate(scope, timeout, budgetRef, idempotencyKey);
         ExecutionContextRequest contextRequest = new ExecutionContextRequest(scope.tenantId(), scope.workspaceId(), scopes,
                 timeout, RequestObservation.currentTraceId(), budgetRef, properties.releaseRef(), idempotencyKey);
-        return RequestObservation.observe(executionContextFactory.prepareCurrent(contextRequest, work));
+        return RequestObservation.observe(executionContextFactory.prepare(authentication, contextRequest, work));
     }
 
     private void validate(ConversationRequests.Scope scope, Duration timeout, String budgetRef, String idempotencyKey) {

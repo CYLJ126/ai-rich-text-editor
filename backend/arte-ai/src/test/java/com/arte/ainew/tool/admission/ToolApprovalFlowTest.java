@@ -129,7 +129,13 @@ public class ToolApprovalFlowTest {
             var contexts = new NewAiHttpContext(factory, props.deployment());
             mvc = standaloneSetup(new NewAiToolSubmissionController(beans.getBeanProvider(ToolAdmissionService.class), contexts, props.deployment()),
                     new NewAiToolApprovalController(beans.getBeanProvider(ToolApprovalService.class), contexts, props.deployment()))
-                    .setControllerAdvice(new ToolManagementExceptionHandler()).setValidator(validator).build();
+                    .setControllerAdvice(new ToolManagementExceptionHandler()).setValidator(validator)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
         }
 
         ExecutionContext context(String id, String key) {

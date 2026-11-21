@@ -64,7 +64,7 @@ public class ReadOperationSnapshotTest {
         var factory = new ExecutionContextFactory(holder.resolver, Clock.systemUTC());
         var auth = com.arte.ainew.testing.TestAuthorizations.create(holder.resolver, holder.properties, Clock.systemUTC());
         var saved = new AtomicReference<ExecutionContext>();
-        var operation = factory.readCurrent(request(), false, ctx -> {
+        var operation = factory.read(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request(), false, ctx -> {
             saved.set(ctx);
             return auth.require(ctx, AdmissionAuthorization.READ).publishOn(Schedulers.parallel())
                     .flatMap(current -> auth.require(current, AdmissionAuthorization.READ))
@@ -88,10 +88,10 @@ public class ReadOperationSnapshotTest {
         login("alice");
         var factory = new ExecutionContextFactory(holder.resolver, Clock.systemUTC());
         var auth = com.arte.ainew.testing.TestAuthorizations.create(holder.resolver, holder.properties, Clock.systemUTC());
-        assertThrows(AccessDeniedException.class, () -> factory.readCurrent(request(), false,
+        assertThrows(AccessDeniedException.class, () -> factory.read(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request(), false,
                         ctx -> auth.require(ctx.child("other", ctx.deadline(), Set.of(AdmissionAuthorization.READ), null), AdmissionAuthorization.READ))
                 .block(Duration.ofSeconds(5)));
-        var context = factory.createCurrent(request()).block(Duration.ofSeconds(5));
+        var context = factory.create(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request()).block(Duration.ofSeconds(5));
         auth.requireWrite(context, AdmissionAuthorization.READ).block(Duration.ofSeconds(5));
         assertEquals(2, holder.writes.get());
         holder.revoked = true;
@@ -103,7 +103,7 @@ public class ReadOperationSnapshotTest {
         login("alice");
         var factory = new ExecutionContextFactory(holder.resolver, Clock.systemUTC());
         var auth = com.arte.ainew.testing.TestAuthorizations.create(holder.resolver, holder.properties, Clock.systemUTC());
-        factory.readCurrent(request(), false, context -> auth.requireFreshRead(context, AdmissionAuthorization.READ)
+        factory.read(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request(), false, context -> auth.requireFreshRead(context, AdmissionAuthorization.READ)
                 .flatMap(fresh -> {
                     assertEquals(context, fresh);
                     return auth.requireWrite(fresh, AdmissionAuthorization.READ)
@@ -112,7 +112,7 @@ public class ReadOperationSnapshotTest {
         assertEquals(2, holder.reads.get());
         assertEquals(0, holder.writes.get());
 
-        assertThrows(AccessDeniedException.class, () -> factory.readCurrent(request(), false, context -> {
+        assertThrows(AccessDeniedException.class, () -> factory.read(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request(), false, context -> {
             holder.revoked = true;
             return auth.requireFreshRead(context, AdmissionAuthorization.READ);
         }).block(Duration.ofSeconds(5)));
@@ -125,7 +125,7 @@ public class ReadOperationSnapshotTest {
         login("alice");
         var factory = new ExecutionContextFactory(holder.resolver, Clock.systemUTC());
         var auth = com.arte.ainew.testing.TestAuthorizations.create(holder.resolver, holder.properties, Clock.systemUTC());
-        assertThrows(AccessDeniedException.class, () -> factory.readCurrent(request(), false,
+        assertThrows(AccessDeniedException.class, () -> factory.read(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request(), false,
                         context -> auth.requireFreshRead(context.child("other", context.deadline(), Set.of(AdmissionAuthorization.READ), null), AdmissionAuthorization.READ))
                 .block(Duration.ofSeconds(5)));
         assertEquals(1, holder.reads.get());

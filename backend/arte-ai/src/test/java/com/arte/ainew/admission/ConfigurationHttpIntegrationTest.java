@@ -124,7 +124,13 @@ public class ConfigurationHttpIntegrationTest {
         };
         var service = new ChatConfigurationQueryService(configuration.deployment(), authorization, catalog.entitlementAdapter(), catalog.readAdapter(), catalog.readAdapter(), () -> gatewayAvailable ? gateway : null, catalog.policyProvider());
         mvc = standaloneSetup(new NewAiConfigurationController(service, new NewAiHttpContext(factory, configuration.deployment()), configuration.deployment()))
-                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000).build();
+                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
     }
 
     private static TestAiConfiguration copy(TestAiConfiguration original, List<ControlConfiguration.Grant> grants,
@@ -362,7 +368,7 @@ public class ConfigurationHttpIntegrationTest {
         var pending = mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(QUERY))).andReturn();
         SecurityContextHolder.clearContext();
         assertEquals(json.valueToTree(List.of("alice-budget")), finish(pending, 200).path("data").path("modelOptions").get(0).path("budgetRefs"));
-        var method = NewAiConfigurationController.class.getMethod("discoverChatOptions", ConfigurationRequests.DiscoverChatOptions.class, Locale.class);
+        var method = NewAiConfigurationController.class.getMethod("discoverChatOptions", org.springframework.security.core.Authentication.class, ConfigurationRequests.DiscoverChatOptions.class, Locale.class);
         var authorization = AnnotatedElementUtils.findMergedAnnotation(method, PreAuthorize.class);
         if (authorization == null) {
             authorization = AnnotatedElementUtils.findMergedAnnotation(NewAiConfigurationController.class, PreAuthorize.class);

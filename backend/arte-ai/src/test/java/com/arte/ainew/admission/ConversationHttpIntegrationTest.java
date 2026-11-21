@@ -69,7 +69,13 @@ public class ConversationHttpIntegrationTest {
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
         mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ConversationExceptionHandler())
-                .setValidator(validator).setAsyncRequestTimeout(10000).build();
+                .setValidator(validator).setAsyncRequestTimeout(10000)
+                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                        .with(request -> {
+                            if (request.getUserPrincipal() == null)
+                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
+                            return request;
+                        })).build();
         login("alice");
     }
 
