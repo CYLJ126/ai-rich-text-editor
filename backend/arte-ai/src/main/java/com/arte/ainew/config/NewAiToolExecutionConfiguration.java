@@ -17,6 +17,7 @@ import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ToolGateway;
 import com.arte.ainew.spi.persistence.ToolCatalogStore;
+import com.arte.ainew.spi.persistence.ToolBillingStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
@@ -63,8 +64,9 @@ public class NewAiToolExecutionConfiguration {
     com.arte.ainew.application.tool.billing.ToolBillingService toolBillingService(com.arte.ainew.application.auth.AdmissionAuthorization authorization,
                                                                                   PublishedAiCatalog catalog,
                                                                                   BudgetDefinitionProvider definitions, BudgetService budgets,
-                                                                                  MybatisExecutionPersistence executions, org.springframework.core.env.Environment environment) {
-        return new com.arte.ainew.application.tool.billing.ToolBillingService(authorization, catalog, definitions, budgets, executions, executions)
+                                                                                  ExecutionLookupStore executions, ToolBillingStore bills,
+                                                                                  org.springframework.core.env.Environment environment) {
+        return new com.arte.ainew.application.tool.billing.ToolBillingService(authorization, catalog, definitions, budgets, executions, bills)
                 .enabled(environment.getProperty("arte.ai-new-tool-billing.enabled", Boolean.class, false));
     }
 

@@ -18,7 +18,7 @@ import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
-import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ToolBillingStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.springframework.security.access.AccessDeniedException;
@@ -46,11 +46,11 @@ public final class ToolBillingService {
     private final PublishedAiCatalog catalog;
     private final BudgetDefinitionProvider definitions;
     private final BudgetService budgets;
-    private final ExecutionStore executions;
+    private final ExecutionLookupStore executions;
     private final ToolBillingStore bills;
 
     public ToolBillingService(AdmissionAuthorization authorization, PublishedAiCatalog catalog, BudgetDefinitionProvider definitions,
-                              BudgetService budgets, ExecutionStore executions, ToolBillingStore bills) {
+                              BudgetService budgets, ExecutionLookupStore executions, ToolBillingStore bills) {
         this.authorization = authorization;
         this.catalog = catalog;
         this.definitions = definitions;

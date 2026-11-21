@@ -118,6 +118,7 @@ import com.arte.ainew.pojo.tool.ToolBindingSettings;
 import com.arte.ainew.pojo.tool.ToolDefinition;
 import com.arte.ainew.pojo.tool.ToolDefinitionRevision;
 import com.arte.ainew.pojo.tool.ToolProviderDefinition;
+import com.arte.ainew.pojo.tool.ToolCharge;
 import com.arte.ainew.pojo.tool.ToolDiscoveryReceipt;
 import com.arte.ainew.pojo.tool.ToolPublicationValidation;
 import com.arte.ainew.pojo.tool.ToolRelease;
@@ -12016,12 +12017,20 @@ class R2dbcMySqlIT {
                                             .then(Mono.<Void>error(new AssertionError("Revoked reconciliation permission passed")))
                                             .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()));
                         })
+                        .then(access.authorizeOwner(owner, actor, ToolInvocationAccess.Operation.READ)
+                                .flatMap(ignored -> Mono.<Void>error(new AssertionError("Invoke permission must not authorize history")))
+                                .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
+                        .then(grant(ACTOR, "user_to_operation", "aiTool:list"))
+                        .then(access.authorizeOwner(owner, actor, ToolInvocationAccess.Operation.READ))
+                        .doOnNext(permit -> assertTrue(permit.supportsReactiveTransaction()))
                         .then(access.authorizeOwner(owner, actor, ToolInvocationAccess.Operation.CANCEL))
                         .switchIfEmpty(Mono.error(new AssertionError("Tool cancellation permit was not issued")))
                         .doOnNext(permit -> assertTrue(permit.supportsReactiveTransaction()))
                         .flatMap(permit -> permit.requireInReactiveTransaction().then(revoke)
                                 .then(permit.requireInReactiveTransaction().then(Mono.<Void>error(new AssertionError("Revoked tool permission passed")))
                                         .onErrorResume(AccessDeniedException.class, denied -> Mono.empty())))
+                        .then(access.authorizeOwner(owner, actor, ToolInvocationAccess.Operation.READ))
+                        .flatMap(ToolInvocationAccess.Permit::requireInReactiveTransaction)
                         .then(verifyToolUse.then(Mono.<Void>error(new AssertionError("Revoked tool admission permission passed")))
                                 .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
                         .then(verifyConfirmation.then(Mono.<Void>error(new AssertionError("Revoked confirmation permission passed")))
@@ -12936,6 +12945,8 @@ class R2dbcMySqlIT {
                 new ToolInvocation(RUN, new DefinitionRef("tool", RUN, "1"), new StructuredValue.ObjectValue(Map.of())),
                 new ExecutionOptions(executionContext.deadline(), 1, 4096, 0, 0), executionContext);
         var invocation = new Invocation(request, "1".repeat(64), null, null, null, Invocation.State.RUNNING, 1, attempt, null, null, now, now);
+        var attempted = new Attempt(attempt, execution, 1, RUN + "-bill-worker", 1, now.plusSeconds(180), 0,
+                Attempt.State.RUNNING, Attempt.Dispatch.MAY_HAVE_EXECUTED, null, reservation, Usage.unknown(), null, now, now);
         var account = new BudgetCommands.Account(budget, owner, cap, quote, zero, rate, 0);
         var held = new BudgetReservation(reservation, budget, execution, attempt, quote, rate, BudgetReservation.State.RESERVED, 0,
                 now, now.plusSeconds(300));
@@ -12950,6 +12961,11 @@ class R2dbcMySqlIT {
                             INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
                                 next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :snapshot, 1, 1, 0, 0, 0)
                             """).bind("id", invocationKey).bind("owner", ownerKey).bind("snapshot", codec.encode(invocation)).then()
+                    .then(db.sql("""
+                            INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
+                            VALUES (:id, :invocation, 1, 'EXECUTION', :snapshot)
+                            """).bind("id", CanonicalJson.key(attempt)).bind("invocation", invocationKey)
+                            .bind("snapshot", codec.encode(attempted)).then())
                     .then(db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :snapshot)")
                             .bind("id", CanonicalJson.key(budget)).bind("owner", ownerKey).bind("snapshot", codec.encode(account)).then())
                     .then(db.sql("""
@@ -12989,6 +13005,22 @@ class R2dbcMySqlIT {
             var outsider = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other-owner");
             assertNull(settlements.account(outsider, budget).block(deadline));
             assertNull(settlements.reservation(outsider, reservation).block(deadline));
+            assertFalse(settlements.toolPriceBlocked(rate).block(deadline));
+            var reported = new ToolCharge(charge, "verified-bill");
+            assertEquals("rollback tool bill", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    settlements.recordToolCharge(owner, execution, attempt, reported)
+                            .then(settlements.toolCharge(owner, execution, attempt))
+                            .doOnNext(value -> assertEquals(reported, value))
+                            .then(Mono.error(new IllegalStateException("rollback tool bill")))).block(deadline)).getMessage());
+            assertNull(settlements.toolCharge(owner, execution, attempt).block(deadline));
+            Mono.when(settlements.recordToolCharge(owner, execution, attempt, reported),
+                    settlements.recordToolCharge(owner, execution, attempt, reported)).block(deadline);
+            assertEquals(1L, countOrganizationRows("arte_ai_tool_bill", "invocation_key", invocationKey));
+            assertEquals(reported, legacy.toolCharge(owner, execution, attempt).block(deadline));
+            assertNull(settlements.toolCharge(outsider, execution, attempt).block(deadline));
+            assertThrows(RuntimeException.class, () -> settlements.recordToolCharge(owner, execution, attempt,
+                    new ToolCharge(quote, "contradictory-bill")).block(deadline));
+            assertEquals(reported, settlements.toolCharge(owner, execution, attempt).block(deadline));
             assertEquals(1, wakeups.get());
 
             var finalBill = new BudgetSettlement("final", reservation, BudgetSettlement.State.SETTLED, Usage.unknown(), charge, now.plusSeconds(1));
@@ -13016,6 +13048,7 @@ class R2dbcMySqlIT {
             assertEquals(2L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
             assertEquals(2L, countOrganizationRows("arte_ai_settlement", "reservation_key", reservationKey));
             assertTrue(legacy.toolPriceBlocked(rate).block(deadline));
+            assertTrue(settlements.toolPriceBlocked(rate).block(deadline));
             var updatedRun = db.sql("SELECT snapshot FROM arte_ai_tool_chat_budget WHERE run_key = :run AND currency = 'CNY'")
                     .bind("run", runKey).mapValue(String.class).one().map(bytes -> codec.decode(bytes, ToolChatBudget.class)).block(deadline);
             assertEquals(new ToolChatBudget(run, cap, charge, zero, true, 1), updatedRun);
@@ -13034,6 +13067,8 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_tool_price_guard WHERE rate_key = :id").bind("id", CanonicalJson.key(rate.toString())).then())
                     .then(db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_bill WHERE invocation_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", CanonicalJson.key(budget)).then()).block(deadline);
         }

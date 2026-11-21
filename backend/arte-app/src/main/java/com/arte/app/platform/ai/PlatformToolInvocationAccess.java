@@ -105,8 +105,8 @@ public final class PlatformToolInvocationAccess implements ToolInvocationAccess 
         return Mono.defer(() -> {
             var remaining = Duration.between(clock.instant(), context.deadline());
             if (remaining.isNegative() || remaining.isZero()) return Mono.error(denied());
-            boolean reactive = reactiveTransactions != null && operation == Operation.CANCEL;
-            Mono<Void> check = reactive ? reactiveTransactions.required(() -> checkReactive(owner, context))
+            boolean reactive = reactiveTransactions != null;
+            Mono<Void> check = reactive ? reactiveTransactions.required(() -> checkReactive(owner, context, operation))
                     : Mono.fromCallable(() -> transactions.required(() -> {
                         check(owner, context, operation);
                         return true;
@@ -125,13 +125,13 @@ public final class PlatformToolInvocationAccess implements ToolInvocationAccess 
                 }
 
                 public Mono<Void> requireInReactiveTransaction() {
-                    return reactive ? checkReactive(owner, context) : Permit.super.requireInReactiveTransaction();
+                    return reactive ? checkReactive(owner, context, operation) : Permit.super.requireInReactiveTransaction();
                 }
             }).timeout(remaining);
         });
     }
 
-    private Mono<Void> checkReactive(ExecutionOwner owner, ExecutionContext context) {
+    private Mono<Void> checkReactive(ExecutionOwner owner, ExecutionContext context, Operation operation) {
         return reactiveTransactions.requireWritable().then(Mono.defer(() -> {
             var principal = context.authorization().principal();
             if (principal.kind() != ExecutionPrincipal.Kind.USER || !owner.equals(ExecutionOwners.from(context))
@@ -140,7 +140,7 @@ public final class PlatformToolInvocationAccess implements ToolInvocationAccess 
             return reactiveIdentities.requireCurrentExecutionPrincipal(principal)
                     .flatMap(current -> reactiveWorkspaces.currentSnapshot(current, scope))
                     .flatMap(workspace -> DefaultRolePermissions.workspace(WORKSPACE_READ, workspace) == AccessReasonEnum.ALLOWED
-                            ? reactivePermissions.permitted(principal.subjectName(), List.of("admin", "aiTool:invoke"))
+                            ? reactivePermissions.permitted(principal.subjectName(), List.of("admin", operation == Operation.READ ? "aiTool:list" : "aiTool:invoke"))
                             : Mono.error(denied()))
                     .<Void>flatMap(allowed -> allowed && clock.instant().isBefore(context.deadline()) ? Mono.empty() : Mono.error(denied()));
         })).onErrorMap(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE ? failure : denied());

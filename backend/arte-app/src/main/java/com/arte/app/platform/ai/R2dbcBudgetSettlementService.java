@@ -19,10 +19,12 @@ import com.arte.ainew.pojo.execution.ExecutionPayload;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationBudgetState;
 import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.pojo.tool.ToolCharge;
 import com.arte.ainew.pojo.tool.ToolChatBudget;
 import com.arte.ainew.pojo.tool.ToolChatBudgetAllocation;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ainew.spi.persistence.ToolBillingStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -46,6 +48,7 @@ import java.util.function.Supplier;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ainew.serialization.CanonicalJson.sha256;
 
 /**
  * 通过 R2DBC 读取预算快照，预留费用并原子结算账本及耐久事件。
@@ -56,7 +59,7 @@ import static com.arte.ainew.serialization.CanonicalJson.key;
 @Component
 @Primary
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
-public final class R2dbcBudgetSettlementService implements BudgetService {
+public final class R2dbcBudgetSettlementService implements BudgetService, ToolBillingStore {
     private static final Logger log = LoggerFactory.getLogger(R2dbcBudgetSettlementService.class);
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
@@ -289,10 +292,58 @@ public final class R2dbcBudgetSettlementService implements BudgetService {
                 .switchIfEmpty(Mono.error(() -> rejected(OWNER_MISMATCH)));
     }
 
-    Mono<Boolean> toolPriceBlocked(DefinitionRef rate) {
-        return transactions.requireWritable().then(database.sql("""
+    @Override
+    public Mono<Boolean> toolPriceBlocked(DefinitionRef rate) {
+        return transactions.required(() -> database.sql("""
                         SELECT blocked FROM arte_ai_tool_price_guard WHERE rate_key = :rate FOR UPDATE
                         """).bind("rate", key(rate.toString())).mapValue(Boolean.class).one().defaultIfEmpty(false));
+    }
+
+    @Override
+    public Mono<Void> recordToolCharge(ExecutionOwner owner, String invocationId, String attemptId, ToolCharge charge) {
+        Objects.requireNonNull(charge);
+        String bytes = codec.encode(charge);
+        String digest = sha256(bytes);
+        String ownerKey = key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        return transactions.required(() -> lockInvocation(owner, invocationId)
+                .doOnNext(fact -> require(fact.paidTool() && fact.invocation().request().context().budgetRef() != null, INVALID_STATE))
+                .then(lockAttempt(attemptId)).switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
+                .flatMap(attempt -> {
+                    require(attemptId.equals(attempt.attemptId()) && invocationId.equals(attempt.invocationId())
+                            && attempt.budgetReservationId() != null, INVALID_STATE);
+                    return snapshot("SELECT workspace_snapshot FROM arte_ai_reservation WHERE id_key = :id",
+                            key(attempt.budgetReservationId()), BudgetReservation.class).switchIfEmpty(Mono.error(() -> rejected(CURRENCY_MISMATCH)))
+                            .doOnNext(reservation -> {
+                                require(attempt.budgetReservationId().equals(reservation.reservationId())
+                                        && invocationId.equals(reservation.invocationId()) && attemptId.equals(reservation.attemptId()), INVALID_STATE);
+                                require(charge.amount().currency().equals(reservation.reserved().currency()), CURRENCY_MISMATCH);
+                            });
+                }).then(database.sql("""
+                        SELECT owner_key, invocation_key, payload_digest FROM arte_ai_tool_bill WHERE attempt_key = :attempt
+                        """).bind("attempt", key(attemptId)).map((row, metadata) -> {
+                            require(ownerKey.equals(row.get("owner_key", String.class))
+                                    && key(invocationId).equals(row.get("invocation_key", String.class)), INVALID_STATE);
+                            require(digest.equals(row.get("payload_digest", String.class)), IDEMPOTENCY_CONFLICT);
+                            return true;
+                        }).one().switchIfEmpty(Mono.defer(() -> writeOne(database.sql("""
+                                INSERT INTO arte_ai_tool_bill (owner_key, invocation_key, attempt_key, payload_digest, charge_snapshot)
+                                VALUES (:owner, :invocation, :attempt, :digest, :snapshot)
+                                """).bind("owner", ownerKey).bind("invocation", key(invocationId)).bind("attempt", key(attemptId))
+                                .bind("digest", digest).bind("snapshot", bytes)).thenReturn(true)))).then());
+    }
+
+    @Override
+    public Mono<ToolCharge> toolCharge(ExecutionOwner owner, String invocationId, String attemptId) {
+        return read(() -> database.sql("""
+                        SELECT payload_digest, charge_snapshot FROM arte_ai_tool_bill
+                        WHERE attempt_key = :attempt AND invocation_key = :invocation AND owner_key = :owner
+                        """).bind("attempt", key(attemptId)).bind("invocation", key(invocationId))
+                .bind("owner", key(owner.tenantId(), owner.workspaceId(), owner.subjectId())).map((row, metadata) -> {
+                    String bytes = row.get("charge_snapshot", String.class);
+                    if (!sha256(bytes).equals(row.get("payload_digest", String.class)))
+                        throw new IllegalStateException("Tool bill checksum mismatch");
+                    return codec.decode(bytes, ToolCharge.class);
+                }).one());
     }
 
     Mono<BudgetCommands.Account> reviewAccount(String budgetRef) {
