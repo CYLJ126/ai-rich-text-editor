@@ -272,7 +272,6 @@ class DatabaseConnectionIntegrationTest {
     @Test
     void httpPublishesSafeDtoRejectsSecretsAndRequiresCurrentPlatformPermission() {
         context().withUserConfiguration(DatabaseAiControlIntegrationTest.HttpSecurity.class)
-                .withBean("pcs", com.arte.app.web.security.PermissionCheckService.class, com.arte.app.web.security.PermissionCheckService::new)
                 .run(c -> {
                     var mapper = com.arte.core.serialize.SerializerFactory.buildJsonMapperWithoutTypeProperty();
                     var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(c.getBean(WorkspaceAiConfigurationController.class))

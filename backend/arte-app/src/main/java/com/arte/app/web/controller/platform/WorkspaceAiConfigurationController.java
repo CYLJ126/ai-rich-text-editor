@@ -235,7 +235,7 @@ public class WorkspaceAiConfigurationController {
     }
 
     @PostMapping("/getCatalog")
-    @PreAuthorize("@pcs.check('aiConfiguration:manage')")
+    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
     public Mono<ResultContext<AiCatalogPayload.View>> catalog(Authentication auth, Locale locale) {
         return reactiveConfig == null ? call(auth, locale, actor -> AiCatalogPayload.View.from(service.catalog()))
                 : reactiveConfig.catalog(auth).map(AiCatalogPayload.View::from)
@@ -243,7 +243,7 @@ public class WorkspaceAiConfigurationController {
     }
 
     @PostMapping("/initializeCatalog")
-    @PreAuthorize("@pcs.check('aiConfiguration:manage')")
+    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
     public Mono<ResultContext<CommandReceipt<AiCatalogPayload.View>>> initializeCatalog(Authentication auth,
                                                                                         @RequestHeader("Idempotency-Key") String key,
                                                                                         HttpServletRequest http, Locale locale) {
@@ -275,7 +275,7 @@ public class WorkspaceAiConfigurationController {
     }
 
     @PostMapping("/getConnections")
-    @PreAuthorize("@pcs.check('aiConfiguration:manage')")
+    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
     public Mono<ResultContext<AiConnectionPayload.View>> connections(Authentication auth, Locale locale) {
         return reactiveConfig == null ? call(auth, locale, actor -> AiConnectionPayload.View.from(service.connectionCatalog(actor),
                 service.allowedConnectionOrigins())) : reactiveConfig.connections(auth).map(value -> AiConnectionPayload.View.from(value.getT1(), value.getT2()))
@@ -283,7 +283,7 @@ public class WorkspaceAiConfigurationController {
     }
 
     @PostMapping("/publishConnection")
-    @PreAuthorize("@pcs.check('aiConfiguration:manage')")
+    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
     public Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> publishConnection(Authentication auth,
                                                                                            @Valid @RequestBody ConnectionRequest request,
                                                                                            @RequestHeader("Idempotency-Key") String key,
@@ -296,7 +296,7 @@ public class WorkspaceAiConfigurationController {
     }
 
     @PostMapping("/setConnectionEnabled")
-    @PreAuthorize("@pcs.check('aiConfiguration:manage')")
+    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
     public Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> connectionState(Authentication auth,
                                                                                          @Valid @RequestBody ConnectionStateRequest request,
                                                                                          @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
@@ -328,7 +328,7 @@ public class WorkspaceAiConfigurationController {
     }
 
     @PostMapping("/updateDefaultAiPolicy")
-    @PreAuthorize("@pcs.check('aiConfiguration:manage')")
+    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
     public Mono<ResultContext<CommandReceipt<AiCatalogPayload.View>>> updateDefaultAiPolicy(Authentication auth,
                                                                                             @Valid @RequestBody DefaultPolicyRequest request,
                                                                                             @RequestHeader("Idempotency-Key") String key,
@@ -362,7 +362,7 @@ public class WorkspaceAiConfigurationController {
     }
 
     @PostMapping("/getModelPlans")
-    @PreAuthorize("@pcs.check('aiConfiguration:manage')")
+    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
     public Mono<ResultContext<AiModelPlanPayload.View>> modelPlans(Authentication auth, Locale locale) {
         return reactiveConfig == null ? call(auth, locale, actor -> AiModelPlanPayload.View.from(service.connectionCatalog(actor)))
                 : reactiveConfig.catalog(auth).map(AiModelPlanPayload.View::from)
@@ -370,7 +370,7 @@ public class WorkspaceAiConfigurationController {
     }
 
     @PostMapping("/publishModelPlan")
-    @PreAuthorize("@pcs.check('aiConfiguration:manage')")
+    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
     public Mono<ResultContext<CommandReceipt<AiModelPlanPayload.View>>> publishModelPlan(Authentication auth,
                                                                                          @Valid @RequestBody ModelPlanRequest request,
                                                                                          @RequestHeader("Idempotency-Key") String key,

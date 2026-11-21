@@ -8,7 +8,6 @@ import com.arte.core.exception.CommonException;
 import com.arte.core.pojo.IResult;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
-import com.arte.core.pojo.UserContext;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.Part;
@@ -60,7 +59,6 @@ public class WebAspect {
                 log.info("公共接口：{}#{}", pjp.getSignature().getDeclaringType().getSimpleName(), pjp.getSignature().getName());
                 return pjp.proceed();
             } finally {
-                UserContext.clear();
                 MDC.clear();
             }
         }
@@ -109,7 +107,6 @@ public class WebAspect {
             if (result != null) {
                 logger.info("方法{}，消耗时间：{}ms，返回结果摘要：{}", methodName, System.currentTimeMillis() - start, summarizeResult(result));
             }
-            UserContext.clear();
             MDC.clear();
         }
     }

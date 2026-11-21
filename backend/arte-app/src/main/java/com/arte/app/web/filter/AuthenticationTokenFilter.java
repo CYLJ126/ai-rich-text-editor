@@ -3,7 +3,6 @@ package com.arte.app.web.filter;
 import com.arte.app.api.rbac.TokenService;
 import com.arte.app.config.bean.WebSecurityProperties;
 import com.arte.app.pojo.rbac.JwtUserDto;
-import com.arte.core.pojo.UserContext;
 import com.arte.core.utils.LogUtil;
 import jakarta.annotation.Resource;
 import jakarta.servlet.FilterChain;
@@ -13,6 +12,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
 import org.redisson.client.RedisException;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -30,7 +30,7 @@ import java.util.Objects;
  * 借助 {@link SecurityContextRepository} 支持异步分发恢复认证。
  * <p>
  * 先验证 Token 签名，再由 {@link TokenService} 读取并核验在线会话与当前账户，
- * 将认证结果写入 Spring Security 上下文，并为同步旧业务设置 {@link UserContext}。
+ * 将认证结果写入 Spring Security 上下文。
  * 本过滤器负责入口身份认证；租户、工作空间及具体资源的访问资格由后续业务授权判断。
  * <p>
  * 缺少或无效的 Token 不建立认证，由后续安全链决定匿名访问或拒绝访问。
@@ -43,6 +43,7 @@ import java.util.Objects;
  */
 @Slf4j
 @Service
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class AuthenticationTokenFilter extends OncePerRequestFilter {
 
     @Resource
@@ -72,17 +73,9 @@ public class AuthenticationTokenFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response,
                                     @NonNull FilterChain filterChain) throws ServletException, IOException {
-        // Servlet 工作线程会复用，先清除可能遗留的旧用户信息，避免跨请求串用身份。
-        UserContext.clear();
         LogUtil.setIdIfNull();
-        try {
-            authenticate(request, response);
-            if (!response.isCommitted()) filterChain.doFilter(request, response);
-        } finally {
-            // 即使未进入 Controller、访问被拒绝或已启动异步响应，也必须清理当前线程的旧上下文。
-            // Spring Security 上下文的线程清理由其安全链负责，异步身份通过请求中保存的上下文恢复。
-            UserContext.clear();
-        }
+        authenticate(request, response);
+        if (!response.isCommitted()) filterChain.doFilter(request, response);
     }
 
     /**
@@ -140,7 +133,5 @@ public class AuthenticationTokenFilter extends OncePerRequestFilter {
         } catch (Exception e) {
             log.warn("Token renewal failed, type={}", e.getClass().getSimpleName());
         }
-        // 兼容依赖 ThreadLocal 的同步旧业务和审计逻辑；离开 doFilterInternal 时统一清理。
-        UserContext.setUserOnlineInfo(userDetails.userOnlineInfo());
     }
 }

@@ -35,7 +35,7 @@ public class TagController {
     private TagService tagService;
 
     @PostMapping("/listTags")
-    @PreAuthorize("@pcs.check('tag:list')")
+    @PreAuthorize("hasAnyAuthority('admin','tag:list')")
     public Mono<ResultContext<List<TagDto>>> listTags(Authentication authentication, @RequestBody TagParam param,
                                                         Locale locale) {
         return tagService.listTags(authentication.getName(), param)
@@ -43,7 +43,7 @@ public class TagController {
     }
 
     @PostMapping("/listRecursive")
-    @PreAuthorize("@pcs.check('tag:list')")
+    @PreAuthorize("hasAnyAuthority('admin','tag:list')")
     public Mono<ResultContext<List<TagDto>>> listRecursive(Authentication authentication, @RequestBody TagParam param,
                                                              Locale locale) {
         param.setStatus(StatusEnum.DOING);
@@ -53,25 +53,25 @@ public class TagController {
     }
 
     @PostMapping("/addTag")
-    @PreAuthorize("@pcs.check('tag:add')")
+    @PreAuthorize("hasAnyAuthority('admin','tag:add')")
     public Mono<ResultContext<Boolean>> addTag(Authentication authentication, @RequestBody TagDto param, Locale locale) {
         return write(tagService.addTag(authentication.getName(), param), locale);
     }
 
     @PostMapping("/updateTag")
-    @PreAuthorize("@pcs.check('tag:update')")
+    @PreAuthorize("hasAnyAuthority('admin','tag:update')")
     public Mono<ResultContext<Boolean>> updateTag(Authentication authentication, @RequestBody TagDto param, Locale locale) {
         return write(tagService.updateTag(authentication.getName(), param), locale);
     }
 
     @PostMapping("/deleteTag")
-    @PreAuthorize("@pcs.check('tag:delete')")
+    @PreAuthorize("hasAnyAuthority('admin','tag:delete')")
     public Mono<ResultContext<Boolean>> deleteTag(Authentication authentication, @RequestBody TagParam param, Locale locale) {
         return write(tagService.removeRecursive(authentication.getName(), param.getId()), locale);
     }
 
     @PostMapping("/reorderTags")
-    @PreAuthorize("@pcs.check('tag:update')")
+    @PreAuthorize("hasAnyAuthority('admin','tag:update')")
     public Mono<ResultContext<Boolean>> reorderTags(Authentication authentication, @RequestBody List<TagDto> list,
                                                       Locale locale) {
         return tagService.reorderTags(authentication.getName(), list)

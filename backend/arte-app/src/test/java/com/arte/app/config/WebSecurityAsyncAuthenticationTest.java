@@ -6,7 +6,6 @@ import com.arte.app.config.bean.WebSecurityProperties;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.web.filter.AuthenticationTokenFilter;
 import com.arte.core.enums.StatusEnum;
-import com.arte.core.pojo.UserContext;
 import com.arte.core.pojo.UserOnlineInfo;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
@@ -65,7 +64,6 @@ class WebSecurityAsyncAuthenticationTest {
     @AfterEach
     void cleanup() {
         SecurityContextHolder.clearContext();
-        UserContext.clear();
         if (context != null) context.close();
     }
 
@@ -268,7 +266,6 @@ class WebSecurityAsyncAuthenticationTest {
         assertSecurityFailure(result, 401, "PLATFORM_UNAUTHENTICATED");
         assertEquals(0, calls.renewals.get());
         assertEquals(0, calls.controller.get());
-        assertFalse(UserContext.hasUserOnlineInfo());
     }
 
     @Test

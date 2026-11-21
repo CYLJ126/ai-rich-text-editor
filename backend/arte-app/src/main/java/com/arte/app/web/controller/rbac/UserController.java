@@ -47,13 +47,13 @@ public class UserController {
     private R2dbcRbacAccountService r2dbcAccounts;
 
     @PostMapping("/addUser")
-    @PreAuthorize("@pcs.check('user:add')")
+    @PreAuthorize("hasAnyAuthority('admin','user:add')")
     public Mono<ResultContext<Boolean>> addUser(Authentication authentication, @RequestBody UserDto param, Locale locale) {
         return write(() -> userService.addUser(authentication.getName(), param), locale);
     }
 
     @PostMapping("/updateUser")
-    @PreAuthorize("@pcs.check('user:update')")
+    @PreAuthorize("hasAnyAuthority('admin','user:update')")
     public Mono<ResultContext<Boolean>> updateUser(Authentication authentication, @RequestBody UserDto param, Locale locale) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.userIdRequired"));
         return write(() -> userService.updateUser(authentication.getName(), param), locale);
@@ -68,7 +68,7 @@ public class UserController {
     }
 
     @PostMapping("/getUserByName")
-    @PreAuthorize("@pcs.check('user:list')")
+    @PreAuthorize("hasAnyAuthority('admin','user:list')")
     public Mono<ResultContext<UserDto>> getUserByName(@RequestBody UserParam param) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
         return userService.getDisplayByName(param.getUserName()).map(ResultContext::success)
@@ -76,13 +76,13 @@ public class UserController {
     }
 
     @PostMapping("/listUser")
-    @PreAuthorize("@pcs.check('user:list')")
+    @PreAuthorize("hasAnyAuthority('admin','user:list')")
     public Mono<PageView<UserDto>> listUser(@RequestBody UserParam param, Locale locale) {
         return userService.selectUsers(param, false, locale);
     }
 
     @PostMapping("/listUserByTarget")
-    @PreAuthorize("@pcs.check('user:list')")
+    @PreAuthorize("hasAnyAuthority('admin','user:list')")
     public Mono<PageView<UserDto>> listUserByTarget(@RequestBody UserParam param, Locale locale) {
         Assert.notBlank(param.getTarget(), MessageUtils.get("error.field.bindTargetRequired"));
         Assert.notNull(param.getRelationType(), MessageUtils.get("error.field.relationTypeRequired"));
@@ -90,21 +90,21 @@ public class UserController {
     }
 
     @PostMapping("/assignRolesToUser")
-    @PreAuthorize("@pcs.check('user:update')")
+    @PreAuthorize("hasAnyAuthority('admin','user:update')")
     public Mono<ResultContext<Boolean>> assignRolesToUser(Authentication authentication, @RequestBody UserParam param, Locale locale) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
         return replaceBindings(authentication, param.getUserName(), param.getRoles(), RbacRelationEnum.USER_TO_ROLE, locale);
     }
 
     @PostMapping("/assignMenusToUser")
-    @PreAuthorize("@pcs.check('user:update')")
+    @PreAuthorize("hasAnyAuthority('admin','user:update')")
     public Mono<ResultContext<Boolean>> assignMenusToUser(Authentication authentication, @RequestBody UserParam param, Locale locale) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
         return replaceBindings(authentication, param.getUserName(), param.getMenus(), RbacRelationEnum.USER_TO_MENU, locale);
     }
 
     @PostMapping("/assignOperationsToUser")
-    @PreAuthorize("@pcs.check('user:update')")
+    @PreAuthorize("hasAnyAuthority('admin','user:update')")
     public Mono<ResultContext<Boolean>> assignOperationsToUser(Authentication authentication, @RequestBody UserParam param, Locale locale) {
         Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
         return replaceBindings(authentication, param.getUserName(), param.getMenuOperations(), RbacRelationEnum.USER_TO_OPERATION, locale);

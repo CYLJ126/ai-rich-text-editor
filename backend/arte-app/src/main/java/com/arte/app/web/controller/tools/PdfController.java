@@ -33,7 +33,7 @@ public class PdfController {
     /**
      * 读取页数和书签，供前端构建可多选的页面大纲。
      */
-    @PreAuthorize("@pcs.check('pdf:handle')")
+    @PreAuthorize("hasAnyAuthority('admin','pdf:handle')")
     @PostMapping("/metadata")
     public ResultContext<PdfMetadataResponse> metadata(@RequestParam("file") MultipartFile file) {
         return withPdf(file, pdf -> {
@@ -47,7 +47,7 @@ public class PdfController {
      * 将全部或指定页面转为图片。
      */
     @PostMapping("/to-pic")
-    @PreAuthorize("@pcs.check('pdf:handle')")
+    @PreAuthorize("hasAnyAuthority('admin','pdf:handle')")
     public ResultContext<PdfOperationResponse> toPic(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "pages", defaultValue = "") String pages,
@@ -75,7 +75,7 @@ public class PdfController {
      * 抽取选定页面组成一个新 PDF。split 是当前页面功能名称，extract 为语义化别名。
      */
     @PostMapping({"/split", "/extract"})
-    @PreAuthorize("@pcs.check('pdf:handle')")
+    @PreAuthorize("hasAnyAuthority('admin','pdf:handle')")
     public ResultContext<PdfOperationResponse> extract(
             @RequestParam("file") MultipartFile file,
             @RequestParam("pages") String pages,
@@ -95,7 +95,7 @@ public class PdfController {
      * 将选定页面各自拆成单页 PDF，供后续页面功能直接复用。
      */
     @PostMapping("/split-pages")
-    @PreAuthorize("@pcs.check('pdf:handle')")
+    @PreAuthorize("hasAnyAuthority('admin','pdf:handle')")
     public ResultContext<PdfOperationResponse> splitPages(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "pages", defaultValue = "") String pages,
@@ -115,7 +115,7 @@ public class PdfController {
      * 按上传顺序合并 PDF。
      */
     @PostMapping("/merge")
-    @PreAuthorize("@pcs.check('pdf:handle')")
+    @PreAuthorize("hasAnyAuthority('admin','pdf:handle')")
     public ResultContext<PdfOperationResponse> merge(
             @RequestParam("files") List<MultipartFile> files,
             @RequestParam(value = "outputDir", defaultValue = "") String outputDir,

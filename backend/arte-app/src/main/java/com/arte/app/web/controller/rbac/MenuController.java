@@ -40,14 +40,14 @@ public class MenuController {
     private MenuService menuService;
 
     @PostMapping("/listRecursiveMenus")
-    @PreAuthorize("@pcs.check('menu:list')")
+    @PreAuthorize("hasAnyAuthority('admin','menu:list')")
     public Mono<ResultContext<List<MenuDto>>> listRecursiveMenus(@RequestBody MenuDto param, Locale locale) {
         return menuService.listRecursive(param).map(menus -> ResultContext.success(menus, ResultCodeEnum.SUCCESS, locale))
                 .onErrorResume(failure -> Mono.just(ResultContext.exception(failure, locale)));
     }
 
     @PostMapping("/addMenu")
-    @PreAuthorize("@pcs.check('menu:add')")
+    @PreAuthorize("hasAnyAuthority('admin','menu:add')")
     public Mono<ResultContext<Boolean>> addMenu(Authentication authentication, @RequestBody MenuDto param, Locale locale) {
         return Mono.defer(() -> menuService.addMenu(authentication.getName(), param))
                 .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
@@ -55,7 +55,7 @@ public class MenuController {
     }
 
     @PostMapping("/updateMenu")
-    @PreAuthorize("@pcs.check('menu:update')")
+    @PreAuthorize("hasAnyAuthority('admin','menu:update')")
     public Mono<ResultContext<Boolean>> updateMenu(Authentication authentication, @RequestBody MenuDto param, Locale locale) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.menuIdRequired"));
         return Mono.defer(() -> menuService.updateMenu(authentication.getName(), param))
@@ -64,7 +64,7 @@ public class MenuController {
     }
 
     @PostMapping("/deactivateMenu")
-    @PreAuthorize("@pcs.check('menu:delete')")
+    @PreAuthorize("hasAnyAuthority('admin','menu:delete')")
     public Mono<ResultContext<Boolean>> deactivateMenu(Authentication authentication, @RequestBody MenuParam param, Locale locale) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.menuIdRequired"));
         Assert.notBlank(param.getMenuCode(), MessageUtils.get("error.field.menuCodeRequired"));
@@ -74,7 +74,7 @@ public class MenuController {
     }
 
     @PostMapping("/getMenu")
-    @PreAuthorize("@pcs.check('menu:list')")
+    @PreAuthorize("hasAnyAuthority('admin','menu:list')")
     public Mono<ResultContext<MenuDto>> getMenu(@RequestBody MenuParam param, Locale locale) {
         return menuService.getDisplay(param).map(menu -> ResultContext.success(menu, ResultCodeEnum.SUCCESS, locale))
                 .defaultIfEmpty(ResultContext.success(null, ResultCodeEnum.SUCCESS, locale))
@@ -82,7 +82,7 @@ public class MenuController {
     }
 
     @PostMapping("/getMenuByCode")
-    @PreAuthorize("@pcs.check('menu:list')")
+    @PreAuthorize("hasAnyAuthority('admin','menu:list')")
     public Mono<ResultContext<MenuDto>> getMenuByCode(@RequestBody MenuParam param) {
         Assert.notBlank(param.getMenuCode(), MessageUtils.get("error.field.menuCodeRequired"));
         return menuService.getDisplayByCode(param.getMenuCode()).map(ResultContext::success)
@@ -90,13 +90,13 @@ public class MenuController {
     }
 
     @PostMapping("/listMenu")
-    @PreAuthorize("@pcs.check('menu:list')")
+    @PreAuthorize("hasAnyAuthority('admin','menu:list')")
     public Mono<PageView<MenuDto>> listMenu(@RequestBody MenuParam param, Locale locale) {
         return menuService.selectMenus(param, locale);
     }
 
     @PostMapping("/listMenusBySource")
-    @PreAuthorize("@pcs.check('menu:list')")
+    @PreAuthorize("hasAnyAuthority('admin','menu:list')")
     public Mono<PageView<MenuDto>> listMenusBySource(@RequestBody RbacRelationParam param, Locale locale) {
         return menuService.listMenusBySource(param, locale);
     }

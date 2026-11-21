@@ -133,7 +133,7 @@ class DatabaseModelPlanIntegrationTest {
     @Test
     void mvcRequiresPermissionStrictFieldsAndOperationKeyAndReturnsOnlySafePlans() {
         f.context().withUserConfiguration(DatabaseAiControlIntegrationTest.HttpSecurity.class, WorkspaceAiConfigurationController.class)
-                .withBean("pcs", com.arte.app.web.security.PermissionCheckService.class, com.arte.app.web.security.PermissionCheckService::new).run(c -> {
+                .run(c -> {
                     prepare(c);
                     tools.jackson.databind.json.JsonMapper mapper = com.arte.core.serialize.SerializerFactory.buildJsonMapperWithoutTypeProperty();
                     org.springframework.test.web.servlet.MockMvc mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders

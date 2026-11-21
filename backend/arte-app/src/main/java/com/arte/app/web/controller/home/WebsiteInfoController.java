@@ -39,7 +39,7 @@ public class WebsiteInfoController {
     private WebsiteInfoService websiteInfoService;
 
     @PostMapping("/listWebsiteNews")
-    @PreAuthorize("@pcs.check('website:list')")
+    @PreAuthorize("hasAnyAuthority('admin','website:list')")
     public Mono<ResultContext<List<WebsiteInfoDto>>> listWebsiteNews(@RequestBody WebsiteInfoDto param) {
         Assert.notNull(param.getTagName(), MessageUtils.get("error.field.newsTagNameRequired"));
         WebsiteInfoTypeEnum websiteInfoType = WebsiteInfoTypeEnum.getByLabel(param.getTagName());
@@ -51,13 +51,13 @@ public class WebsiteInfoController {
     }
 
     @PostMapping("/refreshNews")
-    @PreAuthorize("@pcs.check('website:refresh')")
+    @PreAuthorize("hasAnyAuthority('admin','website:refresh')")
     public Mono<ResultContext<Boolean>> refreshNews() {
         return websiteInfoService.refreshNews().map(ResultContext::success);
     }
 
     @PostMapping("/getWebsiteLogo")
-    @PreAuthorize("@pcs.check('website:list')")
+    @PreAuthorize("hasAnyAuthority('admin','website:list')")
     public Mono<ResponseEntity<org.springframework.core.io.Resource>> getWebsiteLogo(@RequestBody WebsiteInfoDto param) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.websiteIdRequired"));
         Assert.notNull(param.getLogoUrl(), "logo 地址不能为空");

@@ -35,7 +35,7 @@ public class TagRelationController {
     private TagRelationService tagrelationService;
 
     @PostMapping("/addTagRelation")
-    @PreAuthorize("@pcs.check('tagRelation:add')")
+    @PreAuthorize("hasAnyAuthority('admin','tagRelation:add')")
     public Mono<ResultContext<Boolean>> addTagRelation(Authentication authentication, @RequestBody TagRelationDto param, Locale locale) {
         Assert.notNull(param.getTagType(), MessageUtils.get("error.field.tagTypeRequired"));
         Assert.notNull(param.getTagId(), MessageUtils.get("error.field.tagIdRequired"));
@@ -46,7 +46,7 @@ public class TagRelationController {
     }
 
     @PostMapping("/deleteTagRelation")
-    @PreAuthorize("@pcs.check('tagRelation:delete')")
+    @PreAuthorize("hasAnyAuthority('admin','tagRelation:delete')")
     public Mono<ResultContext<Boolean>> deleteTagRelationById(Authentication authentication, @RequestBody TagRelationDto param,
                                                             Locale locale) {
         validateScope(param);
@@ -56,7 +56,7 @@ public class TagRelationController {
     }
 
     @PostMapping("/listTagRelations")
-    @PreAuthorize("@pcs.check('tagRelation:list')")
+    @PreAuthorize("hasAnyAuthority('admin','tagRelation:list')")
     public Mono<ResultContext<List<TagDto>>> listTagRelations(Authentication authentication, @RequestBody TagRelationDto param, Locale locale) {
         validateScope(param);
         return tagrelationService.relatedTags(authentication.getName(), param)

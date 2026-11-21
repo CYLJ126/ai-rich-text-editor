@@ -33,7 +33,7 @@ public class SummaryController {
     private SummaryService summaryService;
 
     @PostMapping("/saveSummary")
-    @PreAuthorize("@pcs.check('summary:add')")
+    @PreAuthorize("hasAnyAuthority('admin','summary:add')")
     public Mono<ResultContext<Boolean>> saveSummary(@RequestBody SummaryDto param, Locale locale) {
         Assert.notNull(param.getTargetId(), MessageUtils.get("error.field.summaryTargetIdRequired"));
         Assert.notNull(param.getType(), MessageUtils.get("error.field.summaryTargetTypeRequired"));
@@ -41,7 +41,7 @@ public class SummaryController {
     }
 
     @PostMapping("/getSummaryByTargetIdAndType")
-    @PreAuthorize("@pcs.check('summary:list')")
+    @PreAuthorize("hasAnyAuthority('admin','summary:list')")
     public Mono<ResultContext<SummaryDto>> getSummaryByTargetIdAndType(@RequestBody SummaryDto param, Locale locale) {
         Assert.notNull(param.getTargetId(), MessageUtils.get("error.field.summaryTargetIdRequired"));
         Assert.notNull(param.getType(), MessageUtils.get("error.field.summaryTargetTypeRequired"));
@@ -51,7 +51,7 @@ public class SummaryController {
     }
 
     @PostMapping("/formatContent")
-    @PreAuthorize("@pcs.check('summary:format')")
+    @PreAuthorize("hasAnyAuthority('admin','summary:format')")
     public ResultContext<String> formatContent(@RequestBody SummaryDto param) {
         Assert.notNull(param.getContent(), MessageUtils.get("error.field.contentRequired"));
         Assert.notNull(param.getOperationType(), MessageUtils.get("error.field.operationTypeRequired"));

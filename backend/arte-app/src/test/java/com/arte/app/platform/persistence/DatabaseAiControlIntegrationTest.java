@@ -860,7 +860,6 @@ class DatabaseAiControlIntegrationTest {
     void httpEnforcesPlatformPermissionOwnerScopeVersionsAndIdempotency() {
         var scope = f.initialize().value().workspace().scope();
         context().withUserConfiguration(HttpSecurity.class)
-                .withBean("pcs", com.arte.app.web.security.PermissionCheckService.class, com.arte.app.web.security.PermissionCheckService::new)
                 .run(c -> {
                     assertNull(c.getStartupFailure());
                     try (var validator = new org.springframework.validation.beanvalidation.LocalValidatorFactoryBean()) {
@@ -895,7 +894,6 @@ class DatabaseAiControlIntegrationTest {
     void httpCatalogIsReadOnlySafeAndRejectsTheFormerFullCatalogWriteRoute() {
         f.initialize();
         context().withUserConfiguration(HttpSecurity.class)
-                .withBean("pcs", com.arte.app.web.security.PermissionCheckService.class, com.arte.app.web.security.PermissionCheckService::new)
                 .run(c -> {
                     try {
                         tools.jackson.databind.json.JsonMapper json = com.arte.core.serialize.SerializerFactory.buildJsonMapperWithoutTypeProperty();
@@ -953,7 +951,8 @@ class DatabaseAiControlIntegrationTest {
     org.springframework.mock.web.MockHttpServletResponse httpResponse(org.springframework.test.web.servlet.MockMvc mvc, String endpoint, String body, String key,
                                                                       org.springframework.security.core.Authentication auth, com.arte.core.pojo.UserOnlineInfo online, boolean administrator) throws Exception {
         online.setMenuOperations(administrator ? List.of("aiConfiguration:manage") : List.of());
-        com.arte.core.pojo.UserContext.setUserOnlineInfo(online);
+        auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+                auth.getPrincipal(), null, new com.arte.app.pojo.rbac.JwtUserDto(online).getAuthorities());
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(auth);
         try {
             var request = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/workspace/ai/" + endpoint)
@@ -967,7 +966,6 @@ class DatabaseAiControlIntegrationTest {
             return result.getResponse();
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
-            com.arte.core.pojo.UserContext.clear();
         }
     }
 

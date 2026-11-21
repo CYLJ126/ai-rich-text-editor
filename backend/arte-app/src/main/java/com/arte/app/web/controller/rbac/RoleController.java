@@ -47,20 +47,20 @@ public class RoleController {
     private RbacRelationService rbacRelationService;
 
     @PostMapping("/addRole")
-    @PreAuthorize("@pcs.check('role:add')")
+    @PreAuthorize("hasAnyAuthority('admin','role:add')")
     public Mono<ResultContext<Boolean>> addRole(Authentication authentication, @RequestBody RoleDto param, Locale locale) {
         return write(() -> roleService.addRole(authentication.getName(), param), locale);
     }
 
     @PostMapping("/updateRole")
-    @PreAuthorize("@pcs.check('role:update')")
+    @PreAuthorize("hasAnyAuthority('admin','role:update')")
     public Mono<ResultContext<Boolean>> updateRole(Authentication authentication, @RequestBody RoleDto param, Locale locale) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.roleIdRequired"));
         return write(() -> roleService.updateRole(authentication.getName(), param), locale);
     }
 
     @PostMapping("/deactivateRole")
-    @PreAuthorize("@pcs.check('role:delete')")
+    @PreAuthorize("hasAnyAuthority('admin','role:delete')")
     public Mono<ResultContext<Boolean>> deactivateRole(Authentication authentication, @RequestBody RoleParam param, Locale locale) {
         Assert.notNull(param.getId(), MessageUtils.get("error.field.roleIdRequired"));
         Assert.notBlank(param.getRoleCode(), MessageUtils.get("error.field.roleCodeRequired"));
@@ -68,7 +68,7 @@ public class RoleController {
     }
 
     @PostMapping("/getRole")
-    @PreAuthorize("@pcs.check('role:list')")
+    @PreAuthorize("hasAnyAuthority('admin','role:list')")
     public Mono<ResultContext<RoleDto>> getRole(@RequestBody RoleParam param, Locale locale) {
         return roleService.getDisplayByCode(param).map(role -> ResultContext.success(role, ResultCodeEnum.SUCCESS, locale))
                 .defaultIfEmpty(ResultContext.success(null, ResultCodeEnum.SUCCESS, locale))
@@ -76,41 +76,41 @@ public class RoleController {
     }
 
     @PostMapping("/getRoleByCode")
-    @PreAuthorize("@pcs.check('role:list')")
+    @PreAuthorize("hasAnyAuthority('admin','role:list')")
     public Mono<ResultContext<RoleDto>> getRoleByCode(@RequestBody RoleParam param) {
         return roleService.getDisplayByCode(param).map(ResultContext::success)
                 .defaultIfEmpty(ResultContext.success());
     }
 
     @PostMapping("/listRole")
-    @PreAuthorize("@pcs.check('role:list')")
+    @PreAuthorize("hasAnyAuthority('admin','role:list')")
     public Mono<PageView<RoleDto>> listRole(@RequestBody RoleParam param, Locale locale) {
         return roleService.selectRoles(param, locale);
     }
 
     @PostMapping("/assignRoleToUsers")
-    @PreAuthorize("@pcs.check('role:update')")
+    @PreAuthorize("hasAnyAuthority('admin','role:update')")
     public Mono<ResultContext<Boolean>> assignRoleToUsers(Authentication authentication, @RequestBody RoleParam param, Locale locale) {
         Assert.notBlank(param.getRoleCode(), MessageUtils.get("error.field.roleCodeRequired"));
         return write(() -> rbacRelationService.assignRoleToUsers(authentication.getName(), param), locale);
     }
 
     @PostMapping("/assignMenusToRole")
-    @PreAuthorize("@pcs.check('role:update')")
+    @PreAuthorize("hasAnyAuthority('admin','role:update')")
     public Mono<ResultContext<Boolean>> assignMenusToRole(Authentication authentication, @RequestBody RoleParam param, Locale locale) {
         Assert.notBlank(param.getRoleCode(), MessageUtils.get("error.field.roleCodeRequired"));
         return replaceBindings(authentication, param.getRoleCode(), param.getMenus(), RbacRelationEnum.ROLE_TO_MENU, locale);
     }
 
     @PostMapping("/assignOperationsToRole")
-    @PreAuthorize("@pcs.check('role:update')")
+    @PreAuthorize("hasAnyAuthority('admin','role:update')")
     public Mono<ResultContext<Boolean>> assignOperationsToRole(Authentication authentication, @RequestBody RoleParam param, Locale locale) {
         Assert.notBlank(param.getRoleCode(), MessageUtils.get("error.field.roleCodeRequired"));
         return replaceBindings(authentication, param.getRoleCode(), param.getMenuOperations(), RbacRelationEnum.ROLE_TO_OPERATION, locale);
     }
 
     @PostMapping("/listRolesByUser")
-    @PreAuthorize("@pcs.check('role:list')")
+    @PreAuthorize("hasAnyAuthority('admin','role:list')")
     public Mono<PageView<RoleDto>> listRolesByUser(@RequestBody RoleParam param, Locale locale) {
         String userName = Optional.ofNullable(param.getUserNames())
                 .filter(list -> !list.isEmpty())

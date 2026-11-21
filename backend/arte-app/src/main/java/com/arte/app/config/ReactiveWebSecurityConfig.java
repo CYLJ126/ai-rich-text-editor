@@ -1,0 +1,136 @@
+package com.arte.app.config;
+
+import com.arte.app.api.rbac.TokenService;
+import com.arte.app.config.bean.WebSecurityProperties;
+import com.arte.core.annotations.AnonymousAccess;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.serialize.SerializerFactory;
+import lombok.extern.slf4j.Slf4j;
+import org.redisson.client.RedisException;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.config.annotation.method.configuration.EnableReactiveMethodSecurity;
+import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
+import org.springframework.security.config.web.server.SecurityWebFiltersOrder;
+import org.springframework.security.config.web.server.ServerHttpSecurity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
+import org.springframework.security.web.server.header.XFrameOptionsServerHttpHeadersWriter;
+import org.springframework.security.web.server.savedrequest.NoOpServerRequestCache;
+import org.springframework.security.web.server.util.matcher.PathPatternParserServerWebExchangeMatcher;
+import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
+import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.WebFilterChain;
+import reactor.core.publisher.Mono;
+
+import java.util.ArrayList;
+import java.util.Map;
+
+import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
+
+/**
+ * WebFlux 的 Bearer 认证、路由授权和方法安全。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/22 07:35 ✾
+ */
+@Slf4j
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
+@EnableWebFluxSecurity
+@EnableReactiveMethodSecurity
+public class ReactiveWebSecurityConfig {
+
+    private static final tools.jackson.databind.json.JsonMapper SECURITY_JSON = SerializerFactory.buildJsonMapperWithoutTypeProperty();
+
+    @Bean
+    SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http, TokenService tokens, WebSecurityProperties properties,
+            @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings) {
+        return http.csrf(ServerHttpSecurity.CsrfSpec::disable)
+                .httpBasic(ServerHttpSecurity.HttpBasicSpec::disable)
+                .formLogin(ServerHttpSecurity.FormLoginSpec::disable)
+                .logout(ServerHttpSecurity.LogoutSpec::disable)
+                .securityContextRepository(NoOpServerSecurityContextRepository.getInstance())
+                .requestCache(cache -> cache.requestCache(NoOpServerRequestCache.getInstance()))
+                .authorizeExchange(routes -> {
+                    routes.pathMatchers(HttpMethod.GET, "/", "/*.html", "/article-covers/**").permitAll()
+                            .pathMatchers("/auth/login", "/webSocket/**", "/mcp", "/mcp/**", "/user/register", "/test/**").permitAll()
+                            .pathMatchers(HttpMethod.OPTIONS, "/**").permitAll();
+                    var anonymous = new ArrayList<PathPatternParserServerWebExchangeMatcher>();
+                    var unclassified = new ArrayList<PathPatternParserServerWebExchangeMatcher>();
+                    mappings.getHandlerMethods().forEach((mapping, handler) -> {
+                        boolean open = handler.hasMethodAnnotation(AnonymousAccess.class);
+                        boolean guarded = handler.hasMethodAnnotation(PreAuthorize.class)
+                                || AnnotatedElementUtils.hasAnnotation(handler.getBeanType(), PreAuthorize.class);
+                        if (!open && guarded) return;
+                        var selected = open ? anonymous : unclassified;
+                        var methods = mapping.getMethodsCondition().getMethods();
+                        for (var pattern : mapping.getPatternsCondition().getPatterns()) {
+                            if (methods.isEmpty()) selected.add(new PathPatternParserServerWebExchangeMatcher(pattern.getPatternString()));
+                            else for (var method : methods) {
+                                selected.add(new PathPatternParserServerWebExchangeMatcher(pattern.getPatternString(), method.asHttpMethod()));
+                                if (method.asHttpMethod() == HttpMethod.GET)
+                                    selected.add(new PathPatternParserServerWebExchangeMatcher(pattern.getPatternString(), HttpMethod.HEAD));
+                            }
+                        }
+                    });
+                    anonymous.forEach(matcher -> routes.matchers(matcher).permitAll());
+                    unclassified.forEach(matcher -> routes.matchers(matcher).denyAll());
+                    routes.anyExchange().authenticated();
+                }).headers(headers -> headers.cache(ServerHttpSecurity.HeaderSpec.CacheSpec::disable)
+                        .frameOptions(frame -> frame.mode(XFrameOptionsServerHttpHeadersWriter.Mode.SAMEORIGIN)))
+                .exceptionHandling(errors -> errors
+                        .authenticationEntryPoint((exchange, failure) -> failure(exchange, HttpStatus.UNAUTHORIZED, UNAUTHENTICATED))
+                        .accessDeniedHandler((exchange, failure) -> failure(exchange, HttpStatus.FORBIDDEN, ACCESS_DENIED)))
+                .addFilterAt((exchange, chain) -> authenticate(exchange, chain, tokens, properties), SecurityWebFiltersOrder.AUTHENTICATION)
+                .build();
+    }
+
+    private static Mono<Void> authenticate(ServerWebExchange exchange, WebFilterChain chain, TokenService tokens,
+                                            WebSecurityProperties properties) {
+        String header = exchange.getRequest().getHeaders().getFirst(properties.getHeader());
+        String prefix = properties.getTokenStartWith();
+        if (header == null || !header.startsWith(prefix)) return chain.filter(exchange);
+        String token = header.substring(prefix.length()).trim();
+        if (token.isEmpty() || token.chars().anyMatch(Character::isWhitespace) || !tokens.verifyToken(token))
+            return chain.filter(exchange);
+        return tokens.getUserDetailsByToken(token)
+                .filter(user -> user.isEnabled() && user.userOnlineInfo().getId() != null)
+                .flatMap(user -> tokens.renewal(token).onErrorResume(error -> {
+                            log.warn("Token renewal failed, type={}", error.getClass().getSimpleName());
+                            return Mono.empty();
+                        }).thenReturn((Authentication) UsernamePasswordAuthenticationToken.authenticated(user, null, user.getAuthorities())))
+                .materialize().flatMap(result -> {
+                    if (result.isOnError()) {
+                        Throwable error = result.getThrowable();
+                        if (error instanceof DataAccessException || error instanceof RedisException)
+                            return failure(exchange, HttpStatus.SERVICE_UNAVAILABLE, AUTHORITY_UNAVAILABLE);
+                        return Mono.error(error);
+                    }
+                    if (!result.hasValue()) return chain.filter(exchange);
+                    return chain.filter(exchange).contextWrite(ReactiveSecurityContextHolder.withAuthentication(result.get()));
+                });
+    }
+
+    private static Mono<Void> failure(ServerWebExchange exchange, HttpStatus status, PlatformErrorCodeEnum code) {
+        var response = exchange.getResponse();
+        if (response.isCommitted()) return Mono.error(new IllegalStateException("Security response already committed"));
+        response.setStatusCode(status);
+        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        response.getHeaders().setCacheControl("no-store");
+        byte[] body = SECURITY_JSON.writeValueAsBytes(Map.of(
+                "success", false, "code", "PLATFORM_" + code.name(), "desc", code.getDescription()));
+        return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
+    }
+}

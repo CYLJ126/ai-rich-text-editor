@@ -36,14 +36,14 @@ public class StickyController {
     private StickyService stickyService;
 
     @RequestMapping("/listStickies")
-    @PreAuthorize("@pcs.check('sticky:list')")
+    @PreAuthorize("hasAnyAuthority('admin','sticky:list')")
     public Mono<PageView<StickyDto>> listStickies(Authentication authentication, @RequestBody StickyParam param,
                                                  Locale locale) {
         return stickyService.listStickies(authentication.getName(), param, locale);
     }
 
     @RequestMapping("/getStickyById")
-    @PreAuthorize("@pcs.check('sticky:list')")
+    @PreAuthorize("hasAnyAuthority('admin','sticky:list')")
     public Mono<ResultContext<StickyDto>> getStickyById(Authentication authentication, @RequestBody StickyDto param,
                                                         Locale locale) {
         return result(Mono.defer(() -> {
@@ -53,14 +53,14 @@ public class StickyController {
     }
 
     @RequestMapping("/addSticky")
-    @PreAuthorize("@pcs.check('sticky:add')")
+    @PreAuthorize("hasAnyAuthority('admin','sticky:add')")
     public Mono<ResultContext<StickyDto>> addSticky(Authentication authentication, @RequestBody StickyDto param,
                                                     Locale locale) {
         return result(Mono.defer(() -> stickyService.addSticky(authentication.getName(), param)), locale);
     }
 
     @RequestMapping("/updateSticky")
-    @PreAuthorize("@pcs.check('sticky:update')")
+    @PreAuthorize("hasAnyAuthority('admin','sticky:update')")
     public Mono<ResultContext<Boolean>> updateSticky(Authentication authentication, @RequestBody StickyDto param,
                                                     Locale locale) {
         Assert.notNull(param.getId(), TIP_ID_CANNOT_BLANK);
@@ -68,7 +68,7 @@ public class StickyController {
     }
 
     @RequestMapping("/resizeSticky")
-    @PreAuthorize("@pcs.check('sticky:update')")
+    @PreAuthorize("hasAnyAuthority('admin','sticky:update')")
     public Mono<ResultContext<Boolean>> resizeSticky(Authentication authentication, @RequestBody StickyDto param,
                                                     Locale locale) {
         Assert.notNull(param.getId(), TIP_ID_CANNOT_BLANK);
@@ -76,7 +76,7 @@ public class StickyController {
     }
 
     @RequestMapping("/orderSticky")
-    @PreAuthorize("@pcs.check('sticky:update')")
+    @PreAuthorize("hasAnyAuthority('admin','sticky:update')")
     public Mono<ResultContext<Boolean>> orderSticky(Authentication authentication, @RequestBody StickyDto param,
                                                     Locale locale) {
         Assert.notNull(param.getId(), TIP_ID_CANNOT_BLANK);
@@ -84,7 +84,7 @@ public class StickyController {
     }
 
     @RequestMapping("/foldSticky")
-    @PreAuthorize("@pcs.check('sticky:update')")
+    @PreAuthorize("hasAnyAuthority('admin','sticky:update')")
     public Mono<ResultContext<Boolean>> foldSticky(Authentication authentication, @RequestBody StickyDto param,
                                                     Locale locale) {
         Assert.notNull(param.getId(), TIP_ID_CANNOT_BLANK);
@@ -92,7 +92,7 @@ public class StickyController {
     }
 
     @RequestMapping("/switchThemeColor")
-    @PreAuthorize("@pcs.check('sticky:update')")
+    @PreAuthorize("hasAnyAuthority('admin','sticky:update')")
     public Mono<ResultContext<Boolean>> switchThemeColor(Authentication authentication, @RequestBody StickyDto param,
                                                     Locale locale) {
         Assert.notNull(param.getId(), TIP_ID_CANNOT_BLANK);
@@ -100,7 +100,7 @@ public class StickyController {
     }
 
     @RequestMapping("/deleteSticky")
-    @PreAuthorize("@pcs.check('sticky:delete')")
+    @PreAuthorize("hasAnyAuthority('admin','sticky:delete')")
     public Mono<ResultContext<Boolean>> deleteSticky(Authentication authentication, @RequestBody StickyDto param,
                                                     Locale locale) {
         Assert.notNull(param.getId(), TIP_ID_CANNOT_BLANK);

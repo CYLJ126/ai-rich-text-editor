@@ -1131,6 +1131,8 @@ class R2dbcMySqlIT {
         var client = Redisson.create(config);
         var properties = new com.arte.app.config.bean.WebSecurityProperties();
         properties.setOnlineKey(RUN + ":bearer:");
+        properties.setHeader("Authorization");
+        properties.setTokenStartWith("Bearer");
         properties.setTokenValidityInSeconds(180L);
         var sessions = new com.arte.app.service.rbac.ReactiveOnlineSessions(client.reactive(), properties);
         var online = new com.arte.app.service.rbac.OnlineServiceImpl();
@@ -1145,7 +1147,17 @@ class R2dbcMySqlIT {
         var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
                 new JwtUserDto(account), null, List.of());
         String token = tokens.createToken(authentication);
-        try {
+        try (var web = new org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext()) {
+            web.getBeanFactory().registerSingleton("tokenService", tokens);
+            web.getBeanFactory().registerSingleton("webSecurityProperties", properties);
+            web.register(ReactiveSecurityFixture.class, com.arte.app.config.ReactiveWebSecurityConfig.class, ReactiveSecurityEndpoints.class);
+            web.refresh();
+            var http = org.springframework.test.web.reactive.server.WebTestClient.bindToApplicationContext(web)
+                    .configureClient().responseTimeout(DEADLINE).build();
+            http.get().uri("/r6-probe/open").exchange().expectStatus().isOk();
+            http.get().uri("/r6-probe/role").exchange().expectStatus().isUnauthorized()
+                    .expectBody().jsonPath("$.code").isEqualTo("PLATFORM_UNAUTHENTICATED");
+            http.post().uri("/r6-probe/open").exchange().expectStatus().isUnauthorized();
             assertTrue(tokens.verifyToken(token));
             assertNull(tokens.getUserDetailsByToken(token).block(DEADLINE));
             sessions.save(token, account).block(DEADLINE);
@@ -1153,10 +1165,16 @@ class R2dbcMySqlIT {
             assertEquals(account.getId(), session.userOnlineInfo().getId());
             assertNull(session.getPassword());
             assertTrue(session.userOnlineInfo().getMenuOperations().contains("tag:list"));
+            http.get().uri("/r6-probe/role").headers(headers -> headers.setBearerAuth(token))
+                    .exchange().expectStatus().isOk().expectBody(String.class).isEqualTo(account.getUserName());
+            http.get().uri("/r6-probe/unclassified").headers(headers -> headers.setBearerAuth(token))
+                    .exchange().expectStatus().isForbidden().expectBody().jsonPath("$.code").isEqualTo("PLATFORM_ACCESS_DENIED");
 
             db.sql("UPDATE arte_rbac_role SET status = '3' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
             try {
                 assertFalse(tokens.getUserDetailsByToken(token).block(DEADLINE).userOnlineInfo().getMenuOperations().contains("tag:list"));
+                http.get().uri("/r6-probe/role").headers(headers -> headers.setBearerAuth(token))
+                        .exchange().expectStatus().isForbidden().expectBody().jsonPath("$.code").isEqualTo("PLATFORM_ACCESS_DENIED");
             } finally {
                 db.sql("UPDATE arte_rbac_role SET status = '1' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
             }
@@ -1166,12 +1184,61 @@ class R2dbcMySqlIT {
             assertTrue(bucket.remainTimeToLive().block(DEADLINE) > 60_000);
             assertTrue(sessions.revoke(token).block(DEADLINE));
             assertNull(tokens.getUserDetailsByToken(token).block(DEADLINE));
+            http.get().uri("/r6-probe/role").headers(headers -> headers.setBearerAuth(token))
+                    .exchange().expectStatus().isUnauthorized();
         } finally {
             try {
                 sessions.revoke(token).block(DEADLINE);
             } finally {
                 client.shutdown();
             }
+        }
+    }
+
+    /**
+     * 为实库认证复验提供 WebFlux 路由装配。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/22 07:35 ✾
+     */
+    @org.springframework.context.annotation.Configuration(proxyBeanMethods = false)
+    @org.springframework.web.reactive.config.EnableWebFlux
+    static class ReactiveSecurityFixture {
+    }
+
+    /**
+     * 复验路由授权、当前身份传播和方法权限。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/22 07:35 ✾
+     */
+    @org.springframework.web.bind.annotation.RestController
+    static class ReactiveSecurityEndpoints {
+        @org.springframework.web.bind.annotation.GetMapping("/r6-probe/open")
+        @com.arte.core.annotations.AnonymousAccess
+        public Mono<String> open() {
+            return Mono.just("open");
+        }
+
+        @org.springframework.web.bind.annotation.PostMapping("/r6-probe/open")
+        @org.springframework.security.access.prepost.PreAuthorize("isAuthenticated()")
+        public Mono<String> protectedPost() {
+            return Mono.just("authenticated");
+        }
+
+        @org.springframework.web.bind.annotation.GetMapping("/r6-probe/role")
+        @org.springframework.security.access.prepost.PreAuthorize("hasAnyAuthority('admin','tag:list')")
+        public Mono<String> role(org.springframework.security.core.Authentication authentication) {
+            return Mono.delay(Duration.ofMillis(1)).then(org.springframework.security.core.context.ReactiveSecurityContextHolder.getContext())
+                    .map(context -> {
+                        assertEquals(authentication, context.getAuthentication());
+                        return authentication.getName();
+                    });
+        }
+
+        @org.springframework.web.bind.annotation.GetMapping("/r6-probe/unclassified")
+        public Mono<String> unclassified() {
+            return Mono.just("wrong");
         }
     }
 
