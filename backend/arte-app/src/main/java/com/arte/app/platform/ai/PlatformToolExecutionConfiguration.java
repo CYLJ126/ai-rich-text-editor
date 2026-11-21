@@ -131,8 +131,13 @@ public class PlatformToolExecutionConfiguration {
             return new LocalWorkspaceTools(properties, codec, reactiveWorkspaceToolWrite(reactiveTransactions.getObject(),
                     dispatchPreparation, toolAccess.getObject(), bindings.getObject(), workspaceWrites.getObject()));
         }
+        var legacyWorkspace = workspaces.getIfAvailable();
+        if (legacyWorkspace == null) {
+            return new LocalWorkspaceTools(properties, codec, (call, command, result) ->
+                    Mono.error(new AccessDeniedException("Reactive workspace write authority is unavailable")));
+        }
         var tx = transactions.getObject();
-        return new LocalWorkspaceTools(properties, workspaces.getObject(), platform.getObject(), identities.getObject(), authorization.getObject(),
+        return new LocalWorkspaceTools(properties, legacyWorkspace, platform.getObject(), identities.getObject(), authorization.getObject(),
                 new WorkspaceGovernanceLocks(tx, tenants.getObject(), spaces.getObject(), tenantMembers.getObject(),
                         workspaceMembers.getObject(), preferences.getObject()), tx, approvals, codec, clock);
     }

@@ -5,15 +5,23 @@ import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.platform.persistence.WorkspaceCursorStore;
-import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.api.workspace.*;
+import com.arte.core.application.access.DefaultActionRegistry;
+import com.arte.core.application.access.DefaultAuthorizationService;
+import com.arte.core.application.access.DefaultResourceAccessService;
+import com.arte.core.application.access.DefaultWorkspaceWriteGuard;
+import com.arte.core.application.platform.CurrentPrincipalResolver;
+import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
-import com.arte.core.application.workspace.DefaultWorkspaceServices;
+import com.arte.core.application.workspace.WorkspaceAccessSupport;
+import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
+import com.arte.core.application.workspace.WorkspaceMutationEffects;
 import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
+import com.arte.core.spi.access.DomainAccessConditionProvider;
+import com.arte.core.spi.access.ResourceDescriptorProvider;
+import com.arte.core.spi.access.ResourceGrantStore;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
 import com.arte.core.spi.workspace.*;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -23,7 +31,7 @@ import org.springframework.core.env.Environment;
 
 import javax.sql.DataSource;
 import java.time.Clock;
-
+import java.util.List;
 
 /**
  * 公共应用服务装配
@@ -38,7 +46,6 @@ import java.time.Clock;
 @EnableConfigurationProperties({PlatformWorkspaceProperties.class, TenantGovernanceProperties.class})
 public class PlatformWorkspaceConfiguration {
     static final String UPDATE_TENANT_PERMISSION = "EnvironmentTenants:update";
-    private static final String CREATE_ORGANIZATION_PERMISSION = "EnvironmentTenants:create";
 
     public PlatformWorkspaceConfiguration(Environment environment) {
         if (!environment.getProperty("arte.platform.identity.enabled", Boolean.class, false)
@@ -70,66 +77,7 @@ public class PlatformWorkspaceConfiguration {
         return new DefaultWorkspacePolicies(templates);
     }
 
-    /**
-     * 组合身份、持久化和事务依赖，构建共享授权检查、命令执行及变更副作用的核心空间服务集合。
-     * 目录浏览预算来自配置，耗时由 System.nanoTime 计量；各公共接口 Bean 复用此集合中的服务实例。
-     *
-     * @param identity         当前主体身份及状态的可信提供者
-     * @param transactions     平台本地事务执行器，供命令执行和事务内门控使用
-     * @param tenants          租户元数据存储
-     * @param workspaces       空间元数据及成员候选扫描存储
-     * @param tenantMembers    租户成员资格存储
-     * @param workspaceMembers 空间成员资格存储
-     * @param policies         租户及空间政策存储
-     * @param preferences      主体空间偏好存储
-     * @param receipts         幂等命令回执存储
-     * @param outbox           公共变更事件的事务发件箱存储
-     * @param audit            审计记录写入接口
-     * @param ids              平台标识生成器
-     * @param clock            空间服务专用的业务时钟
-     * @param defaults         初始租户和空间政策工厂
-     * @param facts            空间授权事实的批量读取存储
-     * @param provisioning     空间创建事务内的资源初始化参与者集合
-     * @param properties       空间功能配置，提供目录浏览扫描预算
-     * @param tenantInvitations 兼容同步调用方提供的租户邀请存储
-     * @param spaceInvitations 兼容同步调用方提供的空间邀请存储
-     * @return 已组合全部依赖的核心空间服务集合
-     */
-    @Bean
-    DefaultWorkspaceServices platformWorkspaceServices(IdentityProvider identity,
-                                                       @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
-                                                       TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
-                                                       WorkspaceMembershipStore workspaceMembers, PolicyStore policies, PreferenceStore preferences,
-                                                       CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
-                                                       @Qualifier("platformWorkspaceClock") Clock clock,
-                                                       @Qualifier("platformWorkspacePolicies") DefaultWorkspacePolicies defaults,
-                                                       WorkspaceAccessFactsStore facts, java.util.List<WorkspaceProvisioningParticipant> provisioning,
-                                                       PlatformWorkspaceProperties properties,
-                                                       com.arte.core.spi.access.ResourceGrantStore grants,
-                                                       java.util.List<com.arte.core.spi.access.ResourceDescriptorProvider> descriptors,
-                                                       java.util.List<com.arte.core.spi.access.DomainAccessConditionProvider> conditions,
-                                                       TenantGovernanceProperties tenantGovernance, PlatformJson json,
-                                                       RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource dataSource,
-                                                       ObjectProvider<TenantInvitationStore> tenantInvitations,
-                                                       ObjectProvider<InvitationStore> spaceInvitations) {
-        RbacToolPermissionReader permissions = new RbacToolPermissionReader(dataSource);
-        TenantUpdatePolicy update = (actor, tenantId, current) -> {
-            String subject = actor.principal().subjectId();
-            return (current ? identities.currentSubjectName(subject) : identities.subjectName(subject))
-                    .map(name -> (current ? permissions.current(name) : permissions.snapshot(name)).contains(UPDATE_TENANT_PERMISSION))
-                    .orElse(false);
-        };
-        TenantProvisioningPolicy create = actor -> tenantGovernance.organizationCreationEnabled()
-                && identities.currentSubjectName(actor.principal().subjectId())
-                .map(name -> permissions.current(name).contains(CREATE_ORGANIZATION_PERMISSION)).orElse(false);
-        OrganizationTenantPolicyTemplate template = organizationTemplate(tenantGovernance, json);
-        return new DefaultWorkspaceServices(identity, transactions, tenants, workspaces, tenantMembers,
-                workspaceMembers, policies, preferences, receipts, outbox, audit, ids, clock, defaults, facts, provisioning,
-                properties.directory().budget(), System::nanoTime, grants, descriptors, conditions, update, create, () -> template,
-                tenantInvitations.getIfAvailable(), spaceInvitations.getIfAvailable());
-    }
-
-    static OrganizationTenantPolicyTemplate organizationTemplate(TenantGovernanceProperties configuration, PlatformJson json) {
+    public static OrganizationTenantPolicyTemplate organizationTemplate(TenantGovernanceProperties configuration, PlatformJson json) {
         String value = configuration.organizationPolicyTemplate();
         if (!configuration.organizationCreationEnabled() || value == null || value.isBlank()) {
             return null;
@@ -144,88 +92,55 @@ public class PlatformWorkspaceConfiguration {
     }
 
     @Bean
-    com.arte.core.application.access.DefaultResourceAccessService platformResourceAccessService(DefaultWorkspaceServices services) {
-        return services.resources();
+    WorkspaceAccessSupport platformWorkspaceAccessSupport(IdentityProvider identity,
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
+            TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
+            WorkspaceMembershipStore workspaceMembers, PolicyStore policies, PreferenceStore preferences,
+            @Qualifier("platformWorkspaceClock") Clock clock, WorkspaceAccessFactsStore facts) {
+        return new WorkspaceAccessSupport(new CurrentPrincipalResolver(identity), tenants, workspaces, tenantMembers,
+                workspaceMembers, policies, preferences, clock, transactions, facts);
     }
 
-    /**
-     * 暴露个人空间初始化服务，为当前主体创建或取得唯一个人租户及默认空间。
-     *
-     * @param services 核心空间服务集合
-     * @return 集合中的个人空间服务实例
-     */
     @Bean
-    PersonalWorkspaceService personalWorkspaceService(DefaultWorkspaceServices services) {
-        return services.personal();
+    WorkspaceGovernanceLocks platformWorkspaceGovernanceLocks(
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
+            TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
+            WorkspaceMembershipStore workspaceMembers, PreferenceStore preferences) {
+        return new WorkspaceGovernanceLocks(transactions, tenants, workspaces, tenantMembers, workspaceMembers, preferences);
     }
 
-    /**
-     * 暴露空间目录和基础管理服务，支持可访问空间浏览、统计、查询、创建及改名。
-     *
-     * @param services 核心空间服务集合
-     * @return 集合中的空间公共服务实例
-     */
     @Bean
-    WorkspaceService workspaceService(DefaultWorkspaceServices services) {
-        return services.workspaces();
+    DefaultAuthorizationService platformAuthorizationService(WorkspaceAccessSupport access,
+            ResourceGrantStore grants, List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions,
+            RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource dataSource,
+            @Qualifier("platformWorkspaceClock") Clock clock) {
+        RbacToolPermissionReader permissions = new RbacToolPermissionReader(dataSource);
+        TenantUpdatePolicy update = (actor, tenantId, current) -> {
+            String subject = actor.principal().subjectId();
+            return (current ? identities.currentSubjectName(subject) : identities.subjectName(subject))
+                    .map(name -> (current ? permissions.current(name) : permissions.snapshot(name)).contains(UPDATE_TENANT_PERMISSION))
+                    .orElse(false);
+        };
+        return new DefaultAuthorizationService(access, DefaultActionRegistry.standard(), clock, grants, descriptors, conditions, update);
     }
 
-    /**
-     * 暴露当前主体的空间偏好服务，负责启动空间、最近访问空间和收藏的读取与更新。
-     *
-     * @param services 核心空间服务集合
-     * @return 集合中的空间偏好服务实例
-     */
     @Bean
-    WorkspacePreferenceService workspacePreferenceService(DefaultWorkspaceServices services) {
-        return services.preferences();
+    DefaultResourceAccessService platformResourceAccessService(ResourceGrantStore grants,
+            List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions,
+            WorkspaceAccessSupport access, DefaultAuthorizationService authorization, WorkspaceGovernanceLocks locks,
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions, TenantStore tenants, WorkspaceStore workspaces,
+            IdentityProvider identity, CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+            @Qualifier("platformWorkspaceClock") Clock clock) {
+        var commands = new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identity), receipts, ids, clock);
+        var effects = new WorkspaceMutationEffects(outbox, audit, ids, clock);
+        return new DefaultResourceAccessService(grants, descriptors, conditions, access, authorization, locks, commands, effects,
+                transactions, tenants, workspaces, identity, ids, clock);
     }
 
-    /**
-     * 暴露租户和空间政策服务，按当前访问资格读取政策，并以版本校验及命令回执执行政策更新。
-     *
-     * @param services 核心空间服务集合
-     * @return 集合中的政策服务实例
-     */
     @Bean
-    WorkspacePolicyService workspacePolicyService(DefaultWorkspaceServices services) {
-        return services.policies();
-    }
-
-    /**
-     * 暴露空间范围验证服务，核验当前主体在所选租户及空间的成员资格和政策。
-     * 返回的范围为验证时的快照，最终写入仍需事务内门控。
-     *
-     * @param services 核心空间服务集合
-     * @return 集合中的空间范围验证服务实例
-     */
-    @Bean
-    ScopeResolver workspaceScopeResolver(DefaultWorkspaceServices services) {
-        return services.scopes();
-    }
-
-    /**
-     * 暴露平台授权服务，组合当前身份、成员资格、政策和资源事实进行访问判断。
-     * 响应式适配器通过限定名称注入该服务。
-     *
-     * @param services 核心空间服务集合
-     * @return 集合中的平台授权服务实例
-     */
-    @Bean
-    AuthorizationService platformAuthorizationService(DefaultWorkspaceServices services) {
-        return services.authorization();
-    }
-
-    /**
-     * 暴露空间写入的最终事务门控，按约定顺序取得治理锁，并以当前读取重新验证权限后执行写入。
-     * 门控必须在调用方实际事务内使用，以便授权检查与业务提交处于同一事务。
-     *
-     * @param services 核心空间服务集合
-     * @return 集合中的空间写入门控实例
-     */
-    @Bean
-    WorkspaceWriteGuard workspaceWriteGuard(DefaultWorkspaceServices services) {
-        return services.writeGuard();
+    WorkspaceWriteGuard workspaceWriteGuard(IdentityProvider identity, WorkspaceGovernanceLocks locks,
+            DefaultAuthorizationService authorization, @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions) {
+        return new DefaultWorkspaceWriteGuard(transactions, new CurrentPrincipalResolver(identity), locks, authorization, true);
     }
 
     /**
@@ -242,19 +157,9 @@ public class PlatformWorkspaceConfiguration {
     }
 
     @Bean
-    TenantQueryService tenantQueryService(DefaultWorkspaceServices services) {
-        return services.tenantQueries();
-    }
-
-    @Bean
     TenantDirectoryBrowser tenantDirectoryBrowser(R2dbcTenantGovernanceService tenants, WorkspaceCursorStore cursors,
                                                   PlatformWorkspaceProperties properties) {
         return new TenantDirectoryBrowser(tenants, cursors, properties.directory().budget());
-    }
-
-    @Bean
-    TenantGovernanceService tenantGovernanceService(DefaultWorkspaceServices services) {
-        return services.tenantGovernance();
     }
 
     @Bean

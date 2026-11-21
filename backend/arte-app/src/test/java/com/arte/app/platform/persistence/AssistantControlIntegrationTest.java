@@ -242,7 +242,7 @@ class AssistantControlIntegrationTest {
     void productionBeansAreOptInAndCreateThroughTheCommonAclGraph() {
         var stores = new PlatformServiceTestFactory(fixture.source, fixture.tx, fixture.json, null);
         var runner = PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner())
-                .withUserConfiguration(PlatformWorkspaceConfiguration.class, PlatformMybatisConfiguration.class, PlatformAssistantConfiguration.class,
+                .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformMybatisConfiguration.class, PlatformAssistantConfiguration.class,
                         AssistantManagementController.class)
                 .withPropertyValues("arte.ai-new.enabled=true", "arte.platform.identity.enabled=true",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")

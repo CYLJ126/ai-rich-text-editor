@@ -43,7 +43,7 @@ class PlatformWorkspaceConfigurationTest {
     }
 
     @Test
-    void enabledUsesOneServiceGraphAndDoesNotReplaceLegacyBeans() {
+    void enabledUsesReactiveWorkspaceOperationsWithoutSynchronousWorkspaceServices() {
         dependencies().withPropertyValues("arte.platform.workspace.enabled=true",
                         "arte.platform.identity.enabled=true", "arte.platform.persistence.enabled=true")
                 .withBean("legacyAuthorizationService", com.arte.app.api.rbac.AuthorizationService.class,
@@ -51,22 +51,22 @@ class PlatformWorkspaceConfigurationTest {
                 .withBean("legacyClock", Clock.class, Clock::systemDefaultZone)
                 .run(context -> {
                     assertNull(context.getStartupFailure());
-                    var services = context.getBean(DefaultWorkspaceServices.class);
-                    assertSame(services.resources(), context.getBean(com.arte.core.api.access.ResourceAccessService.class));
-                    assertSame(services.resources(), context.getBean(com.arte.core.api.access.ResourceRegistrationService.class));
-                    assertSame(services.personal(), context.getBean(PersonalWorkspaceService.class));
-                    assertSame(services.workspaces(), context.getBean(WorkspaceService.class));
-                    assertSame(services.tenantQueries(), context.getBean(TenantQueryService.class));
+                    assertSame(context.getBean(com.arte.core.api.access.ResourceAccessService.class),
+                            context.getBean(com.arte.core.api.access.ResourceRegistrationService.class));
+                    assertTrue(context.getBeansOfType(DefaultWorkspaceServices.class).isEmpty());
+                    assertTrue(context.getBeansOfType(PersonalWorkspaceService.class).isEmpty());
+                    assertTrue(context.getBeansOfType(WorkspaceService.class).isEmpty());
+                    assertTrue(context.getBeansOfType(TenantQueryService.class).isEmpty());
+                    assertTrue(context.getBeansOfType(TenantGovernanceService.class).isEmpty());
                     assertEquals(1, context.getBeansOfType(ReactiveTenantQueries.class).size());
-                    assertNull(services.membership());
                     assertTrue(context.getBeansOfType(com.arte.core.spi.workspace.InvitationStore.class).isEmpty());
                     assertTrue(context.getBeansOfType(com.arte.core.spi.workspace.TenantInvitationStore.class).isEmpty());
                     assertEquals(1, context.getBeansOfType(MembershipGovernanceController.class).size());
-                    assertSame(services.preferences(), context.getBean(WorkspacePreferenceService.class));
-                    assertSame(services.policies(), context.getBean(WorkspacePolicyService.class));
-                    assertSame(services.scopes(), context.getBean(ScopeResolver.class));
-                    assertSame(services.authorization(), context.getBean(AuthorizationService.class));
-                    assertSame(services.writeGuard(), context.getBean(WorkspaceWriteGuard.class));
+                    assertTrue(context.getBeansOfType(WorkspacePreferenceService.class).isEmpty());
+                    assertTrue(context.getBeansOfType(WorkspacePolicyService.class).isEmpty());
+                    assertTrue(context.getBeansOfType(ScopeResolver.class).isEmpty());
+                    assertEquals(1, context.getBeansOfType(AuthorizationService.class).size());
+                    assertEquals(1, context.getBeansOfType(WorkspaceWriteGuard.class).size());
                     assertTrue(context.getBeansOfType(com.arte.core.api.platform.CommandReceiptQueryService.class).isEmpty());
                     assertEquals(1, context.getBeansOfType(ReactiveWorkspaceOperations.class).size());
                     assertEquals(java.time.ZoneOffset.UTC, context.getBean("platformWorkspaceClock", Clock.class).getZone());
