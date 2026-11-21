@@ -2001,7 +2001,8 @@ AI 控制面由 R2DBC 准入实现直接提供当前身份、权限、固定配�
 
 - 应用部署镜像固定 ES 9.4.9 及匹配的 IK，基础镜像和插件文件均校验摘要。全新隔离容器返回 ES 9.4.9，节点加载 `analysis-ik` 9.4.9。项目的 Java Client 与 Rest5Client 9.4.8 在该容器使用原生协议头完成认证、版本读取和 IK 分词。可选 Kibana 配置对齐 9.4.9，Compose 配置解析通过。[Elastic 官方 Kibana 镜像目录](https://www.docker.elastic.co/r/kibana/kibana)
 - 删除 ES 8 头部改写，连接池获取连接采用 `elasticsearch.connection-request-timeout`，HTTPS 使用正常证书与主机名校验。关闭 Apache HTTP 头和原始报文输出，调试级别复跑认证请求时日志未输出授权头。此轮使用隔离 HTTP 连接，TLS 握手留在 R5 集成验收。
-- 重新打包通过 7 项 `arte_verify` 定向实库及单池装配回归。响应式查询、PIT、bulk、文章与对话索引投影尚在 R5 后续迁移范围。
+- 重新打包通过 7 项 `arte_verify` 定向实库及单池装配回归。
+- AI 对话的读别名解析、PIT 打开、查询续租和关闭由 Spring `ReactiveElasticsearchClient` 执行。现有过期游标、分片拒绝、中文分词、高亮和权限复核继续参与同一请求。客户端装配复验确认目前读写共用同一个 Rest5Client 和传输层。实测 ES 9.4.9＋IK 双分片正向读取 10025 个结果，反向读取 10024 个结果，覆盖快照隔离、同游标重试及 PIT 关闭后过期。另用同一 ES 实例与 `arte_verify` 联合复验，两个 ES 候选中只返回当前数据库存在且可读的对话，归档后过滤所有旧快照候选。2 项实库、2 项 ES／Redis 基础设施和 14 项装配回归全部通过。对话写入与文章检索由后续业务组迁移。
 
 ### R6：WebFlux 与 MCP 同步切换
 

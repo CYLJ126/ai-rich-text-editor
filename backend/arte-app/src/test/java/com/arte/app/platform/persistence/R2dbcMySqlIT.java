@@ -8,7 +8,12 @@ import com.arte.ainew.pojo.search.SearchSync;
 import com.arte.ainew.config.NewAiSearchProperties;
 import com.arte.ainew.application.search.ConversationSearchSyncWorker;
 import com.arte.app.platform.ai.R2dbcConversationSearchReads;
+import com.arte.ainew.infrastructure.search.ElasticsearchConversationSearchIndex;
+import com.arte.ainew.infrastructure.search.SearchIndexSchema;
+import com.arte.ainew.pojo.search.ConversationSearch;
 import com.arte.ainew.pojo.search.SearchIndexRecord;
+import com.arte.app.config.ElasticsearchConfig;
+import com.arte.core.es.ElasticsearchProperties;
 import com.arte.ainew.spi.search.ConversationSearchIndex;
 import com.arte.ainew.spi.search.ConversationSearchReads;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
@@ -14341,8 +14346,8 @@ class R2dbcMySqlIT {
         var archive = new java.util.concurrent.atomic.AtomicBoolean();
         var visibility = new R2dbcConversationContentVisibility(db, transactions, codec, (scope, ids) -> {
             assertEquals(owner, scope);
-            assertEquals(Set.of(conversationId), ids);
-            return Mono.just(archive.get() ? ids : Set.of());
+            assertTrue(Set.of(conversationId, RUN + "-missing").containsAll(ids));
+            return Mono.just(archive.get() && ids.contains(conversationId) ? Set.of(conversationId) : Set.of());
         });
         var reads = new R2dbcConversationSearchReads(db, transactions, visibility, codec,
                 new R2dbcExecutionResultStore(db, transactions, codec, budgets));
@@ -14401,6 +14406,7 @@ class R2dbcMySqlIT {
             assertEquals(ResultCodeEnum.AI_VERSION_CONFLICT, assertThrows(AdmissionException.class, () ->
                     reads.around(owner, new ConversationSearchReads.Around(conversationId, turnId, 0, 1, false, 2L),
                             Schedulers.immediate()).block(DEADLINE)).getResultCode());
+            verifyReactiveEsVisibility(owner, conversation, reads, archive);
             verifyNativeConversationProjection(owner, conversation, turn, child, codec, visibility, budgets, archive);
             db.sql("UPDATE arte_ai_result SET attempt_key = :fake WHERE id_key = :id").bind("fake", CanonicalJson.key("fake-attempt"))
                     .bind("id", result.resultId()).then().block(DEADLINE);
@@ -14435,6 +14441,56 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private static void verifyReactiveEsVisibility(ExecutionOwner owner, Conversation conversation, R2dbcConversationSearchReads reads,
+                                                    java.util.concurrent.atomic.AtomicBoolean archived) {
+        String url = System.getenv("ARTE_SEARCH_IT_ES_URL");
+        if (url == null) return;
+        var connection = new ElasticsearchProperties(List.of(url), System.getenv("ARTE_SEARCH_IT_ES_USERNAME"),
+                System.getenv("ARTE_SEARCH_IT_ES_PASSWORD"), Duration.ofSeconds(5), Duration.ofSeconds(10),
+                Duration.ofSeconds(5), new ElasticsearchProperties.Pool(4, 4));
+        var assembly = new ElasticsearchConfig(connection);
+        String prefix = "arte-r5-visibility-" + RUN;
+        String generation = prefix + "-g1";
+        String readAlias = prefix + "-read";
+        var settings = new NewAiSearchProperties.Index(readAlias, prefix + "-write", prefix, null,
+                null, null, null, null, 1, 0);
+        var properties = new NewAiSearchProperties(true, true, false, false, false, settings, null, null);
+        try (var rest = assembly.rest5Client()) {
+            var client = assembly.reactiveElasticsearchClient(assembly.elasticsearchTransport(rest));
+            assertEquals("9.4.9", client.info().block(DEADLINE).version().number());
+            var index = new ElasticsearchConversationSearchIndex(client, properties);
+            var schema = new java.util.LinkedHashMap<>(SearchIndexSchema.create(settings));
+            schema.put("aliases", Map.of(readAlias, Map.of()));
+            client.indices().create(b -> b.index(generation).withJson(new java.io.StringReader(
+                    tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(schema)))).block(DEADLINE);
+            try {
+                for (String id : List.of(conversation.conversationId(), RUN + "-missing")) {
+                    var document = SearchIndexRecord.title(owner, id, "可见性验收", Instant.now(), 1);
+                    client.index(b -> b.index(generation).id(document.entryKey()).document(document.source())).block(DEADLINE);
+                }
+                client.indices().refresh(b -> b.index(generation)).block(DEADLINE);
+                Mono.usingWhen(index.open(Duration.ofSeconds(30)), pit -> index.read(new ConversationSearchIndex.Read(owner,
+                                "可见性验收", List.of(), pit, ConversationSearch.Direction.FIRST, List.of(), 10, Duration.ofSeconds(30)))
+                        .flatMap(batch -> {
+                            assertEquals(2, batch.hits().size());
+                            assertEquals(generation, batch.pit().generation());
+                            return reads.visible(owner, batch.hits(), Schedulers.immediate()).flatMap(current -> {
+                                assertEquals(1, current.size());
+                                assertEquals("更新标题", current.values().iterator().next().title());
+                                archived.set(true);
+                                return reads.visible(owner, batch.hits(), Schedulers.immediate()).doOnNext(hidden ->
+                                        assertTrue(hidden.isEmpty())).then();
+                            }).then(index.close(batch.pit()));
+                        }), index::close).block(DEADLINE);
+            } finally {
+                archived.set(false);
+                client.indices().delete(b -> b.index(generation)).block(DEADLINE);
+            }
+        } catch (java.io.IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
         }
     }
 

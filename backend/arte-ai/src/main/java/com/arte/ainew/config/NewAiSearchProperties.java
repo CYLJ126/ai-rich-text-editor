@@ -129,7 +129,7 @@ public record NewAiSearchProperties(boolean enabled, boolean queryEnabled, boole
         }
 
         private static String version(String v) {
-            v = v == null ? "9.4.2" : v;
+            v = v == null ? "9.4.9" : v;
             ContractChecks.require(v.matches("[0-9]+\\.[0-9]+\\.[0-9]+"), "Exact dependency version required");
             return v;
         }

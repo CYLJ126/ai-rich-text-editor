@@ -19,6 +19,7 @@ import com.arte.ainew.spi.search.*;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.junit.jupiter.api.Test;
 import org.redisson.api.RedissonClient;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
@@ -145,6 +146,7 @@ public class SearchConfigurationTest {
                         throw new AssertionError("No Redis call at startup: " + m.getName());
                     });
             c.registerBean(ElasticsearchClient.class, () -> new ElasticsearchClient(transport));
+            c.registerBean(ReactiveElasticsearchClient.class, () -> new ReactiveElasticsearchClient(transport));
             c.registerBean(RedissonClient.class, () -> redis);
             c.refresh();
             assertNotNull(c.getBean(ConversationSearchIndex.class));
@@ -239,6 +241,7 @@ public class SearchConfigurationTest {
             c.register(NewAiSearchSyncConfiguration.class);
             c.register(PropertiesBinding.class);
             c.registerBean(ElasticsearchClient.class, () -> new ElasticsearchClient(transport));
+            c.registerBean(ReactiveElasticsearchClient.class, () -> new ReactiveElasticsearchClient(transport));
             c.registerBean(RedissonClient.class, () -> proxy(RedissonClient.class));
             c.registerBean("source", ConversationSearchSource.class, () -> proxy(ConversationSearchSource.class));
             c.registerBean("progress", ConversationSearchSyncStore.class, () -> proxy(ConversationSearchSyncStore.class));

@@ -20,6 +20,7 @@ import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.search.ConversationSearch;
 import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.pojo.search.SearchSession;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
 import org.junit.jupiter.api.AfterEach;
@@ -116,7 +117,7 @@ public class ConversationSearchInfrastructureIntegrationTest {
                 new NewAiSearchProperties.Session(namespace, idle, hard, 3, Duration.ofSeconds(2)), null);
         sessions = new RedisConversationSearchSessions(redis, p);
         var auth = new SearchReadAuthorization((name, t, w, scopes) -> Mono.just(new ExecutionAuthorization(new ExecutionPrincipal(OWNER.subjectId(), name, ExecutionPrincipal.Kind.USER), t, w, scopes, "grant")), Clock.systemUTC());
-        service = new DefaultConversationSearchService(new ElasticsearchConversationSearchIndex(es, p, io), sessions,
+        service = new DefaultConversationSearchService(new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(transport), p), sessions,
                 new MybatisConversationSearchReads(f.ds, f.codec, (owner, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet()))), auth, p, app, cleanup, Clock.systemUTC());
     }
 

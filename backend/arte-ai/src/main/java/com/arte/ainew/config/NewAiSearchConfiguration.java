@@ -1,6 +1,5 @@
 package com.arte.ainew.config;
 
-import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import com.arte.ainew.api.conversation.ConversationArchiveCommands;
 import com.arte.ainew.application.conversation.NoopConversationArchiveReader;
 import com.arte.ainew.application.conversation.UnsupportedConversationArchiveCommands;
@@ -10,12 +9,12 @@ import com.arte.ainew.spi.conversation.ConversationArchiveReader;
 import com.arte.ainew.spi.search.ConversationSearchIndex;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
@@ -50,11 +49,11 @@ public class NewAiSearchConfiguration {
     @Bean
     @ConditionalOnMissingBean(ConversationSearchIndex.class)
     @ConditionalOnProperty(prefix = "arte.ai-new-search", name = "enabled", havingValue = "true")
-    ConversationSearchIndex conversationSearchIndex(ElasticsearchClient es, RedissonClient requiredRedis,
-                                                    NewAiSearchProperties p, @Qualifier("newAiSearchScheduler") Scheduler scheduler,
+    ConversationSearchIndex conversationSearchIndex(ReactiveElasticsearchClient es, RedissonClient requiredRedis,
+                                                    NewAiSearchProperties p,
                                                     ObjectProvider<ConversationSearchBootstrap> bootstrap) {
         // 声明 Redis 为搜索依赖；会话持久化和查询应用服务在第三阶段交付。
-        return new ElasticsearchConversationSearchIndex(es, p, scheduler, () -> !p.initializeOnStartup()
+        return new ElasticsearchConversationSearchIndex(es, p, () -> !p.initializeOnStartup()
                 || bootstrap.getIfAvailable() != null && bootstrap.getObject().isReady());
     }
 }

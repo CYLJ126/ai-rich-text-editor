@@ -12,13 +12,13 @@ import com.arte.ainew.pojo.search.ConversationSearch;
 import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.spi.search.ConversationSearchIndex;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.redisson.Redisson;
 import org.redisson.config.Config;
-import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.StringReader;
@@ -55,7 +55,7 @@ public class SearchInfrastructureIntegrationTest {
                     Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8)))});
         var transport = new Rest5ClientTransport(builder.build(), new Jackson3JsonpMapper(JsonMapper.builder().build()));
         var client = new ElasticsearchClient(transport);
-        var adapter = new ElasticsearchConversationSearchIndex(client, cfg, Schedulers.boundedElastic());
+        var adapter = new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(transport), cfg);
         ConversationSearchIndex.Pit pit = null, fresh = null;
         boolean created = false;
         try {

@@ -32,6 +32,7 @@ import com.arte.ainew.web.controller.NewAiConversationController;
 import com.arte.ainew.web.controller.NewAiConversationSearchController;
 import com.arte.ainew.web.controller.NewAiInvocationController;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -115,7 +116,7 @@ public class SearchQualityAcceptanceTest {
         resolver = (name, t, w, scopes) -> denied.get() ? Mono.error(new org.springframework.security.access.AccessDeniedException("test revoked")) :
                 Mono.just(new ExecutionAuthorization(new ExecutionPrincipal(name.equals("alice") ? OWNER.subjectId() : name, name, ExecutionPrincipal.Kind.USER), t, w, scopes, "test-grant"));
         var reads = new MybatisConversationSearchReads(f.ds, f.codec, (o, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet())));
-        service = new DefaultConversationSearchService(new ElasticsearchConversationSearchIndex(env.es, config, env.io), env.sessions, reads,
+        service = new DefaultConversationSearchService(new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(env.es._transport()), config), env.sessions, reads,
                 new SearchReadAuthorization(resolver, clock), config, env.app, env.cleanup, clock);
         var store = new MybatisExecutionPersistence(f.ds, f.codec, env.app);
         conversations = new DefaultConversationService(store, com.arte.ainew.testing.TestAuthorizations.create(resolver, null, clock), clock,

@@ -15,6 +15,7 @@ import com.arte.ainew.persistence.mybatis.MybatisConversationSearchSyncStore;
 import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.pojo.search.SearchSync.*;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
 import org.junit.jupiter.api.AfterEach;
@@ -291,7 +292,7 @@ public class SearchSyncInfrastructureIntegrationTest {
         var init = new ConversationSearchBootstrap(es, lock, f.store, writer, p);
         var scheduler = Schedulers.newBoundedElastic(1, 20, "search-init-regression");
         var lifecycle = new com.arte.ainew.config.ConversationSearchScanLifecycle(worker, p, scheduler, init);
-        var index = new ElasticsearchConversationSearchIndex(es, p, scheduler, init::isReady);
+        var index = new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(es._transport()), p, init::isReady);
         try {
             var failure = assertThrows(com.arte.ainew.common.search.SearchFailure.class, () -> index.open(Duration.ofSeconds(10)).block());
             assertEquals(com.arte.ainew.common.search.SearchFailure.Code.DEPENDENCY_UNAVAILABLE, failure.code());
@@ -451,7 +452,7 @@ public class SearchSyncInfrastructureIntegrationTest {
         long firstEpoch = maintenance.prepareActivation(g).block();
         ticks(g, worker, 18);
         maintenance.activate(g, firstEpoch).block();
-        var reader = new ElasticsearchConversationSearchIndex(es, properties(prefix, g), Schedulers.boundedElastic());
+        var reader = new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(es._transport()), properties(prefix, g));
         var pit = reader.open(Duration.ofMinutes(2)).block();
         try {
             long nextEpoch = maintenance.prepareActivation(next).block();

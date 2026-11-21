@@ -20,6 +20,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.elasticsearch.client.ClientConfiguration;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.springframework.data.elasticsearch.client.elc.rest5_client.Rest5Clients;
 import org.springframework.data.elasticsearch.support.HttpHeaders;
 import tools.jackson.databind.json.JsonMapper;
@@ -73,12 +74,21 @@ public class ElasticsearchConfig {
     }
 
     /**
-     * 同步客户端，供保留的 ES 基础设施直接注入使用。
+     * 共享传输层由同一个 Rest5Client 管理连接和关闭。
      */
-    @Bean
-    public ElasticsearchClient elasticsearchClient(Rest5Client rest5Client) {
-        Rest5ClientTransport transport = new Rest5ClientTransport(rest5Client, new Jackson3JsonpMapper(ELASTICSEARCH_OBJECT_MAPPER));
+    @Bean(destroyMethod = "")
+    public Rest5ClientTransport elasticsearchTransport(Rest5Client rest5Client) {
+        return new Rest5ClientTransport(rest5Client, new Jackson3JsonpMapper(ELASTICSEARCH_OBJECT_MAPPER));
+    }
+
+    @Bean(destroyMethod = "")
+    public ElasticsearchClient elasticsearchClient(Rest5ClientTransport transport) {
         return new ElasticsearchClient(transport);
+    }
+
+    @Bean(destroyMethod = "")
+    public ReactiveElasticsearchClient reactiveElasticsearchClient(Rest5ClientTransport transport) {
+        return new ReactiveElasticsearchClient(transport);
     }
 
     /**
