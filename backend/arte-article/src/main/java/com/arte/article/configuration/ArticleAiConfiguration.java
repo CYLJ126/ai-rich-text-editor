@@ -22,6 +22,7 @@ import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.transport.ArticleAiController;
 import com.arte.article.transport.ArticleAutomationController;
 import com.arte.article.transport.ArticleKnowledgeController;
+import com.arte.article.transport.ArticleKnowledgeMcpTools;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.platform.CurrentPrincipalResolver;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -37,6 +38,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import reactor.core.scheduler.Scheduler;
 import tools.jackson.databind.node.JsonNodeFactory;
 
@@ -56,6 +58,7 @@ import static com.arte.ainew.api.entry.ActionMessageTemplate.RequiredWhen.*;
  * @since 2026/11/12 16:38 ✾
  */
 @Configuration(proxyBeanMethods = false)
+@Import(ArticleKnowledgeMcpTools.class)
 @ConditionalOnProperty(name = {"arte.article.ai-writing.enabled", "arte.article.ai-context.enabled", "arte.ai-new.enabled",
         "arte.ai-new-execution.enabled"}, havingValue = "true")
 class ArticleAiConfiguration {
@@ -230,18 +233,6 @@ class ArticleAiConfiguration {
         return new ArticleAutomationController(workflow, agents, skills, writing, contexts, actors, scheduler,
                 new ArticleAutomationDrafts(writing, sources, articles, guard, persistence.transactions(), draftWrites.getIfAvailable()),
                 properties.releaseRef(), queries.getIfAvailable());
-    }
-
-    @Bean
-    ArticleKnowledgeService articleKnowledgeService(ArticleJdbcStore articles, ArticleAiContextAdapter sources, ArticleWritingService writing,
-                                                    ArticleDocumentCodec codec,
-                                                    @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                    WorkspaceWriteGuard guard, ArticlePersistenceContext persistence,
-                                                    IdentityProvider identities, CommandReceiptStore receipts, PlatformIdGenerator ids,
-                                                    ObjectProvider<ArticleSearchService> search, ObjectProvider<ArticleCollectionService> collections) {
-        JdbcTransactionRunner tx = persistence.transactions();
-        DefaultCommandExecutor commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, Clock.systemUTC());
-        return new ArticleKnowledgeService(articles, sources, writing, codec, authorization, guard, tx, commands, search, collections);
     }
 
     @Bean

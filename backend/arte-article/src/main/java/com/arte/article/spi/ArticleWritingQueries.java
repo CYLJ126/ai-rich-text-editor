@@ -4,6 +4,7 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.application.ArticleDeliveryService.DeliveryOption;
+import com.arte.article.application.ArticleKnowledgeService.SearchResults;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.application.ArticleDeliveryService.Preview;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
@@ -78,6 +79,8 @@ public interface ArticleWritingQueries {
     Mono<Results> searchSql(Authentication authentication, Query query);
 
     Mono<Results> searchIndexed(Authentication authentication, Query query);
+
+    Mono<SearchResults> knowledgeSearch(Authentication authentication, Scope scope, String keyword, String cursor, int limit);
 
     Mono<ResourceRetrievalProvider.Candidates> retrieveAiSources(ResourceRetrievalProvider.Query query, ExecutionContext context);
 

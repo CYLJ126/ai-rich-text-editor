@@ -7,6 +7,8 @@ import com.arte.ainew.spi.adapter.ResourceRetrievalProvider.Candidates;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.article.application.ArticleKnowledgeService.SearchHit;
+import com.arte.article.application.ArticleKnowledgeService.SearchResults;
 import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.application.ArticleCanvasService;
@@ -453,6 +455,26 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     @Override
     public Mono<Results> searchSql(Authentication authentication, Query query) {
         return displayRead(authentication, principal -> searchSql(principal, query, false));
+    }
+
+    @Override
+    public Mono<SearchResults> knowledgeSearch(Authentication authentication, Scope scope, String keyword, String cursor, int limit) {
+        if (limit < 1 || limit > 20) throw new IllegalArgumentException("Search limit must be 1..20");
+        var query = new Query(List.of(scope), keyword, cursor, limit, Mode.SQL, null, null);
+        return searchSql(authentication, query).flatMap(results -> displayRead(authentication, principal ->
+                articles.displayWorkspaces(principal, Set.of(scope))
+                        .flatMap(snapshots -> snapshots.getOrDefault(scope, Mono.empty())
+                                .flatMapMany(snapshot -> Flux.fromIterable(results.items()).concatMap(match -> {
+                                    var article = match.article();
+                                    var target = new Target(scope, article.articleId());
+                                    return catalogAllowed(articles.requireReadInSnapshot(principal, target, snapshot))
+                                            .filter(Boolean::booleanValue)
+                                            .flatMap(allowed -> searchRevision(article, query, false))
+                                            .map(revision -> new SearchHit(ArticleJdbcStore.readRevisionMetadata(revision.metadata()).title(),
+                                                    new ResourceVersionRef(ARTICLE.value(), article.articleId(), Long.toString(article.revisionNo()),
+                                                            null, null, revision.digest()), match.excerpt()));
+                                }, 1)).collectList())
+                        .map(hits -> new SearchResults(hits, results.nextCursor(), results.scanLimited()))));
     }
 
     @Override

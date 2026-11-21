@@ -1,16 +1,18 @@
 package com.arte.app.platform.article;
 
+import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleKnowledgeService;
-import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.spi.ArticleRevisionCommands;
+import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.transport.ArticleKnowledgeMcpTools;
 import com.arte.core.constant.McpRequestAttributes;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.TrustedActor;
 import io.modelcontextprotocol.common.McpTransportContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.mcp.annotation.context.McpSyncRequestContext;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
+import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Map;
@@ -23,22 +25,21 @@ class ArticleKnowledgeMcpToolsTest {
 
     @Test
     void forwardsOnlyAuthenticationFromTheCurrentTransportRequest() {
-        var identities = mock(ArticleActorResolver.class);
-        var knowledge = mock(ArticleKnowledgeService.class);
+        var queries = mock(ArticleWritingQueries.class);
+        var sources = mock(ArticleAiContextAdapter.ReactiveSources.class);
+        var revisions = mock(ArticleRevisionCommands.class);
         var context = mock(McpSyncRequestContext.class);
         var auth = mock(Authentication.class);
-        var actor = mock(TrustedActor.class);
         var scope = new Scope("tenant", "space");
-        var tools = new ArticleKnowledgeMcpTools(identities, knowledge);
-        when(identities.authenticatedActor(null)).thenThrow(new AccessDeniedException("Missing authentication"));
+        var tools = new ArticleKnowledgeMcpTools(queries, sources, revisions, true, true);
         when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of("authorization", "untrusted")));
         assertThrows(AccessDeniedException.class, () -> tools.search(context, scope, "测试", 3, null));
-        verifyNoInteractions(knowledge);
+        verifyNoInteractions(queries, sources, revisions);
 
         when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of(McpRequestAttributes.AUTHENTICATED_REQUEST, auth)));
-        when(identities.authenticatedActor(auth)).thenReturn(actor);
+        when(auth.isAuthenticated()).thenReturn(true);
         var expected = new ArticleKnowledgeService.SearchResults(List.of(), null, false);
-        when(knowledge.search(actor, scope, "测试", null, 3)).thenReturn(expected);
+        when(queries.knowledgeSearch(auth, scope, "测试", null, 3)).thenReturn(Mono.just(expected));
         assertEquals(expected, tools.search(context, scope, "测试", 3, null));
     }
 }

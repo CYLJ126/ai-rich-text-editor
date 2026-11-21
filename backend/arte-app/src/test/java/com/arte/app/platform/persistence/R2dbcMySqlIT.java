@@ -2143,6 +2143,7 @@ class R2dbcMySqlIT {
             assertTrue(queries.searchAuthors(otherAuth, authorLookup).block(DEADLINE).items().isEmpty());
             var keywordSearch = new ArticleSearch.Query(List.of(scope), "🌱", null, 20, ArticleSearch.Mode.SQL, null, null);
             assertTrue(queries.searchSql(otherAuth, keywordSearch).block(DEADLINE).items().isEmpty());
+            assertTrue(queries.knowledgeSearch(otherAuth, scope, "🌱", null, 20).block(DEADLINE).items().isEmpty());
             var requestAccess = new com.arte.article.contract.ArticleGovernance.AccessApplication(scope, article);
             assertEquals("access application rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     settings.requestAccess(otherAuth, requestAccess).then(Mono.error(new IllegalStateException("access application rollback"))))
@@ -2181,6 +2182,12 @@ class R2dbcMySqlIT {
             assertEquals(article, keywordMatch.article().articleId());
             assertEquals("p1", keywordMatch.nodeId());
             assertEquals("甲🌱乙", keywordMatch.excerpt());
+            var knowledgeHit = queries.knowledgeSearch(otherAuth, scope, "🌱", null, 20).block(DEADLINE).items().getFirst();
+            assertEquals("批注", knowledgeHit.title());
+            assertEquals(article, knowledgeHit.reference().resourceId());
+            assertEquals(Long.toString(keywordMatch.article().revisionNo()), knowledgeHit.reference().version());
+            assertNotNull(knowledgeHit.reference().contentDigest());
+            assertEquals(keywordMatch.excerpt(), knowledgeHit.excerpt());
             var titleSearch = new ArticleSearch.Query(List.of(scope), "🌱", null, 20, ArticleSearch.Mode.SQL, null, null, null, true);
             assertTrue(queries.searchSql(otherAuth, titleSearch).block(DEADLINE).items().isEmpty());
             var threeCharacters = new ArticleSearch.Filters(subject, null, 3, 3, null, null, null, null, null, null);
