@@ -1,6 +1,5 @@
 package com.arte.article.transport;
 
-import com.arte.article.application.ArticleSearchService;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch.PublicResults;
 import com.arte.core.annotations.AnonymousAccess;
@@ -20,11 +19,9 @@ import static com.arte.article.contract.ArticleContracts.PUBLIC_HTTP_PREFIX;
 @RestController
 @RequestMapping(PUBLIC_HTTP_PREFIX)
 public class ArticlePublicSearchController {
-    private final ArticleSearchService search;
     private final ArticlePublicDeliveryQueries deliveries;
 
-    public ArticlePublicSearchController(ArticleSearchService search, ArticlePublicDeliveryQueries deliveries) {
-        this.search = search;
+    public ArticlePublicSearchController(ArticlePublicDeliveryQueries deliveries) {
         this.deliveries = deliveries;
     }
 
@@ -35,8 +32,7 @@ public class ArticlePublicSearchController {
     @GetMapping("/search")
     public Mono<ResponseEntity<?>> search(@RequestParam String keyword, @RequestParam(required = false) String cursor,
                                     @RequestParam(defaultValue = "20") int limit, @RequestParam(defaultValue = "false") boolean indexed) {
-        return response(Mono.defer(() -> search.usesPublicIndex(indexed) ? Mono.just(search.publicQuery(keyword, cursor, limit, true))
-                : deliveries.searchPublic(keyword, cursor, limit)));
+        return response(Mono.defer(() -> deliveries.searchPublic(keyword, cursor, limit, indexed)));
     }
 
     /**

@@ -1804,6 +1804,7 @@ class R2dbcMySqlIT {
                     SELECT applied_version FROM arte_article_search_work
                     WHERE tenant_id = :tenant AND workspace_id = :workspace AND state = 'DONE' ORDER BY applied_version
                     """).mapValue(Long.class).all().collectList().block(DEADLINE));
+            verifyIndexedPublicSearch(scope, article, publication, clock);
 
             db.sql("UPDATE arte_article_delivery SET state = 'REVOKED', version = 3 WHERE id = :id").bind("id", publication).then()
                     .then(db.sql("""
@@ -1830,12 +1831,43 @@ class R2dbcMySqlIT {
                             DELETE FROM arte_platform_resource_grant WHERE resource_key IN
                                 (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                             """).bind("tenant", scope.tenantId()).then()
-                    .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_search_work", "arte_article_search_scope",
+                    .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_delivery_policy",
+                                    "arte_article_search_work", "arte_article_search_scope",
                                     "arte_article_semantic_work",
                                     "arte_article_notice", "arte_platform_resource_access", "arte_article_location", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then(), 1))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private void verifyIndexedPublicSearch(Scope scope, String article, String publication, Clock clock) {
+        scopeSql(scope, """
+                INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
+                VALUES ('TENANT', :tenant, '', 1, :rules), ('WORKSPACE', :tenant, :workspace, 1, :rules)
+                """).bind("rules", new PlatformJson().write(new Rule(1, true, Set.of()))).then().block(DEADLINE);
+        var index = org.mockito.Mockito.mock(ArticleSearchIndex.class);
+        var beans = new StaticListableBeanFactory(Map.of("articleSearchIndex", index));
+        var exchange = new R2dbcArticleReadSessionExchange(db, transactions, clock, true, null,
+                beans.getBeanProvider(ArticleSearchIndex.class));
+        String keyword = "固定检索正文";
+        org.mockito.Mockito.when(index.match(org.mockito.ArgumentMatchers.eq("previous"), org.mockito.ArgumentMatchers.eq(ArticleSearch.Kind.PUBLIC),
+                org.mockito.ArgumentMatchers.eq(scope), org.mockito.ArgumentMatchers.argThat(ids -> ids.contains(publication)),
+                org.mockito.ArgumentMatchers.eq(keyword)))
+                .thenReturn(Set.of(new ArticleSearchIndex.Ref(publication, 3)))
+                .thenReturn(Set.of(new ArticleSearchIndex.Ref(publication, 2)))
+                .thenAnswer(call -> {
+                    db.sql("UPDATE arte_article_delivery SET content_generation = 4 WHERE id = :id")
+                            .bind("id", publication).then().block(DEADLINE);
+                    return Set.of(new ArticleSearchIndex.Ref(publication, 3));
+                })
+                .thenThrow(new IllegalStateException("fixture index unavailable"));
+        var result = exchange.searchPublic(keyword, null, 20, true).block(DEADLINE);
+        assertEquals(List.of(article), result.items().stream().map(ArticleSearch.PublicMatch::articleId).toList());
+        assertTrue(exchange.searchPublic(keyword, null, 20, true).block(DEADLINE).items().isEmpty());
+        assertTrue(exchange.searchPublic(keyword, null, 20, true).block(DEADLINE).items().isEmpty());
+        db.sql("UPDATE arte_article_delivery SET content_generation = 3 WHERE id = :id")
+                .bind("id", publication).then().block(DEADLINE);
+        assertEquals(result, exchange.searchPublic(keyword, null, 20, true).block(DEADLINE));
     }
 
     private void verifyArticleProjectionRebuild(Scope scope, String article, com.arte.app.platform.article.R2dbcArticleProjectionWorker worker,

@@ -118,7 +118,7 @@ class ArticleSearchConfiguration {
     }
 
     @Bean
-    ArticlePublicSearchController articlePublicSearchController(ArticleSearchService search, ArticlePublicDeliveryQueries deliveries) {
-        return new ArticlePublicSearchController(search, deliveries);
+    ArticlePublicSearchController articlePublicSearchController(ArticlePublicDeliveryQueries deliveries) {
+        return new ArticlePublicSearchController(deliveries);
     }
 }

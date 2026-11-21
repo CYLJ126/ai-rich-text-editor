@@ -15,6 +15,10 @@ import reactor.core.publisher.Mono;
 public interface ArticlePublicDeliveryQueries {
     Mono<PublicResults> searchPublic(String keyword, String cursor, int limit);
 
+    default Mono<PublicResults> searchPublic(String keyword, String cursor, int limit, boolean indexed) {
+        return searchPublic(keyword, cursor, limit);
+    }
+
     Mono<PublicResults> recentPublic(String cursor, int limit);
 
     Mono<DeliveryContent> content(DeliveryKind kind, String id, String token);

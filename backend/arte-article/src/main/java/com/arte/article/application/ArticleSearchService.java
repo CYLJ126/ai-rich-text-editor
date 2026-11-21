@@ -286,11 +286,6 @@ public final class ArticleSearchService {
         }
     }
 
-    /** 判断公开检索是否请求已安装的全文索引。 */
-    public boolean usesPublicIndex(boolean requested) {
-        return requested && index != null;
-    }
-
     public PublicResults recentPublications(String next, int limit) {
         if (limit < 1 || limit > 50) {
             throw new IllegalArgumentException("invalid public list limit");
