@@ -27,7 +27,7 @@ public final class ArticleSearchStore {
 
     private static final String SCOPE = "tenant_id=? AND workspace_id=?";
     public static final String INITIAL_GENERATION = "initial";
-    private static final int MAX_ATTEMPTS = 6;
+    public static final int MAX_ATTEMPTS = 6;
     private static final RowMapper<Work> WORK = (row, index) -> new Work(scope(row), Kind.valueOf(row.getString("kind")),
             row.getString("resource_id"), row.getLong("source_version"), row.getLong("fencing"), row.getInt("attempts"));
     private static final RowMapper<Build> BUILD = (row, index) -> new Build(new Rebuild(scope(row), row.getString("state"),
@@ -323,7 +323,7 @@ public final class ArticleSearchStore {
         return new Scope(row.getString("tenant_id"), row.getString("workspace_id"));
     }
 
-    private static Instant retryAt(Instant now, int attempts) {
+    public static Instant retryAt(Instant now, int attempts) {
         return now.plusSeconds(Math.min(300, 1L << Math.min(8, attempts)));
     }
 }

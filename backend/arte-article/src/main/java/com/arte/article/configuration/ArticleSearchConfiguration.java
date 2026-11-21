@@ -101,9 +101,10 @@ class ArticleSearchConfiguration {
     ArticleProjectionService articleProjectionService(ArticleSearchStore search, ArticleJdbcStore articles, ArticleDeliveryStore rows,
                                                       ArticleOrganizationCommands commands, ArticlePersistenceContext context,
                                                       WorkspaceStore spaces, ObjectProvider<ArticleSearchIndex> index,
-                                                      ObjectProvider<ArticleSemanticProjection> semantic) {
+                                                      ObjectProvider<ArticleSemanticProjection> semantic,
+                                                      ObjectProvider<ArticleProjectionService.ReactiveWork> reactiveWork) {
         return new ArticleProjectionService(search, articles, rows, commands, context.transactions(), spaces, index.getIfAvailable(),
-                semantic.getIfAvailable());
+                semantic.getIfAvailable(), reactiveWork.getIfAvailable());
     }
 
     @Bean

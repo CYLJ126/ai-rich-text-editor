@@ -25,6 +25,8 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceStore;
 import org.springframework.scheduling.annotation.Scheduled;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -47,6 +49,16 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
  */
 public final class ArticleProjectionService {
 
+    /**
+     * 从权威数据库领取增量索引工作并记录处理结果。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 10:42 ✾
+     */
+    public interface ReactiveWork {
+        Mono<Void> poll(ArticleSearchIndex index, boolean includePrivateBody);
+    }
+
     private static final int BUILD_BATCH = 20;
     private final ArticleSearchStore store;
     private final ArticleJdbcStore articles;
@@ -56,6 +68,7 @@ public final class ArticleProjectionService {
     private final WorkspaceStore workspaces;
     private final ArticleSearchIndex index;
     private final ArticleSemanticProjection semantic;
+    private final ReactiveWork reactiveWork;
 
     public ArticleProjectionService(ArticleSearchStore store, ArticleJdbcStore articles, ArticleDeliveryStore deliveries,
                                     ArticleOrganizationCommands commands, JdbcTransactionRunner tx, WorkspaceStore workspaces,
@@ -66,6 +79,12 @@ public final class ArticleProjectionService {
     public ArticleProjectionService(ArticleSearchStore store, ArticleJdbcStore articles, ArticleDeliveryStore deliveries,
                                     ArticleOrganizationCommands commands, JdbcTransactionRunner tx, WorkspaceStore workspaces,
                                     ArticleSearchIndex index, ArticleSemanticProjection semantic) {
+        this(store, articles, deliveries, commands, tx, workspaces, index, semantic, null);
+    }
+
+    public ArticleProjectionService(ArticleSearchStore store, ArticleJdbcStore articles, ArticleDeliveryStore deliveries,
+                                    ArticleOrganizationCommands commands, JdbcTransactionRunner tx, WorkspaceStore workspaces,
+                                    ArticleSearchIndex index, ArticleSemanticProjection semantic, ReactiveWork reactiveWork) {
         this.store = store;
         this.articles = articles;
         this.deliveries = deliveries;
@@ -74,6 +93,7 @@ public final class ArticleProjectionService {
         this.workspaces = workspaces;
         this.index = index;
         this.semantic = semantic;
+        this.reactiveWork = reactiveWork;
     }
 
     public boolean available() {
@@ -120,6 +140,13 @@ public final class ArticleProjectionService {
     }
 
     @Scheduled(fixedDelayString = "${arte.article.search.poll-ms:3000}")
+    public Mono<Void> scheduledPoll() {
+        if (index == null) return Mono.empty();
+        if (reactiveWork == null) return Mono.fromRunnable(this::poll).subscribeOn(Schedulers.boundedElastic()).then();
+        return Mono.defer(() -> reactiveWork.poll(index, semantic == null))
+                .then(Mono.<Void>fromRunnable(this::pollBuilds).subscribeOn(Schedulers.boundedElastic()));
+    }
+
     public void poll() {
         if (index == null) {
             return;
@@ -127,6 +154,10 @@ public final class ArticleProjectionService {
         for (Work due : tx.readOnly(() -> store.due(commands.now()))) {
             tx.required(() -> store.claim(due, commands.now())).ifPresent(this::project);
         }
+        pollBuilds();
+    }
+
+    private void pollBuilds() {
         for (Build due : tx.readOnly(() -> store.dueBuilds(commands.now()))) {
             tx.required(() -> store.claimBuild(due, commands.now())).ifPresent(this::build);
         }

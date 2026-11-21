@@ -310,6 +310,7 @@ import com.arte.article.contract.ArticleGovernance;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
 import com.arte.article.spi.ArticleDeliveryPolicy.Rule;
+import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.core.cache.CacheConfig;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.cache.redis.RedissonCacheManager;
@@ -1732,6 +1733,100 @@ class R2dbcMySqlIT {
 
     private static DatabaseClient.GenericExecuteSpec scopeSql(Scope scope, String sql) {
         return db.sql(sql).bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId());
+    }
+
+    @Test
+    void articleIncrementalProjectionKeepsSourceSnapshotAndLeaseFence() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
+        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var auth = authentication(actorCreatedAt, "user:list");
+        String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var articles = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
+                json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class),
+                new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock, true, true, true, false, false, false, false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var scope = new Scope(RUN + "-projection-tenant", RUN + "-projection-space");
+        var pollTime = Instant.parse("2000-01-01T00:00:01Z");
+        var worker = new com.arte.app.platform.article.R2dbcArticleProjectionWorker(db, transactions, Clock.fixed(pollTime, ZoneOffset.UTC), true);
+        var index = org.mockito.Mockito.mock(ArticleSearchIndex.class);
+        var snapshots = new LinkedHashMap<String, ArticleSearchIndex.Projection>();
+        org.mockito.Mockito.doAnswer(call -> {
+            var value = call.<ArticleSearchIndex.Projection>getArgument(1);
+            snapshots.put(call.<String>getArgument(0) + ":" + value.id(), value);
+            return null;
+        }).when(index).put(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+        String publication = RUN + "-projection-public";
+        try {
+            seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            String article = articles.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-projection-article", RUN),
+                    scope, null, "增量检索文章", articleWithSection("固定检索正文"))).block(DEADLINE).value().articleId();
+            scopeSql(scope, """
+                    INSERT INTO arte_article_search_scope (tenant_id, workspace_id, active_generation, build_generation, state,
+                        version, phase, after_id, indexed_count, attempts, run_at, fencing)
+                    VALUES (:tenant, :workspace, 'previous', 'next', 'BUILDING', 1, 'PRIVATE', '', 0, 0, :time, 0)
+                    """).bind("time", pollTime).then().then(scopeSql(scope, """
+                    INSERT INTO arte_article_delivery (id, tenant_id, workspace_id, source_kind, source_id, kind, state, mode,
+                        mode_epoch, version, content_generation, credential_generation, allow_copy, label, owner_id, updated_at)
+                    VALUES (:id, :tenant, :workspace, 'article', :article, 'PUBLICATION', 'ACTIVE', 'FIXED',
+                            1, 2, 3, 0, TRUE, '', :subject, UTC_TIMESTAMP(6))
+                    """).bind("id", publication).bind("article", article).bind("subject", subject).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_delivery_item (tenant_id, workspace_id, delivery_id, content_generation, article_id,
+                                revision_no, position_no, revoked)
+                            VALUES (:tenant, :workspace, :id, 3, :article, 1, 0, FALSE)
+                            """).bind("id", publication).bind("article", article).then())
+                    .then(scopeSql(scope, """
+                            INSERT INTO arte_article_search_work (kind, resource_id, tenant_id, workspace_id, source_version, state, attempts, run_at, fencing)
+                            VALUES ('PUBLIC', :id, :tenant, :workspace, 2, 'PENDING', 0, :time, 0)
+                            """).bind("id", publication).bind("time", pollTime).then())
+                    .then(scopeSql(scope, """
+                            UPDATE arte_article_search_work SET run_at = :time
+                            WHERE tenant_id = :tenant AND workspace_id = :workspace AND resource_id = :id
+                            """).bind("id", article).bind("time", pollTime).then()).block(DEADLINE);
+
+            worker.poll(index, false).block(FIXTURE_DEADLINE);
+            var indexedArticle = snapshots.get("previous:" + article);
+            assertEquals(indexedArticle, snapshots.get("next:" + article));
+            assertEquals("", indexedArticle.items().getFirst().body());
+            assertTrue(indexedArticle.facets().characterCount() > 0);
+            var indexedPublication = snapshots.get("next:" + publication);
+            assertEquals(3L, indexedPublication.contentVersion());
+            assertTrue(indexedPublication.items().getFirst().body().contains("固定检索正文"));
+            assertEquals(List.of(1L, 2L), scopeSql(scope, """
+                    SELECT applied_version FROM arte_article_search_work
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND state = 'DONE' ORDER BY applied_version
+                    """).mapValue(Long.class).all().collectList().block(DEADLINE));
+
+            db.sql("UPDATE arte_article_delivery SET state = 'REVOKED', version = 3 WHERE id = :id").bind("id", publication).then()
+                    .then(db.sql("""
+                            UPDATE arte_article_search_work SET state = 'PENDING', run_at = :time, source_version = 3
+                            WHERE kind = 'PUBLIC' AND resource_id = :id
+                            """).bind("time", pollTime).bind("id", publication).then()).block(DEADLINE);
+            org.mockito.Mockito.doAnswer(call -> {
+                db.sql("""
+                        UPDATE arte_article_search_work SET state = 'PENDING', lease_until = NULL, fencing = fencing + 1
+                        WHERE kind = 'PUBLIC' AND resource_id = :id
+                        """).bind("id", publication).then().block(DEADLINE);
+                assertTrue(call.<ArticleSearchIndex.Projection>getArgument(1).tombstone());
+                return null;
+            }).when(index).put(org.mockito.ArgumentMatchers.eq("previous"), org.mockito.ArgumentMatchers.any());
+            worker.poll(index, false).block(FIXTURE_DEADLINE);
+            assertEquals("PENDING", db.sql("SELECT state FROM arte_article_search_work WHERE resource_id = :id")
+                    .bind("id", publication).mapValue(String.class).one().block(DEADLINE));
+            assertEquals(2L, db.sql("SELECT applied_version FROM arte_article_search_work WHERE resource_id = :id")
+                    .bind("id", publication).mapValue(Long.class).one().block(DEADLINE));
+        } finally {
+            db.sql("""
+                            DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                                (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                            """).bind("tenant", scope.tenantId()).then()
+                    .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_search_work", "arte_article_search_scope",
+                                    "arte_article_notice", "arte_platform_resource_access", "arte_article_location", "arte_article_revision", "arte_article_document"))
+                            .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then(), 1))
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
     }
 
     @Test
