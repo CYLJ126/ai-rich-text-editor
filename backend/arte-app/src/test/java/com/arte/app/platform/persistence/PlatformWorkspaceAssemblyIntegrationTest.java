@@ -293,7 +293,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     private ApplicationContextRunner context() {
         return new ApplicationContextRunner()
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformIdentityConfiguration.class,
-                        PlatformPersistenceConfiguration.class, MembershipGovernanceController.class, Stores.class,
+                        PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, MembershipGovernanceController.class, Stores.class,
                         WorkspaceLifecycleConfiguration.class)
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")

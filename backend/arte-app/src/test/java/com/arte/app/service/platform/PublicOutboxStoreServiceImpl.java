@@ -10,6 +10,7 @@ import com.arte.core.utils.platform.PlatformTimePrecision;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
+import org.springframework.boot.test.context.TestComponent;
 
 import java.util.Objects;
 
@@ -21,6 +22,7 @@ import java.util.Objects;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 16:28 ✾
  */
+@TestComponent
 @Service("publicOutboxStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class PublicOutboxStoreServiceImpl extends PlatformStoreSupport<PlatformOutboxMapper, PlatformOutboxDto> implements JdbcOutboxStore {

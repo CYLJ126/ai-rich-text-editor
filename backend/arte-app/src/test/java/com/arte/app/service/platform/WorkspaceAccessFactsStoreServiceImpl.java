@@ -11,6 +11,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
+import org.springframework.boot.test.context.TestComponent;
 
 import java.util.*;
 import java.util.function.Function;
@@ -23,6 +24,7 @@ import java.util.function.Function;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 16:28 ✾
  */
+@TestComponent
 @Service("workspaceAccessFactsStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class WorkspaceAccessFactsStoreServiceImpl extends ServiceImpl<PlatformWorkspaceMapper, PlatformWorkspaceDto> implements WorkspaceAccessFactsStore {

@@ -19,7 +19,7 @@ class PlatformPersistenceConfigurationTest {
     @Test
     void disabledByDefaultDoesNotRegisterOrRequireRedisAndIdentity() {
         new ApplicationContextRunner()
-                .withUserConfiguration(PlatformPersistenceConfiguration.class, AuditServices.class)
+                .withUserConfiguration(PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, AuditServices.class)
                 .run(
                         context -> {
                             assertNull(context.getStartupFailure());
@@ -31,7 +31,7 @@ class PlatformPersistenceConfigurationTest {
     @Test
     void enabledInfrastructureRegistersStoresWithoutReplacingDefaultManager() {
         new ApplicationContextRunner()
-                .withUserConfiguration(PlatformPersistenceConfiguration.class, AuditServices.class)
+                .withUserConfiguration(PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, AuditServices.class)
                 .withPropertyValues("arte.platform.persistence.enabled=true")
                 .withBean(
                         "appDataSource",
@@ -105,7 +105,7 @@ class PlatformPersistenceConfigurationTest {
     @Test
     void explicitlyDisabledDoesNotRegisterScannedAuditService() {
         new ApplicationContextRunner()
-                .withUserConfiguration(PlatformPersistenceConfiguration.class, AuditServices.class)
+                .withUserConfiguration(PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, AuditServices.class)
                 .withPropertyValues("arte.platform.persistence.enabled=false")
                 .run(context -> {
                     assertNull(context.getStartupFailure());

@@ -12,6 +12,7 @@ import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
+import org.springframework.boot.test.context.TestComponent;
 
 import java.util.Optional;
 
@@ -23,6 +24,7 @@ import java.util.Optional;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 16:28 ✾
  */
+@TestComponent
 @Service("tenantMembershipStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class TenantMembershipStoreServiceImpl extends PlatformStoreSupport<PlatformTenantMemberMapper, PlatformTenantMemberDto> implements TenantMembershipStore {

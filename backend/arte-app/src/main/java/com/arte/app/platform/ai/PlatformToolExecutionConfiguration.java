@@ -165,11 +165,11 @@ public class PlatformToolExecutionConfiguration {
      */
     @Bean
     LocalWorkspaceOutcomeQuery localWorkspaceOutcomeQuery(LocalWorkspaceTools contract,
-                                                          com.arte.core.spi.platform.CommandReceiptStore receipts,
+                                                          ObjectProvider<com.arte.core.spi.platform.CommandReceiptStore> receipts,
                                                           ObjectProvider<com.arte.ainew.spi.persistence.ToolOutcomeStore> outcomes,
                                                           ObjectProvider<R2dbcToolOutcomeEvidenceStore> reactiveOutcomes,
                                                           ObjectProvider<R2dbcCommandReceiptStore> reactiveReceipts) {
-        return new LocalWorkspaceOutcomeQuery(contract, receipts, outcomes, reactiveOutcomes, reactiveReceipts);
+        return new LocalWorkspaceOutcomeQuery(contract, receipts.getIfAvailable(), outcomes, reactiveOutcomes, reactiveReceipts);
     }
 
     @Bean

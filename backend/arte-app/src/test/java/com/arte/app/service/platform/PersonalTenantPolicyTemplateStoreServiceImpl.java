@@ -9,9 +9,11 @@ import com.arte.core.spi.workspace.PersonalTenantPolicyTemplateStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
+import org.springframework.boot.test.context.TestComponent;
 
 import java.util.Optional;
 
+@TestComponent
 @Service
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class PersonalTenantPolicyTemplateStoreServiceImpl implements PersonalTenantPolicyTemplateStore {

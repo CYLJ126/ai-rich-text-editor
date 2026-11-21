@@ -10,7 +10,7 @@ import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.core.env.Environment;
 
 /**
@@ -19,7 +19,7 @@ import org.springframework.core.env.Environment;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/01 19:25 ✾
  */
-@Configuration(proxyBeanMethods = false)
+@TestConfiguration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.ai-new-model-sharing", name = "enabled", havingValue = "true")
 public class PlatformModelSharingConfiguration {
 

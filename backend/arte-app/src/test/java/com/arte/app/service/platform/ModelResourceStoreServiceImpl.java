@@ -20,6 +20,7 @@ import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
+import org.springframework.boot.test.context.TestComponent;
 
 import java.util.*;
 
@@ -31,6 +32,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/30 22:40 ✾
  */
+@TestComponent
 @Service
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class ModelResourceStoreServiceImpl extends PlatformStoreSupport<PlatformModelResourceMapper, PlatformModelResourceDto> implements ModelResourceStore {

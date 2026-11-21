@@ -108,7 +108,7 @@ class DatabaseConnectionIntegrationTest {
     void emptyDatabaseStartsRealGenerationWithoutAnyFileModelDefinitions() {
         PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner()).withUserConfiguration(
                         com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class,
-                        com.arte.app.platform.identity.PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class,
+                        com.arte.app.platform.identity.PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class,
                         DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class,
                         com.arte.ainew.config.NewAiAdmissionConfiguration.class, DatabaseAiControlStartupSafety.class)
                 .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(com.arte.ainew.config.NewAiGenerationConfiguration.class))

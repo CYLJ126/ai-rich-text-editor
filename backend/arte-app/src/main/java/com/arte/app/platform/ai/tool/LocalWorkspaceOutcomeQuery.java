@@ -98,6 +98,7 @@ public final class LocalWorkspaceOutcomeQuery implements ToolOutcomeQueryAdapter
     }
 
     private ToolOutcomeEvidence read(ToolOutcomeCheck.Claim claim) {
+        if (receipts == null) throw new IllegalStateException("Current JDBC receipt authority unavailable");
         var identity = identity(claim);
         java.util.Optional<StoredCommandReceipt> found;
         try {

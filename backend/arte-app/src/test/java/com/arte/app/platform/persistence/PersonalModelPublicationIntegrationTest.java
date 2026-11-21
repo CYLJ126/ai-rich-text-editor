@@ -147,7 +147,7 @@ class PersonalModelPublicationIntegrationTest {
     ApplicationContextRunner realGenerationContext(boolean fileSeed) {
         ApplicationContextRunner base = PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner()).withUserConfiguration(
                         PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class,
-                        PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class,
+                        PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class,
                         DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class, NewAiAdmissionConfiguration.class,
                         PlatformModelResourceConfiguration.class, PlatformModelAclConfiguration.class, JdbcModelManagementFixture.class)
                 .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(NewAiGenerationConfiguration.class))

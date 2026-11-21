@@ -15,6 +15,7 @@ import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
+import org.springframework.boot.test.context.TestComponent;
 
 import java.util.List;
 import java.util.Objects;
@@ -31,6 +32,7 @@ import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/30 17:50 ✾
  */
+@TestComponent
 @Service("resourceGrantStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class ResourceGrantStoreServiceImpl extends PlatformStoreSupport<PlatformResourceAclMapper, PlatformResourceAccessDto> implements ResourceGrantStore {

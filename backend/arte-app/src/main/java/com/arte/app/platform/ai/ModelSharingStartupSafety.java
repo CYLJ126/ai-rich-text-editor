@@ -1,7 +1,6 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.spi.model.ModelSharingStore;
-import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
@@ -24,16 +23,23 @@ import java.util.stream.Collectors;
 public final class ModelSharingStartupSafety implements SmartInitializingSingleton {
 
     private final DatabaseClient database;
-    private final ObjectProvider<ModelSharingStore> sharing;
+    private final boolean enabled;
+    private final boolean publicationEnabled;
 
-    public ModelSharingStartupSafety(DatabaseClient database, ObjectProvider<ModelSharingStore> sharing) {
+    public ModelSharingStartupSafety(
+            DatabaseClient database,
+            @Value("${arte.ai-new-model-sharing.enabled:false}") boolean enabled,
+            @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
         this.database = database;
-        this.sharing = sharing;
+        this.enabled = enabled;
+        this.publicationEnabled = publicationEnabled;
     }
 
     @Override
     public void afterSingletonsInstantiated() {
-        boolean enabled = sharing.getIfAvailable() != null;
+        if (enabled && !publicationEnabled) {
+            throw new IllegalStateException("Tenant models require DATABASE and enabled model publication");
+        }
         database.sql("""
                         SELECT LOWER(table_name)
                         FROM information_schema.tables
