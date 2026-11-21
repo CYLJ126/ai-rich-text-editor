@@ -12202,7 +12202,7 @@ class R2dbcMySqlIT {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"before", "unknown", "partial", "success"})
+    @ValueSource(strings = {"before", "unknown", "partial", "success", "cancel-wins", "completion-wins"})
     void modelCompletionPreservesDurableEvidenceConversationAndReplay(String path) {
         var codec = new JacksonExecutionRecordCodec();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
@@ -12219,8 +12219,10 @@ class R2dbcMySqlIT {
         String execution = RUN + "-complete-" + path;
         String executionKey = CanonicalJson.key(execution);
         String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
-        boolean before = path.equals("before");
-        boolean success = path.equals("success");
+        boolean cancellationWins = path.equals("cancel-wins");
+        boolean completionWins = path.equals("completion-wins");
+        boolean before = path.equals("before") || cancellationWins;
+        boolean success = path.equals("success") || completionWins;
         boolean partial = path.equals("partial");
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         var actor = new ExecutionContext(execution, RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR,
@@ -12313,6 +12315,13 @@ class R2dbcMySqlIT {
                         complete.completionKey(), terminal, Usage.unknown(), "model-result:wrong")).block(DEADLINE).code());
             }
             var write = before ? completions.commitCompletion(completeBefore) : completions.commitCompletion(complete);
+            if (cancellationWins || completionWins) {
+                var control = new R2dbcInvocationControlStore(db, transactions, codec, budget, outbox, completions);
+                var stop = new ExecutionControlRequest(execution + "-cancel", execution, "cancel-race", ControlReceipt.Command.CANCEL);
+                var cancel = control.requestControl(owner, stop, transactions::requireWritable);
+                assertStopAndCompletionRace(cancellationWins, owner, invocation, executionKey, attemptId, cancel, write, events, legacy, ref);
+                return;
+            }
             assertEquals("terminal rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() -> write
                     .doOnNext(outcome -> assertEquals(StoreOutcome.Code.APPLIED, outcome.code()))
                     .then(Mono.error(new IllegalStateException("terminal rollback")))).block(DEADLINE)).getMessage());
@@ -12356,6 +12365,50 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then()).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private static void assertStopAndCompletionRace(boolean cancellationWins, ExecutionOwner owner, Invocation initial, String executionKey,
+                                                     String attemptId, Mono<StoreOutcome<ControlReceipt>> cancel,
+                                                     Mono<StoreOutcome<Invocation>> completion, R2dbcExecutionEventStore events,
+                                                     MybatisExecutionPersistence reads, ResultRef result) {
+        String execution = initial.request().context().executionId();
+        var written = Sinks.<Void>one();
+        var contenderReady = Sinks.<Void>one();
+        var stopped = cancellationWins ? holdWinner(cancel, written, contenderReady) : awaitWinner(cancel, written, contenderReady);
+        var completed = cancellationWins ? awaitWinner(completion, written, contenderReady) : holdWinner(completion, written, contenderReady);
+        var outcomes = Mono.zip(stopped, completed).block(FIXTURE_DEADLINE);
+        assertEquals(StoreOutcome.Code.APPLIED, outcomes.getT1().code());
+        assertEquals(cancellationWins ? ControlReceipt.Outcome.ACCEPTED : ControlReceipt.Outcome.ALREADY_TERMINAL,
+                outcomes.getT1().value().outcome());
+        assertEquals(cancellationWins ? StoreOutcome.Code.VERSION_CONFLICT : StoreOutcome.Code.APPLIED, outcomes.getT2().code());
+        var finalState = reads.find(owner, execution).block(DEADLINE);
+        assertEquals(cancellationWins ? Invocation.State.CANCELLED : Invocation.State.SUCCEEDED, finalState.state());
+        assertEquals(initial.version() + 1, finalState.version());
+        assertEquals(result, finalState.result());
+        if (cancellationWins) {
+            assertNull(reads.findAttempt(owner, execution, attemptId).block(DEADLINE));
+        } else {
+            assertEquals(Attempt.State.SUCCEEDED, reads.findAttempt(owner, execution, attemptId).block(DEADLINE).state());
+            assertEquals(StoreOutcome.Code.REPLAYED, completion.block(DEADLINE).code());
+        }
+        assertEquals(StoreOutcome.Code.REPLAYED, cancel.block(DEADLINE).code());
+        var durable = events.replay(owner, new ExecutionEvent.Cursor(execution, 0), 10).block(DEADLINE).value().events();
+        assertEquals(1L, durable.stream().filter(event -> event.payload() instanceof ExecutionPayload.Terminal).count());
+        assertEquals(1L, durable.stream().filter(event -> event.payload() instanceof ExecutionPayload.Control).count());
+        assertEquals(durable.size(), countOrganizationRows("arte_ai_outbox", "invocation_key", executionKey));
+        assertEquals(0L, countOrganizationRows("arte_ai_reservation", "invocation_key", executionKey));
+    }
+
+    private static <T> Mono<T> holdWinner(Mono<T> write, Sinks.One<Void> written, Sinks.One<Void> contenderReady) {
+        return transactions.required(() -> write.flatMap(result -> {
+            assertEquals(Sinks.EmitResult.OK, written.tryEmitEmpty());
+            return contenderReady.asMono().thenReturn(result);
+        }));
+    }
+
+    private static <T> Mono<T> awaitWinner(Mono<T> write, Sinks.One<Void> written, Sinks.One<Void> contenderReady) {
+        // 竞争方从正常入口创建自己的事务，避免把版本拒绝转换成测试外层事务的 rollback-only 错误。
+        return written.asMono().then(write.doOnSubscribe(ignored -> assertEquals(Sinks.EmitResult.OK, contenderReady.tryEmitEmpty())));
     }
 
     private void verifyReactiveChatAdoptionEvidence(ExecutionOwner owner, Invocation invocation, R2dbcConversationStateStore states,
