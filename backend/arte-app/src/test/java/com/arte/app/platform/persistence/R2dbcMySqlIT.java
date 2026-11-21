@@ -11426,6 +11426,8 @@ class R2dbcMySqlIT {
     private Mono<Void> clearApprovedRun(String run, String execution, ExecutionOwner owner, NewAiSchedulingProperties policy) {
         String id = CanonicalJson.key(execution);
         return clearToolRun(run)
+                .then(db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id AND kind = 'RUN_EVENT'")
+                        .bind("id", CanonicalJson.key(run)).then())
                 .then(db.sql("DELETE FROM arte_ai_result WHERE invocation_key = :id").bind("id", id).then())
                 .then(db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key = :id").bind("id", id).then())
                 .then(db.sql("DELETE FROM arte_ai_dispatch_cursor WHERE work_class = 'TOOL_LONG' AND last_space = :space")
@@ -12730,7 +12732,8 @@ class R2dbcMySqlIT {
         String attemptId = RUN + "-model-attempt-1";
         String retryId = RUN + "-model-attempt-2";
         String key = CanonicalJson.key(id);
-        Instant now = Instant.now();
+        Instant now = db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
+                .mapValue(Long.class).one().map(Instant::ofEpochMilli).block(DEADLINE);
         var executionContext = new ExecutionContext(id, RUN, new ExecutionAuthorization(
                 new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER), owner.tenantId(), owner.workspaceId(),
                 Set.of("ai:invoke"), RUN), now.plusSeconds(600), null, RUN + "-model-budget", RUN, RUN + "-model-operation");
