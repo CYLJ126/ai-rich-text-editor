@@ -107,7 +107,7 @@ public class ConversationSearchInfrastructureIntegrationTest {
         app = Schedulers.newBoundedElastic(4, 100, "s3-it-app");
         cleanup = Schedulers.newBoundedElastic(1, 100, "s3-it-close");
         configure(Duration.ofMinutes(10), Duration.ofMinutes(30));
-        writer = new ElasticsearchConversationSearchWriter(es, p);
+        writer = new ElasticsearchConversationSearchWriter(new ReactiveElasticsearchClient(es._transport()), p);
         writer.createGeneration(g);
         es.indices().putAlias(b -> b.index(g).name(prefix + "-read"));
     }

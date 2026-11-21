@@ -1,6 +1,6 @@
 package com.arte.ainew.config;
 
-import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import com.arte.ainew.application.search.ConversationSearchMaintenance;
 import com.arte.ainew.application.search.ConversationSearchSyncWorker;
 import com.arte.ainew.infrastructure.search.ConversationSearchBootstrap;
@@ -33,13 +33,13 @@ public class NewAiSearchSyncConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(ConversationSearchWriter.class)
-    ConversationSearchWriter searchWriter(ElasticsearchClient client, NewAiSearchProperties p) {
+    ConversationSearchWriter searchWriter(ReactiveElasticsearchClient client, NewAiSearchProperties p) {
         return new ElasticsearchConversationSearchWriter(client, p);
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-search", name = "initialize-on-startup", havingValue = "true")
-    ConversationSearchBootstrap searchBootstrap(ElasticsearchClient client, ObjectProvider<ConversationSearchIndexLock> lock,
+    ConversationSearchBootstrap searchBootstrap(ReactiveElasticsearchClient client, ObjectProvider<ConversationSearchIndexLock> lock,
                                                 NewAiSearchProperties p, ObjectProvider<ConversationSearchSyncStore> store,
                                                 ObjectProvider<ConversationSearchIndexLock.Reactive> reactiveLock,
                                                 ObjectProvider<ConversationSearchSyncStore.Reactive> reactiveStore,

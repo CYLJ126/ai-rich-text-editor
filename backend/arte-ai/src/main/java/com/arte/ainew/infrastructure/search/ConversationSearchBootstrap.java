@@ -1,6 +1,8 @@
 package com.arte.ainew.infrastructure.search;
 
-import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch.nodes.NodesInfoRequest;
+import co.elastic.clients.elasticsearch.nodes.info.NodesInfoMetric;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.json.JsonpSerializable;
 import com.arte.ainew.config.NewAiSearchProperties;
@@ -8,6 +10,7 @@ import com.arte.ainew.spi.search.ConversationSearchIndexLock;
 import com.arte.ainew.spi.search.ConversationSearchSyncStore;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 import com.arte.ainew.spi.search.ConversationSearchWriter;
 import lombok.Getter;
 import tools.jackson.databind.json.JsonMapper;
@@ -16,6 +19,7 @@ import java.io.Serial;
 import java.io.StringWriter;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -29,7 +33,7 @@ import java.util.Set;
  */
 public final class ConversationSearchBootstrap {
 
-    private final ElasticsearchClient elasticsearchClient;
+    private final ReactiveElasticsearchClient elasticsearchClient;
     private final ConversationSearchIndexLock searchIndexLock;
     private final ConversationSearchSyncStore searchSyncStore;
     private final ConversationSearchIndexLock.Reactive reactiveLock;
@@ -40,12 +44,12 @@ public final class ConversationSearchBootstrap {
     @Getter
     private volatile boolean ready;
 
-    public ConversationSearchBootstrap(ElasticsearchClient elasticsearchClient, ConversationSearchIndexLock searchIndexLock, ConversationSearchSyncStore searchSyncStore,
+    public ConversationSearchBootstrap(ReactiveElasticsearchClient elasticsearchClient, ConversationSearchIndexLock searchIndexLock, ConversationSearchSyncStore searchSyncStore,
                                        ConversationSearchWriter searchWriter, NewAiSearchProperties properties) {
         this(elasticsearchClient, searchIndexLock, searchSyncStore, null, null, searchWriter, properties);
     }
 
-    public ConversationSearchBootstrap(ElasticsearchClient client, ConversationSearchIndexLock searchIndexLock,
+    public ConversationSearchBootstrap(ReactiveElasticsearchClient client, ConversationSearchIndexLock searchIndexLock,
                                        ConversationSearchSyncStore searchSyncStore, ConversationSearchIndexLock.Reactive reactiveLock,
                                        ConversationSearchSyncStore.Reactive reactiveStore, ConversationSearchWriter searchWriter,
                                        NewAiSearchProperties properties) {
@@ -80,78 +84,73 @@ public final class ConversationSearchBootstrap {
             return null;
         }).subscribeOn(io);
         return Mono.defer(() -> ready ? Mono.empty() : reactiveLock.locked(() ->
-                Mono.fromCallable(this::probe).subscribeOn(io).flatMap(index ->
+                probe().flatMap(index ->
                         reactiveStore.status(index.target()).flatMap(status ->
-                                Mono.<Void>fromCallable(() -> {
-                                    verifyOrCreate(index, !"NOT_READY".equals(status.state()));
-                                    return null;
-                                }).subscribeOn(io))
+                                verifyOrCreate(index, !"NOT_READY".equals(status.state()), io))
                                 .then(reactiveStore.register(index.target(), properties.index().rulesVersion()))
-                                .then(Mono.<Void>fromCallable(() -> {
-                                    bind(index);
-                                    return null;
-                                }).subscribeOn(io)))).doOnSuccess(ignored -> ready = true));
+                                .then(Mono.defer(() -> bind(index))))).doOnSuccess(ignored -> ready = true));
     }
 
-    /**
-     * 校验 ES／IK 版本、索引结构及现有别名，首次部署时创建缺失索引；
-     * 登记目标代际的同步进度，补齐读写别名并复核指向。
-     */
     private void prepare() throws Exception {
-        var index = probe();
-        verifyOrCreate(index, !"NOT_READY".equals(searchSyncStore.status(index.target()).state()));
+        var index = Objects.requireNonNull(probe().block());
+        verifyOrCreate(index, !"NOT_READY".equals(searchSyncStore.status(index.target()).state()), Schedulers.boundedElastic()).block();
         searchSyncStore.register(index.target(), properties.index().rulesVersion());
-        bind(index);
+        bind(index).block();
     }
 
-    private InitialIndex probe() throws Exception {
-        if (!properties.index().expectedServerVersion().equals(elasticsearchClient.info().version().number()))
-            throw failure("ES_VERSION_MISMATCH");
-        var nodes = elasticsearchClient.nodes().info(b -> b.metric(co.elastic.clients.elasticsearch.nodes.info.NodesInfoMetric.Plugins));
-        if (nodes.nodeStats() == null || nodes.nodeStats().failed() != 0
-                || nodes.nodeStats().total() != nodes.nodes().size()) throw failure("INCOMPLETE_NODE_INFORMATION");
-        if (nodes.nodes().isEmpty() || nodes.nodes().values().stream().anyMatch(n -> n.plugins().stream().noneMatch(plugin ->
-                "analysis-ik".equals(plugin.name()) && properties.index().expectedIkVersion().equals(plugin.version()))))
-            throw failure("IK_VERSION_MISMATCH");
-        String target = properties.sync().generation();
-        String read = alias(properties.index().readAlias()), write = alias(properties.index().writeAlias());
-        if (read != null && write != null && !read.equals(write)) throw failure("ALIASES_DISAGREE");
-        return new InitialIndex(target, read, write, read != null ? read : write);
+    private Mono<InitialIndex> probe() {
+        return elasticsearchClient.info().flatMap(info -> {
+            if (!properties.index().expectedServerVersion().equals(info.version().number()))
+                return Mono.error(failure("ES_VERSION_MISMATCH"));
+            var request = NodesInfoRequest.of(b -> b.metric(NodesInfoMetric.Plugins));
+            // Spring Data 未封装节点信息接口，使用同一传输层的官方异步端点。
+            return Mono.fromFuture(() -> elasticsearchClient._transport()
+                    .performRequestAsync(request, NodesInfoRequest._ENDPOINT, elasticsearchClient._transportOptions()));
+        }).flatMap(nodes -> {
+            if (nodes.nodeStats() == null || nodes.nodeStats().failed() != 0
+                    || nodes.nodeStats().total() != nodes.nodes().size()) throw failure("INCOMPLETE_NODE_INFORMATION");
+            if (nodes.nodes().isEmpty() || nodes.nodes().values().stream().anyMatch(node -> node.plugins().stream().noneMatch(plugin ->
+                    "analysis-ik".equals(plugin.name()) && properties.index().expectedIkVersion().equals(plugin.version()))))
+                throw failure("IK_VERSION_MISMATCH");
+            return Mono.zip(alias(properties.index().readAlias()), alias(properties.index().writeAlias()), (readAlias, writeAlias) -> {
+                String read = readAlias.orElse(null);
+                String write = writeAlias.orElse(null);
+                if (read != null && write != null && !read.equals(write)) throw failure("ALIASES_DISAGREE");
+                return new InitialIndex(properties.sync().generation(), read, write, read != null ? read : write);
+            });
+        });
     }
 
-    private void verifyOrCreate(InitialIndex index, boolean registered) throws Exception {
+    private Mono<Void> verifyOrCreate(InitialIndex index, boolean registered, Scheduler io) {
         String target = index.target();
         String active = index.active();
-        boolean exists = elasticsearchClient.indices().exists(b -> b.index(target)).value();
-        if (!exists) {
-            if (registered) throw failure("REGISTERED_INDEX_MISSING");
-            if (active != null) throw failure("REBUILD_TARGET_NOT_PREPARED");
-            try {
-                searchWriter.createGeneration(target);
-            } catch (ElasticsearchException e) {
-                if (!"resource_already_exists_exception".equals(e.error().type())) throw e;
-                // 与不经过本初始化器的建索引操作竞争时，仅吞掉已存在，随后完整核验。
-            }
-        }
-        validate(target);
-        if (active != null && !active.equals(target)) validate(active);
+        return elasticsearchClient.indices().exists(b -> b.index(target)).flatMap(exists -> {
+            if (exists.value()) return Mono.empty();
+            if (registered) return Mono.error(failure("REGISTERED_INDEX_MISSING"));
+            if (active != null) return Mono.error(failure("REBUILD_TARGET_NOT_PREPARED"));
+            return searchWriter.createGeneration(target, io).onErrorResume(ElasticsearchException.class, error ->
+                    "resource_already_exists_exception".equals(error.error().type()) ? Mono.empty() : Mono.error(error));
+        }).then(Mono.defer(() -> validate(target)))
+                .then(Mono.defer(() -> active != null && !active.equals(target) ? validate(active) : Mono.empty()));
     }
 
-    private void bind(InitialIndex index) throws Exception {
+    private Mono<Void> bind(InitialIndex index) {
         String binding = index.active() == null ? index.target() : index.active();
-        if (index.read() == null || index.write() == null) {
-            // 只添加缺失项；禁止调用 activateGeneration（它会移除旧别名并切换）。
-            var result = elasticsearchClient.indices().updateAliases(b -> {
-                if (index.read() == null)
-                    b.actions(a -> a.add(add -> add.index(binding).alias(properties.index().readAlias())));
-                if (index.write() == null)
-                    b.actions(a -> a.add(add -> add.index(binding).alias(properties.index().writeAlias()).isWriteIndex(true)));
-                return b;
-            });
-            if (!result.acknowledged()) throw failure("ALIAS_NOT_ACKNOWLEDGED");
-        }
-        if (!binding.equals(alias(properties.index().readAlias())) || !binding.equals(alias(properties.index().writeAlias())))
-            throw failure("ALIASES_CHANGED");
+        Mono<Void> write = index.read() != null && index.write() != null ? Mono.empty() :
+                elasticsearchClient.indices().updateAliases(b -> {
+                    if (index.read() == null)
+                        b.actions(a -> a.add(add -> add.index(binding).alias(properties.index().readAlias())));
+                    if (index.write() == null)
+                        b.actions(a -> a.add(add -> add.index(binding).alias(properties.index().writeAlias()).isWriteIndex(true)));
+                    return b;
+                }).doOnNext(response -> {
+                    if (!response.acknowledged()) throw failure("ALIAS_NOT_ACKNOWLEDGED");
+                }).then();
+        return write.then(Mono.defer(() -> Mono.zip(alias(properties.index().readAlias()), alias(properties.index().writeAlias()))))
+                .doOnNext(aliases -> {
+                    if (!binding.equals(aliases.getT1().orElse(null)) || !binding.equals(aliases.getT2().orElse(null)))
+                        throw failure("ALIASES_CHANGED");
+                }).then();
     }
 
     /**
@@ -163,10 +162,10 @@ public final class ConversationSearchBootstrap {
     private record InitialIndex(String target, String read, String write, String active) {
     }
 
-    private String alias(String name) throws Exception {
-        // 同名普通索引不能冒充别名，否则新建搜索可能绕过代际约束。
-        try {
-            var aliases = elasticsearchClient.indices().getAlias(b -> b.name(name)).aliases();
+    private Mono<Optional<String>> alias(String name) {
+        // 同名普通索引不能冒充别名。
+        return elasticsearchClient.indices().getAlias(b -> b.name(name)).map(response -> {
+            var aliases = response.aliases();
             if (aliases.size() != 1) throw failure("ALIAS_MULTIPLE_TARGETS");
             var entry = aliases.entrySet().iterator().next();
             var definition = entry.getValue().aliases().get(name);
@@ -175,28 +174,31 @@ public final class ConversationSearchBootstrap {
                     || Boolean.TRUE.equals(definition.isHidden())
                     || name.equals(properties.index().writeAlias()) && !Boolean.TRUE.equals(definition.isWriteIndex()))
                 throw failure("ALIAS_DEFINITION_MISMATCH");
-            return entry.getKey();
-        } catch (ElasticsearchException e) {
-            if (e.status() != 404) throw e;
-            if (elasticsearchClient.indices().exists(b -> b.index(name)).value()) throw failure("ALIAS_NAME_OCCUPIED");
-            return null;
-        }
+            return Optional.of(entry.getKey());
+        }).onErrorResume(ElasticsearchException.class, error -> {
+            if (error.status() != 404) return Mono.error(error);
+            return elasticsearchClient.indices().exists(b -> b.index(name)).map(exists -> {
+                if (exists.value()) throw failure("ALIAS_NAME_OCCUPIED");
+                return Optional.empty();
+            });
+        });
     }
 
-    private void validate(String generation) throws Exception {
+    private Mono<Void> validate(String generation) {
         if (!generation.startsWith(properties.index().generationPrefix() + "-") || generation.equals(properties.index().readAlias()) || generation.equals(properties.index().writeAlias()))
-            throw failure("GENERATION_NAME_MISMATCH");
-        var indices = elasticsearchClient.indices().get(b -> b.index(generation)).indices();
-        if (!indices.keySet().equals(Set.of(generation))) throw failure("PHYSICAL_INDEX_REQUIRED");
-        var state = indices.get(generation);
-        Map<String, Object> expected = SearchIndexSchema.create(properties.index());
-        requireSubset(expected.get("mappings"), asMap(state.mappings()), "MAPPING_MISMATCH");
-        var settings = asMap(state.settings().index());
-        @SuppressWarnings("unchecked") var desired = (Map<String, Object>) expected.get("settings");
-        requireSubset(desired.get("analysis"), settings.get("analysis"), "ANALYZER_MISMATCH");
-        if (!String.valueOf(properties.index().shards()).equals(String.valueOf(settings.get("number_of_shards"))))
-            throw failure("SHARD_COUNT_MISMATCH");
-        // 副本数可由部署运维动态调整，不据此修改已有索引。
+            return Mono.error(failure("GENERATION_NAME_MISMATCH"));
+        return elasticsearchClient.indices().get(b -> b.index(generation)).doOnNext(response -> {
+            var indices = response.indices();
+            if (!indices.keySet().equals(Set.of(generation))) throw failure("PHYSICAL_INDEX_REQUIRED");
+            var state = indices.get(generation);
+            Map<String, Object> expected = SearchIndexSchema.create(properties.index());
+            requireSubset(expected.get("mappings"), asMap(state.mappings()), "MAPPING_MISMATCH");
+            var settings = asMap(state.settings().index());
+            @SuppressWarnings("unchecked") var desired = (Map<String, Object>) expected.get("settings");
+            requireSubset(desired.get("analysis"), settings.get("analysis"), "ANALYZER_MISMATCH");
+            if (!String.valueOf(properties.index().shards()).equals(String.valueOf(settings.get("number_of_shards"))))
+                throw failure("SHARD_COUNT_MISMATCH");
+        }).then();
     }
 
     private Map<?, ?> asMap(JsonpSerializable value) {

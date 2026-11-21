@@ -47,10 +47,8 @@ public final class ConversationSearchMaintenance {
     }
 
     public Mono<Void> create(String generation) {
-        if (reactiveStore != null) return Mono.<Void>fromCallable(() -> {
-            writer.createGeneration(generation);
-            return null;
-        }).subscribeOn(scheduler).then(reactiveStore.register(generation, properties.index().rulesVersion()));
+        if (reactiveStore != null) return writer.createGeneration(generation, scheduler)
+                .then(reactiveStore.register(generation, properties.index().rulesVersion()));
         return Mono.<Void>fromCallable(() -> {
             writer.createGeneration(generation);
             store.register(generation, properties.index().rulesVersion());
@@ -96,10 +94,8 @@ public final class ConversationSearchMaintenance {
         if (reactiveStore != null) return reactiveLock.locked(() -> withLease(generation, "activate", lease ->
                 reactiveStore.status(generation).flatMap(status -> {
                     if (!"READY".equals(status.state())) return Mono.error(new IllegalStateException("Backfill and reconciliation must complete before alias switch"));
-                    return reactiveStore.consumeActivation(lease, validationEpoch).then(Mono.<Void>fromCallable(() -> {
-                        writer.activateGeneration(generation);
-                        return null;
-                    }).subscribeOn(scheduler));
+                    return reactiveStore.consumeActivation(lease, validationEpoch)
+                            .then(Mono.defer(() -> writer.activateGeneration(generation, scheduler)));
                 })));
         return Mono.<Void>fromCallable(() -> {
             if (indexLock != null) return indexLock.locked(() -> activateLocked(generation, validationEpoch));

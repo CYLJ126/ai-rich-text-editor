@@ -8,7 +8,9 @@ import com.arte.ainew.pojo.search.SearchSync;
 import com.arte.ainew.config.NewAiSearchProperties;
 import com.arte.ainew.application.search.ConversationSearchSyncWorker;
 import com.arte.app.platform.ai.R2dbcConversationSearchReads;
+import com.arte.ainew.infrastructure.search.ConversationSearchBootstrap;
 import com.arte.ainew.infrastructure.search.ElasticsearchConversationSearchIndex;
+import com.arte.ainew.infrastructure.search.ElasticsearchConversationSearchWriter;
 import com.arte.ainew.infrastructure.search.SearchIndexSchema;
 import com.arte.ainew.pojo.search.ConversationSearch;
 import com.arte.ainew.pojo.search.SearchIndexRecord;
@@ -14407,6 +14409,7 @@ class R2dbcMySqlIT {
                     reads.around(owner, new ConversationSearchReads.Around(conversationId, turnId, 0, 1, false, 2L),
                             Schedulers.immediate()).block(DEADLINE)).getResultCode());
             verifyReactiveEsVisibility(owner, conversation, reads, archive);
+            verifyReactiveEsProjection(owner, conversation, turn, child, codec, visibility, budgets, archive);
             verifyNativeConversationProjection(owner, conversation, turn, child, codec, visibility, budgets, archive);
             db.sql("UPDATE arte_ai_result SET attempt_key = :fake WHERE id_key = :id").bind("fake", CanonicalJson.key("fake-attempt"))
                     .bind("id", result.resultId()).then().block(DEADLINE);
@@ -14446,12 +14449,8 @@ class R2dbcMySqlIT {
 
     private static void verifyReactiveEsVisibility(ExecutionOwner owner, Conversation conversation, R2dbcConversationSearchReads reads,
                                                     java.util.concurrent.atomic.AtomicBoolean archived) {
-        String url = System.getenv("ARTE_SEARCH_IT_ES_URL");
-        if (url == null) return;
-        var connection = new ElasticsearchProperties(List.of(url), System.getenv("ARTE_SEARCH_IT_ES_USERNAME"),
-                System.getenv("ARTE_SEARCH_IT_ES_PASSWORD"), Duration.ofSeconds(5), Duration.ofSeconds(10),
-                Duration.ofSeconds(5), new ElasticsearchProperties.Pool(4, 4));
-        var assembly = new ElasticsearchConfig(connection);
+        var assembly = verificationElasticsearch();
+        if (assembly == null) return;
         String prefix = "arte-r5-visibility-" + RUN;
         String generation = prefix + "-g1";
         String readAlias = prefix + "-read";
@@ -14488,6 +14487,87 @@ class R2dbcMySqlIT {
             } finally {
                 archived.set(false);
                 client.indices().delete(b -> b.index(generation)).block(DEADLINE);
+            }
+        } catch (java.io.IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
+        }
+    }
+
+    private static ElasticsearchConfig verificationElasticsearch() {
+        String url = System.getenv("ARTE_SEARCH_IT_ES_URL");
+        if (url == null) return null;
+        return new ElasticsearchConfig(new ElasticsearchProperties(List.of(url), System.getenv("ARTE_SEARCH_IT_ES_USERNAME"),
+                System.getenv("ARTE_SEARCH_IT_ES_PASSWORD"), Duration.ofSeconds(5), Duration.ofSeconds(10),
+                Duration.ofSeconds(5), new ElasticsearchProperties.Pool(4, 4)));
+    }
+
+    private static void verifyReactiveEsProjection(ExecutionOwner owner, Conversation conversation, Turn turn, String invocation,
+                                                    JacksonExecutionRecordCodec codec, R2dbcConversationContentVisibility visibility,
+                                                    R2dbcBudgetSettlementService budgets, java.util.concurrent.atomic.AtomicBoolean archived) {
+        var assembly = verificationElasticsearch();
+        if (assembly == null) return;
+        String prefix = "arte-r5-projection-" + RUN;
+        String generation = prefix + "-g1";
+        var index = new NewAiSearchProperties.Index(prefix + "-read", prefix + "-write", prefix, null, null, null, null, null, 1, 0);
+        var sync = new NewAiSearchProperties.Sync(generation, null, null, 10, null, Duration.ofSeconds(1), null, null, null,
+                Duration.ofSeconds(20));
+        var properties = new NewAiSearchProperties(true, false, false, true, false, index, null, null, sync, true);
+        var state = new R2dbcConversationSearchSyncStore(db, transactions, new PlatformJson(), properties);
+        var source = new R2dbcConversationSearchSource(db, transactions, codec, visibility, new R2dbcExecutionResultStore(db, transactions, codec, budgets));
+        try (var rest = assembly.rest5Client()) {
+            var client = assembly.reactiveElasticsearchClient(assembly.elasticsearchTransport(rest));
+            var writer = new ElasticsearchConversationSearchWriter(client, properties);
+            var lock = new R2dbcConversationSearchIndexLock(factory, properties);
+            var bootstrap = new ConversationSearchBootstrap(client, null, null, lock, state, writer, properties);
+            var worker = new ConversationSearchSyncWorker(source, state, writer, properties, Schedulers.immediate());
+            try {
+                bootstrap.initialize(Schedulers.immediate()).block(DEADLINE);
+                assertTrue(bootstrap.isReady());
+                assertTrue(client.indices().getAlias(b -> b.name(index.writeAlias())).block(DEADLINE)
+                        .aliases().get(generation).aliases().get(index.writeAlias()).isWriteIndex());
+                var units = List.of(new SearchSync.Unit(SearchSync.Kind.C, CanonicalJson.key(conversation.conversationId())),
+                        new SearchSync.Unit(SearchSync.Kind.T, CanonicalJson.key(turn.turnId())),
+                        new SearchSync.Unit(SearchSync.Kind.I, CanonicalJson.key(invocation)));
+                var lease = state.acquire(generation, "r5-seed", sync.lease()).block(DEADLINE);
+                for (var unit : units) state.discovered(lease, unit.kind().name(), List.of(unit), unit.key(), true, Duration.ofSeconds(1)).block(DEADLINE);
+                state.reconcileDiscovered(lease, List.of(), "", true, Duration.ofSeconds(1)).block(DEADLINE);
+                state.release(lease).block(DEADLINE);
+                assertEquals(3, worker.tick(generation, Schedulers.immediate()).block(DEADLINE).written());
+                var orphan = SearchIndexRecord.message(owner, conversation.conversationId(), RUN + "-orphan-turn", RUN + "-orphan-message",
+                        null, 0, 8, "归档补扫验收", Instant.now(), false, 1);
+                var orphanWrite = new SearchSync.Mutation(orphan, SearchSync.Desired.LIVE);
+                var newer = SearchIndexRecord.message(owner, conversation.conversationId(), RUN + "-orphan-turn", RUN + "-orphan-message",
+                        null, 0, 8, "更新的归档补扫验收", Instant.now(), false, 2);
+                var newerWrite = new SearchSync.Mutation(newer, SearchSync.Desired.LIVE);
+                assertTrue(writer.write(generation, List.of(newerWrite), Mono::empty, Schedulers.immediate()).block(DEADLINE).getFirst().success());
+                var replay = writer.write(generation, List.of(orphanWrite, newerWrite), Mono::empty, Schedulers.immediate()).block(DEADLINE);
+                assertEquals("VERSION_CONFLICT", replay.getFirst().errorCode());
+                assertTrue(replay.getLast().success());
+                client.indices().refresh(b -> b.index(generation)).block(DEADLINE);
+                assertEquals(4, client.count(b -> b.index(generation)).block(DEADLINE).count());
+
+                var sweep = state.acquire(generation, "r5-archive", sync.lease()).block(DEADLINE);
+                state.reconcileDiscovered(sweep, state.known(sweep, "", 20).block(DEADLINE), "", true, Duration.ofSeconds(1)).block(DEADLINE);
+                state.release(sweep).block(DEADLINE);
+                archived.set(true);
+                assertEquals(3, worker.tick(generation, Schedulers.immediate()).block(DEADLINE).written());
+                client.indices().refresh(b -> b.index(generation)).block(DEADLINE);
+                assertEquals(0, client.count(b -> b.index(generation)).block(DEADLINE).count());
+                if ("DEGRADED".equals(state.status(generation).block(DEADLINE).state())) {
+                    // 刷新前的归档补扫可能读到本轮刚删除的旧 seq_no，推进夹具的重试时间后复验。
+                    db.sql("UPDATE arte_ai_search_work SET next_at = 0 WHERE generation = :name AND failures > 0")
+                            .bind("name", generation).then().block(DEADLINE);
+                    worker.tick(generation, Schedulers.immediate()).block(DEADLINE);
+                }
+                assertEquals("READY", state.status(generation).block(DEADLINE).state());
+            } finally {
+                archived.set(false);
+                if (client.indices().exists(b -> b.index(generation)).block(DEADLINE).value()) {
+                    client.indices().delete(b -> b.index(generation)).block(DEADLINE);
+                }
+                Flux.fromIterable(List.of("arte_ai_search_entry", "arte_ai_search_work", "arte_ai_search_checkpoint", "arte_ai_search_generation"))
+                        .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE generation = :name").bind("name", generation).then(), 1)
+                        .then().block(FIXTURE_DEADLINE);
             }
         } catch (java.io.IOException failure) {
             throw new java.io.UncheckedIOException(failure);

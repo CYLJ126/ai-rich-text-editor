@@ -78,7 +78,7 @@ public class SearchSyncInfrastructureIntegrationTest {
         transport = new Rest5ClientTransport(builder.build(), new Jackson3JsonpMapper(JsonMapper.builder().build()));
         es = new ElasticsearchClient(transport);
         var cfg = properties(prefix, g);
-        writer = new ElasticsearchConversationSearchWriter(es, cfg);
+        writer = new ElasticsearchConversationSearchWriter(new ReactiveElasticsearchClient(es._transport()), cfg);
         writer.createGeneration(g);
         worker = new ConversationSearchSyncWorker(f.source, f.store, writer, cfg);
         maintenance = new ConversationSearchMaintenance(writer, f.store, cfg, Schedulers.boundedElastic(), worker, new JdbcConversationSearchIndexLock(f.ds, cfg));
@@ -120,8 +120,8 @@ public class SearchSyncInfrastructureIntegrationTest {
 
     private ConversationSearchBootstrap bootstrap(String generation) {
         var p = initializationProperties(generation);
-        return new ConversationSearchBootstrap(es, new JdbcConversationSearchIndexLock(f.ds, p), f.store,
-                new ElasticsearchConversationSearchWriter(es, p), p);
+        return new ConversationSearchBootstrap(new ReactiveElasticsearchClient(es._transport()), new JdbcConversationSearchIndexLock(f.ds, p), f.store,
+                new ElasticsearchConversationSearchWriter(new ReactiveElasticsearchClient(es._transport()), p), p);
     }
 
     private void assertAliases(String generation) throws Exception {
@@ -159,7 +159,7 @@ public class SearchSyncInfrastructureIntegrationTest {
                         throw new IllegalStateException("simulated registration failure");
                     return method.invoke(f.store, args);
                 });
-        var init = new ConversationSearchBootstrap(es, new JdbcConversationSearchIndexLock(f.ds, p), store, writer, p);
+        var init = new ConversationSearchBootstrap(new ReactiveElasticsearchClient(es._transport()), new JdbcConversationSearchIndexLock(f.ds, p), store, writer, p);
         assertThrows(IllegalStateException.class, init::initialize);
         assertFalse(init.isReady());
         assertEquals("NOT_READY", f.store.status(g).state());
@@ -239,7 +239,7 @@ public class SearchSyncInfrastructureIntegrationTest {
                 "ik_max_word", "ik_smart", null, null, null, 1, 0);
         var changed = new com.arte.ainew.config.NewAiSearchProperties(true, true, false, false, false,
                 index, base.session(), base.limits(), base.sync(), true);
-        var init = new ConversationSearchBootstrap(es, new JdbcConversationSearchIndexLock(f.ds, changed), f.store, writer, changed);
+        var init = new ConversationSearchBootstrap(new ReactiveElasticsearchClient(es._transport()), new JdbcConversationSearchIndexLock(f.ds, changed), f.store, writer, changed);
         assertEquals("ANALYZER_MISMATCH", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, init::initialize).getMessage());
         String next = prefix + "-g02";
         writer.createGeneration(next);
@@ -289,7 +289,7 @@ public class SearchSyncInfrastructureIntegrationTest {
                 return delegate.locked(action);
             }
         };
-        var init = new ConversationSearchBootstrap(es, lock, f.store, writer, p);
+        var init = new ConversationSearchBootstrap(new ReactiveElasticsearchClient(es._transport()), lock, f.store, writer, p);
         var scheduler = Schedulers.newBoundedElastic(1, 20, "search-init-regression");
         var lifecycle = new com.arte.ainew.config.ConversationSearchScanLifecycle(worker, p, scheduler, init);
         var index = new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(es._transport()), p, init::isReady);
