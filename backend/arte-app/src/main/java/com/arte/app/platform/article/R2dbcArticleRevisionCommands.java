@@ -5078,11 +5078,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     return Mono.error(new ArticleFailure(CANVAS_CONFLICT));
                 if (draft.source().equals(source)) return Mono.just(new ArticleCanvas.DraftReceipt(id, expected, source.sourceDigest(), now, canonical));
                 long next = nextDraftRevision(expected);
-                return changeDraft(database.sql("""
-                                UPDATE arte_article_canvas_draft SET title = :title, source_data = :source, source_digest = :digest, pages = :pages,
-                                    cover_page = :cover, draft_version = draft_version + 1, updated_at = :now WHERE id = :id AND draft_version = :expected
-                                """).bind("id", id).bind("expected", expected).bind("title", source.title()).bind("source", source.source())
-                        .bind("digest", source.sourceDigest()).bind("pages", json.write(pages)).bind("cover", source.coverPage()).bind("now", now))
+                return canvasStore.replaceDraft(target, subject, id, expected, source, pages, now)
                         .then(Mono.defer(() -> bindCanvasDraftAssets(principal, snapshot, target, source, id, next, proofs)))
                         .thenReturn(new ArticleCanvas.DraftReceipt(id, next, source.sourceDigest(), now, canonical));
             });

@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.List;
 
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
+import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.infrastructure.ArticleCanvasStore.RENDERER_VERSION;
 
@@ -62,6 +63,18 @@ final class R2dbcArticleCanvasWriteStore {
                         FROM arte_article_canvas_draft WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
                           AND branch_id = :branch AND subject_id = :subject ORDER BY updated_at DESC, id DESC LIMIT 50
                         """).bind("subject", subject).bind("branch", branch.key()).map((row, metadata) -> draftSummary(row)).all().collectList();
+    }
+
+    Mono<Void> replaceDraft(Target target, String subject, String id, long expected, ArticleCanvas.Source source, List<String> pages, Instant now) {
+        return scoped(target, """
+                UPDATE arte_article_canvas_draft SET title = :title, source_data = :source, source_digest = :digest, pages = :pages,
+                    cover_page = :cover, draft_version = draft_version + 1, updated_at = :now
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND subject_id = :subject
+                  AND id = :id AND draft_version = :expected
+                """).bind("id", id).bind("subject", subject).bind("expected", expected).bind("title", source.title())
+                .bind("source", source.source()).bind("digest", source.sourceDigest()).bind("pages", json.write(pages))
+                .bind("cover", source.coverPage()).bind("now", now).fetch().rowsUpdated().filter(rows -> rows == 1)
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(DRAFT_CONFLICT))).then();
     }
 
     private ArticleCanvas.DraftSummary draftSummary(Row row) {

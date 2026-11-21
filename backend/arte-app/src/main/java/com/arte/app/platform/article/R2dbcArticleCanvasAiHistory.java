@@ -10,6 +10,9 @@ import com.arte.article.application.ArticleCanvasAiService.CandidateView;
 import com.arte.article.application.ArticleCanvasAiService.ReactiveHistory;
 import com.arte.article.application.ArticleCanvasAiService.TurnUpdate;
 import com.arte.article.application.ArticleCanvasAiSource;
+import com.arte.article.application.ArticleCanvasService;
+import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.contract.ArticleCanvasAi.Adopt;
 import com.arte.article.contract.ArticleCanvasAi.Adoption;
 import com.arte.article.contract.ArticleCanvasAi.AdoptionQuery;
 import com.arte.article.contract.ArticleCanvasAi.DraftRef;
@@ -20,6 +23,7 @@ import com.arte.article.contract.ArticleCanvasAi.Query;
 import com.arte.article.contract.ArticleCanvasAi.Submit;
 import com.arte.article.contract.ArticleCanvasAi.TargetRef;
 import com.arte.article.contract.ArticleCanvasAi.Turn;
+import com.arte.article.contract.ArticleCanvasAi.Undo;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.infrastructure.ArticleCanvasAiStore;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate;
@@ -61,6 +65,7 @@ import reactor.util.function.Tuples;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
@@ -69,14 +74,18 @@ import java.util.function.Supplier;
 
 import static com.arte.article.application.ArticleCanvasAiService.CANCEL_COMMAND;
 import static com.arte.article.application.ArticleCanvasAiService.ADOPTION_SCHEMA;
+import static com.arte.article.application.ArticleCanvasAiService.ADOPT_COMMAND;
 import static com.arte.article.application.ArticleCanvasAiService.OPERATION_SCHEMA;
 import static com.arte.article.application.ArticleCanvasAiService.SUBMIT_COMMAND;
+import static com.arte.article.application.ArticleCanvasAiService.UNDO_COMMAND;
 import static com.arte.article.application.ArticleCanvasAiService.settled;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.AI_OPERATION_EXPIRED;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_BASE_CHANGED;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_CANDIDATE_EXPIRED;
+import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_INVALID_OUTPUT;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_THREAD_BUSY;
+import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
@@ -106,6 +115,7 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     private final R2dbcWorkspaceAccessStore workspaces;
     private final R2dbcArticleWriteAccess access;
     private final R2dbcArticleSourceAuthorization sources;
+    private final R2dbcArticleCanvasWriteStore drafts;
     private final R2dbcCommandReceiptStore receipts;
     private final PlatformIdGenerator ids;
     private final PublicOutboxStore outbox;
@@ -124,6 +134,7 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.access = new R2dbcArticleWriteAccess(database, workspaces, json, clock, organizationEnabled);
         this.sources = sources;
+        this.drafts = new R2dbcArticleCanvasWriteStore(database, json);
         this.receipts = receipts;
         this.ids = ids;
         this.outbox = outbox;
@@ -357,16 +368,144 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
                             || !(receipt.value() instanceof Adoption adoption) || adoption.threadVersion() != receipt.resultVersion()) {
                         return Mono.error(new ArticleFailure(NOT_FOUND));
                     }
-                    return adoption(target, subject, adoption.adoptionId())
+                    return adoption(target, subject, adoption.adoptionId(), false)
                             .flatMap(row -> threadExists(target, subject, row.threadId())).thenReturn(receipt);
                 }));
     }
 
-    private Mono<ArticleCanvasAiStore.Adoption> adoption(TargetRef target, String subject, String id) {
+    @Override
+    public Mono<CommandReceipt<Adoption>> adoptDraft(TrustedActor actor, CommandMeta meta, Adopt input, String digest) {
+        var target = input.target();
+        var principal = actor.principal();
+        String subject = principal.subjectId();
+        return executeAdoption(actor, meta, target, ADOPT_COMMAND, digest, (snapshot, operation) ->
+                candidate(target, subject, input.candidateId()).flatMap(candidate -> {
+                    if (!candidate.resultDigest().equals(input.resultDigest()) || !candidate.sourceDigest().equals(input.candidateSourceDigest())) {
+                        return Mono.error(new ArticleFailure(CANVAS_AI_INVALID_OUTPUT));
+                    }
+                    return material(target, subject, candidate.materialId()).flatMap(material -> verifySources(principal, snapshot, material)
+                            .then(Mono.defer(() -> thread(target, subject, candidate.threadId(), true)))
+                            .flatMap(thread -> applyAdoption(target, input, subject, operation, candidate, material, thread)));
+                }));
+    }
+
+    private Mono<Adoption> applyAdoption(TargetRef target, Adopt input, String subject, String operation, Candidate candidate, Material material, Thread thread) {
+        DraftRef expected = input.targetDraft();
+        if (thread.version() != input.expectedThreadVersion() || !expected.equals(material.request().targetDraft())) {
+            return Mono.error(new ArticleFailure(CANVAS_AI_BASE_CHANGED));
+        }
+        if (!canvasEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        return sources.lockCanvasDraft(target, expected, subject)
+                .onErrorMap(ArticleFailure.class, ignored -> new ArticleFailure(CANVAS_AI_BASE_CHANGED))
+                .flatMap(draft -> replaceDraft(target, subject, expected, draft, material.request().canvasType(), candidate.source(), candidate.sourceDigest())
+                        .flatMap(saved -> {
+                            var prior = draft.source();
+                            var stored = new ArticleCanvasAiStore.Adoption(operation, candidate.id(), thread.id(), saved.canvasDraftId(),
+                                    draft.editor(), expected, prior.source(), prior.sourceDigest(), saved.sourceDigest(),
+                                    saved.canvasDraftVersion(), "APPLIED", saved.updatedAt());
+                            return saveAdoption(target, subject, stored, true)
+                                    .then(Mono.defer(() -> advanceAdoption(target, thread, operation, ADOPT_COMMAND, saved, candidate.source(), stored, true)));
+                        }));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Adoption>> undo(TrustedActor actor, CommandMeta meta, Undo input, String digest) {
+        var target = input.target();
+        String subject = actor.principal().subjectId();
+        return executeAdoption(actor, meta, target, UNDO_COMMAND, digest, (snapshot, operation) ->
+                adoption(target, subject, input.adoptionId(), true).flatMap(old -> {
+                    if (!"APPLIED".equals(old.state()) || !old.editorInstance().equals(input.editorInstance())
+                            || old.afterVersion() != input.expectedDraftVersion() || !old.afterDigest().equals(input.expectedSourceDigest())) {
+                        return Mono.error(new ArticleFailure(CANVAS_AI_BASE_CHANGED));
+                    }
+                    return thread(target, subject, old.threadId(), true).flatMap(thread -> undoAdoption(target, old, thread, operation));
+                }));
+    }
+
+    private Mono<Adoption> undoAdoption(TargetRef target, ArticleCanvasAiStore.Adoption old, Thread thread, String operation) {
+        if (!canvasEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        String subject = thread.subjectId();
+        var expected = new DraftRef(old.canvasDraftId(), old.afterVersion(), old.editorInstance(), old.afterDigest(), old.targetDraft().targetNode());
+        return sources.lockCanvasDraft(target, expected, subject).flatMap(draft ->
+                replaceDraft(target, subject, expected, draft, thread.canvasType(), old.beforeSource(), old.beforeDigest())
+                        .onErrorMap(ArticleFailure.class, failure -> new ArticleFailure(CANVAS_AI_BASE_CHANGED))
+                        .flatMap(saved -> {
+                            var undone = new ArticleCanvasAiStore.Adoption(old.id(), old.candidateId(), old.threadId(), old.canvasDraftId(),
+                                    old.editorInstance(), old.targetDraft(), old.beforeSource(), old.beforeDigest(), old.afterDigest(),
+                                    old.afterVersion(), "UNDONE", old.createdAt());
+                            return saveAdoption(target, subject, undone, false)
+                                    .then(Mono.defer(() -> advanceAdoption(target, thread, operation, UNDO_COMMAND, saved, old.beforeSource(), undone, false)));
+                        }));
+    }
+
+    private Mono<ArticleCanvas.DraftReceipt> replaceDraft(TargetRef target, String subject, DraftRef expected,
+                                                         R2dbcArticleCanvasWriteStore.CanvasDraft draft, String type, String bytes, String digest) {
+        if (!draft.source().canvasType().equals(type)) return Mono.error(new ArticleFailure(CANVAS_CONFLICT));
+        var proof = new ArticleCanvas.Source(type, draft.source().title(), bytes, digest, 1);
+        return Mono.fromCallable(() -> ArticleCanvasService.validateDraftSource(proof)).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(pages -> {
+                    int cover = Math.min(draft.source().coverPage(), pages.size());
+                    var source = new ArticleCanvas.Source(type, proof.title(), bytes, digest, cover);
+                    var now = PlatformTimes.businessNow(clock);
+                    return drafts.replaceDraft(target.target(), subject, expected.canvasDraftId(), expected.canvasDraftVersion(), source, pages, now)
+                            .thenReturn(new ArticleCanvas.DraftReceipt(expected.canvasDraftId(), expected.canvasDraftVersion() + 1, digest, now));
+                });
+    }
+
+    private Mono<Adoption> advanceAdoption(TargetRef target, Thread thread, String operation, String command, ArticleCanvas.DraftReceipt draft,
+                                          String bytes, ArticleCanvasAiStore.Adoption row, boolean undoAvailable) {
+        long version = thread.version() + 1;
+        var next = new Thread(thread.id(), thread.target(), thread.subjectId(), thread.canvasType(), thread.canvasDraftId(), version,
+                thread.headTurnId(), thread.activeTurnId(), PlatformTimes.businessNow(clock));
+        return saveThread(target, next, thread.version(), false).then(Mono.defer(() -> changed(target, thread.subjectId(), command, operation,
+                        draft.canvasDraftId(), draft.canvasDraftVersion(), draft.updatedAt())))
+                .thenReturn(new Adoption(row.id(), version, draft.canvasDraftId(), draft.canvasDraftVersion(), draft.sourceDigest(), bytes,
+                        row.editorInstance(), undoAvailable));
+    }
+
+    private Mono<CommandReceipt<Adoption>> executeAdoption(TrustedActor actor, CommandMeta meta, TargetRef target, String type, String digest,
+                                                            BiFunction<WorkspaceSnapshot, String, Mono<Adoption>> apply) {
+        String subject = actor.principal().subjectId();
+        return write(actor, principal -> access.requireReadAndEdit(principal, target.target()).flatMap(snapshot -> {
+            var identity = new CommandIdentity(subject, commandScope(target), type, meta.operationKey());
+            return receipts.findCurrent(identity).flatMap(stored -> {
+                if (!stored.requestDigest().equals(digest)) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+                var receipt = stored.receipt();
+                if (!ADOPTION_SCHEMA.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                        || !(receipt.value() instanceof Adoption value) || value.threadVersion() != receipt.resultVersion()) {
+                    return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, meta.traceId()));
+                }
+                return adoption(target, subject, value.adoptionId(), false).flatMap(row -> threadExists(target, subject, row.threadId()))
+                        .thenReturn(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, value,
+                                receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+            }).switchIfEmpty(Mono.defer(() -> {
+                String operation = ids.nextId();
+                var accepted = PlatformTimes.businessNow(clock);
+                return apply.apply(snapshot, operation).flatMap(value -> saveReceipt(identity, meta, digest, ADOPTION_SCHEMA, operation,
+                        accepted, value, value.threadVersion()));
+            }));
+        }));
+    }
+
+    private Mono<Void> saveAdoption(TargetRef target, String subject, ArticleCanvasAiStore.Adoption adoption, boolean create) {
+        return Mono.fromCallable(() -> ArticleCanvasAiStore.encodeAdoption(adoption)).subscribeOn(Schedulers.boundedElastic()).flatMap(body -> {
+            var query = create ? owned(target, subject, """
+                    INSERT INTO arte_article_canvas_ai_adoption (id, candidate_id, tenant_id, workspace_id, article_id, subject_id, owner_key, body_json)
+                    VALUES (:id, :candidate, :tenant, :space, :article, :subject, :owner, :body)
+                    """) : owned(target, subject, """
+                    UPDATE arte_article_canvas_ai_adoption SET body_json = :body
+                    WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND subject_id = :subject
+                      AND owner_key = :owner AND id = :id AND candidate_id = :candidate
+                    """);
+            return written(query.bind("id", adoption.id()).bind("candidate", adoption.candidateId()).bind("body", body));
+        });
+    }
+
+    private Mono<ArticleCanvasAiStore.Adoption> adoption(TargetRef target, String subject, String id, boolean lock) {
         return owned(target, subject, """
                         SELECT candidate_id, body_json FROM arte_article_canvas_ai_adoption WHERE tenant_id = :tenant AND workspace_id = :space
                           AND article_id = :article AND subject_id = :subject AND owner_key = :owner AND id = :id
-                        """).bind("id", id)
+                        """ + (lock ? " FOR UPDATE" : "")).bind("id", id)
                 .map((row, metadata) -> Tuples.of(row.get("candidate_id", String.class), row.get("body_json", String.class))).one()
                 .publishOn(Schedulers.boundedElastic()).map(row -> {
                     var adoption = ArticleCanvasAiStore.decodeAdoption(row.getT2());
@@ -419,16 +558,19 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
                     .switchIfEmpty(Mono.defer(() -> {
                         var accepted = PlatformTimes.businessNow(clock);
                         String operationId = ids.nextId();
-                        return apply.apply(subject, operationId).flatMap(value -> {
-                            var receipt = new CommandReceipt<>(operationId, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
-                                    value, value.threadVersion(), accepted, PlatformTimes.notBefore(clock, accepted));
-                            return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, OPERATION_SCHEMA, receipt, 0))
-                                    .filter(Boolean::booleanValue)
-                                    .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, meta.traceId())))
-                                    .thenReturn(receipt);
-                        });
+                        return apply.apply(subject, operationId).flatMap(value -> saveReceipt(identity, meta, digest, OPERATION_SCHEMA,
+                                operationId, accepted, value, value.threadVersion()));
                     }));
         }));
+    }
+
+    private <T> Mono<CommandReceipt<T>> saveReceipt(CommandIdentity identity, CommandMeta meta, String digest, String schema,
+                                                    String operation, Instant accepted, T value, long version) {
+        var receipt = new CommandReceipt<>(operation, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
+                value, version, accepted, PlatformTimes.notBefore(clock, accepted));
+        return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, schema, receipt, 0)).filter(Boolean::booleanValue)
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, meta.traceId())))
+                .thenReturn(receipt);
     }
 
     private Mono<Operation> requestSubmit(String subject, String operationId, String key, Submit input, String digest, boolean enabled) {
@@ -511,14 +653,16 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     }
 
     private Mono<Void> submitted(TargetRef target, String subject, Turn turn, Thread thread) {
-        var at = turn.createdAt();
+        return changed(target, subject, SUBMIT_COMMAND, turn.id(), turn.id(), thread.version(), turn.createdAt());
+    }
+
+    private Mono<Void> changed(TargetRef target, String subject, String type, String operation, String resource, long version, Instant at) {
         var audit = database.sql("""
                 INSERT INTO arte_platform_audit (id, actor_subject_id, tenant_id, workspace_id, action, operation_id, reason, occurred_sec, occurred_nano)
                 VALUES (:id, :subject, :tenant, :space, :action, :operation, :reason, :second, :nano)
                 """).bind("id", ids.nextId()).bind("subject", subject).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
-                .bind("action", SUBMIT_COMMAND).bind("operation", turn.id()).bind("reason", turn.id()).bind("second", at.getEpochSecond()).bind("nano", at.getNano());
-        return audit.then().then(outbox.append(new PublicEvent(ids.nextId(), commandScope(target), SUBMIT_COMMAND, 1, thread.version(), at,
-                Map.of("resourceId", turn.id()))));
+                .bind("action", type).bind("operation", operation).bind("reason", resource).bind("second", at.getEpochSecond()).bind("nano", at.getNano());
+        return audit.then().then(outbox.append(new PublicEvent(ids.nextId(), commandScope(target), type, 1, version, at, Map.of("resourceId", resource))));
     }
 
     private static CommandScope commandScope(TargetRef target) {

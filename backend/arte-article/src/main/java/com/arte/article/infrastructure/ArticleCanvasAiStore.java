@@ -122,6 +122,10 @@ public final class ArticleCanvasAiStore {
         return JSON.readValue(body, Adoption.class);
     }
 
+    public static String encodeAdoption(Adoption adoption) {
+        return JSON.writeValueAsString(adoption);
+    }
+
     public Optional<Thread> thread(ArticleCanvasAi.TargetRef target, String subject, String id, boolean lock) {
         return get("thread", target, subject, id, lock, Thread.class);
     }
@@ -198,11 +202,11 @@ public final class ArticleCanvasAiStore {
 
     public void insertAdoption(ArticleCanvasAi.TargetRef target, String subject, Adoption adoption) {
         jdbc.update("INSERT INTO arte_article_canvas_ai_adoption(id,candidate_id,tenant_id,workspace_id,article_id,subject_id,owner_key,body_json) VALUES(?,?,?,?,?,?,?,?)",
-                adoption.id(), adoption.candidateId(), target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), subject, ContentDigests.sha256(subject), JSON.writeValueAsString(adoption));
+                adoption.id(), adoption.candidateId(), target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), subject, ContentDigests.sha256(subject), encodeAdoption(adoption));
     }
 
     public void updateAdoption(ArticleCanvasAi.TargetRef target, String subject, Adoption adoption) {
-        jdbc.update("UPDATE arte_article_canvas_ai_adoption SET body_json=? WHERE " + OWN + "id=?", JSON.writeValueAsString(adoption),
+        jdbc.update("UPDATE arte_article_canvas_ai_adoption SET body_json=? WHERE " + OWN + "id=?", encodeAdoption(adoption),
                 target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), subject, ContentDigests.sha256(subject), adoption.id());
     }
 

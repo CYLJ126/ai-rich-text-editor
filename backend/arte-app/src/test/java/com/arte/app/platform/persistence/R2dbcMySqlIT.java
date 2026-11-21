@@ -4556,7 +4556,7 @@ class R2dbcMySqlIT {
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, true,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
         var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources,
-                new R2dbcCommandReceiptStore(db, transactions, json), () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), clock, true, true);
+                new R2dbcCommandReceiptStore(db, transactions, json), () -> RUN + "-artifact-" + UUID.randomUUID(), context.getBean(PublicOutboxStore.class), clock, true, true);
         var auth = authentication(actorCreatedAt, "user:list");
         var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
         String subject = actor.principal().subjectId();
@@ -4626,6 +4626,8 @@ class R2dbcMySqlIT {
                             "arte_article_canvas_ai_thread", "arte_article_canvas_ai_material", "arte_article_location", "arte_article_folder_membership",
                             "arte_article_notice", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
+                    .then(db.sql("DELETE FROM arte_platform_outbox WHERE event_type IN ('article:canvas-ai:adopt', 'article:canvas-ai:undo') AND id LIKE :id")
+                            .bind("id", RUN + "-artifact-%").then())
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
     }
@@ -4641,7 +4643,8 @@ class R2dbcMySqlIT {
         var position = new ArticleCanvas.Position("INSERT_EMPTY", null, null, null, null, null, null);
         String source = "{\"nodeData\":{\"id\":\"main\",\"topic\":\"根节点\",\"children\":[]}}";
         String digest = ContentDigests.sha256(source);
-        var draft = new ArticleCanvasAi.DraftRef(draftId, 1, "canvas-editor", digest, position);
+        String original = source.replace("根节点", "初始节点");
+        var draft = new ArticleCanvasAi.DraftRef(draftId, 1, "canvas-editor", ContentDigests.sha256(original), position);
         var reference = new ResourceVersionRef("article", target.articleId(), "1", null, null, codec.validate(document).digest());
         var request = new ArticleCanvasAi.Prepare(target, draft, "mindmap", "GENERATE", "整理结构", new ArticleCanvasAi.Basis("CURRENT", null, digest),
                 new ArticleCanvasAi.Selection("ALL", null, List.of(), null), thread, 0, null, new ArticleCanvasAi.History("NONE", null, 0),
@@ -4665,7 +4668,7 @@ class R2dbcMySqlIT {
                         VALUES (:id, :tenant, :workspace, :article, :subject, '', 'canvas-editor', :position, :path, 1, 1, 'mindmap', 'fixture',
                             :source, :digest, '["Page"]', 1, :now)
                         """).bind("id", draftId).bind("article", target.articleId()).bind("subject", subject).bind("position", json.write(position))
-                        .bind("path", ArticleCanvasDocument.positionPathDigest(document, position)).bind("source", source).bind("digest", digest).bind("now", now).then())
+                        .bind("path", ArticleCanvasDocument.positionPathDigest(document, position)).bind("source", original).bind("digest", draft.sourceDigest()).bind("now", now).then())
                 .then(db.sql("UPDATE arte_article_canvas_ai_thread SET body_json = :body, version = 1, active_turn_id = :turn WHERE id = :id")
                         .bind("id", thread).bind("body", json.write(active)).bind("turn", turn).then())
                 .then(db.sql("UPDATE arte_article_canvas_ai_turn SET body_json = :body, candidate_state = 'VALIDATING' WHERE id = :id")
@@ -4691,7 +4694,7 @@ class R2dbcMySqlIT {
         assertEquals(candidate, view.candidate());
         assertFalse(view.stale());
         assertEquals("根节点", history.selection(actor, new ArticleCanvasAi.Options(target, draft, candidateId)).block(DEADLINE).get(0).path("label").asString());
-        db.sql("UPDATE arte_article_canvas_draft SET draft_version = 2 WHERE id = :id").bind("id", draftId).then().block(DEADLINE);
+        verifyCanvasDraftAdoption(history, actor, target, candidate, draft, original, json);
         assertTrue(history.candidate(actor, query).block(DEADLINE).stale());
         var expired = new com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate(candidateId, turn, thread, materialId, digest,
                 "fixture", jsonResult, source, digest, jsonResult, now.minusSeconds(1));
@@ -4700,6 +4703,39 @@ class R2dbcMySqlIT {
         assertEquals(ArticleErrorCode.CANVAS_AI_CANDIDATE_EXPIRED,
                 assertThrows(ArticleFailure.class, () -> history.candidate(actor, query).block(DEADLINE)).code());
         verifyStoredCanvasAdoptionReceipt(history, actor, target, candidate, draft, json, now);
+    }
+
+    private void verifyCanvasDraftAdoption(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history, TrustedActor actor,
+                                           ArticleCanvasAi.TargetRef target, com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate candidate,
+                                           ArticleCanvasAi.DraftRef draft, String original, PlatformJson json) {
+        var input = new ArticleCanvasAi.Adopt(target, candidate.id(), candidate.resultDigest(), candidate.sourceDigest(), "APPLY_DRAFT", draft, 2);
+        var meta = new CommandMeta(RUN + "-artifact-apply", RUN);
+        String digest = DefaultCommandExecutor.digest(List.of(json.write(input)));
+        var source = db.sql("SELECT source_data FROM arte_article_canvas_draft WHERE id = :id").bind("id", draft.canvasDraftId()).mapValue(String.class).one();
+        var rollback = new IllegalStateException("canvas adoption rollback");
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() -> history.adoptDraft(actor, meta, input, digest)
+                .then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+        assertEquals(original, source.block(DEADLINE));
+        var adopted = history.adoptDraft(actor, meta, input, digest).block(DEADLINE);
+        assertEquals(3L, adopted.resultVersion());
+        assertEquals(2L, adopted.value().canvasDraftVersion());
+        assertEquals(candidate.source(), source.block(DEADLINE));
+        var replayed = history.adoptDraft(actor, meta, input, digest).block(DEADLINE);
+        assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+        assertEquals(adopted.operationId(), replayed.operationId());
+
+        var undo = new ArticleCanvasAi.Undo(target, adopted.value().adoptionId(), draft.editorInstance(),
+                adopted.value().canvasDraftVersion(), adopted.value().sourceDigest());
+        var undoMeta = new CommandMeta(RUN + "-artifact-undo", RUN);
+        String undoDigest = DefaultCommandExecutor.digest(List.of(json.write(undo)));
+        var undone = history.undo(actor, undoMeta, undo, undoDigest).block(DEADLINE);
+        assertEquals(4L, undone.resultVersion());
+        assertEquals(3L, undone.value().canvasDraftVersion());
+        assertFalse(undone.value().undoAvailable());
+        assertEquals(original, source.block(DEADLINE));
+        assertEquals(undone, history.adoptionReceipt(actor, new ArticleCanvasAi.AdoptionQuery(target, undoMeta.operationKey(), "undo")).block(DEADLINE));
+        var title = db.sql("SELECT title FROM arte_article_canvas_draft WHERE id = :id").bind("id", draft.canvasDraftId()).mapValue(String.class).one().block(DEADLINE);
+        assertEquals("fixture", title);
     }
 
     private void verifyStoredCanvasAdoptionReceipt(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history, TrustedActor actor,

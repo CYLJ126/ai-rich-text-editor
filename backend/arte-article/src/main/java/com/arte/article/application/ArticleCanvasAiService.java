@@ -74,6 +74,8 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     public static final String ADOPTION_SCHEMA = ArticleCanvasAi.ADOPTION_RESULT;
     public static final String SUBMIT_COMMAND = "article:canvas-ai:submit";
     public static final String CANCEL_COMMAND = "article:canvas-ai:cancel";
+    public static final String ADOPT_COMMAND = "article:canvas-ai:adopt";
+    public static final String UNDO_COMMAND = "article:canvas-ai:undo";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final ArticleCanvasAiStore records;
     private final ArticleCanvasService canvases;
@@ -163,6 +165,10 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         Mono<Operation> changeTurn(TrustedActor actor, TargetRef target, String turnId, Work lease, Function<Turn, TurnUpdate> change);
 
         Mono<CommandReceipt<?>> adoptionReceipt(TrustedActor actor, AdoptionQuery query);
+
+        Mono<CommandReceipt<Adoption>> adoptDraft(TrustedActor actor, CommandMeta meta, Adopt input, String requestDigest);
+
+        Mono<CommandReceipt<Adoption>> undo(TrustedActor actor, CommandMeta meta, Undo input, String requestDigest);
     }
 
     private ReactiveHistory reactiveHistory;
@@ -810,7 +816,12 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<CommandReceipt<Adoption>> adopt(TrustedActor actor, Adopt input, String key) {
-        return database(() -> commands.execute(actor, input.target().scope(), meta(key), "article:canvas-ai:adopt", ADOPTION_SCHEMA, Adoption.class,
+        if (reactiveHistory != null && "APPLY_DRAFT".equals(input.destination())) {
+            CommandMeta meta = meta(key);
+            return database(() -> DefaultCommandExecutor.digest(List.of(JSON.writeValueAsString(input))))
+                    .flatMap(digest -> reactiveHistory.adoptDraft(actor, meta, input, digest));
+        }
+        return database(() -> commands.execute(actor, input.target().scope(), meta(key), ADOPT_COMMAND, ADOPTION_SCHEMA, Adoption.class,
                 List.of(JSON.writeValueAsString(input)), editGates(input.target()), prior -> requireRead(actor, input.target()), operation -> {
                     Candidate candidate = candidate(actor, input.target(), input.candidateId());
                     if (!candidate.resultDigest().equals(input.resultDigest()) || !candidate.sourceDigest().equals(input.candidateSourceDigest())) {
@@ -859,13 +870,18 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                             before, ArticleCanvasAiSource.digest(before), receipt.sourceDigest(), receipt.canvasDraftVersion(), "APPLIED", clock.instant());
                     records.insertAdoption(input.target(), subject(actor), adoption);
                     long version = advanceThread(thread);
-                    commands.changed(actor, input.target().scope(), "article:canvas-ai:adopt", operation, receipt.canvasDraftId(), receipt.canvasDraftVersion());
+                    commands.changed(actor, input.target().scope(), ADOPT_COMMAND, operation, receipt.canvasDraftId(), receipt.canvasDraftVersion());
                     return new Result<>(new Adoption(operation, version, receipt.canvasDraftId(), receipt.canvasDraftVersion(), receipt.sourceDigest(), source.source(), instance, true), version);
                 }));
     }
 
     public Mono<CommandReceipt<Adoption>> undo(TrustedActor actor, Undo input, String key) {
-        return database(() -> commands.execute(actor, input.target().scope(), meta(key), "article:canvas-ai:undo", ADOPTION_SCHEMA, Adoption.class,
+        if (reactiveHistory != null) {
+            CommandMeta meta = meta(key);
+            return database(() -> DefaultCommandExecutor.digest(List.of(JSON.writeValueAsString(input))))
+                    .flatMap(digest -> reactiveHistory.undo(actor, meta, input, digest));
+        }
+        return database(() -> commands.execute(actor, input.target().scope(), meta(key), UNDO_COMMAND, ADOPTION_SCHEMA, Adoption.class,
                 List.of(JSON.writeValueAsString(input)), editGates(input.target()), prior -> requireRead(actor, input.target()), operation -> {
                     ArticleCanvasAiStore.Adoption old = records.adoption(input.target(), subject(actor), input.adoptionId(), true).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
                     if (!"APPLIED".equals(old.state()) || !old.editorInstance().equals(input.editorInstance()) || old.afterVersion() != input.expectedDraftVersion()
@@ -887,7 +903,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                     records.updateAdoption(input.target(), subject(actor), new ArticleCanvasAiStore.Adoption(old.id(), old.candidateId(), old.threadId(), old.canvasDraftId(), old.editorInstance(), old.targetDraft(),
                             old.beforeSource(), old.beforeDigest(), old.afterDigest(), old.afterVersion(), "UNDONE", old.createdAt()));
                     long version = advanceThread(thread);
-                    commands.changed(actor, input.target().scope(), "article:canvas-ai:undo", operation, old.canvasDraftId(), receipt.canvasDraftVersion());
+                    commands.changed(actor, input.target().scope(), UNDO_COMMAND, operation, old.canvasDraftId(), receipt.canvasDraftVersion());
                     return new Result<>(new Adoption(old.id(), version, receipt.canvasDraftId(), receipt.canvasDraftVersion(), receipt.sourceDigest(), source.source(), old.editorInstance(), false), version);
                 }));
     }
