@@ -30,7 +30,7 @@ import java.time.Clock;
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.article.search", name = "enabled", havingValue = "true")
-@Import({ArticleSearchConfiguration.Semantic.class, ArticleSearchIndexConfiguration.class, com.arte.article.transport.ArticleKnowledgeMcpTools.class})
+@Import({ArticleSearchConfiguration.Semantic.class, ArticleSearchIndexConfiguration.class})
 class ArticleSearchConfiguration {
 
     @Configuration(proxyBeanMethods = false)
@@ -80,18 +80,8 @@ class ArticleSearchConfiguration {
     ArticleSearchStore articleSearchStore(ArticlePersistenceContext context, ObjectProvider<ArticleSemanticStore> semantic,
                                           ObjectProvider<ArticleWritingQueries> queries) {
         ArticleSearchStore store = new ArticleSearchStore(context, semantic.getIfAvailable());
-        if (queries.getIfAvailable() == null) store.verifySchema();
+        if (!context.hostSchemaChecks() && queries.getIfAvailable() == null) store.verifySchema();
         return store;
-    }
-
-    @Bean
-    ArticleSearchService articleSearchService(ArticleJdbcStore articles, ArticleDeliveryStore rows, ArticleDeliveryService deliveries,
-                                              ArticleSearchStore search, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                              ArticlePersistenceContext context, ObjectProvider<ArticleSearchIndex> index,
-                                              ObjectProvider<ArticleSemanticSearchService> semantic,
-                                              @Value("${arte.article.search.cursor-key:}") String cursorKey) {
-        return new ArticleSearchService(articles, rows, deliveries, search, authorization, context.transactions(),
-                index.getIfAvailable(), cursorKey, semantic.getIfAvailable());
     }
 
     @Bean
@@ -111,9 +101,9 @@ class ArticleSearchConfiguration {
     }
 
     @Bean
-    ArticleSearchController articleSearchController(ArticleSearchService search, ArticleProjectionService projection,
-                                                    ArticleWritingQueries queries, ArticleRevisionCommands commands) {
-        return new ArticleSearchController(search, projection, queries, commands);
+    ArticleSearchController articleSearchController(ArticleProjectionService projection, ArticleWritingQueries queries,
+                                                     ArticleRevisionCommands commands, ObjectProvider<ArticleSemanticSearchService> semantic) {
+        return new ArticleSearchController(projection, queries, commands, semantic.getIfAvailable() != null);
     }
 
     @Bean

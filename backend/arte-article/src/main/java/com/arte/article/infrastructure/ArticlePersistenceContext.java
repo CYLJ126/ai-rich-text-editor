@@ -11,11 +11,16 @@ import java.util.Objects;
  *
  * @param dataSource 文章持久化使用的物理数据源
  * @param transactions 文章服务使用的平台事务运行器
+ * @param hostSchemaChecks 表结构由宿主使用 R2DBC 核验
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 19:50 ✾
  */
-public record ArticlePersistenceContext(DataSource dataSource, JdbcTransactionRunner transactions) {
+public record ArticlePersistenceContext(DataSource dataSource, JdbcTransactionRunner transactions, boolean hostSchemaChecks) {
+
+    public ArticlePersistenceContext(DataSource dataSource, JdbcTransactionRunner transactions) {
+        this(dataSource, transactions, false);
+    }
 
     public ArticlePersistenceContext {
         Objects.requireNonNull(dataSource);

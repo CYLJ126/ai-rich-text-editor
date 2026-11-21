@@ -10,11 +10,6 @@ import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.transport.ArticleCollaborationController;
 import com.arte.article.transport.ArticlePublicController;
 import com.arte.core.api.access.ResourceRegistrationService;
-import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
-import com.arte.core.spi.access.ContainerGrantService;
-import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -42,11 +37,6 @@ class ArticleCollaborationConfiguration {
         return new ArticleDeliveryStore(context, search.getIfAvailable());
     }
 
-    @Bean
-    ArticleExportStore articleExportStore(ArticlePersistenceContext context) {
-        return new ArticleExportStore(context);
-    }
-
     @Bean(destroyMethod = "close")
     ArticleAttachmentService articleAttachmentService(ArticleAttachmentStore attachments, ArticleJdbcStore articles,
                                                       ArticleOrganizationCommands commands, ArticleResourceAccess descriptors,
@@ -54,31 +44,6 @@ class ArticleCollaborationConfiguration {
                                                       ObjectProvider<ArticlePrivateObjectStore> objects) {
         return new ArticleAttachmentService(attachments, articles, commands, descriptors, registration,
                 context.transactions(), objects.getIfAvailable());
-    }
-
-    @Bean
-    ArticleDeliveryService articleDeliveryService(ArticleDeliveryStore store, ArticleJdbcStore articles,
-                                                  ArticleOrganizationStore organization, ArticleAttachmentService attachments,
-                                                  ArticleOrganizationCommands commands, ArticlePersistenceContext context,
-                                                  WorkspaceStore workspaces, TenantStore tenants, WorkspaceWriteGuard guard,
-                                                  ContainerGrantService grants, IdentityProvider identities,
-                                                  ObjectProvider<ArticleGovernanceService> governance) {
-        return new ArticleDeliveryService(store, articles, organization, attachments, commands, context.transactions(),
-                workspaces, tenants, guard, grants, identities, governance.getIfAvailable());
-    }
-
-    @Bean
-    ArticleFileExchangeService articleFileExchangeService(ArticleExportStore store, ArticleJdbcStore articles,
-                                                          ArticleWritingService writing, ArticleAttachmentService attachments,
-                                                          ArticleDocumentCodec codec, ArticleOrganizationCommands commands,
-                                                          ArticlePersistenceContext context, WorkspaceWriteGuard guard,
-                                                          IdentityProvider identities, ObjectProvider<ArticleOrganizationService> organization,
-                                                          ArticleDeliveryService deliveries, TenantStore tenants, WorkspaceStore workspaces,
-                                                          TenantMembershipStore tenantMembers, WorkspaceMembershipStore workspaceMembers,
-                                                          PreferenceStore preferences) {
-        var locks = new WorkspaceGovernanceLocks(context.transactions(), tenants, workspaces, tenantMembers, workspaceMembers, preferences);
-        return new ArticleFileExchangeService(store, articles, writing, attachments, codec, commands, context.transactions(), guard,
-                identities, organization.getIfAvailable(), deliveries, locks);
     }
 
     @Bean

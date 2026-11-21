@@ -1,11 +1,10 @@
 package com.arte.article.transport;
 
 import com.arte.article.application.ArticleProjectionService;
-import com.arte.article.application.ArticleSearchService;
 import com.arte.article.contract.ArticleSearch.AuthorsQuery;
+import com.arte.article.contract.ArticleSearch.Mode;
 import com.arte.article.contract.ArticleSearch.Query;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.pojo.ResultContext;
@@ -29,17 +28,17 @@ import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
 @PreAuthorize("isAuthenticated()")
 public class ArticleSearchController {
 
-    private final ArticleSearchService search;
     private final ArticleProjectionService projection;
     private final ArticleWritingQueries queries;
     private final ArticleRevisionCommands commands;
+    private final boolean semanticSearch;
 
-    public ArticleSearchController(ArticleSearchService search, ArticleProjectionService projection,
-                                   ArticleWritingQueries queries, ArticleRevisionCommands commands) {
-        this.search = search;
+    public ArticleSearchController(ArticleProjectionService projection, ArticleWritingQueries queries,
+                                   ArticleRevisionCommands commands, boolean semanticSearch) {
         this.projection = projection;
         this.queries = queries;
         this.commands = commands;
+        this.semanticSearch = semanticSearch;
     }
 
     /**
@@ -55,7 +54,9 @@ public class ArticleSearchController {
     /** 在可访问空间内搜索文章。 */
     @PostMapping("/search/query")
     public Mono<ResponseEntity<?>> query(Authentication authentication, @RequestBody Query query) {
-        var result = search.usesSql(query) ? queries.searchSql(authentication, query)
+        boolean useSql = query.keyword().isEmpty() || query.mode() == Mode.SQL
+                || query.mode() == Mode.INDEXED && !semanticSearch && (!projection.available() || query.titleOnly());
+        var result = useSql ? queries.searchSql(authentication, query)
                 : queries.searchIndexed(authentication, query);
         return result.map(value -> ResponseEntity.ok().headers(ArticleBinaryResponse.privateHeaders()).body(ResultContext.success(value)));
     }

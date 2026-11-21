@@ -105,12 +105,6 @@ public final class ArticleSearchService {
         }
     }
 
-    /** 判断请求是否直接走数据库查询，索引投影的入口沿用现有索引验收阶段。 */
-    public boolean usesSql(Query query) {
-        return query.keyword().isEmpty() || query.mode() == Mode.SQL
-                || query.mode() == Mode.INDEXED && semantic == null && (index == null || query.titleOnly());
-    }
-
     private Scope requireSearchableFolder(TrustedActor actor, List<Scope> scopes, String catalogId) {
         Scope scope = articles.catalogScope(catalogId).filter(value -> scopes.isEmpty() || scopes.contains(value))
                 .orElseThrow(() -> new ArticleFailure(NOT_FOUND));

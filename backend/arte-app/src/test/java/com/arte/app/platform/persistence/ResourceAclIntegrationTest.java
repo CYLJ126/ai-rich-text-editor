@@ -904,6 +904,18 @@ class ResourceAclIntegrationTest {
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("article-fixture", switches));
         context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
         if (context.getEnvironment().getProperty("arte.article.collaboration.enabled", Boolean.class, false)) {
+            context.registerBean(ArticleDeliveryService.class, () -> new ArticleDeliveryService(
+                    context.getBean(ArticleDeliveryStore.class), context.getBean(ArticleJdbcStore.class),
+                    context.getBean(ArticleOrganizationStore.class), context.getBean(ArticleAttachmentService.class),
+                    context.getBean(ArticleOrganizationCommands.class), tx, stores.workspaces(), stores.tenants(),
+                    services.writeGuard(), services.resources(), identity, context.getBeanProvider(ArticleGovernanceService.class).getIfAvailable()));
+            if (context.getEnvironment().getProperty("arte.article.search.enabled", Boolean.class, false)) {
+                context.registerBean(ArticleSearchService.class, () -> new ArticleSearchService(
+                        context.getBean(ArticleJdbcStore.class), context.getBean(ArticleDeliveryStore.class),
+                        context.getBean(ArticleDeliveryService.class), context.getBean(ArticleSearchStore.class), services.authorization(),
+                        tx, index, context.getEnvironment().getProperty("arte.article.search.cursor-key", ""),
+                        context.getBeanProvider(ArticleSemanticSearchService.class).getIfAvailable()));
+            }
             context.registerBean(ArticleReadSessionExchange.class, () -> (id, secret) -> reactor.core.publisher.Mono.fromCallable(
                     () -> context.getBean(ArticleDeliveryService.class).exchange(id, secret)));
             context.registerBean(ArticlePublicDeliveryQueries.class, () -> publicReads(context.getBean(ArticleDeliveryService.class),

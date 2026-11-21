@@ -32,7 +32,7 @@ class ArticleOrganizationConfiguration {
     @Bean
     ArticleOrganizationStore articleOrganizationStore(ArticlePersistenceContext context) {
         ArticleOrganizationStore store = new ArticleOrganizationStore(context);
-        store.verifySchema();
+        if (!context.hostSchemaChecks()) store.verifySchema();
         return store;
     }
 

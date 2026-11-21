@@ -1892,9 +1892,14 @@ class R2dbcMySqlIT {
 
     @Test
     void articleIncrementalProjectionKeepsSourceSnapshotAndLeaseFence() {
+        var persistence = new com.arte.app.platform.article.ArticlePersistenceConfiguration();
+        for (String method : List.of("articleWritingSchemaCheck", "articleOrganizationSchemaCheck", "articleCanvasSchemaCheck")) {
+            org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer probe =
+                    ReflectionTestUtils.invokeMethod(persistence, method, factory);
+            probe.afterPropertiesSet();
+        }
         org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer schema =
-                ReflectionTestUtils.invokeMethod(new com.arte.app.platform.article.ArticlePersistenceConfiguration(),
-                        "articleSearchSchemaCheck", factory, true);
+                ReflectionTestUtils.invokeMethod(persistence, "articleSearchSchemaCheck", factory, true);
         schema.afterPropertiesSet();
         var clock = Clock.systemUTC();
         var json = new PlatformJson();

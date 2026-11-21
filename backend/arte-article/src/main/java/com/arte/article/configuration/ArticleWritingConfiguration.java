@@ -36,7 +36,7 @@ class ArticleWritingConfiguration {
     @Bean
     ArticleJdbcStore articleJdbcStore(ArticlePersistenceContext context, ObjectProvider<ArticleSearchStore> search, Environment environment) {
         ArticleJdbcStore store = new ArticleJdbcStore(context, search.getIfAvailable(), ArticleTagConfiguration.enabled(environment));
-        store.verifySchema();
+        if (!context.hostSchemaChecks()) store.verifySchema();
         return store;
     }
 
@@ -72,7 +72,7 @@ class ArticleWritingConfiguration {
     @Bean
     ArticleCanvasStore articleCanvasStore(ArticlePersistenceContext context, Environment environment) {
         var store = new ArticleCanvasStore(context);
-        if (environment.getProperty("arte.article.canvas.enabled", Boolean.class, false)) store.verifySchema();
+        if (!context.hostSchemaChecks() && environment.getProperty("arte.article.canvas.enabled", Boolean.class, false)) store.verifySchema();
         return store;
     }
 
