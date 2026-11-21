@@ -4,7 +4,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -20,7 +20,7 @@ import java.util.List;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 13:35 ✾
  */
-@Configuration(proxyBeanMethods = false)
+@TestConfiguration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.platform.identity", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(PlatformIdentityProperties.class)
 public class PlatformIdentityConfiguration {

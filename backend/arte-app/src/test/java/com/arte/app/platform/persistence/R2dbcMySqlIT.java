@@ -8252,15 +8252,14 @@ class R2dbcMySqlIT {
 
     @Test
     void articleAiActorUsesTheSuppliedActiveSessionAfterSubscription() {
-        var rules = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()),
-                List::of, Clock.systemUTC());
-        var identities = new R2dbcRbacIdentityService(db, transactions, rules);
         try (var article = new AnnotationConfigApplicationContext()) {
-            org.springframework.boot.test.util.TestPropertyValues.of("arte.platform.identity.enabled=true").applyTo(article);
-            article.registerBean(R2dbcRbacIdentityService.class, () -> identities);
+            org.springframework.boot.test.util.TestPropertyValues.of("arte.platform.identity.enabled=true",
+                    "arte.platform.identity.legacy-user-id-ceiling=0").applyTo(article);
+            article.registerBean(DatabaseClient.class, () -> db);
             article.registerBean(PublicTransactionRunner.class, () -> transactions);
-            article.register(com.arte.app.platform.article.ArticleIdentityConfiguration.class);
+            article.register(R2dbcRbacIdentityService.class, com.arte.app.platform.article.ArticleIdentityConfiguration.class);
             article.refresh();
+            var identities = article.getBean(R2dbcRbacIdentityService.class);
             var actors = article.getBean(com.arte.article.spi.ArticleActorResolver.class);
             var auth = authentication(actorCreatedAt, "user:list");
             var expected = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE);

@@ -11,7 +11,9 @@ import com.arte.core.pojo.platform.PrincipalIdentity;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
@@ -37,11 +39,12 @@ import java.util.function.Function;
  * @since 2026/11/19 15:06 ✾
  */
 @Component
+@EnableConfigurationProperties(PlatformIdentityProperties.class)
 @ConditionalOnProperty(prefix = "arte.platform.identity", name = "enabled", havingValue = "true")
 public final class R2dbcRbacIdentityService {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
-    private final RbacIdentityProvider rules;
+    private final RbacIdentityRules rules;
     private final Clock clock;
 
     private static final String ACCOUNT_SELECT = "SELECT id, user_name, status, create_time FROM arte_rbac_user WHERE id = :id";
@@ -50,7 +53,16 @@ public final class R2dbcRbacIdentityService {
             FROM arte_platform_principal_identity WHERE provider = :provider
             """;
 
-    public R2dbcRbacIdentityService(DatabaseClient database, PublicTransactionRunner transactions, RbacIdentityProvider rules) {
+    @Autowired
+    public R2dbcRbacIdentityService(DatabaseClient database, PublicTransactionRunner transactions, PlatformIdentityProperties properties) {
+        this(database, transactions, new RbacIdentityRules(properties, List::of));
+    }
+
+    public R2dbcRbacIdentityService(DatabaseClient database, PublicTransactionRunner transactions, RbacIdentityProvider provider) {
+        this(database, transactions, provider.rules());
+    }
+
+    private R2dbcRbacIdentityService(DatabaseClient database, PublicTransactionRunner transactions, RbacIdentityRules rules) {
         this.database = database;
         this.transactions = transactions;
         this.rules = rules;
@@ -95,7 +107,7 @@ public final class R2dbcRbacIdentityService {
     public Mono<PairedActor> requireCurrentActor(Authentication authentication, Function<String, Mono<String>> relatedLookup) {
         return withSnapshot(authentication, snapshot -> observedSubject(snapshot)
                 .flatMap(subject -> relatedLookup.apply(subject).flatMap(relatedSubject -> {
-                    // 先根据稳定主体顺序规划，取得账户锁后复核绑定，避免与 JDBC 主体门控交叉等待。
+                    // 先根据稳定主体顺序规划，取得账户锁后复核绑定，避免并发门控交叉等待。
                     var actor = authenticatedAccount(snapshot, true).flatMap(account -> resolveLocked(account, subject));
                     if (subject.equals(relatedSubject)) {
                         return actor.map(current -> new PairedActor(current, relatedSubject, Optional.of(current.actor().principal())));

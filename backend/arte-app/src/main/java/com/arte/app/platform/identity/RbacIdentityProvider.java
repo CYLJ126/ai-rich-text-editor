@@ -33,8 +33,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
     private final RbacAccountReader accounts;
     private final JdbcPrincipalIdentityStore identities;
     private final TransactionTemplate transactions;
-    private final PlatformIdentityProperties properties;
-    private final Supplier<List<ControlConfiguration.Grant>> legacyGrants;
+    private final RbacIdentityRules rules;
     private final Clock clock;
 
     public RbacIdentityProvider(RbacAccountReader accounts, JdbcPrincipalIdentityStore identities,
@@ -43,8 +42,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
         this.accounts = accounts;
         this.identities = identities;
         this.transactions = transactions;
-        this.properties = properties;
-        this.legacyGrants = legacyGrants;
+        this.rules = new RbacIdentityRules(properties, legacyGrants);
         this.clock = clock;
     }
 
@@ -145,7 +143,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
                 throw failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
             }
             return accounts.findCurrentById(userId).filter(account -> account.name().equals(expected.subjectName())).map(account -> {
-                validateBinding(binding, account);
+                rules.validateBinding(binding, account);
                 return principal(binding.identity(), account);
             }).filter(expected::sameIdentityAs);
         });
@@ -166,7 +164,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
     private Principal resolve(RbacAccountReader.Account account, boolean currentRead) {
         var existing = identities.findAccountBindingByExternalId(String.valueOf(account.id()), currentRead);
         if (existing.isPresent()) {
-            validateBinding(existing.get(), account);
+            rules.validateBinding(existing.get(), account);
             return principal(existing.get().identity(), account);
         }
         if (!account.active()) {
@@ -181,10 +179,10 @@ public final class RbacIdentityProvider implements IdentityProvider {
                     .orElseThrow(() -> failure(PlatformErrorCodeEnum.UNAUTHENTICATED));
             var winner = identities.findAccountBindingByExternalId(String.valueOf(current.id()));
             if (winner.isPresent()) {
-                validateBinding(winner.get(), current);
+                rules.validateBinding(winner.get(), current);
                 return principal(winner.get().identity(), current);
             }
-            String subjectId = candidate(current);
+            String subjectId = rules.candidate(current);
             var identity = new PrincipalIdentity(subjectId, JdbcPrincipalIdentityStore.PROVIDER,
                     String.valueOf(current.id()), clock.instant(), null, 0);
             if (!identities.insertIfAbsent(identity)) {
@@ -194,38 +192,8 @@ public final class RbacIdentityProvider implements IdentityProvider {
         });
     }
 
-    String candidate(RbacAccountReader.Account account) {
-        var binding = properties.bindings().stream().filter(b -> b.userId() == account.id()).findFirst();
-        var named = legacyGrants.get().stream().filter(g -> g.subjectName().equals(account.name())).toList();
-        if (binding.isPresent()) {
-            if (named.stream().anyMatch(g -> g.principalKind() != ExecutionPrincipal.Kind.USER
-                    || !g.subjectId().equals(binding.get().subjectId()))) {
-                throw failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
-            }
-            return binding.get().subjectId();
-        }
-        // 部署前既有用户必须经核对；即使当前 grants 已删除，也不自动切断其历史身份。
-        if (account.id() <= properties.legacyUserIdCeiling() || !named.isEmpty()) {
-            throw failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
-        }
-        return UUID.randomUUID().toString();
-    }
-
-    void validateBinding(JdbcPrincipalIdentityStore.AccountBinding binding, RbacAccountReader.Account account) {
-        var identity = binding.identity();
-        if (!JdbcPrincipalIdentityStore.PROVIDER.equals(identity.provider())
-                || !String.valueOf(account.id()).equals(identity.externalUserId())
-                || !account.createdAt().equals(binding.externalCreatedAt())) {
-            throw failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
-        }
-        var configured = properties.bindings().stream().filter(b -> b.userId() == account.id()).findFirst();
-        if (configured.isPresent() && !configured.get().subjectId().equals(identity.subjectId())) {
-            throw failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
-        }
-        if (legacyGrants.get().stream().anyMatch(g -> g.subjectName().equals(account.name())
-                && (g.principalKind() != ExecutionPrincipal.Kind.USER || !g.subjectId().equals(identity.subjectId())))) {
-            throw failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
-        }
+    RbacIdentityRules rules() {
+        return rules;
     }
 
     private Principal principal(JdbcPrincipalIdentityStore.AccountBinding binding, boolean currentRead) {
@@ -246,7 +214,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
         if (account.isEmpty()) {
             return new Principal(identity.subjectId(), PrincipalKindEnum.USER, PrincipalStatusEnum.DELETED);
         }
-        validateBinding(binding, account.get());
+        rules.validateBinding(binding, account.get());
         return principal(identity, account.get());
     }
 

@@ -10,7 +10,7 @@ import org.mybatis.spring.SqlSessionTemplate;
 import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.test.context.TestConfiguration;
 
 import javax.sql.DataSource;
 
@@ -18,7 +18,7 @@ import javax.sql.DataSource;
  * 复用 UserMapper 的身份查询，固定绑定 app 物理库，与身份 Store 共用事务连接。
  * 原 userMapper 继续由既有扫描器装配，供用户管理与单库事务使用。
  */
-@Configuration(proxyBeanMethods = false)
+@TestConfiguration(proxyBeanMethods = false)
 public class RbacAccountMapperConfiguration {
 
     /**

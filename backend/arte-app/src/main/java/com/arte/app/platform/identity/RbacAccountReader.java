@@ -4,7 +4,6 @@ import com.arte.app.mapper.rbac.UserMapper;
 import com.arte.app.pojo.rbac.UserDto;
 import com.arte.core.enums.StatusEnum;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.sql.DataSource;
@@ -19,7 +18,6 @@ import java.util.function.Supplier;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 13:35 ✾
  */
-@Component
 public class RbacAccountReader {
 
     private final DataSource dataSource;
