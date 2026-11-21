@@ -1909,10 +1909,12 @@ RBAC Mapper 清理后，使用 `clean verify` 和同一验收环境复跑 104 �
 | --- | --- | --- |
 | D5 | 未通过 | 启动包 `BOOT-INF/lib` 仍含 MyBatis 3.5.19、Druid 1.2.28、MySQL JDBC 8.0.33 及 Spring JDBC 7.0.10。模型与工具常规运行已走响应式端口，下面的业务仍绑定 JDBC。 |
 | D6 | 未通过 | `DataSourceConfig` 仍装配 Druid `appDataSource` 和 `JdbcTransactionManager`。同一次启动日志记录 Druid 初始化和 R2DBC 池获取 MySQL 连接。`R2dbcTransactionConfiguration` 仍从 JDBC URL 校验双栈同库。 |
-| 5.8.1 | 部分通过 | 已复验同事务派发、常规模型与工具终态、普通文本 UNKNOWN、工具恢复、结果字节、回滚与事件游标，以及无预留和有预留且外呼不明的停止／终态竞态。已单独复验共享消费者成员代次及供应商 usage 协议。应用内真实模型派发、账本和取消的组合、助手真实试用、共享模型的真实供应商组合、审批到工具 Run 的完整链路仍待验证。 |
+| 5.8.1 | 部分通过 | 已复验同事务派发、常规模型与工具终态、普通文本 UNKNOWN、工具恢复、结果字节、回滚与事件游标，以及无预留和有预留且外呼不明的停止／终态竞态。两个真实 DeepSeek 模型均通过应用 Gateway 与 `arte_verify` Run 账本的成功场景。真实发布目录与 Worker 装配、供应商外发后取消、助手试用、共享模型及审批到工具 Run 的组合仍待验证。 |
 | R4 出口 | 未通过 | D5、D6 和完整 5.8.1 尚未通过，R5 尚未开始。 |
 
 2026-11-21 直接调用 DeepSeek 官方接口验证两个验收模型。模型目录列出 `deepseek-flash` 和 `deepseek-v4-pro`，两者的普通请求均返回 HTTP 200 与 usage，流式请求均收到正文、usage 帧和结束标记。另一次 `deepseek-flash` 流式请求在首个正文帧后关闭客户端，关闭前尚无 usage 或结束标记。远端执行结果、最终费用及本应用停止后的待核对状态需用同一执行号和账本复验。供应商直连结果单独记录。
+
+同日开启 `ARTE_R4_LIVE_MODELS=true`，用 `R2dbcMySqlIT#nativeToolRunSettlesLiveModelUsage` 分别验证两个模型。每次在 `arte_verify` 提交派发标记并持有 Run 与调用账户的预留后，由应用 Gateway、HTTP 运行时及 DeepSeek SSE 适配器执行一次真实外呼。两次均收到完整结果与供应商报告的输入／输出用量，结果和成功终态持久化，Run 和调用账户按测试费率扣款，预留归零，重复结算返回原回执。测试使用固定连接、权限和费率夹具，由测试推进 Worker 阶段，未验证线上模型发布与费率。两项真实模型及两项受控模型实库测试、59 项回归通过，无跳过。真实模型测试默认关闭，执行时从环境读取已有验收凭据。
 
 人工预算核对迁移后的启动包已复查 D5 与 D6。包中仍含上表的 JDBC 依赖，启动日志同时记录 Druid 初始化、`platformTransactionRunner` 装配及 R2DBC 连接池创建。成员邀请和通用聊天的启动表结构检查已改用 R2DBC。保留 JDBC 池与事务桥的直接依赖如下。
 

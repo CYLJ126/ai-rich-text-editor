@@ -20,6 +20,7 @@ import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
 import com.arte.ainew.application.execution.LocalDispatchNotifier;
 import com.arte.ainew.application.execution.DefaultExecutionEventService;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.gateway.DefaultModelGateway;
 import com.arte.ainew.application.assistant.DefaultAssistantManager;
 import com.arte.ainew.application.automation.DefaultAutomationRuntime;
 import com.arte.ainew.application.automation.DefaultSkillRegistry;
@@ -43,6 +44,9 @@ import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.control.ConfigurationAiResourceEntitlementService;
 import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
 import com.arte.ainew.infrastructure.http.GenerationException;
+import com.arte.ainew.infrastructure.http.HttpConnectionRuntime;
+import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
+import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
@@ -67,6 +71,8 @@ import com.arte.ainew.api.entry.ExecutionReceiptService;
 import com.arte.ainew.api.entry.AiActionService;
 import com.arte.ainew.api.entry.AiActionDefinition;
 import com.arte.ainew.api.control.BindingManager;
+import com.arte.ainew.api.control.CapabilityCatalog;
+import com.arte.ainew.api.control.ConnectionManager;
 import com.arte.ainew.pojo.assistant.Assistants.Content;
 import com.arte.ainew.pojo.assistant.Assistants.Draft;
 import com.arte.ainew.pojo.conversation.Turn;
@@ -94,6 +100,7 @@ import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.ainew.pojo.generation.GenerationEvent;
 import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.ainew.pojo.generation.GenerationSignal;
 import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.ainew.pojo.generation.ToolCall;
 import com.arte.ainew.pojo.model.ModelDrafts;
@@ -13749,7 +13756,18 @@ class R2dbcMySqlIT {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void nativeToolRunAdmissionCommitsChatGateAndBudgetTogether(boolean succeeds) {
-        String id = RUN + "-new-run-" + succeeds;
+        verifyNativeToolRun(succeeds, null);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "ARTE_R4_LIVE_MODELS", matches = "true")
+    @ValueSource(strings = {"deepseek-flash", "deepseek-v4-pro"})
+    void nativeToolRunSettlesLiveModelUsage(String model) {
+        verifyNativeToolRun(true, model);
+    }
+
+    private void verifyNativeToolRun(boolean succeeds, String liveModel) {
+        String id = RUN + "-new-run-" + (liveModel == null ? succeeds : liveModel);
         String runKey = CanonicalJson.key(id);
         String conversationId = id + "-chat";
         String conversationKey = CanonicalJson.key(conversationId);
@@ -13764,7 +13782,7 @@ class R2dbcMySqlIT {
         var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, java.util.Optional.of(outbox), true);
         var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         var conversation = new Conversation(conversationId, owner, "Run 聊天", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
-        var fixture = newToolRunInput(id, owner, now);
+        var fixture = newToolRunInput(id, owner, now, liveModel);
         var modelSelection = fixture.budgetPlan().selection(fixture.model().definition());
         var unit = new Money(BigDecimal.ONE, modelSelection.price().inputPerMillion().currency());
         var paidModel = new ToolChatBudgetPlan.Selection(modelSelection.binding(), modelSelection.capability(), modelSelection.kind(),
@@ -13814,7 +13832,7 @@ class R2dbcMySqlIT {
             assertEquals(StoreOutcome.replayed(accepted.value()), admit.block(FIXTURE_DEADLINE));
             assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT,
                     runs.acceptReactive(snapshot, ignored -> transactions.requireWritable()).block(FIXTURE_DEADLINE).code());
-            verifyNativeToolRunCheckpoint(runs, codec, snapshot, owner, id, turnKey, conversationKey, child, plan, succeeds);
+            verifyNativeToolRunCheckpoint(runs, codec, snapshot, owner, id, turnKey, conversationKey, child, plan, succeeds, liveModel != null);
         } finally {
             String childKey = CanonicalJson.key(child);
             String reservationKey = CanonicalJson.key(CanonicalJson.key(child + "-attempt", "reservation"));
@@ -13842,7 +13860,7 @@ class R2dbcMySqlIT {
 
     private void verifyNativeToolRunCheckpoint(R2dbcToolChatRunStore runs, JacksonExecutionRecordCodec codec, ToolChatRunSnapshot snapshot,
                                                ExecutionOwner owner, String id, String turnKey, String conversationKey, String child,
-                                               ToolChatStep.Plan plan, boolean succeeds) {
+                                               ToolChatStep.Plan plan, boolean succeeds, boolean live) {
         var duration = Duration.ofMinutes(1);
         var lease = runs.claim(id + "-worker", 32, duration).block(FIXTURE_DEADLINE).stream()
                 .filter(claim -> id.equals(claim.runId())).findFirst().orElseThrow();
@@ -13857,7 +13875,7 @@ class R2dbcMySqlIT {
 
         if (!succeeds) assertEquals(StoreOutcome.Code.APPLIED, runs.cancelReactive(owner, id, id + "-cancel", ignored -> transactions.requireWritable())
                 .block(FIXTURE_DEADLINE).code());
-        ResultRef result = verifyNativeToolRunModel(runs, codec, snapshot, owner, child, succeeds);
+        ResultRef result = verifyNativeToolRunModel(runs, codec, snapshot, owner, child, succeeds, live);
 
         if (!succeeds) {
             var probeLease = runs.claim(id + "-probe", 32, duration).block(FIXTURE_DEADLINE).stream()
@@ -13890,7 +13908,7 @@ class R2dbcMySqlIT {
     }
 
     private ResultRef verifyNativeToolRunModel(R2dbcToolChatRunStore runs, JacksonExecutionRecordCodec codec, ToolChatRunSnapshot frozen,
-                                               ExecutionOwner owner, String child, boolean activeRun) {
+                                               ExecutionOwner owner, String child, boolean activeRun, boolean live) {
         var properties = newAiExecutionProperties();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
@@ -13915,7 +13933,7 @@ class R2dbcMySqlIT {
                 generation, new ExecutionOptions(parent.deadline(), 1, 4096, frozen.limits().maxToolCalls(), frozen.limits().maxConcurrentTools()), context);
         var candidate = new Invocation(request, CanonicalJson.key(child, "request"), null, snapshot.snapshotId(), null,
                 Invocation.State.ACCEPTED, 0, null, null, null, frozen.receivedAt(), frozen.receivedAt());
-        var write = new ExecutionCommands.Accept(candidate, null, new DispatchPlan(OutboxMessage.WorkClass.GENERATION, "fixture-provider"));
+        var write = new ExecutionCommands.Accept(candidate, null, new DispatchPlan(OutboxMessage.WorkClass.GENERATION, live ? "deepseek" : "fixture-provider"));
         var accepted = admission.accept(write, snapshot, transactions::requireWritable).block(DEADLINE);
         if (!activeRun) {
             assertEquals(StoreOutcome.Code.INVALID_STATE, accepted.code());
@@ -13951,10 +13969,9 @@ class R2dbcMySqlIT {
         assertEquals(quote, runs.budgets(owner, parent.executionId()).block(DEADLINE).getFirst().held());
         assertEquals(StoreOutcome.Code.VERSION_CONFLICT, dispatch.prepareGenerationDispatch(start, transactions::requireWritable).block(DEADLINE).code());
 
-        var usage = new Usage(Usage.Basis.PROVIDER_REPORTED, 10L, 5L, 15L);
-        var message = new ChatMessage(child + "-answer", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text("Complete answer")), List.of(), null);
-        var model = new ModelResult(child, new ModelResult.ModelIdentity("fixture-provider", "fixture-model", null), List.of(message),
-                ModelResult.FinishReason.STOP, true, null, usage, List.of());
+        var model = live ? callLiveRunModel(new GatewayCall<>(request, binding, prepared.attempt(), ExecutionRuntimeContext.start(context)),
+                frozen.tools()) : fixtureRunModel(child);
+        var usage = model.usage();
         var result = results.put(owner, child, prepared.attempt().attemptId(), "generation-result", new InvocationResult.Generation(model))
                 .block(DEADLINE).value();
         var guard = ExecutionCommands.Guard.from(owner, prepared.invocation(), prepared.attempt());
@@ -13962,7 +13979,7 @@ class R2dbcMySqlIT {
         var complete = new ExecutionCommands.Complete(guard, child + "-completed", terminal, usage, null);
         var completed = completions.commitCompletion(complete).block(DEADLINE).value();
         var settlement = new BudgetSettlement(child + "-bill", prepared.attempt().budgetReservationId(), BudgetSettlement.State.SETTLED,
-                usage, price.price().quote(10, 5), completed.updatedAt());
+                usage, price.price().quote(usage.inputTokens(), usage.outputTokens()), completed.updatedAt());
         var settle = new BudgetCommands.Settle(owner, 0, settlement, BudgetCommands.Evidence.PROVIDER_BILL, child + "-provider-usage");
         assertEquals(StoreOutcome.Code.APPLIED, budgets.settle(settle).block(DEADLINE).code());
         assertEquals(StoreOutcome.Code.REPLAYED, budgets.settle(settle).block(DEADLINE).code());
@@ -13970,6 +13987,54 @@ class R2dbcMySqlIT {
         assertEquals(zero, runs.budgets(owner, parent.executionId()).block(DEADLINE).getFirst().held());
         assertEquals(settlement.charge(), budgets.account(owner, price.budgetRef()).block(DEADLINE).charged());
         return result;
+    }
+
+    private static ModelResult fixtureRunModel(String child) {
+        var usage = new Usage(Usage.Basis.PROVIDER_REPORTED, 10L, 5L, 15L);
+        var message = new ChatMessage(child + "-answer", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text("Complete answer")), List.of(), null);
+        return new ModelResult(child, new ModelResult.ModelIdentity("fixture-provider", "fixture-model", null), List.of(message),
+                ModelResult.FinishReason.STOP, true, null, usage, List.of());
+    }
+
+    private static ModelResult callLiveRunModel(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools) {
+        String key = System.getenv("ARTE_DEEPSEEK_API_KEY");
+        assertTrue(key != null && !key.isBlank(), "ARTE_DEEPSEEK_API_KEY is required for live model verification");
+        var clock = Clock.systemUTC();
+        var origin = java.net.URI.create("https://api.deepseek.com");
+        var connection = new ConnectionDefinition(call.binding().connection(), "deepseek", ChatCompletionsSseProtocolAdapter.DEFINITION,
+                origin.resolve("/v1"), new DefinitionRef("secret", "r4-live-model", "1"), ConnectionDefinition.State.ENABLED,
+                Duration.ofSeconds(10), Duration.ofSeconds(30), 65536);
+        ConnectionManager connectionCatalog = (reference, actor) -> Mono.just(connection);
+        BindingManager bindings = (reference, capability, actor) -> Mono.just(call.binding());
+        var capabilities = interfaceFixture(CapabilityCatalog.class);
+        org.mockito.Mockito.when(capabilities.validate(call.request())).thenReturn(Mono.empty());
+        var authorization = new AdmissionAuthorization((name, tenant, workspace, scopes) -> Mono.just(call.runtime().execution().authorization()),
+                clock, interfaceFixture(AiControlConfigurationSource.class), Schedulers.immediate(), null);
+        var requests = new AtomicInteger();
+        ConnectionCredentialResolver credentials = (reference, actor) -> Mono.fromSupplier(() -> {
+            assertEquals(connection.credential(), reference);
+            requests.incrementAndGet();
+            return new ConnectionCredentialResolver.BearerCredential(key);
+        });
+        try (var http = new HttpConnectionRuntime(connectionCatalog, authorization, credentials,
+                new com.arte.ainew.config.HttpRuntimeOptions(2, 4, 4, Duration.ofSeconds(10), 65536), clock,
+                new HttpEgressPolicy(() -> List.of(origin)))) {
+            var json = com.arte.ainew.infrastructure.http.GenerationJson.mapper(65536);
+            var gateway = new DefaultModelGateway<>(capabilities, bindings, connectionCatalog, http,
+                    new DeepSeekGenerationProviderAdapter(List.of(call.binding().capability()), json),
+                    new ChatCompletionsSseProtocolAdapter<>(json, new com.arte.ainew.config.ChatCompletionsSseOptions(65536, 65536, null)), clock);
+            var terminal = gateway.generate(call, tools).filter(signal -> !(signal instanceof GenerationSignal.Delta)).single()
+                    .block(Duration.ofSeconds(40));
+            if (terminal instanceof GenerationSignal.Failure failure) fail("DeepSeek gateway code " + failure.error().code());
+            var model = assertInstanceOf(GenerationSignal.Result.class, terminal).result();
+            assertEquals(1, requests.get());
+            assertTrue(model.complete());
+            assertEquals(ModelResult.FinishReason.STOP, model.finishReason());
+            assertEquals(Usage.Basis.PROVIDER_REPORTED, model.usage().basis());
+            assertTrue(model.usage().inputTokens() > 0);
+            assertTrue(model.usage().outputTokens() > 0);
+            return model;
+        }
     }
 
     private ResultRef seedFinalToolRunModel(JacksonExecutionRecordCodec codec, ToolChatRunSnapshot frozen, ExecutionOwner owner, String child) {
@@ -14264,6 +14329,10 @@ class R2dbcMySqlIT {
     }
 
     private static ToolChatRunSnapshot newToolRunInput(String id, ExecutionOwner owner, Instant now) {
+        return newToolRunInput(id, owner, now, null);
+    }
+
+    private static ToolChatRunSnapshot newToolRunInput(String id, ExecutionOwner owner, Instant now, String liveModel) {
         var deadline = now.plus(Duration.ofMinutes(30));
         var actor = new ExecutionContext(id, RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER),
                 owner.tenantId(), owner.workspaceId(), Set.of("ai:invoke"), RUN), deadline, null, null, RUN, id + "-admit");
@@ -14281,9 +14350,11 @@ class R2dbcMySqlIT {
                 Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING, CapabilityDescriptor.Feature.TOOL_CALLS),
                 CapabilityDescriptor.SideEffect.READ_ONLY, CapabilityDescriptor.Availability.EXECUTABLE);
         var model = new ResolvedBinding(new DefinitionRef("binding", "fixture-generation", "1"), capability,
-                new DefinitionRef("connection", "fixture-generation", "1"), "fixture", 8192L, new DefinitionRef("rate", "fixture-generation", "1"));
+                new DefinitionRef("connection", "fixture-generation", "1"), liveModel == null ? "fixture" : liveModel,
+                8192L, new DefinitionRef("rate", "fixture-generation", "1"));
+        String prompt = liveModel == null ? "Tool input" : "Reply with exactly the word verified. Do not use tools.";
         var initial = new ContextSnapshot(id + "-context", null, model.definition(), List.of(new ChatMessage(id + "-message", ChatMessage.Role.USER,
-                List.of(new ChatMessage.Text("Tool input")), List.of(), null)), List.of(), new ContextBudget(8192, 4096, 1024, 1024),
+                List.of(new ChatMessage.Text(prompt)), List.of(), null)), List.of(), new ContextBudget(8192, 4096, 1024, 1024),
                 10, true, "fixture", List.of(), "0".repeat(64), now, deadline);
         var zero = new Money(BigDecimal.ZERO, Currency.getInstance("CNY"));
         var plan = new ToolChatBudgetPlan(List.of(new Money(BigDecimal.ONE, zero.currency())), List.of(
