@@ -65,20 +65,26 @@ public class ArticleAiController {
     public Mono<ResultContext<ConversationLink>> createPublic(Authentication auth, @RequestBody ArticleChatDirectory.Create body,
                                                               @RequestHeader("Idempotency-Key") String key) {
         requirePublicChat();
-        return service.createPublicConversation(actors.currentActor(), auth, body, key, publicChat,
-                tools == null ? null : tools.capture(auth)).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.createPublicConversation(actor, auth, body, key, publicChat,
+                        tools == null ? null : tools.capture(auth)))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/conversations/window")
     public Mono<ResultContext<ConversationList.Window>> window(Authentication auth, @RequestBody ArticleChatDirectory.Window body) {
         requirePublicChat();
-        return service.publicWindow(actors.currentActor(), auth, body).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.publicWindow(actor, auth, body))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/conversations/page")
     public Mono<ResultContext<ConversationList.Page>> page(Authentication auth, @RequestBody ArticleChatDirectory.Page body) {
         requirePublicChat();
-        return service.publicPage(actors.currentActor(), auth, body).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.publicPage(actor, auth, body))
+                .map(ResultContext::success);
     }
 
     /**
@@ -87,7 +93,9 @@ public class ArticleAiController {
     @PostMapping("/conversations/create")
     public Mono<ResultContext<ConversationLink>> create(Authentication auth, @RequestBody CreateConversation body,
                                                         @RequestHeader("Idempotency-Key") String key) {
-        return service.createConversation(actors.currentActor(), auth, body, key).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.createConversation(actor, auth, body, key))
+                .map(ResultContext::success);
     }
 
     /**
@@ -95,20 +103,25 @@ public class ArticleAiController {
      */
     @PostMapping("/conversations/list")
     public Mono<ResultContext<java.util.List<ConversationLink>>> list(Authentication auth, @RequestBody Target target) {
-        return service.conversations(actors.currentActor(), auth, target).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.conversations(actor, auth, target))
+                .map(ResultContext::success);
     }
 
     /** 查找 AI 会话关联的文章。 */
     @PostMapping("/conversations/origin")
     public Mono<ResultContext<Origin>> origin(Authentication auth, @RequestBody ConversationQuery body) {
-        return service.origin(actors.currentActor(), auth, body.scope(), body.conversationId())
+        return actors.resolve(auth)
+                .flatMap(actor -> service.origin(actor, auth, body.scope(), body.conversationId()))
                 .map(Origin::new).defaultIfEmpty(new Origin(null)).map(ResultContext::success);
     }
 
     /** 提交文章 AI 调用并返回受理状态。 */
     @PostMapping("/tasks")
     public Mono<ResultContext<java.util.List<TaskAvailability>>> tasks(Authentication auth, @RequestBody Target target) {
-        return service.tasks(actors.currentActor(), auth, target).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.tasks(actor, auth, target))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/templateTrialSource")
@@ -116,7 +129,9 @@ public class ArticleAiController {
             Authentication auth, @RequestBody ArticleAiService.TemplateSourceRequest body,
             jakarta.servlet.http.HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
-        return service.templateTrialSource(actors.currentActor(), auth, body).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.templateTrialSource(actor, auth, body))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/prepareTemplateTrial")
@@ -124,111 +139,148 @@ public class ArticleAiController {
             Authentication auth, @RequestBody ArticleAiService.PrepareTemplateTrial body,
             jakarta.servlet.http.HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
-        return service.prepareTemplateTrial(actors.currentActor(), auth, body).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.prepareTemplateTrial(actor, auth, body))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/prepare")
     public Mono<ResultContext<TaskPreview>> prepare(Authentication auth, @RequestBody Submit body) {
-        return service.prepareTask(actors.currentActor(), auth, body).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.prepareTask(actor, auth, body))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/submit")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<ResultContext<Operation>> submit(Authentication auth, @RequestBody Submit body,
                                                  @RequestHeader("Idempotency-Key") String key) {
-        return service.submit(actors.currentActor(), auth, body, key).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.submit(actor, auth, body, key))
+                .map(ResultContext::success);
     }
 
     /** 列出文章最近的 AI 操作。 */
     @PostMapping("/operations")
-    public Mono<ResultContext<java.util.List<Operation>>> operations(@RequestBody Target target) {
-        return service.recent(actors.currentActor(), target).map(ResultContext::success);
+    public Mono<ResultContext<java.util.List<Operation>>> operations(Authentication auth, @RequestBody Target target) {
+        return actors.resolve(auth)
+                .flatMap(actor -> service.recent(actor, target))
+                .map(ResultContext::success);
     }
 
     /** 按原操作键查询调用回执。 */
     @PostMapping("/receipt")
     public Mono<ResultContext<Operation>> receipt(Authentication auth, @RequestBody ReceiptQuery body) {
-        return service.lookup(actors.currentActor(), auth, body.target(), body.key()).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.lookup(actor, auth, body.target(), body.key()))
+                .map(ResultContext::success);
     }
 
     /** 恢复原操作并核对当前执行状态。 */
     @PostMapping("/resume")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<ResultContext<Operation>> resume(Authentication auth, @RequestBody ReceiptQuery body) {
-        return service.resume(actors.currentActor(), auth, body.target(), body.key()).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.resume(actor, auth, body.target(), body.key()))
+                .map(ResultContext::success);
     }
 
     /** 基于一次已有调用发起新的生成。 */
     @PostMapping("/repeatPrepare")
     public Mono<ResultContext<TaskPreview>> prepareRepeat(Authentication auth, @RequestBody ProposalQuery body) {
-        return service.prepareRepeat(actors.currentActor(), auth, body.target(), body.invocationId()).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.prepareRepeat(actor, auth, body.target(), body.invocationId()))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/repeat")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<ResultContext<Operation>> repeat(Authentication auth, @RequestBody ProposalQuery body,
                                                  @RequestHeader("Idempotency-Key") String key) {
-        return service.repeat(actors.currentActor(), auth, body.target(), body.invocationId(), key).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.repeat(actor, auth, body.target(), body.invocationId(), key))
+                .map(ResultContext::success);
     }
 
     /** 读取可预览的 AI 提案。 */
     @PostMapping("/proposal")
     public Mono<ResultContext<ArticleAiService.Proposal>> proposal(Authentication auth, @RequestBody ProposalQuery body) {
-        return service.proposal(actors.currentActor(), auth, body.target(), body.invocationId()).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.proposal(actor, auth, body.target(), body.invocationId()))
+                .map(ResultContext::success);
     }
 
     /** 提交用户确认的提案和保存位置。 */
     @PostMapping("/adopt")
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> adopt(Authentication auth, @RequestBody Apply body,
                                                                                           @RequestHeader("Idempotency-Key") String key) {
-        return adoption.adopt(actors.currentActor(), auth, body, new CommandMeta(key, java.util.UUID.randomUUID().toString())).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> adoption.adopt(actor, auth, body,
+                        new CommandMeta(key, java.util.UUID.randomUUID().toString())))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/undoContinuation")
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> undo(Authentication auth, @RequestBody Undo body) {
-        return adoption.undo(actors.currentActor(), auth, body).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> adoption.undo(actor, auth, body))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/chat-proposal/availability")
     public Mono<ResultContext<ArticleChatProposal.Availability>> chatAvailability(Authentication auth, @RequestBody ArticleChatProposal.Locate body) {
-        return adoption.chatAvailability(actors.currentActor(), auth, body).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> adoption.chatAvailability(actor, auth, body))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/chat-proposal/prepare")
     public Mono<ResultContext<ArticleChatProposal.Preview>> prepareChat(Authentication auth, @RequestBody ArticleChatProposal.Prepare body) {
-        return adoption.prepareChat(actors.currentActor(), auth, body).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> adoption.prepareChat(actor, auth, body))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/chat-proposal/adopt")
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> adoptChat(Authentication auth,
                                                                                               @RequestBody ArticleChatProposal.Confirm body, @RequestHeader("Idempotency-Key") String key) {
-        return adoption.adoptChat(actors.currentActor(), auth, body, new CommandMeta(key, java.util.UUID.randomUUID().toString()))
+        return actors.resolve(auth)
+                .flatMap(actor -> adoption.adoptChat(actor, auth, body,
+                        new CommandMeta(key, java.util.UUID.randomUUID().toString())))
                 .map(ResultContext::success);
     }
 
     @PostMapping("/chat-proposal/receipt")
-    public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> chatReceipt(@RequestBody ReceiptQuery body) {
-        return adoption.chatReceipt(actors.currentActor(), body.target(), body.key()).map(ResultContext::success);
+    public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> chatReceipt(Authentication auth, @RequestBody ReceiptQuery body) {
+        return actors.resolve(auth)
+                .flatMap(actor -> adoption.chatReceipt(actor, body.target(), body.key()))
+                .map(ResultContext::success);
     }
 
     /** 核对原采纳操作的回执。 */
     @PostMapping("/adoptionReceipt")
-    public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> adoptionReceipt(@RequestBody ReceiptQuery body) {
-        return adoption.receipt(actors.currentActor(), body.target(), body.key()).map(ResultContext::success);
+    public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> adoptionReceipt(Authentication auth, @RequestBody ReceiptQuery body) {
+        return actors.resolve(auth)
+                .flatMap(actor -> adoption.receipt(actor, body.target(), body.key()))
+                .map(ResultContext::success);
     }
 
     /** 读取指定章节已保存的摘要。 */
     @PostMapping("/sections/get")
-    public Mono<ResultContext<SectionView>> section(@RequestBody SectionQuery body) {
-        return adoption.section(actors.currentActor(), body.target(), body.base(), body.headingId())
+    public Mono<ResultContext<SectionView>> section(Authentication auth, @RequestBody SectionQuery body) {
+        return actors.resolve(auth)
+                .flatMap(actor -> adoption.section(actor, body.target(), body.base(), body.headingId()))
                 .map(value -> ResultContext.success(new SectionView(value.orElse(null))));
     }
 
     /** 保存基于固定正文版本的章节摘要。 */
     @PostMapping("/sections/save")
-    public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<SectionSummary>>> saveSection(@RequestBody SaveSection body,
+    public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<SectionSummary>>> saveSection(Authentication auth, @RequestBody SaveSection body,
                                                                                                        @RequestHeader("Idempotency-Key") String key) {
-        return adoption.saveSection(actors.currentActor(), body, new CommandMeta(key, java.util.UUID.randomUUID().toString())).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> adoption.saveSection(actor, body,
+                        new CommandMeta(key, java.util.UUID.randomUUID().toString())))
+                .map(ResultContext::success);
     }
 
     /**

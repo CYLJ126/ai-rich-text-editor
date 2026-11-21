@@ -1,12 +1,16 @@
 package com.arte.app.platform.article;
 
 import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import reactor.core.publisher.Mono;
 
 import java.util.Optional;
 
@@ -21,11 +25,13 @@ import java.util.Optional;
 public class ArticleIdentityConfiguration {
 
     @Bean("articleActorResolver")
-    ArticleActorResolver articleActorResolver(RbacIdentityProvider identities) {
+    ArticleActorResolver articleActorResolver(RbacIdentityProvider identities, R2dbcRbacIdentityService reactive,
+                                             PublicTransactionRunner transactions) {
         return new ArticleActorResolver() {
             @Override
-            public TrustedActor authenticatedActor(org.springframework.security.core.Authentication authentication) {
-                return identities.actor(authentication);
+            public Mono<TrustedActor> resolve(Authentication authentication) {
+                return transactions.required(() -> reactive.requireCurrentActor(authentication))
+                        .map(R2dbcRbacIdentityService.CurrentActor::actor);
             }
 
             @Override

@@ -1,6 +1,9 @@
 package com.arte.article.spi;
 
 import com.arte.core.pojo.platform.TrustedActor;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import reactor.core.publisher.Mono;
 
 import java.util.Optional;
 
@@ -18,10 +21,10 @@ public interface ArticleActorResolver {
     TrustedActor currentActor();
 
     /**
-     * Resolve only server-authenticated transport identities.
+     * 将已通过 Spring Security 认证的会话解析为文章操作人。
      */
-    default TrustedActor authenticatedActor(org.springframework.security.core.Authentication authentication) {
-        throw new org.springframework.security.access.AccessDeniedException("Authenticated transport identity is unavailable");
+    default Mono<TrustedActor> resolve(Authentication authentication) {
+        return Mono.error(new AccessDeniedException("Authenticated article identity is unavailable"));
     }
 
     /**

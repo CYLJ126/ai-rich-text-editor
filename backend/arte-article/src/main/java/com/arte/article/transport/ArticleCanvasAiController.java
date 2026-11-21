@@ -38,73 +38,101 @@ public class ArticleCanvasAiController {
 
     @PostMapping("/tasks")
     public Mono<? extends ResultContext<?>> tasks(Authentication auth, @RequestBody ArticleCanvasAi.Query input) {
-        return service.tasks(actors.currentActor(), auth, input.target()).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.tasks(actor, auth, input.target()))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/prepare")
     public Mono<? extends ResultContext<?>> prepare(Authentication auth, @RequestBody ArticleCanvasAi.Prepare input) {
-        return service.prepare(actors.currentActor(), auth, input).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.prepare(actor, auth, input))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/materials")
-    public Mono<? extends ResultContext<?>> materials(@RequestBody ArticleCanvasAi.Query input) {
-        return service.materials(actors.currentActor(), input).map(ResultContext::success);
+    public Mono<? extends ResultContext<?>> materials(Authentication auth, @RequestBody ArticleCanvasAi.Query input) {
+        return actors.resolve(auth)
+                .flatMap(actor -> service.materials(actor, input))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/selection")
-    public Mono<? extends ResultContext<?>> selection(@RequestBody ArticleCanvasAi.Options input) {
-        return service.selection(actors.currentActor(), input).map(ResultContext::success);
+    public Mono<? extends ResultContext<?>> selection(Authentication auth, @RequestBody ArticleCanvasAi.Options input) {
+        return actors.resolve(auth)
+                .flatMap(actor -> service.selection(actor, input))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/reference")
     public Mono<? extends ResultContext<?>> reference(Authentication auth, @RequestBody ArticleCanvasAi.Reference input) {
-        return service.reference(actors.currentActor(), auth, input).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.reference(actor, auth, input))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/adoptionReceipt")
-    public Mono<? extends ResultContext<?>> adoptionReceipt(@RequestBody ArticleCanvasAi.AdoptionQuery input) {
-        return service.adoptionReceipt(actors.currentActor(), input).map(ResultContext::success);
+    public Mono<? extends ResultContext<?>> adoptionReceipt(Authentication auth, @RequestBody ArticleCanvasAi.AdoptionQuery input) {
+        return actors.resolve(auth)
+                .flatMap(actor -> service.adoptionReceipt(actor, input))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/submit")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public Mono<? extends ResultContext<?>> submit(@RequestHeader("Idempotency-Key") String key, @RequestBody ArticleCanvasAi.Submit input) {
-        return service.submit(actors.currentActor(), input, key).map(ResultContext::success);
+    public Mono<? extends ResultContext<?>> submit(Authentication auth, @RequestHeader("Idempotency-Key") String key, @RequestBody ArticleCanvasAi.Submit input) {
+        return actors.resolve(auth)
+                .flatMap(actor -> service.submit(actor, input, key))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/threads")
-    public Mono<? extends ResultContext<?>> threads(@RequestBody ArticleCanvasAi.Query input) {
-        return service.threads(actors.currentActor(), input).map(ResultContext::success);
+    public Mono<? extends ResultContext<?>> threads(Authentication auth, @RequestBody ArticleCanvasAi.Query input) {
+        return actors.resolve(auth)
+                .flatMap(actor -> service.threads(actor, input))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/turns")
-    public Mono<? extends ResultContext<?>> turns(@RequestBody ArticleCanvasAi.Query input) {
-        return service.turns(actors.currentActor(), input).map(ResultContext::success);
+    public Mono<? extends ResultContext<?>> turns(Authentication auth, @RequestBody ArticleCanvasAi.Query input) {
+        return actors.resolve(auth)
+                .flatMap(actor -> service.turns(actor, input))
+                .map(ResultContext::success);
     }
 
     @PostMapping({"/receipt", "/resume"})
     public Mono<? extends ResultContext<?>> receipt(Authentication auth, @RequestBody ArticleCanvasAi.Query input) {
-        return service.receipt(actors.currentActor(), auth, input).map(ResultContext::success);
+        return actors.resolve(auth)
+                .flatMap(actor -> service.receipt(actor, auth, input))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/cancel")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public Mono<? extends ResultContext<?>> cancel(@RequestHeader("Idempotency-Key") String key, @RequestBody ArticleCanvasAi.Cancel input) {
-        return service.cancel(actors.currentActor(), input, key).map(ResultContext::success);
+    public Mono<? extends ResultContext<?>> cancel(Authentication auth, @RequestHeader("Idempotency-Key") String key, @RequestBody ArticleCanvasAi.Cancel input) {
+        return actors.resolve(auth)
+                .flatMap(actor -> service.cancel(actor, input, key))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/candidate")
-    public Mono<? extends ResultContext<?>> candidate(@RequestBody ArticleCanvasAi.Query input) {
-        return service.candidate(actors.currentActor(), input).map(ResultContext::success);
+    public Mono<? extends ResultContext<?>> candidate(Authentication auth, @RequestBody ArticleCanvasAi.Query input) {
+        return actors.resolve(auth)
+                .flatMap(actor -> service.candidate(actor, input))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/adopt")
-    public Mono<? extends ResultContext<?>> adopt(@RequestHeader("Idempotency-Key") String key, @RequestBody ArticleCanvasAi.Adopt input) {
-        return service.adopt(actors.currentActor(), input, key).map(ResultContext::success);
+    public Mono<? extends ResultContext<?>> adopt(Authentication auth, @RequestHeader("Idempotency-Key") String key, @RequestBody ArticleCanvasAi.Adopt input) {
+        return actors.resolve(auth)
+                .flatMap(actor -> service.adopt(actor, input, key))
+                .map(ResultContext::success);
     }
 
     @PostMapping("/undo")
-    public Mono<? extends ResultContext<?>> undo(@RequestHeader("Idempotency-Key") String key, @RequestBody ArticleCanvasAi.Undo input) {
-        return service.undo(actors.currentActor(), input, key).map(ResultContext::success);
+    public Mono<? extends ResultContext<?>> undo(Authentication auth, @RequestHeader("Idempotency-Key") String key, @RequestBody ArticleCanvasAi.Undo input) {
+        return actors.resolve(auth)
+                .flatMap(actor -> service.undo(actor, input, key))
+                .map(ResultContext::success);
     }
 }

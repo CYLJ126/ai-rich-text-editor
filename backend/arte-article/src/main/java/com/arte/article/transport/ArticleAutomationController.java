@@ -124,24 +124,24 @@ public class ArticleAutomationController {
                                                      @RequestHeader("Idempotency-Key") String key) {
         ContractChecks.id(key, "operationKey");
         ContractChecks.range(input.timeoutSeconds(), "timeoutSeconds", 15, 3600);
-        TrustedActor actor = actors.currentActor();
-        return authorized(auth, actor, input.target(), true, input.timeoutSeconds(), key, context ->
-                fixed(auth, actor, input.target(), input.revisionNo()).flatMap(target ->
-                        Flux.fromIterable(ContractChecks.list(input.sources(), "sources", 0, 8))
-                                .concatMap(value -> fixed(auth, actor, new Target(input.target().scope(), value.articleId()), value.revisionNo()))
-                                .collectList().map(sources -> new Automation.Start(input.kind(), input.skill(), target, sources,
-                                input.capability(), input.binding(), input.budgetRef(), input.maxCost(), input.inputTokens(), input.outputTokens(),
-                                input.maxSteps(), input.maxSources(), input.timeoutSeconds(), input.instruction(), input.draftInstruction())))
-                        .flatMap(intent -> {
-                            if (intent.kind() == Automation.Kind.REVIEW_AGENT) {
-                                AgentRuntime agent = agents.getIfAvailable();
-                                if (agent == null) {
-                                    return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
-                                }
-                                return agent.start(intent, context);
-                            }
-                            return workflow.start(intent, context);
-                        }));
+        return actors.resolve(auth)
+                .flatMap(actor -> authorized(auth, actor, input.target(), true, input.timeoutSeconds(), key, context ->
+                        fixed(auth, actor, input.target(), input.revisionNo()).flatMap(target ->
+                                Flux.fromIterable(ContractChecks.list(input.sources(), "sources", 0, 8))
+                                        .concatMap(value -> fixed(auth, actor, new Target(input.target().scope(), value.articleId()), value.revisionNo()))
+                                        .collectList().map(sources -> new Automation.Start(input.kind(), input.skill(), target, sources,
+                                                input.capability(), input.binding(), input.budgetRef(), input.maxCost(), input.inputTokens(), input.outputTokens(),
+                                                input.maxSteps(), input.maxSources(), input.timeoutSeconds(), input.instruction(), input.draftInstruction())))
+                                .flatMap(intent -> {
+                                    if (intent.kind() == Automation.Kind.REVIEW_AGENT) {
+                                        AgentRuntime agent = agents.getIfAvailable();
+                                        if (agent == null) {
+                                            return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+                                        }
+                                        return agent.start(intent, context);
+                                    }
+                                    return workflow.start(intent, context);
+                                })));
     }
 
     /** 复用原提纲并登记新的起草任务。 */
@@ -190,19 +190,19 @@ public class ArticleAutomationController {
     /** 将已确认的结果追加到私有草稿。 */
     @PostMapping("/runs/save-private-draft")
     public Mono<ResultContext<CommandReceipt<DraftReceipt>>> savePrivateDraft(Authentication auth, @RequestBody SaveDraft input) {
-        TrustedActor actor = actors.currentActor();
-        return authorized(auth, actor, input.target(), false, 30, null, context ->
-                checkTarget(input.target(), input.id(), context).flatMap(run -> {
-                    if (input.step() < 0 || input.step() >= run.steps().size()) {
-                        return Mono.error(new ArticleFailure(NOT_FOUND));
-                    }
-                    Automation.StepKind kind = run.steps().get(input.step()).kind();
-                    if (kind != Automation.StepKind.DRAFT && kind != Automation.StepKind.SUGGEST) {
-                        return Mono.error(new ArticleFailure(PROPAGATION_DENIED));
-                    }
-                    return workflow.output(run.id(), input.step(), context).flatMap(output ->
-                            drafts.saveReactive(actor, auth, input.target(), input.baseVersion(), run, output, input.digest(), context, scheduler));
-                }));
+        return actors.resolve(auth)
+                .flatMap(actor -> authorized(auth, actor, input.target(), false, 30, null, context ->
+                        checkTarget(input.target(), input.id(), context).flatMap(run -> {
+                            if (input.step() < 0 || input.step() >= run.steps().size()) {
+                                return Mono.error(new ArticleFailure(NOT_FOUND));
+                            }
+                            Automation.StepKind kind = run.steps().get(input.step()).kind();
+                            if (kind != Automation.StepKind.DRAFT && kind != Automation.StepKind.SUGGEST) {
+                                return Mono.error(new ArticleFailure(PROPAGATION_DENIED));
+                            }
+                            return workflow.output(run.id(), input.step(), context).flatMap(output ->
+                                    drafts.saveReactive(actor, auth, input.target(), input.baseVersion(), run, output, input.digest(), context, scheduler));
+                        })));
     }
 
     private Mono<Automation.Run> checkTarget(Target target, String id, ExecutionContext context) {
@@ -220,7 +220,7 @@ public class ArticleAutomationController {
 
     private <T> Mono<ResultContext<T>> scoped(Authentication auth, Target target, boolean write, int timeout, String key,
                                               Function<ExecutionContext, Mono<T>> work) {
-        return authorized(auth, actors.currentActor(), target, write, timeout, key, work);
+        return actors.resolve(auth).flatMap(actor -> authorized(auth, actor, target, write, timeout, key, work));
     }
 
     private <T> Mono<ResultContext<T>> authorized(Authentication auth, TrustedActor actor, Target target, boolean write, int timeout,

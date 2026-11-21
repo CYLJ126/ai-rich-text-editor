@@ -8249,6 +8249,28 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void articleAiActorUsesTheSuppliedActiveSessionAfterSubscription() {
+        var rules = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()),
+                List::of, Clock.systemUTC());
+        var identities = new R2dbcRbacIdentityService(db, transactions, rules);
+        try (var article = new AnnotationConfigApplicationContext()) {
+            org.springframework.boot.test.util.TestPropertyValues.of("arte.platform.identity.enabled=true").applyTo(article);
+            article.registerBean(RbacIdentityProvider.class, () -> rules);
+            article.registerBean(R2dbcRbacIdentityService.class, () -> identities);
+            article.registerBean(PublicTransactionRunner.class, () -> transactions);
+            article.register(com.arte.app.platform.article.ArticleIdentityConfiguration.class);
+            article.refresh();
+            var actors = article.getBean(com.arte.article.spi.ArticleActorResolver.class);
+            var auth = authentication(actorCreatedAt, "user:list");
+            var expected = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE);
+            assertEquals(expected.actor().principal(), actors.resolve(auth).subscribeOn(Schedulers.parallel()).block(DEADLINE).principal());
+            var stale = authentication(actorCreatedAt.minusSeconds(1), "user:list");
+            var denied = assertThrows(PlatformException.class, () -> actors.resolve(stale).block(DEADLINE));
+            assertEquals(PlatformErrorCodeEnum.UNAUTHENTICATED, denied.getCode());
+        }
+    }
+
+    @Test
     void aiExecutionAuthorizationUsesCurrentR2dbcWorkspaceAndNamedAccount() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
