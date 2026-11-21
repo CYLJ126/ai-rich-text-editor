@@ -235,6 +235,15 @@ public final class ArticleCanvasAiStore {
                        long fencing) {
     }
 
+    /**
+     * 画布 AI 工作者在当前租约内读取的轮次和固定资料。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 08:16 ✾
+     */
+    public record WorkerInput(Turn turn, Material material) {
+    }
+
     public List<Work> pending() {
         Timestamp now = Timestamp.from(Instant.now());
         return jdbc.query("SELECT t.id,t.subject_id,m.body_json,t.operation_key,t.fencing FROM arte_article_canvas_ai_turn t JOIN arte_article_canvas_ai_material m ON m.id=t.material_id "

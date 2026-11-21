@@ -4683,7 +4683,7 @@ class R2dbcMySqlIT {
 
     @Test
     void canvasAiMaterialPreparationPersistsOnceAndRollsBack() {
-        var clock = Clock.systemUTC();
+        var clock = Clock.fixed(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS), java.time.ZoneOffset.UTC);
         var json = new PlatformJson();
         var provider = new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
@@ -4740,13 +4740,62 @@ class R2dbcMySqlIT {
             assertEquals(prepared, stored);
             assertEquals(ArticleErrorCode.IDEMPOTENCY_CONFLICT,
                     assertThrows(ArticleFailure.class, () -> history.persistMaterial(actor, prepared).block(DEADLINE)).code());
+            verifyCanvasWorkerRecovery(history, prepared, json, clock.instant());
         } finally {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
-                    .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_canvas_ai_material",
+                    .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_canvas_ai_turn",
+                            "arte_article_canvas_ai_thread", "arte_article_canvas_ai_material",
                             "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private void verifyCanvasWorkerRecovery(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history,
+                                            com.arte.article.infrastructure.ArticleCanvasAiStore.Material material, PlatformJson json, Instant now) {
+        var target = material.request().target();
+        String subject = material.subjectId();
+        String owner = ContentDigests.sha256(subject);
+        String threadId = RUN + "-prepare-thread";
+        String turnId = RUN + "-prepare-turn";
+        String key = RUN + "-prepare-operation";
+        var thread = new com.arte.article.infrastructure.ArticleCanvasAiStore.Thread(threadId, target, subject, "mindmap",
+                material.request().targetDraft().canvasDraftId(), 1, turnId, turnId, now);
+        var turn = new ArticleCanvasAi.Turn(turnId, threadId, null, material.id(), key, material.inputDigest(), null,
+                "SUBMITTING", "PENDING", null, null, null, 1, now);
+        scopeSql(target.scope(), """
+                INSERT INTO arte_article_canvas_ai_thread (id, tenant_id, workspace_id, article_id, subject_id, owner_key,
+                    body_json, branch_id, version, active_turn_id, updated_at)
+                VALUES (:id, :tenant, :workspace, :article, :subject, :owner, :body, '', 1, :turn, :created)
+                """).bind("id", threadId).bind("article", target.articleId()).bind("subject", subject).bind("owner", owner)
+                .bind("body", json.write(thread)).bind("turn", turnId).bind("created", now).then()
+                .then(scopeSql(target.scope(), """
+                        INSERT INTO arte_article_canvas_ai_turn (id, tenant_id, workspace_id, article_id, subject_id, owner_key,
+                            body_json, thread_id, material_id, operation_key, request_digest, execution_state, candidate_state, created_at)
+                        VALUES (:id, :tenant, :workspace, :article, :subject, :owner, :body, :thread, :material, :key, :digest, 'SUBMITTING', 'PENDING', :created)
+                        """).bind("id", turnId).bind("article", target.articleId()).bind("subject", subject).bind("owner", owner).bind("body", json.write(turn))
+                        .bind("thread", threadId).bind("material", material.id()).bind("key", key).bind("digest", turn.requestDigest()).bind("created", now).then())
+                .block(FIXTURE_DEADLINE);
+        var selected = history.pendingWork().filter(work -> turnId.equals(work.turnId())).single().block(DEADLINE);
+        assertEquals(0L, selected.fencing());
+        var claimed = Mono.zip(history.claimWork(selected), history.claimWork(selected)).block(DEADLINE);
+        assertNotEquals(claimed.getT1(), claimed.getT2());
+        var input = history.workerInput(selected).block(DEADLINE);
+        assertEquals(json.write(turn), json.write(input.turn()));
+        assertEquals(material, input.material());
+        assertFalse(history.pendingWork().any(work -> turnId.equals(work.turnId())).block(DEADLINE));
+        history.releaseWork(selected).block(DEADLINE);
+        assertFalse(history.pendingWork().any(work -> turnId.equals(work.turnId())).block(DEADLINE));
+        db.sql("UPDATE arte_article_canvas_ai_turn SET next_attempt_at = :now WHERE id = :id").bind("now", now.minusSeconds(1)).bind("id", turnId)
+                .then().block(DEADLINE);
+        var successor = history.pendingWork().filter(work -> turnId.equals(work.turnId())).single().block(DEADLINE);
+        assertEquals(1L, successor.fencing());
+        assertTrue(history.claimWork(successor).block(DEADLINE));
+        history.releaseWork(selected).block(DEADLINE);
+        assertEquals(json.write(turn), json.write(history.workerInput(successor).block(DEADLINE).turn()));
+        assertEquals(ArticleErrorCode.OPERATION_PENDING,
+                assertThrows(ArticleFailure.class, () -> history.workerInput(selected).block(DEADLINE)).code());
+        history.releaseWork(successor).block(DEADLINE);
     }
 
     @Test

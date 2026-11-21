@@ -19,6 +19,7 @@ import com.arte.article.infrastructure.ArticleCanvasAiStore;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Material;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Work;
+import com.arte.article.infrastructure.ArticleCanvasAiStore.WorkerInput;
 import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.diagnostics.SafeExceptionDiagnostics;
@@ -101,7 +102,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     /**
-     * 画布 AI 历史查询与准备资料的响应式持久化。
+     * 画布 AI 历史查询、准备资料及后台工作项的响应式持久化。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 07:42 ✾
@@ -122,6 +123,16 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         Mono<ArticleAiContextAdapter.Excerpt> reference(TrustedActor actor, TargetRef target, ResourceVersionRef ref);
 
         Mono<Material> persistMaterial(TrustedActor actor, Material material);
+
+        Flux<Work> pendingWork();
+
+        Mono<Boolean> claimWork(Work work);
+
+        Mono<WorkerInput> workerInput(Work work);
+
+        Mono<TrustedActor> workerActor(ExecutionContext context);
+
+        Mono<Void> releaseWork(Work work);
     }
 
     private ReactiveHistory reactiveHistory;
@@ -971,29 +982,35 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         if (!running.compareAndSet(false, true)) {
             return;
         }
-        database(records::pending).flatMapMany(Flux::fromIterable).concatMap(work -> database(() -> records.claim(work)).flatMap(claimed -> {
-            if (!claimed) {
-                return Mono.empty();
-            }
-            return database(() -> records.operation(work.target(), work.subjectId(), work.operationKey()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)))
-                    .flatMap(turn -> database(() -> records.material(work.target(), work.subjectId(), turn.materialId()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)))
-                            .flatMap(material -> {
-                                Authentication auth = UsernamePasswordAuthenticationToken.authenticated(material.subjectName(), null, List.of());
-                                return contexts.prepare(auth, work.target().target(), turn.invocationId() == null || "CANCEL_REQUESTED".equals(turn.executionState()) ? CANVAS_RECOVERY : CANVAS_READ,
-                                        Duration.ofSeconds(25), material.request().budgetRef(), material.releaseRef(), aiKey(work.operationKey()), context -> {
-                                            if (!work.subjectId().equals(context.authorization().principal().subjectId())) {
-                                                return Mono.error(new ArticleFailure(ACCESS_DENIED));
-                                            }
-                                            return Mono.just(texts.actor(context));
-                                        }).flatMap(actor -> advance(actor, auth, work.target(), turn, work));
-                            }))
-                    .timeout(Duration.ofSeconds(25)).onErrorResume(failure -> Mono.empty())
-                    .then(database(() -> {
-                        records.release(work);
-                        return true;
-                    }));
-        })).doFinally(signal -> running.set(false)).subscribe(ignored -> {
+        var pending = reactiveHistory == null ? database(records::pending).flatMapMany(Flux::fromIterable) : reactiveHistory.pendingWork();
+        pending.concatMap(work -> {
+            var claim = reactiveHistory == null ? database(() -> records.claim(work)) : reactiveHistory.claimWork(work);
+            return claim.filter(Boolean::booleanValue).flatMap(claimed -> recover(work));
+        }, 1).doFinally(signal -> running.set(false)).subscribe(ignored -> {
         }, failure -> running.set(false));
+    }
+
+    private Mono<Void> recover(Work work) {
+        var input = reactiveHistory == null ? database(() -> {
+            Turn turn = records.operation(work.target(), work.subjectId(), work.operationKey()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+            Material material = records.material(work.target(), work.subjectId(), turn.materialId()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
+            return new WorkerInput(turn, material);
+        }) : reactiveHistory.workerInput(work);
+        return input.flatMap(fixed -> {
+            Turn turn = fixed.turn();
+            Material material = fixed.material();
+            Authentication auth = UsernamePasswordAuthenticationToken.authenticated(material.subjectName(), null, List.of());
+            return contexts.prepare(auth, work.target().target(), turn.invocationId() == null || "CANCEL_REQUESTED".equals(turn.executionState()) ? CANVAS_RECOVERY : CANVAS_READ,
+                            Duration.ofSeconds(25), material.request().budgetRef(), material.releaseRef(), aiKey(work.operationKey()), context -> {
+                                if (!work.subjectId().equals(context.authorization().principal().subjectId())) {
+                                    return Mono.error(new ArticleFailure(ACCESS_DENIED));
+                                }
+                                return reactiveHistory == null ? database(() -> texts.actor(context)) : reactiveHistory.workerActor(context);
+                            }).flatMap(actor -> advance(actor, auth, work.target(), turn, work));
+        }).timeout(Duration.ofSeconds(25)).onErrorResume(failure -> Mono.empty()).then(Mono.defer(() -> {
+            if (reactiveHistory != null) return reactiveHistory.releaseWork(work);
+            return Mono.fromRunnable(() -> records.release(work)).subscribeOn(Schedulers.boundedElastic()).then();
+        }));
     }
 
     @Override

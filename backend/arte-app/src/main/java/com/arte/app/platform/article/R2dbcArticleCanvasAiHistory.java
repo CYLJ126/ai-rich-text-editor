@@ -1,5 +1,6 @@
 package com.arte.app.platform.article;
 
+import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
@@ -17,6 +18,8 @@ import com.arte.article.infrastructure.ArticleCanvasAiStore;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Material;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Thread;
+import com.arte.article.infrastructure.ArticleCanvasAiStore.Work;
+import com.arte.article.infrastructure.ArticleCanvasAiStore.WorkerInput;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
@@ -47,6 +50,7 @@ import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_CANDIDATE_EXP
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.OPERATION_PENDING;
 
 /**
  * 响应式读取画布 AI 历史及保存准备资料，校验文章和稳定主体归属。
@@ -58,6 +62,12 @@ import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled", "arte.ai-new.enabled",
         "arte.ai-new-execution.enabled", "arte.ai-new-action.enabled"}, havingValue = "true")
 public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
+    private static final String DUE = """
+            (execution_state IN ('SUBMITTING', 'QUEUED', 'RUNNING', 'CANCEL_REQUESTED', 'UNKNOWN')
+              OR (execution_state = 'SUCCEEDED' AND candidate_state = 'VALIDATING'))
+            AND (next_attempt_at IS NULL OR next_attempt_at <= :now)
+            AND (lease_until IS NULL OR lease_until <= :now)
+            """;
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -193,6 +203,72 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
         return query.bind("id", material.id()).bind("body", body).bind("expiry", material.expiresAt())
                 .fetch().rowsUpdated().filter(count -> count == 1)
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(IDEMPOTENCY_CONFLICT))).thenReturn(material);
+    }
+
+    @Override
+    public Flux<Work> pendingWork() {
+        return Flux.defer(() -> database.sql("""
+                        SELECT t.id, t.subject_id, t.operation_key, t.fencing, m.body_json
+                        FROM arte_article_canvas_ai_turn t JOIN arte_article_canvas_ai_material m ON m.id = t.material_id
+                        WHERE
+                        """ + DUE + " ORDER BY t.created_at LIMIT 20").bind("now", clock.instant())
+                .map((row, metadata) -> Tuples.of(row.get("id", String.class), row.get("subject_id", String.class),
+                        row.get("operation_key", String.class), row.get("fencing", Long.class), row.get("body_json", String.class)))
+                .all().publishOn(Schedulers.boundedElastic()).map(row -> new Work(row.getT1(), row.getT2(),
+                        ArticleCanvasAiStore.decodeMaterial(row.getT5()).request().target(), row.getT3(), row.getT4())));
+    }
+
+    @Override
+    public Mono<Boolean> claimWork(Work work) {
+        return transactions.required(() -> {
+            var now = clock.instant();
+            return work(work, """
+                    UPDATE arte_article_canvas_ai_turn t SET lease_until = :until, fencing = fencing + 1
+                    WHERE t.tenant_id = :tenant AND t.workspace_id = :space AND t.article_id = :article
+                      AND t.subject_id = :subject AND t.owner_key = :owner AND t.id = :id AND t.operation_key = :key
+                      AND t.fencing = :fence AND
+                    """ + DUE).bind("fence", work.fencing()).bind("now", now).bind("until", now.plusSeconds(30))
+                    .fetch().rowsUpdated().map(count -> count == 1);
+        });
+    }
+
+    @Override
+    public Mono<WorkerInput> workerInput(Work work) {
+        return Mono.defer(() -> work(work, """
+                        SELECT t.body_json AS turn_body, m.body_json AS material_body
+                        FROM arte_article_canvas_ai_turn t JOIN arte_article_canvas_ai_material m ON m.id = t.material_id
+                        WHERE t.tenant_id = :tenant AND t.workspace_id = :space AND t.article_id = :article
+                          AND t.subject_id = :subject AND t.owner_key = :owner AND t.id = :id AND t.operation_key = :key
+                          AND t.fencing = :fence AND t.lease_until > :now
+                        """).bind("fence", work.fencing() + 1).bind("now", clock.instant())
+                .map((row, metadata) -> Tuples.of(row.get("turn_body", String.class), row.get("material_body", String.class))).one()
+                .publishOn(Schedulers.boundedElastic()).map(row -> new WorkerInput(ArticleCanvasAiStore.decodeTurn(row.getT1()),
+                        ArticleCanvasAiStore.decodeMaterial(row.getT2())))
+                .filter(input -> work.turnId().equals(input.turn().id()) && work.operationKey().equals(input.turn().operationKey())
+                        && input.turn().materialId().equals(input.material().id()) && work.subjectId().equals(input.material().subjectId())
+                        && work.target().equals(input.material().request().target()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(OPERATION_PENDING))));
+    }
+
+    @Override
+    public Mono<TrustedActor> workerActor(ExecutionContext context) {
+        var expected = context.authorization().principal();
+        return transactions.readOnly(() -> identities.findExecutionActorInSnapshot(expected.subjectId()).map(current -> current.actor())
+                .filter(actor -> expected.sameIdentityAs(actor.principal()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED))));
+    }
+
+    @Override
+    public Mono<Void> releaseWork(Work work) {
+        return transactions.required(() -> work(work, """
+                UPDATE arte_article_canvas_ai_turn t SET lease_until = NULL, next_attempt_at = :retry
+                WHERE t.tenant_id = :tenant AND t.workspace_id = :space AND t.article_id = :article
+                  AND t.subject_id = :subject AND t.owner_key = :owner AND t.id = :id AND t.operation_key = :key AND t.fencing = :fence
+                """).bind("fence", work.fencing() + 1).bind("retry", clock.instant().plusSeconds(3)).then());
+    }
+
+    private DatabaseClient.GenericExecuteSpec work(Work work, String sql) {
+        return owned(work.target(), work.subjectId(), sql).bind("id", work.turnId()).bind("key", work.operationKey());
     }
 
     private Mono<Void> verifySources(Principal principal, WorkspaceSnapshot snapshot, Material material) {
