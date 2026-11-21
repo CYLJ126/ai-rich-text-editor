@@ -11,20 +11,18 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import reactor.core.scheduler.Scheduler;
 
 import java.time.Clock;
 
 /**
- * 模型执行 ACL 装配
+ * 模型执行 ACL 的 JDBC 对照装配
  * <p>
  * 原始资源描述提供者仍独立于执行门控，避免授权图循环。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/31 12:00 ✾
  */
-@Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class PlatformModelAclConfiguration {
 

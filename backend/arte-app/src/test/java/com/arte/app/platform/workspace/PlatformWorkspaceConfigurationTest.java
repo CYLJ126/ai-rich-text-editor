@@ -1,21 +1,16 @@
 package com.arte.app.platform.workspace;
 
-import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.web.controller.platform.MembershipGovernanceController;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.workspace.*;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.*;
-import com.arte.core.spi.workspace.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import java.time.Clock;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 
 class PlatformWorkspaceConfigurationTest {
@@ -65,8 +60,8 @@ class PlatformWorkspaceConfigurationTest {
                     assertTrue(context.getBeansOfType(WorkspacePreferenceService.class).isEmpty());
                     assertTrue(context.getBeansOfType(WorkspacePolicyService.class).isEmpty());
                     assertTrue(context.getBeansOfType(ScopeResolver.class).isEmpty());
-                    assertEquals(1, context.getBeansOfType(AuthorizationService.class).size());
-                    assertEquals(1, context.getBeansOfType(WorkspaceWriteGuard.class).size());
+                    assertTrue(context.getBeansOfType(AuthorizationService.class).isEmpty());
+                    assertTrue(context.getBeansOfType(WorkspaceWriteGuard.class).isEmpty());
                     assertTrue(context.getBeansOfType(com.arte.core.api.platform.CommandReceiptQueryService.class).isEmpty());
                     assertEquals(1, context.getBeansOfType(ReactiveWorkspaceOperations.class).size());
                     assertEquals(java.time.ZoneOffset.UTC, context.getBean("platformWorkspaceClock", Clock.class).getZone());
@@ -87,8 +82,7 @@ class PlatformWorkspaceConfigurationTest {
     }
 
     private ApplicationContextRunner dependencies() {
-        return runner.withBean(RbacIdentityProvider.class, () -> mock(RbacIdentityProvider.class))
-                .withBean(R2dbcTenantGovernanceService.class, () -> mock(R2dbcTenantGovernanceService.class))
+        return runner.withBean(R2dbcTenantGovernanceService.class, () -> mock(R2dbcTenantGovernanceService.class))
                 .withBean(R2dbcWorkspaceDirectoryService.class, () -> mock(R2dbcWorkspaceDirectoryService.class))
                 .withBean(R2dbcWorkspaceWriteService.class, () -> mock(R2dbcWorkspaceWriteService.class))
                 .withBean(R2dbcWorkspaceClosureService.class, () -> mock(R2dbcWorkspaceClosureService.class))
@@ -97,22 +91,6 @@ class PlatformWorkspaceConfigurationTest {
                 .withBean(R2dbcPersonalWorkspaceService.class, () -> mock(R2dbcPersonalWorkspaceService.class))
                 .withBean(R2dbcWorkspacePolicyService.class, () -> mock(R2dbcWorkspacePolicyService.class))
                 .withBean(com.arte.app.platform.persistence.PlatformJson.class, com.arte.app.platform.persistence.PlatformJson::new)
-                .withBean("appDataSource", javax.sql.DataSource.class, () -> mock(javax.sql.DataSource.class, RETURNS_DEEP_STUBS))
-                .withBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> mock(JdbcTransactionRunner.class))
-                .withBean(com.arte.core.spi.access.ResourceGrantStore.class, () -> mock(com.arte.core.spi.access.ResourceGrantStore.class))
-                .withBean(TenantStore.class, () -> mock(TenantStore.class))
-                .withBean(WorkspaceStore.class, () -> mock(WorkspaceStore.class))
-                .withBean(TenantMembershipStore.class, () -> mock(TenantMembershipStore.class))
-                .withBean(WorkspaceMembershipStore.class, () -> mock(WorkspaceMembershipStore.class))
-                .withBean(PersonalTenantPolicyTemplateStore.class, () -> mock(PersonalTenantPolicyTemplateStore.class))
-                .withBean(PolicyStore.class, () -> mock(PolicyStore.class))
-                .withBean(PreferenceStore.class, () -> mock(PreferenceStore.class))
-                .withBean(CommandReceiptStore.class, () -> mock(CommandReceiptStore.class))
-                .withBean(JdbcOutboxStore.class, () -> mock(JdbcOutboxStore.class))
-                .withBean(AuditSink.class, () -> mock(AuditSink.class))
-                .withBean(PlatformIdGenerator.class, () -> () -> java.util.UUID.randomUUID().toString())
-                .withBean(WorkspaceAccessFactsStore.class, () -> mock(WorkspaceAccessFactsStore.class))
-                .withBean(PlatformPersistenceExecutor.class, () -> mock(PlatformPersistenceExecutor.class))
                 .withBean(com.arte.app.platform.persistence.WorkspaceCursorStore.class,
                         () -> mock(com.arte.app.platform.persistence.WorkspaceCursorStore.class));
     }

@@ -12,7 +12,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import reactor.core.scheduler.Scheduler;
 
 import javax.sql.DataSource;
@@ -26,7 +25,6 @@ import java.time.Clock;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/08 17:30 ✾
  */
-@Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class PlatformBudgetReconciliationConfiguration {
 

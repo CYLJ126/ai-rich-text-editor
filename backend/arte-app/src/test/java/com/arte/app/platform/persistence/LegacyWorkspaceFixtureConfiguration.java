@@ -6,7 +6,9 @@ import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.platform.workspace.PlatformWorkspaceProperties;
 import com.arte.app.platform.workspace.TenantGovernanceProperties;
 import com.arte.core.api.workspace.*;
+import com.arte.core.application.access.DefaultActionRegistry;
 import com.arte.core.application.access.DefaultAuthorizationService;
+import com.arte.core.application.access.DefaultWorkspaceWriteGuard;
 import com.arte.core.application.access.DefaultResourceAccessService;
 import com.arte.core.application.platform.CurrentPrincipalResolver;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -18,6 +20,7 @@ import com.arte.core.application.workspace.WorkspaceMutationEffects;
 import com.arte.core.spi.access.DomainAccessConditionProvider;
 import com.arte.core.spi.access.ResourceDescriptorProvider;
 import com.arte.core.spi.access.ResourceGrantStore;
+import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
 import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ObjectProvider;
@@ -37,6 +40,59 @@ import java.util.List;
  */
 @Configuration(proxyBeanMethods = false)
 class LegacyWorkspaceFixtureConfiguration {
+    @Bean(defaultCandidate = false)
+    DefaultWorkspacePolicies legacyWorkspacePolicies(PersonalTenantPolicyTemplateStore templates) {
+        return new DefaultWorkspacePolicies(templates);
+    }
+
+    @Bean
+    WorkspaceAccessSupport platformWorkspaceAccessSupport(IdentityProvider identity,
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
+            TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
+            WorkspaceMembershipStore workspaceMembers, PolicyStore policies, PreferenceStore preferences,
+            @Qualifier("platformWorkspaceClock") Clock clock, WorkspaceAccessFactsStore facts) {
+        return new WorkspaceAccessSupport(new CurrentPrincipalResolver(identity), tenants, workspaces, tenantMembers,
+                workspaceMembers, policies, preferences, clock, transactions, facts);
+    }
+
+    @Bean
+    WorkspaceGovernanceLocks platformWorkspaceGovernanceLocks(
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
+            TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
+            WorkspaceMembershipStore workspaceMembers, PreferenceStore preferences) {
+        return new WorkspaceGovernanceLocks(transactions, tenants, workspaces, tenantMembers, workspaceMembers, preferences);
+    }
+
+    @Bean
+    DefaultAuthorizationService platformAuthorizationService(WorkspaceAccessSupport access,
+            ResourceGrantStore grants, List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions,
+            RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource dataSource,
+            @Qualifier("platformWorkspaceClock") Clock clock) {
+        RbacToolPermissionReader permissions = new RbacToolPermissionReader(dataSource);
+        TenantUpdatePolicy update = (actor, tenantId, current) -> {
+            String subject = actor.principal().subjectId();
+            return (current ? identities.currentSubjectName(subject) : identities.subjectName(subject))
+                    .map(name -> (current ? permissions.current(name) : permissions.snapshot(name)).contains("EnvironmentTenants:update"))
+                    .orElse(false);
+        };
+        return new DefaultAuthorizationService(access, DefaultActionRegistry.standard(), clock, grants, descriptors, conditions, update);
+    }
+
+    @Bean
+    WorkspaceWriteGuard workspaceWriteGuard(IdentityProvider identity, WorkspaceGovernanceLocks locks,
+            DefaultAuthorizationService authorization, @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions) {
+        return new DefaultWorkspaceWriteGuard(transactions, new CurrentPrincipalResolver(identity), locks, authorization, true);
+    }
+
+    /**
+     * 复用当前会话核验与有界数据库调度，供公共资源及模型 HTTP 使用。
+     */
+    @Bean
+    com.arte.app.platform.identity.PlatformAuthenticatedExecutor platformAuthenticatedExecutor(
+            RbacIdentityProvider identities, PlatformPersistenceExecutor executor) {
+        return new com.arte.app.platform.identity.PlatformAuthenticatedExecutor(identities, executor);
+    }
+
     @Bean
     DefaultResourceAccessService platformResourceAccessService(ResourceGrantStore grants,
             List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions,
@@ -57,7 +113,7 @@ class LegacyWorkspaceFixtureConfiguration {
                                                        WorkspaceMembershipStore workspaceMembers, PolicyStore policies, PreferenceStore preferences,
                                                        CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
                                                        @Qualifier("platformWorkspaceClock") Clock clock,
-                                                       @Qualifier("platformWorkspacePolicies") DefaultWorkspacePolicies defaults,
+                                                       @Qualifier("legacyWorkspacePolicies") DefaultWorkspacePolicies defaults,
                                                        WorkspaceAccessFactsStore facts, java.util.List<WorkspaceProvisioningParticipant> provisioning,
                                                        PlatformWorkspaceProperties properties,
                                                        com.arte.core.spi.access.ResourceGrantStore grants,

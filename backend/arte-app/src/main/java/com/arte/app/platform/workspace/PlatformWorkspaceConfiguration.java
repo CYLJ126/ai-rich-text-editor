@@ -1,24 +1,9 @@
 package com.arte.app.platform.workspace;
 
-import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.platform.persistence.WorkspaceCursorStore;
-import com.arte.core.application.access.DefaultActionRegistry;
-import com.arte.core.application.access.DefaultAuthorizationService;
-import com.arte.core.application.access.DefaultWorkspaceWriteGuard;
-import com.arte.core.application.platform.CurrentPrincipalResolver;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
-import com.arte.core.application.workspace.WorkspaceAccessSupport;
-import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
-import com.arte.core.spi.access.DomainAccessConditionProvider;
-import com.arte.core.spi.access.ResourceDescriptorProvider;
-import com.arte.core.spi.access.ResourceGrantStore;
-import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.*;
-import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -26,9 +11,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
-import javax.sql.DataSource;
 import java.time.Clock;
-import java.util.List;
 
 /**
  * 公共应用服务装配
@@ -62,16 +45,9 @@ public class PlatformWorkspaceConfiguration {
         return Clock.systemUTC();
     }
 
-    /**
-     * 装配租户和空间的初始政策工厂。
-     * 新建个人租户时读取当前数据库模板，新建空间时继承所属租户政策；模板不在启动时缓存。
-     *
-     * @param templates 版本化个人租户政策模板存储
-     * @return 初始政策工厂
-     */
     @Bean
-    DefaultWorkspacePolicies platformWorkspacePolicies(PersonalTenantPolicyTemplateStore templates) {
-        return new DefaultWorkspacePolicies(templates);
+    DefaultWorkspacePolicies platformWorkspacePolicies() {
+        return DefaultWorkspacePolicies.conservativePersonalDefaults();
     }
 
     public static OrganizationTenantPolicyTemplate organizationTemplate(TenantGovernanceProperties configuration, PlatformJson json) {
@@ -86,45 +62,6 @@ public class PlatformWorkspaceConfiguration {
                     .warn("Organization creation is disabled because the configured policy template is invalid");
             return null;
         }
-    }
-
-    @Bean
-    WorkspaceAccessSupport platformWorkspaceAccessSupport(IdentityProvider identity,
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
-            TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
-            WorkspaceMembershipStore workspaceMembers, PolicyStore policies, PreferenceStore preferences,
-            @Qualifier("platformWorkspaceClock") Clock clock, WorkspaceAccessFactsStore facts) {
-        return new WorkspaceAccessSupport(new CurrentPrincipalResolver(identity), tenants, workspaces, tenantMembers,
-                workspaceMembers, policies, preferences, clock, transactions, facts);
-    }
-
-    @Bean
-    WorkspaceGovernanceLocks platformWorkspaceGovernanceLocks(
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
-            TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
-            WorkspaceMembershipStore workspaceMembers, PreferenceStore preferences) {
-        return new WorkspaceGovernanceLocks(transactions, tenants, workspaces, tenantMembers, workspaceMembers, preferences);
-    }
-
-    @Bean
-    DefaultAuthorizationService platformAuthorizationService(WorkspaceAccessSupport access,
-            ResourceGrantStore grants, List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions,
-            RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource dataSource,
-            @Qualifier("platformWorkspaceClock") Clock clock) {
-        RbacToolPermissionReader permissions = new RbacToolPermissionReader(dataSource);
-        TenantUpdatePolicy update = (actor, tenantId, current) -> {
-            String subject = actor.principal().subjectId();
-            return (current ? identities.currentSubjectName(subject) : identities.subjectName(subject))
-                    .map(name -> (current ? permissions.current(name) : permissions.snapshot(name)).contains(UPDATE_TENANT_PERMISSION))
-                    .orElse(false);
-        };
-        return new DefaultAuthorizationService(access, DefaultActionRegistry.standard(), clock, grants, descriptors, conditions, update);
-    }
-
-    @Bean
-    WorkspaceWriteGuard workspaceWriteGuard(IdentityProvider identity, WorkspaceGovernanceLocks locks,
-            DefaultAuthorizationService authorization, @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions) {
-        return new DefaultWorkspaceWriteGuard(transactions, new CurrentPrincipalResolver(identity), locks, authorization, true);
     }
 
     /**
@@ -178,14 +115,4 @@ public class PlatformWorkspaceConfiguration {
         return new ReactiveWorkspaceOperations(personal, tenants, directory, policies, browser,
                 writes, lifecycle, acceptance, membership);
     }
-
-    /**
-     * 复用当前会话核验与有界数据库调度，供公共资源及模型 HTTP 使用。
-     */
-    @Bean
-    com.arte.app.platform.identity.PlatformAuthenticatedExecutor platformAuthenticatedExecutor(
-            RbacIdentityProvider identities, PlatformPersistenceExecutor executor) {
-        return new com.arte.app.platform.identity.PlatformAuthenticatedExecutor(identities, executor);
-    }
-
 }
