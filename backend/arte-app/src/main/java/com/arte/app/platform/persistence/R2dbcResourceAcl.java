@@ -84,11 +84,16 @@ public final class R2dbcResourceAcl {
 
     public Mono<AccessDecision> checkInSnapshot(ResourceDescriptor descriptor, WorkspaceSnapshot snapshot, Action action,
                                                 AccessReasonEnum domain) {
-        return access(descriptor, false).switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "resource-acl")))
+        return check(descriptor, snapshot, action, domain, false);
+    }
+
+    public Mono<AccessDecision> check(ResourceDescriptor descriptor, WorkspaceSnapshot snapshot, Action action,
+                                      AccessReasonEnum domain, boolean lock) {
+        return access(descriptor, lock).switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "resource-acl")))
                 .flatMap(root -> {
                     var policy = ResourceAclSupport.policy(action, snapshot, false);
                     if (policy != AccessReasonEnum.ALLOWED) return Mono.just(decision(snapshot, descriptor, root, policy, clock.instant()));
-                    return grants(descriptor.resource(), false).map(grants -> {
+                    return grants(descriptor.resource(), lock).map(grants -> {
                         var now = clock.instant();
                         boolean allowed = grants.stream().anyMatch(grant -> action.equals(grant.action())
                                 && grant.source() != GrantSourceEnum.COLLECTION && ResourceAclSupport.matches(grant, root, snapshot, now));

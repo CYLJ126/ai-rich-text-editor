@@ -53,7 +53,8 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RECONCIL
  * @since 2026/11/21 02:21 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "platform.identity.enabled",
+        "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public final class R2dbcAiAdmissionPreparation {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

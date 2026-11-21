@@ -11312,6 +11312,94 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void assistantManagementCreatesAclAndReplaysCurrentAuthorization() {
+        var clock = Clock.systemUTC();
+        var json = new PlatformJson();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var auth = authentication(actorCreatedAt, "user:list");
+        var subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
+        var scope = new Scope(RUN + "-assistant-mgmt-tenant", RUN + "-assistant-mgmt-space");
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        var service = new com.arte.app.platform.assistant.R2dbcAssistantManagement(db, transactions, identities, json,
+                receipts, context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), clock,
+                new StaticListableBeanFactory().getBeanProvider(R2dbcAssistantTrialStore.class));
+        var resourceType = com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;
+        var policy = json.write(new PolicyRules(Set.of(resourceType), Map.of(), false, false,
+                Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of()));
+        var meta = new CommandMeta(RUN + "-new-assistant", RUN);
+        var content = new Content("Draft name", "Fixture description", "Apply the instruction", "Provide text", List.of("Example"));
+        var updated = new Content("Updated name", content.description(), content.systemInstruction(), content.expectedOutput(), content.examplePrompts());
+        try {
+            seedRenameWorkspace(scope, subject, json)
+                    .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
+                            .bind("rules", policy).bind("tenant", scope.tenantId()).then())
+                    .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                            .bind("rules", policy).then()).block(FIXTURE_DEADLINE);
+            assertTrue(service.capabilities(auth, scope, null).block(DEADLINE).canCreate());
+            assertEquals("assistant rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.create(auth, scope, content, meta).then(Mono.error(new IllegalStateException("assistant rollback"))))
+                    .block(DEADLINE)).getMessage());
+            assertEquals(0L, countOrganizationRows("arte_ai_assistant_resource", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_resource_access", "tenant_id", scope.tenantId()));
+            assertEquals(0L, countOrganizationRows("arte_platform_command", "actor_id", subject));
+
+            var created = service.create(auth, scope, content, meta).block(DEADLINE);
+            String id = created.value().assistantId();
+            var replay = service.create(auth, scope, content, meta).block(DEADLINE);
+            assertEquals(created.value(), replay.value());
+            assertEquals(created.operationId(), replay.operationId());
+            assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
+            assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class,
+                    () -> service.create(auth, scope, updated, meta).block(DEADLINE)).getCode());
+            assertTrue(service.capabilities(auth, scope, id).block(DEADLINE).canTrial());
+            var key = PlatformJson.resourceKey(new ResourceRef(scope.tenantId(), resourceType, id));
+            assertEquals(7L, countOrganizationRows("arte_platform_resource_grant", "resource_key", key));
+            assertEquals(2L, countOrganizationRows("arte_platform_command", "actor_id", subject));
+            assertEquals(2L, countOrganizationRows("arte_platform_audit", "actor_subject_id", subject));
+
+            var changed = service.saveDraft(auth, scope, id, 1, updated, new CommandMeta(RUN + "-save-assistant", RUN)).block(DEADLINE);
+            assertEquals(1L, changed.value().resourceVersion());
+            assertEquals(2L, changed.value().draftRevision());
+            assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () ->
+                    service.saveDraft(auth, scope, id, 1, updated, new CommandMeta(RUN + "-stale-draft", RUN)).block(DEADLINE)).getCode());
+            assertEquals(updated, service.get(auth, scope, id).block(DEADLINE).draft().content());
+
+            var copy = service.copy(auth, scope, id, null, 2L, new CommandMeta(RUN + "-copy-assistant", RUN)).block(DEADLINE);
+            assertEquals(updated, service.get(auth, scope, copy.value().assistantId()).block(DEADLINE).draft().content());
+            var page = service.managed(auth, scope, null, "updated", 1).block(DEADLINE);
+            assertEquals(1, page.items().size());
+            assertNotNull(page.nextCursor());
+            assertEquals(1, service.managed(auth, scope, page.nextCursor(), "updated", 1).block(DEADLINE).items().size());
+            assertTrue(service.usable(auth, scope, null, null, 10).block(DEADLINE).items().isEmpty());
+            assertTrue(service.versions(auth, scope, id, 0, 10).block(DEADLINE).items().isEmpty());
+
+            var stopped = service.disable(auth, scope, id, 1, new CommandMeta(RUN + "-disable-assistant", RUN)).block(DEADLINE);
+            assertEquals(2L, stopped.value().resourceVersion());
+            assertFalse(service.capabilities(auth, scope, id).block(DEADLINE).canTrial());
+            assertEquals(com.arte.ainew.pojo.assistant.Assistants.State.DISABLED, service.get(auth, scope, id).block(DEADLINE).resource().state());
+            db.sql("""
+                    DELETE FROM arte_platform_resource_grant WHERE resource_key = :key
+                       AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) = :action
+                    """).bind("key", key).bind("action", PlatformActions.ASSISTANT_READ.value()).then().block(DEADLINE);
+            assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class,
+                    () -> service.create(auth, scope, content, meta).block(DEADLINE)).getCode());
+        } finally {
+            db.sql("""
+                    DELETE FROM arte_platform_resource_grant WHERE resource_key IN
+                      (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
+                    """).bind("tenant", scope.tenantId()).then()
+                    .then(db.sql("DELETE FROM arte_platform_resource_access WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
+                    .then(db.sql("""
+                            DELETE FROM arte_ai_assistant_draft WHERE assistant_id IN
+                              (SELECT assistant_id FROM arte_ai_assistant_resource WHERE tenant_id = :tenant)
+                            """).bind("tenant", scope.tenantId()).then())
+                    .then(db.sql("DELETE FROM arte_ai_assistant_resource WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then())
+                    .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
     void assistantTrialFreezesDraftSnapshotAndIdempotencyInTheSameTransaction() {
         var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()),
                 List::of, Clock.systemUTC());
@@ -11348,12 +11436,17 @@ class R2dbcMySqlIT {
         var acl = new ResourceAccess(ref, new ResourceOwnership(ResourceOwnershipTypeEnum.WORKSPACE, scope.tenantId(), scope.workspaceId()),
                 ResourceVisibilityEnum.EXPLICIT, 0);
         var clock = Clock.systemUTC();
+        var manager = new com.arte.app.platform.assistant.R2dbcAssistantManagement(db, transactions, identities, json,
+                new R2dbcCommandReceiptStore(db, transactions, json), R2dbcMySqlIT.context.getBean(PublicOutboxStore.class),
+                () -> UUID.randomUUID().toString(), clock,
+                new StaticListableBeanFactory(Map.of("trials", store)).getBeanProvider(R2dbcAssistantTrialStore.class));
         var assistantAcl = new com.arte.app.platform.assistant.R2dbcAssistantAclOperations(db, identities, transactions, json,
                 new R2dbcCommandReceiptStore(db, transactions, json), R2dbcMySqlIT.context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString(), clock);
         var accessStore = new R2dbcWorkspaceAccessStore(db, transactions, json, clock);
         var permits = List.of(com.arte.core.constant.platform.PlatformActions.ASSISTANT_EDIT,
-                com.arte.core.constant.platform.PlatformActions.ASSISTANT_USE, com.arte.core.constant.platform.PlatformActions.ASSISTANT_READ);
+                com.arte.core.constant.platform.PlatformActions.ASSISTANT_USE, com.arte.core.constant.platform.PlatformActions.ASSISTANT_READ,
+                com.arte.core.constant.platform.PlatformActions.ASSISTANT_PUBLISH);
         String useGrantId = UUID.randomUUID().toString();
         var aclAuth = authentication(actorCreatedAt, "user:list");
         var revoke = new com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant(new CommandMeta(RUN + "-revoke-trial-use", RUN),
@@ -11376,6 +11469,13 @@ class R2dbcMySqlIT {
         var configured = new Conversation(RUN + "-assistant-bound-chat", owner, "助手会话", 0, profile, List.of(), Conversation.State.ACTIVE, now, now);
         String conversationOperation = RUN + "-assistant-bound-operation";
         String conversationDigest = CanonicalJson.sha256(conversationOperation);
+        var trialRequest = new InvocationRequest<>(new DefinitionRef("capability", RUN, "1"), snapshot.modelBinding(),
+                CapabilityDescriptor.Kind.GENERATION, new GenerationRequest(messages, new GenerationOptions(64, null, null, List.of()),
+                List.of(), new GenerationRequest.TextOutput()), new ExecutionOptions(context.deadline(), 1, 4096, 0, 0), context);
+        var result = new ResultRef(RUN + "-assistant-trial-result", "generation-result", 1, "1".repeat(64), false);
+        var succeeded = new Invocation(trialRequest, "2".repeat(64), null, snapshot.snapshotId(), null, Invocation.State.SUCCEEDED,
+                3, RUN + "-assistant-trial-attempt", result, null, now, now);
+        var publishMeta = new CommandMeta(RUN + "-publish-tested-assistant", RUN);
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 seedRenameWorkspace(scope, principal.subjectId(), json)
                         .then(scopeSql(scope, """
@@ -11421,16 +11521,21 @@ class R2dbcMySqlIT {
                                 assertNull(second.nextCursor());
                             });
                         }).switchIfEmpty(Mono.error(new AssertionError("Trial history page was not returned")))
+                        .then(executionAccess.requireEligible(context, snapshot))
                         .then(db.sql("""
-                                INSERT INTO arte_ai_assistant_release (assistant_id, release_version, source_draft_revision, trial_id,
-                                    schema_version, content_digest, published_by, published_at, display_name, description, system_instruction,
-                                    expected_output, example_prompts)
-                                VALUES (:id, 1, 1, :trial, 1, :digest, :subject, UTC_TIMESTAMP(6), :name, :description, :instruction, :output, :prompts)
-                                """).bind("id", assistant).bind("trial", trial).bind("digest", source.contentDigest()).bind("subject", owner.subjectId())
-                                .bind("name", content.displayName()).bind("description", content.description()).bind("instruction", content.systemInstruction())
-                                .bind("output", content.expectedOutput()).bind("prompts", json.write(content.examplePrompts())).then())
-                        .then(db.sql("UPDATE arte_ai_assistant_resource SET state = 1, current_release_version = 1 WHERE assistant_id = :id")
-                                .bind("id", assistant).then())
+                                INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                                    next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :invocation, 1, 1, 0, 0, 0)
+                                """).bind("id", CanonicalJson.key(context.executionId())).bind("owner",
+                                CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                                .bind("invocation", codec.encode(succeeded)).then())
+                        .then(manager.publish(aclAuth, scope, assistant, 0, 1, trial, publishMeta)).flatMap(applied -> {
+                            assertEquals(profile, applied.value().chatProfile());
+                            assertEquals(1L, applied.resultVersion());
+                            return manager.publish(aclAuth, scope, assistant, 0, 1, trial, publishMeta).doOnNext(replayed -> {
+                                assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+                                assertEquals(applied.operationId(), replayed.operationId());
+                            });
+                        }).switchIfEmpty(Mono.error(new AssertionError("Assistant publish did not return a receipt")))
                         .then(store.conversationAssistant(context, profile)).flatMap(published -> {
                             assertEquals(profile, published.summary().chatProfile());
                             assertEquals(content.displayName(), published.summary().displayName());

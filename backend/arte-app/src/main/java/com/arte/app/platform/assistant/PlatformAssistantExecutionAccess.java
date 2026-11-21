@@ -147,6 +147,8 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
 
     @Override
     public Mono<Void> requireEligible(ExecutionContext context, ContextSnapshot snapshot) {
+        var trialStore = reactive.getIfAvailable();
+        if (trialStore != null) return trialStore.requireEligible(context, snapshot);
         return executor.inTransaction(() -> {
             requireCurrent(context, snapshot);
             return Boolean.TRUE;

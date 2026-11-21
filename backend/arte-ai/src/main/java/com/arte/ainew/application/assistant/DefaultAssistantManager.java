@@ -62,15 +62,15 @@ public final class DefaultAssistantManager implements AssistantManager {
 
     @Override
     public CommandReceipt<Receipt> create(TrustedActor actor, Scope scope, Content content, CommandMeta meta) {
-        validate(content, false);
-        return write(actor, scope, meta, "create", ASSISTANT_READ, fields(content),
+        requireValidDraft(content);
+        return write(actor, scope, meta, "create", ASSISTANT_READ, contentFields(content),
                 operation -> create(actor, scope, content, meta, operation));
     }
 
     @Override
     public CommandReceipt<Receipt> copy(TrustedActor actor, Scope scope, String sourceId, Long sourceVersion,
                                         Long sourceDraftRevision, CommandMeta meta) {
-        id(sourceId);
+        requireId(sourceId);
         check((sourceVersion == null) != (sourceDraftRevision == null), INVALID_ARGUMENT);
         long version = sourceVersion == null ? sourceDraftRevision : sourceVersion;
         check(version > 0, INVALID_ARGUMENT);
@@ -105,11 +105,11 @@ public final class DefaultAssistantManager implements AssistantManager {
     @Override
     public CommandReceipt<Receipt> saveDraft(TrustedActor actor, Scope scope, String id, long expectedRevision,
                                              Content content, CommandMeta meta) {
-        id(id);
+        requireId(id);
         check(expectedRevision > 0, INVALID_ARGUMENT);
-        validate(content, false);
+        requireValidDraft(content);
         var fields = new ArrayList<>(List.of(id, Long.toString(expectedRevision)));
-        fields.addAll(fields(content));
+        fields.addAll(contentFields(content));
         return write(actor, scope, meta, "save-draft", ASSISTANT_EDIT, fields, operation -> {
             var resource = current(scope, id);
             require(actor, resource, ASSISTANT_EDIT);
@@ -130,8 +130,8 @@ public final class DefaultAssistantManager implements AssistantManager {
     @Override
     public CommandReceipt<Receipt> publish(TrustedActor actor, Scope scope, String id, long expectedVersion,
                                            long expectedRevision, String trialId, CommandMeta meta) {
-        id(id);
-        id(trialId);
+        requireId(id);
+        requireId(trialId);
         check(expectedVersion >= 0 && expectedRevision > 0, INVALID_ARGUMENT);
         return write(actor, scope, meta, "publish", ASSISTANT_PUBLISH,
                 List.of(id, Long.toString(expectedVersion), Long.toString(expectedRevision), trialId), operation -> {
@@ -160,7 +160,7 @@ public final class DefaultAssistantManager implements AssistantManager {
 
     @Override
     public CommandReceipt<Receipt> disable(TrustedActor actor, Scope scope, String id, long expectedVersion, CommandMeta meta) {
-        id(id);
+        requireId(id);
         check(expectedVersion >= 0, INVALID_ARGUMENT);
         return write(actor, scope, meta, "disable", ASSISTANT_DISABLE, List.of(id, Long.toString(expectedVersion)), operation -> {
             var resource = current(scope, id);
@@ -226,7 +226,7 @@ public final class DefaultAssistantManager implements AssistantManager {
     private <T> Page<T> directory(TrustedActor actor, Scope scope, String afterId, String name, int limit, Action action,
                                   Function<Resource, T> project, Function<T, String> displayName) {
         pageSize(limit);
-        if (afterId != null) id(afterId);
+        if (afterId != null) requireId(afterId);
         String query = name == null ? "" : name.strip().toLowerCase(Locale.ROOT);
         check(query.codePointCount(0, query.length()) <= 80, INVALID_ARGUMENT);
         authorization.require(actor, DefaultAuthorizationService.workspaceRequest(scope, WORKSPACE_READ, "assistant-list"));
@@ -267,7 +267,7 @@ public final class DefaultAssistantManager implements AssistantManager {
     @Override
     public Release resolvePublished(TrustedActor actor, Scope scope, DefinitionRef profile, boolean newConversation) {
         check(profile != null && "chat-profile".equals(profile.type()), INVALID_ARGUMENT);
-        id(profile.id());
+        requireId(profile.id());
         long version = parseVersion(profile.version());
         check(version > 0, INVALID_ARGUMENT);
         return tx.required(() -> {
@@ -301,7 +301,7 @@ public final class DefaultAssistantManager implements AssistantManager {
     }
 
     private Resource current(Scope scope, String id) {
-        id(id);
+        requireId(id);
         return store.find(new ResourceRef(scope.tenantId(), ASSISTANT, id), true)
                 .filter(value -> value.scope().equals(scope)).orElseThrow(() -> error(NOT_FOUND));
     }
@@ -332,13 +332,17 @@ public final class DefaultAssistantManager implements AssistantManager {
     }
 
     public static String contentDigest(Content content) {
-        return DefaultCommandExecutor.digest(fields(content));
+        return DefaultCommandExecutor.digest(contentFields(content));
     }
 
-    private static List<String> fields(Content content) {
+    public static List<String> contentFields(Content content) {
         var values = new ArrayList<>(List.of(content.displayName(), content.description(), content.systemInstruction(), content.expectedOutput()));
         values.addAll(content.examplePrompts());
         return values;
+    }
+
+    public static void requireValidDraft(Content content) {
+        validate(content, false);
     }
 
     public static void requireComplete(Content content) {
@@ -360,7 +364,7 @@ public final class DefaultAssistantManager implements AssistantManager {
         check(text.codePointCount(0, text.length()) <= max && (!required || !text.isEmpty()), INVALID_ARGUMENT);
     }
 
-    private static void id(String id) {
+    public static void requireId(String id) {
         check(id != null && id.length() == 36, INVALID_ARGUMENT);
         try {
             check(UUID.fromString(id).toString().equals(id), INVALID_ARGUMENT);

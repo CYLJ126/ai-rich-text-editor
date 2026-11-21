@@ -3,10 +3,8 @@ package com.arte.app.platform.assistant;
 import com.arte.ainew.application.assistant.DefaultAssistantManager;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.pojo.assistant.Assistants.Content;
 import com.arte.ainew.pojo.assistant.Assistants.State;
-import com.arte.ainew.pojo.assistant.Assistants.Trial;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -77,7 +75,7 @@ public final class R2dbcAssistantDispatchAccess {
                             acl.allows(found, workspace, source.profile() == null ? List.of(ASSISTANT_EDIT, ASSISTANT_USE) : List.of(ASSISTANT_USE))
                                     .onErrorMap(PlatformException.class, failure -> unavailable())
                                     .flatMap(allowed -> !allowed ? Mono.error(unavailable()) : source.profile() == null
-                                            ? requireTrial(context, snapshot) : requireRelease(snapshot)));
+                                            ? R2dbcAssistantTrialStore.requireFrozenTrial(database, snapshots, context, snapshot) : requireRelease(snapshot)));
         }));
     }
 
@@ -99,21 +97,6 @@ public final class R2dbcAssistantDispatchAccess {
                             && source.displayName().equals(content.displayName())
                             && PlatformAssistantExecutionAccess.hasInstruction(snapshot, PlatformAssistantExecutionAccess.instruction(content));
                 }).one().filter(Boolean::booleanValue).switchIfEmpty(Mono.error(R2dbcAssistantDispatchAccess::unavailable)).then();
-    }
-
-    private Mono<Void> requireTrial(ExecutionContext context, ContextSnapshot snapshot) {
-        var source = snapshot.assistant();
-        return database.sql("""
-                SELECT draft_revision, actor_id, content_digest, context_snapshot_id, invocation_id
-                FROM arte_ai_assistant_trial WHERE assistant_id = :assistant AND trial_id = :trial FOR UPDATE
-                """).bind("assistant", source.assistantId()).bind("trial", source.trialId())
-                .map((row, metadata) -> new Trial(source.trialId(), source.assistantId(), row.get("draft_revision", Long.class),
-                        row.get("actor_id", String.class), row.get("content_digest", String.class),
-                        row.get("context_snapshot_id", String.class), row.get("invocation_id", String.class))).one()
-                .filter(trial -> trial.invocationId().equals(context.executionId()) && trial.actorId().equals(context.authorization().principal().subjectId()))
-                .flatMap(trial -> snapshots.findSnapshot(ExecutionOwners.from(context), trial.snapshotId())
-                        .filter(saved -> snapshot.equals(saved) && PlatformAssistantExecutionAccess.matches(trial, saved)))
-                .switchIfEmpty(Mono.error(R2dbcAssistantDispatchAccess::unavailable)).then();
     }
 
     private static AdmissionException unavailable() {

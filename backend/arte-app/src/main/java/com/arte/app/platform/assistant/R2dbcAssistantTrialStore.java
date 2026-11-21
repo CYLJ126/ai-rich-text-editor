@@ -116,6 +116,51 @@ public final class R2dbcAssistantTrialStore {
                 })))));
     }
 
+    Mono<Void> requireSucceeded(Scope scope, Trial trial) {
+        var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), trial.actorId());
+        return transactions.requireWritable().then(executions.lockInvocation(owner, trial.invocationId()))
+                .filter(invocation -> invocation.state() == com.arte.ainew.pojo.execution.Invocation.State.SUCCEEDED
+                        && invocation.conversation() == null && trial.snapshotId().equals(invocation.contextSnapshotId()))
+                .flatMap(invocation -> snapshots.findSnapshot(owner, trial.snapshotId()))
+                .filter(snapshot -> PlatformAssistantExecutionAccess.matches(trial, snapshot))
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, "assistant-trial"))).then();
+    }
+
+    public Mono<Void> requireEligible(ExecutionContext context, ContextSnapshot snapshot) {
+        var source = snapshot.assistant();
+        if (source.profile() != null) {
+            return resolvePublished(context, source.profile()).filter(prompt -> source.equals(prompt.source())
+                            && PlatformAssistantExecutionAccess.hasInstruction(snapshot, prompt.instruction()))
+                    .switchIfEmpty(Mono.error(R2dbcAssistantTrialStore::unavailable)).then();
+        }
+        return transactions.required(() -> workspace(context).flatMap(workspace -> resource(workspace, source.assistantId())
+                        .filter(resource -> !State.DISABLED.name().equals(resource.domainState()))
+                        .filterWhen(resource -> acl.allows(resource, workspace, List.of(ASSISTANT_EDIT, ASSISTANT_USE))
+                                .onErrorReturn(PlatformException.class, false)))
+                .switchIfEmpty(Mono.error(R2dbcAssistantTrialStore::unavailable))
+                .then(requireFrozenTrial(database, snapshots, context, snapshot)));
+    }
+
+    static Mono<Void> requireFrozenTrial(DatabaseClient database, ContextSnapshotReader snapshots,
+                                        ExecutionContext context, ContextSnapshot snapshot) {
+        var source = snapshot.assistant();
+        return database.sql("""
+                SELECT draft_revision, actor_id, content_digest, context_snapshot_id, invocation_id
+                FROM arte_ai_assistant_trial WHERE assistant_id = :assistant AND trial_id = :trial FOR UPDATE
+                """).bind("assistant", source.assistantId()).bind("trial", source.trialId())
+                .map((row, metadata) -> new Trial(source.trialId(), source.assistantId(), row.get("draft_revision", Long.class),
+                        row.get("actor_id", String.class), row.get("content_digest", String.class),
+                        row.get("context_snapshot_id", String.class), row.get("invocation_id", String.class))).one()
+                .filter(trial -> trial.invocationId().equals(context.executionId()) && trial.actorId().equals(context.authorization().principal().subjectId()))
+                .flatMap(trial -> snapshots.findSnapshot(ExecutionOwners.from(context), trial.snapshotId())
+                        .filter(saved -> snapshot.equals(saved) && PlatformAssistantExecutionAccess.matches(trial, saved)))
+                .switchIfEmpty(Mono.error(R2dbcAssistantTrialStore::unavailable)).then();
+    }
+
+    private static AdmissionException unavailable() {
+        return new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE);
+    }
+
     public Mono<Page<TrialHistory>> trialHistory(ExecutionContext context, String assistant, String after, int limit) {
         return transactions.required(() -> workspace(context).flatMap(workspace -> resource(workspace, assistant)
                 .flatMap(resource -> acl.allows(resource, workspace, List.of(ASSISTANT_READ)))

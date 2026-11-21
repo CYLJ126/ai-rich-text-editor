@@ -54,7 +54,8 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RECONCIL
  * @since 2026/11/19 22:06 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "platform.identity.enabled",
+        "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public final class R2dbcModelDispatchControl {
     private static final Set<String> EXECUTION_SCOPES = Set.of(INVOKE, CONVERSATION, READ, BUDGET_ADMIN);
     private static final Set<String> ADMISSION_SCOPES = Set.of(INVOKE, CONVERSATION, READ, BUDGET_ADMIN, RECONCILIATION);
