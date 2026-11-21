@@ -10577,7 +10577,7 @@ class R2dbcMySqlIT {
         var skills = new DefaultSkillRegistry(state, authorization, actions, bindings, clock);
         var workflow = new DefaultAutomationRuntime(state, authorization, bindings, catalog, actions, null, null, null,
                 clock, Duration.ofSeconds(60), false);
-        var legacy = new com.arte.ainew.infrastructure.automation.JdbcAutomationStore(R2dbcMySqlIT.context.getBean(DataSource.class));
+        var legacy = new com.arte.app.platform.automation.JdbcAutomationTestStore(R2dbcMySqlIT.context.getBean(DataSource.class));
         var draft = new WritingSkill.Draft(RUN + "-skill", 0, "草稿", "校验写作规范", "按固定来源写作", List.of(), List.of(),
                 action, capability, binding, "返回原文对应摘要");
         String ownerKey = CanonicalJson.digest(owner);

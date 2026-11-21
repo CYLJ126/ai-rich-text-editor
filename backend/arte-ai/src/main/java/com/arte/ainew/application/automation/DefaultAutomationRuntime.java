@@ -13,7 +13,6 @@ import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.infrastructure.automation.JdbcAutomationStore;
 import com.arte.ainew.pojo.automation.Automation.*;
 import com.arte.ainew.pojo.automation.WritingSkill;
 import com.arte.ainew.pojo.budget.Money;
@@ -29,13 +28,11 @@ import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Scheduler;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
-import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -58,31 +55,14 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
     private final ExecutionReceiptService receipts;
     private final ExecutionEventService events;
     private final ExecutionControl control;
-    private final BiFunction<ExecutionContext, String, Mono<Void>> requireWrite;
     private final Clock clock;
     private final Duration maxStepTimeout;
     private final boolean agentEnabled;
-
-    public DefaultAutomationRuntime(JdbcAutomationStore store, AdmissionAuthorization authorization, BindingManager bindings,
-                                    PublishedAiCatalog catalog, AiActionService actions, ExecutionReceiptService receipts,
-                                    ExecutionEventService events, ExecutionControl control, Scheduler scheduler, Clock clock,
-                                    Duration maxStepTimeout, boolean agentEnabled) {
-        this(store.reactive(scheduler), authorization, bindings, catalog, actions, receipts, events, control, clock, maxStepTimeout, agentEnabled,
-                (context, scope) -> Mono.fromRunnable(() -> authorization.requireInCurrentTransaction(context, scope)));
-    }
 
     public DefaultAutomationRuntime(AutomationStateStore store, AdmissionAuthorization authorization, BindingManager bindings,
                                     PublishedAiCatalog catalog, AiActionService actions, ExecutionReceiptService receipts,
                                     ExecutionEventService events, ExecutionControl control, Clock clock,
                                     Duration maxStepTimeout, boolean agentEnabled) {
-        this(store, authorization, bindings, catalog, actions, receipts, events, control, clock, maxStepTimeout, agentEnabled,
-                authorization::requireInReactiveTransaction);
-    }
-
-    private DefaultAutomationRuntime(AutomationStateStore store, AdmissionAuthorization authorization, BindingManager bindings,
-                                     PublishedAiCatalog catalog, AiActionService actions, ExecutionReceiptService receipts,
-                                     ExecutionEventService events, ExecutionControl control, Clock clock,
-                                     Duration maxStepTimeout, boolean agentEnabled, BiFunction<ExecutionContext, String, Mono<Void>> requireWrite) {
         this.store = store;
         this.authorization = authorization;
         this.bindings = bindings;
@@ -91,7 +71,6 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
         this.receipts = receipts;
         this.events = events;
         this.control = control;
-        this.requireWrite = requireWrite;
         this.clock = clock;
         this.maxStepTimeout = maxStepTimeout;
         this.agentEnabled = agentEnabled;
@@ -557,7 +536,7 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
     }
 
     private <T> Mono<T> mutate(ExecutionContext context, String scope, Supplier<Mono<T>> work) {
-        return store.required(() -> requireWrite.apply(context, scope).then(Mono.defer(work)));
+        return store.required(() -> authorization.requireInReactiveTransaction(context, scope).then(Mono.defer(work)));
     }
 
     private boolean expired(Run run) {

@@ -14,7 +14,6 @@ import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionAuthorization;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.infrastructure.automation.JdbcAutomationStore;
 import com.arte.ainew.pojo.automation.Automation.*;
 import com.arte.ainew.pojo.automation.WritingSkill;
 import com.arte.ainew.pojo.budget.Money;
@@ -107,6 +106,7 @@ class AutomationRuntimeTest {
         });
         when(authorization.requireWrite(any(), anyString())).thenAnswer(call -> Mono.just(call.getArgument(0)));
         when(authorization.requireFreshRead(any(), anyString())).thenAnswer(call -> Mono.just(call.getArgument(0)));
+        when(authorization.requireInReactiveTransaction(any(), anyString())).thenReturn(Mono.empty());
         bindings = mock(BindingManager.class);
         ResolvedBinding binding = mock(ResolvedBinding.class);
         when(binding.rate()).thenReturn(RATE);
@@ -143,7 +143,8 @@ class AutomationRuntimeTest {
         control = mock(ExecutionControl.class);
         when(control.request(any(), any())).thenReturn(Mono.empty());
         workflow = runtime();
-        skills = new DefaultSkillRegistry(new JdbcAutomationStore(dataSource), authorization, actions, bindings, Schedulers.immediate(), CLOCK);
+        skills = new DefaultSkillRegistry(new JdbcAutomationTestStore(dataSource).reactive(Schedulers.immediate()),
+                authorization, actions, bindings, CLOCK);
     }
 
     @AfterEach
@@ -326,8 +327,8 @@ class AutomationRuntimeTest {
     }
 
     private DefaultAutomationRuntime runtime(boolean agentEnabled) {
-        return new DefaultAutomationRuntime(new JdbcAutomationStore(dataSource), authorization, bindings, catalog, actions, receipts,
-                events, control, Schedulers.immediate(), CLOCK, Duration.ofSeconds(60), agentEnabled);
+        return new DefaultAutomationRuntime(new JdbcAutomationTestStore(dataSource).reactive(Schedulers.immediate()),
+                authorization, bindings, catalog, actions, receipts, events, control, CLOCK, Duration.ofSeconds(60), agentEnabled);
     }
 
     private static Start intent(Kind kind, DefinitionRef skill, int maxSteps, String amount) {

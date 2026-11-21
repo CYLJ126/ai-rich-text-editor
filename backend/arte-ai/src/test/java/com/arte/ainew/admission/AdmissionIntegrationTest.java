@@ -10,9 +10,9 @@ import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.reference.SourceRef;
-import com.arte.ainew.infrastructure.automation.JdbcAutomationStore;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ainew.pojo.automation.Automation;
+import com.arte.ainew.pojo.automation.WritingSkill;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.control.ControlConfiguration;
@@ -25,16 +25,18 @@ import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.ModelResult;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
+import com.arte.ainew.spi.persistence.AutomationStateStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.access.AccessDeniedException;
@@ -45,10 +47,14 @@ import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -105,7 +111,6 @@ public class AdmissionIntegrationTest {
 
     @Test
     public void workflowAdmitsOneRealActionAndRejectsSilentSourceTruncation() {
-        new ResourceDatabasePopulator(new FileSystemResource("scripts/arte-ai-writing-automation-ac10-mysql.sql")).execute(dataSource);
         first.initializeBudget("alice");
         AtomicBoolean longSource = new AtomicBoolean();
         first.authorization.resourceContexts(new ResourceContexts(List.of(new ResourceContextAdapter() {
@@ -131,10 +136,10 @@ public class AdmissionIntegrationTest {
             }
         })));
         var actions = new DefaultAiActionService(first.authorization, first.catalog, first.contexts, first.coordinator);
-        var runtime = new DefaultAutomationRuntime(new JdbcAutomationStore(dataSource), first.authorization, first.catalog,
+        var runtime = new DefaultAutomationRuntime(new WorkflowTestState(), first.authorization, first.catalog,
                 first.catalog.readAdapter(), actions, new DefaultExecutionReceiptService(first.authorization, first.conversations, first.executions),
                 new DefaultExecutionEventService(first.authorization, first.executions, first.executions, first.payloads),
-                new DefaultExecutionControl(first.authorization, first.executions, first.coordinator), scheduler, Clock.systemUTC(),
+                new DefaultExecutionControl(first.authorization, first.executions, first.coordinator), Clock.systemUTC(),
                 Duration.ofSeconds(60), false);
         var target = new ResourceVersionRef("fixture-article", "source", "1", null, null, "a".repeat(64));
         var intent = new Automation.Start(Automation.Kind.DRAFTING, null, target, List.of(), AdmissionFixture.CAP, AdmissionFixture.BINDING,
@@ -156,6 +161,70 @@ public class AdmissionIntegrationTest {
         code(ResultCodeEnum.AI_CONTEXT_CAPACITY_EXCEEDED, () -> runtime.advance(new Automation.Advance(large.id(), large.revision(), null),
                 largeContext).block(Duration.ofSeconds(5)));
         assertEquals(1, count("arte_ai_invocation"));
+    }
+
+    /**
+     * 为付费步骤受理测试保存工作流检查点，持久化事务由应用实库用例覆盖。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 11:21 ✾
+     */
+    private static final class WorkflowTestState implements AutomationStateStore {
+        private final Map<ExecutionOwner, Map<String, Automation.Run>> snapshots = new ConcurrentHashMap<>();
+
+        @Override
+        public <T> Mono<T> required(Supplier<Mono<T>> work) {
+            return Mono.defer(work);
+        }
+
+        @Override
+        public Mono<Automation.Run> run(ExecutionOwner owner, String id) {
+            return Mono.fromCallable(() -> snapshots.getOrDefault(owner, Map.of()).get(id));
+        }
+
+        @Override
+        public Mono<Boolean> insertRun(ExecutionOwner owner, Automation.Run run, Instant now) {
+            return Mono.fromSupplier(() -> snapshots.computeIfAbsent(owner, ignored -> new ConcurrentHashMap<>()).putIfAbsent(run.id(), run) == null);
+        }
+
+        @Override
+        public Mono<Boolean> updateRun(ExecutionOwner owner, Automation.Run run, long expected, Instant now) {
+            return Mono.fromSupplier(() -> {
+                var runs = snapshots.get(owner);
+                var saved = runs == null ? null : runs.get(run.id());
+                return saved != null && saved.revision() == expected && runs.replace(run.id(), saved, run);
+            });
+        }
+
+        @Override
+        public Mono<WritingSkill.Version> skill(ExecutionOwner owner, DefinitionRef reference, boolean lock) {
+            return Mono.error(new AssertionError("Workflow fixture has no Skill"));
+        }
+
+        @Override
+        public Mono<List<WritingSkill.Version>> skills(ExecutionOwner owner) {
+            return Mono.error(new AssertionError("Workflow fixture has no Skill"));
+        }
+
+        @Override
+        public Mono<Long> lastVersion(ExecutionOwner owner, String id) {
+            return Mono.error(new AssertionError("Workflow fixture has no Skill"));
+        }
+
+        @Override
+        public Mono<Boolean> insertSkill(ExecutionOwner owner, WritingSkill.Version version) {
+            return Mono.error(new AssertionError("Workflow fixture has no Skill"));
+        }
+
+        @Override
+        public Mono<Boolean> changeSkill(ExecutionOwner owner, WritingSkill.Version version, WritingSkill.State expected) {
+            return Mono.error(new AssertionError("Workflow fixture has no Skill"));
+        }
+
+        @Override
+        public Mono<List<Automation.Run>> recent(ExecutionOwner owner, String resourceType, String resourceId) {
+            return Mono.error(new AssertionError("Workflow fixture only looks up runs by id"));
+        }
     }
 
     @Test

@@ -7,7 +7,6 @@ import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.infrastructure.automation.JdbcAutomationStore;
 import com.arte.ainew.pojo.automation.Automation;
 import com.arte.ainew.pojo.automation.WritingSkill;
 import com.arte.ainew.pojo.automation.WritingSkill.State;
@@ -18,12 +17,10 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Scheduler;
 
 import java.time.Clock;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -38,27 +35,14 @@ public final class DefaultSkillRegistry implements SkillRegistry {
     private final AdmissionAuthorization authorization;
     private final AiActionService actions;
     private final BindingManager bindings;
-    private final Function<ExecutionContext, Mono<Void>> requireWrite;
     private final Clock clock;
-
-    public DefaultSkillRegistry(JdbcAutomationStore store, AdmissionAuthorization authorization, AiActionService actions,
-                                BindingManager bindings, Scheduler scheduler, Clock clock) {
-        this(store.reactive(scheduler), authorization, actions, bindings, clock,
-                context -> Mono.fromRunnable(() -> authorization.requireInCurrentTransaction(context, AdmissionAuthorization.INVOKE)));
-    }
 
     public DefaultSkillRegistry(AutomationStateStore store, AdmissionAuthorization authorization, AiActionService actions,
                                 BindingManager bindings, Clock clock) {
-        this(store, authorization, actions, bindings, clock, context -> authorization.requireInReactiveTransaction(context, AdmissionAuthorization.INVOKE));
-    }
-
-    private DefaultSkillRegistry(AutomationStateStore store, AdmissionAuthorization authorization, AiActionService actions,
-                                 BindingManager bindings, Clock clock, Function<ExecutionContext, Mono<Void>> requireWrite) {
         this.store = store;
         this.authorization = authorization;
         this.actions = actions;
         this.bindings = bindings;
-        this.requireWrite = requireWrite;
         this.clock = clock;
     }
 
@@ -133,7 +117,7 @@ public final class DefaultSkillRegistry implements SkillRegistry {
     }
 
     private <T> Mono<T> mutate(ExecutionContext context, Supplier<Mono<T>> work) {
-        return store.required(() -> requireWrite.apply(context).then(Mono.defer(work)));
+        return store.required(() -> authorization.requireInReactiveTransaction(context, AdmissionAuthorization.INVOKE).then(Mono.defer(work)));
     }
 
     private static AdmissionException conflict() {

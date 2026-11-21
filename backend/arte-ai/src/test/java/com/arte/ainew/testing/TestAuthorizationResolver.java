@@ -37,6 +37,11 @@ public final class TestAuthorizationResolver implements com.arte.ainew.spi.auth.
     }
 
     @Override
+    public Mono<Void> requireInReactiveTransaction(com.arte.ainew.common.execution.ExecutionContext context) {
+        return Mono.fromRunnable(() -> requireInCurrentTransaction(context));
+    }
+
+    @Override
     public Mono<ExecutionAuthorization> resolve(String authenticatedName, String tenantId, String workspaceId, Set<String> requestedScopes) {
         return Mono.defer(() -> {
             var grant = grants.stream().filter(g -> g.enabled() && g.subjectName().equals(authenticatedName)

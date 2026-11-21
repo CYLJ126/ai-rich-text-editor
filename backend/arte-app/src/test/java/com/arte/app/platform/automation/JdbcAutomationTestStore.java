@@ -1,4 +1,4 @@
-package com.arte.ainew.infrastructure.automation;
+package com.arte.app.platform.automation;
 
 import com.arte.ainew.pojo.automation.Automation.Run;
 import com.arte.ainew.pojo.automation.WritingSkill;
@@ -25,18 +25,18 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
- * 跨实例共享的 Skill 固定版本与运行检查点。
+ * 用 JDBC 在测试中保留旧版 Skill 和任务行的读写格式。
  *
  * @author CYLJ126 ≧◔◡◔≦
- * @since 2026/11/12 18:20 ✾
+ * @since 2026/11/21 11:18 ✾
  */
-public final class JdbcAutomationStore {
+public final class JdbcAutomationTestStore {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
 
-    public JdbcAutomationStore(DataSource source) {
+    public JdbcAutomationTestStore(DataSource source) {
         jdbc = new JdbcTemplate(source);
         transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
         transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -54,14 +54,14 @@ public final class JdbcAutomationStore {
 
     public Optional<WritingSkill.Version> skill(ExecutionOwner owner, DefinitionRef ref, boolean lock) {
         return jdbc.query("select * from arte_ai_skill_version where owner_key=? and skill_key=? and version_no=?"
-                        + (lock ? " for update" : ""), JdbcAutomationStore::skillRow, ownerKey(owner), skillKey(owner, ref.id()),
+                        + (lock ? " for update" : ""), JdbcAutomationTestStore::skillRow, ownerKey(owner), skillKey(owner, ref.id()),
                 WritingSkill.versionNumber(ref)).stream().findFirst();
     }
 
     public List<WritingSkill.Version> skills(ExecutionOwner owner) {
         return jdbc.query("""
                 select * from arte_ai_skill_version where owner_key=? order by updated_at desc,skill_key,version_no desc limit 100
-                """, JdbcAutomationStore::skillRow, ownerKey(owner));
+                """, JdbcAutomationTestStore::skillRow, ownerKey(owner));
     }
 
     public long lastVersion(ExecutionOwner owner, String id) {
@@ -144,47 +144,47 @@ public final class JdbcAutomationStore {
 
             @Override
             public Mono<WritingSkill.Version> skill(ExecutionOwner owner, DefinitionRef reference, boolean lock) {
-                return Mono.fromCallable(() -> JdbcAutomationStore.this.skill(owner, reference, lock).orElse(null));
+                return Mono.fromCallable(() -> JdbcAutomationTestStore.this.skill(owner, reference, lock).orElse(null));
             }
 
             @Override
             public Mono<List<WritingSkill.Version>> skills(ExecutionOwner owner) {
-                return Mono.fromSupplier(() -> JdbcAutomationStore.this.skills(owner));
+                return Mono.fromSupplier(() -> JdbcAutomationTestStore.this.skills(owner));
             }
 
             @Override
             public Mono<Long> lastVersion(ExecutionOwner owner, String id) {
-                return Mono.fromSupplier(() -> JdbcAutomationStore.this.lastVersion(owner, id));
+                return Mono.fromSupplier(() -> JdbcAutomationTestStore.this.lastVersion(owner, id));
             }
 
             @Override
             public Mono<Boolean> insertSkill(ExecutionOwner owner, WritingSkill.Version version) {
-                return Mono.fromSupplier(() -> JdbcAutomationStore.this.insertSkill(owner, version));
+                return Mono.fromSupplier(() -> JdbcAutomationTestStore.this.insertSkill(owner, version));
             }
 
             @Override
             public Mono<Boolean> changeSkill(ExecutionOwner owner, WritingSkill.Version version, WritingSkill.State expected) {
-                return Mono.fromSupplier(() -> JdbcAutomationStore.this.changeSkill(owner, version, expected));
+                return Mono.fromSupplier(() -> JdbcAutomationTestStore.this.changeSkill(owner, version, expected));
             }
 
             @Override
             public Mono<Run> run(ExecutionOwner owner, String id) {
-                return Mono.fromCallable(() -> JdbcAutomationStore.this.run(owner, id).orElse(null));
+                return Mono.fromCallable(() -> JdbcAutomationTestStore.this.run(owner, id).orElse(null));
             }
 
             @Override
             public Mono<List<Run>> recent(ExecutionOwner owner, String resourceType, String resourceId) {
-                return Mono.fromSupplier(() -> JdbcAutomationStore.this.recent(owner, resourceType, resourceId));
+                return Mono.fromSupplier(() -> JdbcAutomationTestStore.this.recent(owner, resourceType, resourceId));
             }
 
             @Override
             public Mono<Boolean> insertRun(ExecutionOwner owner, Run run, Instant now) {
-                return Mono.fromSupplier(() -> JdbcAutomationStore.this.insertRun(owner, run, now));
+                return Mono.fromSupplier(() -> JdbcAutomationTestStore.this.insertRun(owner, run, now));
             }
 
             @Override
             public Mono<Boolean> updateRun(ExecutionOwner owner, Run run, long expected, Instant now) {
-                return Mono.fromSupplier(() -> JdbcAutomationStore.this.updateRun(owner, run, expected, now));
+                return Mono.fromSupplier(() -> JdbcAutomationTestStore.this.updateRun(owner, run, expected, now));
             }
         };
     }
