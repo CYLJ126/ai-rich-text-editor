@@ -4349,7 +4349,7 @@ class R2dbcMySqlIT {
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identity, receipts, service, json, false);
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identity, json, clock, false,
-                new StaticListableBeanFactory().getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.application.ArticleCanvasAiService.ReactiveHistory.class));
         var auth = authentication(actorCreatedAt, "user:list");
         var principal = ExecutionPrincipal.from(transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal(), ACTOR);
         String subject = principal.subjectId();
@@ -4456,7 +4456,7 @@ class R2dbcMySqlIT {
         var identities = new R2dbcRbacIdentityService(db, transactions, provider);
         var beans = new StaticListableBeanFactory();
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, false,
-                beans.getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
+                beans.getBeanProvider(com.arte.article.application.ArticleCanvasAiService.ReactiveHistory.class));
         var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults(), true);
         var articles = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, clock,
@@ -4554,7 +4554,7 @@ class R2dbcMySqlIT {
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, clock,
                 true, true, false, false, true, false, false, new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, true,
-                new StaticListableBeanFactory().getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.application.ArticleCanvasAiService.ReactiveHistory.class));
         var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources, revisions,
                 new R2dbcCommandReceiptStore(db, transactions, json), () -> RUN + "-artifact-" + UUID.randomUUID(), context.getBean(PublicOutboxStore.class), clock, true, true);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -4849,12 +4849,17 @@ class R2dbcMySqlIT {
         var identities = new R2dbcRbacIdentityService(db, transactions, provider);
         var beans = new StaticListableBeanFactory();
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, true,
-                beans.getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
+                beans.getBeanProvider(com.arte.article.application.ArticleCanvasAiService.ReactiveHistory.class));
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
                 true, true, false, false, false, false, false, beans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources, revisions,
                 new R2dbcCommandReceiptStore(db, transactions, json), () -> RUN + "-canvas-" + UUID.randomUUID(), context.getBean(PublicOutboxStore.class), clock, true, true);
+        beans.addBean("canvasAiHistory", history);
+        assertFalse(history.available());
+        new com.arte.app.platform.article.ArticlePersistenceConfiguration()
+                .articleCanvasAiSchemaCheck(db.getConnectionFactory(), history, true).afterPropertiesSet();
+        assertTrue(history.available());
         var auth = authentication(actorCreatedAt, "user:list");
         var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
         String subject = actor.principal().subjectId();
@@ -4899,6 +4904,10 @@ class R2dbcMySqlIT {
                         return com.arte.article.infrastructure.ArticleCanvasAiStore.decodeMaterial(row.get("body_json", String.class));
                     }).one().block(DEADLINE);
             assertEquals(prepared, stored);
+            var principal = ExecutionPrincipal.from(actor.principal(), ACTOR);
+            var authorization = new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(), Set.of("ai:invoke"), RUN);
+            var execution = new ExecutionContext(RUN + "-prepare-read-source", RUN, authorization, expires, null, null, RUN, RUN);
+            assertEquals(input, sources.content(reference, execution).block(DEADLINE));
             assertEquals(ArticleErrorCode.IDEMPOTENCY_CONFLICT,
                     assertThrows(ArticleFailure.class, () -> history.persistMaterial(actor, prepared).block(DEADLINE)).code());
             var turn = verifyCanvasSubmit(history, actor, prepared, source, document, json, clock.instant());
@@ -5055,7 +5064,7 @@ class R2dbcMySqlIT {
         var identities = new R2dbcRbacIdentityService(db, transactions, provider);
         var beans = new StaticListableBeanFactory();
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, false,
-                beans.getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
+                beans.getBeanProvider(com.arte.article.application.ArticleCanvasAiService.ReactiveHistory.class));
         var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
         var articles = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, clock,
@@ -8748,7 +8757,7 @@ class R2dbcMySqlIT {
         var identities = new R2dbcRbacIdentityService(db, transactions, provider);
         var json = new PlatformJson();
         var authorization = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, Clock.systemUTC(), false,
-                new StaticListableBeanFactory().getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.application.ArticleCanvasAiService.ReactiveHistory.class));
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var revisionCommands = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(),

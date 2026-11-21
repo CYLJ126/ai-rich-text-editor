@@ -19,9 +19,11 @@ import com.arte.core.spi.platform.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.JsonNodeFactory;
@@ -50,6 +52,8 @@ class ArticleCanvasAiConfiguration {
     }
 
     @Bean
+    @Lazy
+    @ConditionalOnMissingBean(ArticleCanvasAiService.ReactiveHistory.class)
     ArticleCanvasAiStore articleCanvasAiStore(ArticlePersistenceContext context) {
         return new ArticleCanvasAiStore(context);
     }
@@ -156,23 +160,31 @@ class ArticleCanvasAiConfiguration {
     }
 
     @Bean(destroyMethod = "close")
-    ArticleCanvasAiService articleCanvasAiService(ArticleCanvasAiStore records, ArticleCanvasService canvases,
-                                                  ArticleWritingService writing, ArticleAiContextAdapter texts, ObjectProvider<ArticleAiExecutionContext> availableContexts, ExecutionContextFactory factory,
-                                                  PreparedActionService actions, ExecutionControl control, ArticlePersistenceContext persistence,
-                                                  ObjectProvider<ArticleOrganizationCommands> existing, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                  WorkspaceWriteGuard guard, IdentityProvider identities, CommandReceiptStore receipts, JdbcOutboxStore outbox,
-                                                  AuditSink audit, PlatformIdGenerator ids, NewAiProperties properties,
+    ArticleCanvasAiService articleCanvasAiService(ArticleAiContextAdapter texts, ObjectProvider<ArticleAiExecutionContext> availableContexts, ExecutionContextFactory factory,
+                                                  PreparedActionService actions, ExecutionControl control, PlatformIdGenerator ids, NewAiProperties properties,
                                                   ObjectProvider<ArticleCanvasAiService.ReactiveHistory> history,
-                                                  @Value("${arte.article.canvas.ai.enabled:false}") boolean enabled) {
+                                                  ObjectProvider<ArticleCanvasAiStore> records, ObjectProvider<ArticleCanvasService> canvases,
+                                                  ObjectProvider<ArticleWritingService> writing, ObjectProvider<ArticlePersistenceContext> persistence,
+                                                  ObjectProvider<ArticleOrganizationCommands> existing,
+                                                  @Qualifier("platformAuthorizationService") ObjectProvider<AuthorizationService> authorization,
+                                                  ObjectProvider<WorkspaceWriteGuard> guard, ObjectProvider<IdentityProvider> identities,
+                                                  ObjectProvider<CommandReceiptStore> receipts, ObjectProvider<JdbcOutboxStore> outbox, ObjectProvider<AuditSink> audit,
+                                                  @Value("${arte.article.canvas.ai.enabled:false}") boolean enabled,
+                                                  @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled) {
         Clock clock = Clock.systemUTC();
-        ArticleOrganizationCommands commands = existing.getIfAvailable(() -> new ArticleOrganizationCommands(authorization, guard,
-                persistence.transactions(), identities, receipts, outbox, audit, ids, clock));
         ArticleAiExecutionContext contexts = availableContexts.getIfAvailable(() -> new ArticleAiExecutionContext(factory));
-        if (enabled && !records.available()) {
+        var reactive = history.getIfAvailable();
+        if (reactive != null) return new ArticleCanvasAiService(reactive, texts, contexts, actions, control, properties, clock, ids, enabled, canvasEnabled);
+
+        var legacy = records.getObject();
+        var transaction = persistence.getObject().transactions();
+        ArticleOrganizationCommands commands = existing.getIfAvailable(() -> new ArticleOrganizationCommands(authorization.getObject(), guard.getObject(),
+                transaction, identities.getObject(), receipts.getObject(), outbox.getObject(), audit.getObject(), ids, clock));
+        if (enabled && !legacy.available()) {
             throw new IllegalStateException("请先执行 arte-article-ac11-b2-canvas-ddl-mysql.sql");
         }
-        return new ArticleCanvasAiService(records, canvases, writing, texts, commands, persistence.transactions(), contexts, actions, control,
-                properties, clock, enabled).reactiveHistory(history.getIfAvailable());
+        return new ArticleCanvasAiService(legacy, canvases.getObject(), writing.getObject(), texts, commands, transaction, contexts, actions, control,
+                properties, clock, enabled);
     }
 
     @Bean

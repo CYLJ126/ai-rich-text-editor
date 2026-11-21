@@ -4,7 +4,9 @@ import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.R2dbcException;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,6 +35,29 @@ public class ArticlePersistenceConfiguration {
                         "delivery", "delivery_item", "delivery_asset", "link_session", "delivery_candidate", "export", "public_copy_source")
                 .concatMap(table -> probe(connection, "SELECT * FROM arte_article_" + table + " WHERE 1 = 0"), 1)
                 .then(Mono.defer(() -> probe(connection, "SELECT allow_copy FROM arte_article_delivery WHERE 1 = 0"))));
+        return initializer;
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled", "arte.ai-new.enabled",
+            "arte.ai-new-execution.enabled", "arte.ai-new-action.enabled"}, havingValue = "true")
+    public ConnectionFactoryInitializer articleCanvasAiSchemaCheck(ConnectionFactory connectionFactory, R2dbcArticleCanvasAiHistory canvas,
+                                                                     @Value("${arte.article.canvas.ai.enabled:false}") boolean required) {
+        var initializer = new ConnectionFactoryInitializer();
+        initializer.setConnectionFactory(connectionFactory);
+        initializer.setDatabasePopulator(connection -> Flux.just(
+                        "SELECT id FROM arte_article_canvas_ai_material WHERE 1 = 0",
+                        "SELECT id FROM arte_article_canvas_ai_thread WHERE 1 = 0",
+                        "SELECT id, candidate_state, lease_until, fencing, next_attempt_at FROM arte_article_canvas_ai_turn WHERE 1 = 0",
+                        "SELECT id FROM arte_article_canvas_ai_candidate WHERE 1 = 0",
+                        "SELECT id FROM arte_article_canvas_ai_adoption WHERE 1 = 0")
+                .concatMap(sql -> probe(connection, sql), 1)
+                .then(Mono.<Void>fromRunnable(canvas::markSchemaAvailable))
+                .onErrorResume(R2dbcException.class, failure -> {
+                    if (failure.getErrorCode() != 1146 && failure.getErrorCode() != 1054) return Mono.error(failure);
+                    if (!required) return Mono.empty();
+                    return Mono.error(new IllegalStateException("请先执行 arte-article-ac11-b2-canvas-ddl-mysql.sql", failure));
+                }));
         return initializer;
     }
 

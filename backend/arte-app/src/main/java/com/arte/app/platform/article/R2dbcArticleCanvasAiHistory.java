@@ -142,6 +142,7 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     private final PlatformJson json;
     private final Clock clock;
     private final boolean canvasEnabled;
+    private volatile boolean schemaAvailable;
 
     public R2dbcArticleCanvasAiHistory(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                       PlatformJson json, R2dbcArticleSourceAuthorization sources, R2dbcArticleRevisionCommands revisions, R2dbcCommandReceiptStore receipts,
@@ -162,6 +163,15 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
         this.json = json;
         this.clock = clock;
         this.canvasEnabled = canvasEnabled;
+    }
+
+    @Override
+    public boolean available() {
+        return schemaAvailable;
+    }
+
+    void markSchemaAvailable() {
+        schemaAvailable = true;
     }
 
     @Override

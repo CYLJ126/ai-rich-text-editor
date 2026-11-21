@@ -79,21 +79,21 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     private final R2dbcWorkspaceAccessStore workspaces;
     private final R2dbcArticleWriteAccess access;
     private final R2dbcArticleCanvasWriteStore canvases;
-    private final ObjectProvider<ArticleCanvasAiStore> canvasMaterials;
+    private final ObjectProvider<ArticleCanvasAiService.ReactiveHistory> canvasHistory;
     private final Clock clock;
 
     public R2dbcArticleSourceAuthorization(DatabaseClient database, PublicTransactionRunner transactions,
                                           R2dbcRbacIdentityService identities, PlatformJson json,
                                           @Qualifier("platformWorkspaceClock") Clock clock,
                                           @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
-                                          ObjectProvider<ArticleCanvasAiStore> canvasMaterials) {
+                                          ObjectProvider<ArticleCanvasAiService.ReactiveHistory> canvasHistory) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.access = new R2dbcArticleWriteAccess(database, workspaces, json, clock, organizationEnabled);
         this.canvases = new R2dbcArticleCanvasWriteStore(database, json);
-        this.canvasMaterials = canvasMaterials;
+        this.canvasHistory = canvasHistory;
         this.clock = clock;
     }
 
@@ -427,7 +427,8 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     }
 
     private Mono<Material> canvasMaterial(Principal principal, Scope scope, ResourceVersionRef ref, boolean lock) {
-        if (canvasMaterials.getIfAvailable() == null) return Mono.error(unavailable());
+        var canvas = canvasHistory.getIfAvailable();
+        if (canvas == null || !canvas.available()) return Mono.error(unavailable());
         String subject = principal.subjectId();
         return article(scope, ref, """
                 SELECT body_json FROM arte_article_canvas_ai_material

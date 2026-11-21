@@ -32,6 +32,7 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.PlatformIdGenerator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -88,16 +89,19 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     private final ExecutionControl control;
     private final NewAiProperties properties;
     private final Clock clock;
+    private final PlatformIdGenerator ids;
+    private final ReactiveHistory reactiveHistory;
     private final ScheduledExecutorService worker;
     private final AtomicBoolean running = new AtomicBoolean();
     private final boolean enabled;
+    private final boolean canvasEnabled;
 
     public boolean enabled() {
-        return enabled && records.available() && canvases.enabled();
+        return enabled && historyAvailable() && canvasEnabled;
     }
 
     public boolean historyAvailable() {
-        return records.available();
+        return reactiveHistory == null ? records.available() : reactiveHistory.available();
     }
 
     public record Task(String canvasType, String task, String entryId, boolean available, String reason,
@@ -158,6 +162,8 @@ public final class ArticleCanvasAiService implements AutoCloseable {
      * @since 2026/11/21 07:42 ✾
      */
     public interface ReactiveHistory {
+        boolean available();
+
         Mono<List<ArticleCanvasAiStore.Thread>> threads(TrustedActor actor, Query query, int limit);
 
         Mono<List<Turn>> turns(TrustedActor actor, Query query, int limit);
@@ -205,13 +211,6 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         Mono<Material> prepareMaterial(TrustedActor actor, Prepare input, Function<PreparationInputs, Material> compose);
     }
 
-    private ReactiveHistory reactiveHistory;
-
-    public ArticleCanvasAiService reactiveHistory(ReactiveHistory history) {
-        this.reactiveHistory = history;
-        return this;
-    }
-
     public record Page<T>(List<T> records, String nextCursor) {
     }
 
@@ -219,6 +218,20 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                                   ArticleAiContextAdapter texts, ArticleOrganizationCommands commands, JdbcTransactionRunner tx,
                                   ArticleAiExecutionContext contexts, PreparedActionService actions, ExecutionControl control,
                                   NewAiProperties properties, Clock clock, boolean enabled) {
+        this(records, canvases, writing, texts, commands, tx, contexts, actions, control, properties, clock, enabled, canvases.enabled(), commands::id, null);
+    }
+
+    public ArticleCanvasAiService(ReactiveHistory history, ArticleAiContextAdapter texts, ArticleAiExecutionContext contexts,
+                                  PreparedActionService actions, ExecutionControl control, NewAiProperties properties, Clock clock,
+                                  PlatformIdGenerator ids, boolean enabled, boolean canvasEnabled) {
+        this(null, null, null, texts, null, null, contexts, actions, control, properties, clock, enabled, canvasEnabled, ids, Objects.requireNonNull(history));
+    }
+
+    private ArticleCanvasAiService(ArticleCanvasAiStore records, ArticleCanvasService canvases, ArticleWritingService writing,
+                                   ArticleAiContextAdapter texts, ArticleOrganizationCommands commands, JdbcTransactionRunner tx,
+                                   ArticleAiExecutionContext contexts, PreparedActionService actions, ExecutionControl control,
+                                   NewAiProperties properties, Clock clock, boolean enabled, boolean canvasEnabled,
+                                   PlatformIdGenerator ids, ReactiveHistory history) {
         this.records = records;
         this.canvases = canvases;
         this.writing = writing;
@@ -230,7 +243,10 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         this.control = control;
         this.properties = properties;
         this.clock = clock;
+        this.ids = ids;
+        this.reactiveHistory = history;
         this.enabled = enabled;
+        this.canvasEnabled = canvasEnabled;
         worker = Executors.newSingleThreadScheduledExecutor(task -> {
             Thread thread = new Thread(task, "article-canvas-ai");
             thread.setDaemon(true);
@@ -286,7 +302,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
 
     private Mono<Material> loadPreparation(TrustedActor actor, Prepare input, ExecutionContext current) {
         if (reactiveHistory == null) return database(() -> tx.readOnly(() -> material(actor, input, current)));
-        return reactiveHistory.prepareMaterial(actor, input, facts -> composePreparation(actor, input, current, facts, commands.id()));
+        return reactiveHistory.prepareMaterial(actor, input, facts -> composePreparation(actor, input, current, facts, ids.nextId()));
     }
 
     private Mono<Material> persistMaterial(TrustedActor actor, Material material) {
@@ -321,7 +337,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         long revision = target.branch().draftId() == null ? target.branch().revisionNo()
                 : writing.draftInCurrentTransaction(actor, target.target(), target.branch().draftId()).draft().baseRevision();
         var inputs = new PreparationInputs(basis, basisReferences, history, clarification, excerpts, revision);
-        var composed = composePreparation(actor, input, current, inputs, commands.id());
+        var composed = composePreparation(actor, input, current, inputs, ids.nextId());
         composed.references().stream().filter(ref -> !input.references().contains(ref)).forEach(ref -> preview(actor, target.scope(), ref));
         return composed;
     }
@@ -511,7 +527,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                     }
                     draft(actor, input.target(), material.request().targetDraft());
                     Prepare request = material.request();
-                    String threadId = request.threadId() == null ? commands.id() : request.threadId();
+                    String threadId = request.threadId() == null ? ids.nextId() : request.threadId();
                     ArticleCanvasAiStore.Thread thread = request.threadId() == null
                             ? new ArticleCanvasAiStore.Thread(threadId, input.target(), subject(actor), request.canvasType(), request.targetDraft().canvasDraftId(), 0, null, null, clock.instant())
                             : thread(actor, input.target(), threadId, true);
@@ -729,7 +745,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         }).flatMap(decision -> !settled(decision.turn()) ? contexts.prepare(auth, target.target(), CANVAS_ACTION, Duration.ofSeconds(material.request().timeoutSeconds()),
                 material.request().budgetRef(), material.releaseRef(), aiKey(initial.operationKey()), material.deadline(), prepared -> {
                     same(actor, prepared);
-                    if (texts.hasReactiveSources()) {
+                    if (reactiveHistory != null || texts.hasReactiveSources()) {
                         return actions.submitPreparedReactive(material.preview().prepareId(), prepared,
                                 () -> texts.requireCanvasTarget(target, material.request().targetDraft(), initial.id(), lease, prepared));
                     }
@@ -799,7 +815,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                 if ("PATCH".equals(material.request().task())) {
                     diff.set("operations", checkedOutput.path("data").path("operations"));
                 }
-                candidate = new Candidate(commands.id(), current.id(), current.threadId(), material.id(), result.resultDigest(), result.schemaRef().id(),
+                candidate = new Candidate(ids.nextId(), current.id(), current.threadId(), material.id(), result.resultDigest(), result.schemaRef().id(),
                         checkedOutput, nativeSource, ArticleCanvasAiSource.digest(nativeSource), diff, clock.instant().plus(Duration.ofDays(7)));
             }
             var revised = nextTurn(current, current.invocationId(), "SUCCEEDED", error != null ? "INVALID" : asks ? "NEEDS_INPUT" : "READY",
@@ -909,7 +925,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                             throw new ArticleFailure(CANVAS_TARGET_MISSING);
                         }
                         before = emptyDraftSource(source.canvasType());
-                        instance = commands.id();
+                        instance = ids.nextId();
                         receipt = canvases.saveDraft(actor, meta(aiKey("new-" + operation)), new ArticleCanvas.SaveDraft(input.target().scope(), input.target().articleId(), input.target().branch(),
                                 input.targetDraft().targetNode(), instance, null, 0, source)).value();
                         adoptedTarget = new DraftRef(receipt.canvasDraftId(), 0, instance, ArticleCanvasAiSource.digest(before), input.targetDraft().targetNode());
@@ -1084,7 +1100,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     private void tick() {
-        if (!records.available()) {
+        if (!historyAvailable()) {
             return;
         }
         if (!running.compareAndSet(false, true)) {
