@@ -40,6 +40,7 @@ import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.pojo.conversation.ConversationExecutionState;
 import com.arte.ainew.pojo.conversation.AnswerCandidate;
+import com.arte.ainew.api.entry.ChatResultEvidenceService;
 import com.arte.ainew.pojo.assistant.Assistants.Content;
 import com.arte.ainew.pojo.assistant.Assistants.Draft;
 import com.arte.ainew.pojo.conversation.Turn;
@@ -186,6 +187,7 @@ import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.app.platform.assistant.PlatformAssistantExecutionAccess;
 import com.arte.article.contract.ArticleWriting;
 import com.arte.article.contract.ArticleAi;
+import com.arte.article.contract.ArticleChatProposal;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleAiAdoptionService;
 import com.arte.article.application.ArticleCanvasService;
@@ -5154,6 +5156,7 @@ class R2dbcMySqlIT {
             operations.requireRead(actor, target).block(DEADLINE);
             operations.link(actor, target, conversation).block(DEADLINE);
             operations.link(actor, target, conversation).block(DEADLINE);
+            verifyArticleChatProposal(actor, target, operations, conversation);
             var terms = new ArticleGovernance.WorkspaceTerms(true, "统一术语", "固定原文", "", false);
             var profile = new ArticleGovernance.Profile(true, "平实", "中文", "简短", "个人术语", "引文", false);
             settings.saveTerms(auth, new ArticleGovernance.ChangeTerms(scope, 0, terms), new CommandMeta(key + "-terms", RUN)).block(DEADLINE);
@@ -5292,6 +5295,43 @@ class R2dbcMySqlIT {
         assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
                 () -> operations.adoptionReceipt(actor, target, ArticleAiAdoptionService.CHAT_COMMAND, key).block(DEADLINE)).getCode());
         assertNull(operations.adoptionReceipt(actor, target, ArticleAiAdoptionService.COMMAND, key + "-absent").block(DEADLINE));
+    }
+
+    private void verifyArticleChatProposal(TrustedActor actor, ArticleWriting.Target target, R2dbcArticleAiOperations operations, String conversation) {
+        String subject = actor.principal().subjectId();
+        String proposal = RUN + "-chat-proposal";
+        String id = ArticleAiStore.proposalKey(subject, target, proposal);
+        String expiredProposal = RUN + "-chat-proposal-expired";
+        String expired = ArticleAiStore.proposalKey(subject, target, expiredProposal);
+        String digest = ContentDigests.sha256("提案");
+        var query = new ChatResultEvidenceService.Query(conversation, RUN + "-proposal-turn", AnswerCandidate.invocation(RUN + "-proposal-invocation"));
+        var locate = new ArticleChatProposal.Locate(target, query);
+        var request = new ArticleChatProposal.Prepare(locate, ArticleChatProposal.Action.APPEND, new ArticleAi.Base(1, 1, null, null), null);
+        long now = db.sql("SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED)").mapValue(Long.class).one().block(DEADLINE);
+        var fixed = new ArticleChatProposal.Fixed(request, new ResultRef(RUN + "-proposal-result", "generation", 1, digest, false),
+                digest, Instant.ofEpochMilli(now).plusSeconds(3600));
+        var confirm = new ArticleChatProposal.Confirm(target, proposal, null, null, null);
+        try {
+            operations.requireLinked(actor, locate).block(DEADLINE);
+            var unrelated = new ArticleChatProposal.Locate(target, new ChatResultEvidenceService.Query(conversation + "-missing", query.turnId(), query.candidate()));
+            assertEquals(ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () -> operations.requireLinked(actor, unrelated).block(DEADLINE)).code());
+            db.sql("INSERT INTO arte_article_chat_proposal (id, expires_ms, payload) VALUES (:id, 1, :payload)")
+                    .bind("id", expired).bind("payload", ArticleAiStore.encodeChatProposal(fixed)).then().block(DEADLINE);
+            var old = new ArticleChatProposal.Confirm(target, expiredProposal, null, null, null);
+            assertEquals(ArticleErrorCode.AI_OPERATION_EXPIRED,
+                    assertThrows(ArticleFailure.class, () -> operations.chatProposal(actor, old).block(DEADLINE)).code());
+            var rollback = new IllegalStateException("article chat proposal rollback");
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    operations.saveChatProposal(actor, target, proposal, fixed).then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+            assertEquals(0L, countOrganizationRows("arte_article_chat_proposal", "id", id));
+            assertEquals(1L, countOrganizationRows("arte_article_chat_proposal", "id", expired));
+
+            operations.saveChatProposal(actor, target, proposal, fixed).block(DEADLINE);
+            assertEquals(fixed, operations.chatProposal(actor, confirm).block(DEADLINE));
+            assertEquals(0L, countOrganizationRows("arte_article_chat_proposal", "id", expired));
+        } finally {
+            db.sql("DELETE FROM arte_article_chat_proposal WHERE id IN (:ids)").bind("ids", List.of(id, expired)).then().block(DEADLINE);
+        }
     }
 
     private void verifyLinkedArticleConversation(TrustedActor actor, ArticleWriting.Target target, R2dbcArticleAiOperations operations, Instant now) {

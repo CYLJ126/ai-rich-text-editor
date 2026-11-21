@@ -179,19 +179,27 @@ public final class ArticleAiStore {
         for (String expiredId : expired)
             jdbc.update("DELETE FROM arte_article_chat_proposal WHERE id=? AND expires_ms<=?", expiredId, now);
         jdbc.update("INSERT INTO arte_article_chat_proposal (id,expires_ms,payload) VALUES (?,?,?)",
-                proposalKey(subject, target, proposal), fixed.expiresAt().toEpochMilli(), JSON.writeValueAsString(fixed));
+                proposalKey(subject, target, proposal), fixed.expiresAt().toEpochMilli(), encodeChatProposal(fixed));
     }
 
     public Optional<ArticleChatProposal.Fixed> chatProposal(String subject, Target target, String proposal, boolean current) {
         long now = java.util.Objects.requireNonNull(jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(3)", Timestamp.class)).getTime();
         return jdbc.query("SELECT payload FROM arte_article_chat_proposal WHERE id=? AND expires_ms>?"
                                 + (current ? " FOR UPDATE" : ""),
-                        (r, n) -> JSON.readValue(r.getString(1), ArticleChatProposal.Fixed.class), proposalKey(subject, target, proposal), now)
+                        (r, n) -> decodeChatProposal(r.getString(1)), proposalKey(subject, target, proposal), now)
                 .stream().findFirst();
     }
 
-    private static String proposalKey(String subject, Target target, String proposal) {
+    public static String proposalKey(String subject, Target target, String proposal) {
         return ContentDigests.key("article-chat-proposal-v1", subject, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), proposal);
+    }
+
+    public static String encodeChatProposal(ArticleChatProposal.Fixed fixed) {
+        return JSON.writeValueAsString(fixed);
+    }
+
+    public static ArticleChatProposal.Fixed decodeChatProposal(String body) {
+        return JSON.readValue(body, ArticleChatProposal.Fixed.class);
     }
 
     public void link(String subject, Target target, String conversation, Instant now) {

@@ -25,6 +25,7 @@ import com.arte.article.contract.ArticleAi.SectionSummary;
 import com.arte.article.contract.ArticleAi.Selection;
 import com.arte.article.contract.ArticleAi.Submit;
 import com.arte.article.contract.ArticleChatDirectory;
+import com.arte.article.contract.ArticleChatProposal;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAiStore;
@@ -279,6 +280,50 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
             if (target.equals(adopted.target())) return Mono.just(stored);
             return access.requireReadInSnapshot(principal, adopted.target(), snapshot).thenReturn(stored);
         }));
+    }
+
+    @Override
+    public Mono<Void> requireLinked(TrustedActor actor, ArticleChatProposal.Locate locate) {
+        return read(actor, locate.target(), (principal, snapshot) -> requireLinked(principal.subjectId(), locate, false));
+    }
+
+    private Mono<Void> requireLinked(String subject, ArticleChatProposal.Locate locate, boolean current) {
+        var target = locate.target();
+        return linkedArticle(subject, target.scope(), locate.candidate().conversationId(), current)
+                .filter(target.articleId()::equals).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).then();
+    }
+
+    @Override
+    public Mono<Void> saveChatProposal(TrustedActor actor, Target target, String proposalId, ArticleChatProposal.Fixed fixed) {
+        var locate = fixed.selection().locate();
+        if (!target.equals(locate.target())) return Mono.error(new ArticleFailure(NOT_FOUND));
+        return Mono.fromCallable(() -> ArticleAiStore.encodeChatProposal(fixed)).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(payload -> write(actor, principal -> access.requireActions(principal, target, List.of(ARTICLE_READ))
+                        .then(Mono.defer(() -> requireLinked(principal.subjectId(), locate, true)))
+                        .then(Mono.defer(this::chatProposalTime)).flatMap(now ->
+                                database.sql("""
+                                        DELETE FROM arte_article_chat_proposal WHERE expires_ms <= :now ORDER BY expires_ms, id LIMIT 16
+                                        """).bind("now", now).then().then(database.sql("""
+                                        INSERT INTO arte_article_chat_proposal (id, expires_ms, payload)
+                                        VALUES (:id, :expires, :payload)
+                                        """).bind("id", ArticleAiStore.proposalKey(principal.subjectId(), target, proposalId))
+                                        .bind("expires", fixed.expiresAt().toEpochMilli()).bind("payload", payload).then()))));
+    }
+
+    @Override
+    public Mono<ArticleChatProposal.Fixed> chatProposal(TrustedActor actor, ArticleChatProposal.Confirm input) {
+        var target = input.target();
+        String id = ArticleAiStore.proposalKey(actor.principal().subjectId(), target, input.proposalId());
+        return read(actor, target, () -> chatProposalTime().flatMap(now -> database.sql("""
+                        SELECT payload FROM arte_article_chat_proposal WHERE id = :id AND expires_ms > :now
+                        """).bind("id", id).bind("now", now).mapValue(String.class).one()
+                .publishOn(Schedulers.boundedElastic()).map(ArticleAiStore::decodeChatProposal)
+                .filter(value -> target.equals(value.selection().locate().target()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(AI_OPERATION_EXPIRED)))));
+    }
+
+    private Mono<Long> chatProposalTime() {
+        return database.sql("SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS SIGNED)").mapValue(Long.class).one();
     }
 
     @Override
