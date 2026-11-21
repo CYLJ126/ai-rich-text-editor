@@ -84,13 +84,29 @@ public final class AssistantTrialService {
     private final AdmissionAuthorization admissionAuthorization;
     private final NewAiProperties properties;
     private final NewAiExecutionProperties execution;
-    private R2dbcAssistantTrialStore reactive;
+    private final R2dbcAssistantTrialStore reactive;
 
     public AssistantTrialService(JdbcAssistantStore store, PlatformAssistantExecutionAccess access,
                                  PlatformPersistenceExecutor executor, MybatisPayloadPersistence payloads, MybatisExecutionPersistence executions,
                                  TextContextService contexts, BindingManager bindings, InvocationCoordinator coordinator,
                                  AdmissionAuthorization admissionAuthorization,
                                  NewAiProperties properties, NewAiExecutionProperties execution) {
+        this(store, access, executor, payloads, executions, contexts, bindings, coordinator,
+                admissionAuthorization, properties, execution, null);
+    }
+
+    AssistantTrialService(R2dbcAssistantTrialStore reactive, TextContextService contexts, BindingManager bindings,
+                          InvocationCoordinator coordinator, AdmissionAuthorization admissionAuthorization,
+                          NewAiProperties properties, NewAiExecutionProperties execution) {
+        this(null, null, null, null, null, contexts, bindings, coordinator,
+                admissionAuthorization, properties, execution, reactive);
+    }
+
+    private AssistantTrialService(JdbcAssistantStore store, PlatformAssistantExecutionAccess access,
+                                  PlatformPersistenceExecutor executor, MybatisPayloadPersistence payloads, MybatisExecutionPersistence executions,
+                                  TextContextService contexts, BindingManager bindings, InvocationCoordinator coordinator,
+                                  AdmissionAuthorization admissionAuthorization, NewAiProperties properties,
+                                  NewAiExecutionProperties execution, R2dbcAssistantTrialStore reactive) {
         this.store = store;
         this.access = access;
         this.executor = executor;
@@ -102,18 +118,16 @@ public final class AssistantTrialService {
         this.admissionAuthorization = admissionAuthorization;
         this.properties = properties;
         this.execution = execution;
-    }
-
-    AssistantTrialService reactive(R2dbcAssistantTrialStore store) {
-        this.reactive = store;
-        return this;
+        this.reactive = reactive;
     }
 
     public Mono<ExecutionAssistant> executionAssistant(String invocationId, ExecutionContext context) {
         ExecutionOwner owner = ExecutionOwners.from(context);
-        return executions.find(owner, invocationId)
-                .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
-                .flatMap(invocation -> payloads.find(owner, invocation.contextSnapshotId()))
+        Mono<ContextSnapshot> input = reactive != null ? reactive.invocationSnapshot(owner, invocationId)
+                : executions.find(owner, invocationId)
+                        .switchIfEmpty(Mono.error(() -> new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
+                        .flatMap(invocation -> payloads.find(owner, invocation.contextSnapshotId()));
+        return input
                 .mapNotNull(snapshot -> {
                     AssistantSource source = snapshot.assistant();
                     if (source == null) {

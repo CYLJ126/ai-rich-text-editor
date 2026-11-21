@@ -161,6 +161,13 @@ public final class R2dbcAssistantTrialStore {
         return new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE);
     }
 
+    public Mono<ContextSnapshot> invocationSnapshot(ExecutionOwner owner, String invocationId) {
+        return executions.find(owner, invocationId)
+                .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_NOT_FOUND)))
+                .flatMap(invocation -> invocation.contextSnapshotId() == null
+                        ? Mono.empty() : snapshots.findSnapshot(owner, invocation.contextSnapshotId()));
+    }
+
     public Mono<Page<TrialHistory>> trialHistory(ExecutionContext context, String assistant, String after, int limit) {
         return transactions.required(() -> workspace(context).flatMap(workspace -> resource(workspace, assistant)
                 .flatMap(resource -> acl.allows(resource, workspace, List.of(ASSISTANT_READ)))

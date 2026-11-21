@@ -78,12 +78,17 @@ public class PlatformAssistantConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-execution", name = "enabled", havingValue = "true")
-    AssistantTrialService assistantTrialService(JdbcAssistantStore store, PlatformAssistantExecutionAccess access,
-                                                PlatformPersistenceExecutor executor, MybatisPayloadPersistence payloads, MybatisExecutionPersistence executions,
+    AssistantTrialService assistantTrialService(ObjectProvider<JdbcAssistantStore> store, ObjectProvider<PlatformAssistantExecutionAccess> access,
+                                                ObjectProvider<PlatformPersistenceExecutor> executor, ObjectProvider<MybatisPayloadPersistence> payloads,
+                                                ObjectProvider<MybatisExecutionPersistence> executions,
                                                 TextContextService contexts, BindingManager bindings, InvocationCoordinator coordinator,
                                                 AdmissionAuthorization admissionAuthorization,
                                                 NewAiProperties properties, NewAiExecutionProperties execution, ObjectProvider<R2dbcAssistantTrialStore> reactive) {
-        return new AssistantTrialService(store, access, executor, payloads, executions, contexts, bindings,
-                coordinator, admissionAuthorization, properties, execution).reactive(reactive.getIfAvailable());
+        var trialStore = reactive.getIfAvailable();
+        if (trialStore != null) {
+            return new AssistantTrialService(trialStore, contexts, bindings, coordinator, admissionAuthorization, properties, execution);
+        }
+        return new AssistantTrialService(store.getObject(), access.getObject(), executor.getObject(), payloads.getObject(),
+                executions.getObject(), contexts, bindings, coordinator, admissionAuthorization, properties, execution);
     }
 }

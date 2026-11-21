@@ -11945,6 +11945,15 @@ class R2dbcMySqlIT {
                                 """).bind("id", CanonicalJson.key(context.executionId())).bind("owner",
                                 CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
                                 .bind("invocation", codec.encode(succeeded)).then())
+                        .then(store.invocationSnapshot(owner, context.executionId()))
+                        .switchIfEmpty(Mono.error(new AssertionError("Assistant execution snapshot was not returned")))
+                        .doOnNext(saved -> assertEquals(snapshot, saved))
+                        .then(store.invocationSnapshot(new ExecutionOwner(scope.tenantId(), scope.workspaceId(),
+                                RUN + "-different-actor"), context.executionId()).materialize())
+                        .doOnNext(signal -> {
+                            var rejection = assertInstanceOf(AdmissionException.class, signal.getThrowable());
+                            assertEquals(ResultCodeEnum.AI_NOT_FOUND, rejection.getResultCode());
+                        })
                         .then(manager.publish(aclAuth, scope, assistant, 0, 1, trial, publishMeta)).flatMap(applied -> {
                             assertEquals(profile, applied.value().chatProfile());
                             assertEquals(1L, applied.resultVersion());
