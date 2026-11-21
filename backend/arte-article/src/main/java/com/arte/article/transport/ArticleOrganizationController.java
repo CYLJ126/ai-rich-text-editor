@@ -1,6 +1,7 @@
 package com.arte.article.transport;
 
 import com.arte.article.application.ArticleOrganizationService;
+import com.arte.article.contract.ArticleFailure;
 import com.arte.article.application.ArticleSharingService.Selection;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.HomeQuery;
@@ -27,6 +28,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
+import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 /**
@@ -37,15 +39,14 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 @PreAuthorize("isAuthenticated()")
 public class ArticleOrganizationController {
 
-    private final ArticleOrganizationService organization;
     private final ArticleWritingQueries queries;
     private final ArticleRevisionCommands revisions;
+    private final boolean publicTags;
 
-    public ArticleOrganizationController(ArticleOrganizationService organization, ArticleWritingQueries queries,
-                                         ArticleRevisionCommands revisions) {
-        this.organization = organization;
+    public ArticleOrganizationController(ArticleWritingQueries queries, ArticleRevisionCommands revisions, boolean publicTags) {
         this.queries = queries;
         this.revisions = revisions;
+        this.publicTags = publicTags;
     }
 
     /**
@@ -98,15 +99,19 @@ public class ArticleOrganizationController {
     /** 读取文章标签。 */
     @PostMapping("/tags/get")
     public Mono<ResultContext<?>> tags(Authentication authentication, @RequestBody Target target) {
-        organization.requireLegacyTags();
+        requireLegacyTags();
         return queries.tags(authentication, target).map(ResultContext::success);
     }
 
     /** 替换文章标签。 */
     @PostMapping("/tags/set")
     public Mono<ResultContext<?>> tags(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody TagsInput body) {
-        organization.requireLegacyTags();
+        requireLegacyTags();
         return revisions.setTags(authentication, meta(key), body.target(), required(body.expectedVersion()), list(body.names())).map(ResultContext::success);
+    }
+
+    private void requireLegacyTags() {
+        if (publicTags) throw new ArticleFailure(CAPABILITY_NOT_READY);
     }
 
     /** 读取指定目录及其可见内容。 */

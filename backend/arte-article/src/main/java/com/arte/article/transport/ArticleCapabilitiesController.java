@@ -33,7 +33,7 @@ public class ArticleCapabilitiesController {
     }
 
     private final ObjectProvider<ArticleCommandService> commands;
-    private final ObjectProvider<ArticleOrganizationService> organization;
+    private final ObjectProvider<ArticleOrganizationController> organization;
     private final ObjectProvider<ArticleCollaborationController> collaboration;
     private final ObjectProvider<ArticleProjectionService> projection;
     private final ObjectProvider<ArticleAiService> ai;
@@ -46,7 +46,7 @@ public class ArticleCapabilitiesController {
     private final ObjectProvider<ArticleCanvasAiService> canvasAi;
 
     public ArticleCapabilitiesController(ObjectProvider<ArticleCommandService> commands,
-                                         ObjectProvider<ArticleOrganizationService> organization,
+                                         ObjectProvider<ArticleOrganizationController> organization,
                                          ObjectProvider<ArticleCollaborationController> collaboration,
                                          ObjectProvider<ArticleProjectionService> projection, ObjectProvider<ArticleAiService> ai,
                                          ObjectProvider<ArticleGovernanceService> governance,

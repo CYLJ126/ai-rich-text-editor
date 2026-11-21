@@ -6,18 +6,16 @@ import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.transport.ArticleOrganizationController;
 import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.api.access.ResourceAccessService;
 import com.arte.core.api.access.ResourceRegistrationService;
 import com.arte.core.spi.access.ContainerGrantService;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
-import com.arte.core.spi.workspace.WorkspaceMembershipStore;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
 
 import java.time.Clock;
 
@@ -69,24 +67,8 @@ class ArticleOrganizationConfiguration {
     }
 
     @Bean
-    ArticleOrganizationService articleOrganizationService(ArticleOrganizationStore store, ArticleJdbcStore articles,
-                                                          ArticleResourceAccess descriptors,
-                                                          @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                          ResourceRegistrationService registration, ResourceAccessService acl,
-                                                          ContainerGrantService grants, WorkspaceMembershipStore members, ArticleSharingService sharing,
-                                                          ArticleOrganizationCommands commands, ArticlePersistenceContext context,
-                                                          ArticleDocumentCodec codec, JdbcOutboxStore outbox,
-                                                          ObjectProvider<ArticleAttachmentService> attachments,
-                                                          ObjectProvider<ArticleDeliveryStore> deliveries,
-                                                          ObjectProvider<ArticleGovernanceStore> governance) {
-        return new ArticleOrganizationService(store, articles, descriptors, authorization, registration, acl, grants, members,
-                sharing, commands, context.transactions(), codec, outbox,
-                attachments.getIfAvailable(), deliveries.getIfAvailable(), governance.getIfAvailable());
-    }
-
-    @Bean
-    ArticleOrganizationController articleOrganizationController(ArticleOrganizationService organization,
-                                                                ArticleWritingQueries queries, ArticleRevisionCommands revisions) {
-        return new ArticleOrganizationController(organization, queries, revisions);
+    ArticleOrganizationController articleOrganizationController(ArticleWritingQueries queries, ArticleRevisionCommands revisions,
+                                                                Environment environment) {
+        return new ArticleOrganizationController(queries, revisions, ArticleTagConfiguration.enabled(environment));
     }
 }
