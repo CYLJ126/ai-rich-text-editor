@@ -353,7 +353,9 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
                 .flatMap(current -> thread(target, subject, current.threadId(), true).flatMap(thread -> {
                     var revised = change.apply(current);
                     if (revised.turn() == current) return Mono.just(new Operation(target, thread.id(), thread.version(), current));
-                    return updateTurn(target, subject, revised.turn()).then(Mono.defer(() -> {
+                    var candidate = revised.candidate();
+                    var saveCandidate = candidate == null ? Mono.<Void>empty() : insertCandidate(target, subject, revised.turn(), candidate);
+                    return saveCandidate.then(Mono.defer(() -> updateTurn(target, subject, revised.turn()))).then(Mono.defer(() -> {
                         if (!revised.finished() || !turnId.equals(thread.activeTurnId())) {
                             return Mono.just(new Operation(target, thread.id(), thread.version(), revised.turn()));
                         }
@@ -363,6 +365,16 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
                         return saveThread(target, released, thread.version(), false).thenReturn(new Operation(target, thread.id(), version, revised.turn()));
                     }));
                 })));
+    }
+
+    private Mono<Void> insertCandidate(TargetRef target, String subject, Turn turn, Candidate candidate) {
+        if (!candidate.id().equals(turn.candidateId()) || !candidate.turnId().equals(turn.id()) || !candidate.threadId().equals(turn.threadId())
+                || !candidate.materialId().equals(turn.materialId())) return Mono.error(new IllegalStateException("Canvas AI candidate identity mismatch"));
+        return Mono.fromCallable(() -> ArticleCanvasAiStore.encodeCandidate(candidate)).subscribeOn(Schedulers.boundedElastic()).flatMap(body -> written(
+                owned(target, subject, """
+                        INSERT INTO arte_article_canvas_ai_candidate (id, turn_id, tenant_id, workspace_id, article_id, subject_id, owner_key, body_json, expires_at)
+                        VALUES (:id, :turn, :tenant, :space, :article, :subject, :owner, :body, :expires)
+                        """).bind("id", candidate.id()).bind("turn", turn.id()).bind("body", body).bind("expires", candidate.expiresAt())));
     }
 
     private Mono<CommandReceipt<Operation>> executeOperation(TrustedActor actor, CommandMeta meta, TargetRef target, String type, String digest,

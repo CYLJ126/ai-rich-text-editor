@@ -4630,7 +4630,6 @@ class R2dbcMySqlIT {
                                        ArticleDocumentCodec codec, ArticleCanvasAi.TargetRef target, String thread,
                                        ArticleContracts.DocumentInput document, Instant now) {
         String subject = actor.principal().subjectId();
-        String own = ContentDigests.sha256(subject);
         String draftId = RUN + "-artifact-draft";
         String materialId = RUN + "-history-material-z";
         String turn = RUN + "-history-turn-z";
@@ -4651,6 +4650,9 @@ class R2dbcMySqlIT {
         var jsonResult = json.read("{}", tools.jackson.databind.JsonNode.class);
         var candidate = new com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate(candidateId, turn, thread, materialId, digest,
                 "fixture", jsonResult, source, digest, jsonResult, now.plusSeconds(600));
+        var validating = new ArticleCanvasAi.Turn(turn, thread, null, materialId, turn, ContentDigests.sha256(RUN), RUN + "-canvas-result",
+                "SUCCEEDED", "VALIDATING", null, null, null, 2, now);
+        var active = new com.arte.article.infrastructure.ArticleCanvasAiStore.Thread(thread, target, subject, "mindmap", draftId, 1, turn, turn, now);
         db.sql("UPDATE arte_article_canvas_ai_material SET body_json = :body WHERE id = :id").bind("body", json.write(material)).bind("id", materialId).then()
                 .then(scopeSql(target.scope(), """
                         INSERT INTO arte_article_canvas_draft (id, tenant_id, workspace_id, article_id, subject_id, branch_id, editor_instance,
@@ -4660,11 +4662,24 @@ class R2dbcMySqlIT {
                             :source, :digest, '["Page"]', 1, :now)
                         """).bind("id", draftId).bind("article", target.articleId()).bind("subject", subject).bind("position", json.write(position))
                         .bind("path", ArticleCanvasDocument.positionPathDigest(document, position)).bind("source", source).bind("digest", digest).bind("now", now).then())
-                .then(scopeSql(target.scope(), """
-                        INSERT INTO arte_article_canvas_ai_candidate (id, tenant_id, workspace_id, article_id, subject_id, owner_key, body_json, turn_id, expires_at)
-                        VALUES (:id, :tenant, :workspace, :article, :subject, :owner, :body, :turn, :expires)
-                        """).bind("id", candidateId).bind("article", target.articleId()).bind("subject", subject).bind("owner", own)
-                        .bind("body", json.write(candidate)).bind("turn", turn).bind("expires", candidate.expiresAt()).then()).block(FIXTURE_DEADLINE);
+                .then(db.sql("UPDATE arte_article_canvas_ai_thread SET body_json = :body, version = 1, active_turn_id = :turn WHERE id = :id")
+                        .bind("id", thread).bind("body", json.write(active)).bind("turn", turn).then())
+                .then(db.sql("UPDATE arte_article_canvas_ai_turn SET body_json = :body, candidate_state = 'VALIDATING' WHERE id = :id")
+                        .bind("id", turn).bind("body", json.write(validating)).then()).block(FIXTURE_DEADLINE);
+        java.util.function.Function<ArticleCanvasAi.Turn, com.arte.article.application.ArticleCanvasAiService.TurnUpdate> complete = current -> {
+            assertEquals("VALIDATING", current.candidateState());
+            var ready = new ArticleCanvasAi.Turn(current.id(), current.threadId(), current.parentTurnId(), current.materialId(), current.operationKey(),
+                    current.requestDigest(), current.invocationId(), "SUCCEEDED", "READY", candidate.id(), null, null, current.version() + 1, now);
+            return new com.arte.article.application.ArticleCanvasAiService.TurnUpdate(ready, true, candidate);
+        };
+        var rollback = new IllegalStateException("canvas candidate commit rollback");
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                history.changeTurn(actor, target, turn, null, complete).then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+        assertEquals(0L, countOrganizationRows("arte_article_canvas_ai_candidate", "id", candidateId));
+        var finished = history.changeTurn(actor, target, turn, null, complete).block(DEADLINE);
+        assertEquals("READY", finished.turn().candidateState());
+        assertEquals(candidateId, finished.turn().candidateId());
+        assertEquals(2L, finished.threadVersion());
         var query = new ArticleCanvasAi.Query(target, thread, null, candidateId, materialId, null, null);
         assertEquals("ALL", history.materials(actor, query).block(DEADLINE).path("selection").asString());
         assertEquals("画布历史", history.reference(actor, target, reference).block(DEADLINE).title());

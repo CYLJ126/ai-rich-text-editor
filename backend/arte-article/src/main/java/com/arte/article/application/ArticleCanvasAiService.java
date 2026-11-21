@@ -106,12 +106,15 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     /**
-     * 持锁推进的轮次结果及是否释放所属线程的活动槽位。
+     * 持锁推进的轮次结果、可选候选及线程活动槽位状态。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 08:34 ✾
      */
-    public record TurnUpdate(Turn turn, boolean finished) {
+    public record TurnUpdate(Turn turn, boolean finished, Candidate candidate) {
+        public TurnUpdate(Turn turn, boolean finished) {
+            this(turn, finished, null);
+        }
     }
 
     /**
@@ -614,7 +617,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                                     same(actor, current);
                                     return control.status(associated.invocationId(), current).flatMap(invocation -> {
                                         if (invocation.state() == Invocation.State.SUCCEEDED) {
-                                            return actions.result(associated.invocationId(), current).flatMap(result -> database(() -> complete(actor, target, associated.id(), material, result, lease)));
+                                            return actions.result(associated.invocationId(), current).flatMap(result -> complete(actor, target, associated.id(), material, result, lease));
                                         }
                                         return changeTurn(actor, target, initial.id(), lease, fresh -> {
                                             String state = switch (invocation.state()) {
@@ -692,21 +695,22 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                 }) : Mono.empty())));
     }
 
-    private Operation complete(TrustedActor actor, TargetRef target, String turnId, Material material, PreparedActionService.Result result, Work lease) {
+    private Mono<Operation> complete(TrustedActor actor, TargetRef target, String turnId, Material material, PreparedActionService.Result result, Work lease) {
+        if (result.status() == PreparedActionService.Status.PENDING) {
+            return changeTurn(actor, target, turnId, lease, current -> nextTurn(current, current.invocationId(), "SUCCEEDED", "VALIDATING",
+                    null, null, null, false, null));
+        }
         // 原生转换与布局先在事务外完成，事务只登记唯一候选和轮次终态。
+        return Mono.fromCallable(() -> resultUpdate(material, result)).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(change -> changeTurn(actor, target, turnId, lease, change));
+    }
+
+    private Function<Turn, TurnUpdate> resultUpdate(Material material, PreparedActionService.Result result) {
         String source = null;
         JsonNode output = null;
         String problem = null;
         boolean question = false;
         Validation validation = null;
-        if (result.status() == PreparedActionService.Status.PENDING) {
-            return commands.guarded(actor, readGates(target), () -> {
-                checkLease(lease);
-                Turn current = turn(actor, target, turnId, true);
-                update(actor, target, current, current.invocationId(), "SUCCEEDED", "VALIDATING", null, null, null, false);
-                return operation(actor, target, turnId);
-            });
-        }
         try {
             if (result.status() != PreparedActionService.Status.VALID || !(result.value() instanceof PreparedActionService.StructuredData data)
                     || !schema(material.request().canvasType(), material.request().task()).equals(result.schemaRef())
@@ -733,41 +737,30 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         final String error = problem;
         final boolean asks = question;
         final Validation details = validation;
-        return commands.guarded(actor, readGates(target), () -> {
-            checkLease(lease);
-            Turn current = turn(actor, target, turnId, true);
-            if (settled(current)) {
-                return operation(actor, target, turnId);
-            }
+        return current -> {
+            if (settled(current)) return new TurnUpdate(current, false);
             if (!Objects.equals(current.invocationId(), result.invocationId())) {
                 throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
             }
-            String candidateId = null;
+            Candidate candidate = null;
             if (error == null && !asks) {
-                candidateId = commands.id();
                 ObjectNode diff = JSON.createObjectNode();
                 diff.put("summary", checkedOutput.path("summary").asString());
                 if ("PATCH".equals(material.request().task())) {
                     diff.set("operations", checkedOutput.path("data").path("operations"));
                 }
-                Candidate candidate = new Candidate(candidateId, current.id(), current.threadId(), material.id(), result.resultDigest(), result.schemaRef().id(),
+                candidate = new Candidate(commands.id(), current.id(), current.threadId(), material.id(), result.resultDigest(), result.schemaRef().id(),
                         checkedOutput, nativeSource, ArticleCanvasAiSource.digest(nativeSource), diff, clock.instant().plus(Duration.ofDays(7)));
-                records.insertCandidate(target, subject(actor), candidate);
             }
-            update(actor, target, current, current.invocationId(), "SUCCEEDED", error != null ? "INVALID" : asks ? "NEEDS_INPUT" : "READY",
-                    candidateId, asks ? checkedOutput : null, error, true, details);
-            return operation(actor, target, turnId);
-        });
+            var revised = nextTurn(current, current.invocationId(), "SUCCEEDED", error != null ? "INVALID" : asks ? "NEEDS_INPUT" : "READY",
+                    candidate == null ? null : candidate.id(), asks ? checkedOutput : null, error, true, details);
+            return new TurnUpdate(revised.turn(), revised.finished(), candidate);
+        };
     }
 
     private void update(TrustedActor actor, TargetRef target, Turn current, String invocation, String state, String resultState,
                         String candidateId, JsonNode question, String failure, boolean finished) {
-        update(actor, target, current, invocation, state, resultState, candidateId, question, failure, finished, null);
-    }
-
-    private void update(TrustedActor actor, TargetRef target, Turn current, String invocation, String state, String resultState,
-                        String candidateId, JsonNode question, String failure, boolean finished, Validation validation) {
-        saveTurn(actor, target, current, nextTurn(current, invocation, state, resultState, candidateId, question, failure, finished, validation));
+        saveTurn(actor, target, current, nextTurn(current, invocation, state, resultState, candidateId, question, failure, finished, null));
     }
 
     private static TurnUpdate nextTurn(Turn current, String invocation, String state, String resultState, String candidateId,
@@ -783,6 +776,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
 
     private void saveTurn(TrustedActor actor, TargetRef target, Turn current, TurnUpdate change) {
         if (change.turn() == current) return;
+        if (change.candidate() != null) records.insertCandidate(target, subject(actor), change.candidate());
         records.updateTurn(target, subject(actor), change.turn());
         if (change.finished()) {
             ArticleCanvasAiStore.Thread thread = thread(actor, target, current.threadId(), true);

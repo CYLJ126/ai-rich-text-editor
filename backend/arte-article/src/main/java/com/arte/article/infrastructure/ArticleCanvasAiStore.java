@@ -114,6 +114,10 @@ public final class ArticleCanvasAiStore {
         return JSON.readValue(body, Candidate.class);
     }
 
+    public static String encodeCandidate(Candidate candidate) {
+        return JSON.writeValueAsString(candidate);
+    }
+
     public Optional<Thread> thread(ArticleCanvasAi.TargetRef target, String subject, String id, boolean lock) {
         return get("thread", target, subject, id, lock, Thread.class);
     }
@@ -185,7 +189,7 @@ public final class ArticleCanvasAiStore {
     public void insertCandidate(ArticleCanvasAi.TargetRef target, String subject, Candidate candidate) {
         jdbc.update("INSERT INTO arte_article_canvas_ai_candidate(id,turn_id,tenant_id,workspace_id,article_id,subject_id,owner_key,body_json,expires_at) VALUES(?,?,?,?,?,?,?,?,?)",
                 candidate.id(), candidate.turnId(), target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), subject, ContentDigests.sha256(subject),
-                JSON.writeValueAsString(candidate), Timestamp.from(candidate.expiresAt()));
+                encodeCandidate(candidate), Timestamp.from(candidate.expiresAt()));
     }
 
     public void insertAdoption(ArticleCanvasAi.TargetRef target, String subject, Adoption adoption) {
