@@ -102,9 +102,18 @@ public final class ToolDispatcher {
                           ToolExecutionSnapshotReader snapshots, ToolBindingService bindings, ToolAdmissionAccess access,
                           ToolGateway gateway, ExecutionResultStore results, ExecutionRecordCodec codec,
                           Scheduler scheduler, Clock clock, Duration attemptLease) {
-        executionStores(executions, executions, executions);
-        this.expiredExecutions = executions;
-        this.recovery = executions instanceof ToolRecoveryStore store ? store : null;
+        this(executions, executions, executions, executions, executions instanceof ToolRecoveryStore store ? store : null,
+                outbox, preparation, snapshots, bindings, access, gateway, results, codec, scheduler, clock, attemptLease);
+    }
+
+    public ToolDispatcher(ExecutionLookupStore lookups, ExecutionAttemptStore attempts, ExecutionCompletionStore completions,
+                          ExecutionRecoveryStore expiredExecutions, ToolRecoveryStore recovery, ExecutionOutboxStore outbox,
+                          DispatchPreparationStore preparation, ToolExecutionSnapshotReader snapshots, ToolBindingService bindings,
+                          ToolAdmissionAccess access, ToolGateway gateway, ExecutionResultStore results, ExecutionRecordCodec codec,
+                          Scheduler scheduler, Clock clock, Duration attemptLease) {
+        executionStores(lookups, attempts, completions);
+        this.expiredExecutions = Objects.requireNonNull(expiredExecutions);
+        this.recovery = recovery;
         this.outbox = Objects.requireNonNull(outbox);
         this.preparation = Objects.requireNonNull(preparation);
         this.snapshots = Objects.requireNonNull(snapshots);

@@ -50,6 +50,10 @@ import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelAclAccess;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
+import com.arte.ainew.spi.persistence.ToolCatalogStore;
+import com.arte.ainew.spi.persistence.ToolReleaseStore;
+import com.arte.ainew.spi.persistence.ToolDiscoveryManagementStore;
+import com.arte.ainew.spi.persistence.ToolBindingStore;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -164,6 +168,7 @@ public class NewAiAdmissionConfiguration {
      * 不注册工具目录管理 API、不执行部署脚本、不把历史版本变为可执行能力。
      */
     @Bean("newAiToolCatalogStore")
+    @ConditionalOnMissingBean(ToolCatalogStore.class)
     MybatisToolCatalogStore toolCatalogStore(NewAiProperties properties, ListableBeanFactory beans,
                                              ExecutionRecordCodec codec, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                              @Qualifier("newAiClock") Clock clock) {
@@ -174,6 +179,7 @@ public class NewAiAdmissionConfiguration {
      * 生命周期底层状态／命令审计存储；构造零 SQL，TOOL 关闭时也不主动访问新增表。
      */
     @Bean("newAiToolReleaseStore")
+    @ConditionalOnMissingBean(ToolReleaseStore.class)
     MybatisToolReleaseStore toolReleaseStore(NewAiProperties properties, ListableBeanFactory beans,
                                              ExecutionRecordCodec codec, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                              @Qualifier("newAiClock") Clock clock) {
@@ -184,6 +190,7 @@ public class NewAiAdmissionConfiguration {
      * 完整本地目录刷新命令与审计存储；构造不读表、不加载来源。
      */
     @Bean("newAiToolDiscoveryManagementStore")
+    @ConditionalOnMissingBean(ToolDiscoveryManagementStore.class)
     MybatisToolDiscoveryManagementStore toolDiscoveryManagementStore(NewAiProperties properties, ListableBeanFactory beans,
                                                                      ExecutionRecordCodec codec, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                                                      @Qualifier("newAiClock") Clock clock, MybatisToolCatalogStore catalog) {
@@ -194,6 +201,7 @@ public class NewAiAdmissionConfiguration {
      * 私有绑定底层存储，复用当前服务器 limits；构造不读表、不自动创建绑定。
      */
     @Bean("newAiToolBindingStore")
+    @ConditionalOnMissingBean(ToolBindingStore.class)
     MybatisToolBindingStore toolBindingStore(NewAiProperties properties, ListableBeanFactory beans,
                                              ExecutionRecordCodec codec, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                              @Qualifier("newAiClock") Clock clock, MybatisToolCatalogStore catalog, MybatisToolReleaseStore releases) {

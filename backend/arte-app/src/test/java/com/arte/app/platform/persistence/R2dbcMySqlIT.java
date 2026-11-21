@@ -13155,7 +13155,7 @@ class R2dbcMySqlIT {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
         var nativeOutbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
         var service = new R2dbcToolDispatchPreparation(db, transactions, codec, nativeOutbox, budgets, properties);
-        var nativeRuns = new R2dbcToolChatRunStore(db, transactions, codec, budgets, null, java.util.Optional.of(nativeOutbox), false);
+        var nativeRuns = new R2dbcToolChatRunStore(db, transactions, codec, budgets, java.util.Optional.of(nativeOutbox), false);
         String suffix = RUN + "-prepare-" + scenario;
         var owner = new ExecutionOwner(suffix + "-tenant", suffix + "-space", suffix + "-subject");
         String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
@@ -13453,7 +13453,7 @@ class R2dbcMySqlIT {
         var owner = new ExecutionOwner(RUN + "-lease-tenant", RUN + "-lease-workspace", RUN + "-lease-owner");
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, null, java.util.Optional.empty(), false);
+        var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, java.util.Optional.empty(), false);
         var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         var run = new ToolChatRun(id, owner, ToolChatRun.State.ACCEPTED, 0,
                 new ToolChatRun.Checkpoint(0, ToolChatRun.Phase.READY_MODEL, List.of()), 0, 0, null, null, now, now);
@@ -13515,7 +13515,7 @@ class R2dbcMySqlIT {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var outbox = aiOutbox(newAiExecutionProperties());
         var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budgets);
-        var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, null, java.util.Optional.of(outbox), true);
+        var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, java.util.Optional.of(outbox), true);
         var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         var conversation = new Conversation(conversationId, owner, "Run 聊天", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
         var snapshot = newToolRunInput(id, owner, now);

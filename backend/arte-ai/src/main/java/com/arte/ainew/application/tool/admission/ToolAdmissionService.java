@@ -65,7 +65,7 @@ public final class ToolAdmissionService {
     private final ToolBindingService bindings;
     private final ToolCatalogStore catalog;
     private final ToolAdmissionStore store;
-    private ReactiveToolAdmissionStore reactiveStore;
+    private final ReactiveToolAdmissionStore reactiveStore;
     private final ToolAdmissionAccess access;
     private final ToolSchemaValidator schemas;
     private final ToolExecutionPolicy limits;
@@ -73,11 +73,6 @@ public final class ToolAdmissionService {
     private final Clock clock;
     private final ToolApprovalPolicy approvals;
     private com.arte.ainew.application.tool.billing.ToolBillingService billing;
-
-    public ToolAdmissionService reactiveStore(ReactiveToolAdmissionStore store) {
-        this.reactiveStore = store;
-        return this;
-    }
 
     public ToolAdmissionService paid(com.arte.ainew.application.tool.billing.ToolBillingService service) {
         this.billing = service;
@@ -97,10 +92,18 @@ public final class ToolAdmissionService {
     public ToolAdmissionService(ToolBindingService bindings, ToolCatalogStore catalog, ToolAdmissionStore store,
                                 ToolAdmissionAccess access, ToolSchemaValidator schemas, ToolExecutionPolicy limits,
                                 Scheduler scheduler, Clock clock, ToolApprovalPolicy approvals) {
+        this(bindings, catalog, store, access, schemas, limits, scheduler, clock, approvals, null);
+    }
+
+    public ToolAdmissionService(ToolBindingService bindings, ToolCatalogStore catalog, ToolAdmissionStore legacy,
+                                ToolAdmissionAccess access, ToolSchemaValidator schemas, ToolExecutionPolicy limits,
+                                Scheduler scheduler, Clock clock, ToolApprovalPolicy approvals, ReactiveToolAdmissionStore reactive) {
+        if (legacy == null && reactive == null) throw new IllegalStateException("Tool admission persistence required");
         this.approvals = approvals;
         this.bindings = Objects.requireNonNull(bindings);
         this.catalog = Objects.requireNonNull(catalog);
-        this.store = Objects.requireNonNull(store);
+        this.store = legacy;
+        this.reactiveStore = reactive;
         this.access = Objects.requireNonNull(access);
         this.schemas = Objects.requireNonNull(schemas);
         this.limits = Objects.requireNonNull(limits);
@@ -352,6 +355,7 @@ public final class ToolAdmissionService {
                         return prepared.plan() == null ? reactiveStore.accept(snapshot, current)
                                 : reactiveStore.awaitApproval(snapshot, prepared.plan(), current);
                     }
+                    if (store == null) return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
                     return permit.approval().plan() == null ? store.accept(snapshot, authorization)
                             : store.awaitApproval(snapshot, permit.approval().plan(), authorization);
                 }).flatMap(result -> {

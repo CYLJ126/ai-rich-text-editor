@@ -49,6 +49,7 @@ public final class ToolApprovalService {
 
     public ToolApprovalService(ToolApprovalStore approvals, ToolApprovalReadStore reads, ToolExecutionSnapshotReader snapshots,
                                ExecutionLookupStore executions, ToolApprovalAccess access, ToolApprovalDecisionStore reactiveDecisions) {
+        if (approvals == null && reactiveDecisions == null) throw new IllegalStateException("Tool approval persistence required");
         this.approvals = approvals;
         this.reads = reads;
         this.snapshots = snapshots;
@@ -102,9 +103,10 @@ public final class ToolApprovalService {
                             var command = new ToolApprovalCommand(detail.approval().owner(), detail.approval().invocationId(),
                                     approvalId, version, digest, decision, key);
                             var actor = ExecutionOwners.from(context);
-                            return reactiveDecisions != null && permit.supportsReactiveTransaction()
-                                    ? reactiveDecisions.decide(command, actor, permit::requireInReactiveTransaction)
-                                    : approvals.decide(command, actor, permit::requireInCurrentTransaction);
+                            if (reactiveDecisions != null && permit.supportsReactiveTransaction())
+                                return reactiveDecisions.decide(command, actor, permit::requireInReactiveTransaction);
+                            if (approvals == null) return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
+                            return approvals.decide(command, actor, permit::requireInCurrentTransaction);
                         }))
                 .map(result -> {
                     if (!result.successful()) throw AdmissionException.fromStoreRejection(result.code());

@@ -78,6 +78,7 @@ public class NewAiToolChatConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(ToolChatRunStore.class)
     MybatisToolChatRunStore toolChatRunStore(NewAiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
                                              @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                              ObjectProvider<com.arte.ainew.persistence.mybatis.JdbcChatCommandStore> chatCommands) {

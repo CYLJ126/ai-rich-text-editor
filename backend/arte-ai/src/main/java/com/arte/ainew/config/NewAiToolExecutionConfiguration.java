@@ -18,6 +18,9 @@ import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ToolGateway;
 import com.arte.ainew.spi.persistence.ToolCatalogStore;
 import com.arte.ainew.spi.persistence.ToolBillingStore;
+import com.arte.ainew.spi.persistence.ToolApprovalDecisionStore;
+import com.arte.ainew.spi.persistence.ToolAdmissionStore;
+import com.arte.ainew.spi.persistence.ToolApprovalStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
@@ -37,6 +40,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -77,12 +81,12 @@ public class NewAiToolExecutionConfiguration {
     }
 
     @Bean("newAiToolOutcomeStore")
+    @ConditionalOnMissingBean(ToolOutcomeRecoveryStore.class)
     @ConditionalOnProperty(prefix = "arte.ai-new-tool-outcome", name = "enabled", havingValue = "true")
     MybatisToolOutcomeStore toolOutcomeStore(NewAiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
                                              MybatisExecutionPersistence executions, com.arte.ainew.application.tool.outcome.ToolOutcomeQueryRegistry registry,
                                              NewAiExecutionProperties execution, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler) {
         var scheduling = execution.scheduling();
-        if (!scheduling.enabled()) throw new IllegalStateException("Tool outcome requires classified scheduling");
         var store = new MybatisToolOutcomeStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, executions, registry, scheduling, scheduler);
         executions.configureToolOutcomeRecorder(store::recordUnknownInCurrentTransaction);
         return store;
@@ -96,6 +100,7 @@ public class NewAiToolExecutionConfiguration {
                                                                                 com.arte.ainew.spi.persistence.ToolReconciliationStore reviews,
                                                                                 com.arte.ainew.application.tool.outcome.ToolOutcomeQueryRegistry registry, NewAiToolOutcomeProperties properties,
                                                                                 NewAiExecutionProperties execution, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock) {
+        if (!execution.scheduling().enabled()) throw new IllegalStateException("Tool outcome requires classified scheduling");
         return new com.arte.ainew.application.tool.outcome.ToolOutcomeWorker(recovery, claims, evidence, reviews::alertReviews,
                 registry, properties, scheduler, clock, execution.workerEnabled());
     }
@@ -110,6 +115,7 @@ public class NewAiToolExecutionConfiguration {
     }
 
     @Bean("newAiToolAdmissionStore")
+    @ConditionalOnMissingBean(ReactiveToolAdmissionStore.class)
     MybatisToolAdmissionStore toolAdmissionStore(NewAiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
                                                  @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                                  @Qualifier("newAiClock") Clock clock, MybatisExecutionPersistence executions,
@@ -121,6 +127,7 @@ public class NewAiToolExecutionConfiguration {
      * 审批事务 Store 不自带授权或启动 IO；公开用例另行要求显式宿主能力。
      */
     @Bean("newAiToolApprovalStore")
+    @ConditionalOnMissingBean(ToolApprovalDecisionStore.class)
     MybatisToolApprovalStore toolApprovalStore(NewAiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
                                                @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                                MybatisExecutionPersistence executions, MybatisToolBindingStore bindings) {
@@ -139,7 +146,7 @@ public class NewAiToolExecutionConfiguration {
      */
     @Bean("newAiToolAdmissionService")
     ToolAdmissionService toolAdmissionService(ToolBindingService bindings, ToolCatalogStore catalog,
-                                              MybatisToolAdmissionStore store, ToolAdmissionAccess access, NewAiProperties properties,
+                                              ObjectProvider<ToolAdmissionStore> legacy, ToolAdmissionAccess access, NewAiProperties properties,
                                               @Qualifier("newAiToolDiscoveryScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
                                               NewAiToolApprovalProperties approvals, ObjectProvider<ToolApprovalAccess> approvalAccess,
                                               ToolApprovalReadStore approvalStore, ObjectProvider<com.arte.ainew.application.tool.billing.ToolBillingService> billing,
@@ -147,17 +154,16 @@ public class NewAiToolExecutionConfiguration {
         var limits = properties.limits();
         var policy = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(), limits.maxOutputBytes(),
                 ToolExecutionPolicy.ApprovalMode.NONE);
-        return new ToolAdmissionService(bindings, catalog, store, access, new ToolSchemaValidator(), policy, scheduler, clock,
-                new ToolApprovalPolicy(approvals, approvalAccess.getIfAvailable(), approvalStore)).paid(billing.getIfAvailable())
-                .reactiveStore(reactive.getIfAvailable());
+        return new ToolAdmissionService(bindings, catalog, legacy.getIfAvailable(), access, new ToolSchemaValidator(), policy, scheduler, clock,
+                new ToolApprovalPolicy(approvals, approvalAccess.getIfAvailable(), approvalStore), reactive.getIfAvailable()).paid(billing.getIfAvailable());
     }
 
     @Bean
     @ConditionalOnBean(ToolApprovalAccess.class)
-    ToolApprovalService toolApprovalService(MybatisToolApprovalStore approvals, ToolApprovalReadStore reads, ToolExecutionSnapshotReader snapshots,
+    ToolApprovalService toolApprovalService(ObjectProvider<ToolApprovalStore> approvals, ToolApprovalReadStore reads, ToolExecutionSnapshotReader snapshots,
                                             ExecutionLookupStore executions, ToolApprovalAccess access,
-                                            ObjectProvider<com.arte.ainew.spi.persistence.ToolApprovalDecisionStore> decisions) {
-        return new ToolApprovalService(approvals, reads, snapshots, executions, access, decisions.getIfAvailable());
+                                            ObjectProvider<ToolApprovalDecisionStore> decisions) {
+        return new ToolApprovalService(approvals.getIfAvailable(), reads, snapshots, executions, access, decisions.getIfAvailable());
     }
 
     /**
@@ -174,15 +180,14 @@ public class NewAiToolExecutionConfiguration {
      * 构造不访问数据库或业务工具；通用协调器在读取权威能力后路由到本派发器。
      */
     @Bean("newAiToolDispatcher")
-    ToolDispatcher toolDispatcher(MybatisExecutionPersistence executions, ExecutionOutboxStore outbox,
+    ToolDispatcher toolDispatcher(ExecutionOutboxStore outbox,
                                   DispatchPreparationStore preparation, ToolRecoveryStore recovery, ExecutionRecoveryStore expired,
                                   ExecutionLookupStore lookups, ExecutionAttemptStore attempts, ExecutionCompletionStore completions,
                                   ToolExecutionSnapshotReader snapshots,
                                   ToolBindingService bindings, ToolAdmissionAccess access, ToolGateway gateway,
                                   ExecutionResultStore results, ExecutionRecordCodec codec, NewAiExecutionProperties properties,
                                   @Qualifier("newAiToolDiscoveryScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock, ObjectProvider<com.arte.ainew.application.tool.billing.ToolBillingService> billing) {
-        return new ToolDispatcher(executions, outbox, preparation, snapshots, bindings, access, gateway, results, codec, scheduler, clock,
-                properties.attemptLease()).executionStores(lookups, attempts, completions).recovery(recovery).expiredExecutions(expired)
-                .paid(billing.getIfAvailable());
+        return new ToolDispatcher(lookups, attempts, completions, expired, recovery, outbox, preparation, snapshots, bindings, access,
+                gateway, results, codec, scheduler, clock, properties.attemptLease()).paid(billing.getIfAvailable());
     }
 }

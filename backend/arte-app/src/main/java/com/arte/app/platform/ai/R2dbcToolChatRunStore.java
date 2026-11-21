@@ -5,6 +5,8 @@ import com.arte.ainew.application.tool.chat.ToolChatRunTransition;
 import com.arte.ainew.application.tool.schema.ToolSchemaValidator;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.application.support.AdmissionException;
+import com.arte.core.enums.ResultCodeEnum;
 import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.execution.StoreOutcome;
@@ -23,7 +25,6 @@ import com.arte.ainew.spi.persistence.ToolChatRunStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
@@ -71,20 +72,18 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
     private final R2dbcBudgetSettlementService budgets;
-    private final ToolChatRunStore writes;
     private final R2dbcExecutionOutboxStore locks;
     private final R2dbcConversationAdmission conversations;
     private final ToolSchemaValidator schemas = new ToolSchemaValidator();
 
     public R2dbcToolChatRunStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
-                                 R2dbcBudgetSettlementService budgets, @Qualifier("toolChatRunStore") ToolChatRunStore writes,
+                                 R2dbcBudgetSettlementService budgets,
                                  Optional<R2dbcExecutionOutboxStore> locks,
                                  @Value("${arte.ai-new-chat-command.gate-enabled:false}") boolean commandGateEnabled) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;
         this.budgets = budgets;
-        this.writes = writes;
         this.locks = locks.orElse(null);
         this.conversations = locks.map(outbox -> new R2dbcConversationAdmission(database, codec, budgets, outbox, commandGateEnabled)).orElse(null);
     }
@@ -277,13 +276,13 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
 
     @Override
     public Mono<StoreOutcome<ToolChatRun>> accept(ToolChatRunSnapshot snapshot, Consumer<ToolChatRunSnapshot> authorization) {
-        return writes.accept(snapshot, authorization);
+        return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
     }
 
     @Override
     public Mono<StoreOutcome<ToolChatRun>> acceptChat(ToolChatRunSnapshot snapshot, Turn turn, long expectedConversationVersion,
                                                      Consumer<ToolChatRunSnapshot> authorization) {
-        return writes.acceptChat(snapshot, turn, expectedConversationVersion, authorization);
+        return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
     }
 
     @Override
@@ -516,7 +515,7 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
 
     @Override
     public Mono<StoreOutcome<ToolChatRun>> cancel(ExecutionOwner owner, String runId, String commandKey, Consumer<ToolChatCommands.Guard> authorization) {
-        return writes.cancel(owner, runId, commandKey, authorization);
+        return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
     }
 
     @Override
@@ -580,7 +579,7 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
 
     @Override
     public Mono<StoreOutcome<ToolChatCommands.Receipt>> advance(ToolChatCommands.Advance command, Consumer<ToolChatCommands.Guard> authorization) {
-        return writes.advance(command, authorization);
+        return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
     }
 
     @Override
