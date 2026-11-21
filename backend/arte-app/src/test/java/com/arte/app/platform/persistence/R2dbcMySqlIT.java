@@ -6179,6 +6179,7 @@ class R2dbcMySqlIT {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var states = new R2dbcConversationStateStore(db, transactions, codec,
                 new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties()), budgets);
+        states.verifySchema().block(DEADLINE);
         var owner = new ExecutionOwner(RUN + "-register-tenant", RUN + "-register-space", RUN + "-register-user");
         var now = db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
                 .mapValue(Long.class).one().map(Instant::ofEpochMilli).block(DEADLINE);

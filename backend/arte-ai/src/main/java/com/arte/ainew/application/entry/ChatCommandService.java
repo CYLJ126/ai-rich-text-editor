@@ -90,7 +90,7 @@ public final class ChatCommandService {
     private final Clock clock;
     private final NewAiProperties.Limits limits;
     private final boolean newSends;
-    private ReactiveChatStore reactiveChatStore;
+    private final ReactiveChatStore reactiveChatStore;
 
     /**
      * 响应式聊天设置、确认范围及发送登记的持久化入口。
@@ -99,6 +99,8 @@ public final class ChatCommandService {
      * @since 2026/11/21 04:16 ✾
      */
     public interface ReactiveChatStore {
+        Mono<Void> verifySchema();
+
         Mono<Void> initialize(Conversation conversation, Settings settings);
 
         Mono<Defaults> defaults(Conversation conversation);
@@ -128,22 +130,19 @@ public final class ChatCommandService {
         Mono<Integer> expire(int batch);
     }
 
-    public ChatCommandService reactiveChatStore(ReactiveChatStore store) {
-        this.reactiveChatStore = store;
-        return this;
-    }
-
     public boolean supportsReactiveLinkedCreation() {
         return reactiveChatStore != null;
     }
 
-    public ChatCommandService(JdbcChatCommandStore store, ConversationService conversations, DefaultChatService chat,
+    public ChatCommandService(JdbcChatCommandStore store, ReactiveChatStore reactiveChatStore,
+                              ConversationService conversations, DefaultChatService chat,
                               InvocationCoordinator coordinator, ObjectProvider<ToolChatService> tools,
                               ObjectProvider<ToolSetService> toolSets, ObjectProvider<AssistantContextAccess> assistants,
                               AdmissionAuthorization authorization, AiAdmissionAuthorizationGuard guard,
                               AiResourceEntitlementService entitlements, PublishedAiCatalog catalog, AiExecutionPolicyProvider policies, ObjectProvider<ModelGateway> gateways, HttpEgressPolicy egress, reactor.core.scheduler.Scheduler persistenceScheduler, BudgetService budgets,
                               Clock clock, NewAiProperties.Limits limits, boolean newSends) {
         this.store = store;
+        this.reactiveChatStore = reactiveChatStore;
         this.conversations = conversations;
         this.chat = chat;
         this.coordinator = coordinator;
@@ -201,6 +200,7 @@ public final class ChatCommandService {
     public Mono<Conversation> createLinked(String title, String requestDigest, Settings settings,
                                            ToolManagementAccess.Session session, ExecutionContext context,
                                            java.util.function.Consumer<Conversation> associate) {
+        if (store == null) return Mono.error(new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE));
         return createLinked(requestDigest, settings, session, context, () ->
                 conversations.createLinked(title, requestDigest, context, conversation -> {
                     store.initializeDefaults(conversation, settings);

@@ -280,7 +280,7 @@ public class ResourceContextIntegrationTest {
                 throw new AssertionError("Preflight cannot dispatch");
             }
         });
-        var service = new com.arte.ainew.application.entry.ChatCommandService(store, fixture.conversations, fixture.chat,
+        var service = new com.arte.ainew.application.entry.ChatCommandService(store, null, fixture.conversations, fixture.chat,
                 fixture.coordinator, beans.getBeanProvider(com.arte.ainew.application.tool.chat.ToolChatService.class),
                 beans.getBeanProvider(com.arte.ainew.application.tool.chat.ToolSetService.class),
                 beans.getBeanProvider(com.arte.ainew.spi.assistant.AssistantContextAccess.class), fixture.authorization,

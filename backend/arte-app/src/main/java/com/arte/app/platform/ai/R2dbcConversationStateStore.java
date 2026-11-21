@@ -90,6 +90,18 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     }
 
     @Override
+    public Mono<Void> verifySchema() {
+        return database.sql("SELECT payload FROM arte_ai_chat_defaults WHERE 1 = 0").then()
+                .then(database.sql("SELECT request_digest, payload FROM arte_ai_chat_defaults_receipt WHERE 1 = 0").then())
+                .then(database.sql("SELECT payload, claimed_by, expires_ms FROM arte_ai_chat_confirmation WHERE 1 = 0").then())
+                .then(database.sql("SELECT version_no, payload FROM arte_ai_chat_confirmation_scope WHERE 1 = 0").then())
+                .then(database.sql("""
+                        SELECT operation_key, state, accepted_ms, reason, payload, registered_ms, expires_ms, active_key, execution_key
+                        FROM arte_ai_chat_command WHERE 1 = 0
+                        """).then());
+    }
+
+    @Override
     public Mono<StoreOutcome<Conversation>> createConversationOnce(Conversation conversation, String idempotency, String digest) {
         return createLinkedConversation(conversation, idempotency, digest, Mono::empty, ignored -> Mono.empty());
     }

@@ -196,7 +196,7 @@ public class ChatHttpIntegrationTest {
         });
         var guard = ((com.arte.ainew.infrastructure.control.ConfigurationAiAdmissionAuthorizationGuard) fixture.catalog.admissionGuard())
                 .egress(egress, scheduler);
-        var publicCommands = new com.arte.ainew.application.entry.ChatCommandService(store, fixture.conversations, fixture.chat,
+        var publicCommands = new com.arte.ainew.application.entry.ChatCommandService(store, null, fixture.conversations, fixture.chat,
                 fixture.coordinator, beans.getBeanProvider(com.arte.ainew.application.tool.chat.ToolChatService.class),
                 beans.getBeanProvider(com.arte.ainew.application.tool.chat.ToolSetService.class),
                 beans.getBeanProvider(com.arte.ainew.spi.assistant.AssistantContextAccess.class), fixture.authorization,

@@ -216,9 +216,11 @@ class ArticleAiConfiguration {
         if (!enabled) return new ArticleAiController(service, adoption, actors);
         var chatCommands = commands.getIfAvailable();
         if (chatCommands == null) return new ArticleAiController(service, adoption, actors);
-        if ((!chatCommands.supportsReactiveLinkedCreation() || reactiveOperations.getIfAvailable() == null)
-                && persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class))
+        if (chatCommands.supportsReactiveLinkedCreation()) {
+            reactiveOperations.getObject();
+        } else if (persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class)) {
             throw new IllegalStateException("Article AI directory and conversation initialization require a shared DataSource");
+        }
         return new ArticleAiController(service, adoption, actors, chatCommands, tools.getIfAvailable());
     }
 

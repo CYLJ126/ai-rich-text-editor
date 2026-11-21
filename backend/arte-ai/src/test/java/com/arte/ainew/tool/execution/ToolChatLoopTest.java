@@ -414,7 +414,7 @@ public class ToolChatLoopTest {
             beans.addBean("assistants", assistants);
             var chat = new com.arte.ainew.application.entry.DefaultChatService(r.authorization, r.conversations, r.catalog, contexts,
                     r.invocationCoordinator, r.f.clock, r.f.executions, r.f.executions, properties);
-            var commands = new com.arte.ainew.application.entry.ChatCommandService(store, r.conversations, chat, r.invocationCoordinator,
+            var commands = new com.arte.ainew.application.entry.ChatCommandService(store, null, r.conversations, chat, r.invocationCoordinator,
                     beans.getBeanProvider(ToolChatService.class), beans.getBeanProvider(ToolSetService.class),
                     beans.getBeanProvider(com.arte.ainew.spi.assistant.AssistantContextAccess.class), r.authorization, guard,
                     r.catalog.entitlementAdapter(), r.catalog.readAdapter(), r.catalog.policyProvider(),
