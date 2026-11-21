@@ -7,6 +7,9 @@ import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiContextAdapter.Excerpt;
 import com.arte.article.application.ArticleCanvasAiService.CandidateView;
+import com.arte.article.application.ArticleCanvasAiService.PreparationHistory;
+import com.arte.article.application.ArticleCanvasAiService.PreparationInputs;
+import com.arte.article.application.ArticleCanvasAiService.PreparationTurn;
 import com.arte.article.application.ArticleCanvasAiService.ReactiveHistory;
 import com.arte.article.application.ArticleCanvasAiService.TurnUpdate;
 import com.arte.article.application.ArticleCanvasAiSource;
@@ -19,6 +22,7 @@ import com.arte.article.contract.ArticleCanvasAi.DraftRef;
 import com.arte.article.contract.ArticleCanvasAi.Cancel;
 import com.arte.article.contract.ArticleCanvasAi.Operation;
 import com.arte.article.contract.ArticleCanvasAi.Options;
+import com.arte.article.contract.ArticleCanvasAi.Prepare;
 import com.arte.article.contract.ArticleCanvasAi.Query;
 import com.arte.article.contract.ArticleCanvasAi.Submit;
 import com.arte.article.contract.ArticleCanvasAi.TargetRef;
@@ -61,13 +65,18 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -79,7 +88,15 @@ import static com.arte.article.application.ArticleCanvasAiService.OPERATION_SCHE
 import static com.arte.article.application.ArticleCanvasAiService.SUBMIT_COMMAND;
 import static com.arte.article.application.ArticleCanvasAiService.UNDO_COMMAND;
 import static com.arte.article.application.ArticleCanvasAiService.emptyDraftSource;
+import static com.arte.article.application.ArticleCanvasAiService.checkPreparationDraft;
+import static com.arte.article.application.ArticleCanvasAiService.checkPreparationParent;
+import static com.arte.article.application.ArticleCanvasAiService.checkPreparationReference;
+import static com.arte.article.application.ArticleCanvasAiService.checkPreparationThread;
+import static com.arte.article.application.ArticleCanvasAiService.includePreparationTurn;
+import static com.arte.article.application.ArticleCanvasAiService.preparationBasis;
+import static com.arte.article.application.ArticleCanvasAiService.preparationHistoryStart;
 import static com.arte.article.application.ArticleCanvasAiService.settled;
+import static com.arte.article.application.ArticleCanvasAiService.usesCandidateBasis;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.AI_OPERATION_EXPIRED;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_BASE_CHANGED;
@@ -358,6 +375,102 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     @Override
     public Mono<Material> advanceMaterial(TrustedActor actor, TargetRef target, String materialId) {
         return read(actor, target, () -> material(target, actor.principal().subjectId(), materialId));
+    }
+
+    @Override
+    public Mono<Material> prepareMaterial(TrustedActor actor, Prepare input, Function<PreparationInputs, Material> compose) {
+        var target = input.target();
+        String subject = actor.principal().subjectId();
+        return read(actor, target, (principal, snapshot) -> draft(principal, snapshot, target, input.targetDraft())
+                .doOnNext(current -> checkPreparationDraft(input, current.source()))
+                .flatMap(current -> prepareThread(input, subject).then(Mono.defer(() ->
+                        preparationInputs(principal, snapshot, input, current.source()))))
+                .publishOn(Schedulers.boundedElastic()).map(compose)
+                .flatMap(material -> Flux.fromIterable(material.references()).filter(ref -> !input.references().contains(ref))
+                        .concatMap(ref -> sources.previewInSnapshot(principal, snapshot, ref), 1).then(Mono.just(material))));
+    }
+
+    private Mono<Void> prepareThread(Prepare input, String subject) {
+        if (input.threadId() == null) return Mono.fromRunnable(() -> checkPreparationThread(input, null));
+        return thread(input.target(), subject, input.threadId(), false).doOnNext(value -> checkPreparationThread(input, value)).then();
+    }
+
+    private Mono<PreparationInputs> preparationInputs(Principal principal, WorkspaceSnapshot snapshot, Prepare input, ArticleCanvas.Source draft) {
+        String subject = principal.subjectId();
+        var parent = input.parentTurnId() == null ? Mono.just(Optional.<Turn>empty())
+                : turn(input.target(), subject, input.parentTurnId(), false).doOnNext(value -> checkPreparationParent(input, value)).singleOptional();
+        return parent.flatMap(prior -> prepareBasis(input, subject, draft).flatMap(basis ->
+                prepareHistory(input, subject).flatMap(history -> prepareClarification(input, subject, prior).flatMap(clarification ->
+                        preparationExcerpts(principal, snapshot, input).flatMap(excerpts ->
+                                baseRevision(input.target(), subject).map(revision ->
+                                        new PreparationInputs(basis.getT1(), basis.getT2(), history, clarification.orElse(null), excerpts, revision)))))));
+    }
+
+    private Mono<Tuple2<String, List<ResourceVersionRef>>> prepareBasis(Prepare input, String subject, ArticleCanvas.Source draft) {
+        if (!usesCandidateBasis(input)) return Mono.fromSupplier(() -> Tuples.of(preparationBasis(input, draft, null), List.of()));
+        return candidate(input.target(), subject, input.basis().candidateId()).flatMap(candidate -> {
+            String basis = preparationBasis(input, draft, candidate);
+            return material(input.target(), subject, candidate.materialId()).map(material -> Tuples.of(basis, material.references()));
+        });
+    }
+
+    private Mono<Optional<PreparationTurn>> prepareClarification(Prepare input, String subject, Optional<Turn> prior) {
+        if (prior.isEmpty() || !"NEEDS_INPUT".equals(prior.get().candidateState())) return Mono.just(Optional.empty());
+        Turn turn = prior.orElseThrow();
+        return material(input.target(), subject, turn.materialId()).map(material -> new PreparationTurn(turn, material, null)).singleOptional();
+    }
+
+    private Mono<List<Excerpt>> preparationExcerpts(Principal principal, WorkspaceSnapshot snapshot, Prepare input) {
+        return Flux.fromIterable(input.references()).concatMap(ref -> {
+            checkPreparationReference(ref);
+            return sources.previewInSnapshot(principal, snapshot, ref);
+        }, 1).collectList();
+    }
+
+    private Mono<Long> baseRevision(TargetRef target, String subject) {
+        if (target.branch().draftId() == null) return Mono.just(target.branch().revisionNo());
+        return database.sql("""
+                        SELECT base_revision FROM arte_article_draft WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND article_id = :article AND subject_id = :subject AND id = :id AND state = 'EDITING'
+                        """).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId())
+                .bind("article", target.articleId()).bind("subject", subject).bind("id", target.branch().draftId()).mapValue(Long.class).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private Mono<PreparationHistory> prepareHistory(Prepare input, String subject) {
+        return Mono.defer(() -> {
+            String head = preparationHistoryStart(input);
+            List<PreparationTurn> turns = new ArrayList<>();
+            List<String> notes = new ArrayList<>();
+            return prepareAncestors(input, subject, head, new HashSet<>(), turns, notes)
+                    .then(Mono.fromSupplier(() -> new PreparationHistory(turns.reversed(), notes)));
+        });
+    }
+
+    private Mono<Void> prepareAncestors(Prepare input, String subject, String id, Set<String> visited, List<PreparationTurn> accepted, List<String> notes) {
+        return Mono.defer(() -> {
+            if (id == null) return Mono.empty();
+            if (visited.size() >= 100 || accepted.size() >= input.history().maxTurns()) {
+                notes.add("较早历史未发送");
+                return Mono.empty();
+            }
+            if (!visited.add(id)) return Mono.error(new ArticleFailure(CANVAS_AI_INVALID_OUTPUT));
+            return turn(input.target(), subject, id, false).flatMap(turn -> {
+                checkPreparationParent(input, turn);
+                Mono<Void> include;
+                if (includePreparationTurn(turn)) {
+                    include = material(input.target(), subject, turn.materialId()).flatMap(material -> {
+                        if (turn.candidateId() == null) return Mono.just(new PreparationTurn(turn, material, null));
+                        return storedCandidate(input.target(), subject, turn.candidateId())
+                                .map(candidate -> new PreparationTurn(turn, material, candidate.result().path("summary").asString()));
+                    }).doOnNext(accepted::add).then();
+                } else {
+                    notes.add("未发送未完成或失败轮次 " + turn.id());
+                    include = Mono.empty();
+                }
+                return include.then(prepareAncestors(input, subject, turn.parentTurnId(), visited, accepted, notes));
+            });
+        });
     }
 
     @Override
@@ -758,16 +871,20 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     }
 
     private Mono<Candidate> candidate(TargetRef target, String subject, String id) {
+        return storedCandidate(target, subject, id).flatMap(candidate -> {
+            if (!candidate.expiresAt().isAfter(clock.instant())) return Mono.error(new ArticleFailure(CANVAS_AI_CANDIDATE_EXPIRED));
+            return threadExists(target, subject, candidate.threadId()).thenReturn(candidate);
+        });
+    }
+
+    private Mono<Candidate> storedCandidate(TargetRef target, String subject, String id) {
         if (id == null) return Mono.error(new ArticleFailure(NOT_FOUND));
         return owned(target, subject, """
                 SELECT body_json FROM arte_article_canvas_ai_candidate WHERE tenant_id = :tenant AND workspace_id = :space
                   AND article_id = :article AND subject_id = :subject AND owner_key = :owner AND id = :id
                 """).bind("id", id).mapValue(String.class).one().publishOn(Schedulers.boundedElastic())
                 .map(ArticleCanvasAiStore::decodeCandidate).filter(candidate -> id.equals(candidate.id()))
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(candidate -> {
-                    if (!candidate.expiresAt().isAfter(clock.instant())) return Mono.error(new ArticleFailure(CANVAS_AI_CANDIDATE_EXPIRED));
-                    return threadExists(target, subject, candidate.threadId()).thenReturn(candidate);
-                });
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
     private Mono<Void> threadExists(TargetRef target, String subject, String id) {

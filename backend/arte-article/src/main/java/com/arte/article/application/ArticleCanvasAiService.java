@@ -120,6 +120,38 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     /**
+     * 固定来源读取后可用于历史摘要或澄清的画布轮次。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 09:19 ✾
+     */
+    public record PreparationTurn(Turn turn, Material material, String summary) {
+    }
+
+    /**
+     * 按时间顺序提供已选历史轮次及历史截断说明。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 09:19 ✾
+     */
+    public record PreparationHistory(List<PreparationTurn> turns, List<String> notes) {
+        public PreparationHistory {
+            turns = List.copyOf(turns);
+            notes = List.copyOf(notes);
+        }
+    }
+
+    /**
+     * 同一只读事务内取得的画布输入、历史和引用。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 09:19 ✾
+     */
+    public record PreparationInputs(String basis, List<ResourceVersionRef> basisReferences, PreparationHistory history,
+                                    PreparationTurn clarification, List<ArticleAiContextAdapter.Excerpt> excerpts, long baseRevision) {
+    }
+
+    /**
      * 画布 AI 历史查询、准备资料及后台工作项的响应式持久化。
      *
      * @author CYLJ126 ≧◔◡◔≦
@@ -169,6 +201,8 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         Mono<CommandReceipt<Adoption>> adopt(TrustedActor actor, CommandMeta meta, Adopt input, String requestDigest);
 
         Mono<CommandReceipt<Adoption>> undo(TrustedActor actor, CommandMeta meta, Undo input, String requestDigest);
+
+        Mono<Material> prepareMaterial(TrustedActor actor, Prepare input, Function<PreparationInputs, Material> compose);
     }
 
     private ReactiveHistory reactiveHistory;
@@ -230,7 +264,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         return contexts.prepare(auth, input.target().target(), CANVAS_ACTION, Duration.ofSeconds(input.timeoutSeconds()), input.budgetRef(), properties.releaseRef(),
                 UUID.randomUUID().toString(), current -> {
                     same(actor, current);
-                    return database(() -> tx.readOnly(() -> material(actor, input, current)))
+                    return loadPreparation(actor, input, current)
                             .flatMap(material -> persistMaterial(actor, material)).flatMap(saved -> {
                                 PreparedActionService.Intent intent = new PreparedActionService.Intent(entry(input.canvasType(), input.task()), saved.reference(), null, null,
                                         List.of(), Map.of(), input.instruction(), input.capability(), input.binding(), input.maxInputTokens(), input.maxOutputTokens());
@@ -250,6 +284,11 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                 });
     }
 
+    private Mono<Material> loadPreparation(TrustedActor actor, Prepare input, ExecutionContext current) {
+        if (reactiveHistory == null) return database(() -> tx.readOnly(() -> material(actor, input, current)));
+        return reactiveHistory.prepareMaterial(actor, input, facts -> composePreparation(actor, input, current, facts, commands.id()));
+    }
+
     private Mono<Material> persistMaterial(TrustedActor actor, Material material) {
         if (reactiveHistory != null) return reactiveHistory.persistMaterial(actor, material);
         return database(() -> tx.required(() -> {
@@ -260,175 +299,186 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     private Material material(TrustedActor actor, Prepare input, ExecutionContext current) {
-        requireEdit(actor, input.target());
-        ArticleCanvasStore.Draft draft = draft(actor, input.target(), input.targetDraft());
-        if (!draft.source().canvasType().equals(input.canvasType())) {
-            throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
+        var target = input.target();
+        requireEdit(actor, target);
+        var draft = draft(actor, target, input.targetDraft());
+        checkPreparationDraft(input, draft.source());
+        var thread = input.threadId() == null ? null : thread(actor, target, input.threadId(), false);
+        checkPreparationThread(input, thread);
+        Turn parent = input.parentTurnId() == null ? null : turn(actor, target, input.parentTurnId(), false);
+        if (parent != null) checkPreparationParent(input, parent);
+
+        Candidate candidate = usesCandidateBasis(input) ? candidate(actor, target, input.basis().candidateId()) : null;
+        String basis = preparationBasis(input, draft.source(), candidate);
+        var basisReferences = candidate == null ? List.<ResourceVersionRef>of() : material(actor, target, candidate.materialId()).references();
+        var history = preparationHistory(actor, input);
+        var clarification = parent != null && "NEEDS_INPUT".equals(parent.candidateState())
+                ? new PreparationTurn(parent, material(actor, target, parent.materialId()), null) : null;
+        var excerpts = input.references().stream().map(ref -> {
+            checkPreparationReference(ref);
+            return preview(actor, target.scope(), ref);
+        }).toList();
+        long revision = target.branch().draftId() == null ? target.branch().revisionNo()
+                : writing.draftInCurrentTransaction(actor, target.target(), target.branch().draftId()).draft().baseRevision();
+        var inputs = new PreparationInputs(basis, basisReferences, history, clarification, excerpts, revision);
+        var composed = composePreparation(actor, input, current, inputs, commands.id());
+        composed.references().stream().filter(ref -> !input.references().contains(ref)).forEach(ref -> preview(actor, target.scope(), ref));
+        return composed;
+    }
+
+    public static void checkPreparationDraft(Prepare input, ArticleCanvas.Source source) {
+        if (!input.canvasType().equals(source.canvasType())) throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
+    }
+
+    public static void checkPreparationThread(Prepare input, ArticleCanvasAiStore.Thread thread) {
+        if (thread == null) {
+            if (input.expectedThreadVersion() != 0 || input.parentTurnId() != null) throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
+            return;
         }
-        if (input.threadId() == null) {
-            if (input.expectedThreadVersion() != 0 || input.parentTurnId() != null) {
-                throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-            }
-        } else {
-            ArticleCanvasAiStore.Thread thread = thread(actor, input.target(), input.threadId(), false);
-            if (thread.version() != input.expectedThreadVersion() || !thread.canvasType().equals(input.canvasType())
-                    || !thread.canvasDraftId().equals(input.targetDraft().canvasDraftId())) {
-                throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-            }
-            if (thread.activeTurnId() != null) {
-                throw new ArticleFailure(CANVAS_AI_THREAD_BUSY);
-            }
-            if (input.parentTurnId() != null && !turn(actor, input.target(), input.parentTurnId(), false).threadId().equals(thread.id())) {
-                throw new ArticleFailure(NOT_FOUND);
-            }
-        }
-        String basis = draft.source().source();
-        Set<ResourceVersionRef> dependencies = new LinkedHashSet<>();
+        if (thread.version() != input.expectedThreadVersion() || !thread.canvasType().equals(input.canvasType())
+                || !thread.canvasDraftId().equals(input.targetDraft().canvasDraftId())) throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
+        if (thread.activeTurnId() != null) throw new ArticleFailure(CANVAS_AI_THREAD_BUSY);
+    }
+
+    public static void checkPreparationParent(Prepare input, Turn turn) {
+        if (!turn.threadId().equals(input.threadId())) throw new ArticleFailure(NOT_FOUND);
+    }
+
+    public static boolean usesCandidateBasis(Prepare input) {
+        return !"GENERATE".equals(input.task()) && "CANDIDATE".equals(input.basis().kind());
+    }
+
+    public static String preparationBasis(Prepare input, ArticleCanvas.Source draft, Candidate candidate) {
         if ("GENERATE".equals(input.task())) {
             if (!"EMPTY".equals(input.basis().kind()) || !"WHOLE".equals(input.selection().kind())) {
                 throw new ArticleFailure(CANVAS_AI_INVALID_OUTPUT);
             }
-            basis = "";
-        } else if ("CANDIDATE".equals(input.basis().kind())) {
-            Candidate candidate = candidate(actor, input.target(), input.basis().candidateId());
-            if (!candidate.threadId().equals(input.threadId()) || !candidate.turnId().equals(input.parentTurnId())
-                    || !candidate.sourceDigest().equals(input.basis().sourceDigest())) {
-                throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-            }
-            basis = candidate.source();
-            dependencies.addAll(material(actor, input.target(), candidate.materialId()).references());
-        } else if (!"CURRENT_DRAFT".equals(input.basis().kind())) {
-            throw new ArticleFailure(CANVAS_AI_INVALID_OUTPUT);
+            return "";
         }
+        if (candidate != null) {
+            if (!candidate.threadId().equals(input.threadId()) || !candidate.turnId().equals(input.parentTurnId())
+                    || !candidate.sourceDigest().equals(input.basis().sourceDigest())) throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
+            return candidate.source();
+        }
+        if (!"CURRENT_DRAFT".equals(input.basis().kind())) throw new ArticleFailure(CANVAS_AI_INVALID_OUTPUT);
+        return draft.source();
+    }
+
+    public static void checkPreparationReference(ResourceVersionRef ref) {
+        if (!"article".equals(ref.resourceType()) || ref.rangeRef() != null && ref.rangeRef().startsWith("canvas-material-")) {
+            throw new IllegalArgumentException("unsupported canvas reference");
+        }
+    }
+
+    public static String preparationHistoryStart(Prepare input) {
+        if ("NONE".equals(input.history().mode())) {
+            if (input.history().headTurnId() != null) throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
+            return null;
+        }
+        if (input.threadId() == null || !Objects.equals(input.history().headTurnId(), input.parentTurnId())) {
+            throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
+        }
+        return input.parentTurnId();
+    }
+
+    public static boolean includePreparationTurn(Turn turn) {
+        return "SUCCEEDED".equals(turn.executionState()) && List.of("READY", "NEEDS_INPUT").contains(turn.candidateState());
+    }
+
+    private PreparationHistory preparationHistory(TrustedActor actor, Prepare input) {
+        String id = preparationHistoryStart(input);
+        List<PreparationTurn> turns = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        Set<String> visited = new HashSet<>();
+        while (id != null && visited.size() < 100 && turns.size() < input.history().maxTurns()) {
+            if (!visited.add(id)) throw new ArticleFailure(CANVAS_AI_INVALID_OUTPUT);
+            var turn = turn(actor, input.target(), id, false);
+            checkPreparationParent(input, turn);
+            if (includePreparationTurn(turn)) {
+                var prior = material(actor, input.target(), turn.materialId());
+                String summary = turn.candidateId() == null ? null : records.candidate(input.target(), subject(actor), turn.candidateId())
+                        .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).result().path("summary").asString();
+                turns.add(new PreparationTurn(turn, prior, summary));
+            } else {
+                notes.add("未发送未完成或失败轮次 " + turn.id());
+            }
+            id = turn.parentTurnId();
+        }
+        if (id != null) notes.add("较早历史未发送");
+        return new PreparationHistory(turns.reversed(), notes);
+    }
+
+    public static Material composePreparation(TrustedActor actor, Prepare input, ExecutionContext current, PreparationInputs facts, String id) {
+        String basis = facts.basis();
         JsonNode projection = "GENERATE".equals(input.task()) ? JSON.createObjectNode().put("kind", "EMPTY")
                 : ArticleCanvasAiSource.projection(input.canvasType(), basis, input.selection());
+        String basisDigest = ArticleCanvasAiSource.digest(basis);
         String selectionDigest = ArticleCanvasAiSource.digest(JSON.writeValueAsString(projection));
         ObjectNode payload = JSON.createObjectNode();
         payload.put("instruction", input.instruction());
         payload.put("task", input.task());
         payload.put("canvasType", input.canvasType());
-        payload.put("basisDigest", ArticleCanvasAiSource.digest(basis));
+        payload.put("basisDigest", basisDigest);
         payload.put("selectionDigest", selectionDigest);
         payload.set("structure", projection);
-        Set<ResourceVersionRef> basisDependencies = new LinkedHashSet<>(dependencies);
-        List<String> history = new ArrayList<>();
-        List<String> truncations = new ArrayList<>();
-        ArrayNode historyPayload = history(actor, input, history, truncations, dependencies);
-        payload.set("history", historyPayload);
-        if (input.parentTurnId() != null) {
-            Turn parent = turn(actor, input.target(), input.parentTurnId(), false);
-            if ("NEEDS_INPUT".equals(parent.candidateState())) {
-                Material prior = material(actor, input.target(), parent.materialId());
-                ObjectNode clarification = payload.putObject("clarification");
-                clarification.put("originalInstruction", prior.request().instruction());
-                clarification.set("question", parent.question());
-                clarification.put("answer", input.instruction());
-                dependencies.addAll(prior.references());
-                basisDependencies.addAll(prior.references());
-            }
+
+        var dependencies = new LinkedHashSet<>(facts.basisReferences());
+        var retained = new ArrayList<>(facts.history().turns());
+        var truncations = new ArrayList<>(facts.history().notes());
+        ArrayNode history = payload.putArray("history");
+        for (var prior : retained) {
+            var item = history.addObject();
+            item.put("turnId", prior.turn().id());
+            item.put("instruction", prior.material().request().instruction());
+            if (prior.turn().candidateId() != null) item.put("summary", prior.summary());
+            else item.set("question", prior.turn().question());
+        }
+        if (facts.clarification() != null) {
+            var previous = facts.clarification();
+            var clarification = payload.putObject("clarification");
+            clarification.put("originalInstruction", previous.material().request().instruction());
+            clarification.set("question", previous.turn().question());
+            clarification.put("answer", input.instruction());
+            dependencies.addAll(previous.material().references());
         }
         ArrayNode references = payload.putArray("references");
         List<ResourceVersionRef> included = new ArrayList<>();
-        for (ResourceVersionRef ref : input.references()) {
-            if (!"article".equals(ref.resourceType()) || ref.rangeRef() != null && ref.rangeRef().startsWith("canvas-material-")) {
-                throw new IllegalArgumentException("unsupported canvas reference");
-            }
-            ArticleAiContextAdapter.Excerpt excerpt = preview(actor, input.target().scope(), ref);
+        for (var excerpt : facts.excerpts()) {
+            var ref = excerpt.reference();
             if (excerpt.truncated()) {
                 truncations.add("参考资料 " + ref.resourceId() + " 过长，本轮未发送");
                 continue;
             }
-            ObjectNode item = references.addObject();
+            var item = references.addObject();
             item.put("title", excerpt.title());
             item.put("text", excerpt.text());
             item.set("reference", JSON.valueToTree(ref));
             included.add(ref);
         }
-        while (JSON.writeValueAsString(payload).length() > Math.min(100000, input.maxInputTokens() * 2) && !references.isEmpty()) {
+        long limit = Math.min(100000, input.maxInputTokens() * 2);
+        while (JSON.writeValueAsString(payload).length() > limit && !references.isEmpty()) {
             references.remove(references.size() - 1);
-            ResourceVersionRef removed = included.remove(included.size() - 1);
+            var removed = included.removeLast();
             truncations.add("超出输入预算，未发送参考资料 " + removed.resourceId());
         }
-        while (JSON.writeValueAsString(payload).length() > Math.min(100000, input.maxInputTokens() * 2) && !historyPayload.isEmpty()) {
-            historyPayload.remove(0);
-            String removed = history.removeFirst();
-            truncations.add("超出输入预算，未发送历史轮次 " + removed);
+        while (JSON.writeValueAsString(payload).length() > limit && !history.isEmpty()) {
+            history.remove(0);
+            var removed = retained.removeFirst();
+            truncations.add("超出输入预算，未发送历史轮次 " + removed.turn().id());
         }
-        dependencies.clear();
-        dependencies.addAll(basisDependencies);
-        for (String retained : history) {
-            Turn turn = turn(actor, input.target(), retained, false);
-            dependencies.addAll(material(actor, input.target(), turn.materialId()).references());
-        }
-        dependencies.forEach(ref -> preview(actor, input.target().scope(), ref));
+        retained.forEach(turn -> dependencies.addAll(turn.material().references()));
         dependencies.addAll(included);
-        if (dependencies.size() > 64) {
-            throw new ArticleFailure(LIMIT_EXCEEDED);
-        }
+        if (dependencies.size() > 64) throw new ArticleFailure(LIMIT_EXCEEDED);
         payload.set("sourceDependencies", JSON.valueToTree(dependencies));
         String text = JSON.writeValueAsString(payload);
-        if (text.length() > 100000) {
-            throw new ArticleFailure(LIMIT_EXCEEDED);
-        }
-        String id = commands.id();
+        if (text.length() > 100000) throw new ArticleFailure(LIMIT_EXCEEDED);
         String digest = ArticleCanvasAiSource.digest(text);
-        long revision = input.target().branch().draftId() == null ? input.target().branch().revisionNo()
-                : writing.draftInCurrentTransaction(actor, input.target().target(), input.target().branch().draftId()).draft().baseRevision();
-        ResourceVersionRef reference = new ResourceVersionRef("article", input.target().articleId(), Long.toString(revision), input.target().branch().draftId(),
-                "canvas-material-" + id, digest, input.target().branch().draftId() == null ? null : input.target().branch().revisionNo());
-        return new Material(id, subject(actor), current.authorization().principal().subjectName(), input, reference, basis, ArticleCanvasAiSource.digest(basis),
-                selectionDigest, text, digest, List.copyOf(dependencies), List.copyOf(history), List.copyOf(truncations), current.executionId(), current.releaseRef(),
-                current.deadline(), current.deadline(), null);
-    }
-
-    private ArrayNode history(TrustedActor actor, Prepare input, List<String> included, List<String> truncations, Set<ResourceVersionRef> dependencies) {
-        ArrayNode output = JSON.createArrayNode();
-        if ("NONE".equals(input.history().mode())) {
-            if (input.history().headTurnId() != null) {
-                throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-            }
-            return output;
-        }
-        if (input.threadId() == null || !Objects.equals(input.history().headTurnId(), input.parentTurnId())) {
-            throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-        }
-        List<ObjectNode> reversed = new ArrayList<>();
-        String id = input.parentTurnId();
-        Set<String> visited = new HashSet<>();
-        while (id != null && visited.size() < 100 && reversed.size() < input.history().maxTurns()) {
-            if (!visited.add(id)) {
-                throw new ArticleFailure(CANVAS_AI_INVALID_OUTPUT);
-            }
-            Turn turn = turn(actor, input.target(), id, false);
-            if (!turn.threadId().equals(input.threadId())) {
-                throw new ArticleFailure(NOT_FOUND);
-            }
-            if ("SUCCEEDED".equals(turn.executionState()) && List.of("READY", "NEEDS_INPUT").contains(turn.candidateState())) {
-                Material material = material(actor, input.target(), turn.materialId());
-                dependencies.addAll(material.references());
-                ObjectNode item = JSON.createObjectNode();
-                item.put("turnId", turn.id());
-                item.put("instruction", material.request().instruction());
-                if (turn.candidateId() != null) {
-                    Candidate prior = records.candidate(input.target(), subject(actor), turn.candidateId()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-                    item.put("summary", prior.result().path("summary").asString());
-                } else {
-                    item.set("question", turn.question());
-                }
-                reversed.add(item);
-                included.add(turn.id());
-            } else {
-                truncations.add("未发送未完成或失败轮次 " + turn.id());
-            }
-            id = turn.parentTurnId();
-        }
-        if (id != null) {
-            truncations.add("较早历史未发送");
-        }
-        Collections.reverse(reversed);
-        Collections.reverse(included);
-        reversed.forEach(output::add);
-        return output;
+        var target = input.target();
+        ResourceVersionRef reference = new ResourceVersionRef("article", target.articleId(), Long.toString(facts.baseRevision()),
+                target.branch().draftId(), "canvas-material-" + id, digest, target.branch().draftId() == null ? null : target.branch().revisionNo());
+        return new Material(id, subject(actor), current.authorization().principal().subjectName(), input, reference, basis, basisDigest,
+                selectionDigest, text, digest, List.copyOf(dependencies), retained.stream().map(prior -> prior.turn().id()).toList(), List.copyOf(truncations),
+                current.executionId(), current.releaseRef(), current.deadline(), current.deadline(), null);
     }
 
     private Prepared view(Material material) {

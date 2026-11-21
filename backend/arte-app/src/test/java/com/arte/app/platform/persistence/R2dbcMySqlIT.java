@@ -4654,7 +4654,7 @@ class R2dbcMySqlIT {
         var material = new com.arte.article.infrastructure.ArticleCanvasAiStore.Material(materialId, subject, ACTOR, request, reference, source,
                 digest, digest, input, ContentDigests.sha256(input), List.of(reference), List.of(), List.of(), RUN + "-prepared-artifact", RUN,
                 now.plusSeconds(600), now.plusSeconds(600), null);
-        var jsonResult = json.read("{}", tools.jackson.databind.JsonNode.class);
+        var jsonResult = json.read("{\"summary\":\"此前摘要\"}", tools.jackson.databind.JsonNode.class);
         var candidate = new com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate(candidateId, turn, thread, materialId, digest,
                 "fixture", jsonResult, source, digest, jsonResult, now.plusSeconds(3600));
         var validating = new ArticleCanvasAi.Turn(turn, thread, null, materialId, turn, ContentDigests.sha256(RUN), RUN + "-canvas-result",
@@ -4687,6 +4687,7 @@ class R2dbcMySqlIT {
         assertEquals("READY", finished.turn().candidateState());
         assertEquals(candidateId, finished.turn().candidateId());
         assertEquals(2L, finished.threadVersion());
+        verifyCanvasPreparation(history, actor, target, draft, reference, finished, json, now);
         var query = new ArticleCanvasAi.Query(target, thread, null, candidateId, materialId, null, null);
         assertEquals("ALL", history.materials(actor, query).block(DEADLINE).path("selection").asString());
         assertEquals("画布历史", history.reference(actor, target, reference).block(DEADLINE).title());
@@ -4704,6 +4705,49 @@ class R2dbcMySqlIT {
         assertEquals(ArticleErrorCode.CANVAS_AI_CANDIDATE_EXPIRED,
                 assertThrows(ArticleFailure.class, () -> history.candidate(actor, query).block(DEADLINE)).code());
         verifyStoredCanvasAdoptionReceipt(history, actor, target, candidate, draft, json, now);
+    }
+
+    private void verifyCanvasPreparation(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history, TrustedActor actor,
+                                         ArticleCanvasAi.TargetRef target, ArticleCanvasAi.DraftRef draft, ResourceVersionRef reference,
+                                         ArticleCanvasAi.Operation operation, PlatformJson json, Instant now) {
+        var principal = ExecutionPrincipal.from(actor.principal(), ACTOR);
+        var authorization = new ExecutionAuthorization(principal, target.scope().tenantId(), target.scope().workspaceId(), Set.of("ai:invoke"), RUN);
+        var execution = new ExecutionContext(RUN + "-snapshot-canvas", RUN, authorization, now.plusSeconds(3600), null, null, RUN, RUN);
+        var request = canvasPreparationRequest(target, draft, operation, List.of(reference), operation.threadVersion(), 16000);
+        var material = history.prepareMaterial(actor, request, facts -> com.arte.article.application.ArticleCanvasAiService
+                .composePreparation(actor, request, execution, facts, RUN + "-snapshot-material")).block(DEADLINE);
+        var input = json.read(material.inputJson(), tools.jackson.databind.JsonNode.class);
+        assertEquals(List.of(operation.turn().id()), material.historyTurns());
+        assertEquals(List.of(reference), material.references());
+        assertEquals("此前摘要", input.path("history").get(0).path("summary").asString());
+        assertEquals("画布历史", input.path("references").get(0).path("title").asString());
+        assertEquals("1", material.reference().version());
+        assertEquals(ContentDigests.sha256(material.inputJson()), material.reference().contentDigest());
+
+        var historical = canvasPreparationRequest(target, draft, operation, List.of(), operation.threadVersion(), 16000);
+        var inherited = history.prepareMaterial(actor, historical, facts -> com.arte.article.application.ArticleCanvasAiService
+                .composePreparation(actor, historical, execution, facts, RUN + "-snapshot-inherited")).block(DEADLINE);
+        assertEquals(List.of(reference), inherited.references());
+
+        var smallBudget = canvasPreparationRequest(target, draft, operation, List.of(reference), operation.threadVersion(), 1);
+        var trimmed = history.prepareMaterial(actor, smallBudget, facts -> com.arte.article.application.ArticleCanvasAiService
+                .composePreparation(actor, smallBudget, execution, facts, RUN + "-snapshot-limited")).block(DEADLINE);
+        assertTrue(trimmed.historyTurns().isEmpty());
+        assertTrue(trimmed.references().isEmpty());
+        assertEquals(2, trimmed.truncations().size());
+
+        var stale = canvasPreparationRequest(target, draft, operation, List.of(), operation.threadVersion() - 1, 16000);
+        assertEquals(ArticleErrorCode.CANVAS_AI_BASE_CHANGED, assertThrows(ArticleFailure.class, () -> history.prepareMaterial(actor, stale,
+                facts -> { throw new AssertionError("Stale preparation was composed"); }).block(DEADLINE)).code());
+    }
+
+    private static ArticleCanvasAi.Prepare canvasPreparationRequest(ArticleCanvasAi.TargetRef target, ArticleCanvasAi.DraftRef draft,
+                                                                    ArticleCanvasAi.Operation operation, List<ResourceVersionRef> references,
+                                                                    long threadVersion, long maxInputTokens) {
+        return new ArticleCanvasAi.Prepare(target, draft, "mindmap", "GENERATE", "继续整理", new ArticleCanvasAi.Basis("EMPTY", null, null),
+                new ArticleCanvasAi.Selection("WHOLE", null, List.of(), null), operation.threadId(), threadVersion, operation.turn().id(),
+                new ArticleCanvasAi.History("ANCESTORS", operation.turn().id(), 4), references,
+                new DefinitionRef("capability", "generation", "1"), new DefinitionRef("binding", "fixture", "1"), "fixture-budget", maxInputTokens, 32, 30);
     }
 
     private void verifyCanvasDraftAdoption(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history, TrustedActor actor,
