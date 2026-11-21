@@ -185,8 +185,8 @@ public class ArticleAiController {
     }
 
     @PostMapping("/undoContinuation")
-    public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> undo(@RequestBody Undo body) {
-        return adoption.undo(actors.currentActor(), body).map(ResultContext::success);
+    public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> undo(Authentication auth, @RequestBody Undo body) {
+        return adoption.undo(actors.currentActor(), auth, body).map(ResultContext::success);
     }
 
     @PostMapping("/chat-proposal/availability")

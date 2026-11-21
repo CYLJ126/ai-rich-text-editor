@@ -31,6 +31,7 @@ import com.arte.article.contract.ArticleAi.SectionSummary;
 import com.arte.article.contract.ArticleAi.Selection;
 import com.arte.article.contract.ArticleAi.Submit;
 import com.arte.article.contract.ArticleAi.Task;
+import com.arte.article.contract.ArticleAi.Undo;
 import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleChatProposal;
 import com.arte.article.contract.ArticleContracts.Create;
@@ -96,22 +97,27 @@ import static com.arte.article.application.ArticleAiAdoptionService.SECTION_COMM
 import static com.arte.article.application.ArticleAiAdoptionService.SECTION_SCHEMA;
 import static com.arte.article.application.ArticleAiAdoptionService.SCHEMA;
 import static com.arte.article.application.ArticleAiAdoptionService.COMMAND;
+import static com.arte.article.application.ArticleAiAdoptionService.UNDO_COMMAND;
 import static com.arte.article.application.ArticleAiAdoptionService.adoptionDocument;
 import static com.arte.article.application.ArticleAiAdoptionService.adoptionReferences;
 import static com.arte.article.application.ArticleAiAdoptionService.adoptionResult;
 import static com.arte.article.application.ArticleAiAdoptionService.adoptionText;
 import static com.arte.article.application.ArticleAiAdoptionService.appendAdoptionDocument;
 import static com.arte.article.application.ArticleAiAdoptionService.editorInstance;
+import static com.arte.article.application.ArticleAiAdoptionService.inverseContinuationDocument;
 import static com.arte.article.application.ArticleAiAdoptionService.newAdoptionDocument;
 import static com.arte.article.application.ArticleAiAdoptionService.requireFormalSection;
 import static com.arte.article.application.ArticleAiAdoptionService.sectionDigest;
 import static com.arte.article.application.ArticleAiAdoptionService.availableChatActions;
 import static com.arte.article.application.ArticleAiAdoptionService.buildChatPreview;
 import static com.arte.article.application.ArticleAiAdoptionService.sameArticleFormalSources;
+import static com.arte.article.application.ArticleAiAdoptionService.reversedContinuation;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.AI_OPERATION_EXPIRED;
+import static com.arte.article.contract.ArticleErrorCode.AI_PROPOSAL_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
+import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
@@ -309,15 +315,22 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
         var identity = new CommandIdentity(actor.principal().subjectId(), new CommandScope(target.scope().tenantId(), target.scope().workspaceId()),
                 command, key);
         return read(actor, target, (principal, snapshot) -> receipts.find(identity).flatMap(stored -> {
-            if (!SCHEMA.equals(stored.resultSchema()) || !(stored.receipt().value() instanceof Adopted adopted) || adopted.target() == null) {
-                return Mono.error(new ArticleFailure(AUTHORITY_UNAVAILABLE));
-            }
-            if (!target.equals(adopted.originalTarget()) || !target.scope().equals(adopted.target().scope())) {
-                return Mono.error(new ArticleFailure(NOT_FOUND));
-            }
+            var adopted = checkedAdopted(target, stored);
             if (target.equals(adopted.target())) return Mono.just(stored);
             return access.requireReadInSnapshot(principal, adopted.target(), snapshot).thenReturn(stored);
         }));
+    }
+
+    private static Adopted checkedAdopted(Target target, StoredCommandReceipt stored) {
+        var receipt = stored.receipt();
+        if (!SCHEMA.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof Adopted adopted) || adopted.target() == null) {
+            throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
+        }
+        if (!target.equals(adopted.originalTarget()) || !target.scope().equals(adopted.target().scope())) {
+            throw new ArticleFailure(NOT_FOUND);
+        }
+        return adopted;
     }
 
     @Override
@@ -345,6 +358,65 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                         }));
             })));
         }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<CommandReceipt<Adopted>> undoAdoption(TrustedActor actor, Authentication authentication, Undo input, CommandMeta meta) {
+        var target = input.target();
+        var scope = new CommandScope(target.scope().tenantId(), target.scope().workspaceId());
+        String subject = actor.principal().subjectId();
+        String digest = DefaultCommandExecutor.digest(List.of(target.articleId(), input.adoptionKey()));
+        var identity = new CommandIdentity(subject, scope, UNDO_COMMAND, meta.operationKey());
+        var source = new CommandIdentity(subject, scope, COMMAND, input.adoptionKey());
+        return write(actor, principal -> access.requireReadAndEdit(principal, target).then(Mono.defer(() ->
+                    receipts.findCurrent(identity).flatMap(stored -> replayAdoption(principal, target, stored, meta, digest))
+                            .switchIfEmpty(Mono.defer(() -> receipts.findCurrent(source)
+                                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                                    .map(stored -> checkedAdopted(target, stored))
+                                    .flatMap(original -> undoAdoption(authentication, subject, input, meta, identity, digest, original)))))));
+    }
+
+    private Mono<CommandReceipt<Adopted>> undoAdoption(Authentication authentication, String subject, Undo input, CommandMeta meta,
+                                                      CommandIdentity identity, String digest, Adopted original) {
+        var target = input.target();
+        if (original.continuation() == null || !target.equals(original.target())) return Mono.error(new ArticleFailure(AI_PROPOSAL_NOT_READY));
+        String operation = ids.nextId();
+        var accepted = PlatformTimes.businessNow(clock);
+        var writeMeta = new CommandMeta(ContentDigests.key("article-ai-undo-write", operation), meta.traceId());
+        return reversalBase(target, subject, original, input.editorInstance())
+                .flatMap(base -> sources.selectionBase(target, base, subject, true).publishOn(Schedulers.boundedElastic())
+                        .map(canonical -> inverseContinuationDocument(canonical, original.continuation()))
+                        .flatMap(document -> {
+                            if (base.draftId() != null) {
+                                var sync = new SyncDraft(writeMeta, target.scope(), target.articleId(), base.draftId(), input.editorInstance(),
+                                        base.draftRevision(), base.articleVersion(), base.revisionNo(), document);
+                                return revisions.syncDraft(authentication, sync).map(written -> appliedDraft(target, written.value()));
+                            }
+                            return adoptionMetadata(target, base.revisionNo()).flatMap(currentHead -> revisions.save(authentication,
+                                            new Save(writeMeta, target.scope(), target.articleId(), base.articleVersion(), SaveReason.MANUAL_SAVE, currentHead.title(), document)))
+                                    .map(written -> applied(target, written.value()));
+                        }))
+                .flatMap(written -> adoptedDigest(written, subject).flatMap(documentDigest -> saveAdoptionReceipt(identity, meta, digest, operation,
+                        accepted, reversedContinuation(original, written, documentDigest))));
+    }
+
+    private Mono<Base> reversalBase(Target target, String subject, Adopted original, String editor) {
+        if (original.draftId() == null) {
+            return targetSql(target, """
+                            SELECT version, current_revision FROM arte_article_document
+                            WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
+                            """).map((row, metadata) -> new Base(row.get("version", Long.class), row.get("current_revision", Long.class), null, null))
+                    .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+        }
+        if (editor == null) return Mono.error(new ArticleFailure(DRAFT_CONFLICT));
+        return targetSql(target, """
+                        SELECT base_article_version, base_revision, draft_revision FROM arte_article_draft
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :draft
+                          AND subject_id = :subject AND editor_instance = :editor AND state = 'EDITING' FOR UPDATE
+                        """).bind("draft", original.draftId()).bind("subject", subject).bind("editor", editor).map((row, metadata) ->
+                        new Base(row.get("base_article_version", Long.class), row.get("base_revision", Long.class),
+                                original.draftId(), row.get("draft_revision", Long.class))).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(DRAFT_CONFLICT)));
     }
 
     private Mono<Void> adoptionPermission(Principal principal, Apply input, boolean sourced) {
@@ -375,13 +447,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     private Mono<CommandReceipt<Adopted>> replayAdoption(Principal principal, Target target, StoredCommandReceipt stored, CommandMeta meta, String digest) {
         if (!digest.equals(stored.requestDigest())) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
         var receipt = stored.receipt();
-        if (!SCHEMA.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
-                || !(receipt.value() instanceof Adopted adopted) || adopted.target() == null) {
-            return Mono.error(new ArticleFailure(AUTHORITY_UNAVAILABLE));
-        }
-        if (!target.equals(adopted.originalTarget()) || !target.scope().equals(adopted.target().scope())) {
-            return Mono.error(new ArticleFailure(NOT_FOUND));
-        }
+        var adopted = checkedAdopted(target, stored);
         return access.requireActions(principal, adopted.target(), List.of(ARTICLE_READ))
                 .thenReturn(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, adopted,
                         receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));

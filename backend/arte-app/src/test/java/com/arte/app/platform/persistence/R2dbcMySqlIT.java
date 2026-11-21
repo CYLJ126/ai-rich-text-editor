@@ -5217,6 +5217,7 @@ class R2dbcMySqlIT {
             verifyArticleSectionSummary(actor, auth, target, articles, operations);
             verifyArticleAdoptionReceipts(actor, auth, target, articles, operations, sectionReceipts, now);
             verifyArticleAdoptionWrites(actor, auth, target, operations, now);
+            verifyArticleContinuationUndo(actor, auth, target, articles, operations, now);
         } finally {
             var preparationKeys = preparationKey == null ? List.of(sourceKey, expiredKey) : List.of(sourceKey, expiredKey, preparationKey);
             db.sql("DELETE FROM arte_article_ai_preparation WHERE id IN (:ids)").bind("ids", preparationKeys).then().block(DEADLINE);
@@ -5349,6 +5350,76 @@ class R2dbcMySqlIT {
         var appended = operations.applyAdoption(actor, auth, append, new CommandMeta(RUN + "-adoption-append", RUN), evidence).block(DEADLINE).value();
         assertEquals(created.target(), appended.target());
         assertEquals(2L, appended.revisionNo());
+    }
+
+    private void verifyArticleContinuationUndo(TrustedActor actor, Authentication auth, ArticleWriting.Target target,
+                                               R2dbcArticleRevisionCommands articles, R2dbcArticleAiOperations operations, Instant now) {
+        String before = db.sql("SELECT canonical_json FROM arte_article_revision WHERE article_id = :article AND revision_no = 3")
+                .bind("article", target.articleId()).mapValue(String.class).one().block(DEADLINE);
+        String digest = ContentDigests.sha256(before);
+        var base = new ArticleAi.Base(3, 3, null, null);
+        var evidence = continuationEvidence(actor, target, base, digest, now);
+        var proposal = evidence.proposal();
+        var input = new ArticleAi.Apply(target, proposal.invocationId(), proposal.resultDigest(), ArticleAi.Destination.EDITOR, null, null, null, null, null);
+        var meta = new CommandMeta(RUN + "-continue-formal", RUN);
+        var applied = operations.applyAdoption(actor, auth, input, meta, evidence).block(DEADLINE).value();
+        assertEquals(4L, applied.revisionNo());
+        assertNotNull(applied.continuation());
+
+        var original = new ArticleAi.Undo(target, meta.operationKey(), null);
+        var undoMeta = new CommandMeta(ContentDigests.key("article-ai-undo", original.adoptionKey()), RUN);
+        var rollback = new IllegalStateException("article AI continuation undo rollback");
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                operations.undoAdoption(actor, auth, original, undoMeta).then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+        assertEquals(4L, db.sql("SELECT current_revision FROM arte_article_document WHERE id = :article")
+                .bind("article", target.articleId()).mapValue(Long.class).one().block(DEADLINE));
+        var undone = operations.undoAdoption(actor, auth, original, undoMeta).block(DEADLINE);
+        assertEquals(5L, undone.value().revisionNo());
+        assertEquals(digest, undone.value().appliedDocumentDigest());
+        assertEquals("CONTINUATION_REVERSED", undone.value().policy());
+        assertEquals(CommandDeliveryEnum.REPLAYED, operations.undoAdoption(actor, auth, original, undoMeta).block(DEADLINE).delivery());
+
+        String editor = RUN + "-continuation-editor";
+        var draft = articles.createDraft(auth, new CommandMeta(RUN + "-continuation-draft", RUN), target, editor, 5, 5,
+                new ArticleContracts.DocumentInput(ArticleContracts.SCHEMA_VERSION, before)).block(DEADLINE).value();
+        var draftBase = new ArticleAi.Base(5, 5, draft.draftId(), draft.draftRevision());
+        var draftEvidence = continuationEvidence(actor, target, draftBase, digest, now);
+        var draftProposal = draftEvidence.proposal();
+        var draftInput = new ArticleAi.Apply(target, draftProposal.invocationId(), draftProposal.resultDigest(), ArticleAi.Destination.EDITOR,
+                null, null, editor, null, null);
+        var draftMeta = new CommandMeta(RUN + "-continue-private", RUN);
+        var writtenDraft = operations.applyAdoption(actor, auth, draftInput, draftMeta, draftEvidence).block(DEADLINE).value();
+        assertEquals(draft.draftId(), writtenDraft.draftId());
+        var privateUndoMeta = new CommandMeta(ContentDigests.key("article-ai-undo", draftMeta.operationKey()), RUN);
+        var wrong = new ArticleAi.Undo(target, draftMeta.operationKey(), editor + "-wrong");
+        assertEquals(ArticleErrorCode.DRAFT_CONFLICT,
+                assertThrows(ArticleFailure.class, () -> operations.undoAdoption(actor, auth, wrong, privateUndoMeta).block(DEADLINE)).code());
+        var draftUndo = operations.undoAdoption(actor, auth, new ArticleAi.Undo(target, draftMeta.operationKey(), editor), privateUndoMeta).block(DEADLINE).value();
+        assertEquals(draft.draftId(), draftUndo.draftId());
+        assertEquals(digest, draftUndo.appliedDocumentDigest());
+        assertEquals(5L, draftUndo.revisionNo());
+    }
+
+    private ArticleAiService.Evidence continuationEvidence(TrustedActor actor, ArticleWriting.Target target, ArticleAi.Base base, String digest, Instant now) {
+        var selection = new ArticleAi.Selection(ArticleAi.Material.RANGE, base, new ArticleAi.Range("p1", 0, 2), false, false, null);
+        String key = RUN + "-continuation-" + (base.draftId() == null ? "formal" : "private");
+        String text = "续写内容";
+        var fixed = new ResourceVersionRef("article", target.articleId(), Long.toString(base.revisionNo()), base.draftId(), "p1:0:2", digest, base.draftRevision());
+        var request = new ArticleAi.Submit(target, null, null, ArticleAi.Task.CONTINUE, "", selection, List.of(),
+                new DefinitionRef("capability", "generation", "1"), new DefinitionRef("binding", "fixture", "1"),
+                "fixture-budget", 128L, new GenerationOptions(32, null, null, List.of()), 30);
+        var action = new com.arte.ainew.api.entry.ActionConfigurations.Active(com.arte.ainew.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT,
+                new DefinitionRef("action", "continue", "1"), null, true);
+        Instant deadline = now.plusSeconds(3600);
+        var plan = new ArticleAiStore.Plan(request, fixed, List.of(), CanonicalJson.digest(request), key, deadline, null,
+                new ArticleAiStore.Prepared(key, deadline, action, digest));
+        var row = new ArticleAiStore.Row(key, plan.requestDigest(), plan, key, now);
+        var principal = ExecutionPrincipal.from(actor.principal(), ACTOR);
+        var authorization = new ExecutionAuthorization(principal, target.scope().tenantId(), target.scope().workspaceId(), Set.of("ai:invoke"), RUN);
+        var context = new ExecutionContext(key, RUN, authorization, deadline, null, null, RUN, RUN);
+        var proposal = new ArticleAiService.Proposal(key, 1, ContentDigests.sha256(text), text, "清楚", selection,
+                ArticleAi.Task.CONTINUE, List.of(), List.of(), null);
+        return new ArticleAiService.Evidence(proposal, row, context);
     }
 
     private void verifyArticleChatProposal(TrustedActor actor, ArticleWriting.Target target, R2dbcArticleAiOperations operations,

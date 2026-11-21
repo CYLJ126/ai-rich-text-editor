@@ -80,6 +80,8 @@ public final class ArticleAiAdoptionService {
         Mono<CommandReceipt<Adopted>> applyAdoption(TrustedActor actor, Authentication authentication, Apply input, CommandMeta meta,
                                                     ArticleAiService.Evidence evidence);
 
+        Mono<CommandReceipt<Adopted>> undoAdoption(TrustedActor actor, Authentication authentication, Undo input, CommandMeta meta);
+
         Mono<Optional<SectionSummary>> section(TrustedActor actor, Target target, Base base, String heading);
 
         Mono<CommandReceipt<SectionSummary>> saveSection(TrustedActor actor, SaveSection input, CommandMeta meta);
@@ -137,9 +139,14 @@ public final class ArticleAiAdoptionService {
     }
 
     public Mono<CommandReceipt<Adopted>> undo(TrustedActor actor, Undo input) {
+        return undo(actor, null, input);
+    }
+
+    public Mono<CommandReceipt<Adopted>> undo(TrustedActor actor, Authentication authentication, Undo input) {
         Target target = input.target();
         String key = ContentDigests.key("article-ai-undo", input.adoptionKey());
         var meta = new CommandMeta(key, java.util.UUID.randomUUID().toString());
+        if (reactiveAdoptions != null) return reactiveAdoptions.undoAdoption(actor, authentication, input, meta);
         return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target), edit(target)), () ->
                 commands.execute(actor, meta, scope(target), UNDO_COMMAND, SCHEMA, Adopted.class,
                         List.of(target.articleId(), input.adoptionKey()), () -> {
@@ -151,10 +158,7 @@ public final class ArticleAiAdoptionService {
                                 throw new ArticleFailure(AI_PROPOSAL_NOT_READY);
                             var written = reverseContinuation(actor, input, original,
                                     new CommandMeta(ContentDigests.key("article-ai-undo-write", operation), meta.traceId()));
-                            var result = new Adopted(original.invocationId(), original.resultVersion(), original.resultDigest(),
-                                    original.fragmentDigest(), documentDigest(actor, written), false, Destination.EDITOR, target, target,
-                                    written.articleVersion(), written.revision(), written.draftId(), written.draftRevision(),
-                                    List.of(), "CONTINUATION_REVERSED");
+                            var result = reversedContinuation(original, written, documentDigest(actor, written));
                             return new DefaultCommandExecutor.Result<>(result,
                                     written.draftRevision() == null ? written.articleVersion() : written.draftRevision());
                         }))));
@@ -172,9 +176,8 @@ public final class ArticleAiAdoptionService {
                     .orElseThrow(() -> new ArticleFailure(DRAFT_CONFLICT)).draft();
             base = new Base(draft.baseArticleVersion(), draft.baseRevision(), draft.draftId(), draft.draftRevision());
         }
-        var change = original.continuation();
         String canonical = ai.base(actor, target, base, true);
-        DocumentInput document = validated(ArticleAiDocument.removeContinuation(canonical, change.nodeId(), change.insertedText(), change.preceding()));
+        DocumentInput document = validated(inverseContinuationDocument(canonical, original.continuation()));
         if (base.draftId() != null) {
             var result = writing.syncDraft(actor, new SyncDraft(meta, target.scope(), target.articleId(), base.draftId(),
                     input.editorInstance(), base.draftRevision(), base.articleVersion(), base.revisionNo(), document)).value();
@@ -183,6 +186,16 @@ public final class ArticleAiAdoptionService {
         var result = writing.save(actor, new Save(meta, target.scope(), target.articleId(), base.articleVersion(),
                 SaveReason.MANUAL_SAVE, head.title(), document)).value();
         return new Applied(target, result.articleVersion(), result.revisionNo(), null, null);
+    }
+
+    public static DocumentInput inverseContinuationDocument(String canonical, ContinuationChange change) {
+        return ArticleAiDocument.removeContinuation(canonical, change.nodeId(), change.insertedText(), change.preceding());
+    }
+
+    public static Adopted reversedContinuation(Adopted original, Applied written, String documentDigest) {
+        return new Adopted(original.invocationId(), original.resultVersion(), original.resultDigest(), original.fragmentDigest(), documentDigest,
+                false, Destination.EDITOR, original.target(), written.target(), written.articleVersion(), written.revision(), written.draftId(),
+                written.draftRevision(), List.of(), "CONTINUATION_REVERSED");
     }
 
     public Mono<CommandReceipt<Adopted>> receipt(TrustedActor actor, Target target, String key) {
