@@ -29,6 +29,7 @@ import com.arte.core.api.workspace.TenantQueryService;
 import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.enums.workspace.InvitationStateEnum;
@@ -99,6 +100,18 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     @ComponentScan(basePackageClasses = AuditSinkServiceImpl.class)
     static class Stores {
+        @Bean
+        JdbcMembershipInvitationStore membershipInvitationFixture(
+                @Qualifier("appDataSource") DataSource source,
+                @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions) {
+            return new JdbcMembershipInvitationStore(source, transactions);
+        }
+
+        @Bean
+        DefaultMembershipGovernanceService membershipGovernanceFixture(DefaultWorkspaceServices services) {
+            return java.util.Objects.requireNonNull(services.membership());
+        }
+
         @Bean
         R2dbcWorkspacePolicyService workspacePolicyFixture(RbacIdentityProvider identity, PlatformPersistenceExecutor executor,
                                                              com.arte.core.api.workspace.WorkspacePolicyService policies) {

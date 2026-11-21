@@ -2,26 +2,24 @@ package com.arte.app.platform.workspace;
 
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
-import com.arte.app.platform.persistence.JdbcMembershipInvitationStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.platform.persistence.WorkspaceCursorStore;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.workspace.*;
-import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
 import com.arte.core.spi.workspace.*;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
 import java.time.Clock;
@@ -93,7 +91,8 @@ public class PlatformWorkspaceConfiguration {
      * @param facts            空间授权事实的批量读取存储
      * @param provisioning     空间创建事务内的资源初始化参与者集合
      * @param properties       空间功能配置，提供目录浏览扫描预算
-     * @param invitations      租户和工作空间共用的邀请存储
+     * @param tenantInvitations 兼容同步调用方提供的租户邀请存储
+     * @param spaceInvitations 兼容同步调用方提供的空间邀请存储
      * @return 已组合全部依赖的核心空间服务集合
      */
     @Bean
@@ -111,7 +110,8 @@ public class PlatformWorkspaceConfiguration {
                                                        java.util.List<com.arte.core.spi.access.DomainAccessConditionProvider> conditions,
                                                        TenantGovernanceProperties tenantGovernance, PlatformJson json,
                                                        RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource dataSource,
-                                                       JdbcMembershipInvitationStore invitations) {
+                                                       ObjectProvider<TenantInvitationStore> tenantInvitations,
+                                                       ObjectProvider<InvitationStore> spaceInvitations) {
         RbacToolPermissionReader permissions = new RbacToolPermissionReader(dataSource);
         TenantUpdatePolicy update = (actor, tenantId, current) -> {
             String subject = actor.principal().subjectId();
@@ -125,20 +125,8 @@ public class PlatformWorkspaceConfiguration {
         OrganizationTenantPolicyTemplate template = organizationTemplate(tenantGovernance, json);
         return new DefaultWorkspaceServices(identity, transactions, tenants, workspaces, tenantMembers,
                 workspaceMembers, policies, preferences, receipts, outbox, audit, ids, clock, defaults, facts, provisioning,
-                properties.directory().budget(), System::nanoTime, grants, descriptors, conditions, update, create, () -> template, invitations, invitations);
-    }
-
-    @Bean
-    JdbcMembershipInvitationStore membershipInvitationStore(@Qualifier("appDataSource") DataSource source,
-                                                            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
-        new JdbcTemplate(source).queryForList("SELECT id,tenant_id,workspace_id,target_subject_id,issued_by,role,state,expires_at,accepted_member_id,version"
-                + " FROM arte_platform_membership_invitation WHERE 1=0");
-        return new JdbcMembershipInvitationStore(source, tx);
-    }
-
-    @Bean
-    DefaultMembershipGovernanceService membershipGovernanceService(DefaultWorkspaceServices services) {
-        return java.util.Objects.requireNonNull(services.membership());
+                properties.directory().budget(), System::nanoTime, grants, descriptors, conditions, update, create, () -> template,
+                tenantInvitations.getIfAvailable(), spaceInvitations.getIfAvailable());
     }
 
     static OrganizationTenantPolicyTemplate organizationTemplate(TenantGovernanceProperties configuration, PlatformJson json) {

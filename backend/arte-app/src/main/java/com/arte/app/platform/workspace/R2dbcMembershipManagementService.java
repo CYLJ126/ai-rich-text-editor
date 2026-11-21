@@ -49,6 +49,7 @@ import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -80,7 +81,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_OWNER_TR
  */
 @Component
 @ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
-public final class R2dbcMembershipManagementService {
+public final class R2dbcMembershipManagementService implements SmartInitializingSingleton {
     private static final String TENANT_ROLE = "tenant:member:role";
     private static final String WORKSPACE_ROLE = "workspace:member:role";
     private static final String TENANT_REMOVE = "tenant:member:remove";
@@ -116,6 +117,15 @@ public final class R2dbcMembershipManagementService {
         this.ids = ids;
         this.clock = clock;
     }
+
+    @Override
+    public void afterSingletonsInstantiated() {
+        database.sql("""
+                SELECT id, tenant_id, workspace_id, target_subject_id, issued_by, role, state, expires_at, accepted_member_id, version
+                FROM arte_platform_membership_invitation WHERE 1=0
+                """).then().block(java.time.Duration.ofSeconds(30));
+    }
+
 
     public Mono<PageResult<MemberRow>> listTenantMembers(Authentication authentication, String tenant, PageQuery page) {
         var actor = identities.requireCurrentActor(authentication);

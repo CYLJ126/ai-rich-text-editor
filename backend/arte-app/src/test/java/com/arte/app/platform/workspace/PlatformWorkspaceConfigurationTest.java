@@ -58,8 +58,9 @@ class PlatformWorkspaceConfigurationTest {
                     assertSame(services.workspaces(), context.getBean(WorkspaceService.class));
                     assertSame(services.tenantQueries(), context.getBean(TenantQueryService.class));
                     assertEquals(1, context.getBeansOfType(ReactiveTenantQueries.class).size());
-                    assertSame(services.membership(), context.getBean(TenantService.class));
-                    assertSame(services.membership(), context.getBean(MembershipService.class));
+                    assertNull(services.membership());
+                    assertTrue(context.getBeansOfType(com.arte.core.spi.workspace.InvitationStore.class).isEmpty());
+                    assertTrue(context.getBeansOfType(com.arte.core.spi.workspace.TenantInvitationStore.class).isEmpty());
                     assertEquals(1, context.getBeansOfType(MembershipGovernanceController.class).size());
                     assertSame(services.preferences(), context.getBean(WorkspacePreferenceService.class));
                     assertSame(services.policies(), context.getBean(WorkspacePolicyService.class));
