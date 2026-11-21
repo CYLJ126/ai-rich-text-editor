@@ -6,7 +6,6 @@ import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.transport.ArticleOrganizationController;
 import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.api.access.ResourceRegistrationService;
 import com.arte.core.spi.access.ContainerGrantService;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
@@ -55,15 +54,6 @@ class ArticleOrganizationConfiguration {
                                                 ContainerGrantService grants, IdentityProvider identities,
                                                 ArticleOrganizationCommands commands, ArticlePersistenceContext context) {
         return new ArticleSharingService(organization, store, articles, authorization, grants, identities, commands, context.transactions());
-    }
-
-    @Bean
-    ArticleCollectionService articleCollectionService(ArticleOrganizationStore store,
-                                                      @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                                      ResourceRegistrationService registration, ArticleResourceAccess descriptors,
-                                                      ArticleOrganizationCommands commands, ArticlePersistenceContext context,
-                                                      ArticleSharingService sharing) {
-        return new ArticleCollectionService(store, authorization, registration, descriptors, commands, context.transactions(), sharing);
     }
 
     @Bean

@@ -71,6 +71,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import reactor.core.publisher.Mono;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -937,16 +938,7 @@ class ResourceAclIntegrationTest {
         context.getBeanFactory().registerSingleton("tenantStore", stores.tenants());
         context.getBeanFactory().registerSingleton("policyStore", stores.policies());
         context.registerBean(IdentityProvider.class, () -> identity);
-        context.registerBean(ArticleActorResolver.class, () -> new ArticleActorResolver() {
-            public TrustedActor currentActor() {
-                return actor.get();
-            }
-
-            public TrustedActor currentActorInTransaction() {
-                tx.requireWritable();
-                return actor.get();
-            }
-        });
+        context.registerBean(ArticleActorResolver.class, () -> authentication -> Mono.fromSupplier(actor));
         context.registerBean(PlatformIdGenerator.class, () -> () -> UUID.randomUUID().toString());
         context.getBeanFactory().registerSingleton("commandReceiptStore", stores.receipts());
         context.getBeanFactory().registerSingleton("publicOutboxStore", stores.outbox());
@@ -973,6 +965,17 @@ class ResourceAclIntegrationTest {
     }
 
     private void registerLegacyArticleOrganization(AnnotationConfigApplicationContext context) {
+        if (context.getEnvironment().getProperty("arte.article.governance.enabled", Boolean.class, false)) {
+            context.registerBean(ArticleGovernanceStore.class, () -> new ArticleGovernanceStore(context.getBean(ArticlePersistenceContext.class)));
+            context.registerBean(ArticleGovernanceService.class, () -> new ArticleGovernanceService(
+                    context.getBean(ArticleGovernanceStore.class), context.getBean(ArticleJdbcStore.class),
+                    context.getBean(ArticleWritingService.class), context.getBean(ArticleDocumentCodec.class),
+                    context.getBean(ArticleOrganizationCommands.class), services.authorization(), services.writeGuard(),
+                    tx, identity, stores.workspaceMembers(), services.resources()));
+        }
+        context.registerBean(ArticleCollectionService.class, () -> new ArticleCollectionService(
+                context.getBean(ArticleOrganizationStore.class), services.authorization(), services.resources(), context.getBean(ArticleResourceAccess.class),
+                context.getBean(ArticleOrganizationCommands.class), tx, context.getBean(ArticleSharingService.class)));
         context.registerBean(ArticleOrganizationService.class, () -> new ArticleOrganizationService(
                 context.getBean(ArticleOrganizationStore.class), context.getBean(ArticleJdbcStore.class),
                 context.getBean(ArticleResourceAccess.class), services.authorization(), services.resources(), services.resources(),
@@ -1804,16 +1807,6 @@ class ResourceAclIntegrationTest {
     void articleOrganizationCapabilityAssemblesAndUsesTheHttpMemberContract() throws Exception {
         OrganizationFixture fixture = organizationFixture();
         ResourceRef member = createArticle(fixture, "接口文章");
-        ArticleActorResolver actors = new ArticleActorResolver() {
-            public TrustedActor currentActor() {
-                return alice;
-            }
-
-            public TrustedActor currentActorInTransaction() {
-                tx.requireWritable();
-                return alice;
-            }
-        };
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("ac2-fixture",
                     Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true")));
@@ -1837,7 +1830,7 @@ class ResourceAclIntegrationTest {
             context.registerBean(WorkspaceWriteGuard.class, services::writeGuard);
             context.getBeanFactory().registerSingleton("workspaceMembershipStore", stores.workspaceMembers());
             context.registerBean(IdentityProvider.class, () -> identity);
-            context.registerBean(ArticleActorResolver.class, () -> actors);
+            context.registerBean(ArticleActorResolver.class, () -> authentication -> Mono.just(alice));
             context.registerBean(PlatformIdGenerator.class, () -> () -> UUID.randomUUID().toString());
             context.getBeanFactory().registerSingleton("commandReceiptStore", stores.receipts());
             context.getBeanFactory().registerSingleton("publicOutboxStore", stores.outbox());
@@ -2233,27 +2226,21 @@ class ResourceAclIntegrationTest {
     @Test
     void articleHttpCreatesAndReadsTheScopedDocumentAndRejectsInvalidTrees() throws Exception {
         var writing = writingService();
-        ArticleActorResolver actors = new ArticleActorResolver() {
-            public TrustedActor currentActor() {
-                return alice;
-            }
-
-            public TrustedActor currentActorInTransaction() {
-                tx.requireWritable();
-                return alice;
-            }
-
-            @Override
-            public java.util.Optional<String> authorName(String subjectId) {
-                return alice.principal().subjectId().equals(subjectId) ? java.util.Optional.of("alice-login") : java.util.Optional.empty();
-            }
-        };
+        var queries = org.mockito.Mockito.mock(ArticleWritingQueries.class);
+        org.mockito.Mockito.when(queries.get(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(call -> Mono.fromCallable(() -> writing.get(alice, call.getArgument(1)).withLoginNames("alice-login", "alice-login")));
+        org.mockito.Mockito.when(queries.history(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.isNull()))
+                .thenAnswer(call -> Mono.fromCallable(() -> writing.history(alice, call.getArgument(1), null).stream()
+                        .map(revision -> new ArticleWritingQueries.HistoryEntry(revision, "alice-login")).toList()));
+        org.mockito.Mockito.when(queries.folderOptions(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(scope),
+                        org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(true)))
+                .thenAnswer(call -> Mono.fromCallable(() -> writing.creationFolders(alice, scope, null)));
         var revisions = org.mockito.Mockito.mock(ArticleRevisionCommands.class);
         org.mockito.Mockito.when(revisions.create(org.mockito.ArgumentMatchers.nullable(org.springframework.security.core.Authentication.class),
                         org.mockito.ArgumentMatchers.any()))
-                .thenAnswer(call -> reactor.core.publisher.Mono.just(tx.required(() ->
-                        writing.create(actors.currentActorInTransaction(), call.getArgument(1)))));
-        var mvc = MockMvcBuilders.standaloneSetup(new ArticleWritingController(writing, actors, revisions))
+                .thenAnswer(call -> Mono.just(tx.required(() -> writing.create(alice, call.getArgument(1)))));
+        var mvc = MockMvcBuilders.standaloneSetup(new ArticleWritingController(revisions, queries))
                 .setControllerAdvice(new ArticleWritingErrors()).build();
         var json = tools.jackson.databind.json.JsonMapper.builder().build();
         String scopeJson = json.writeValueAsString(scope);

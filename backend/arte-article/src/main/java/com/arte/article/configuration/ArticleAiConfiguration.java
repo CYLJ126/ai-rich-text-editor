@@ -180,7 +180,8 @@ class ArticleAiConfiguration {
         var operations = reactiveOperations.getIfAvailable();
         var service = new ArticleAiService(store, articles, writing, authorization, guard, persistence.transactions(), contexts,
                 conversations, chat, actions, bindings, receipts, execution, events, snapshots, properties, Clock.systemUTC(),
-                collections.getIfAvailable(), governance.getIfAvailable()).reactiveOperations(operations);
+                operations == null ? collections.getIfAvailable() : null,
+                operations == null ? governance.getIfAvailable() : null).reactiveOperations(operations);
         var action = prepared.getIfAvailable();
         if (action == null) return service;
         if ((operations == null || reactiveSources.getIfAvailable() == null)

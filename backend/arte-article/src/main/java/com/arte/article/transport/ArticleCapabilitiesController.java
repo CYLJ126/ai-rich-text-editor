@@ -1,7 +1,6 @@
 package com.arte.article.transport;
 
 import com.arte.ainew.api.orchestrator.AgentRuntime;
-import com.arte.article.api.ArticleCommandService;
 import com.arte.article.application.*;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.core.pojo.ResultContext;
@@ -32,28 +31,28 @@ public class ArticleCapabilitiesController {
     public record Capabilities(String contractVersion, String implementationStage, Map<String, Boolean> capabilities) {
     }
 
-    private final ObjectProvider<ArticleCommandService> commands;
+    private final ObjectProvider<ArticleWritingController> writing;
     private final ObjectProvider<ArticleOrganizationController> organization;
     private final ObjectProvider<ArticleCollaborationController> collaboration;
     private final ObjectProvider<ArticleProjectionService> projection;
     private final ObjectProvider<ArticleAiService> ai;
     private final ObjectProvider<ArticleAiController> aiController;
-    private final ObjectProvider<ArticleGovernanceService> governance;
+    private final ObjectProvider<ArticleGovernanceController> governance;
     private final ObjectProvider<ArticleAutomationController> automation;
     private final ObjectProvider<AgentRuntime> agents;
     private final ObjectProvider<ArticleTagAdapter> tags;
     private final ObjectProvider<ArticleCanvasService> canvases;
     private final ObjectProvider<ArticleCanvasAiService> canvasAi;
 
-    public ArticleCapabilitiesController(ObjectProvider<ArticleCommandService> commands,
+    public ArticleCapabilitiesController(ObjectProvider<ArticleWritingController> writing,
                                          ObjectProvider<ArticleOrganizationController> organization,
                                          ObjectProvider<ArticleCollaborationController> collaboration,
                                          ObjectProvider<ArticleProjectionService> projection, ObjectProvider<ArticleAiService> ai,
-                                         ObjectProvider<ArticleGovernanceService> governance,
+                                         ObjectProvider<ArticleGovernanceController> governance,
                                          ObjectProvider<ArticleAutomationController> automation, ObjectProvider<AgentRuntime> agents,
                                          ObjectProvider<ArticleTagAdapter> tags, ObjectProvider<ArticleAiController> aiController,
                                          ObjectProvider<ArticleCanvasService> canvases, ObjectProvider<ArticleCanvasAiService> canvasAi) {
-        this.commands = commands;
+        this.writing = writing;
         this.organization = organization;
         this.collaboration = collaboration;
         this.projection = projection;
@@ -72,7 +71,7 @@ public class ArticleCapabilitiesController {
      */
     @GetMapping(ArticleContracts.HTTP_PREFIX + "/capabilities")
     public ResultContext<Capabilities> capabilities() {
-        boolean writing = commands.getIfAvailable() != null;
+        boolean writing = this.writing.getIfAvailable() != null;
         boolean organized = organization.getIfAvailable() != null;
         boolean collaborative = collaboration.getIfAvailable() != null;
         ArticleProjectionService search = projection.getIfAvailable();

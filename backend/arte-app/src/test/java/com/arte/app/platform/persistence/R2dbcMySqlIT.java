@@ -8267,7 +8267,6 @@ class R2dbcMySqlIT {
         var identities = new R2dbcRbacIdentityService(db, transactions, rules);
         try (var article = new AnnotationConfigApplicationContext()) {
             org.springframework.boot.test.util.TestPropertyValues.of("arte.platform.identity.enabled=true").applyTo(article);
-            article.registerBean(RbacIdentityProvider.class, () -> rules);
             article.registerBean(R2dbcRbacIdentityService.class, () -> identities);
             article.registerBean(PublicTransactionRunner.class, () -> transactions);
             article.register(com.arte.app.platform.article.ArticleIdentityConfiguration.class);

@@ -1,15 +1,12 @@
 package com.arte.article.transport;
 
-import com.arte.article.application.ArticleWritingService;
 import com.arte.article.contract.ArticleOrganization.FeedView;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.*;
 import com.arte.article.contract.ArticleFailure;
-import com.arte.article.contract.ArticleWriting.Detail;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.RevisionSummary;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.pojo.ResultContext;
@@ -39,8 +36,6 @@ import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 @PreAuthorize("isAuthenticated()")
 public class ArticleWritingController {
 
-    private final ArticleWritingService service;
-    private final ArticleActorResolver actors;
     private final ArticleRevisionCommands revisions;
     private final ArticleWritingQueries queries;
     private final JsonMapper json = JsonMapper.builder(JsonFactory.builder()
@@ -52,13 +47,7 @@ public class ArticleWritingController {
             .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
             .build();
 
-    public ArticleWritingController(ArticleWritingService service, ArticleActorResolver actors, ArticleRevisionCommands revisions) {
-        this(service, actors, revisions, null);
-    }
-
-    public ArticleWritingController(ArticleWritingService service, ArticleActorResolver actors, ArticleRevisionCommands revisions, ArticleWritingQueries queries) {
-        this.service = service;
-        this.actors = actors;
+    public ArticleWritingController(ArticleRevisionCommands revisions, ArticleWritingQueries queries) {
         this.revisions = revisions;
         this.queries = queries;
     }
@@ -68,9 +57,7 @@ public class ArticleWritingController {
      */
     @GetMapping("/session")
     public Mono<ResultContext<?>> session(Authentication authentication) {
-        if (queries != null) return queries.session(authentication).map(view -> ResultContext.success(new Session(view.subjectId(), view.loginName())));
-        String subjectId = actors.currentActor().principal().subjectId();
-        return Mono.just(ResultContext.success(new Session(subjectId, actors.authorName(subjectId).orElse(null))));
+        return queries.session(authentication).map(view -> ResultContext.success(new Session(view.subjectId(), view.loginName())));
     }
 
     /** 按空间和游标分页列出可读文章。 */
@@ -79,31 +66,19 @@ public class ArticleWritingController {
         var query = new HomeQuery(
                 body.workspaceFilters() == null ? List.of() : body.workspaceFilters(),
                 body.cursor(), body.limit() == null ? 20 : body.limit());
-        return queries == null ? Mono.just(ResultContext.success(service.list(actors.currentActor(), query)))
-                : queries.feed(authentication, query, FeedView.ALL, null, null)
-                        .map(ResultContext::success);
+        return queries.feed(authentication, query, FeedView.ALL, null, null).map(ResultContext::success);
     }
 
     /** 读取指定文章的正文和元数据。 */
     @PostMapping("/articles/get")
     public Mono<ResultContext<?>> get(Authentication authentication, @RequestBody Target target) {
-        return queries == null ? Mono.just(ResultContext.success(withLoginNames(service.get(actors.currentActor(), target))))
-                : queries.get(authentication, target).map(ResultContext::success);
+        return queries.get(authentication, target).map(ResultContext::success);
     }
 
     /** 通过文章标识定位当前可读的文章。 */
     @PostMapping("/articles/locate")
     public Mono<ResultContext<?>> locate(Authentication authentication, @RequestBody LocateInput body) {
-        return queries == null ? Mono.just(ResultContext.success(withLoginNames(service.locate(actors.currentActor(), body.articleId()))))
-                : queries.locate(authentication, body.articleId()).map(ResultContext::success);
-    }
-
-    private Detail withLoginNames(Detail detail) {
-        String author = detail.article().author();
-        String updatedBy = detail.article().updatedBy();
-        String authorName = actors.authorName(author).orElse(null);
-        String updatedByName = author.equals(updatedBy) ? authorName : actors.authorName(updatedBy).orElse(null);
-        return detail.withLoginNames(authorName, updatedByName);
+        return queries.locate(authentication, body.articleId()).map(ResultContext::success);
     }
 
     /** 新建文章并保存初始正文。 */
@@ -118,8 +93,7 @@ public class ArticleWritingController {
     /** 分页列出可用于新建文章的目录。 */
     @PostMapping("/folders/creationOptions")
     public Mono<ResultContext<?>> creationFolders(Authentication authentication, @RequestBody FolderOptionsInput body) {
-        return queries == null ? Mono.just(ResultContext.success(service.creationFolders(actors.currentActor(), body.scope(), body.cursor())))
-                : queries.folderOptions(authentication, body.scope(), body.cursor(), true).map(ResultContext::success);
+        return queries.folderOptions(authentication, body.scope(), body.cursor(), true).map(ResultContext::success);
     }
 
     /** 按当前基准版本保存正式正文。 */
@@ -142,12 +116,8 @@ public class ArticleWritingController {
     /** 分页查询文章修订历史。 */
     @PostMapping("/revisions/list")
     public Mono<ResultContext<?>> history(Authentication authentication, @RequestBody HistoryInput body) {
-        if (queries != null) return queries.history(authentication, body.target(), body.before()).map(history ->
+        return queries.history(authentication, body.target(), body.before()).map(history ->
                 ResultContext.success(history.stream().map(item -> historyItem(item.revision(), item.authorName())).toList()));
-        List<RevisionSummary> history = service.history(actors.currentActor(), body.target(), body.before());
-        Map<String, Optional<String>> names = new HashMap<>();
-        return Mono.just(ResultContext.success(history.stream().map(revision -> historyItem(revision,
-                names.computeIfAbsent(revision.createdBy(), actors::authorName).orElse(null))).toList()));
     }
 
     private static HistoryItem historyItem(RevisionSummary revision, String authorName) {
@@ -164,8 +134,7 @@ public class ArticleWritingController {
     @PostMapping("/revisions/get")
     public Mono<ResultContext<?>> revision(Authentication authentication, @RequestBody RevisionInput body) {
         long number = required(body.revisionNo());
-        return queries == null ? Mono.just(ResultContext.success(service.revision(actors.currentActor(), body.target(), number)))
-                : queries.revision(authentication, body.target(), number).map(ResultContext::success);
+        return queries.revision(authentication, body.target(), number).map(ResultContext::success);
     }
 
     /** 将历史内容恢复为新的正式修订。 */
@@ -197,15 +166,13 @@ public class ArticleWritingController {
     /** 读取本人指定的私有草稿。 */
     @PostMapping("/drafts/get")
     public Mono<ResultContext<?>> draft(Authentication authentication, @RequestBody DraftInput body) {
-        return queries == null ? Mono.just(ResultContext.success(service.draft(actors.currentActor(), body.target(), body.draftId())))
-                : queries.draft(authentication, body.target(), body.draftId()).map(ResultContext::success);
+        return queries.draft(authentication, body.target(), body.draftId()).map(ResultContext::success);
     }
 
     /** 列出本人在当前文章中的私有草稿。 */
     @PostMapping("/drafts/list")
     public Mono<ResultContext<?>> drafts(Authentication authentication, @RequestBody Target target) {
-        return queries == null ? Mono.just(ResultContext.success(service.drafts(actors.currentActor(), target)))
-                : queries.drafts(authentication, target).map(ResultContext::success);
+        return queries.drafts(authentication, target).map(ResultContext::success);
     }
 
     /** 按草稿版本同步私有正文。 */
@@ -240,8 +207,7 @@ public class ArticleWritingController {
     /** 按原操作键核对写作回执。 */
     @PostMapping("/operations/receipt")
     public Mono<ResultContext<?>> receipt(Authentication authentication, @RequestBody ReceiptInput body) {
-        return queries == null ? Mono.just(ResultContext.success(service.receipt(actors.currentActor(), body.scope(), body.type(), body.operationKey())))
-                : queries.receipt(authentication, body.scope(), body.type(), body.operationKey()).map(ResultContext::success);
+        return queries.receipt(authentication, body.scope(), body.type(), body.operationKey()).map(ResultContext::success);
     }
 
     private <T> T read(String raw, Class<T> type) {
