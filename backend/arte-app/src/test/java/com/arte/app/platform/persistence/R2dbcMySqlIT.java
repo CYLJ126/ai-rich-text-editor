@@ -117,6 +117,8 @@ import com.arte.ainew.pojo.tool.ToolBindingSettings;
 import com.arte.ainew.pojo.tool.ToolDefinition;
 import com.arte.ainew.pojo.tool.ToolDefinitionRevision;
 import com.arte.ainew.pojo.tool.ToolProviderDefinition;
+import com.arte.ainew.pojo.tool.ToolDiscoveryReceipt;
+import com.arte.ainew.pojo.tool.ToolPublicationValidation;
 import com.arte.ainew.pojo.tool.ToolRelease;
 import com.arte.ainew.pojo.tool.ToolReleaseCommand;
 import com.arte.ainew.pojo.tool.ToolSchemaDefinition;
@@ -193,6 +195,9 @@ import com.arte.app.platform.ai.PlatformPaidToolAccess;
 import com.arte.app.platform.ai.R2dbcToolOutcomeClaimStore;
 import com.arte.app.platform.ai.R2dbcToolOutcomeEvidenceStore;
 import com.arte.app.platform.ai.R2dbcToolReconciliationStore;
+import com.arte.app.platform.ai.R2dbcToolCatalogStore;
+import com.arte.app.platform.ai.R2dbcToolDiscoveryManagementStore;
+import com.arte.app.platform.ai.R2dbcToolReleaseStore;
 import com.arte.app.platform.ai.PlatformToolManagementAccess;
 import com.arte.ainew.spi.auth.ToolManagementAccess;
 import com.arte.ainew.pojo.tool.ToolReconciliation;
@@ -10815,6 +10820,116 @@ class R2dbcMySqlIT {
                         .then(Mono.error(new IllegalStateException("rollback replacement")))).block(DEADLINE)).getMessage());
         assertNull(store.findAccepted(owner, request.capability().id(), nextActor.idempotencyKey()).block(DEADLINE));
         assertEquals(1L, countOrganizationRows("arte_ai_conversation_message_fact", "conversation_key", conversationKey));
+    }
+
+    @Test
+    void toolControlCatalogDiscoveryAndReleaseAreAtomic() {
+        var codec = new JacksonExecutionRecordCodec();
+        var clock = Clock.fixed(Instant.now().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
+        var catalog = new R2dbcToolCatalogStore(db, transactions, codec, clock);
+        var discovery = new R2dbcToolDiscoveryManagementStore(db, transactions, catalog, codec, clock);
+        var releases = new R2dbcToolReleaseStore(db, transactions, catalog, codec, clock);
+        var json = new PlatformJson();
+        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
+                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var access = new PlatformToolManagementAccess(null, null, null, null, null, null, json, Schedulers.immediate(), clock);
+        ReflectionTestUtils.invokeMethod(access, "reactive", new R2dbcToolUseAuthorization(db, transactions, identities, json, clock));
+        var login = authentication(actorCreatedAt, "aiTool:manage");
+        var actor = transactions.required(() -> identities.requireCurrentActor(login)).block(DEADLINE).actor();
+        var scope = new Scope(RUN + "-tool-ctrl-t", RUN + "-tool-ctrl-w");
+        String refreshKey = RUN + "-tool-refresh";
+        String rolledBackKey = RUN + "-tool-rollback";
+        var local = new LocalTextTools(clock);
+        var template = local.revision().tool();
+        var provider = new ToolProviderDefinition(new DefinitionRef("tool-provider", RUN + "-tool-ctrl", "1"),
+                ToolProviderDefinition.Kind.LOCAL, local.registry().registrations().getFirst().provider().adapter(), null);
+        var schemas = local.definitions().schemas().stream().map(schema -> new ToolSchemaDefinition(
+                new DefinitionRef("schema", RUN + "-" + schema.definition().id(), "tool-control"), schema.document(), schema.checksum())).toList();
+        var tool = new DefinitionRef("tool", "fixture." + RUN + "-control", "1");
+        var unsigned = new ToolDefinition(tool, provider.definition().id(), template.title(), template.description(), template.tags(), template.capability(),
+                schemas.get(0).definition(), schemas.get(1).definition(), schemas.get(2).definition(), template.defaultConfiguration(),
+                template.capabilities(), template.risk(), template.defaultPolicy(), "0".repeat(64));
+        var signed = new ToolDefinition(tool, unsigned.providerId(), unsigned.title(), unsigned.description(), unsigned.tags(), unsigned.capability(),
+                unsigned.inputSchema(), unsigned.outputSchema(), unsigned.configurationSchema(), unsigned.defaultConfiguration(),
+                unsigned.capabilities(), unsigned.risk(), unsigned.defaultPolicy(), ToolCatalogDigests.tool(unsigned));
+        var revision = new ToolDefinitionRevision(signed, provider.definition(), local.revision().target());
+        var batch = new ToolCatalogStore.Batch(List.of(provider), schemas, List.of(revision));
+        var review = new ToolReleaseCommand.Review(List.of(new ToolReleaseCommand.Example(
+                new StructuredValue.ObjectValue(Map.of("text", new StructuredValue.StringValue("abc"))),
+                new StructuredValue.ObjectValue(Map.of("codePoints", new StructuredValue.NumberValue(BigDecimal.valueOf(3)))))),
+                "Reviewed read-only fixture", null, ToolExecutionPolicy.ApprovalMode.NONE, null, null);
+        var validation = new ToolPublicationValidation(ToolReleaseDigests.contract(revision, provider, schemas), "1".repeat(64), List.of(), clock.instant());
+        var publish = new ToolReleaseCommand(tool, ToolReleaseCommand.Action.PUBLISH, 0, RUN + "-tool-publish", "Verified", review, null);
+        var disable = new ToolReleaseCommand(tool, ToolReleaseCommand.Action.DISABLE, 1, RUN + "-tool-disable", "Verified", null, null);
+        String toolKey = CanonicalJson.key(tool.type(), tool.id(), tool.version());
+        var discoveryKeys = List.of(refreshKey, rolledBackKey).stream()
+                .map(key -> CanonicalJson.key("tool-discovery-command", actor.principal().subjectId(), actor.principal().kind().name(), key)).toList();
+        try {
+            seedRenameWorkspace(scope, actor.principal().subjectId(), json).then(grant(ACTOR, "user_to_operation", "aiTool:manage")).block(FIXTURE_DEADLINE);
+            var session = access.capture(login);
+            assertThrows(org.springframework.security.access.AccessDeniedException.class, () ->
+                    session.authorize(scope, ToolManagementAccess.Operation.MANAGE).block(DEADLINE));
+            grant(ACTOR, "user_to_operation", "aiConfiguration:manage").block(DEADLINE);
+            var permit = session.authorize(scope, ToolManagementAccess.Operation.MANAGE).block(DEADLINE);
+            assertNull(discovery.findAuthorized(permit, scope, refreshKey, "Verify refresh").block(DEADLINE));
+
+            var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    discovery.commitAuthorized(permit, scope, rolledBackKey, "Rollback refresh", batch)
+                            .doOnNext(saved -> assertEquals(ToolDiscoveryReceipt.Code.APPLIED, saved.receipt().value().result()))
+                            .then(Mono.error(new IllegalStateException("rollback tool refresh")))).block(DEADLINE));
+            assertEquals("rollback tool refresh", rollback.getMessage());
+            assertNull(catalog.findTool(tool).block(DEADLINE));
+            assertNull(discovery.findAuthorized(permit, scope, rolledBackKey, "Rollback refresh").block(DEADLINE));
+
+            assertEquals(StoreOutcome.Code.APPLIED, discovery.commitAuthorized(permit, scope, refreshKey, "Verify refresh", batch)
+                    .block(DEADLINE).catalog().code());
+            assertEquals(StoreOutcome.Code.REPLAYED, discovery.commitAuthorized(permit, scope, refreshKey, "Verify refresh", batch)
+                    .block(DEADLINE).receipt().code());
+            assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT, discovery.findAuthorized(permit, scope, refreshKey, "Other reason")
+                    .block(DEADLINE).code());
+            assertEquals(Set.copyOf(schemas), Set.copyOf(catalog.findArtifacts(tool).block(DEADLINE).schemas()));
+            assertEquals(schemas, catalog.findSchemas(schemas.stream().map(ToolSchemaDefinition::definition).toList()).block(DEADLINE));
+            assertEquals(ToolRelease.State.DRAFT, releases.findKnown(List.of(tool)).block(DEADLINE).get(tool).state());
+            assertEquals(ToolRelease.State.DRAFT, releases.find(tool).block(DEADLINE).state());
+
+            assertEquals("rollback publication", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    releases.executeAuthorized(permit, publish, validation).doOnNext(saved -> assertEquals(StoreOutcome.Code.APPLIED, saved.value().outcome()))
+                            .then(Mono.error(new IllegalStateException("rollback publication")))).block(DEADLINE)).getMessage());
+            assertEquals(ToolRelease.State.DRAFT, releases.find(tool).block(DEADLINE).state());
+            assertTrue(releases.history(tool, null, 10).block(DEADLINE).items().isEmpty());
+            assertEquals(ToolRelease.State.PUBLISHED, releases.executeAuthorized(permit, publish, validation)
+                    .block(DEADLINE).value().release().state());
+            assertEquals(StoreOutcome.Code.REPLAYED, releases.executeAuthorized(permit, publish, validation).block(DEADLINE).code());
+
+            db.sql("DELETE FROM arte_rbac_relation WHERE source=:name AND binding_type='user_to_operation' AND target='aiConfiguration:manage'")
+                    .bind("name", ACTOR).then().block(DEADLINE);
+            assertThrows(org.springframework.security.access.AccessDeniedException.class, () ->
+                    releases.executeAuthorized(permit, publish, validation).block(DEADLINE));
+            assertThrows(org.springframework.security.access.AccessDeniedException.class, () ->
+                    discovery.findAuthorized(permit, scope, refreshKey, "Verify refresh").block(DEADLINE));
+            assertEquals(ToolRelease.State.PUBLISHED, releases.find(tool).block(DEADLINE).state());
+
+            grant(ACTOR, "user_to_operation", "aiConfiguration:manage").block(DEADLINE);
+            assertEquals(ToolRelease.State.DISABLED, releases.executeAuthorized(permit, disable, null).block(DEADLINE).value().release().state());
+            var history = releases.history(tool, null, 1).block(DEADLINE);
+            assertNotNull(history.nextCursor());
+            assertEquals(1, releases.history(tool, history.nextCursor(), 1).block(DEADLINE).items().size());
+            var legacy = new com.arte.ainew.persistence.mybatis.MybatisToolReleaseStore(
+                    context.getBean(DataSource.class), codec, Schedulers.boundedElastic(), clock);
+            assertEquals(releases.find(tool).block(DEADLINE), legacy.find(tool).block(DEADLINE));
+        } finally {
+            db.sql("DELETE FROM arte_rbac_relation WHERE source=:name AND binding_type='user_to_operation' AND target IN ('aiTool:manage','aiConfiguration:manage')")
+                    .bind("name", ACTOR).then()
+                    .then(db.sql("DELETE FROM arte_ai_tool_discovery_command WHERE command_key IN (:ids)").bind("ids", discoveryKeys).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_release_command WHERE tool_key=:tool").bind("tool", toolKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_release WHERE tool_key=:tool").bind("tool", toolKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_definition WHERE id_key=:tool").bind("tool", toolKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_schema WHERE id_key IN (:ids)").bind("ids", schemas.stream()
+                            .map(ToolSchemaDefinition::definition).map(ref -> CanonicalJson.key(ref.type(), ref.id(), ref.version())).toList()).then())
+                    .then(db.sql("DELETE FROM arte_ai_tool_provider WHERE id_key=:id").bind("id",
+                            CanonicalJson.key(provider.definition().type(), provider.definition().id(), provider.definition().version())).then())
+                    .then(purgeWorkspaceTenantRows(scope.tenantId())).block(FIXTURE_DEADLINE);
+        }
     }
 
     @ParameterizedTest

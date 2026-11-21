@@ -82,12 +82,11 @@ public final class ToolManagementService {
         ContractChecks.id(key, "idempotencyKey");
         ContractChecks.text(reason, "reason", 1024);
         return session.authorize(scope, Operation.MANAGE).flatMap(permit -> {
-            Runnable check = () -> permit.requireInCurrentTransaction(Set.of());
-            return discoveryStore.find(permit.actor(), scope, key, reason, check).map(receipt -> new Refresh(receipt, discovery.state()))
+            return discoveryStore.findAuthorized(permit, scope, key, reason).map(receipt -> new Refresh(receipt, discovery.state()))
                     .switchIfEmpty(Mono.defer(() -> {
                         var committed = new java.util.concurrent.atomic.AtomicReference<ToolDiscoveryManagementStore.Commit>();
                         var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
-                        return discovery.refresh(batch -> discoveryStore.commit(permit.actor(), scope, key, reason, batch, check)
+                        return discovery.refresh(batch -> discoveryStore.commitAuthorized(permit, scope, key, reason, batch)
                                         .doOnNext(committed::set).doOnError(failure::set).map(ToolDiscoveryManagementStore.Commit::catalog))
                                 .flatMap(result -> {
                                     if (failure.get() != null) return Mono.error(failure.get());
@@ -97,7 +96,7 @@ public final class ToolManagementService {
                                         return Mono.error(new com.arte.ainew.application.support.AdmissionException(com.arte.core.enums.ResultCodeEnum.AI_INVALID_STATE));
                                     if (result.code() == StaticToolDiscovery.Code.STORE_FAILED)
                                         return Mono.error(new IllegalStateException("Local catalog refresh could not commit"));
-                                    return discoveryStore.failure(permit.actor(), scope, key, reason, ToolDiscoveryReceipt.Code.valueOf(result.code().name()), check)
+                                    return discoveryStore.failureAuthorized(permit, scope, key, reason, ToolDiscoveryReceipt.Code.valueOf(result.code().name()))
                                             .map(receipt -> new Refresh(receipt, result.state()));
                                 });
                     }));
@@ -168,8 +167,7 @@ public final class ToolManagementService {
     }
 
     public Mono<StoreOutcome<ToolReleaseReceipt>> release(Session session, Scope scope, ToolReleaseCommand command) {
-        return session.authorize(scope, Operation.MANAGE).flatMap(permit -> releaseService.execute(permit.actor(), command,
-                () -> permit.requireInCurrentTransaction(Set.of())));
+        return session.authorize(scope, Operation.MANAGE).flatMap(permit -> releaseService.executeAuthorized(permit, command));
     }
 
     public Mono<Page<ToolReleaseReceipt>> releaseHistory(Session session, Scope scope, DefinitionRef tool, String cursor, int limit) {

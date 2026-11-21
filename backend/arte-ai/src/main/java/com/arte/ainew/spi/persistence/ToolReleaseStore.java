@@ -1,6 +1,9 @@
 package com.arte.ainew.spi.persistence;
 
 import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.spi.auth.ToolManagementAccess.Permit;
+
+import java.util.Set;
 import com.arte.ainew.pojo.tool.ToolPublicationValidation;
 import com.arte.ainew.pojo.tool.ToolRelease;
 import com.arte.ainew.pojo.tool.ToolReleaseCommand;
@@ -60,5 +63,9 @@ public interface ToolReleaseStore {
     default Mono<StoreOutcome<ToolReleaseReceipt>> executeGuarded(TrustedActor actor, ToolReleaseCommand command,
                                                                   ToolPublicationValidation validation, Runnable authorization) {
         return Mono.error(new UnsupportedOperationException("Transactional tool authorization is required"));
+    }
+    default Mono<StoreOutcome<ToolReleaseReceipt>> executeAuthorized(Permit permit, ToolReleaseCommand command,
+                                                                     ToolPublicationValidation validation) {
+        return executeGuarded(permit.actor(), command, validation, () -> permit.requireInCurrentTransaction(Set.of()));
     }
 }

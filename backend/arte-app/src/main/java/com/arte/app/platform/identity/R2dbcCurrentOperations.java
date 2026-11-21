@@ -4,7 +4,9 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 
 /**
@@ -33,18 +35,28 @@ public final class R2dbcCurrentOperations {
     }
 
     private Mono<Boolean> permitted(String accountName, List<String> operations, String lock) {
+        return operationSet(accountName, lock).map(values -> operations.stream().anyMatch(values::contains));
+    }
+
+    public Mono<Set<String>> current(String accountName) {
+        return operationSet(accountName, " FOR UPDATE");
+    }
+
+    private Mono<Set<String>> operationSet(String accountName, String lock) {
         return relations(accountName, "user_to_operation", lock).flatMap(direct ->
                 relations(accountName, "user_to_role", lock).flatMap(roles -> {
-                    boolean directAccess = operations.stream().anyMatch(direct::contains);
-                    if (roles.isEmpty()) return Mono.just(directAccess);
+                    if (roles.isEmpty()) return Mono.just(Set.copyOf(direct));
                     return database.sql("""
                                     SELECT role_code, status FROM arte_rbac_role
                                     WHERE role_code IN (:roles) ORDER BY role_code
                                     """ + lock).bind("roles", roles)
                             .map((row, metadata) -> Map.entry(row.get("role_code", String.class), row.get("status", String.class)))
                             .all().filter(role -> "1".equals(role.getValue())).map(Map.Entry::getKey).collectList()
-                            .flatMap(active -> active.isEmpty() ? Mono.just(directAccess)
-                                    : inherited(active, lock).map(values -> directAccess || operations.stream().anyMatch(values::contains)));
+                            .flatMap(active -> active.isEmpty() ? Mono.just(Set.copyOf(direct)) : inherited(active, lock).map(inherited -> {
+                                var values = new HashSet<>(direct);
+                                values.addAll(inherited);
+                                return Set.copyOf(values);
+                            }));
                 }));
     }
 

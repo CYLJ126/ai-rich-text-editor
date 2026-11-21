@@ -1,6 +1,9 @@
 package com.arte.ainew.spi.persistence;
 
 import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.spi.auth.ToolManagementAccess.Permit;
+
+import java.util.Set;
 import com.arte.ainew.pojo.tool.ToolDiscoveryReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -32,4 +35,16 @@ public interface ToolDiscoveryManagementStore {
      */
     Mono<StoreOutcome<ToolDiscoveryReceipt>> failure(TrustedActor actor, Scope scope, String key, String reason,
                                                      ToolDiscoveryReceipt.Code code, Runnable authorization);
+    default Mono<StoreOutcome<ToolDiscoveryReceipt>> findAuthorized(Permit permit, Scope scope, String key, String reason) {
+        return find(permit.actor(), scope, key, reason, () -> permit.requireInCurrentTransaction(Set.of()));
+    }
+
+    default Mono<Commit> commitAuthorized(Permit permit, Scope scope, String key, String reason, ToolCatalogStore.Batch batch) {
+        return commit(permit.actor(), scope, key, reason, batch, () -> permit.requireInCurrentTransaction(Set.of()));
+    }
+
+    default Mono<StoreOutcome<ToolDiscoveryReceipt>> failureAuthorized(Permit permit, Scope scope, String key, String reason,
+                                                                        ToolDiscoveryReceipt.Code code) {
+        return failure(permit.actor(), scope, key, reason, code, () -> permit.requireInCurrentTransaction(Set.of()));
+    }
 }

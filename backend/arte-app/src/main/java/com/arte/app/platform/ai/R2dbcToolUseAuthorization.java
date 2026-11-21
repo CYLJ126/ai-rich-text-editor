@@ -47,7 +47,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
  * @since 2026/11/20 07:17 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
 public final class R2dbcToolUseAuthorization {
     private static final Set<String> EXECUTION_SCOPES = Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE);
     private final DatabaseClient database;
@@ -127,7 +127,8 @@ public final class R2dbcToolUseAuthorization {
     Mono<Map.Entry<TrustedActor, Set<String>>> requireReviewLogin(Authentication login, Scope scope,
                                                                  ToolManagementAccess.Operation operation, Instant deadline) {
         boolean reconcile = operation == ToolManagementAccess.Operation.RECONCILE;
-        if (!reconcile && operation != ToolManagementAccess.Operation.LIST) return Mono.error(denied());
+        boolean manage = operation == ToolManagementAccess.Operation.MANAGE;
+        if (!reconcile && !manage && operation != ToolManagementAccess.Operation.LIST) return Mono.error(denied());
         return transactions.requireWritable().then(Mono.defer(() -> {
             if (!clock.instant().isBefore(deadline)) return Mono.error(denied());
             return identities.requireCurrentActor(login).flatMap(current -> workspaces.currentSnapshot(current.actor().principal(), scope)
@@ -135,8 +136,7 @@ public final class R2dbcToolUseAuthorization {
                         if (DefaultRolePermissions.workspace(WORKSPACE_READ, workspace) != AccessReasonEnum.ALLOWED
                                 || reconcile && DefaultRolePermissions.workspace(WORKSPACE_UPDATE, workspace) != AccessReasonEnum.ALLOWED)
                             return Mono.error(denied());
-                        var menu = reconcile ? List.of("aiTool:reconcile") : List.of("admin", "aiTool:list");
-                        return operations.permitted(current.accountName(), menu).flatMap(allowed -> allowed ? enabled(scope) : Mono.error(denied()))
+                        return managementMenu(current.accountName(), operation).flatMap(allowed -> allowed ? enabled(scope) : Mono.error(denied()))
                                 .map(ai -> {
                                     if (!clock.instant().isBefore(deadline)) throw denied();
                                     boolean canInvoke = ai && DefaultRolePermissions.workspace(WORKSPACE_AI_USE, workspace) == AccessReasonEnum.ALLOWED;
@@ -144,6 +144,13 @@ public final class R2dbcToolUseAuthorization {
                                 });
                     }));
         })).onErrorMap(PlatformException.class, R2dbcToolUseAuthorization::mapDenial);
+    }
+
+    private Mono<Boolean> managementMenu(String account, ToolManagementAccess.Operation operation) {
+        if (operation == ToolManagementAccess.Operation.RECONCILE) return operations.permitted(account, "aiTool:reconcile");
+        if (operation == ToolManagementAccess.Operation.LIST) return operations.permitted(account, List.of("admin", "aiTool:list"));
+        return operations.current(account).map(grants ->
+                grants.contains("admin") || grants.containsAll(Set.of("aiTool:manage", "aiConfiguration:manage")));
     }
 
     Mono<Void> checkApprovalPlan(ExecutionContext context, ToolExecutionSnapshot snapshot, ToolApproval.Plan plan) {

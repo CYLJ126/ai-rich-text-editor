@@ -16,6 +16,7 @@ import com.arte.ainew.spi.auth.ToolExecutionAccess;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ToolGateway;
+import com.arte.ainew.spi.persistence.ToolCatalogStore;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
@@ -135,7 +136,7 @@ public class NewAiToolExecutionConfiguration {
      * 受理用例由可信宿主权限端口门控；公开 HTTP 只提交意图并确认预览，不注入默认授权。
      */
     @Bean("newAiToolAdmissionService")
-    ToolAdmissionService toolAdmissionService(ToolBindingService bindings, MybatisToolCatalogStore catalog,
+    ToolAdmissionService toolAdmissionService(ToolBindingService bindings, ToolCatalogStore catalog,
                                               MybatisToolAdmissionStore store, ToolAdmissionAccess access, NewAiProperties properties,
                                               @Qualifier("newAiToolDiscoveryScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
                                               NewAiToolApprovalProperties approvals, ObjectProvider<ToolApprovalAccess> approvalAccess,

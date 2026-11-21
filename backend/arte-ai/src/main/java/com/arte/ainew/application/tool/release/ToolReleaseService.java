@@ -2,6 +2,8 @@ package com.arte.ainew.application.tool.release;
 
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.tool.ToolRelease;
+import com.arte.ainew.pojo.tool.ToolPublicationValidation;
+import com.arte.ainew.spi.auth.ToolManagementAccess.Permit;
 import com.arte.ainew.pojo.tool.ToolReleaseCommand;
 import com.arte.ainew.pojo.tool.ToolReleaseReceipt;
 import com.arte.ainew.spi.persistence.ToolReleaseStore;
@@ -11,6 +13,7 @@ import reactor.core.publisher.Mono;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * 受信内部生命周期管理；公开入口通过 ToolManagementService 接入当前管理授权及事务门控。
@@ -45,16 +48,26 @@ public final class ToolReleaseService {
      */
     public Mono<StoreOutcome<ToolReleaseReceipt>> execute(TrustedActor actor, ToolReleaseCommand command, Runnable authorization) {
         Objects.requireNonNull(actor);
+        return prepareAndSave(command, validation -> authorization == null
+                ? store.execute(actor, command, validation) : store.executeGuarded(actor, command, validation, authorization));
+    }
+
+    public Mono<StoreOutcome<ToolReleaseReceipt>> executeAuthorized(Permit permit, ToolReleaseCommand command) {
+        return prepareAndSave(command, validation -> store.executeAuthorized(permit, command, validation));
+    }
+
+    private Mono<StoreOutcome<ToolReleaseReceipt>> prepareAndSave(ToolReleaseCommand command,
+            Function<ToolPublicationValidation, Mono<StoreOutcome<ToolReleaseReceipt>>> save) {
         Objects.requireNonNull(command);
         return Mono.defer(() -> switch (command.action()) {
             case PUBLISH ->
-                    validator.validate(command.tool(), command.review()).flatMap(v -> save(actor, command, v, authorization));
+                    validator.validate(command.tool(), command.review()).flatMap(save);
             case REENABLE ->
                     store.find(command.tool()).map(release -> Optional.ofNullable(release.publication()).map(ToolRelease.Publication::review))
                             .defaultIfEmpty(Optional.empty())
                             .flatMap(review -> validator.validate(command.tool(), review.orElse(null)))
-                            .flatMap(v -> save(actor, command, v, authorization));
-            case DEPRECATE, DISABLE -> save(actor, command, null, authorization);
+                            .flatMap(save);
+            case DEPRECATE, DISABLE -> save.apply(null);
         }).doOnNext(outcome -> {
             if (outcome.code() == StoreOutcome.Code.APPLIED && outcome.value().outcome() == StoreOutcome.Code.APPLIED) {
                 var receipt = outcome.value();
@@ -64,8 +77,4 @@ public final class ToolReleaseService {
         });
     }
 
-    private Mono<StoreOutcome<ToolReleaseReceipt>> save(TrustedActor actor, ToolReleaseCommand command,
-                                                        com.arte.ainew.pojo.tool.ToolPublicationValidation validation, Runnable authorization) {
-        return authorization == null ? store.execute(actor, command, validation) : store.executeGuarded(actor, command, validation, authorization);
-    }
 }
