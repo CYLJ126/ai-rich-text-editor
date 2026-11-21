@@ -118,4 +118,9 @@ public interface ConversationStateStore {
      * @return 轮次快照；会话或轮次不存在、归属不匹配或轮次不属于该会话时返回空 Mono
      */
     Mono<Turn> findTurn(ExecutionOwner owner, String conversationId, String turnId);
+
+    /** 在调用方写事务中锁定启用会话及其归属匹配的轮次。 */
+    default Mono<Turn> lockActiveTurn(ExecutionOwner owner, String conversationId, String turnId) {
+        return Mono.error(new UnsupportedOperationException("Reactive adoption turn locking is required"));
+    }
 }

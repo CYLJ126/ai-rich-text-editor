@@ -620,11 +620,23 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     @Override
     public Mono<Turn> findTurn(ExecutionOwner owner, String conversation, String id) {
         ContractChecks.id(id, "turnId");
-        return read(() -> findConversation(owner, conversation).flatMap(value -> turn(conversation, id)));
+        return read(() -> findConversation(owner, conversation).flatMap(value -> turn(conversation, id, false)));
     }
 
     private Mono<Turn> turn(String conversation, String id) {
-        return database.sql("SELECT workspace_snapshot FROM arte_ai_turn WHERE id_key = :id AND conversation_key = :conversation")
+        return turn(conversation, id, false);
+    }
+
+    @Override
+    public Mono<Turn> lockActiveTurn(ExecutionOwner owner, String conversation, String id) {
+        ContractChecks.id(id, "turnId");
+        return transactions.requireWritable().then(Mono.defer(() -> findConversation(owner, conversation, true)
+                .filter(value -> value.state() == Conversation.State.ACTIVE).flatMap(value -> turn(conversation, id, true))));
+    }
+
+    private Mono<Turn> turn(String conversation, String id, boolean lock) {
+        return database.sql("SELECT workspace_snapshot FROM arte_ai_turn WHERE id_key = :id AND conversation_key = :conversation"
+                        + (lock ? " FOR UPDATE" : ""))
                 .bind("id", key(id)).bind("conversation", key(conversation)).mapValue(String.class).one()
                 .map(payload -> decodeTurn(conversation, payload)).doOnNext(turn -> {
                     if (!id.equals(turn.turnId())) throw new IllegalStateException("Turn identity mismatch");

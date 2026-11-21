@@ -429,10 +429,11 @@ public class NewAiAdmissionConfiguration {
     com.arte.ainew.api.entry.ChatResultEvidenceService chatResultEvidenceService(ConversationService conversations,
                                                                                  AdmissionAuthorization authorization, MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads,
                                                                                  ExecutionLookupStore lookups, ContextSnapshotReader snapshots, ExecutionResultStore results,
+                                                                                 ConversationStateStore states,
                                                                                  ObjectProvider<ToolChatRunStore> runs,
                                                                                  ObjectProvider<com.arte.ainew.spi.conversation.ConversationContentVisibility> visibility) {
         return new com.arte.ainew.application.entry.DefaultChatResultEvidenceService(conversations, authorization, executions,
-                payloads, runs.getIfAvailable(), visibility.getIfAvailable()).executionReads(lookups, snapshots, results);
+                payloads, runs.getIfAvailable(), visibility.getIfAvailable()).executionReads(lookups, snapshots, results).conversationStates(states);
     }
 
     @Bean("newAiChatService")

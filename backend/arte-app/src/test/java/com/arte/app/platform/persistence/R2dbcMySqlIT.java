@@ -5218,6 +5218,7 @@ class R2dbcMySqlIT {
             verifyArticleAdoptionReceipts(actor, auth, target, articles, operations, sectionReceipts, now);
             verifyArticleAdoptionWrites(actor, auth, target, operations, now);
             verifyArticleContinuationUndo(actor, auth, target, articles, operations, now);
+            verifyArticleChatAdoptionWrite(actor, auth, target, operations, conversation);
         } finally {
             var preparationKeys = preparationKey == null ? List.of(sourceKey, expiredKey) : List.of(sourceKey, expiredKey, preparationKey);
             db.sql("DELETE FROM arte_article_ai_preparation WHERE id IN (:ids)").bind("ids", preparationKeys).then().block(DEADLINE);
@@ -5420,6 +5421,45 @@ class R2dbcMySqlIT {
         var proposal = new ArticleAiService.Proposal(key, 1, ContentDigests.sha256(text), text, "清楚", selection,
                 ArticleAi.Task.CONTINUE, List.of(), List.of(), null);
         return new ArticleAiService.Evidence(proposal, row, context);
+    }
+
+    private void verifyArticleChatAdoptionWrite(TrustedActor actor, Authentication auth, ArticleWriting.Target target,
+                                                R2dbcArticleAiOperations operations, String conversation) {
+        String text = "会话确认落稿";
+        String digest = ContentDigests.sha256(text);
+        var query = new ChatResultEvidenceService.Query(conversation, RUN + "-confirmed-chat-turn", AnswerCandidate.invocation(RUN + "-confirmed-chat-call"));
+        var evidence = new ChatResultEvidenceService.Evidence(query, new ResultRef(RUN + "-confirmed-chat-result", "generation", 1, digest, false),
+                1, text, List.of(), List.of(), null, ChatResultEvidenceService.Adoption.ELIGIBLE);
+        var request = new ArticleChatProposal.Prepare(new ArticleChatProposal.Locate(target, query), ArticleChatProposal.Action.APPEND,
+                new ArticleAi.Base(5, 5, null, null), null);
+        var preview = operations.previewChat(actor, request, evidence).block(DEADLINE);
+        var input = new ArticleChatProposal.Confirm(target, preview.proposalId(), null, null, null);
+        var meta = new CommandMeta(RUN + "-confirm-article-chat", RUN);
+        String stored = ArticleAiStore.proposalKey(actor.principal().subjectId(), target, input.proposalId());
+        var revision = db.sql("SELECT current_revision FROM arte_article_document WHERE id = :article")
+                .bind("article", target.articleId()).mapValue(Long.class).one();
+        try {
+            operations.saveChatProposal(actor, target, preview.proposalId(), preview.fixed()).block(DEADLINE);
+            var rollback = new IllegalStateException("article chat adoption rollback");
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    operations.applyChatAdoption(actor, auth, input, meta, preview.fixed(), evidence, transactions::requireWritable)
+                            .then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+            assertEquals(5L, revision.block(DEADLINE));
+            var refused = new org.springframework.security.access.AccessDeniedException("candidate permission changed");
+            assertSame(refused, assertThrows(org.springframework.security.access.AccessDeniedException.class, () ->
+                    operations.applyChatAdoption(actor, auth, input, meta, preview.fixed(), evidence,
+                            () -> transactions.requireWritable().then(Mono.error(refused))).block(DEADLINE)));
+            assertEquals(5L, revision.block(DEADLINE));
+            var applied = operations.applyChatAdoption(actor, auth, input, meta, preview.fixed(), evidence, transactions::requireWritable).block(DEADLINE);
+            assertEquals(6L, applied.value().revisionNo());
+            String body = db.sql("SELECT canonical_json FROM arte_article_revision WHERE article_id = :article AND revision_no = 6")
+                    .bind("article", target.articleId()).mapValue(String.class).one().block(DEADLINE);
+            assertTrue(body.contains(text));
+            assertEquals(CommandDeliveryEnum.REPLAYED, operations.applyChatAdoption(actor, auth, input, meta, preview.fixed(), evidence,
+                    () -> Mono.error(new AssertionError("Replayed evidence was applied again"))).block(DEADLINE).delivery());
+        } finally {
+            db.sql("DELETE FROM arte_article_chat_proposal WHERE id = :id").bind("id", stored).then().block(DEADLINE);
+        }
     }
 
     private void verifyArticleChatProposal(TrustedActor actor, ArticleWriting.Target target, R2dbcArticleAiOperations operations,
@@ -10143,6 +10183,7 @@ class R2dbcMySqlIT {
             var saved = store.accept(command, snapshot, transactions::requireWritable).block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, saved.code());
             assertEquals(saved.value(), legacy.findAccepted(owner, capability.id(), actor.idempotencyKey()).block(DEADLINE));
+            assertEquals(saved.value(), transactions.required(() -> reads.lockInvocation(owner, execution)).block(DEADLINE));
             assertEquals(snapshot, reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
             assertEquals(1L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
             assertEquals(List.of("DISPATCH", "EVENT"), db.sql("SELECT kind FROM arte_ai_outbox WHERE invocation_key = :id ORDER BY kind")
@@ -10155,6 +10196,7 @@ class R2dbcMySqlIT {
                 assertEquals(updated, states.createConversationOnce(conversation, createOperation, createDigest).block(DEADLINE).value());
                 assertEquals(List.of(updated), states.listConversations(owner, 1, 10).block(DEADLINE).records());
                 assertEquals(turn, states.findTurn(owner, conversation.conversationId(), turn.turnId()).block(DEADLINE));
+                assertEquals(turn, transactions.required(() -> states.lockActiveTurn(owner, conversation.conversationId(), turn.turnId())).block(DEADLINE));
                 assertEquals(List.of(turn), states.listTurns(owner, conversation.conversationId(), 1, 1, 10).block(DEADLINE).value().records());
                 assertEquals(StoreOutcome.Code.VERSION_CONFLICT, states.listTurns(owner, conversation.conversationId(), 0, 1, 10).block(DEADLINE).code());
                 assertEquals(2L, states.nextTurnSequence(owner, conversation.conversationId()).block(DEADLINE));
@@ -10162,6 +10204,7 @@ class R2dbcMySqlIT {
                         states.conversationExecutionState(owner, conversation.conversationId()).block(DEADLINE).activeExecution());
                 var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other");
                 assertNull(states.findTurn(other, conversation.conversationId(), turn.turnId()).block(DEADLINE));
+                assertNull(transactions.required(() -> states.lockActiveTurn(other, conversation.conversationId(), turn.turnId())).block(DEADLINE));
                 assertNull(states.conversationExecutionState(other, conversation.conversationId()).block(DEADLINE));
                 assertEquals(invocationKey, db.sql("SELECT active_invocation FROM arte_ai_conversation WHERE id_key = :id AND active_kind = 'INVOCATION'")
                         .bind("id", conversationKey).mapValue(String.class).one().block(DEADLINE));
@@ -11136,6 +11179,8 @@ class R2dbcMySqlIT {
             if (success) {
                 assertEquals(Attempt.Dispatch.CONFIRMED, legacy.findAttempt(owner, execution, attemptId).block(DEADLINE).dispatch());
                 assertEquals(execution, legacy.findTurn(owner, conversation.conversationId(), turn.turnId()).block(DEADLINE).selectedInvocationId());
+                var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budget);
+                verifyReactiveChatAdoptionEvidence(owner, completed, states, reactiveResults, codec);
                 assertEquals(StoreOutcome.Code.INVALID_STATE, events.discardThrough(owner, execution, 2).block(DEADLINE).code());
                 db.sql("""
                         UPDATE arte_ai_outbox SET delivered = 1 WHERE invocation_key = :id AND kind = 'EVENT' AND sequence_no <= 2
@@ -11156,6 +11201,58 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then()).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private void verifyReactiveChatAdoptionEvidence(ExecutionOwner owner, Invocation invocation, R2dbcConversationStateStore states,
+                                                     R2dbcExecutionResultStore results, JacksonExecutionRecordCodec codec) {
+        var request = invocation.request();
+        String id = request.context().executionId();
+        var input = (GenerationRequest) request.input();
+        var lineage = new ChatLineage(List.of(), 0, false, List.of());
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        var snapshot = new ContextSnapshot(invocation.contextSnapshotId(), null, request.binding(), input.messages(), List.of(),
+                new ContextBudget(4096, 1024, 128, 0), TextInputs.estimatedTokens(input.messages()), true, TextInputs.TOKENIZER,
+                List.of(), TextInputs.snapshotDigest(input.messages(), List.of(), List.of(), List.of(), lineage), now, now.plusSeconds(600),
+                null, List.of(), lineage);
+        var currentAuthorization = new ExecutionAuthorization(request.context().authorization().principal(), owner.tenantId(), owner.workspaceId(),
+                Set.of("ai:read", "ai:conversation"), RUN);
+        var current = new ExecutionContext(id + "-adopt", RUN, currentAuthorization, now.plusSeconds(600), null, null, RUN, id + "-adopt");
+        var resolver = new com.arte.ainew.spi.auth.ExecutionAuthorizationResolver() {
+            @Override
+            public Mono<ExecutionAuthorization> resolve(String name, String tenant, String workspace, Set<String> scopes) {
+                return Mono.error(new AssertionError("Expected current authorization in the write transaction"));
+            }
+
+            @Override
+            public Mono<Void> requireInReactiveTransaction(ExecutionContext context) {
+                assertEquals(current, context);
+                return transactions.requireWritable();
+            }
+        };
+        var config = org.mockito.Mockito.mock(com.arte.ainew.spi.auth.AiControlConfigurationSource.class);
+        var authorization = new com.arte.ainew.application.auth.AdmissionAuthorization(resolver, Clock.systemUTC(),
+                config, Schedulers.boundedElastic(), null);
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
+        var service = new com.arte.ainew.application.entry.DefaultChatResultEvidenceService(null, authorization, null, null, null)
+                .executionReads(reads, reads, results).conversationStates(states);
+        var query = new ChatResultEvidenceService.Query(invocation.conversation().conversationId(), invocation.conversation().turnId(), AnswerCandidate.invocation(id));
+        var evidence = new ChatResultEvidenceService.Evidence(query, invocation.result(), invocation.version(), "fixture output",
+                List.of(), List.of(), lineage, ChatResultEvidenceService.Adoption.ELIGIBLE);
+        var mismatched = new ChatResultEvidenceService.Evidence(query, invocation.result(), invocation.version(), "different output",
+                List.of(), List.of(), lineage, ChatResultEvidenceService.Adoption.ELIGIBLE);
+        var snapshots = new R2dbcContextSnapshotStore(db, transactions, codec);
+        var rollback = new IllegalStateException("reactive adoption evidence fixture rollback");
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                snapshots.putInCurrentTransaction(owner, snapshot).doOnNext(saved -> assertEquals(StoreOutcome.Code.APPLIED, saved.code()))
+                        .then(service.requireForReactiveAdoption(evidence, current))
+                        .then(service.requireForReactiveAdoption(mismatched, current)
+                                .then(Mono.<Void>error(new AssertionError("Different evidence was accepted")))
+                                .onErrorResume(AdmissionException.class, refused -> {
+                                    assertEquals(ResultCodeEnum.AI_RESULT_NOT_AVAILABLE, refused.getResultCode());
+                                    return Mono.empty();
+                                }))
+                        .then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+        assertNull(reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
     }
 
     private static void assertDurableOutputBatch(R2dbcExecutionEventStore events, MybatisExecutionPersistence legacy, ExecutionOwner owner,

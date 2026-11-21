@@ -97,12 +97,17 @@ import static com.arte.article.application.ArticleAiAdoptionService.SECTION_COMM
 import static com.arte.article.application.ArticleAiAdoptionService.SECTION_SCHEMA;
 import static com.arte.article.application.ArticleAiAdoptionService.SCHEMA;
 import static com.arte.article.application.ArticleAiAdoptionService.COMMAND;
+import static com.arte.article.application.ArticleAiAdoptionService.CHAT_COMMAND;
 import static com.arte.article.application.ArticleAiAdoptionService.UNDO_COMMAND;
 import static com.arte.article.application.ArticleAiAdoptionService.adoptionDocument;
 import static com.arte.article.application.ArticleAiAdoptionService.adoptionReferences;
 import static com.arte.article.application.ArticleAiAdoptionService.adoptionResult;
 import static com.arte.article.application.ArticleAiAdoptionService.adoptionText;
 import static com.arte.article.application.ArticleAiAdoptionService.appendAdoptionDocument;
+import static com.arte.article.application.ArticleAiAdoptionService.chatAdoptionInput;
+import static com.arte.article.application.ArticleAiAdoptionService.chatAdoptionResult;
+import static com.arte.article.application.ArticleAiAdoptionService.chatAdoptionText;
+import static com.arte.article.application.ArticleAiAdoptionService.chatWritingProposal;
 import static com.arte.article.application.ArticleAiAdoptionService.editorInstance;
 import static com.arte.article.application.ArticleAiAdoptionService.inverseContinuationDocument;
 import static com.arte.article.application.ArticleAiAdoptionService.newAdoptionDocument;
@@ -121,6 +126,7 @@ import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
+import static com.arte.article.contract.ArticleErrorCode.SOURCE_CHANGED;
 import static com.arte.article.contract.ArticleErrorCode.SOURCE_UNAVAILABLE;
 import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
@@ -590,13 +596,70 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     @Override
     public Mono<ArticleChatProposal.Fixed> chatProposal(TrustedActor actor, ArticleChatProposal.Confirm input) {
         var target = input.target();
-        String id = ArticleAiStore.proposalKey(actor.principal().subjectId(), target, input.proposalId());
-        return read(actor, target, () -> chatProposalTime().flatMap(now -> database.sql("""
+        return read(actor, target, () -> loadChatProposal(target, actor.principal().subjectId(), input.proposalId(), false));
+    }
+
+    private Mono<ArticleChatProposal.Fixed> loadChatProposal(Target target, String subject, String proposalId, boolean lock) {
+        String id = ArticleAiStore.proposalKey(subject, target, proposalId);
+        return chatProposalTime().flatMap(now -> database.sql("""
                         SELECT payload FROM arte_article_chat_proposal WHERE id = :id AND expires_ms > :now
-                        """).bind("id", id).bind("now", now).mapValue(String.class).one()
+                        """ + (lock ? " FOR UPDATE" : "")).bind("id", id).bind("now", now).mapValue(String.class).one()
                 .publishOn(Schedulers.boundedElastic()).map(ArticleAiStore::decodeChatProposal)
                 .filter(value -> target.equals(value.selection().locate().target()))
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(AI_OPERATION_EXPIRED)))));
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(AI_OPERATION_EXPIRED))));
+    }
+
+    @Override
+    public Mono<CommandReceipt<Adopted>> applyChatAdoption(TrustedActor actor, Authentication auth, ArticleChatProposal.Confirm input,
+                                                          CommandMeta meta, ArticleChatProposal.Fixed fixed, ChatResultEvidenceService.Evidence evidence,
+                                                          Supplier<Mono<Void>> verifyEvidence) {
+        return Mono.defer(() -> {
+            var target = input.target();
+            var choice = fixed.selection();
+            if (!target.equals(choice.locate().target())) return Mono.error(new ArticleFailure(NOT_FOUND));
+            var proposal = chatWritingProposal(choice, evidence);
+            var apply = chatAdoptionInput(input, choice, proposal);
+            String text = chatAdoptionText(input, evidence);
+            String digest = DefaultCommandExecutor.digest(List.of(CanonicalJson.digest(input)));
+            String subject = actor.principal().subjectId();
+            var identity = new CommandIdentity(subject, new CommandScope(target.scope().tenantId(), target.scope().workspaceId()),
+                    CHAT_COMMAND, meta.operationKey());
+            return write(actor, principal -> {
+                var existing = receipts.findCurrent(identity).flatMap(stored -> replayAdoption(principal, target, stored, meta, digest));
+                var first = Mono.defer(() -> verifyChatAdoption(input, fixed, evidence, subject, verifyEvidence).then(Mono.defer(() -> {
+                    String operation = ids.nextId();
+                    var accepted = PlatformTimes.businessNow(clock);
+                    var writeMeta = new CommandMeta(ContentDigests.key("article-chat-adoption-write", operation), meta.traceId());
+                    var base = choice.base();
+                    var reference = base == null ? null : new ResourceVersionRef("article", target.articleId(),
+                            Long.toString(base.revisionNo()), base.draftId(), null, fixed.targetDigest(), base.draftRevision());
+                    return writeAdoption(auth, subject, apply, proposal, reference, text, writeMeta)
+                            .flatMap(applied -> adoptedDigest(applied, subject).flatMap(documentDigest ->
+                                    saveAdoptionReceipt(identity, meta, digest, operation, accepted,
+                                            chatAdoptionResult(apply, proposal, applied, text, documentDigest))));
+                })));
+                return adoptionPermission(principal, apply, !evidence.sources().isEmpty()).then(existing.switchIfEmpty(first));
+            });
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private Mono<Void> verifyChatAdoption(ArticleChatProposal.Confirm input, ArticleChatProposal.Fixed fixed, ChatResultEvidenceService.Evidence evidence,
+                                         String subject, Supplier<Mono<Void>> verifyEvidence) {
+        var target = input.target();
+        return loadChatProposal(target, subject, input.proposalId(), true)
+                .filter(current -> fixed.equals(current) && fixed.result().equals(evidence.result())
+                        && fixed.selection().locate().candidate().equals(evidence.query()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(SOURCE_CHANGED)))
+                .then(Mono.defer(() -> requireLinked(subject, fixed.selection().locate(), true)))
+                .then(Mono.defer(verifyEvidence))
+                .then(Mono.defer(() -> {
+                    if (evidence.adoption() != ChatResultEvidenceService.Adoption.ELIGIBLE || !sameArticleFormalSources(target, evidence)) {
+                        return Mono.error(new ArticleFailure(PROPAGATION_DENIED));
+                    }
+                    if (evidence.sources().isEmpty()) return Mono.empty();
+                    return unrestricted(target).filter(Boolean::booleanValue)
+                            .switchIfEmpty(Mono.error(() -> new ArticleFailure(PROPAGATION_DENIED))).then();
+                }));
     }
 
     private Mono<Long> chatProposalTime() {

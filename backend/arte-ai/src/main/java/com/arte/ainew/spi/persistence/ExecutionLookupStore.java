@@ -14,6 +14,11 @@ import reactor.core.publisher.Mono;
 public interface ExecutionLookupStore {
     Mono<Invocation> find(ExecutionOwner owner, String invocationId);
 
+    /** 在调用方写事务中读取并锁定归属匹配的调用。 */
+    default Mono<Invocation> lockInvocation(ExecutionOwner owner, String invocationId) {
+        return Mono.error(new UnsupportedOperationException("Reactive invocation locking is required"));
+    }
+
     Mono<Attempt> findAttempt(ExecutionOwner owner, String invocationId, String attemptId);
 
     /** 从耐久记录读取取消事实，缺失或不属于当前归属时返回 false。 */

@@ -22,6 +22,7 @@ import com.arte.ainew.pojo.tool.ToolChatRun;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.conversation.ConversationContentVisibility;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
+import com.arte.ainew.spi.persistence.ConversationStateStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
@@ -47,6 +48,7 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
     private ExecutionLookupStore lookups;
     private ContextSnapshotReader snapshots;
     private ExecutionResultStore results;
+    private ConversationStateStore conversationStates;
     private final ToolChatRunStore runs;
     private final ConversationContentVisibility visibility;
 
@@ -74,6 +76,11 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
         this.lookups = java.util.Objects.requireNonNull(lookups);
         this.snapshots = java.util.Objects.requireNonNull(snapshots);
         this.results = java.util.Objects.requireNonNull(results);
+        return this;
+    }
+
+    public DefaultChatResultEvidenceService conversationStates(ConversationStateStore states) {
+        this.conversationStates = java.util.Objects.requireNonNull(states);
         return this;
     }
 
@@ -155,13 +162,39 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
         var snapshot = payloads.findInCurrentTransaction(owner, value.contextSnapshotId());
         var result = payloads.resultInCurrentTransaction(owner, query.candidate().executionId(), value.result());
         if (snapshot == null || result == null) throw unavailable();
-        TextInputs.requireActualSnapshot(value, snapshot);
-        var actual = evidence(query, value, snapshot, result);
-        if (!expected.equals(actual) && !expected.equals(new Evidence(actual.query(), actual.result(), actual.executionVersion(),
-                actual.text(), actual.sources(), actual.truncations(), actual.lineage(), actual.adoption())))
-            throw unavailable();
+        requireSameEvidence(expected, value, snapshot, result);
         authorization.resourceContexts().requireInCurrentTransaction(expected.sources().stream().map(source -> source.resource()).toList(),
                 Purpose.REPLAY, current);
+    }
+
+    @Override
+    public Mono<Void> requireForReactiveAdoption(Evidence expected, ExecutionContext current) {
+        return Mono.defer(() -> {
+            var query = expected.query();
+            if (conversationStates == null || query.candidate().kind() != AnswerCandidate.Kind.INVOCATION || expected.adoption() != Adoption.ELIGIBLE) {
+                return Mono.error(unavailable());
+            }
+            var owner = ExecutionOwners.from(current);
+            String id = query.candidate().executionId();
+            return authorization.requireInReactiveTransaction(current, AdmissionAuthorization.READ)
+                    .then(authorization.requireInReactiveTransaction(current, AdmissionAuthorization.CONVERSATION))
+                    .then(Mono.defer(() -> conversationStates.lockActiveTurn(owner, query.conversationId(), query.turnId())))
+                    .filter(turn -> turn.candidates().contains(query.candidate())).switchIfEmpty(Mono.error(unavailable()))
+                    .then(Mono.defer(() -> lookups.lockInvocation(owner, id)))
+                    .filter(value -> matches(value, query) && expected.result().equals(value.result())).switchIfEmpty(Mono.error(unavailable()))
+                    .flatMap(value -> snapshots.findSnapshot(owner, value.contextSnapshotId()).switchIfEmpty(Mono.error(unavailable()))
+                            .flatMap(snapshot -> results.find(owner, id, value.result()).switchIfEmpty(Mono.error(unavailable()))
+                                    .doOnNext(result -> requireSameEvidence(expected, value, snapshot, result))))
+                    .then(Mono.defer(() -> authorization.resourceContexts().requireInReactiveTransaction(
+                            expected.sources().stream().map(source -> source.resource()).toList(), Purpose.REPLAY, current)));
+        });
+    }
+
+    private static void requireSameEvidence(Evidence expected, Invocation value, ContextSnapshot snapshot, InvocationResult result) {
+        TextInputs.requireActualSnapshot(value, snapshot);
+        var actual = evidence(expected.query(), value, snapshot, result);
+        if (!expected.equals(actual) && !expected.equals(new Evidence(actual.query(), actual.result(), actual.executionVersion(),
+                actual.text(), actual.sources(), actual.truncations(), actual.lineage(), actual.adoption()))) throw unavailable();
     }
 
     private static Evidence evidence(Query query, Invocation value, ContextSnapshot snapshot, InvocationResult result) {

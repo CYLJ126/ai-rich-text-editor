@@ -50,4 +50,9 @@ public interface ChatResultEvidenceService {
      * Verify the same immutable evidence and current source access inside the article write transaction.
      */
     void requireForAdoption(Evidence evidence, ExecutionContext context);
+
+    /** 在调用方的响应式写事务中重新核验会话候选和固定结果。 */
+    default Mono<Void> requireForReactiveAdoption(Evidence evidence, ExecutionContext context) {
+        return Mono.error(new UnsupportedOperationException("Reactive chat evidence verification is required"));
+    }
 }

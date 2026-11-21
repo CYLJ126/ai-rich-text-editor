@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import static com.arte.article.application.ArticleAiService.*;
 import static com.arte.article.contract.ArticleErrorCode.*;
@@ -81,6 +82,10 @@ public final class ArticleAiAdoptionService {
                                                     ArticleAiService.Evidence evidence);
 
         Mono<CommandReceipt<Adopted>> undoAdoption(TrustedActor actor, Authentication authentication, Undo input, CommandMeta meta);
+
+        Mono<CommandReceipt<Adopted>> applyChatAdoption(TrustedActor actor, Authentication authentication, ArticleChatProposal.Confirm input,
+                                                       CommandMeta meta, ArticleChatProposal.Fixed fixed, ChatResultEvidenceService.Evidence evidence,
+                                                       Supplier<Mono<Void>> verifyEvidence);
 
         Mono<Optional<SectionSummary>> section(TrustedActor actor, Target target, Base base, String heading);
 
@@ -251,7 +256,10 @@ public final class ArticleAiAdoptionService {
                     return Mono.just(checkedReceipt(actor, target, previous));
                 }).switchIfEmpty(Mono.defer(() -> lookupChatProposal(actor, input)
                         .flatMap(fixed -> chatEvidence(actor, auth, fixed.selection().locate())
-                                .flatMap(checked -> database(() -> applyChat(actor, input, meta, fields, fixed, checked))))));
+                                .flatMap(checked -> reactiveAdoptions == null
+                                        ? database(() -> applyChat(actor, input, meta, fields, fixed, checked))
+                                        : reactiveAdoptions.applyChatAdoption(actor, auth, input, meta, fixed, checked.evidence(),
+                                                () -> chatResults.requireForReactiveAdoption(checked.evidence(), checked.context()))))));
     }
 
     public Mono<CommandReceipt<Adopted>> chatReceipt(TrustedActor actor, Target target, String key) {
@@ -286,28 +294,43 @@ public final class ArticleAiAdoptionService {
                         if (!fixed.targetDigest().equals(ContentDigests.sha256(canonical)))
                             throw new ArticleFailure(STALE_ANCHOR);
                     }
-                    String text = ArticleAiDocument.normalize(input.edited() == null ? evidence.text() : input.edited());
-                    var destination = action == ArticleChatProposal.Action.NEW_ARTICLE ? Destination.NEW_ARTICLE : Destination.EDITOR;
-                    var task = switch (action) {
-                        case REPLACE -> Task.REWRITE;
-                        case SUMMARY -> Task.SUMMARIZE;
-                        default -> null;
-                    };
-                    var selection = new Selection(choice.range() == null ? Material.NONE : Material.RANGE, choice.base(),
-                            choice.range(), false, false, null);
-                    String invocation = evidence.query().candidate().executionId();
-                    var proposal = new Proposal(invocation, evidence.executionVersion(), evidence.result().contentDigest(), evidence.text(), null,
-                            selection, task, evidence.sources(), evidence.truncations(), null);
-                    var apply = new Apply(target, invocation, proposal.resultDigest(), destination, input.edited(), input.title(),
-                            input.editorInstance(), null, null);
+                    String text = chatAdoptionText(input, evidence);
+                    var proposal = chatWritingProposal(choice, evidence);
+                    var apply = chatAdoptionInput(input, choice, proposal);
                     var written = write(actor, apply, proposal, null, text,
                             new CommandMeta(ContentDigests.key("article-chat-adoption-write", operation), meta.traceId()));
-                    var result = new Adopted(invocation, proposal.resultVersion(), proposal.resultDigest(), ContentDigests.sha256(text),
-                            documentDigest(actor, written), input.edited() != null, destination, target, written.target(), written.articleVersion(),
-                            written.revision(), written.draftId(), written.draftRevision(), evidence.sources(), "COPY_APPROVED");
+                    var result = chatAdoptionResult(apply, proposal, written, text, documentDigest(actor, written));
                     return new DefaultCommandExecutor.Result<>(result,
                             written.draftRevision() == null ? written.articleVersion() : written.draftRevision());
                 })));
+    }
+
+    public static String chatAdoptionText(ArticleChatProposal.Confirm input, ChatResultEvidenceService.Evidence evidence) {
+        return ArticleAiDocument.normalize(input.edited() == null ? evidence.text() : input.edited());
+    }
+
+    public static Proposal chatWritingProposal(ArticleChatProposal.Prepare choice, ChatResultEvidenceService.Evidence evidence) {
+        var task = switch (choice.action()) {
+            case REPLACE -> Task.REWRITE;
+            case SUMMARY -> Task.SUMMARIZE;
+            default -> null;
+        };
+        var selection = new Selection(choice.range() == null ? Material.NONE : Material.RANGE, choice.base(),
+                choice.range(), false, false, null);
+        return new Proposal(evidence.query().candidate().executionId(), evidence.executionVersion(), evidence.result().contentDigest(),
+                evidence.text(), null, selection, task, evidence.sources(), evidence.truncations(), null);
+    }
+
+    public static Apply chatAdoptionInput(ArticleChatProposal.Confirm input, ArticleChatProposal.Prepare choice, Proposal proposal) {
+        var destination = choice.action() == ArticleChatProposal.Action.NEW_ARTICLE ? Destination.NEW_ARTICLE : Destination.EDITOR;
+        return new Apply(input.target(), proposal.invocationId(), proposal.resultDigest(), destination, input.edited(), input.title(),
+                input.editorInstance(), null, null);
+    }
+
+    public static Adopted chatAdoptionResult(Apply apply, Proposal proposal, Applied written, String text, String documentDigest) {
+        return new Adopted(proposal.invocationId(), proposal.resultVersion(), proposal.resultDigest(), ContentDigests.sha256(text), documentDigest,
+                apply.edited() != null, apply.destination(), apply.target(), written.target(), written.articleVersion(), written.revision(), written.draftId(),
+                written.draftRevision(), proposal.sources(), "COPY_APPROVED");
     }
 
     private record ChatEvidence(ChatResultEvidenceService.Evidence evidence,

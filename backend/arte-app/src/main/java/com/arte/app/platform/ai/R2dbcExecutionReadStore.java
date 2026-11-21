@@ -47,9 +47,19 @@ public final class R2dbcExecutionReadStore implements ExecutionReadStore, Execut
 
     @Override
     public Mono<Invocation> find(ExecutionOwner owner, String invocationId) {
+        return find(owner, invocationId, false);
+    }
+
+    @Override
+    public Mono<Invocation> lockInvocation(ExecutionOwner owner, String invocationId) {
+        return transactions.requireWritable().then(Mono.defer(() -> find(owner, invocationId, true)));
+    }
+
+    private Mono<Invocation> find(ExecutionOwner owner, String invocationId, boolean lock) {
         Objects.requireNonNull(owner, "owner");
         ContractChecks.id(invocationId, "invocationId");
-        return database.sql("SELECT workspace_snapshot FROM arte_ai_invocation WHERE id_key = :invocation AND owner_key = :owner")
+        return database.sql("SELECT workspace_snapshot FROM arte_ai_invocation WHERE id_key = :invocation AND owner_key = :owner"
+                        + (lock ? " FOR UPDATE" : ""))
                 .bind("invocation", CanonicalJson.key(invocationId)).bind("owner", ownerKey(owner)).mapValue(String.class).one()
                 .map(payload -> currentInvocation(payload, owner, invocationId));
     }
