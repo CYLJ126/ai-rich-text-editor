@@ -4746,6 +4746,7 @@ class R2dbcMySqlIT {
             var turn = verifyCanvasSubmit(history, actor, prepared, source, document, json, clock.instant());
             verifyCanvasWorkerRecovery(history, prepared, turn, json, clock.instant());
             verifyCanvasCancelReceipt(history, actor, target, turn, json);
+            verifyCanvasTurnProgress(history, actor, target, turn, prepared, clock.instant());
         } finally {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
                     .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_canvas_ai_turn",
@@ -4848,6 +4849,43 @@ class R2dbcMySqlIT {
         String conflictDigest = DefaultCommandExecutor.digest(List.of(json.write(conflicting)));
         assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT,
                 assertThrows(PlatformException.class, () -> history.cancel(actor, meta, conflicting, conflictDigest).block(DEADLINE)).getCode());
+    }
+
+    private void verifyCanvasTurnProgress(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history, TrustedActor actor,
+                                          ArticleCanvasAi.TargetRef target, ArticleCanvasAi.Turn turn,
+                                          com.arte.article.infrastructure.ArticleCanvasAiStore.Material material, Instant now) {
+        var query = new ArticleCanvasAi.Query(target, null, turn.operationKey(), null, null, null, null);
+        assertEquals("CANCEL_REQUESTED", history.turnForReceipt(actor, query).block(DEADLINE).executionState());
+        assertEquals(material, history.advanceMaterial(actor, target, turn.materialId()).block(DEADLINE));
+        db.sql("UPDATE arte_article_canvas_ai_turn SET next_attempt_at = :now WHERE id = :id").bind("now", now.minusSeconds(1)).bind("id", turn.id())
+                .then().block(DEADLINE);
+        var work = history.pendingWork().filter(candidate -> turn.id().equals(candidate.turnId())).single().block(DEADLINE);
+        assertTrue(history.claimWork(work).block(DEADLINE));
+        var stale = new com.arte.article.infrastructure.ArticleCanvasAiStore.Work(work.turnId(), work.subjectId(), work.target(), work.operationKey(), work.fencing() - 1);
+        assertEquals(ArticleErrorCode.OPERATION_PENDING, assertThrows(ArticleFailure.class, () -> history.changeTurn(actor, target, turn.id(), stale,
+                current -> { throw new AssertionError("Stale canvas worker changed the turn"); }).block(DEADLINE)).code());
+        String invocation = RUN + "-linked-canvas-invocation";
+        var associated = history.changeTurn(actor, target, turn.id(), work, current -> new com.arte.article.application.ArticleCanvasAiService.TurnUpdate(
+                new ArticleCanvasAi.Turn(current.id(), current.threadId(), current.parentTurnId(), current.materialId(), current.operationKey(), current.requestDigest(),
+                        invocation, current.executionState(), current.candidateState(), null, null, null, current.version() + 1, current.createdAt()), false)).block(DEADLINE);
+        assertEquals(invocation, associated.turn().invocationId());
+        assertEquals("CANCEL_REQUESTED", associated.turn().executionState());
+        assertEquals(1L, associated.threadVersion());
+        java.util.function.Function<ArticleCanvasAi.Turn, com.arte.article.application.ArticleCanvasAiService.TurnUpdate> finish = current ->
+                new com.arte.article.application.ArticleCanvasAiService.TurnUpdate(new ArticleCanvasAi.Turn(current.id(), current.threadId(),
+                        current.parentTurnId(), current.materialId(), current.operationKey(), current.requestDigest(), current.invocationId(), "CANCELLED",
+                        current.candidateState(), null, null, null, current.version() + 1, current.createdAt()), true);
+        var rollback = new IllegalStateException("canvas terminal update rollback");
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() -> history.changeTurn(actor, target, turn.id(), work, finish)
+                .then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+        assertEquals(1L, history.operation(actor, target, turn.id()).block(DEADLINE).threadVersion());
+        var closed = history.changeTurn(actor, target, turn.id(), work, finish).block(DEADLINE);
+        assertEquals(2L, closed.threadVersion());
+        assertEquals("CANCELLED", closed.turn().executionState());
+        assertEquals(invocation, history.operation(actor, target, turn.id()).block(DEADLINE).turn().invocationId());
+        assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_article_canvas_ai_thread WHERE id = :id AND active_turn_id IS NULL")
+                .bind("id", turn.threadId()).mapValue(Long.class).one().block(DEADLINE));
+        history.releaseWork(work).block(DEADLINE);
     }
 
     @Test

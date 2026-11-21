@@ -8,6 +8,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiContextAdapter.Excerpt;
 import com.arte.article.application.ArticleCanvasAiService.CandidateView;
 import com.arte.article.application.ArticleCanvasAiService.ReactiveHistory;
+import com.arte.article.application.ArticleCanvasAiService.TurnUpdate;
 import com.arte.article.application.ArticleCanvasAiSource;
 import com.arte.article.contract.ArticleCanvasAi.DraftRef;
 import com.arte.article.contract.ArticleCanvasAi.Cancel;
@@ -314,6 +315,56 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
                 (subject, operationId) -> requestSubmit(subject, operationId, meta.operationKey(), input, ContentDigests.sha256(encoded), enabled));
     }
 
+    @Override
+    public Mono<Turn> turnForReceipt(TrustedActor actor, Query query) {
+        if (query.operationKey() == null) return Mono.error(new ArticleFailure(NOT_FOUND));
+        var target = query.target();
+        String subject = actor.principal().subjectId();
+        return read(actor, target, () -> owned(target, subject, """
+                        SELECT body_json FROM arte_article_canvas_ai_turn WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND article_id = :article AND subject_id = :subject AND owner_key = :owner AND operation_key = :key
+                        """).bind("key", query.operationKey()).mapValue(String.class).one()
+                .publishOn(Schedulers.boundedElastic()).map(ArticleCanvasAiStore::decodeTurn)
+                .filter(turn -> query.operationKey().equals(turn.operationKey()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(turn -> threadExists(target, subject, turn.threadId()).thenReturn(turn)));
+    }
+
+    @Override
+    public Mono<Operation> operation(TrustedActor actor, TargetRef target, String turnId) {
+        String subject = actor.principal().subjectId();
+        return read(actor, target, () -> turn(target, subject, turnId, false).flatMap(turn -> thread(target, subject, turn.threadId(), false)
+                .map(thread -> new Operation(target, thread.id(), thread.version(), turn))));
+    }
+
+    @Override
+    public Mono<Material> advanceMaterial(TrustedActor actor, TargetRef target, String materialId) {
+        return read(actor, target, () -> material(target, actor.principal().subjectId(), materialId));
+    }
+
+    @Override
+    public Mono<Operation> changeTurn(TrustedActor actor, TargetRef target, String turnId, Work lease, Function<Turn, TurnUpdate> change) {
+        String subject = actor.principal().subjectId();
+        if (lease != null && (!turnId.equals(lease.turnId()) || !subject.equals(lease.subjectId()) || !target.equals(lease.target()))) {
+            return Mono.error(new ArticleFailure(OPERATION_PENDING));
+        }
+        return write(actor, principal -> access.requireActions(principal, target.target(), List.of(ARTICLE_READ))
+                .then(Mono.defer(() -> turn(target, subject, turnId, true, lease)))
+                .flatMap(current -> thread(target, subject, current.threadId(), true).flatMap(thread -> {
+                    var revised = change.apply(current);
+                    if (revised.turn() == current) return Mono.just(new Operation(target, thread.id(), thread.version(), current));
+                    return updateTurn(target, subject, revised.turn()).then(Mono.defer(() -> {
+                        if (!revised.finished() || !turnId.equals(thread.activeTurnId())) {
+                            return Mono.just(new Operation(target, thread.id(), thread.version(), revised.turn()));
+                        }
+                        long version = thread.version() + 1;
+                        var released = new Thread(thread.id(), thread.target(), subject, thread.canvasType(), thread.canvasDraftId(), version,
+                                thread.headTurnId(), null, PlatformTimes.businessNow(clock));
+                        return saveThread(target, released, thread.version(), false).thenReturn(new Operation(target, thread.id(), version, revised.turn()));
+                    }));
+                })));
+    }
+
     private Mono<CommandReceipt<Operation>> executeOperation(TrustedActor actor, CommandMeta meta, TargetRef target, String type, String digest,
                                                               List<Action> actions, BiFunction<String, String, Mono<Operation>> apply) {
         return write(actor, principal -> access.requireActions(principal, target.target(), actions).flatMap(ignored -> {
@@ -398,8 +449,8 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
                     WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND subject_id = :subject
                       AND owner_key = :owner AND id = :id AND version = :expected
                     """).bind("expected", expected);
-            return written(update.bind("id", thread.id()).bind("version", thread.version()).bind("active", thread.activeTurnId())
-                    .bind("body", body).bind("now", thread.updatedAt()));
+            update = thread.activeTurnId() == null ? update.bindNull("active", String.class) : update.bind("active", thread.activeTurnId());
+            return written(update.bind("id", thread.id()).bind("version", thread.version()).bind("body", body).bind("now", thread.updatedAt()));
         });
     }
 
@@ -517,12 +568,19 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     }
 
     private Mono<Turn> turn(TargetRef target, String subject, String id, boolean lock) {
-        return owned(target, subject, """
+        return turn(target, subject, id, lock, null);
+    }
+
+    private Mono<Turn> turn(TargetRef target, String subject, String id, boolean lock, Work lease) {
+        var query = owned(target, subject, """
                 SELECT body_json FROM arte_article_canvas_ai_turn WHERE tenant_id = :tenant AND workspace_id = :space
                   AND article_id = :article AND subject_id = :subject AND owner_key = :owner AND id = :id
-                """ + (lock ? " FOR UPDATE" : "")).bind("id", id).mapValue(String.class).one()
-                .publishOn(Schedulers.boundedElastic()).map(ArticleCanvasAiStore::decodeTurn).filter(turn -> id.equals(turn.id()))
-                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+                """ + (lease == null ? "" : " AND operation_key = :key AND fencing = :fence AND lease_until > :now") + (lock ? " FOR UPDATE" : ""))
+                .bind("id", id);
+        if (lease != null) query = query.bind("key", lease.operationKey()).bind("fence", lease.fencing() + 1).bind("now", clock.instant());
+        return query.mapValue(String.class).one().publishOn(Schedulers.boundedElastic()).map(ArticleCanvasAiStore::decodeTurn)
+                .filter(turn -> id.equals(turn.id()) && (lease == null || lease.operationKey().equals(turn.operationKey())))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(lease == null ? NOT_FOUND : OPERATION_PENDING)));
     }
 
     private <T> Mono<T> read(TrustedActor actor, TargetRef target, Supplier<Mono<T>> query) {

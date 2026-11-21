@@ -52,6 +52,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static com.arte.article.application.ArticleAiExecutionContext.Operation.*;
@@ -105,6 +106,15 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     /**
+     * 持锁推进的轮次结果及是否释放所属线程的活动槽位。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 08:34 ✾
+     */
+    public record TurnUpdate(Turn turn, boolean finished) {
+    }
+
+    /**
      * 画布 AI 历史查询、准备资料及后台工作项的响应式持久化。
      *
      * @author CYLJ126 ≧◔◡◔≦
@@ -140,6 +150,14 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         Mono<CommandReceipt<Operation>> cancel(TrustedActor actor, CommandMeta meta, Cancel input, String requestDigest);
 
         Mono<CommandReceipt<Operation>> submit(TrustedActor actor, CommandMeta meta, Submit input, String encoded, boolean enabled);
+
+        Mono<Turn> turnForReceipt(TrustedActor actor, Query query);
+
+        Mono<Operation> operation(TrustedActor actor, TargetRef target, String turnId);
+
+        Mono<Material> advanceMaterial(TrustedActor actor, TargetRef target, String materialId);
+
+        Mono<Operation> changeTurn(TrustedActor actor, TargetRef target, String turnId, Work lease, Function<Turn, TurnUpdate> change);
     }
 
     private ReactiveHistory reactiveHistory;
@@ -464,11 +482,11 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<Operation> receipt(TrustedActor actor, Authentication auth, Query query) {
-        return database(() -> {
+        var turn = reactiveHistory == null ? database(() -> {
             requireRead(actor, query.target());
             return records.operation(query.target(), subject(actor), query.operationKey()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-        })
-                .flatMap(turn -> advance(actor, auth, query.target(), turn, null));
+        }) : reactiveHistory.turnForReceipt(actor, query);
+        return turn.flatMap(value -> advance(actor, auth, query.target(), value, null));
     }
 
     public Mono<JsonNode> materials(TrustedActor actor, Query query) {
@@ -565,31 +583,27 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     private Mono<Operation> advance(TrustedActor actor, Authentication auth, TargetRef target, Turn initial, Work lease) {
-        return database(() -> {
+        var input = reactiveHistory == null ? database(() -> {
             requireRead(actor, target);
             return material(actor, target, initial.materialId());
-        }).flatMap(material -> {
+        }) : reactiveHistory.advanceMaterial(actor, target, initial.materialId());
+        return input.flatMap(material -> {
             if (settled(initial)) {
                 return contexts.prepare(auth, target.target(), CANVAS_READ, Duration.ofSeconds(30), material.request().budgetRef(), material.releaseRef(), aiKey(initial.operationKey()),
                         current -> {
                             same(actor, current);
-                            return database(() -> operation(actor, target, initial.id()));
+                            return readOperation(actor, target, initial.id());
                         });
             }
             // 回执读取、首次受理与状态读取分别完成订阅边界，不能在只读快照内准备写入。
             return accepted(actor, auth, target, initial, material, lease)
-                    .flatMap(accepted -> database(() -> commands.guarded(actor, readGates(target), () -> {
-                        checkLease(lease);
-                        Turn fresh = turn(actor, target, initial.id(), true);
+                    .flatMap(accepted -> changeTurn(actor, target, initial.id(), lease, fresh -> {
                         if (fresh.invocationId() != null && !fresh.invocationId().equals(accepted.executionId())) {
                             throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
                         }
-                        if (!settled(fresh)) {
-                            records.updateTurn(target, subject(actor), new Turn(fresh.id(), fresh.threadId(), fresh.parentTurnId(), fresh.materialId(), fresh.operationKey(), fresh.requestDigest(),
-                                    accepted.executionId(), "CANCEL_REQUESTED".equals(fresh.executionState()) ? "CANCEL_REQUESTED" : "QUEUED", fresh.candidateState(), fresh.candidateId(), fresh.question(), null, fresh.version() + 1, fresh.createdAt()));
-                        }
-                        return turn(actor, target, initial.id(), false);
-                    })))
+                        return nextTurn(fresh, accepted.executionId(), "CANCEL_REQUESTED".equals(fresh.executionState()) ? "CANCEL_REQUESTED" : "QUEUED",
+                                fresh.candidateState(), null, null, null, false, null);
+                    })).map(Operation::turn)
                     .flatMap(associated -> {
                         Mono<?> cancellation = "CANCEL_REQUESTED".equals(associated.executionState())
                                 ? contexts.prepare(auth, target.target(), CANVAS_CONTROL, Duration.ofSeconds(30), material.request().budgetRef(), material.releaseRef(), aiKey(initial.operationKey()),
@@ -602,9 +616,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                                         if (invocation.state() == Invocation.State.SUCCEEDED) {
                                             return actions.result(associated.invocationId(), current).flatMap(result -> database(() -> complete(actor, target, associated.id(), material, result, lease)));
                                         }
-                                        return database(() -> commands.guarded(actor, readGates(target), () -> {
-                                            checkLease(lease);
-                                            Turn fresh = turn(actor, target, initial.id(), true);
+                                        return changeTurn(actor, target, initial.id(), lease, fresh -> {
                                             String state = switch (invocation.state()) {
                                                 case ACCEPTED, WAITING_APPROVAL -> "QUEUED";
                                                 case TIMED_OUT, INTERRUPTED -> "FAILED";
@@ -614,29 +626,37 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                                                 state = "CANCEL_REQUESTED";
                                             }
                                             boolean terminal = invocation.state().terminal() && invocation.state() != Invocation.State.UNKNOWN;
-                                            update(actor, target, fresh, associated.invocationId(), state, fresh.candidateState(), null, null,
-                                                    invocation.error() == null ? null : invocation.error().code().toString(), terminal);
-                                            return operation(actor, target, initial.id());
-                                        }));
+                                            return nextTurn(fresh, associated.invocationId(), state, fresh.candidateState(), null, null,
+                                                    invocation.error() == null ? null : invocation.error().code().toString(), terminal, null);
+                                        });
                                     });
                                 }));
-                    }).switchIfEmpty(database(() -> operation(actor, target, initial.id())));
-        }).onErrorResume(failure -> database(() -> commands.guarded(actor, readGates(target), () -> {
-            checkLease(lease);
-            Turn fresh = turn(actor, target, initial.id(), true);
+                    }).switchIfEmpty(Mono.defer(() -> readOperation(actor, target, initial.id())));
+        }).onErrorResume(failure -> changeTurn(actor, target, initial.id(), lease, fresh -> {
             String code = failure instanceof ArticleFailure known ? known.code().name()
                     : failure instanceof AccessDeniedException ? ACCESS_DENIED.name()
                     : failure instanceof AdmissionException rejected ? rejected.getResultCode().name() : "EXECUTION_PENDING";
-            if (!settled(fresh)) {
-                if (!"UNKNOWN".equals(fresh.executionState()) || !Objects.equals(code, fresh.failureCode())) {
-                    log.warn("Canvas AI advance pending, turnId={}, invocationId={}, code={}, type={}", fresh.id(), fresh.invocationId(), code,
-                            failure.getClass().getName(), SafeExceptionDiagnostics.forLogging(failure));
-                }
-                update(actor, target, fresh, fresh.invocationId(), "CANCEL_REQUESTED".equals(fresh.executionState()) ? "CANCEL_REQUESTED" : "UNKNOWN",
-                        fresh.candidateState(), null, null, code, false);
+            if (!settled(fresh) && (!"UNKNOWN".equals(fresh.executionState()) || !Objects.equals(code, fresh.failureCode()))) {
+                log.warn("Canvas AI advance pending, turnId={}, invocationId={}, code={}, type={}", fresh.id(), fresh.invocationId(), code,
+                        failure.getClass().getName(), SafeExceptionDiagnostics.forLogging(failure));
             }
-            return operation(actor, target, initial.id());
-        })));
+            return nextTurn(fresh, fresh.invocationId(), "CANCEL_REQUESTED".equals(fresh.executionState()) ? "CANCEL_REQUESTED" : "UNKNOWN",
+                    fresh.candidateState(), null, null, code, false, null);
+        }));
+    }
+
+    private Mono<Operation> readOperation(TrustedActor actor, TargetRef target, String turnId) {
+        return reactiveHistory == null ? database(() -> operation(actor, target, turnId)) : reactiveHistory.operation(actor, target, turnId);
+    }
+
+    private Mono<Operation> changeTurn(TrustedActor actor, TargetRef target, String turnId, Work lease, Function<Turn, TurnUpdate> change) {
+        if (reactiveHistory != null) return reactiveHistory.changeTurn(actor, target, turnId, lease, change);
+        return database(() -> commands.guarded(actor, readGates(target), () -> {
+            checkLease(lease);
+            Turn current = turn(actor, target, turnId, true);
+            saveTurn(actor, target, current, change.apply(current));
+            return operation(actor, target, turnId);
+        }));
     }
 
     private Mono<AcceptedExecution> accepted(TrustedActor actor, Authentication auth, TargetRef target, Turn initial, Material material, Work lease) {
@@ -647,16 +667,13 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                 current -> {
                     same(actor, current);
                     return actions.receipt(material.preview().prepareId(), current);
-                }).switchIfEmpty(Mono.defer(() -> database(() -> commands.guarded(actor, readGates(target), () -> {
-            checkLease(lease);
-            Turn fresh = turn(actor, target, initial.id(), true);
+                }).switchIfEmpty(Mono.defer(() -> changeTurn(actor, target, initial.id(), lease, fresh -> {
             if (!enabled() || "CANCEL_REQUESTED".equals(fresh.executionState()) || !material.deadline().isAfter(clock.instant())) {
                 String end = "CANCEL_REQUESTED".equals(fresh.executionState()) ? "CANCELLED" : "EXPIRED";
-                update(actor, target, fresh, null, end, "PENDING", null, null, end, true);
-                return false;
+                return nextTurn(fresh, null, end, "PENDING", null, null, end, true, null);
             }
-            return !settled(fresh);
-        })).flatMap(admit -> admit ? contexts.prepare(auth, target.target(), CANVAS_ACTION, Duration.ofSeconds(material.request().timeoutSeconds()),
+            return new TurnUpdate(fresh, false);
+        }).flatMap(decision -> !settled(decision.turn()) ? contexts.prepare(auth, target.target(), CANVAS_ACTION, Duration.ofSeconds(material.request().timeoutSeconds()),
                 material.request().budgetRef(), material.releaseRef(), aiKey(initial.operationKey()), material.deadline(), prepared -> {
                     same(actor, prepared);
                     if (texts.hasReactiveSources()) {
@@ -750,13 +767,24 @@ public final class ArticleCanvasAiService implements AutoCloseable {
 
     private void update(TrustedActor actor, TargetRef target, Turn current, String invocation, String state, String resultState,
                         String candidateId, JsonNode question, String failure, boolean finished, Validation validation) {
+        saveTurn(actor, target, current, nextTurn(current, invocation, state, resultState, candidateId, question, failure, finished, validation));
+    }
+
+    private static TurnUpdate nextTurn(Turn current, String invocation, String state, String resultState, String candidateId,
+                                       JsonNode question, String failure, boolean finished, Validation validation) {
         if (settled(current)) {
-            return;
+            return new TurnUpdate(current, false);
         }
-        records.updateTurn(target, subject(actor), new Turn(current.id(), current.threadId(), current.parentTurnId(), current.materialId(), current.operationKey(), current.requestDigest(),
+        Turn next = new Turn(current.id(), current.threadId(), current.parentTurnId(), current.materialId(), current.operationKey(), current.requestDigest(),
                 invocation == null ? current.invocationId() : invocation, state, resultState, candidateId == null ? current.candidateId() : candidateId,
-                question == null ? current.question() : question, failure, current.version() + 1, current.createdAt(), validation == null ? current.validation() : validation));
-        if (finished) {
+                question == null ? current.question() : question, failure, current.version() + 1, current.createdAt(), validation == null ? current.validation() : validation);
+        return new TurnUpdate(next, finished);
+    }
+
+    private void saveTurn(TrustedActor actor, TargetRef target, Turn current, TurnUpdate change) {
+        if (change.turn() == current) return;
+        records.updateTurn(target, subject(actor), change.turn());
+        if (change.finished()) {
             ArticleCanvasAiStore.Thread thread = thread(actor, target, current.threadId(), true);
             if (current.id().equals(thread.activeTurnId())) {
                 if (!records.updateThread(new ArticleCanvasAiStore.Thread(thread.id(), thread.target(), thread.subjectId(), thread.canvasType(), thread.canvasDraftId(),
