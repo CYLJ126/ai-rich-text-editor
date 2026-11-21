@@ -168,7 +168,7 @@ public final class ArticleAiService {
     }
 
     public ArticleAiService preparedActions(PreparedActionService service) {
-        operations.verifyActionPreparationSchema();
+        if (reactiveOperations == null) operations.verifyActionPreparationSchema();
         this.preparedActions = Objects.requireNonNull(service);
         return this;
     }

@@ -99,10 +99,16 @@ public final class ArticleAiStore {
     }
 
     public ArticleAiStore(ArticlePersistenceContext context) {
+        this(context, true);
+    }
+
+    public ArticleAiStore(ArticlePersistenceContext context, boolean verifySchema) {
         jdbc = new JdbcTemplate(context.dataSource());
-        jdbc.queryForList("SELECT conversation_id FROM arte_article_ai_conversation WHERE 1=0");
-        jdbc.queryForList("SELECT plan_json, invocation_id FROM arte_article_ai_operation WHERE 1=0");
-        jdbc.queryForList("SELECT section_digest FROM arte_article_section_summary WHERE 1=0");
+        if (verifySchema) {
+            jdbc.queryForList("SELECT conversation_id FROM arte_article_ai_conversation WHERE 1=0");
+            jdbc.queryForList("SELECT plan_json, invocation_id FROM arte_article_ai_operation WHERE 1=0");
+            jdbc.queryForList("SELECT section_digest FROM arte_article_section_summary WHERE 1=0");
+        }
     }
 
     public void verifyActionPreparationSchema() {

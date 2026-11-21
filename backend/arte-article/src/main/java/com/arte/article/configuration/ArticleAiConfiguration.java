@@ -156,8 +156,10 @@ class ArticleAiConfiguration {
     }
 
     @Bean
-    ArticleAiStore articleAiStore(ArticlePersistenceContext persistence) {
-        return new ArticleAiStore(persistence);
+    ArticleAiStore articleAiStore(ArticlePersistenceContext persistence,
+                                  ObjectProvider<ArticleAiService.ReactiveOperations> reactiveOperations,
+                                  ObjectProvider<ArticleAiAdoptionService.ReactiveAdoptions> reactiveAdoptions) {
+        return new ArticleAiStore(persistence, reactiveOperations.getIfAvailable() == null || reactiveAdoptions.getIfAvailable() == null);
     }
 
     @Bean
@@ -169,13 +171,16 @@ class ArticleAiConfiguration {
                                       ContextService snapshots, NewAiProperties properties, ObjectProvider<ArticleCollectionService> collections,
                                       ObjectProvider<ArticleGovernanceService> governance, ObjectProvider<PreparedActionService> prepared,
                                       ObjectProvider<ArticleAiService.ReactiveOperations> reactiveOperations,
+                                      ObjectProvider<ArticleAiContextAdapter.ReactiveSources> reactiveSources,
                                       ListableBeanFactory beans, ArticleAiContextAdapter sources) {
+        var operations = reactiveOperations.getIfAvailable();
         var service = new ArticleAiService(store, articles, writing, authorization, guard, persistence.transactions(), contexts,
                 conversations, chat, actions, bindings, receipts, execution, events, snapshots, properties, Clock.systemUTC(),
-                collections.getIfAvailable(), governance.getIfAvailable()).reactiveOperations(reactiveOperations.getIfAvailable());
+                collections.getIfAvailable(), governance.getIfAvailable()).reactiveOperations(operations);
         var action = prepared.getIfAvailable();
         if (action == null) return service;
-        if (persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class)) {
+        if ((operations == null || reactiveSources.getIfAvailable() == null)
+                && persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class)) {
             throw new IllegalStateException("Prepared article actions require a shared DataSource");
         }
         return service.preparedActions(action).templateTrials(sources);
@@ -201,12 +206,14 @@ class ArticleAiConfiguration {
     @Bean
     ArticleAiController articleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors,
                                             ObjectProvider<ChatCommandService> commands, ObjectProvider<ToolManagementAccess> tools,
+                                            ObjectProvider<ArticleAiService.ReactiveOperations> reactiveOperations,
                                             ArticlePersistenceContext persistence, NewAiProperties properties, ListableBeanFactory beans,
                                             @org.springframework.beans.factory.annotation.Value("${arte.article.ai-chat-proposal.enabled:false}") boolean enabled) {
         if (!enabled) return new ArticleAiController(service, adoption, actors);
         var chatCommands = commands.getIfAvailable();
         if (chatCommands == null) return new ArticleAiController(service, adoption, actors);
-        if (persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class))
+        if ((!chatCommands.supportsReactiveLinkedCreation() || reactiveOperations.getIfAvailable() == null)
+                && persistence.dataSource() != beans.getBean(properties.dataSourceBean(), DataSource.class))
             throw new IllegalStateException("Article AI directory and conversation initialization require a shared DataSource");
         return new ArticleAiController(service, adoption, actors, chatCommands, tools.getIfAvailable());
     }

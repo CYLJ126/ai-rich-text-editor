@@ -39,6 +39,27 @@ public class ArticlePersistenceConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled",
+            "arte.ai-new.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
+    ConnectionFactoryInitializer articleAiSchemaCheck(ConnectionFactory connectionFactory,
+                                                       @Value("${arte.ai-new-action.enabled:false}") boolean actions,
+                                                       @Value("${arte.article.ai-chat-proposal.enabled:false}") boolean proposals,
+                                                       @Value("${arte.ai-new-chat-command.gate-enabled:false}") boolean chatCommands) {
+        var initializer = new ConnectionFactoryInitializer();
+        initializer.setConnectionFactory(connectionFactory);
+        initializer.setDatabasePopulator(connection -> Flux.just(
+                        "SELECT conversation_id FROM arte_article_ai_conversation WHERE 1 = 0",
+                        "SELECT plan_json, invocation_id FROM arte_article_ai_operation WHERE 1 = 0",
+                        "SELECT section_digest FROM arte_article_section_summary WHERE 1 = 0")
+                .concatMap(sql -> probe(connection, sql), 1)
+                .then(Mono.defer(() -> actions
+                        ? probe(connection, "SELECT plan_json FROM arte_article_ai_preparation WHERE 1 = 0") : Mono.empty()))
+                .then(Mono.defer(() -> proposals && chatCommands
+                        ? probe(connection, "SELECT id, expires_ms, payload FROM arte_article_chat_proposal WHERE 1 = 0") : Mono.empty())));
+        return initializer;
+    }
+
+    @Bean
     @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled", "arte.ai-new.enabled",
             "arte.ai-new-execution.enabled", "arte.ai-new-action.enabled"}, havingValue = "true")
     public ConnectionFactoryInitializer articleCanvasAiSchemaCheck(ConnectionFactory connectionFactory, R2dbcArticleCanvasAiHistory canvas,

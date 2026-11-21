@@ -98,7 +98,7 @@ public final class ArticleAiAdoptionService {
     }
 
     public ArticleAiAdoptionService publicChat(ChatResultEvidenceService chatResults, Clock clock) {
-        store.verifyChatProposalSchema();
+        if (reactiveAdoptions == null) store.verifyChatProposalSchema();
         this.chatResults = java.util.Objects.requireNonNull(chatResults);
         this.proposalClock = java.util.Objects.requireNonNull(clock);
         return this;
