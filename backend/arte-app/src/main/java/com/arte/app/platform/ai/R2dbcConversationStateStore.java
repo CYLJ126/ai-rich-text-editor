@@ -67,7 +67,7 @@ import static com.arte.core.enums.ResultCodeEnum.AI_VERSION_CONFLICT;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
 public final class R2dbcConversationStateStore implements ConversationStateStore, ReactiveChatStore {
     private static final String COMMAND_SELECT = """
             SELECT operation_key, state, accepted_ms, reason, payload FROM arte_ai_chat_command WHERE conversation_key = :conversation

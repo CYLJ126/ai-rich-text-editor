@@ -38,6 +38,7 @@ import com.arte.ainew.spi.persistence.ConversationStateStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
+import com.arte.ainew.spi.persistence.InvocationControlStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
@@ -77,7 +78,7 @@ import java.util.List;
 
 /**
  * 显式开启的新 AI 受理装配；不扫描旧包，不执行 DDL／预算初始化，不启动 Worker 或模型客户端。
- * 持久化显式使用物理 DataSource Bean，避免旧 ThreadLocal 路由在调度线程失效。
+ * 使用宿主装配提供的执行、快照、预算和会话端口。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/5 16:22 ✾
@@ -175,6 +176,7 @@ public class NewAiAdmissionConfiguration {
      * 不注册工具目录管理 API、不执行部署脚本、不把历史版本变为可执行能力。
      */
     @Bean("newAiToolCatalogStore")
+    @ConditionalOnBean(DataSource.class)
     @ConditionalOnMissingBean(ToolCatalogStore.class)
     MybatisToolCatalogStore toolCatalogStore(NewAiProperties properties, ListableBeanFactory beans,
                                              ExecutionRecordCodec codec, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
@@ -186,6 +188,7 @@ public class NewAiAdmissionConfiguration {
      * 生命周期底层状态／命令审计存储；构造零 SQL，TOOL 关闭时也不主动访问新增表。
      */
     @Bean("newAiToolReleaseStore")
+    @ConditionalOnBean(DataSource.class)
     @ConditionalOnMissingBean(ToolReleaseStore.class)
     MybatisToolReleaseStore toolReleaseStore(NewAiProperties properties, ListableBeanFactory beans,
                                              ExecutionRecordCodec codec, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
@@ -197,6 +200,7 @@ public class NewAiAdmissionConfiguration {
      * 完整本地目录刷新命令与审计存储；构造不读表、不加载来源。
      */
     @Bean("newAiToolDiscoveryManagementStore")
+    @ConditionalOnBean(DataSource.class)
     @ConditionalOnMissingBean(ToolDiscoveryManagementStore.class)
     MybatisToolDiscoveryManagementStore toolDiscoveryManagementStore(NewAiProperties properties, ListableBeanFactory beans,
                                                                      ExecutionRecordCodec codec, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
@@ -208,6 +212,7 @@ public class NewAiAdmissionConfiguration {
      * 私有绑定底层存储，复用当前服务器 limits；构造不读表、不自动创建绑定。
      */
     @Bean("newAiToolBindingStore")
+    @ConditionalOnBean(DataSource.class)
     @ConditionalOnMissingBean(ToolBindingStore.class)
     MybatisToolBindingStore toolBindingStore(NewAiProperties properties, ListableBeanFactory beans,
                                              ExecutionRecordCodec codec, @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
@@ -407,12 +412,18 @@ public class NewAiAdmissionConfiguration {
      */
     @Bean("newAiInvocationCoordinator")
     @ConditionalOnProperty(prefix = "arte.ai-new-execution", name = "enabled", havingValue = "false", matchIfMissing = true)
-    InvocationCoordinator invocationCoordinator(AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings, MybatisExecutionPersistence executions,
-                                                MybatisPayloadPersistence snapshots, NewAiProperties properties, @Qualifier("newAiClock") Clock clock,
+    InvocationCoordinator invocationCoordinator(AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
+                                                BudgetService budgets, ObjectProvider<MybatisExecutionPersistence> executions,
+                                                ObjectProvider<MybatisPayloadPersistence> snapshots, NewAiProperties properties, @Qualifier("newAiClock") Clock clock,
                                                 AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
-                                                PublishedAiCatalog published, BudgetDefinitionProvider definitions) {
-        return new AdmissionInvocationCoordinator(authorization, capabilities, bindings, executions, snapshots, executions, properties, clock,
-                policies, guard, published, definitions);
+                                                PublishedAiCatalog published, BudgetDefinitionProvider definitions,
+                                                ObjectProvider<GenerationAdmissionStore> admissions, ExecutionLookupStore lookups,
+                                                ObjectProvider<InvocationControlStore> controls) {
+        var store = admissions.getIfAvailable();
+        return new AdmissionInvocationCoordinator(authorization, capabilities, bindings, budgets,
+                store == null ? snapshots.getObject() : null, store == null ? executions.getObject() : null,
+                properties, clock, policies, guard, published, definitions)
+                .reactiveAdmission(store).reactiveControl(lookups, store == null ? null : controls.getObject());
     }
 
     /**

@@ -39,8 +39,8 @@ spring:
       max-request-size: @spring.servlet.multipart.max-request-size@
   r2dbc:
     url: ${ARTE_DB_R2DBC_URL}
-    username: ${ARTE_DB_USERNAME:${spring.datasource.druid.app.username}}
-    password: ${ARTE_DB_PASSWORD:${spring.datasource.druid.app.password}}
+    username: ${ARTE_DB_USERNAME}
+    password: ${ARTE_DB_PASSWORD}
     pool:
       initial-size: 0
       min-idle: 0
@@ -49,51 +49,6 @@ spring:
       max-create-connection-time: 5s
       max-idle-time: 10m
       validation-depth: local
-  datasource:
-    druid:
-      db-type: @spring.datasource.druid.db-type@
-      # 最小连接数
-      min-idle: @spring.datasource.druid.min-idle@
-      # 最大连接数
-      max-active: @spring.datasource.druid.max-active@
-      # 连接有效性检测时间
-      time-between-eviction-runs-millis: @spring.datasource.druid.time-between-eviction-runs-millis@
-      # 连接在池中最小生存的时间
-      min-evictable-idle-time-millis: @spring.datasource.druid.min-evictable-idle-time-millis@
-      # 连接在池中最大生存的时间
-      max-evictable-idle-time-millis: @spring.datasource.druid.max-evictable-idle-time-millis@
-      test-while-idle: @spring.datasource.druid.test-while-idle@
-      test-on-borrow: @spring.datasource.druid.test-on-borrow@
-      test-on-return: @spring.datasource.druid.test-on-return@
-      # 检测连接是否有效
-      validation-query: @spring.datasource.druid.validation-query@
-      # 配置监控统计
-      web-stat-filter:
-        enabled: @spring.datasource.druid.webStatFilter.enabled@
-      stat-view-servlet:
-        enabled: @spring.datasource.druid.stat-view-servlet.enabled@
-        url-pattern: @spring.datasource.druid.stat-view-servlet.url-pattern@
-        reset-enable: @spring.datasource.druid.stat-view-servlet.reset-enable@
-        login-username: @spring.datasource.druid.stat-view-servlet.login-username@
-        login-password: @spring.datasource.druid.stat-view-servlet.login-password@
-      filter:
-        stat:
-          enabled: @spring.datasource.druid.filter.stat.enabled@
-          # 记录慢SQL
-          log-slow-sql: @spring.datasource.druid.filter.stat.log-slow-sql@
-          slow-sql-millis: @spring.datasource.druid.filter.stat.slow-sql-millis@
-          merge-sql: @spring.datasource.druid.filter.stat.merge-sql@
-        wall:
-          config:
-            multi-statement-allow: @spring.datasource.druid.filter.wall.config.multi-statement-allow@
-      # 获取连接超时时间
-      max-wait: @spring.datasource.druid.max-wait@
-      app:
-        max-active: ${ARTE_DB_JDBC_MAX_SIZE:6}
-        url: @spring.datasource.druid.app.url@
-        username: @spring.datasource.druid.app.username@
-        password: @spring.datasource.druid.app.password@
-        driver-class-name: com.mysql.cj.jdbc.Driver
 
 # Elasticsearch 配置
 elasticsearch:
@@ -112,7 +67,7 @@ elasticsearch:
 arte:
   observability:
     ai-http:
-      # 接入 HTTP、JDBC、Reactor 与持久化调度器观测，不控制所有阶段日志的输出。
+      # 接入 HTTP、Reactor 与 AI 调度器观测，不控制所有阶段日志的输出。
       enabled: @arte.observability.ai-http.enabled@
   homepage:
     website:

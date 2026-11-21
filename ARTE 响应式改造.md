@@ -1919,10 +1919,10 @@ RBAC Mapper 清理后，使用 `clean verify` 和同一验收环境复跑 104 �
 
 | 门禁 | 结果 | 实际证据与剩余项 |
 | --- | --- | --- |
-| D5 | 未通过 | 启动包 `BOOT-INF/lib` 仍含 MyBatis 3.5.19、Druid 1.2.28、MySQL JDBC 8.0.33 及 Spring JDBC 7.0.10。模型与工具常规运行已走响应式端口，下面的业务仍绑定 JDBC。 |
-| D6 | 未通过 | `DataSourceConfig` 仍装配 Druid `appDataSource` 和 `JdbcTransactionManager`。同一次启动日志记录 Druid 初始化和 R2DBC 池获取 MySQL 连接。`R2dbcTransactionConfiguration` 仍从 JDBC URL 校验双栈同库。 |
+| D5 | 未通过 | 启动包 `BOOT-INF/lib` 已移除 Druid 与 MySQL JDBC 驱动，仍含 MyBatis 3.5.19、MyBatis-Plus 和 Spring JDBC 7.0.10。 |
+| D6 | 通过 | 单池装配用例核对唯一的 ConnectionFactory、DatabaseClient 和响应式事务管理器共享同一池，关闭上下文后池释放。打包应用仅配置 `arte_verify` 的 R2DBC 连接，在执行与仅受理两种配置下启动，均未创建 JDBC 数据源、事务管理器或 MyBatis 会话工厂。 |
 | 5.8.1 | 部分通过 | 已复验同事务派发、常规模型与工具终态、普通文本 UNKNOWN、工具恢复、结果字节与终态回滚，以及无预留和有预留且外呼不明的停止／终态竞态。真实发布、共享模型、助手试用、外发后取消、HTTP 审批到 Run 成功、SSE 断开后模型继续及游标补读均有实库证据。仍待用真实 Worker 或受控 HTTP 端点验证数据库提交结果不明后按原回执恢复且外呼次数不增加，并补齐观看超时和慢消费者场景。 |
-| R4 出口 | 未通过 | D5、D6 和完整 5.8.1 尚未通过，R5 尚未开始。 |
+| R4 出口 | 未通过 | D5 和完整 5.8.1 尚未通过，R5 尚未开始。 |
 
 2026-11-21 直接调用 DeepSeek 官方接口验证两个验收模型。模型目录列出 `deepseek-flash` 和 `deepseek-v4-pro`，两者的普通请求均返回 HTTP 200 与 usage，流式请求均收到正文、usage 帧和结束标记。另一次 `deepseek-flash` 流式请求在首个正文帧后关闭客户端，关闭前尚无 usage 或结束标记。远端执行结果、最终费用及本应用停止后的待核对状态需用同一执行号和账本复验。供应商直连结果单独记录。
 
@@ -1966,7 +1966,7 @@ AI 控制面由 R2DBC 准入实现直接提供当前身份、权限、固定配�
 
 平台公共 JDBC 事务桥、专用执行器、MyBatis 会话及存储移至显式对照测试。生产的工作区结果核对使用 R2DBC 回执。租户模型共享沿用响应式模型操作，启动继续核对发布开关、必需表以及关闭共享时已有的数据。7 项 `arte_verify` 实库和 71 项回归通过，无跳过。全功能包成功完成登录与 ACL 查询，并将验收库中的待发 Outbox 投递到隔离 Redis。初次并发租约用例因验收库中已有待发记录中止，应用正常投递后以同库复跑通过。启动日志确认创建响应式 Outbox，未创建旧平台事务桥、平台 MyBatis 会话、审计存储和共享存储。
 
-本次 `jar tf` 仍检出 D5 所列四项依赖，日志仍显示 `appDataSource`、`transactionManager` 和 `connectionFactory` 实例化。剩余 JDBC 装配集中在全局旧 Mapper 扫描、依赖 JDBC 的 AI 回退装配和 Druid 配置。
+上述平台迁移后，应用继续移除主源码的 Druid 池、JDBC 事务管理器、全局旧 Mapper 扫描与 Druid 监控。旧池和 Mapper 仅由对照夹具启动，Druid 与 Connector/J 使用 Maven 测试范围。生产配置只提供 `ARTE_DB_R2DBC_URL`、`ARTE_DB_USERNAME` 和 `ARTE_DB_PASSWORD`；Compose 配置解析通过。
 
 - 工具目录登记、发布、发现管理和私有绑定业务入口已迁移。工具受理、审批、Run 与核对已切换原生装配，相关兼容适配源代码和测试互读仍使用 MyBatis。已迁移文章 AI 的选区、集合资料选取与写作约定、数据库发布模型的根 Run 受理、推进及终态、Run 正文可读性、Run 子调用读取和停止、Run 子工具受理、动作模板试用、普通文章和画布准备动作的受理事务，以及画布 AI 业务存储和启动探测。
 - 执行授权、执行准备、只读快照、独立控制配置、出口策略、模型 ACL、预算核对及历史费率已走 R2DBC。模型草稿、发布、凭据、工作区 AI 治理和个人模型使用状态已迁移。
@@ -1974,6 +1974,8 @@ AI 控制面由 R2DBC 准入实现直接提供当前身份、权限、固定配�
 - 租户和工作区的展示型权限查询、RBAC 角色和菜单管理请求、账号新增及提交后的默认数据初始化、登录读取、存量会话核验与权限刷新已迁移。通用 ACL HTTP 展示检查及工作区写工具已迁移。稳定主体绑定由 R2DBC 使用原账号代次与已核对的配置规则完成，专用 JDBC 身份 Mapper、存储和事务仅由对照测试装配。文章检索增量、重建、语义后台及站内和公开索引候选复核已走 R2DBC，AI 会话检索候选回查、定位、扫描、回填、对账、同步账本及索引代次的数据库锁已走 R2DBC。ES 客户端及索引验收归 R5。
 
 稳定主体绑定切换生产装配后，在 `arte_verify` 复验登录、账户停用、会话代次、角色撤销、邀请锁定及文章会话主体。全功能包的登录和批量 ACL 正常，启动只创建 R2DBC 身份服务，未创建身份 Mapper、旧身份提供者和 JDBC 身份存储。旧手工配置用例对不可达的本地 JDBC 测试端口持续重试后终止，保留专门的 71 项旧版身份、账号读取、工作区和 AI 控制面回归作为对照。
+
+单池改造后通过 6 项 `arte_verify` 实库及 38 项回归，1 项延用既有前置条件跳过。全功能包的已发布模型 `60e83905-da57-4f52-8b7b-4239e42d5e68` 实际外呼一次，HTTP 结果可读，账本为 `SUCCEEDED/SETTLED`，各一条 Attempt、受理回执、派发和结算。仅受理配置关闭执行及依赖执行的工具，以相同数据库受理调用 `4cf168b1-c849-4c42-9ace-71aa3a2d5207` 返回 HTTP 202，确认只有原受理回执和待领派发，未写 Attempt 或结算。该配置仍使用同一响应式事务校验已发布模型资格。
 
 打包应用连接 `arte_verify`，启用当前 MCP Server 后，以验收账号复跑 `initialize` 和 `tools/list`，均为 HTTP 200。目录只有 `article.v1.list_collections`、`article.v1.prepare_edit`、`article.v1.read_version` 和 `article.v1.search`。AI 工具审批现有入口为 HTTP `getApproval`、`decideApproval` 等。按修订后的矩阵，前述审批经 Worker 至 Run 成功终态的实测通过审批项。
 

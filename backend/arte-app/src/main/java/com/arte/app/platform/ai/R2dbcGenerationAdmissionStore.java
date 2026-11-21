@@ -42,7 +42,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  * @since 2026/11/20 00:10 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
 public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionStore {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcGenerationAdmissionStore.class);
     private final DatabaseClient database;

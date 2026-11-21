@@ -1,6 +1,5 @@
 package com.arte.app.diagnostics;
 
-import com.alibaba.druid.pool.DruidDataSource;
 import com.arte.core.diagnostics.ObservedScheduler;
 import com.arte.core.diagnostics.RequestObservation;
 import jakarta.annotation.PostConstruct;
@@ -48,19 +47,14 @@ public class NewAiObservationConfiguration {
     }
 
     /**
-     * 为应用数据源添加 JDBC 指标过滤器，并为持久化调度器接入排队指标与 trace 传播。
-     * 保留 DataSource 本身的身份，避免破坏现有事务管理器的资源绑定。
+     * 为 AI 调度器接入排队指标与 trace 传播。
      */
     @Bean
     static BeanPostProcessor newAiObservationInfrastructure() {
         return new BeanPostProcessor() {
             @Override
             public Object postProcessAfterInitialization(@NonNull Object bean, @NonNull String name) {
-                if ("appDataSource".equals(name) && bean instanceof DruidDataSource source) {
-                    if (source.getProxyFilters().stream().noneMatch(NewAiJdbcObservationFilter.class::isInstance))
-                        source.getProxyFilters().add(new NewAiJdbcObservationFilter());
-                }
-                if (bean instanceof Scheduler scheduler && ("newAiPersistenceScheduler".equals(name) || "platformPersistenceScheduler".equals(name)))
+                if (bean instanceof Scheduler scheduler && "newAiPersistenceScheduler".equals(name))
                     return new ObservedScheduler(scheduler, name);
                 return bean;
             }

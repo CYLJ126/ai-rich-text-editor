@@ -49,7 +49,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
 public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, ExecutionAttemptStore.ReactiveDispatch {
     private static final String CANCEL_REQUEST_KEY = key("control-cancel-requested", "v1");
 

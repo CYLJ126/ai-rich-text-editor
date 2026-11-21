@@ -33,7 +33,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
  * @since 2026/11/20 00:23 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
 public final class R2dbcInvocationControlStore implements InvocationControlStore {
     private static final String CANCEL = key("control-cancel-requested", "v1");
 

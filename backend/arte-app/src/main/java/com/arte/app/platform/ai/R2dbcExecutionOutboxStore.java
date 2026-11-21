@@ -59,7 +59,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
 public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, DispatchLimitStore, DispatchSchedulingStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
