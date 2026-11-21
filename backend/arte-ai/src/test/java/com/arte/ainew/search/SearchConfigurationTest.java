@@ -238,11 +238,11 @@ public class SearchConfigurationTest {
                 "arte.ai-new.release-ref", "test-release"))) {
             c.register(NewAiSearchSyncConfiguration.class);
             c.register(PropertiesBinding.class);
-            c.registerBean("appDataSource", javax.sql.DataSource.class, () -> proxy(javax.sql.DataSource.class));
             c.registerBean(ElasticsearchClient.class, () -> new ElasticsearchClient(transport));
             c.registerBean(RedissonClient.class, () -> proxy(RedissonClient.class));
             c.registerBean("source", ConversationSearchSource.class, () -> proxy(ConversationSearchSource.class));
             c.registerBean("progress", ConversationSearchSyncStore.class, () -> proxy(ConversationSearchSyncStore.class));
+            c.registerBean("indexLock", ConversationSearchIndexLock.class, () -> proxy(ConversationSearchIndexLock.class));
             c.refresh();
             var bootstrap = c.getBean(ConversationSearchBootstrap.class);
             assertFalse(bootstrap.isReady());

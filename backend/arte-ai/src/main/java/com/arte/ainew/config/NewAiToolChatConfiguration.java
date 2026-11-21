@@ -6,14 +6,11 @@ import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.tool.binding.ToolBindingService;
 import com.arte.ainew.application.tool.chat.ToolChatBudgetSelector;
 import com.arte.ainew.application.tool.chat.ToolChatQueryService;
-import com.arte.ainew.persistence.mybatis.MybatisConversationSearchReads;
 import com.arte.ainew.persistence.mybatis.MybatisToolChatRunStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
 import com.arte.ainew.spi.control.AiResourceEntitlementService;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
-import com.arte.ainew.spi.conversation.ConversationArchiveReader;
-import com.arte.ainew.spi.conversation.ConversationContentVisibility;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
@@ -39,22 +36,6 @@ import java.time.Clock;
 @AutoConfiguration(after = NewAiAdmissionConfiguration.class, before = NewAiSearchQueryConfiguration.class)
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
 public class NewAiToolChatConfiguration {
-
-    /**
-     * 内容可见性独立于搜索启停；关闭 ES 查询不能让 Run 子调用绕过会话／归档校验。
-     */
-    @Bean
-    @ConditionalOnBean(ConversationService.class)
-    @ConditionalOnMissingBean(ConversationContentVisibility.class)
-    ConversationContentVisibility toolChatContentVisibility(NewAiProperties properties,
-                                                            ListableBeanFactory beans, ExecutionRecordCodec codec,
-                                                            ObjectProvider<ConversationArchiveReader> archives,
-                                                            @Qualifier("newAiPersistenceScheduler") Scheduler scheduler) {
-        var archiveReader = archives.getIfAvailable(() -> (owner, ids) -> reactor.core.publisher.Mono.just(java.util.Set.of()));
-        var reads = new MybatisConversationSearchReads(
-                beans.getBean(properties.dataSourceBean(), DataSource.class), codec, archiveReader);
-        return (owner, invocations) -> reactor.core.publisher.Mono.fromCallable(() -> reads.readableInvocations(owner, invocations)).subscribeOn(scheduler);
-    }
 
     @Bean
     @ConditionalOnBean(ConversationService.class)
