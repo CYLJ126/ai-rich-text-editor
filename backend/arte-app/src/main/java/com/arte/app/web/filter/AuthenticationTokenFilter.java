@@ -12,6 +12,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
+import org.redisson.client.RedisException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -113,12 +114,11 @@ public class AuthenticationTokenFilter extends OncePerRequestFilter {
         JwtUserDto userDetails;
         try {
             // 复用统一在线身份核验结果；保留账户主键，不再按用户名另查一份在线用户信息。
-            var details = tokenService.getUserDetailsByToken(authToken);
-            if (!(details instanceof JwtUserDto session) || !session.isEnabled() || session.userOnlineInfo().getId() == null) {
+            userDetails = tokenService.getUserDetailsByToken(authToken).block();
+            if (userDetails == null || !userDetails.isEnabled() || userDetails.userOnlineInfo().getId() == null) {
                 return;
             }
-            userDetails = session;
-        } catch (DataAccessException unavailable) {
+        } catch (DataAccessException | RedisException unavailable) {
             // 无法确认当前账号状态时拒绝认证；不记录凭据或底层 SQL 参数。
             response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Account authority unavailable");
             return;
@@ -136,7 +136,7 @@ public class AuthenticationTokenFilter extends OncePerRequestFilter {
         securityContextRepository.saveContext(securityContext, request, response);
         try {
             // 仅为已通过核验的在线会话续期；续期失败不撤销本次已完成的认证，也不输出 Token 本身
-            tokenService.renewal(authToken, request);
+            tokenService.renewal(authToken).block();
         } catch (Exception e) {
             log.warn("Token renewal failed, type={}", e.getClass().getSimpleName());
         }

@@ -176,8 +176,19 @@ class WebSecurityAsyncAuthenticationTest {
         assertNull(accepted.getRequest().getSession(false));
     }
 
+    @Test
+    void unavailableSessionStoreReturns503BeforeReachingTheProtectedController() throws Exception {
+        calls.sessionFailure = new org.redisson.client.RedisException("session store unavailable");
+        var response = mvc.perform(post("/secured-async/result").header("Authorization", "Bearer valid-token")).andReturn();
+        assertEquals(503, response.getResponse().getStatus());
+        assertFalse(response.getRequest().isAsyncStarted());
+        assertEquals(0, calls.renewals.get());
+        assertEquals(0, calls.controller.get());
+    }
+
     static final class Calls {
         StatusEnum status = StatusEnum.DOING;
+        RuntimeException sessionFailure;
         final AtomicInteger verifications = new AtomicInteger();
         final AtomicInteger renewals = new AtomicInteger();
         final AtomicInteger controller = new AtomicInteger();
@@ -212,11 +223,11 @@ class WebSecurityAsyncAuthenticationTest {
                     calls.verifications.incrementAndGet();
                     yield "valid-token".equals(arguments[0]);
                 }
-                case "getUserDetailsByToken" -> new JwtUserDto(new UserOnlineInfo().setId(1L).setUserName("tester")
-                        .setStatus(calls.status).setMenuOperations(java.util.List.of("ROLE_USER")));
+                case "getUserDetailsByToken" -> calls.sessionFailure != null ? Mono.error(calls.sessionFailure) : Mono.just(new JwtUserDto(new UserOnlineInfo().setId(1L).setUserName("tester")
+                        .setStatus(calls.status).setMenuOperations(java.util.List.of("ROLE_USER"))));
                 case "renewal" -> {
                     calls.renewals.incrementAndGet();
-                    yield null;
+                    yield Mono.just(true);
                 }
                 default -> throw new UnsupportedOperationException(method.getName());
             });
@@ -225,7 +236,7 @@ class WebSecurityAsyncAuthenticationTest {
         @Bean
         OnlineService onlineService() {
             return stub(OnlineService.class, (proxy, method, arguments) -> {
-                if (method.getName().equals("getOnlineInfo")) return new UserOnlineInfo().setUserName("tester");
+                if (method.getName().equals("getOnlineInfo")) return Mono.just(new UserOnlineInfo().setUserName("tester"));
                 throw new UnsupportedOperationException(method.getName());
             });
         }

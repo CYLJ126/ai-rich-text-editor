@@ -5,13 +5,14 @@ import com.arte.app.api.rbac.UserService;
 import com.arte.app.config.bean.WebSecurityProperties;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.service.rbac.OnlineServiceImpl;
+import com.arte.app.service.rbac.ReactiveOnlineSessions;
 import com.arte.app.service.rbac.TokenServiceImpl;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.UserOnlineInfo;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.redisson.api.RBucket;
-import org.redisson.api.RedissonClient;
+import org.redisson.api.RBucketReactive;
+import org.redisson.api.RedissonReactiveClient;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Mono;
 
@@ -35,25 +36,24 @@ class RbacSessionIdentityTest {
     void setup() {
         online = new OnlineServiceImpl();
         users = subclassMock(UserService.class);
-        var redis = subclassMock(RedissonClient.class);
-        RBucket<Object> bucket = subclassMock(RBucket.class);
+        var redis = subclassMock(RedissonReactiveClient.class);
+        RBucketReactive<Object> bucket = subclassMock(RBucketReactive.class);
         session = new UserOnlineInfo().setId(1L).setUserName("alice").setStatus(StatusEnum.DOING);
         session.setAccountCreatedAt(LocalDateTime.of(2026, 10, 10, 10, 0));
         when(redis.getBucket("online:token")).thenReturn(bucket);
-        when(bucket.get()).thenAnswer(ignored -> session);
+        when(bucket.get()).thenAnswer(ignored -> Mono.just(session));
         var properties = new WebSecurityProperties();
         properties.setOnlineKey("online:");
         ReflectionTestUtils.setField(online, "userService", users);
-        ReflectionTestUtils.setField(online, "redissonClient", redis);
-        ReflectionTestUtils.setField(online, "webSecurityProperties", properties);
+        ReflectionTestUtils.setField(online, "onlineSessions", new ReactiveOnlineSessions(redis, properties));
     }
 
     @Test
-    void servletOnlineLookupReturnsOnlyTheVerifiedSession() {
+    void onlineLookupReturnsOnlyTheVerifiedSession() {
         when(users.refreshSessionPermissions(session)).thenReturn(Mono.just(session));
-        assertSame(session, online.getOnlineInfo("token"));
+        assertSame(session, online.getOnlineInfo("token").block());
         when(users.refreshSessionPermissions(session)).thenReturn(Mono.empty());
-        assertNull(online.getOnlineInfo("token"));
+        assertNull(online.getOnlineInfo("token").block());
     }
 
     @Test
@@ -61,10 +61,10 @@ class RbacSessionIdentityTest {
         var tokens = new TokenServiceImpl();
         var service = subclassMock(OnlineService.class);
         ReflectionTestUtils.setField(tokens, "onlineService", service);
-        when(service.getOnlineInfo("token")).thenReturn(session);
-        assertSame(session, ((JwtUserDto) tokens.getUserDetailsByToken("token")).userOnlineInfo());
-        when(service.getOnlineInfo("token")).thenReturn(null);
-        assertNull(tokens.getUserDetailsByToken("token"));
+        when(service.getOnlineInfo("token")).thenReturn(Mono.just(session));
+        assertSame(session, tokens.getUserDetailsByToken("token").block().userOnlineInfo());
+        when(service.getOnlineInfo("token")).thenReturn(Mono.empty());
+        assertNull(tokens.getUserDetailsByToken("token").block());
     }
 
     @Test
@@ -87,7 +87,7 @@ class RbacSessionIdentityTest {
         long id = Long.MAX_VALUE;
         session.setId(id);
         when(users.refreshSessionPermissions(session)).thenReturn(Mono.just(session));
-        assertEquals(id, online.getOnlineInfo("token").getId());
+        assertEquals(id, online.getOnlineInfo("token").block().getId());
         var tokens = new TokenServiceImpl();
         ReflectionTestUtils.setField(tokens, "key", new byte[32]);
         var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(

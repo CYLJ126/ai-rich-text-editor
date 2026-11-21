@@ -8,18 +8,14 @@ import com.arte.app.api.rbac.OnlineService;
 import com.arte.app.api.rbac.TokenService;
 import com.arte.app.common.constant.RbacConstant;
 import com.arte.app.pojo.rbac.JwtUserDto;
-import com.arte.core.pojo.UserOnlineInfo;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
-import org.redisson.api.RBucket;
-import org.redisson.api.RedissonClient;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
 
-import java.time.Duration;
 import java.util.Base64;
 import java.util.UUID;
 
@@ -32,7 +28,7 @@ import java.util.UUID;
 public class TokenServiceImpl extends AbstractSecurityService implements TokenService {
 
     @Resource
-    protected RedissonClient redissonClient;
+    private ReactiveOnlineSessions onlineSessions;
 
     @Resource
     private OnlineService onlineService;
@@ -74,16 +70,13 @@ public class TokenServiceImpl extends AbstractSecurityService implements TokenSe
     }
 
     @Override
-    public UserDetails getUserDetailsByToken(String token) {
-        UserOnlineInfo online = onlineService.getOnlineInfo(token);
-        if (online != null) online.setPassword(null);
-        return online == null ? null : new JwtUserDto(online);
+    public Mono<JwtUserDto> getUserDetailsByToken(String token) {
+        return onlineService.getOnlineInfo(token).map(online -> new JwtUserDto(online.setPassword(null)));
     }
 
     @Override
-    public void renewal(String token, HttpServletRequest request) {
-        RBucket<UserOnlineInfo> bucket = redissonClient.getBucket(webSecurityProperties.getOnlineKey() + token);
-        bucket.expire(Duration.ofSeconds(webSecurityProperties.getTokenValidityInSeconds()));
+    public Mono<Boolean> renewal(String token) {
+        return onlineSessions.renew(token);
     }
 
     @Override

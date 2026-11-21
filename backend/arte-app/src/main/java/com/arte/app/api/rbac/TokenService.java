@@ -1,8 +1,9 @@
 package com.arte.app.api.rbac;
 
+import com.arte.app.pojo.rbac.JwtUserDto;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.userdetails.UserDetails;
+import reactor.core.publisher.Mono;
 
 /**
  * Token 相关
@@ -42,13 +43,13 @@ public interface TokenService extends SecurityService {
      * @param token Token
      * @return 用户信息
      */
-    UserDetails getUserDetailsByToken(String token);
+    Mono<JwtUserDto> getUserDetailsByToken(String token);
 
     /**
      * Token 续期
      *
-     * @param token   Token
-     * @param request http 请求
+     * @param token Token
+     * @return 是否续期成功
      */
-    void renewal(String token, HttpServletRequest request) throws Exception;
+    Mono<Boolean> renewal(String token);
 }

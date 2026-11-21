@@ -3,6 +3,7 @@ package com.arte.app.api.rbac;
 import com.arte.core.pojo.UserOnlineInfo;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.core.Authentication;
+import reactor.core.publisher.Mono;
 
 import java.util.Map;
 
@@ -32,13 +33,12 @@ public interface OnlineService extends SecurityService {
     void ensureSingleOnline(Authentication authentication, String currentToken);
 
     /**
-     * 根据用户名查询在线信息
-     * 会同时添加所拥有的角色下的菜单、操作权限
+     * 根据会话令牌读取在线信息，并从当前账号复核角色、菜单和操作权限。
      *
      * @param token Token
      * @return 在线信息
      */
-    UserOnlineInfo getOnlineInfo(String token);
+    Mono<UserOnlineInfo> getOnlineInfo(String token);
 
     /**
      * 根据用户名查询在线信息

@@ -98,14 +98,15 @@ public class AuthorizationController {
 
     @PostMapping("/onlineInfo")
     @AnonymousAccess
-    public ResultContext<UserOnlineInfo> getOnlineInfo(HttpServletRequest request) {
-        UserOnlineInfo userOnlineInfo = onlineService.getOnlineInfo(tokenService.getToken(request));
-        if (userOnlineInfo == null) {
-            return ResultContext.fail(ResultCodeEnum.FAIL_AUTH);
-        }
-        userOnlineInfo.setPassword(CharSequenceUtil.EMPTY);
-        userOnlineInfo.setAvatar("https://gw.alipayobjects.com/zos/antfincdn/XAosXuNZyF/BiazfanxmamNRoxxVxka.png");
-        return ResultContext.success(userOnlineInfo);
+    public Mono<ResultContext<UserOnlineInfo>> getOnlineInfo(HttpServletRequest request) {
+        var locale = LocaleContextHolder.getLocale();
+        return onlineService.getOnlineInfo(tokenService.getToken(request))
+                .map(info -> {
+                    info.setPassword(CharSequenceUtil.EMPTY);
+                    info.setAvatar("https://gw.alipayobjects.com/zos/antfincdn/XAosXuNZyF/BiazfanxmamNRoxxVxka.png");
+                    return ResultContext.success(info, ResultCodeEnum.SUCCESS, locale);
+                })
+                .defaultIfEmpty(ResultContext.fail(ResultCodeEnum.FAIL_AUTH, locale));
     }
 
     @PostMapping("/changePassword")

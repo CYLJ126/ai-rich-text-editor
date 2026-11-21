@@ -18,6 +18,7 @@ import org.redisson.api.RedissonClient;
 import org.redisson.api.options.KeysScanParams;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.*;
@@ -37,6 +38,9 @@ public class OnlineServiceImpl extends AbstractSecurityService implements Online
 
     @Resource
     private UserService userService;
+
+    @Resource
+    private ReactiveOnlineSessions onlineSessions;
 
     @Override
     public void saveOnlineInfo(Authentication authentication, String token, HttpServletRequest request) throws Exception {
@@ -68,10 +72,8 @@ public class OnlineServiceImpl extends AbstractSecurityService implements Online
     }
 
     @Override
-    public UserOnlineInfo getOnlineInfo(String token) {
-        UserOnlineInfo userOnlineInfo = (UserOnlineInfo) redissonClient.getBucket(getKey(token)).get();
-        // Servlet 的同步调用边界由 R6 替换。
-        return userOnlineInfo == null ? null : userService.refreshSessionPermissions(userOnlineInfo).block();
+    public Mono<UserOnlineInfo> getOnlineInfo(String token) {
+        return onlineSessions.find(token).flatMap(userService::refreshSessionPermissions);
     }
 
     @Override

@@ -1103,6 +1103,7 @@ class R2dbcMySqlIT {
             assertEquals(List.of("inherited-menu"), current.getMenus());
             assertEquals(List.of(ROLE), current.getRoles());
             assertEquals(Set.of("tag:list", "user:delete"), new HashSet<>(current.getMenuOperations()));
+            verifyBearerSessionFromRedis(users, current);
 
             assertNull(users.refreshSessionPermissions(session.setAccountCreatedAt(actorCreatedAt.minusSeconds(1))).block(DEADLINE));
             assertNull(users.refreshSessionPermissions(session.setAccountCreatedAt(null)).block(DEADLINE));
@@ -1118,6 +1119,59 @@ class R2dbcMySqlIT {
         } finally {
             db.sql("UPDATE arte_rbac_user SET user_name = :name, status = '1' WHERE id = :id")
                     .bind("name", ACTOR).bind("id", actorId).then().then(clearGrants()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    private static void verifyBearerSessionFromRedis(UserServiceImpl users, UserOnlineInfo account) {
+        String address = System.getenv("ARTE_R3_TEST_REDIS_URL");
+        if (address == null) return;
+        assertTrue(Set.of("127.0.0.1", "localhost").contains(URI.create(address).getHost()));
+        var config = new Config();
+        config.useSingleServer().setAddress(address).setConnectionMinimumIdleSize(1).setConnectionPoolSize(4);
+        var client = Redisson.create(config);
+        var properties = new com.arte.app.config.bean.WebSecurityProperties();
+        properties.setOnlineKey(RUN + ":bearer:");
+        properties.setTokenValidityInSeconds(180L);
+        var sessions = new com.arte.app.service.rbac.ReactiveOnlineSessions(client.reactive(), properties);
+        var online = new com.arte.app.service.rbac.OnlineServiceImpl();
+        ReflectionTestUtils.setField(online, "userService", users);
+        ReflectionTestUtils.setField(online, "onlineSessions", sessions);
+        var tokens = new com.arte.app.service.rbac.TokenServiceImpl();
+        ReflectionTestUtils.setField(tokens, "onlineService", online);
+        ReflectionTestUtils.setField(tokens, "onlineSessions", sessions);
+        byte[] key = new byte[32];
+        new java.security.SecureRandom().nextBytes(key);
+        ReflectionTestUtils.setField(tokens, "key", key);
+        var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                new JwtUserDto(account), null, List.of());
+        String token = tokens.createToken(authentication);
+        try {
+            assertTrue(tokens.verifyToken(token));
+            assertNull(tokens.getUserDetailsByToken(token).block(DEADLINE));
+            sessions.save(token, account).block(DEADLINE);
+            var session = tokens.getUserDetailsByToken(token).block(DEADLINE);
+            assertEquals(account.getId(), session.userOnlineInfo().getId());
+            assertNull(session.getPassword());
+            assertTrue(session.userOnlineInfo().getMenuOperations().contains("tag:list"));
+
+            db.sql("UPDATE arte_rbac_role SET status = '3' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
+            try {
+                assertFalse(tokens.getUserDetailsByToken(token).block(DEADLINE).userOnlineInfo().getMenuOperations().contains("tag:list"));
+            } finally {
+                db.sql("UPDATE arte_rbac_role SET status = '1' WHERE role_code = :role").bind("role", ROLE).then().block(DEADLINE);
+            }
+            var bucket = client.reactive().getBucket(properties.getOnlineKey() + token);
+            assertTrue(bucket.expire(Duration.ofSeconds(5)).block(DEADLINE));
+            assertTrue(tokens.renewal(token).block(DEADLINE));
+            assertTrue(bucket.remainTimeToLive().block(DEADLINE) > 60_000);
+            assertTrue(sessions.revoke(token).block(DEADLINE));
+            assertNull(tokens.getUserDetailsByToken(token).block(DEADLINE));
+        } finally {
+            try {
+                sessions.revoke(token).block(DEADLINE);
+            } finally {
+                client.shutdown();
+            }
         }
     }
 
