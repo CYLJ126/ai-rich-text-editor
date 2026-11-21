@@ -16,6 +16,8 @@ import com.arte.core.spi.platform.*;
 import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -38,6 +40,7 @@ import java.time.Clock;
 public class PlatformModelPublicationConfiguration {
 
     @Bean
+    @ConditionalOnMissingBean(R2dbcModelPublicationCommands.class)
     ModelPublicationStore modelPublicationStore(PlatformModelResourceMapper resources, PlatformModelPublicationMapper mapper,
                                                 @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json,
                                                 NewAiProperties properties, ModelManagementProperties management,
@@ -51,6 +54,7 @@ public class PlatformModelPublicationConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(R2dbcModelPublicationCommands.class)
     DefaultModelPublicationService modelPublicationService(ModelResourceStore models, ModelDraftStore drafts, ModelPublicationStore releases,
                                                            ModelConnectionTemplates templates, ReviewedModelPlanSource plans,
                                                            @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
@@ -68,6 +72,7 @@ public class PlatformModelPublicationConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(R2dbcModelPublicationCommands.class)
     ModelPublicationRuntimeAdapter modelPublicationRuntime(ModelPublicationStore releases, ModelResourceStore models,
                                                            DefaultModelPublicationService publications, IdentityProvider identity,
                                                            @Qualifier("platformAuthorizationService") AuthorizationService authorization,
@@ -80,17 +85,26 @@ public class PlatformModelPublicationConfiguration {
     }
 
     @Bean
-    ModelPublicationCredentialResolver modelPublicationCredentialResolver(NewAiGenerationProperties generation, ObjectProvider<ExecutionReadStore> executions,
+    @ConditionalOnBean(R2dbcModelPublicationCommands.class)
+    ModelPublicationCredentialResolver modelPublicationCredentialResolver(NewAiGenerationProperties generation, ExecutionReadStore executions,
+                                                                          ModelCredentialCipher cipher,
+                                                                          ObjectProvider<R2dbcGenerationDispatchAuthorization> authority,
+                                                                          PublicTransactionRunner transactions,
+                                                                          @Qualifier("platformWorkspaceClock") Clock clock) {
+        return new ModelPublicationCredentialResolver(new EnvironmentCredentialResolver(generation.secrets()), () -> executions,
+                cipher, authority.getIfAvailable(), transactions, clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(R2dbcModelPublicationCommands.class)
+    ModelPublicationCredentialResolver legacyModelPublicationCredentialResolver(NewAiGenerationProperties generation, ObjectProvider<ExecutionReadStore> executions,
                                                                           ModelPublicationStore releases, ModelResourceStore models, ModelDraftStore drafts,
                                                                           ModelCredentialCipher cipher, DefaultModelPublicationService publications,
                                                                           ObjectProvider<DatabaseAiControlService> control, IdentityProvider identity,
-                                                                          ObjectProvider<R2dbcGenerationDispatchAuthorization> reactiveAuthority,
-                                                                          ObjectProvider<PublicTransactionRunner> reactiveTransactions,
                                                                           @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                                                           @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
                                                                           @Qualifier("platformWorkspaceClock") Clock clock) {
         return new ModelPublicationCredentialResolver(new EnvironmentCredentialResolver(generation.secrets()), executions::getObject,
-                releases, models, drafts, cipher, publications, context -> control.getObject().configurationInCurrentTransaction(context), identity, tx, scheduler, clock)
-                .reactive(reactiveAuthority.getIfAvailable(), reactiveTransactions.getIfAvailable());
+                releases, models, drafts, cipher, publications, context -> control.getObject().configurationInCurrentTransaction(context), identity, tx, scheduler, clock);
     }
 }

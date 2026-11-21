@@ -13,6 +13,7 @@ import com.arte.core.spi.workspace.PolicyStore;
 import com.arte.core.spi.workspace.WorkspaceStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -47,6 +48,7 @@ public class WorkspaceAiGovernanceConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(R2dbcWorkspaceAiGovernance.class)
     WorkspaceAiGovernanceService workspaceAiGovernanceService(PlatformAiControlMapper mapper, PlatformJson json,
                                                               @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, WorkspaceWriteGuard guards,
                                                               WorkspaceStore workspaces, PolicyStore policies, @Qualifier("platformAuthorizationService") AuthorizationService authorization,

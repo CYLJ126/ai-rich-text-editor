@@ -171,6 +171,7 @@ import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.R2dbcModelDispatchControl;
 import com.arte.app.platform.ai.R2dbcModelDispatchEligibility;
+import com.arte.app.platform.ai.R2dbcModelPublicationCommands;
 import com.arte.app.platform.ai.R2dbcGenerationDispatchAuthorization;
 import com.arte.app.platform.ai.R2dbcExecutionCompletionStore;
 import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
@@ -9161,10 +9162,21 @@ class R2dbcMySqlIT {
                 noGates.getBeanProvider(AiResourceEntitlementService.class));
         var withPublication = new ModelPublicationStartupSafety(db, configured, gates.getBeanProvider(ModelPublicationRuntime.class),
                 gates.getBeanProvider(ModelAclAccess.class), gates.getBeanProvider(AiResourceEntitlementService.class),
-                gates.getBeanProvider(ConnectionCredentialResolver.class));
+                gates.getBeanProvider(ConnectionCredentialResolver.class), gates.getBeanProvider(R2dbcModelPublicationCommands.class),
+                gates.getBeanProvider(R2dbcGenerationDispatchAuthorization.class), new org.springframework.mock.env.MockEnvironment());
         var withoutPublication = new ModelPublicationStartupSafety(db, configured, noGates.getBeanProvider(ModelPublicationRuntime.class),
                 noGates.getBeanProvider(ModelAclAccess.class), noGates.getBeanProvider(AiResourceEntitlementService.class),
-                noGates.getBeanProvider(ConnectionCredentialResolver.class));
+                noGates.getBeanProvider(ConnectionCredentialResolver.class), noGates.getBeanProvider(R2dbcModelPublicationCommands.class),
+                noGates.getBeanProvider(R2dbcGenerationDispatchAuthorization.class), new org.springframework.mock.env.MockEnvironment());
+
+        var nativeGates = new StaticListableBeanFactory(new LinkedHashMap<>(Map.of("acl", acl, "entitlement", entitlements,
+                "publication", org.mockito.Mockito.mock(R2dbcModelPublicationCommands.class),
+                "credential", org.mockito.Mockito.mock(ModelPublicationCredentialResolver.class))));
+        var execution = new org.springframework.mock.env.MockEnvironment().withProperty("arte.ai-new-execution.enabled", "true");
+        var nativePublication = new ModelPublicationStartupSafety(db, configured, nativeGates.getBeanProvider(ModelPublicationRuntime.class),
+                nativeGates.getBeanProvider(ModelAclAccess.class), nativeGates.getBeanProvider(AiResourceEntitlementService.class),
+                nativeGates.getBeanProvider(ConnectionCredentialResolver.class), nativeGates.getBeanProvider(R2dbcModelPublicationCommands.class),
+                nativeGates.getBeanProvider(R2dbcGenerationDispatchAuthorization.class), execution);
 
         var scope = new Scope(RUN + "-startup-t", RUN + "-startup-w");
         String scopeKey = DefaultCommandExecutor.digest(List.of(scope.tenantId(), scope.workspaceId()));
@@ -9204,6 +9216,10 @@ class R2dbcMySqlIT {
                     assertThrows(IllegalStateException.class, withoutAcl::afterSingletonsInstantiated).getMessage());
             assertEquals("Stored resource models require enabled publication, DATABASE control and resource credential resolver",
                     assertThrows(IllegalStateException.class, withoutPublication::afterSingletonsInstantiated).getMessage());
+            assertEquals("Stored resource models require enabled publication, DATABASE control and resource credential resolver",
+                    assertThrows(IllegalStateException.class, nativePublication::afterSingletonsInstantiated).getMessage());
+            nativeGates.addBean("authorization", org.mockito.Mockito.mock(R2dbcGenerationDispatchAuthorization.class));
+            nativePublication.afterSingletonsInstantiated();
         } finally {
             db.sql("DELETE FROM arte_ai_model_publication WHERE binding_key = :key").bind("key", bindingKey).then()
                     .then(db.sql("DELETE FROM arte_ai_model_version WHERE binding_key = :key").bind("key", bindingKey).then())

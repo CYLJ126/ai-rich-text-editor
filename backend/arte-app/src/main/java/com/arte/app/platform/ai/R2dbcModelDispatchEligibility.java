@@ -59,7 +59,7 @@ import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
  * @since 2026/11/19 22:12 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled", "ai-new-model-publication.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-model-publication.enabled"}, havingValue = "true")
 public final class R2dbcModelDispatchEligibility {
     private static final int MAX_PUBLICATIONS = 256;
 

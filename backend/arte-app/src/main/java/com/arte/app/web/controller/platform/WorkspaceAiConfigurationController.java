@@ -65,6 +65,10 @@ public class WorkspaceAiConfigurationController {
     }
 
     @Autowired
+    public WorkspaceAiConfigurationController(R2dbcAiConfigurationService reactiveConfig, R2dbcWorkspaceAiGovernance reactiveGovernance) {
+        this(null, null, null, null, reactiveConfig, reactiveGovernance);
+    }
+
     public WorkspaceAiConfigurationController(DatabaseAiControlService service, RbacIdentityProvider identities, PlatformPersistenceExecutor executor,
                                               WorkspaceAiGovernanceService governance, R2dbcAiConfigurationService reactiveConfig,
                                               R2dbcWorkspaceAiGovernance reactiveGovernance) {

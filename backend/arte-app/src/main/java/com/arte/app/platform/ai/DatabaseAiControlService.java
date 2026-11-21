@@ -115,9 +115,14 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
 
     private WorkspaceAiGovernanceService workspaceAi;
 
-    @Autowired
+    @Autowired(required = false)
     void workspaceAi(WorkspaceAiGovernanceService workspaceAi) {
         this.workspaceAi = workspaceAi;
+    }
+
+    private WorkspaceAiGovernanceService legacyWorkspaceAi() {
+        if (workspaceAi == null) throw unavailable();
+        return workspaceAi;
     }
 
     @Autowired
@@ -432,7 +437,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
 
     private ControlConfiguration.Grant workspaceGrant(TrustedActor actor, WorkspaceConfiguration value, Set<String> permissions, String name, List<ControlConfiguration.Budget> definitions, Catalog catalog) {
         boolean current = !tx.isReadOnly();
-        BudgetRules rules = workspaceAi.rulesForConfiguration(value.scope(), current, value);
+        BudgetRules rules = legacyWorkspaceAi().rulesForConfiguration(value.scope(), current, value);
         Set<DefinitionRef> rates = rules.rules().stream().filter(rule -> rule.limit().amount().signum() > 0)
                 .map(BudgetPreset::rate).collect(java.util.stream.Collectors.toSet());
         Set<String> refs = definitions.stream().filter(budget -> rates.contains(budget.rate()))
@@ -784,7 +789,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     }
 
     private UsageRule usageRule(Scope scope, DefinitionRef rate, Catalog catalog) {
-        BudgetRules rules = workspaceAi.rules(scope, true);
+        BudgetRules rules = legacyWorkspaceAi().rules(scope, true);
         BudgetPreset rule = rules == null ? null : rules.rules().stream().filter(b -> b.rate().equals(rate)).findFirst().orElse(null);
         if (rule == null) {
             return new UsageRule(null, "BUDGET_RULE_NOT_CONFIGURED");
@@ -801,11 +806,11 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
      * 只读空间配置；首次准备由独立的幂等治理命令显式执行。
      */
     void workspaceSafety() {
-        workspaceAi.startupSafety();
+        legacyWorkspaceAi().startupSafety();
     }
 
     public WorkspaceView get(TrustedActor actor, Scope scope) {
-        return workspaceAi.get(actor, scope);
+        return legacyWorkspaceAi().get(actor, scope);
     }
 
     /**

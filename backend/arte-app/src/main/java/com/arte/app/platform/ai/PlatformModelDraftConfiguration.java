@@ -31,6 +31,7 @@ import java.util.List;
 public class PlatformModelDraftConfiguration {
 
     @Bean
+    @ConditionalOnMissingBean(R2dbcModelAclOperations.class)
     ModelDraftStore modelDraftStore(PlatformModelDraftMapper mapper, PlatformModelResourceMapper resources,
                                     @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
         return new ModelDraftStoreServiceImpl(resources, mapper, tx, json);
@@ -42,6 +43,7 @@ public class PlatformModelDraftConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(R2dbcModelAclOperations.class)
     ModelConnectionTemplates modelConnectionTemplates(AiControlConfigurationSource source, PolicyStore policies,
                                                       @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress) {
         return new ReviewedModelConnectionTemplates(source::definitions, policies,
@@ -60,6 +62,7 @@ public class PlatformModelDraftConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(R2dbcModelAclOperations.class)
     ReviewedModelPlanSource reviewedModelPlans(ObjectProvider<DatabaseAiControlService> control) {
         return () -> control.getObject().reviewedModelCatalog();
     }

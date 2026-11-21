@@ -86,6 +86,13 @@ public final class ModelPublicationCredentialResolver implements ConnectionCrede
         this.clock = clock;
     }
 
+    ModelPublicationCredentialResolver(ConnectionCredentialResolver environment, Supplier<ExecutionReadStore> executions,
+                                       ModelCredentialCipher cipher, R2dbcGenerationDispatchAuthorization authority,
+                                       PublicTransactionRunner transactions, Clock clock) {
+        this(environment, executions, null, null, null, cipher, null, null, null, null, null, clock);
+        reactive(authority, transactions);
+    }
+
     @Override
     public Mono<BearerCredential> resolve(DefinitionRef secret, ExecutionContext context) {
         if (!secret.id().startsWith("model-resource-")) {
@@ -103,6 +110,7 @@ public final class ModelPublicationCredentialResolver implements ConnectionCrede
                             return reactiveAuthority.requireCredential(secret, context, invocation);
                         })).map(this::decrypt);
                     }
+                    if (tx == null) return Mono.error(GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE"));
                     return Mono.fromCallable(() -> tx.required(() -> resolveCurrent(secret, context, invocation))).subscribeOn(scheduler);
                 }).onErrorMap(RuntimeException.class, failure -> failure instanceof GenerationException ? failure
                         : GenerationException.beforeSend("CREDENTIAL_NOT_AVAILABLE"));
