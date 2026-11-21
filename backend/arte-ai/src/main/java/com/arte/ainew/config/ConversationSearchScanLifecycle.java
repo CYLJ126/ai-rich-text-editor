@@ -65,44 +65,7 @@ public final class ConversationSearchScanLifecycle {
         polling.reset();
         scanFailures = 0;
         nextDelay = properties.sync().tick();
-        running = Mono.defer(() -> Mono.fromRunnable(() -> {
-                            if (bootstrap != null && !bootstrap.isReady()) {
-                                try {
-                                    bootstrap.initialize();
-                                    initializationFailures = 0;
-                                    log.info("AI search initialization ready generation={}", properties.sync().generation());
-                                } catch (Exception failure) {
-                                    initializationFailures = Math.min(30, initializationFailures + 1);
-                                    throw new IllegalStateException(failure);
-                                }
-                            }
-                            if (!properties.scanEnabled() && !properties.backfillEnabled() && !properties.reconcileEnabled()) {
-                                completed = true;
-                                return;
-                            }
-                            var tick = worker.tick(properties.sync().generation());
-                            scanFailures = 0;
-                            nextDelay = polling.next(tick);
-                            ticks++;
-                            if (!tick.acquired()) leaseSkips++;
-                            tickElapsedMs += tick.elapsedMs();
-                            scanned += tick.scanned();
-                            processed += tick.processed();
-                            changed += tick.changed();
-                            written += tick.written();
-                            boolean backfillOnly = properties.backfillEnabled() && !properties.scanEnabled() && !properties.reconcileEnabled();
-                            if (backfillOnly && "READY".equals(worker.status(properties.sync().generation()).state())) completed = true;
-                            if (System.currentTimeMillis() - lastReport >= 60000) {
-                                var status = worker.status(properties.sync().generation());
-                                log.info("AI search scan generation={}, state={}, pending={}, failures={}, missing={}, rounds={}, ticks={}, leaseSkips={}, tickElapsedMs={}, lastTickMs={}, scanned={}, processed={}, changed={}, written={}, nextDelayMs={}, nextRunAt={}",
-                                        status.generation(), status.state(), status.pending(), status.failures(), status.missingResults(), status.completedRounds(),
-                                        ticks, leaseSkips, tickElapsedMs, tick.elapsedMs(), scanned, processed, changed, written,
-                                        completed ? null : nextDelay.toMillis(), completed ? null : java.time.Instant.now().plus(nextDelay));
-                                ticks = leaseSkips = tickElapsedMs = scanned = processed = changed = written = 0;
-                                lastReport = System.currentTimeMillis();
-                                lastState = status.state();
-                            }
-                        }).subscribeOn(scheduler)
+        running = Mono.defer(() -> initialize().then(Mono.defer(this::scan))
                         .onErrorResume(error -> {
                             polling.reset();
                             int failures = initializationFailures > 0 ? initializationFailures : (scanFailures = Math.min(30, scanFailures + 1));
@@ -120,6 +83,46 @@ public final class ConversationSearchScanLifecycle {
                         })
                         .then(Mono.defer(() -> completed ? Mono.empty() : Mono.delay(nextDelay))))
                 .repeat(() -> !completed).subscribe();
+    }
+
+    private Mono<Void> initialize() {
+        if (bootstrap == null || bootstrap.isReady()) return Mono.empty();
+        return bootstrap.initialize(scheduler).doOnSuccess(ignored -> {
+            initializationFailures = 0;
+            log.info("AI search initialization ready generation={}", properties.sync().generation());
+        }).doOnError(failure -> initializationFailures = Math.min(30, initializationFailures + 1));
+    }
+
+    private Mono<Void> scan() {
+        if (!properties.scanEnabled() && !properties.backfillEnabled() && !properties.reconcileEnabled()) {
+            completed = true;
+            return Mono.empty();
+        }
+        return worker.tick(properties.sync().generation(), scheduler).flatMap(tick -> {
+            scanFailures = 0;
+            nextDelay = polling.next(tick);
+            ticks++;
+            if (!tick.acquired()) leaseSkips++;
+            tickElapsedMs += tick.elapsedMs();
+            scanned += tick.scanned();
+            processed += tick.processed();
+            changed += tick.changed();
+            written += tick.written();
+            boolean backfillOnly = properties.backfillEnabled() && !properties.scanEnabled() && !properties.reconcileEnabled();
+            boolean report = System.currentTimeMillis() - lastReport >= 60000;
+            if (!backfillOnly && !report) return Mono.empty();
+            return worker.status(properties.sync().generation(), scheduler).doOnNext(status -> {
+                if (backfillOnly && "READY".equals(status.state())) completed = true;
+                if (!report) return;
+                log.info("AI search scan generation={}, state={}, pending={}, failures={}, missing={}, rounds={}, ticks={}, leaseSkips={}, tickElapsedMs={}, lastTickMs={}, scanned={}, processed={}, changed={}, written={}, nextDelayMs={}, nextRunAt={}",
+                        status.generation(), status.state(), status.pending(), status.failures(), status.missingResults(), status.completedRounds(),
+                        ticks, leaseSkips, tickElapsedMs, tick.elapsedMs(), scanned, processed, changed, written,
+                        completed ? null : nextDelay.toMillis(), completed ? null : java.time.Instant.now().plus(nextDelay));
+                ticks = leaseSkips = tickElapsedMs = scanned = processed = changed = written = 0;
+                lastReport = System.currentTimeMillis();
+                lastState = status.state();
+            }).then();
+        });
     }
 
     @PreDestroy

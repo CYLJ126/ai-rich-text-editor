@@ -39,19 +39,19 @@ import javax.sql.DataSource;
 public class NewAiSearchSyncConfiguration {
 
     @Bean
-    @ConditionalOnMissingBean(ConversationSearchIndexLock.class)
+    @ConditionalOnMissingBean({ConversationSearchIndexLock.class, ConversationSearchIndexLock.Reactive.class})
     ConversationSearchIndexLock searchIndexLock(NewAiProperties ai, NewAiSearchProperties p, ListableBeanFactory beans) {
         return new JdbcConversationSearchIndexLock(beans.getBean(ai.dataSourceBean(), DataSource.class), p);
     }
 
     @Bean
-    @ConditionalOnMissingBean(ConversationSearchSource.class)
+    @ConditionalOnMissingBean({ConversationSearchSource.class, ConversationSearchSource.Reactive.class})
     ConversationSearchSource searchSource(NewAiProperties p, NewAiSearchProperties search, ListableBeanFactory beans, ExecutionRecordCodec codec, ConversationArchiveReader archives) {
         return new MybatisConversationSearchSource(beans.getBean(p.dataSourceBean(), DataSource.class), codec, archives, search.diagnostics());
     }
 
     @Bean
-    @ConditionalOnMissingBean(ConversationSearchSyncStore.class)
+    @ConditionalOnMissingBean({ConversationSearchSyncStore.class, ConversationSearchSyncStore.Reactive.class})
     ConversationSearchSyncStore searchSyncStore(NewAiProperties p, NewAiSearchProperties search, ListableBeanFactory beans) {
         return new MybatisConversationSearchSyncStore(beans.getBean(p.dataSourceBean(), DataSource.class), search.sync().errorThreshold(), search.diagnostics());
     }
@@ -64,19 +64,36 @@ public class NewAiSearchSyncConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-search", name = "initialize-on-startup", havingValue = "true")
-    ConversationSearchBootstrap searchBootstrap(ElasticsearchClient client, ConversationSearchIndexLock lock, NewAiSearchProperties p,
-                                                ConversationSearchSyncStore store, ConversationSearchWriter writer) {
-        return new ConversationSearchBootstrap(client, lock, store, writer, p);
+    ConversationSearchBootstrap searchBootstrap(ElasticsearchClient client, ObjectProvider<ConversationSearchIndexLock> lock,
+                                                NewAiSearchProperties p, ObjectProvider<ConversationSearchSyncStore> store,
+                                                ObjectProvider<ConversationSearchIndexLock.Reactive> reactiveLock,
+                                                ObjectProvider<ConversationSearchSyncStore.Reactive> reactiveStore,
+                                                ConversationSearchWriter writer) {
+        var nativeStore = reactiveStore.getIfAvailable();
+        return nativeStore == null ? new ConversationSearchBootstrap(client, lock.getObject(), store.getObject(), writer, p)
+                : new ConversationSearchBootstrap(client, null, null, reactiveLock.getObject(), nativeStore, writer, p);
     }
 
     @Bean
-    ConversationSearchSyncWorker searchSyncWorker(ConversationSearchSource source, ConversationSearchSyncStore store, ConversationSearchWriter writer, NewAiSearchProperties p) {
-        return new ConversationSearchSyncWorker(source, store, writer, p);
+    ConversationSearchSyncWorker searchSyncWorker(ObjectProvider<ConversationSearchSource> source, ObjectProvider<ConversationSearchSyncStore> store,
+                                                  ObjectProvider<ConversationSearchSource.Reactive> reactiveSource,
+                                                  ObjectProvider<ConversationSearchSyncStore.Reactive> reactiveStore,
+                                                  ConversationSearchWriter writer, NewAiSearchProperties p,
+                                                  @Qualifier("newAiSearchScheduler") Scheduler scheduler) {
+        var nativeStore = reactiveStore.getIfAvailable();
+        return nativeStore == null ? new ConversationSearchSyncWorker(source.getObject(), store.getObject(), writer, p)
+                : new ConversationSearchSyncWorker(reactiveSource.getObject(), nativeStore, writer, p, scheduler);
     }
 
     @Bean
-    ConversationSearchMaintenance searchMaintenance(ConversationSearchWriter writer, ConversationSearchSyncStore store, NewAiSearchProperties p, @Qualifier("newAiSearchScheduler") Scheduler scheduler, ConversationSearchSyncWorker worker, ConversationSearchIndexLock lock) {
-        return new ConversationSearchMaintenance(writer, store, p, scheduler, worker, lock);
+    ConversationSearchMaintenance searchMaintenance(ConversationSearchWriter writer, ObjectProvider<ConversationSearchSyncStore> store,
+                                                     NewAiSearchProperties p, @Qualifier("newAiSearchScheduler") Scheduler scheduler,
+                                                     ConversationSearchSyncWorker worker, ObjectProvider<ConversationSearchIndexLock> lock,
+                                                     ObjectProvider<ConversationSearchSyncStore.Reactive> reactiveStore,
+                                                     ObjectProvider<ConversationSearchIndexLock.Reactive> reactiveLock) {
+        var nativeStore = reactiveStore.getIfAvailable();
+        return nativeStore == null ? new ConversationSearchMaintenance(writer, store.getObject(), p, scheduler, worker, lock.getObject())
+                : new ConversationSearchMaintenance(writer, null, p, scheduler, worker, null, nativeStore, reactiveLock.getObject());
     }
 
     @Bean

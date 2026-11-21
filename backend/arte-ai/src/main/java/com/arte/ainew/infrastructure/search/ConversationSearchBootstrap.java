@@ -6,6 +6,8 @@ import co.elastic.clients.json.JsonpSerializable;
 import com.arte.ainew.config.NewAiSearchProperties;
 import com.arte.ainew.spi.search.ConversationSearchIndexLock;
 import com.arte.ainew.spi.search.ConversationSearchSyncStore;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 import com.arte.ainew.spi.search.ConversationSearchWriter;
 import lombok.Getter;
 import tools.jackson.databind.json.JsonMapper;
@@ -30,6 +32,8 @@ public final class ConversationSearchBootstrap {
     private final ElasticsearchClient elasticsearchClient;
     private final ConversationSearchIndexLock searchIndexLock;
     private final ConversationSearchSyncStore searchSyncStore;
+    private final ConversationSearchIndexLock.Reactive reactiveLock;
+    private final ConversationSearchSyncStore.Reactive reactiveStore;
     private final ConversationSearchWriter searchWriter;
     private final NewAiSearchProperties properties;
     private final JsonMapper json = JsonMapper.builder().build();
@@ -38,15 +42,24 @@ public final class ConversationSearchBootstrap {
 
     public ConversationSearchBootstrap(ElasticsearchClient elasticsearchClient, ConversationSearchIndexLock searchIndexLock, ConversationSearchSyncStore searchSyncStore,
                                        ConversationSearchWriter searchWriter, NewAiSearchProperties properties) {
+        this(elasticsearchClient, searchIndexLock, searchSyncStore, null, null, searchWriter, properties);
+    }
+
+    public ConversationSearchBootstrap(ElasticsearchClient client, ConversationSearchIndexLock searchIndexLock,
+                                       ConversationSearchSyncStore searchSyncStore, ConversationSearchIndexLock.Reactive reactiveLock,
+                                       ConversationSearchSyncStore.Reactive reactiveStore, ConversationSearchWriter searchWriter,
+                                       NewAiSearchProperties properties) {
         this.searchIndexLock = searchIndexLock;
         this.searchSyncStore = searchSyncStore;
+        this.reactiveLock = reactiveLock;
+        this.reactiveStore = reactiveStore;
         this.searchWriter = searchWriter;
         this.properties = properties;
-        var options = co.elastic.clients.transport.rest5_client.Rest5ClientOptions.of(elasticsearchClient._transportOptions()).toBuilder();
+        var options = co.elastic.clients.transport.rest5_client.Rest5ClientOptions.of(client._transportOptions()).toBuilder();
         var timeout = org.apache.hc.core5.util.Timeout.ofMilliseconds(properties.limits().requestTimeout().toMillis());
         options.restClientRequestOptionsBuilder().setRequestConfig(org.apache.hc.client5.http.config.RequestConfig.custom()
                 .setResponseTimeout(timeout).setConnectionRequestTimeout(timeout).build());
-        this.elasticsearchClient = elasticsearchClient.withTransportOptions(options.build());
+        this.elasticsearchClient = client.withTransportOptions(options.build());
     }
 
     /**
@@ -61,11 +74,37 @@ public final class ConversationSearchBootstrap {
         ready = true;
     }
 
+    public Mono<Void> initialize(Scheduler io) {
+        if (reactiveStore == null) return Mono.<Void>fromCallable(() -> {
+            initialize();
+            return null;
+        }).subscribeOn(io);
+        return Mono.defer(() -> ready ? Mono.empty() : reactiveLock.locked(() ->
+                Mono.fromCallable(this::probe).subscribeOn(io).flatMap(index ->
+                        reactiveStore.status(index.target()).flatMap(status ->
+                                Mono.<Void>fromCallable(() -> {
+                                    verifyOrCreate(index, !"NOT_READY".equals(status.state()));
+                                    return null;
+                                }).subscribeOn(io))
+                                .then(reactiveStore.register(index.target(), properties.index().rulesVersion()))
+                                .then(Mono.<Void>fromCallable(() -> {
+                                    bind(index);
+                                    return null;
+                                }).subscribeOn(io)))).doOnSuccess(ignored -> ready = true));
+    }
+
     /**
      * 校验 ES／IK 版本、索引结构及现有别名，首次部署时创建缺失索引；
      * 登记目标代际的同步进度，补齐读写别名并复核指向。
      */
     private void prepare() throws Exception {
+        var index = probe();
+        verifyOrCreate(index, !"NOT_READY".equals(searchSyncStore.status(index.target()).state()));
+        searchSyncStore.register(index.target(), properties.index().rulesVersion());
+        bind(index);
+    }
+
+    private InitialIndex probe() throws Exception {
         if (!properties.index().expectedServerVersion().equals(elasticsearchClient.info().version().number()))
             throw failure("ES_VERSION_MISMATCH");
         var nodes = elasticsearchClient.nodes().info(b -> b.metric(co.elastic.clients.elasticsearch.nodes.info.NodesInfoMetric.Plugins));
@@ -77,9 +116,12 @@ public final class ConversationSearchBootstrap {
         String target = properties.sync().generation();
         String read = alias(properties.index().readAlias()), write = alias(properties.index().writeAlias());
         if (read != null && write != null && !read.equals(write)) throw failure("ALIASES_DISAGREE");
-        String active = read != null ? read : write;
-        // 先读取进度表，迁移遗漏时不在 ES 留下半初始化资源；旧进度不能证明重建空索引已回填。
-        boolean registered = !"NOT_READY".equals(searchSyncStore.status(target).state());
+        return new InitialIndex(target, read, write, read != null ? read : write);
+    }
+
+    private void verifyOrCreate(InitialIndex index, boolean registered) throws Exception {
+        String target = index.target();
+        String active = index.active();
         boolean exists = elasticsearchClient.indices().exists(b -> b.index(target)).value();
         if (!exists) {
             if (registered) throw failure("REGISTERED_INDEX_MISSING");
@@ -93,14 +135,16 @@ public final class ConversationSearchBootstrap {
         }
         validate(target);
         if (active != null && !active.equals(target)) validate(active);
-        searchSyncStore.register(target, properties.index().rulesVersion());
-        String binding = active == null ? target : active;
-        if (read == null || write == null) {
+    }
+
+    private void bind(InitialIndex index) throws Exception {
+        String binding = index.active() == null ? index.target() : index.active();
+        if (index.read() == null || index.write() == null) {
             // 只添加缺失项；禁止调用 activateGeneration（它会移除旧别名并切换）。
             var result = elasticsearchClient.indices().updateAliases(b -> {
-                if (read == null)
+                if (index.read() == null)
                     b.actions(a -> a.add(add -> add.index(binding).alias(properties.index().readAlias())));
-                if (write == null)
+                if (index.write() == null)
                     b.actions(a -> a.add(add -> add.index(binding).alias(properties.index().writeAlias()).isWriteIndex(true)));
                 return b;
             });
@@ -108,6 +152,15 @@ public final class ConversationSearchBootstrap {
         }
         if (!binding.equals(alias(properties.index().readAlias())) || !binding.equals(alias(properties.index().writeAlias())))
             throw failure("ALIASES_CHANGED");
+    }
+
+    /**
+     * 持有别名互斥锁时读取的物理代次与别名分布。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:44 ✾
+     */
+    private record InitialIndex(String target, String read, String write, String active) {
     }
 
     private String alias(String name) throws Exception {

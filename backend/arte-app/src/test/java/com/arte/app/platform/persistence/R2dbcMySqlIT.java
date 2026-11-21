@@ -1,5 +1,12 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.ai.R2dbcConversationSearchIndexLock;
+import com.arte.app.platform.ai.R2dbcConversationSearchSource;
+import com.arte.app.platform.ai.R2dbcConversationSearchSyncStore;
+import com.arte.ainew.spi.search.ConversationSearchWriter;
+import com.arte.ainew.pojo.search.SearchSync;
+import com.arte.ainew.config.NewAiSearchProperties;
+import com.arte.ainew.application.search.ConversationSearchSyncWorker;
 import com.arte.app.platform.ai.R2dbcConversationSearchReads;
 import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.spi.search.ConversationSearchIndex;
@@ -13412,6 +13419,7 @@ class R2dbcMySqlIT {
             assertEquals(ResultCodeEnum.AI_VERSION_CONFLICT, assertThrows(AdmissionException.class, () ->
                     reads.around(owner, new ConversationSearchReads.Around(conversationId, turnId, 0, 1, false, 2L),
                             Schedulers.immediate()).block(DEADLINE)).getResultCode());
+            verifyNativeConversationProjection(owner, conversation, turn, child, codec, visibility, budgets, archive);
             db.sql("UPDATE arte_ai_result SET attempt_key = :fake WHERE id_key = :id").bind("fake", CanonicalJson.key("fake-attempt"))
                     .bind("id", result.resultId()).then().block(DEADLINE);
             assertThrows(IllegalStateException.class, () -> reads.visible(owner, hits, Schedulers.immediate()).block(DEADLINE));
@@ -13446,6 +13454,135 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_conversation_creation WHERE conversation_key = :id").bind("id", conversationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key = :id").bind("id", conversationKey).then()).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private void verifyNativeConversationProjection(ExecutionOwner owner, Conversation conversation, Turn turn, String invocation,
+                                                      JacksonExecutionRecordCodec codec, R2dbcConversationContentVisibility visibility,
+                                                      R2dbcBudgetSettlementService budgets, java.util.concurrent.atomic.AtomicBoolean archive) {
+        String generation = "conversation-search-v2-" + RUN;
+        var sync = new NewAiSearchProperties.Sync(generation, null, null, 10, null,
+                Duration.ofSeconds(1), Duration.ofMillis(100), Duration.ofSeconds(10), null, Duration.ofSeconds(15));
+        var properties = new NewAiSearchProperties(true, false, false, true, false, null, null, null, sync);
+        var state = new R2dbcConversationSearchSyncStore(db, transactions, new PlatformJson(), properties);
+        var source = new R2dbcConversationSearchSource(db, transactions, codec, visibility,
+                new R2dbcExecutionResultStore(db, transactions, codec, budgets));
+        var calls = new java.util.ArrayList<SearchSync.Mutation>();
+        var cleanups = new AtomicInteger();
+        var archiveBeforeSend = new java.util.concurrent.atomic.AtomicBoolean();
+        var writer = new ConversationSearchWriter() {
+            @Override
+            public List<SearchSync.WriteResult> write(String name, List<SearchSync.Mutation> mutations, Runnable beforeSend) {
+                beforeSend.run();
+                calls.addAll(mutations);
+                return mutations.stream().map(value -> new SearchSync.WriteResult(value.record().entryKey(), true, null)).toList();
+            }
+
+            @Override
+            public Mono<List<SearchSync.WriteResult>> write(String name, List<SearchSync.Mutation> mutations,
+                    java.util.function.Supplier<Mono<Void>> beforeSend, Scheduler scheduler) {
+                if (archiveBeforeSend.compareAndSet(true, false)) archive.set(true);
+                return ConversationSearchWriter.super.write(name, mutations, beforeSend, scheduler);
+            }
+
+            @Override
+            public boolean purgeArchived(String name, SearchSync.Scope scope, Runnable beforeDelete) {
+                beforeDelete.run();
+                assertEquals(new SearchSync.Scope(owner, conversation.conversationId()), scope);
+                cleanups.incrementAndGet();
+                return true;
+            }
+
+            @Override
+            public void createGeneration(String name) {
+                throw new AssertionError("Fixture already registered");
+            }
+
+            @Override
+            public void activateGeneration(String name) {
+                throw new AssertionError("Fixture does not change aliases");
+            }
+        };
+        var worker = new ConversationSearchSyncWorker(source, state, writer, properties, Schedulers.immediate());
+        var units = List.of(new SearchSync.Unit(SearchSync.Kind.C, CanonicalJson.key(conversation.conversationId())),
+                new SearchSync.Unit(SearchSync.Kind.T, CanonicalJson.key(turn.turnId())),
+                new SearchSync.Unit(SearchSync.Kind.I, CanonicalJson.key(invocation)));
+        try {
+            state.register(generation, properties.index().rulesVersion()).block(DEADLINE);
+            var first = state.acquire(generation, "old-worker", sync.lease()).block(DEADLINE);
+            assertNotNull(first);
+            assertNull(state.acquire(generation, "other-worker", sync.lease()).block(DEADLINE));
+            db.sql("UPDATE arte_ai_search_generation SET lease_until = 0 WHERE generation = :name")
+                    .bind("name", generation).then().block(DEADLINE);
+            assertThrows(SearchSync.LostLease.class, () -> state.renew(first, sync.lease()).block(DEADLINE));
+
+            var current = state.acquire(generation, "fixture-worker", sync.lease()).block(DEADLINE);
+            assertTrue(current.fence() > first.fence());
+            for (var unit : units) state.discovered(current, unit.kind().name(), List.of(unit), unit.key(), true, Duration.ofSeconds(1)).block(DEADLINE);
+            state.reconcileDiscovered(current, List.of(), "", true, Duration.ofSeconds(1)).block(DEADLINE);
+            state.release(current).block(DEADLINE);
+
+            var tick = worker.tick(generation, Schedulers.immediate()).block(DEADLINE);
+            assertTrue(tick.acquired());
+            assertEquals(3, tick.processed());
+            assertEquals(3, tick.written());
+            assertEquals(3, calls.size());
+            assertTrue(calls.stream().allMatch(value -> value.desired() == SearchSync.Desired.LIVE));
+            assertTrue(calls.stream().anyMatch(value -> "Complete answer".equals(value.record().body())));
+            assertEquals("READY", state.status(generation).block(DEADLINE).state());
+            assertEquals(3, state.status(generation, owner).block(DEADLINE).entries());
+
+            var beforeSend = state.acquire(generation, "before-send", sync.lease()).block(DEADLINE);
+            var firstWork = state.known(beforeSend, "", 20).block(DEADLINE).getFirst();
+            state.reconcileDiscovered(beforeSend, List.of(firstWork), "", true, Duration.ofSeconds(1)).block(DEADLINE);
+            state.release(beforeSend).block(DEADLINE);
+            calls.clear();
+            archiveBeforeSend.set(true);
+            var changedBeforeSend = worker.tick(generation, Schedulers.immediate()).block(DEADLINE);
+            assertEquals(1, changedBeforeSend.polling().failed());
+            assertTrue(calls.isEmpty());
+            assertEquals("SOURCE_CHANGED", db.sql("SELECT error_code FROM arte_ai_search_work WHERE generation = :name AND task_key = :task")
+                    .bind("name", generation).bind("task", firstWork.unit().taskKey()).mapValue(String.class).one().block(DEADLINE));
+            db.sql("UPDATE arte_ai_search_work SET next_at = 0 WHERE generation = :name AND task_key = :task")
+                    .bind("name", generation).bind("task", firstWork.unit().taskKey()).then().block(DEADLINE);
+
+            var sweep = state.acquire(generation, "archive-sweep", sync.lease()).block(DEADLINE);
+            assertTrue(state.entries(sweep, units.getFirst()).block(DEADLINE).stream().allMatch(entry -> entry.acknowledged() == entry.revision()));
+            assertThrows(SearchSync.LostLease.class, () -> state.discovered(first, "C", List.of(), "", true, Duration.ZERO).block(DEADLINE));
+            var known = state.known(sweep, "", 20).block(DEADLINE);
+            state.reconcileDiscovered(sweep, known, "", true, Duration.ofSeconds(1)).block(DEADLINE);
+            state.release(sweep).block(DEADLINE);
+            archive.set(true);
+            calls.clear();
+            var archived = worker.tick(generation, Schedulers.immediate()).block(DEADLINE);
+            assertEquals(3, archived.written());
+            assertEquals(3, cleanups.get());
+            assertTrue(calls.stream().allMatch(value -> value.desired() == SearchSync.Desired.DELETE && value.record().body() == null));
+            assertEquals("READY", state.status(generation).block(DEADLINE).state());
+        } finally {
+            archive.set(false);
+            Flux.fromIterable(List.of("arte_ai_search_entry", "arte_ai_search_work", "arte_ai_search_checkpoint", "arte_ai_search_generation"))
+                    .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE generation = :name").bind("name", generation).then(), 1)
+                    .then().block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void conversationSearchIndexLockReleasesOnCancellation() {
+        var properties = NewAiSearchProperties.defaults();
+        var customIndex = new NewAiSearchProperties.Index(RUN + "-read", RUN + "-write", null, null, null, null, null, null, 1, 0);
+        var config = new NewAiSearchProperties(false, false, false, false, false, customIndex, properties.session(), properties.limits());
+        var lock = new R2dbcConversationSearchIndexLock(factory, config);
+        var acquired = reactor.core.publisher.Sinks.one();
+        var held = lock.locked(() -> Mono.fromRunnable(acquired::tryEmitEmpty).then(Mono.<String>never())).subscribe();
+        try {
+            acquired.asMono().block(DEADLINE);
+            assertEquals("SEARCH_INDEX_MAINTENANCE_BUSY", assertThrows(IllegalStateException.class, () ->
+                    lock.locked(() -> Mono.just("busy")).block(DEADLINE)).getMessage());
+        } finally {
+            held.dispose();
+        }
+        assertEquals("released", lock.locked(() -> Mono.just("released"))
+                .retryWhen(reactor.util.retry.Retry.fixedDelay(10, Duration.ofMillis(100))).block(DEADLINE));
     }
 
     private static Invocation visibilityInvocation(Invocation source, String id, String parent, Invocation.ConversationLink link) {

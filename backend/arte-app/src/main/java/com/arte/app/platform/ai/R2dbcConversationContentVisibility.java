@@ -37,7 +37,7 @@ import static com.arte.ainew.serialization.CanonicalJson.key;
  */
 @Component
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
-@ConditionalOnExpression("${arte.ai-new-tool.enabled:false} || (${arte.ai-new-search.enabled:false} && ${arte.ai-new-search.query-enabled:false})")
+@ConditionalOnExpression("${arte.ai-new-tool.enabled:false} || (${arte.ai-new-search.enabled:false} && (${arte.ai-new-search.query-enabled:false} || ${arte.ai-new-search.initialize-on-startup:false} || ${arte.ai-new-search.scan-enabled:false} || ${arte.ai-new-search.backfill-enabled:false} || ${arte.ai-new-search.reconcile-enabled:false}))")
 public final class R2dbcConversationContentVisibility implements ConversationContentVisibility {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
@@ -81,8 +81,12 @@ public final class R2dbcConversationContentVisibility implements ConversationCon
     }
 
     Mono<Set<String>> archived(ExecutionOwner owner, Set<String> conversationIds) {
+        return archived(owner, conversationIds, Duration.ofSeconds(2));
+    }
+
+    Mono<Set<String>> archived(ExecutionOwner owner, Set<String> conversationIds, Duration timeout) {
         if (conversationIds.isEmpty()) return Mono.just(Set.of());
-        return archives.findArchivedConversationIds(owner, Set.copyOf(conversationIds)).timeout(Duration.ofSeconds(2),
+        return archives.findArchivedConversationIds(owner, Set.copyOf(conversationIds)).timeout(timeout,
                         Mono.error(() -> new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE)))
                 .switchIfEmpty(Mono.error(() -> new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE)));
     }

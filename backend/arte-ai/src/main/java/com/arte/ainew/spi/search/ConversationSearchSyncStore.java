@@ -2,6 +2,7 @@ package com.arte.ainew.spi.search;
 
 import com.arte.ainew.pojo.search.SearchSync.*;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.List;
@@ -80,4 +81,34 @@ public interface ConversationSearchSyncStore {
     Status status(String generation);
 
     OwnerStatus status(String generation, ExecutionOwner owner);
+    /**
+     * 索引同步的响应式数据库操作。每次持久化修改在短事务内校验代次租约。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:38 ✾
+     */
+    interface Reactive {
+        Mono<Long> now();
+        Mono<Void> register(String generation, String rulesVersion);
+        Mono<Lease> acquire(String generation, String worker, Duration duration);
+        Mono<Void> renew(Lease lease, Duration duration);
+        Mono<Void> release(Lease lease);
+        Mono<Map<String, Checkpoint>> checkpoints(Lease lease);
+        Mono<Void> discovered(Lease lease, String lane, List<Unit> units, String cursor, boolean end, Duration pause);
+        Mono<List<Work>> known(Lease lease, String after, int size);
+        Mono<List<Work>> pending(Lease lease, int size);
+        Mono<Schedule> schedule(Lease lease);
+        Mono<List<Entry>> entries(Lease lease, Unit unit);
+        Mono<Entry> stage(Lease lease, Work work, Scope scope, String identity, String fingerprint, Desired desired);
+        Mono<Void> acknowledge(Lease lease, Entry entry);
+        Mono<Void> observe(Lease lease, Work work, Scope scope, Disposition disposition);
+        Mono<Long> prepareActivation(Lease lease);
+        Mono<Void> consumeActivation(Lease lease, long epoch);
+        Mono<Void> complete(Lease lease, Work work, Scope scope);
+        Mono<Void> fail(Lease lease, Work work, String errorCode, Duration delay);
+        Mono<Void> continueWork(Lease lease, Work work, Duration delay);
+        Mono<Void> reconcileDiscovered(Lease lease, List<Work> work, String cursor, boolean end, Duration pause);
+        Mono<Status> status(String generation);
+        Mono<OwnerStatus> status(String generation, ExecutionOwner owner);
+    }
 }

@@ -13,6 +13,9 @@ import com.arte.ainew.spi.search.ConversationSearchWriter;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.StringReader;
+import java.util.function.Supplier;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 import java.util.*;
 
 /**
@@ -55,9 +58,22 @@ public final class ElasticsearchConversationSearchWriter implements Conversation
     }
 
     @Override
-    public List<WriteResult> write(String g, List<Mutation> mutations, Runnable beforeSend) throws Exception {
+    public List<WriteResult> write(String generation, List<Mutation> mutations, Runnable beforeSend) throws Exception {
+        var pending = prepareWrite(generation, mutations);
+        if (pending.bulk() != null) beforeSend.run();
+        return sendWrite(generation, mutations, pending);
+    }
+
+    @Override
+    public Mono<List<WriteResult>> write(String generation, List<Mutation> mutations, Supplier<Mono<Void>> beforeSend, Scheduler io) {
+        return Mono.fromCallable(() -> prepareWrite(generation, mutations)).subscribeOn(io).flatMap(pending ->
+                pending.bulk() == null ? Mono.just(List.copyOf(pending.results()))
+                        : Mono.defer(beforeSend).then(Mono.fromCallable(() -> sendWrite(generation, mutations, pending)).subscribeOn(io)));
+    }
+
+    private PendingWrite prepareWrite(String g, List<Mutation> mutations) throws Exception {
         physical(g);
-        if (mutations.isEmpty()) return List.of();
+        if (mutations.isEmpty()) return new PendingWrite(null, List.of(), List.of());
         if (mutations.size() > 256) throw new IllegalArgumentException("Index bulk exceeds source limit");
         var bulk = new BulkRequest.Builder();
         var positions = new ArrayList<Integer>();
@@ -102,9 +118,14 @@ public final class ElasticsearchConversationSearchWriter implements Conversation
             }
             positions.add(n);
         }
-        if (!positions.isEmpty()) {
-            beforeSend.run();
-            var response = client.bulk(bulk.build());
+        return new PendingWrite(positions.isEmpty() ? null : bulk.build(), positions, results);
+    }
+
+    private List<WriteResult> sendWrite(String g, List<Mutation> mutations, PendingWrite pending) throws Exception {
+        var positions = pending.positions();
+        var results = pending.results();
+        if (pending.bulk() != null) {
+            var response = client.bulk(pending.bulk());
             if (response.items().size() != positions.size()) throw new IllegalStateException("Incomplete index bulk");
             for (int i = 0; i < positions.size(); i++) {
                 int n = positions.get(i);
@@ -121,25 +142,60 @@ public final class ElasticsearchConversationSearchWriter implements Conversation
     }
 
     @Override
-    public boolean purgeArchived(String g, Scope scope, Runnable beforeDelete) throws Exception {
+    public boolean purgeArchived(String generation, Scope scope, Runnable beforeDelete) throws Exception {
+        var pending = preparePurge(generation, scope);
+        if (pending.bulk() == null) return true;
+        beforeDelete.run();
+        return sendPurge(pending);
+    }
+
+    @Override
+    public Mono<Boolean> purgeArchived(String generation, Scope scope, Supplier<Mono<Void>> beforeDelete, Scheduler io) {
+        return Mono.fromCallable(() -> preparePurge(generation, scope)).subscribeOn(io).flatMap(pending ->
+                pending.bulk() == null ? Mono.just(true)
+                        : Mono.defer(beforeDelete).then(Mono.fromCallable(() -> sendPurge(pending)).subscribeOn(io)));
+    }
+
+    private PendingPurge preparePurge(String g, Scope scope) throws Exception {
         physical(g);
         var response = client.search(b -> b.index(g).size(100).seqNoPrimaryTerm(true)
                 .source(s -> s.fetch(false)).allowPartialSearchResults(false).timeout(properties.limits().requestTimeout().toMillis() + "ms")
                 .query(q -> q.term(t -> t.field("conversationKey").value(SearchIndexRecord.key(scope.owner(), scope.conversationId()))))
                 .sort(s -> s.field(f -> f.field("entryKey").order(SortOrder.Asc))), Void.class);
         ElasticsearchConversationSearchIndex.requireComplete(response.timedOut(), response.shards().failed().intValue(), Boolean.TRUE.equals(response.terminatedEarly()));
-        if (response.hits().hits().isEmpty()) return true;
+        if (response.hits().hits().isEmpty()) return new PendingPurge(null, 0);
         var bulk = new BulkRequest.Builder();
         for (var hit : response.hits().hits()) {
             if (hit.seqNo() == null || hit.primaryTerm() == null)
                 throw new IllegalStateException("Missing conditional delete token");
             bulk.operations(op -> op.delete(d -> d.index(g).id(hit.id()).ifSeqNo(hit.seqNo()).ifPrimaryTerm(hit.primaryTerm())));
         }
-        beforeDelete.run();
-        var deleted = client.bulk(bulk.build());
-        if (deleted.items().size() != response.hits().hits().size() || deleted.items().stream().anyMatch(i -> i.error() != null || i.status() != 200 && i.status() != 404))
+        return new PendingPurge(bulk.build(), response.hits().hits().size());
+    }
+
+    private boolean sendPurge(PendingPurge pending) throws Exception {
+        var deleted = client.bulk(pending.bulk());
+        if (deleted.items().size() != pending.count() || deleted.items().stream().anyMatch(i -> i.error() != null || i.status() != 200 && i.status() != 404))
             throw new IllegalStateException("Archive purge needs retry");
-        return response.hits().hits().size() < 100;
+        return pending.count() < 100;
+    }
+
+    /**
+     * 条件版本已备齐、等待最后资格确认的索引批次。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:42 ✾
+     */
+    private record PendingWrite(BulkRequest bulk, List<Integer> positions, List<WriteResult> results) {
+    }
+
+    /**
+     * 已查询 ES 序列号、等待归档资格复核的清理批次。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:42 ✾
+     */
+    private record PendingPurge(BulkRequest bulk, int count) {
     }
 
     @Override

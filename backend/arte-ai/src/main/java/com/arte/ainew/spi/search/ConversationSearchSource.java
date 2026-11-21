@@ -1,6 +1,7 @@
 package com.arte.ainew.spi.search;
 
 import com.arte.ainew.pojo.search.SearchSync.*;
+import reactor.core.publisher.Mono;
 
 import java.util.List;
 
@@ -32,5 +33,26 @@ public interface ConversationSearchSource {
      */
     default ReadBatch batch(List<Work> work) {
         return this::read;
+    }
+    /**
+     * 响应式扫描及同批次归档资格复核。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:40 ✾
+     */
+    interface Reactive {
+        Mono<List<Unit>> scan(Kind kind, String after, int size);
+        Mono<ReactiveBatch> batch(List<Work> work);
+    }
+
+    /**
+     * 归档资格按主体合并查询。每次读取采用新的数据库快照。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:40 ✾
+     */
+    interface ReactiveBatch {
+        Mono<Snapshot> read(Unit unit, Scope previousScope);
+        Mono<Void> refreshEligibility();
     }
 }
