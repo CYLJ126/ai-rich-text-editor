@@ -119,6 +119,8 @@ import com.arte.ainew.pojo.tool.ToolDefinition;
 import com.arte.ainew.pojo.tool.ToolDefinitionRevision;
 import com.arte.ainew.pojo.tool.ToolProviderDefinition;
 import com.arte.ainew.pojo.tool.ToolCharge;
+import com.arte.ainew.pojo.tool.ToolObservation;
+import com.arte.ainew.pojo.tool.ToolObservationMetadata;
 import com.arte.ainew.pojo.tool.ToolDiscoveryReceipt;
 import com.arte.ainew.pojo.tool.ToolPublicationValidation;
 import com.arte.ainew.pojo.tool.ToolRelease;
@@ -200,6 +202,7 @@ import com.arte.app.platform.ai.R2dbcToolOutcomeEvidenceStore;
 import com.arte.app.platform.ai.R2dbcToolReconciliationStore;
 import com.arte.app.platform.ai.R2dbcToolBindingStore;
 import com.arte.app.platform.ai.R2dbcToolCatalogStore;
+import com.arte.app.platform.ai.R2dbcToolObservationStore;
 import com.arte.app.platform.ai.R2dbcToolDiscoveryManagementStore;
 import com.arte.app.platform.ai.R2dbcToolReleaseStore;
 import com.arte.app.platform.ai.PlatformHttpToolConfiguration;
@@ -13083,6 +13086,11 @@ class R2dbcMySqlIT {
         String runBudget = codec.encode(new ToolChatBudget(run, cap, zero, quote, false, 0));
         String allocation = codec.encode(new ToolChatBudgetAllocation(run, execution, attempt, 1, "TOOL", budget, rate, reservation,
                 quote, BudgetReservation.State.RESERVED, null, 0));
+        var observations = new R2dbcToolObservationStore(db, transactions, codec);
+        var query = new ToolObservation.Query(now.minusSeconds(1), now.plusSeconds(1), request.binding().id(), null, null);
+        var observation = new ToolObservationMetadata(1, execution, RUN, "1", request.binding().id(), "Tool billing fixture", RUN, "CHARGE", 2L);
+        var priorObservation = new ToolObservationMetadata(1, execution + "-older", RUN, "1", request.binding().id(), "Earlier tool", RUN, "FREE", 2L);
+        long recordedAt = now.toEpochMilli();
         var wakeups = new AtomicInteger();
         var subscription = notifier.wakeups().skip(1).subscribe(ignored -> wakeups.incrementAndGet());
         Duration deadline = Duration.ofSeconds(45);
@@ -13119,6 +13127,18 @@ class R2dbcMySqlIT {
                             """).bind("run", runKey).bind("invocation", invocationKey).bind("attempt", CanonicalJson.key(attempt))
                             .bind("reservation", reservationKey).bind("digest", CanonicalJson.sha256(allocation)).bind("snapshot", allocation).then())
                     .block(deadline);
+            seedToolObservation(ownerKey, execution, request.binding().id(), recordedAt, observation)
+                    .then(seedOtherObservedTool(codec, ownerKey, request, priorObservation.invocationId(), now.minusMillis(1), priorObservation))
+                    .then(seedOtherObservedTool(codec, ownerKey, request, execution + "-legacy", now.minusMillis(2), null))
+                    .block(deadline);
+            var page = observations.scan(owner, query, null, 1).block(deadline);
+            assertTrue(page.historicalIncomplete());
+            assertTrue(page.more());
+            assertEquals(observation, page.records().getFirst().metadata());
+            var candidate = page.records().getFirst();
+            var next = observations.scan(owner, query, new com.arte.ainew.spi.persistence.ToolObservationStore.Position(candidate.acceptedAt(), candidate.key()), 1).block(deadline);
+            assertEquals(priorObservation, next.records().getFirst().metadata());
+            assertFalse(next.more());
             var unsafeRelease = new BudgetSettlement("unsafe-release", reservation, BudgetSettlement.State.RELEASED, Usage.unknown(), zero, now);
             assertEquals(StoreOutcome.Code.RECONCILIATION_REQUIRED,
                     settlements.settle(new BudgetCommands.Settle(owner, 0, unsafeRelease, BudgetCommands.Evidence.PROVEN_NOT_DISPATCHED,
@@ -13151,6 +13171,14 @@ class R2dbcMySqlIT {
             assertThrows(RuntimeException.class, () -> settlements.recordToolCharge(owner, execution, attempt,
                     new ToolCharge(quote, "contradictory-bill")).block(deadline));
             assertEquals(reported, settlements.toolCharge(owner, execution, attempt).block(deadline));
+            var observedHold = observations.load(owner, page.records()).block(deadline).getFirst();
+            assertEquals(invocation, observedHold.invocation());
+            assertEquals(List.of(attempted), observedHold.attempts());
+            assertEquals(pending.getT1().value(), observedHold.reservations().get(reservation));
+            assertEquals(reported, observedHold.charges().get(attempt));
+            assertTrue(observedHold.settlements().isEmpty());
+            assertTrue(observations.scan(outsider, query, null, 10).block(deadline).records().isEmpty());
+            assertThrows(IllegalStateException.class, () -> observations.load(outsider, page.records()).block(deadline));
             assertEquals(1, wakeups.get());
 
             var finalBill = new BudgetSettlement("final", reservation, BudgetSettlement.State.SETTLED, Usage.unknown(), charge, now.plusSeconds(1));
@@ -13179,6 +13207,11 @@ class R2dbcMySqlIT {
             assertEquals(2L, countOrganizationRows("arte_ai_settlement", "reservation_key", reservationKey));
             assertTrue(legacy.toolPriceBlocked(rate).block(deadline));
             assertTrue(settlements.toolPriceBlocked(rate).block(deadline));
+            var observedSettlement = observations.load(owner, page.records()).block(deadline).getFirst();
+            assertEquals(finalBill, observedSettlement.settlements().get(reservation));
+            db.sql("UPDATE arte_ai_tool_execution_snapshot SET observation_digest = :digest WHERE invocation_key = :id")
+                    .bind("digest", "0".repeat(64)).bind("id", invocationKey).then().block(deadline);
+            assertThrows(IllegalStateException.class, () -> observations.scan(owner, query, null, 1).block(deadline));
             var updatedRun = db.sql("SELECT snapshot FROM arte_ai_tool_chat_budget WHERE run_key = :run AND currency = 'CNY'")
                     .bind("run", runKey).mapValue(String.class).one().map(bytes -> codec.decode(bytes, ToolChatBudget.class)).block(deadline);
             assertEquals(new ToolChatBudget(run, cap, charge, zero, true, 1), updatedRun);
@@ -13189,7 +13222,8 @@ class R2dbcMySqlIT {
             assertEquals(charge, updatedAllocation.charge());
         } finally {
             subscription.dispose();
-            db.sql("DELETE FROM arte_ai_tool_chat_budget_allocation WHERE reservation_key = :id").bind("id", reservationKey).then()
+            db.sql("DELETE FROM arte_ai_tool_execution_snapshot WHERE owner_key = :owner").bind("owner", ownerKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_tool_chat_budget_allocation WHERE reservation_key = :id").bind("id", reservationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_tool_chat_budget WHERE run_key = :id").bind("id", runKey).then())
                     .then(db.sql("DELETE FROM arte_ai_tool_chat_run WHERE run_key = :id").bind("id", runKey).then())
                     .then(db.sql("DELETE FROM arte_ai_settlement WHERE reservation_key = :id").bind("id", reservationKey).then())
@@ -13199,9 +13233,36 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_tool_bill WHERE invocation_key = :id").bind("id", invocationKey).then())
                     .then(db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key = :id").bind("id", invocationKey).then())
-                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", invocationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE owner_key = :owner").bind("owner", ownerKey).then())
                     .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", CanonicalJson.key(budget)).then()).block(deadline);
         }
+    }
+
+    private static Mono<Void> seedOtherObservedTool(JacksonExecutionRecordCodec codec, String ownerKey, InvocationRequest<ToolInvocation> source,
+                                                    String execution, Instant acceptedAt, ToolObservationMetadata metadata) {
+        var context = source.context();
+        var copy = new ExecutionContext(execution, context.traceId(), context.authorization(), context.deadline(),
+                null, null, context.releaseRef(), execution);
+        var request = new InvocationRequest<>(source.capability(), source.binding(), source.kind(), source.input(), source.options(), copy);
+        var invocation = new Invocation(request, "1".repeat(64), null, null, null, Invocation.State.ACCEPTED,
+                0, null, null, null, acceptedAt, acceptedAt);
+        return db.sql("""
+                INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence, next_sequence, retained_after, written_bytes)
+                VALUES (:id, :owner, :snapshot, 0, 0, 0, 0, 0)
+                """).bind("id", CanonicalJson.key(execution)).bind("owner", ownerKey).bind("snapshot", codec.encode(invocation)).then()
+                .then(seedToolObservation(ownerKey, execution, source.binding().id(), metadata == null ? 0 : acceptedAt.toEpochMilli(), metadata));
+    }
+
+    private static Mono<Void> seedToolObservation(String ownerKey, String execution, String bindingId, long acceptedAt, ToolObservationMetadata metadata) {
+        String id = CanonicalJson.key(execution);
+        var insert = db.sql("""
+                INSERT INTO arte_ai_tool_execution_snapshot (invocation_key, owner_key, binding_key, idempotency_key,
+                    submission_digest, request_digest, payload_digest, snapshot, accepted_at, observation, observation_digest)
+                VALUES (:id, :owner, :binding, :id, :id, :id, :id, '{}', :at, :payload, :digest)
+                """).bind("id", id).bind("owner", ownerKey).bind("binding", CanonicalJson.key(bindingId)).bind("at", acceptedAt);
+        if (metadata == null) return insert.bindNull("payload", String.class).bindNull("digest", String.class).then();
+        String bytes = metadata.encode();
+        return insert.bind("payload", bytes).bind("digest", CanonicalJson.sha256(bytes)).then();
     }
 
     @ParameterizedTest

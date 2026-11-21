@@ -14,6 +14,8 @@ import com.arte.ainew.application.tool.execution.ToolDispatcher;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
+import com.arte.ainew.persistence.mybatis.MybatisToolObservationStore;
+import com.arte.ainew.spi.persistence.ToolObservationStore;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
@@ -35,6 +37,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -58,12 +61,17 @@ import java.time.Clock;
 public class NewAiExecutionConfiguration {
 
     @Bean
+    @ConditionalOnMissingBean(ToolObservationStore.class)
+    ToolObservationStore toolObservationStore(NewAiProperties properties, org.springframework.beans.factory.ListableBeanFactory beans,
+                                               com.arte.ainew.spi.persistence.ExecutionRecordCodec codec,
+                                               @Qualifier("newAiPersistenceScheduler") Scheduler scheduler) {
+        return new MybatisToolObservationStore(beans.getBean(properties.dataSourceBean(), javax.sql.DataSource.class), codec, scheduler);
+    }
+
+    @Bean
     com.arte.ainew.application.tool.observation.ToolObservationService toolObservationService(
-            NewAiProperties properties, org.springframework.beans.factory.ListableBeanFactory beans, com.arte.ainew.spi.persistence.ExecutionRecordCodec codec,
-            @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, AdmissionAuthorization authorization, @Qualifier("newAiClock") Clock clock) {
-        return new com.arte.ainew.application.tool.observation.ToolObservationService(
-                new com.arte.ainew.persistence.mybatis.MybatisToolObservationStore(beans.getBean(properties.dataSourceBean(), javax.sql.DataSource.class), codec, scheduler),
-                authorization, clock);
+            ToolObservationStore store, AdmissionAuthorization authorization, @Qualifier("newAiClock") Clock clock) {
+        return new com.arte.ainew.application.tool.observation.ToolObservationService(store, authorization, clock);
     }
 
     @Bean("newAiLiveTextNotifier")
