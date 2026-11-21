@@ -13,11 +13,16 @@ import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiAdoptionService.ReactiveAdoptions;
+import com.arte.article.application.ArticleAiAdoptionService.Applied;
+import com.arte.article.application.ArticleAiService.Evidence;
+import com.arte.article.application.ArticleAiService.Proposal;
 import com.arte.article.application.ArticleAiService.ReactiveOperations;
 import com.arte.article.application.ArticleAiService.SelectionInputs;
 import com.arte.article.contract.ArticleAi.Adopted;
+import com.arte.article.contract.ArticleAi.Apply;
 import com.arte.article.contract.ArticleAi.Base;
 import com.arte.article.contract.ArticleAi.CollectionInput;
+import com.arte.article.contract.ArticleAi.Destination;
 import com.arte.article.contract.ArticleAi.Material;
 import com.arte.article.contract.ArticleAi.Operation;
 import com.arte.article.contract.ArticleAi.Reference;
@@ -25,10 +30,17 @@ import com.arte.article.contract.ArticleAi.SaveSection;
 import com.arte.article.contract.ArticleAi.SectionSummary;
 import com.arte.article.contract.ArticleAi.Selection;
 import com.arte.article.contract.ArticleAi.Submit;
+import com.arte.article.contract.ArticleAi.Task;
 import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleChatProposal;
+import com.arte.article.contract.ArticleContracts.Create;
+import com.arte.article.contract.ArticleContracts.Save;
+import com.arte.article.contract.ArticleContracts.SaveReason;
+import com.arte.article.contract.ArticleContracts.SaveReceipt;
+import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.infrastructure.ArticleAiStore;
 import com.arte.article.infrastructure.ArticleAiStore.Plan;
 import com.arte.article.infrastructure.ArticleAiStore.Row;
@@ -57,20 +69,24 @@ import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.utils.ContentDigests;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.function.Tuples;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -79,6 +95,14 @@ import java.util.function.Supplier;
 import static com.arte.article.application.ArticleAiAdoptionService.SECTION_COMMAND;
 import static com.arte.article.application.ArticleAiAdoptionService.SECTION_SCHEMA;
 import static com.arte.article.application.ArticleAiAdoptionService.SCHEMA;
+import static com.arte.article.application.ArticleAiAdoptionService.COMMAND;
+import static com.arte.article.application.ArticleAiAdoptionService.adoptionDocument;
+import static com.arte.article.application.ArticleAiAdoptionService.adoptionReferences;
+import static com.arte.article.application.ArticleAiAdoptionService.adoptionResult;
+import static com.arte.article.application.ArticleAiAdoptionService.adoptionText;
+import static com.arte.article.application.ArticleAiAdoptionService.appendAdoptionDocument;
+import static com.arte.article.application.ArticleAiAdoptionService.editorInstance;
+import static com.arte.article.application.ArticleAiAdoptionService.newAdoptionDocument;
 import static com.arte.article.application.ArticleAiAdoptionService.requireFormalSection;
 import static com.arte.article.application.ArticleAiAdoptionService.sectionDigest;
 import static com.arte.article.application.ArticleAiAdoptionService.availableChatActions;
@@ -92,6 +116,7 @@ import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.SOURCE_UNAVAILABLE;
+import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
@@ -126,6 +151,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     private final R2dbcWorkspaceAccessStore workspaces;
     private final R2dbcArticleWriteAccess access;
     private final R2dbcArticleSourceAuthorization sources;
+    private final R2dbcArticleRevisionCommands revisions;
     private final R2dbcCommandReceiptStore receipts;
     private final PlatformIdGenerator ids;
     private final R2dbcArticleChatDirectory directory;
@@ -134,7 +160,8 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     private final Clock clock;
 
     public R2dbcArticleAiOperations(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
-                                    PlatformJson json, R2dbcArticleSourceAuthorization sources, R2dbcCommandReceiptStore receipts, PlatformIdGenerator ids,
+                                    PlatformJson json, R2dbcArticleSourceAuthorization sources, R2dbcArticleRevisionCommands revisions,
+                                    R2dbcCommandReceiptStore receipts, PlatformIdGenerator ids,
                                     @Qualifier("platformWorkspaceClock") Clock clock,
                                     @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
                                     ObjectProvider<R2dbcArticleWritingSettingsCommands> writingSettings) {
@@ -144,6 +171,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
         this.workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         this.access = new R2dbcArticleWriteAccess(database, workspaces, json, clock, organizationEnabled);
         this.sources = sources;
+        this.revisions = revisions;
         this.receipts = receipts;
         this.ids = ids;
         this.directory = new R2dbcArticleChatDirectory(database);
@@ -293,6 +321,179 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     }
 
     @Override
+    public Mono<CommandReceipt<Adopted>> applyAdoption(TrustedActor actor, Authentication auth, Apply input, CommandMeta meta, Evidence evidence) {
+        return Mono.defer(() -> {
+            var proposal = evidence.proposal();
+            String text = adoptionText(input, proposal);
+            var refs = adoptionReferences(input, proposal);
+            String digest = DefaultCommandExecutor.digest(List.of(CanonicalJson.digest(input)));
+            var target = input.target();
+            return write(actor, principal -> adoptionPermission(principal, input, !refs.isEmpty()).then(Mono.defer(() -> {
+                String subject = principal.subjectId();
+                var identity = new CommandIdentity(subject, new CommandScope(target.scope().tenantId(), target.scope().workspaceId()),
+                        COMMAND, meta.operationKey());
+                return receipts.findCurrent(identity).flatMap(stored -> replayAdoption(principal, target, stored, meta, digest))
+                        .switchIfEmpty(Mono.defer(() -> {
+                            String operation = ids.nextId();
+                            var at = PlatformTimes.businessNow(clock);
+                            var writeMeta = new CommandMeta(ContentDigests.key("article-ai-adoption-write", operation), meta.traceId());
+                            return verifyAdoptionSources(input, evidence, refs).then(Mono.defer(() ->
+                                            writeAdoption(auth, subject, input, proposal, evidence.row().plan().target(), text, writeMeta)))
+                                    .flatMap(applied -> adoptedDigest(applied, subject)
+                                            .flatMap(documentDigest -> saveAdoptionReceipt(identity, meta, digest, operation, at,
+                                                    adoptionResult(input, evidence, applied, text, documentDigest))));
+                        }));
+            })));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private Mono<Void> adoptionPermission(Principal principal, Apply input, boolean sourced) {
+        var actions = new ArrayList<>(List.of(ARTICLE_READ));
+        if (input.destination() != Destination.NEW_ARTICLE && input.destination() != Destination.EXISTING_ARTICLE) actions.add(ARTICLE_EDIT);
+        if (sourced) actions.add(ARTICLE_EXPORT);
+        var target = input.target();
+        return access.requireActions(principal, target, actions).flatMap(snapshot -> {
+            if (input.destination() == Destination.NEW_ARTICLE
+                    && DefaultRolePermissions.workspace(ARTICLE_CREATE, snapshot) != AccessReasonEnum.ALLOWED) {
+                return Mono.error(new PlatformException(PlatformErrorCodeEnum.ACCESS_DENIED, "article-ai-adoption"));
+            }
+            if (input.destination() == Destination.EXISTING_ARTICLE) return access.requireReadAndEdit(principal, input.existing()).then();
+            return Mono.empty();
+        });
+    }
+
+    private Mono<Void> verifyAdoptionSources(Apply input, Evidence evidence, List<ResourceVersionRef> refs) {
+        if (refs.isEmpty()) return Mono.empty();
+        return sources.requireInReactiveTransaction(refs, Purpose.REPLAY, evidence.context()).then(Mono.defer(() -> {
+            if (input.destination() != Destination.NEW_ARTICLE) return Mono.empty();
+            if (refs.stream().anyMatch(ref -> ref.draftId() != null)) return Mono.error(new ArticleFailure(PROPAGATION_DENIED));
+            return unrestricted(input.target()).filter(Boolean::booleanValue)
+                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(PROPAGATION_DENIED))).then();
+        }));
+    }
+
+    private Mono<CommandReceipt<Adopted>> replayAdoption(Principal principal, Target target, StoredCommandReceipt stored, CommandMeta meta, String digest) {
+        if (!digest.equals(stored.requestDigest())) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
+        var receipt = stored.receipt();
+        if (!SCHEMA.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof Adopted adopted) || adopted.target() == null) {
+            return Mono.error(new ArticleFailure(AUTHORITY_UNAVAILABLE));
+        }
+        if (!target.equals(adopted.originalTarget()) || !target.scope().equals(adopted.target().scope())) {
+            return Mono.error(new ArticleFailure(NOT_FOUND));
+        }
+        return access.requireActions(principal, adopted.target(), List.of(ARTICLE_READ))
+                .thenReturn(new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED, adopted,
+                        receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private Mono<CommandReceipt<Adopted>> saveAdoptionReceipt(CommandIdentity identity, CommandMeta meta, String digest,
+                                                              String operation, Instant accepted, Adopted value) {
+        long version = value.draftRevision() == null ? value.articleVersion() : value.draftRevision();
+        var receipt = new CommandReceipt<>(operation, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED, value, version,
+                accepted, PlatformTimes.notBefore(clock, accepted));
+        return receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, SCHEMA, receipt, 0)).filter(Boolean::booleanValue)
+                .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, meta.traceId())))
+                .thenReturn(receipt);
+    }
+
+    private Mono<Applied> writeAdoption(Authentication auth, String subject, Apply input, Proposal proposal, ResourceVersionRef fixed, String text, CommandMeta meta) {
+        var target = input.target();
+        if (input.destination() == Destination.NEW_ARTICLE) {
+            return Mono.fromCallable(() -> new Create(meta, target.scope(), null, input.title() == null ? "AI 写作成果" : input.title(), newAdoptionDocument(text)))
+                    .subscribeOn(Schedulers.boundedElastic()).flatMap(create -> revisions.create(auth, create))
+                    .map(receipt -> applied(new Target(target.scope(), receipt.value().articleId()), receipt.value()));
+        }
+        if (input.destination() == Destination.EXISTING_ARTICLE) {
+            var existing = input.existing();
+            var base = input.existingBase();
+            return sources.selectionBase(existing, base, subject, true).flatMap(canonical -> adoptionMetadata(existing, base.revisionNo())
+                    .flatMap(metadata -> revisions.save(auth, new Save(meta, existing.scope(), existing.articleId(), base.articleVersion(),
+                                    SaveReason.MANUAL_SAVE, metadata.title(), appendAdoptionDocument(canonical, text)))
+                            .map(receipt -> applied(existing, receipt.value()))));
+        }
+        var base = proposal.selection().base();
+        return sources.selectionBase(target, base, subject, true).publishOn(Schedulers.boundedElastic()).flatMap(canonical -> {
+            if (fixed != null && !Objects.equals(fixed.contentDigest(), ContentDigests.sha256(canonical))) {
+                return Mono.error(new ArticleFailure(STALE_ANCHOR));
+            }
+            return writeSelectedAdoption(auth, input, proposal, base, canonical, text, meta);
+        });
+    }
+
+    private Mono<Applied> writeSelectedAdoption(Authentication auth, Apply input, Proposal proposal, Base base, String canonical, String text, CommandMeta meta) {
+        var target = input.target();
+        if (proposal.task() == Task.SECTION_SUMMARY && input.destination() != Destination.PRIVATE_DRAFT) {
+            requireFormalSection(base);
+            String heading = proposal.selection().headingId();
+            var section = new SectionSummary(heading, base.revisionNo(), sectionDigest(canonical, heading),
+                    ContractChecks.text(text, "section summary", 4000), false);
+            return writeSection(target, section, PlatformTimes.businessNow(clock)).thenReturn(new Applied(target, base.articleVersion(), base.revisionNo(), null, null));
+        }
+        if ((proposal.task() == Task.SUMMARIZE || proposal.task() == Task.TITLE) && base.draftId() == null
+                && input.destination() != Destination.PRIVATE_DRAFT) {
+            return adoptionMetadata(target, base.revisionNo()).flatMap(current -> {
+                var metadata = current.metadata();
+                boolean title = proposal.task() == Task.TITLE;
+                return revisions.updateMetadata(auth, meta, target, base.articleVersion(), title ? text : current.title(),
+                                title ? metadata : new Metadata(text, metadata.cover(), metadata.articleType(), metadata.coverAttachmentId()))
+                        .map(receipt -> applied(target, receipt.value()));
+            });
+        }
+        return Mono.fromCallable(() -> adoptionDocument(input, proposal, canonical, text)).subscribeOn(Schedulers.boundedElastic()).flatMap(document -> {
+            if (input.destination() == Destination.PRIVATE_DRAFT) {
+                return revisions.createDraft(auth, meta, target, editorInstance(input), base.articleVersion(), base.revisionNo(), document)
+                        .map(receipt -> appliedDraft(target, receipt.value()));
+            }
+            if (base.draftId() != null) {
+                var sync = new SyncDraft(meta, target.scope(), target.articleId(), base.draftId(), editorInstance(input), base.draftRevision(),
+                        base.articleVersion(), base.revisionNo(), document);
+                return revisions.syncDraft(auth, sync).flatMap(receipt -> {
+                    if (input.destination() == Destination.EDITOR) return Mono.just(appliedDraft(target, receipt.value()));
+                    var commit = new CommandMeta(ContentDigests.key("commit", meta.operationKey()), meta.traceId());
+                    return revisions.commitDraft(auth, commit, target, base.draftId(), receipt.value().draftRevision(), base.articleVersion())
+                            .map(written -> applied(target, written.value()));
+                });
+            }
+            return adoptionMetadata(target, base.revisionNo()).flatMap(current -> revisions.save(auth, new Save(meta, target.scope(), target.articleId(),
+                            base.articleVersion(), SaveReason.MANUAL_SAVE, current.title(), document)).map(written -> applied(target, written.value())));
+        });
+    }
+
+    private Mono<ArticleJdbcStore.MetadataSnapshot> adoptionMetadata(Target target, long revision) {
+        return targetSql(target, """
+                        SELECT d.title, r.metadata_snapshot FROM arte_article_document d JOIN arte_article_revision r
+                          ON d.tenant_id = r.tenant_id AND d.workspace_id = r.workspace_id AND d.id = r.article_id
+                        WHERE r.tenant_id = :tenant AND r.workspace_id = :space AND r.article_id = :article AND r.revision_no = :revision
+                        FOR UPDATE
+                        """).bind("revision", revision)
+                .map((row, metadata) -> Tuples.of(row.get("title", String.class), row.get("metadata_snapshot", String.class))).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).publishOn(Schedulers.boundedElastic())
+                .map(row -> new ArticleJdbcStore.MetadataSnapshot(row.getT1(), ArticleJdbcStore.readRevisionMetadata(row.getT2()).metadata()));
+    }
+
+    private Mono<String> adoptedDigest(Applied written, String subject) {
+        var target = written.target();
+        var digest = written.draftId() == null ? targetSql(target, """
+                SELECT content_digest FROM arte_article_revision
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
+                """).bind("revision", written.revision()).mapValue(String.class).one() : targetSql(target, """
+                SELECT canonical_json FROM arte_article_draft
+                WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND id = :draft AND subject_id = :subject
+                """).bind("draft", written.draftId()).bind("subject", subject).mapValue(String.class).one()
+                .publishOn(Schedulers.boundedElastic()).map(ContentDigests::sha256);
+        return digest.switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
+    }
+
+    private static Applied applied(Target target, SaveReceipt receipt) {
+        return new Applied(target, receipt.articleVersion(), receipt.revisionNo(), null, null);
+    }
+
+    private static Applied appliedDraft(Target target, com.arte.article.contract.ArticleWriting.DraftReceipt receipt) {
+        return new Applied(target, receipt.baseArticleVersion(), receipt.baseRevision(), receipt.draftId(), receipt.draftRevision());
+    }
+
+    @Override
     public Mono<Void> requireLinked(TrustedActor actor, ArticleChatProposal.Locate locate) {
         return read(actor, locate.target(), (principal, snapshot) -> requireLinked(principal.subjectId(), locate, false));
     }
@@ -356,11 +557,14 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     private Mono<Boolean> mayPropagate(Principal principal, WorkspaceSnapshot snapshot, Target target, ChatResultEvidenceService.Evidence evidence) {
         if (evidence.sources().isEmpty()) return Mono.just(true);
         if (!sameArticleFormalSources(target, evidence)) return Mono.just(false);
+        return unrestricted(target).flatMap(mode -> mode ? mayActOnArticle(principal, snapshot, target, ARTICLE_EXPORT) : Mono.just(false));
+    }
+
+    private Mono<Boolean> unrestricted(Target target) {
         return targetSql(target, """
                         SELECT access_restriction_mode FROM arte_article_document
                         WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
-                        """).mapValue(String.class).one().filter("UNRESTRICTED"::equals)
-                .flatMap(mode -> mayActOnArticle(principal, snapshot, target, ARTICLE_EXPORT)).defaultIfEmpty(false);
+                        """).mapValue(String.class).one().map("UNRESTRICTED"::equals).defaultIfEmpty(false);
     }
 
     private Mono<Boolean> mayActOnArticle(Principal principal, WorkspaceSnapshot snapshot, Target target, Action action) {
@@ -425,16 +629,20 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
             var saved = new SectionSummary(input.headingId(), input.base().revisionNo(), sectionDigest, summary, false);
             var receipt = new CommandReceipt<>(ids.nextId(), CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
                     saved, saved.revisionNo(), now, PlatformTimes.notBefore(clock, now));
-            return targetSql(target, """
-                    INSERT INTO arte_article_section_summary (article_id, tenant_id, workspace_id, heading_id, revision_no, section_digest, summary, updated_at)
-                    VALUES (:article, :tenant, :space, :heading, :revision, :digest, :summary, :now)
-                    ON DUPLICATE KEY UPDATE section_digest = :digest, summary = :summary, updated_at = :now
-                    """).bind("heading", saved.headingId()).bind("revision", saved.revisionNo())
-                    .bind("digest", sectionDigest).bind("summary", summary).bind("now", now).then()
+            return writeSection(target, saved, now)
                     .then(receipts.insertIfAbsent(new StoredCommandReceipt(identity, digest, SECTION_SCHEMA, receipt, 0)))
                     .filter(Boolean::booleanValue).switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, meta.traceId())))
                     .thenReturn(receipt);
         });
+    }
+
+    private Mono<Void> writeSection(Target target, SectionSummary saved, Instant now) {
+        return targetSql(target, """
+                INSERT INTO arte_article_section_summary (article_id, tenant_id, workspace_id, heading_id, revision_no, section_digest, summary, updated_at)
+                VALUES (:article, :tenant, :space, :heading, :revision, :digest, :summary, :now)
+                ON DUPLICATE KEY UPDATE section_digest = :digest, summary = :summary, updated_at = :now
+                """).bind("heading", saved.headingId()).bind("revision", saved.revisionNo())
+                .bind("digest", saved.sectionDigest()).bind("summary", saved.summary()).bind("now", now).then();
     }
 
     private static Mono<CommandReceipt<SectionSummary>> replaySection(StoredCommandReceipt stored, String digest, CommandMeta meta) {

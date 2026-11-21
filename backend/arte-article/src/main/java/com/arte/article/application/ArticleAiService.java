@@ -932,7 +932,7 @@ public final class ArticleAiService {
      * @param row 与当前业务对象对应的持久化记录
      * @param context 操作使用的可信上下文
      */
-    record Evidence(Proposal proposal, Row row, ExecutionContext context) {
+    public record Evidence(Proposal proposal, Row row, ExecutionContext context) {
     }
 
     public Mono<Proposal> proposal(TrustedActor actor, Authentication auth, Target target, String id) {

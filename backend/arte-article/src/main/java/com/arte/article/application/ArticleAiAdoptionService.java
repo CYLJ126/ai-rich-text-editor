@@ -77,6 +77,9 @@ public final class ArticleAiAdoptionService {
 
         Mono<ArticleChatProposal.Preview> previewChat(TrustedActor actor, ArticleChatProposal.Prepare input, ChatResultEvidenceService.Evidence evidence);
 
+        Mono<CommandReceipt<Adopted>> applyAdoption(TrustedActor actor, Authentication authentication, Apply input, CommandMeta meta,
+                                                    ArticleAiService.Evidence evidence);
+
         Mono<Optional<SectionSummary>> section(TrustedActor actor, Target target, Base base, String heading);
 
         Mono<CommandReceipt<SectionSummary>> saveSection(TrustedActor actor, SaveSection input, CommandMeta meta);
@@ -129,7 +132,8 @@ public final class ArticleAiAdoptionService {
             }
             return Mono.just(checkedReceipt(actor, input.target(), previous));
         }).switchIfEmpty(Mono.defer(() -> ai.evidence(actor, auth, input.target(), input.invocationId())
-                .flatMap(evidence -> database(() -> apply(actor, input, meta, evidence)))));
+                .flatMap(evidence -> reactiveAdoptions == null ? database(() -> apply(actor, input, meta, evidence))
+                        : reactiveAdoptions.applyAdoption(actor, auth, input, meta, evidence))));
     }
 
     public Mono<CommandReceipt<Adopted>> undo(TrustedActor actor, Undo input) {
@@ -443,25 +447,9 @@ public final class ArticleAiAdoptionService {
 
     private CommandReceipt<Adopted> apply(TrustedActor actor, Apply input, CommandMeta meta, ArticleAiService.Evidence evidence) {
         ArticleAiService.Proposal proposal = evidence.proposal();
-        if (input.translationPlacement() != null && (proposal.task() != Task.TRANSLATE
-                || input.destination() != Destination.EDITOR || proposal.selection().range() == null)) {
-            throw new IllegalArgumentException("Translation placement requires an editor translation with a fixed range");
-        }
-        if (proposal.resultStatus() != null
-                && (proposal.resultStatus() != Status.VALID
-                && (proposal.rawResult() == null || input.edited() == null))) {
-            throw new ArticleFailure(AI_PROPOSAL_NOT_READY);
-        }
-        if (proposal.resultDigest() == null || !proposal.resultDigest().equals(input.resultDigest())) {
-            throw new ArticleFailure(SOURCE_CHANGED);
-        }
-        String text = selectedText(input, proposal);
+        String text = adoptionText(input, proposal);
         Target target = input.target();
-        List<ResourceVersionRef> refs = proposal.sources().stream().map(source -> source.resource()).distinct().toList();
-        if (!refs.isEmpty() && input.destination() == Destination.EXISTING_ARTICLE
-                || refs.stream().anyMatch(ref -> !target.articleId().equals(ref.resourceId()) || !sources.resourceType().equals(ref.resourceType()))) {
-            throw new ArticleFailure(PROPAGATION_DENIED);
-        }
+        List<ResourceVersionRef> refs = adoptionReferences(input, proposal);
         List<AccessRequest> gates = new ArrayList<>();
         gates.add(read(target));
         if (input.destination() == Destination.NEW_ARTICLE) {
@@ -491,17 +479,42 @@ public final class ArticleAiAdoptionService {
                     }
                     Applied written = write(actor, input, proposal, evidence.row().plan().target(), text,
                             new CommandMeta(ContentDigests.key("article-ai-adoption-write", operation), meta.traceId()));
-                    var continuation = evidence.row().plan().prepared() != null && proposal.task() == Task.CONTINUE
-                            && input.destination() == Destination.EDITOR
-                            ? continuationChange(proposal, text) : null;
-                    Adopted result = new Adopted(proposal.invocationId(), proposal.resultVersion(), proposal.resultDigest(),
-                            ContentDigests.sha256(text), documentDigest(actor, written), input.edited() != null, input.destination(), target, written.target(),
-                            written.articleVersion(), written.revision(), written.draftId(), written.draftRevision(),
-                            proposal.sources(), proposal.resultStatus() == Status.INVALID_OUTPUT ? "MANUAL_EXTRACTION" : "COPY_APPROVED",
-                            continuation);
+                    Adopted result = adoptionResult(input, evidence, written, text, documentDigest(actor, written));
                     return new DefaultCommandExecutor.Result<>(result,
                             written.draftRevision() == null ? written.articleVersion() : written.draftRevision());
                 })));
+    }
+
+    public static String adoptionText(Apply input, ArticleAiService.Proposal proposal) {
+        if (input.translationPlacement() != null && (proposal.task() != Task.TRANSLATE
+                || input.destination() != Destination.EDITOR || proposal.selection().range() == null)) {
+            throw new IllegalArgumentException("Translation placement requires an editor translation with a fixed range");
+        }
+        if (proposal.resultStatus() != null && proposal.resultStatus() != Status.VALID
+                && (proposal.rawResult() == null || input.edited() == null)) throw new ArticleFailure(AI_PROPOSAL_NOT_READY);
+        if (proposal.resultDigest() == null || !proposal.resultDigest().equals(input.resultDigest())) {
+            throw new ArticleFailure(SOURCE_CHANGED);
+        }
+        return selectedText(input, proposal);
+    }
+
+    public static List<ResourceVersionRef> adoptionReferences(Apply input, ArticleAiService.Proposal proposal) {
+        var refs = proposal.sources().stream().map(source -> source.resource()).distinct().toList();
+        if (!refs.isEmpty() && input.destination() == Destination.EXISTING_ARTICLE
+                || refs.stream().anyMatch(ref -> !input.target().articleId().equals(ref.resourceId()) || !"article".equals(ref.resourceType()))) {
+            throw new ArticleFailure(PROPAGATION_DENIED);
+        }
+        return refs;
+    }
+
+    public static Adopted adoptionResult(Apply input, ArticleAiService.Evidence evidence, Applied written, String text, String documentDigest) {
+        var proposal = evidence.proposal();
+        var continuation = evidence.row().plan().prepared() != null && proposal.task() == Task.CONTINUE
+                && input.destination() == Destination.EDITOR ? continuationChange(proposal, text) : null;
+        return new Adopted(proposal.invocationId(), proposal.resultVersion(), proposal.resultDigest(), ContentDigests.sha256(text),
+                documentDigest, input.edited() != null, input.destination(), input.target(), written.target(), written.articleVersion(),
+                written.revision(), written.draftId(), written.draftRevision(), proposal.sources(),
+                proposal.resultStatus() == Status.INVALID_OUTPUT ? "MANUAL_EXTRACTION" : "COPY_APPROVED", continuation);
     }
 
     private static String selectedText(Apply input, ArticleAiService.Proposal proposal) {
@@ -536,7 +549,7 @@ public final class ArticleAiAdoptionService {
      * @param draftId        私有草稿标识
      * @param draftRevision  私有草稿修订号
      */
-    private record Applied(Target target, long articleVersion, long revision, String draftId, Long draftRevision) {
+    public record Applied(Target target, long articleVersion, long revision, String draftId, Long draftRevision) {
     }
 
     private Applied write(TrustedActor actor, Apply input, ArticleAiService.Proposal proposal, ResourceVersionRef fixed, String text, CommandMeta meta) {
@@ -575,15 +588,7 @@ public final class ArticleAiAdoptionService {
                             existing.coverAttachmentId())).value();
             return new Applied(target, summary.articleVersion(), summary.revisionNo(), null, null);
         }
-        Range range = proposal.task() != null && proposal.task().editsRange() ? proposal.selection().range() : null;
-        DocumentInput document = validated(input.translationPlacement() != null
-                ? ArticleAiDocument.translate(canonical, range, input.translationPlacement(), text)
-                : proposal.task() != null && proposal.task().insertsAtCursor()
-                ? ArticleAiDocument.insertAtCursor(canonical, proposal.selection().insertion(), proposal.task() == Task.INLINE_COMPLETE, text)
-                : proposal.task() == Task.OUTLINE && proposal.resultStatus() != null
-                ? ArticleAiDocument.insertOutline(canonical, proposal.selection(), text)
-                : range == null ? ArticleAiDocument.append(canonical, text)
-                : ArticleAiDocument.replace(canonical, range, proposal.task() == Task.CONTINUE, text));
+        DocumentInput document = validated(adoptionDocument(input, proposal, canonical, text));
         if (input.destination() == Destination.PRIVATE_DRAFT) {
             ArticleWriting.DraftReceipt receipt = writing.createDraft(actor, meta, target, editorInstance(input), base.articleVersion(), base.revisionNo(), document).value();
             return new Applied(target, receipt.baseArticleVersion(), receipt.baseRevision(), receipt.draftId(), receipt.draftRevision());
@@ -603,6 +608,26 @@ public final class ArticleAiAdoptionService {
         return new Applied(target, formal.articleVersion(), formal.revisionNo(), null, null);
     }
 
+    public static DocumentInput adoptionDocument(Apply input, ArticleAiService.Proposal proposal, String canonical, String text) {
+        Range range = proposal.task() != null && proposal.task().editsRange() ? proposal.selection().range() : null;
+        return input.translationPlacement() != null
+                ? ArticleAiDocument.translate(canonical, range, input.translationPlacement(), text)
+                : proposal.task() != null && proposal.task().insertsAtCursor()
+                ? ArticleAiDocument.insertAtCursor(canonical, proposal.selection().insertion(), proposal.task() == Task.INLINE_COMPLETE, text)
+                : proposal.task() == Task.OUTLINE && proposal.resultStatus() != null
+                ? ArticleAiDocument.insertOutline(canonical, proposal.selection(), text)
+                : range == null ? ArticleAiDocument.append(canonical, text)
+                : ArticleAiDocument.replace(canonical, range, proposal.task() == Task.CONTINUE, text);
+    }
+
+    public static DocumentInput newAdoptionDocument(String text) {
+        return ArticleAiDocument.fresh(text);
+    }
+
+    public static DocumentInput appendAdoptionDocument(String canonical, String text) {
+        return ArticleAiDocument.append(canonical, text);
+    }
+
     private String documentDigest(TrustedActor actor, Applied written) {
         if (written.draftId() != null) {
             return articles.draft(written.target(), written.draftId(), subject(actor), true)
@@ -616,7 +641,7 @@ public final class ArticleAiAdoptionService {
         return new DocumentInput(document.schemaVersion(), codec.validate(document).json());
     }
 
-    private static String editorInstance(Apply input) {
+    public static String editorInstance(Apply input) {
         if (input.editorInstance() == null) {
             throw new IllegalArgumentException("Editor instance required for draft");
         }

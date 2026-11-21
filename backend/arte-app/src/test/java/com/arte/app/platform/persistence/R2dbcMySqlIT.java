@@ -190,6 +190,7 @@ import com.arte.article.contract.ArticleAi;
 import com.arte.article.contract.ArticleChatProposal;
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleAiAdoptionService;
+import com.arte.article.application.ArticleAiService;
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleRevisionCommitted;
@@ -5077,7 +5078,7 @@ class R2dbcMySqlIT {
                 json, () -> UUID.randomUUID().toString(), clock, false, context.getBean(PublicOutboxStore.class), codec, articles);
         beans.addBean("writingSettings", settings);
         var sectionReceipts = new R2dbcCommandReceiptStore(db, transactions, json);
-        var operations = new R2dbcArticleAiOperations(db, transactions, identities, json, sources, sectionReceipts, () -> UUID.randomUUID().toString(), clock, true,
+        var operations = new R2dbcArticleAiOperations(db, transactions, identities, json, sources, articles, sectionReceipts, () -> UUID.randomUUID().toString(), clock, true,
                 beans.getBeanProvider(R2dbcArticleWritingSettingsCommands.class));
         var auth = authentication(actorCreatedAt, "user:list");
         var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
@@ -5186,7 +5187,7 @@ class R2dbcMySqlIT {
             String collectionId = collectionTarget.resourceId();
             var none = new ArticleAi.Selection(ArticleAi.Material.NONE, null, null, false, false, null);
             var v0 = new ArticleAi.CollectionInput(collectionId, 0);
-            var disabledCollections = new R2dbcArticleAiOperations(db, transactions, identities, json, sources, sectionReceipts, () -> UUID.randomUUID().toString(), clock, false,
+            var disabledCollections = new R2dbcArticleAiOperations(db, transactions, identities, json, sources, articles, sectionReceipts, () -> UUID.randomUUID().toString(), clock, false,
                     beans.getBeanProvider(R2dbcArticleWritingSettingsCommands.class));
             assertEquals(ArticleErrorCode.CAPABILITY_NOT_READY, assertThrows(ArticleFailure.class, () ->
                     disabledCollections.selectionInputs(actor, target, none, conversation, v0, List.of(), false, false).block(DEADLINE)).code());
@@ -5215,6 +5216,7 @@ class R2dbcMySqlIT {
             verifyLinkedArticleConversation(actor, target, operations, now);
             verifyArticleSectionSummary(actor, auth, target, articles, operations);
             verifyArticleAdoptionReceipts(actor, auth, target, articles, operations, sectionReceipts, now);
+            verifyArticleAdoptionWrites(actor, auth, target, operations, now);
         } finally {
             var preparationKeys = preparationKey == null ? List.of(sourceKey, expiredKey) : List.of(sourceKey, expiredKey, preparationKey);
             db.sql("DELETE FROM arte_article_ai_preparation WHERE id IN (:ids)").bind("ids", preparationKeys).then().block(DEADLINE);
@@ -5295,6 +5297,58 @@ class R2dbcMySqlIT {
         assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
                 () -> operations.adoptionReceipt(actor, target, ArticleAiAdoptionService.CHAT_COMMAND, key).block(DEADLINE)).getCode());
         assertNull(operations.adoptionReceipt(actor, target, ArticleAiAdoptionService.COMMAND, key + "-absent").block(DEADLINE));
+    }
+
+    private void verifyArticleAdoptionWrites(TrustedActor actor, Authentication auth, ArticleWriting.Target target,
+                                             R2dbcArticleAiOperations operations, Instant now) {
+        var base = new ArticleAi.Base(2, 2, null, null);
+        var selection = new ArticleAi.Selection(ArticleAi.Material.RANGE, base, new ArticleAi.Range("p1", 0, 2), false, false, null);
+        String text = "清楚";
+        String invocation = RUN + "-adoption-invocation";
+        String resultDigest = ContentDigests.sha256(text);
+        String fixedDigest = db.sql("SELECT content_digest FROM arte_article_revision WHERE article_id = :id AND revision_no = 2")
+                .bind("id", target.articleId()).mapValue(String.class).one().block(DEADLINE);
+        var fixed = new ResourceVersionRef("article", target.articleId(), "2", null, "p1:0:2", fixedDigest);
+        var request = new ArticleAi.Submit(target, null, null, ArticleAi.Task.REWRITE, "", selection, List.of(),
+                new DefinitionRef("capability", "generation", "1"), new DefinitionRef("binding", "fixture", "1"),
+                "fixture-budget", 128L, new GenerationOptions(32, null, null, List.of()), 30);
+        Instant deadline = now.plusSeconds(3600);
+        var plan = new ArticleAiStore.Plan(request, fixed, List.of(), CanonicalJson.digest(request), invocation, deadline);
+        var row = new ArticleAiStore.Row(RUN + "-adoption-request", plan.requestDigest(), plan, invocation, now);
+        var principal = ExecutionPrincipal.from(actor.principal(), ACTOR);
+        var authorization = new ExecutionAuthorization(principal, target.scope().tenantId(), target.scope().workspaceId(), Set.of("ai:invoke"), RUN);
+        var context = new ExecutionContext(RUN + "-adoption-context", RUN, authorization, deadline, null, null, RUN, RUN);
+        var proposal = new ArticleAiService.Proposal(invocation, 1, resultDigest, text, "章节", selection, ArticleAi.Task.REWRITE, List.of(), List.of(), null);
+        var evidence = new ArticleAiService.Evidence(proposal, row, context);
+
+        var draft = new ArticleAi.Apply(target, invocation, resultDigest, ArticleAi.Destination.PRIVATE_DRAFT, null, null, RUN + "-adoption-editor", null, null);
+        var draftReceipt = operations.applyAdoption(actor, auth, draft, new CommandMeta(RUN + "-adoption-draft", RUN), evidence).block(DEADLINE);
+        assertNotNull(draftReceipt.value().draftId());
+        assertEquals(2L, draftReceipt.value().revisionNo());
+        assertNotEquals(fixedDigest, draftReceipt.value().appliedDocumentDigest());
+
+        var formal = new ArticleAi.Apply(target, invocation, resultDigest, ArticleAi.Destination.FORMAL, null, null, null, null, null);
+        var formalMeta = new CommandMeta(RUN + "-adoption-formal", RUN);
+        var version = db.sql("SELECT current_revision FROM arte_article_document WHERE id = :id").bind("id", target.articleId()).mapValue(Long.class).one();
+        var rollback = new IllegalStateException("article adoption rollback");
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                operations.applyAdoption(actor, auth, formal, formalMeta, evidence).then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+        assertEquals(2L, version.block(DEADLINE));
+        var saved = operations.applyAdoption(actor, auth, formal, formalMeta, evidence).block(DEADLINE);
+        assertEquals(3L, saved.value().revisionNo());
+        assertEquals(draftReceipt.value().appliedDocumentDigest(), saved.value().appliedDocumentDigest());
+        assertEquals(3L, version.block(DEADLINE));
+        assertEquals(CommandDeliveryEnum.REPLAYED, operations.applyAdoption(actor, auth, formal, formalMeta, evidence).block(DEADLINE).delivery());
+
+        var copy = new ArticleAi.Apply(target, invocation, resultDigest, ArticleAi.Destination.NEW_ARTICLE, null, "采纳为新文", null, null, null);
+        var created = operations.applyAdoption(actor, auth, copy, new CommandMeta(RUN + "-adoption-create", RUN), evidence).block(DEADLINE).value();
+        assertNotEquals(target.articleId(), created.target().articleId());
+        assertEquals(1L, created.revisionNo());
+        var append = new ArticleAi.Apply(target, invocation, resultDigest, ArticleAi.Destination.EXISTING_ARTICLE, null, null, null,
+                created.target(), new ArticleAi.Base(1, 1, null, null));
+        var appended = operations.applyAdoption(actor, auth, append, new CommandMeta(RUN + "-adoption-append", RUN), evidence).block(DEADLINE).value();
+        assertEquals(created.target(), appended.target());
+        assertEquals(2L, appended.revisionNo());
     }
 
     private void verifyArticleChatProposal(TrustedActor actor, ArticleWriting.Target target, R2dbcArticleAiOperations operations,
