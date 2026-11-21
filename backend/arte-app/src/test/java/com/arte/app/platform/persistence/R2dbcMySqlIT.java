@@ -10625,7 +10625,7 @@ class R2dbcMySqlIT {
         var candidate = new Invocation(request, "1".repeat(64), link, snapshot.snapshotId(), null, Invocation.State.ACCEPTED, 0, null, null, null, now, now);
         var authorization = new AdmissionAuthorization((name, tenant, workspace, scopes) -> Mono.just(actor.authorization()),
                 Clock.systemUTC(), org.mockito.Mockito.mock(AiControlConfigurationSource.class), Schedulers.immediate(), null);
-        var conversations = new DefaultConversationService(null, authorization, Clock.systemUTC()).states(states);
+        var conversations = new DefaultConversationService(states, authorization, Clock.systemUTC());
         var receipts = new DefaultExecutionReceiptService(authorization, conversations, store);
         var receiptQuery = new ExecutionReceiptService.Query(capability, action, chat ? conversation.conversationId() : null,
                 actor.idempotencyKey(), candidate.requestDigest());

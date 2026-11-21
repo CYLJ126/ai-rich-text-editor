@@ -17,10 +17,9 @@ import com.arte.ainew.spi.persistence.ConversationStateStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.PageParam;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
-import com.arte.core.utils.MybatisPages;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -43,35 +42,28 @@ import java.util.UUID;
 @Slf4j
 public final class DefaultConversationService implements ConversationService {
 
-    private final AdmissionCatalogStore admissionCatalogStore;
-    private ConversationStateStore states;
+    private final ConversationStateStore states;
     private final AdmissionAuthorization authorization;
     private final Clock clock;
     private final ConversationArchiveReader archives;
     private final com.arte.ainew.spi.assistant.AssistantContextAccess assistants;
 
-    public DefaultConversationService(AdmissionCatalogStore admissionCatalogStore, AdmissionAuthorization authorization, Clock clock) {
-        this(admissionCatalogStore, authorization, clock, null);
+    public DefaultConversationService(ConversationStateStore states, AdmissionAuthorization authorization, Clock clock) {
+        this(states, authorization, clock, null);
     }
 
-    public DefaultConversationService(AdmissionCatalogStore admissionCatalogStore, AdmissionAuthorization authorization, Clock clock,
+    public DefaultConversationService(ConversationStateStore states, AdmissionAuthorization authorization, Clock clock,
                                       ConversationArchiveReader archives) {
-        this(admissionCatalogStore, authorization, clock, archives, null);
+        this(states, authorization, clock, archives, null);
     }
 
-    public DefaultConversationService(AdmissionCatalogStore admissionCatalogStore, AdmissionAuthorization authorization, Clock clock,
+    public DefaultConversationService(ConversationStateStore states, AdmissionAuthorization authorization, Clock clock,
                                       ConversationArchiveReader archives, com.arte.ainew.spi.assistant.AssistantContextAccess assistants) {
         this.assistants = assistants;
-        this.admissionCatalogStore = admissionCatalogStore;
-        this.states = admissionCatalogStore;
+        this.states = java.util.Objects.requireNonNull(states);
         this.authorization = authorization;
         this.clock = clock;
         this.archives = archives;
-    }
-
-    public DefaultConversationService states(ConversationStateStore states) {
-        this.states = java.util.Objects.requireNonNull(states);
-        return this;
     }
 
     @Override
@@ -122,7 +114,7 @@ public final class DefaultConversationService implements ConversationService {
                     ? states.createLinkedConversation(conversation, current.idempotencyKey(), digest, () ->
                     authorization.requireInReactiveTransaction(current, AdmissionAuthorization.CONVERSATION), initializeReactive)
                     : initialize != null
-                    ? admissionCatalogStore.createConversationOnce(conversation, current.idempotencyKey(), digest, () ->
+                    ? legacyCreation().createConversationOnce(conversation, current.idempotencyKey(), digest, () ->
                     authorization.requireInCurrentTransaction(current, AdmissionAuthorization.CONVERSATION), initialize)
                     : profile == null && selections.isEmpty()
                     ? states.createConversationOnce(conversation, current.idempotencyKey(), digest)
@@ -149,10 +141,15 @@ public final class DefaultConversationService implements ConversationService {
                             .then(profile == null ? Mono.empty() : Mono.defer(() -> assistants.requireNewConversationReactive(current, profile)))
                             .then(authorization.resourceContexts().requireInReactiveTransaction(resources, Purpose.CONVERSATION, current)));
         }
-        return admissionCatalogStore.createConversationOnce(conversation, current.idempotencyKey(), digest, () -> {
+        return legacyCreation().createConversationOnce(conversation, current.idempotencyKey(), digest, () -> {
             if (profile != null) assistants.requireNewConversation(current, profile);
             authorization.resourceContexts().requireInCurrentTransaction(resources, Purpose.CONVERSATION, current);
         });
+    }
+
+    private AdmissionCatalogStore legacyCreation() {
+        if (states instanceof AdmissionCatalogStore catalog) return catalog;
+        throw new AdmissionException(ResultCodeEnum.AI_CONVERSATION_CONFIGURATION_NOT_SUPPORTED);
     }
 
     @Override
@@ -248,8 +245,8 @@ public final class DefaultConversationService implements ConversationService {
     @Override
     public Mono<ConversationPage<Conversation>> list(PageParam page, ExecutionContext context) {
         return observe(authorization.require(context, AdmissionAuthorization.CONVERSATION).flatMap(current -> {
-            Page<Conversation> pagination = MybatisPages.from(page);
-            return states.listConversations(ExecutionOwners.from(current), pagination.getCurrent(), pagination.getSize())
+            var pagination = pageQuery(page);
+            return states.listConversations(ExecutionOwners.from(current), pagination.current(), pagination.size())
                     .flatMap(result -> Flux.fromIterable(result.records()).concatMap(conversation ->
                                     authorization.resourceContexts().authorizeReferences(conversation.resources(), Purpose.REPLAY, current)
                                             .thenReturn(conversation)
@@ -263,9 +260,9 @@ public final class DefaultConversationService implements ConversationService {
         return observe(authorization.require(context, AdmissionAuthorization.CONVERSATION).flatMap(current -> {
             ContractChecks.id(conversationId, "conversationId");
             ContractChecks.range(expectedVersion, "expectedVersion", 0, Long.MAX_VALUE);
-            Page<Conversation> pagination = MybatisPages.from(page);
+            var pagination = pageQuery(page);
             return states.listTurns(ExecutionOwners.from(current), conversationId, expectedVersion,
-                    pagination.getCurrent(), pagination.getSize()).map(outcome -> {
+                    pagination.current(), pagination.size()).map(outcome -> {
                 if (!outcome.successful()) {
                     if (outcome.code() == com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND) {
                         throw new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND);
@@ -275,6 +272,16 @@ public final class DefaultConversationService implements ConversationService {
                 return outcome.value();
             });
         }), context, "queryTurnsOfConversation", conversationId, page, expectedVersion);
+    }
+
+    private static PageQuery pageQuery(PageParam page) {
+        if (page == null || page.getCurrent() == null || page.getSize() == null)
+            throw new IllegalArgumentException("分页参数不能为空");
+        try {
+            return new PageQuery(page.getCurrent(), page.getSize());
+        } catch (ArithmeticException overflow) {
+            throw new IllegalArgumentException("分页偏移量超出允许范围", overflow);
+        }
     }
 
     private <T> Mono<T> observe(Mono<T> source, ExecutionContext context, String operation,

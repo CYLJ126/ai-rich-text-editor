@@ -148,6 +148,7 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
 
     @Override
     public void requireForAdoption(Evidence expected, ExecutionContext current) {
+        if (executions == null || payloads == null) throw unavailable();
         authorization.requireInCurrentTransaction(current, AdmissionAuthorization.READ);
         authorization.requireInCurrentTransaction(current, AdmissionAuthorization.CONVERSATION);
         var query = expected.query();

@@ -36,6 +36,7 @@ import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ConversationStateStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
@@ -369,11 +370,11 @@ public class NewAiAdmissionConfiguration {
      * 使用新会话存储；助手适配启用后可选用固定 ChatProfile。
      */
     @Bean("newAiConversationService")
-    ConversationService conversationService(MybatisExecutionPersistence store, ConversationStateStore states,
+    ConversationService conversationService(ConversationStateStore states,
                                             AdmissionAuthorization authorization, @Qualifier("newAiClock") Clock clock,
                                             ObjectProvider<ConversationArchiveReader> archives,
                                             ObjectProvider<com.arte.ainew.spi.assistant.AssistantContextAccess> assistants) {
-        return new DefaultConversationService(store, authorization, clock, archives.getIfAvailable(), assistants.getIfAvailable()).states(states);
+        return new DefaultConversationService(states, authorization, clock, archives.getIfAvailable(), assistants.getIfAvailable());
     }
 
     /**
@@ -384,14 +385,15 @@ public class NewAiAdmissionConfiguration {
     TextContextService contextService(AdmissionAuthorization authorization, BindingManager bindings,
                                   ContextSnapshotReader snapshots, ExecutionResultStore results,
                                   NewAiProperties properties, @Qualifier("newAiClock") Clock clock,
-                                  ConversationService conversations, MybatisExecutionPersistence executions, ExecutionLookupStore lookups,
+                                  ConversationService conversations, ObjectProvider<ExecutionStore> executions, ExecutionLookupStore lookups,
                                       ObjectProvider<GenerationAdmissionStore> admissions,
                                       ObjectProvider<ToolChatRunStore> runs, AiExecutionPolicyProvider policies,
                                       ObjectProvider<com.arte.ainew.spi.assistant.AssistantContextAccess> assistants,
                                       com.arte.ainew.api.entry.ChatResultEvidenceService chatResults) {
-        return new TextContextService(authorization, bindings, snapshots, properties.limits(), clock,
-                new ChatHistoryLoader(conversations, authorization, executions, snapshots, results, runs.getIfAvailable())
-                        .executionReads(lookups, admissions.getIfAvailable()), policies)
+        var admission = admissions.getIfAvailable();
+        var history = new ChatHistoryLoader(conversations, authorization, admission == null ? executions.getObject() : null,
+                snapshots, results, runs.getIfAvailable()).executionReads(lookups, admission);
+        return new TextContextService(authorization, bindings, snapshots, properties.limits(), clock, history, policies)
                 .assistants(assistants.getIfAvailable()).chatResults(chatResults);
     }
 
@@ -442,22 +444,27 @@ public class NewAiAdmissionConfiguration {
 
     @Bean
     com.arte.ainew.api.entry.ChatResultEvidenceService chatResultEvidenceService(ConversationService conversations,
-                                                                                 AdmissionAuthorization authorization, MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads,
+                                                                                 AdmissionAuthorization authorization,
+                                                                                 ObjectProvider<MybatisExecutionPersistence> executions,
+                                                                                 ObjectProvider<MybatisPayloadPersistence> payloads,
                                                                                  ExecutionLookupStore lookups, ContextSnapshotReader snapshots, ExecutionResultStore results,
-                                                                                 ConversationStateStore states,
+                                                                                 ConversationStateStore states, ObjectProvider<GenerationAdmissionStore> admissions,
                                                                                  ObjectProvider<ToolChatRunStore> runs,
                                                                                  ObjectProvider<com.arte.ainew.spi.conversation.ConversationContentVisibility> visibility) {
-        return new com.arte.ainew.application.entry.DefaultChatResultEvidenceService(conversations, authorization, executions,
-                payloads, runs.getIfAvailable(), visibility.getIfAvailable()).executionReads(lookups, snapshots, results).conversationStates(states);
+        boolean legacy = admissions.getIfAvailable() == null;
+        return new com.arte.ainew.application.entry.DefaultChatResultEvidenceService(conversations, authorization,
+                legacy ? executions.getObject() : null, legacy ? payloads.getObject() : null,
+                runs.getIfAvailable(), visibility.getIfAvailable()).executionReads(lookups, snapshots, results).conversationStates(states);
     }
 
     @Bean("newAiChatService")
     DefaultChatService chatService(AdmissionAuthorization authorization, ConversationService conversations, BindingManager bindings,
                             ContextService contexts, InvocationCoordinator coordinator, @Qualifier("newAiClock") Clock clock,
-                            MybatisExecutionPersistence executions, ConversationStateStore states, NewAiProperties properties,
+                            ObjectProvider<ExecutionStore> executions, ConversationStateStore states, NewAiProperties properties,
                             ExecutionLookupStore lookups, ObjectProvider<GenerationAdmissionStore> admissions) {
-        return new DefaultChatService(authorization, conversations, bindings, contexts, coordinator, clock, executions, states, properties)
-                .executionReads(lookups, admissions.getIfAvailable());
+        var admission = admissions.getIfAvailable();
+        return new DefaultChatService(authorization, conversations, bindings, contexts, coordinator, clock,
+                admission == null ? executions.getObject() : null, states, properties).executionReads(lookups, admission);
     }
 
     @Bean(initMethod = "verifySchema")
