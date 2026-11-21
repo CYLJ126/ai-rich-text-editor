@@ -164,10 +164,12 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
                     ? authorization.revalidate(request.context(), prepare)
                     : authorization.prepare(request.context(), Set.of(AdmissionAuthorization.INVOKE), false, prepare);
             if (egress != null && request.options().spendLimit() != null) {
-                permit = permit.flatMap(value -> Mono.fromCallable(() -> {
-                    requireEgress(request.options().spendLimit(), value.connection());
-                    return value;
-                }).subscribeOn(egressScheduler));
+                var limit = request.options().spendLimit();
+                permit = permit.flatMap(value -> egress.requireAllowedRevision(value.connection().endpoint(), egressScheduler,
+                                ConfigurationAiAdmissionAuthorizationGuard::egressUnavailable, ConfigurationAiAdmissionAuthorizationGuard::egressUnavailable)
+                        .filter(revision -> revision == limit.egressRevision())
+                        .switchIfEmpty(Mono.error(ConfigurationAiAdmissionAuthorizationGuard::egressUnavailable))
+                        .thenReturn(value));
             }
             if (check.snapshot() == null || check.snapshot().assistant() == null || check.boundary() == Boundary.ADMISSION) {
                 return permit;
@@ -232,6 +234,10 @@ public final class ConfigurationAiAdmissionAuthorizationGuard implements AiAdmis
                 || revision != egress.revision()) {
             throw new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
         }
+    }
+
+    private static AdmissionException egressUnavailable() {
+        return new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE);
     }
 
     public static void requireDispatchPolicy(Check check, AiEntitlement entitlement, ControlConfiguration configuration,

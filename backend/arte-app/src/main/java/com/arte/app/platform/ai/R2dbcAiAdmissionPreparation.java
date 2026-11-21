@@ -9,6 +9,9 @@ import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.pojo.control.ControlConfiguration;
 import com.arte.ainew.pojo.model.ModelPublication;
 import com.arte.ainew.pojo.model.ModelSelection;
+import com.arte.ainew.spi.auth.AiControlConfigurationSource;
+import com.arte.ainew.spi.auth.ExecutionPreparationAuthorizationResolver;
+import com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver;
 import com.arte.ainew.spi.auth.ExecutionPreparationAuthorizationResolver.Preparation;
 import com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver.Snapshot;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
@@ -31,6 +34,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 
 import java.util.HashSet;
 import java.util.List;
@@ -55,7 +59,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RECONCIL
 @Component
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "platform.identity.enabled",
         "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
-public final class R2dbcAiAdmissionPreparation {
+public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthorizationResolver, ExecutionPreparationAuthorizationResolver, AiControlConfigurationSource {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -80,6 +84,66 @@ public final class R2dbcAiAdmissionPreparation {
         this.json = json;
         this.infrastructure = infrastructure;
         this.publicationEnabled = publicationEnabled;
+    }
+
+    @Override
+    public Mono<ExecutionAuthorization> resolve(String name, String tenantId, String workspaceId, Set<String> requested) {
+        return control.resolveAuthorization(name, new Scope(tenantId, workspaceId), requested);
+    }
+
+    @Override
+    public Mono<Preparation> prepare(String name, String tenantId, String workspaceId, Set<String> requested) {
+        return prepare(name, new Scope(tenantId, workspaceId), requested);
+    }
+
+    @Override
+    public Mono<Snapshot> readSnapshot(String name, String tenantId, String workspaceId, Set<String> requested, boolean includeConfiguration) {
+        return readSnapshot(name, new Scope(tenantId, workspaceId), requested, includeConfiguration);
+    }
+
+    @Override
+    public Mono<Void> requireInReactiveTransaction(ExecutionContext context) {
+        return control.requireCurrentAuthorization(context);
+    }
+
+    @Override
+    public Mono<ControlConfiguration.Rate> historicalRateReactive(DefinitionRef reference, Scheduler legacyScheduler) {
+        return readHistoricalRate(reference);
+    }
+
+    @Override
+    public Mono<ControlConfiguration.Grant> grantReactive(ExecutionContext context, Scheduler legacyScheduler) {
+        return prepare(context).map(value -> value.configuration().grants().getFirst());
+    }
+
+    @Override
+    public Mono<ControlConfiguration> configurationReactive(ExecutionContext context, Scheduler legacyScheduler) {
+        return prepare(context).map(Preparation::configuration);
+    }
+
+    @Override
+    public Mono<PreparedConfiguration> prepareConfigurationReactive(ExecutionContext context, Scheduler legacyScheduler) {
+        return prepare(context).map(value -> new PreparedConfiguration(value.configuration(), value.catalogRevision()));
+    }
+
+    @Override
+    public Mono<PreparedConfiguration> revalidateReactive(ExecutionContext context, PreparedConfiguration prepared, Scheduler legacyScheduler) {
+        return prepareConfigurationReactive(context, legacyScheduler);
+    }
+
+    @Override
+    public ControlConfiguration definitions() {
+        throw unavailable();
+    }
+
+    @Override
+    public ControlConfiguration configuration(ExecutionContext context) {
+        throw unavailable();
+    }
+
+    @Override
+    public ControlConfiguration.Grant grant(ExecutionContext context) {
+        throw unavailable();
     }
 
     Mono<Preparation> prepare(String account, Scope scope, Set<String> requested) {
@@ -119,7 +183,7 @@ public final class R2dbcAiAdmissionPreparation {
                 ? failure : new AccessDeniedException("Workspace AI access denied", failure));
     }
 
-    Mono<ControlConfiguration.Rate> historicalRate(DefinitionRef reference) {
+    Mono<ControlConfiguration.Rate> readHistoricalRate(DefinitionRef reference) {
         reference.requireType("rate");
         return transactions.isTransactionActive().flatMap(active -> active
                 ? historicalRateInSnapshot(reference) : transactions.readOnly(() -> historicalRateInSnapshot(reference)));

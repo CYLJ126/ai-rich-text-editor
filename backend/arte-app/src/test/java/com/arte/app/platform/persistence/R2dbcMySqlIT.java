@@ -7828,13 +7828,8 @@ class R2dbcMySqlIT {
                 new R2dbcModelDispatchControl(db, transactions, identities, json, clock), governance,
                 modelBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), json,
                 new NewAiProperties(true, null, "fixture-release", null, null), true);
-        var admissionBeans = new StaticListableBeanFactory(Map.of("admission", admission));
-        var source = org.mockito.Mockito.mock(DatabaseAiControlService.class, org.mockito.Mockito.CALLS_REAL_METHODS);
-        ReflectionTestUtils.invokeMethod(source, "reactiveControl",
-                admissionBeans.getBeanProvider(R2dbcModelDispatchControl.class),
-                admissionBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcAiAdmissionPreparation.class));
-        var reactiveAuthorization = new AdmissionAuthorization(source, clock, source, Schedulers.immediate(), null);
-        var configurationReader = new com.arte.ainew.infrastructure.control.ControlConfigurationReader(source, Schedulers.immediate());
+        var reactiveAuthorization = new AdmissionAuthorization(admission, clock, admission, Schedulers.immediate(), null);
+        var configurationReader = new com.arte.ainew.infrastructure.control.ControlConfigurationReader(admission, Schedulers.immediate());
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
@@ -8189,12 +8184,8 @@ class R2dbcMySqlIT {
                 new R2dbcModelDispatchControl(db, transactions, identities, json, clock),
                 workspaceAiGovernance(json, clock, identities), modelBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class),
                 json, new NewAiProperties(true, null, "fixture-release", null, null), false);
-        var beans = new StaticListableBeanFactory(Map.of("admission", admission));
-        var source = org.mockito.Mockito.mock(DatabaseAiControlService.class, org.mockito.Mockito.CALLS_REAL_METHODS);
-        ReflectionTestUtils.invokeMethod(source, "reactiveControl", beans.getBeanProvider(R2dbcModelDispatchControl.class),
-                beans.getBeanProvider(com.arte.app.platform.ai.R2dbcAiAdmissionPreparation.class));
-        var authorization = new AdmissionAuthorization(source, clock, source, Schedulers.immediate(), null);
-        var reader = new com.arte.ainew.infrastructure.control.SourceControlReadAdapter(source, Schedulers.immediate(), authorization);
+        var authorization = new AdmissionAuthorization(admission, clock, admission, Schedulers.immediate(), null);
+        var reader = new com.arte.ainew.infrastructure.control.SourceControlReadAdapter(admission, Schedulers.immediate(), authorization);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var name = RUN + "-historical-rate";
@@ -8222,7 +8213,6 @@ class R2dbcMySqlIT {
                                 }))
                         .then(Mono.error(new IllegalStateException("historical rate fixture rollback")))).block(FIXTURE_DEADLINE));
         assertEquals("historical rate fixture rollback", rollback.getMessage());
-        org.mockito.Mockito.verify(source, org.mockito.Mockito.never()).historicalRate(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -8375,10 +8365,10 @@ class R2dbcMySqlIT {
     void modelQuoteAndTransportUseCurrentR2dbcEgressPolicy() {
         var json = new PlatformJson();
         var legacy = org.mockito.Mockito.mock(DatabaseAiControlService.class);
-        var beans = new StaticListableBeanFactory(Map.of("databaseClient", db));
+        var beans = new StaticListableBeanFactory(Map.of("databaseClient", db, "legacy", legacy));
         com.arte.ainew.infrastructure.http.HttpEgressPolicy policy = ReflectionTestUtils.invokeMethod(
                 new com.arte.app.platform.ai.WorkspaceAiGovernanceConfiguration(), "modelEgressPolicy",
-                legacy, beans.getBeanProvider(DatabaseClient.class), json);
+                beans.getBeanProvider(DatabaseAiControlService.class), beans.getBeanProvider(DatabaseClient.class), json);
         assertNotNull(policy);
         var origin = "http://127.0.0.1:39281";
         var endpoint = java.net.URI.create(origin + "/v1");

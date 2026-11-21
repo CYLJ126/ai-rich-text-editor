@@ -18,7 +18,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.r2dbc.core.DatabaseClient;
-import reactor.core.publisher.Mono;
 
 import java.net.URI;
 import java.time.Clock;
@@ -34,17 +33,24 @@ import java.time.Clock;
 public class WorkspaceAiGovernanceConfiguration {
 
     @Bean("newAiModelEgressPolicy")
-    HttpEgressPolicy modelEgressPolicy(DatabaseAiControlService control, ObjectProvider<DatabaseClient> databases, PlatformJson json) {
+    HttpEgressPolicy modelEgressPolicy(ObjectProvider<DatabaseAiControlService> controls, ObjectProvider<DatabaseClient> databases, PlatformJson json) {
         var database = databases.getIfAvailable();
+        if (database != null) {
+            return new HttpEgressPolicy(
+                    () -> { throw GenerationException.transientBeforeSend("EGRESS_POLICY_UNAVAILABLE"); },
+                    () -> { throw GenerationException.transientBeforeSend("EGRESS_POLICY_UNAVAILABLE"); },
+                    () -> R2dbcModelDispatchEligibility.egress(database, json, false)
+                            .map(policy -> new HttpEgressPolicy.Snapshot(policy.version(), policy.origins().stream().map(URI::create).toList()))
+                            .onErrorMap(failure -> GenerationException.transientBeforeSend("EGRESS_POLICY_UNAVAILABLE")));
+        }
+        var control = controls.getObject();
         return new HttpEgressPolicy(() -> {
             try {
                 return control.modelOrigins(false);
             } catch (RuntimeException failure) {
                 throw GenerationException.transientBeforeSend("EGRESS_POLICY_UNAVAILABLE");
             }
-        }, control::modelEgressRevision, database == null ? null : () -> R2dbcModelDispatchEligibility.egress(database, json, false)
-                .map(policy -> new HttpEgressPolicy.Snapshot(policy.version(), policy.origins().stream().map(URI::create).toList()))
-                .onErrorResume(failure -> Mono.error(GenerationException.transientBeforeSend("EGRESS_POLICY_UNAVAILABLE"))));
+        }, control::modelEgressRevision);
     }
 
     @Bean

@@ -49,7 +49,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import tools.jackson.core.JacksonException;
@@ -72,7 +71,6 @@ import static com.arte.core.constant.platform.PlatformActions.*;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/13 17:22 ✾
  */
-@Service
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
 @Import(WorkspaceAiGovernanceConfiguration.class)
 public class DatabaseAiControlService implements ExecutionReadAuthorizationResolver, ExecutionPreparationAuthorizationResolver, AiControlConfigurationSource {
@@ -271,7 +269,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     public Mono<ControlConfiguration.Rate> historicalRateReactive(DefinitionRef reference, Scheduler legacyScheduler) {
         var reactive = reactivePreparation();
         return reactive == null ? AiControlConfigurationSource.super.historicalRateReactive(reference, legacyScheduler)
-                : reactive.historicalRate(reference);
+                : reactive.readHistoricalRate(reference);
     }
 
     private TrustedActor actor(String name) {
