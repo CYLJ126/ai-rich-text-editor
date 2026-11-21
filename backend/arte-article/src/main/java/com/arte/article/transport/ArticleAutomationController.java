@@ -17,6 +17,7 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -27,6 +28,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import tools.jackson.databind.JsonNode;
@@ -60,6 +62,7 @@ public class ArticleAutomationController {
     private final ObjectProvider<AgentRuntime> agents;
     private final SkillRegistry skills;
     private final ArticleWritingService writing;
+    private final ArticleWritingQueries queries;
     private final ArticleAiExecutionContext contexts;
     private final ArticleActorResolver actors;
     private final Scheduler scheduler;
@@ -69,10 +72,17 @@ public class ArticleAutomationController {
     public ArticleAutomationController(WorkflowRuntime workflow, ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
                                        ArticleWritingService writing, ArticleAiExecutionContext contexts, ArticleActorResolver actors,
                                        Scheduler scheduler, ArticleAutomationDrafts drafts, String releaseRef) {
+        this(workflow, agents, skills, writing, contexts, actors, scheduler, drafts, releaseRef, null);
+    }
+
+    public ArticleAutomationController(WorkflowRuntime workflow, ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
+                                       ArticleWritingService writing, ArticleAiExecutionContext contexts, ArticleActorResolver actors,
+                                       Scheduler scheduler, ArticleAutomationDrafts drafts, String releaseRef, ArticleWritingQueries queries) {
         this.workflow = workflow;
         this.agents = agents;
         this.skills = skills;
         this.writing = writing;
+        this.queries = queries;
         this.contexts = contexts;
         this.actors = actors;
         this.scheduler = scheduler;
@@ -116,12 +126,13 @@ public class ArticleAutomationController {
         ContractChecks.range(input.timeoutSeconds(), "timeoutSeconds", 15, 3600);
         TrustedActor actor = actors.currentActor();
         return authorized(auth, actor, input.target(), true, input.timeoutSeconds(), key, context ->
-                Mono.fromSupplier(() -> new Automation.Start(input.kind(), input.skill(), fixed(actor, input.target(), input.revisionNo()),
-                                ContractChecks.list(input.sources(), "sources", 0, 8).stream()
-                                        .map(value -> fixed(actor, new Target(input.target().scope(), value.articleId()), value.revisionNo())).toList(),
+                fixed(auth, actor, input.target(), input.revisionNo()).flatMap(target ->
+                        Flux.fromIterable(ContractChecks.list(input.sources(), "sources", 0, 8))
+                                .concatMap(value -> fixed(auth, actor, new Target(input.target().scope(), value.articleId()), value.revisionNo()))
+                                .collectList().map(sources -> new Automation.Start(input.kind(), input.skill(), target, sources,
                                 input.capability(), input.binding(), input.budgetRef(), input.maxCost(), input.inputTokens(), input.outputTokens(),
-                                input.maxSteps(), input.maxSources(), input.timeoutSeconds(), input.instruction(), input.draftInstruction()))
-                        .subscribeOn(scheduler).flatMap(intent -> {
+                                input.maxSteps(), input.maxSources(), input.timeoutSeconds(), input.instruction(), input.draftInstruction())))
+                        .flatMap(intent -> {
                             if (intent.kind() == Automation.Kind.REVIEW_AGENT) {
                                 AgentRuntime agent = agents.getIfAvailable();
                                 if (agent == null) {
@@ -190,8 +201,7 @@ public class ArticleAutomationController {
                         return Mono.error(new ArticleFailure(PROPAGATION_DENIED));
                     }
                     return workflow.output(run.id(), input.step(), context).flatMap(output ->
-                            Mono.fromSupplier(() -> drafts.save(actor, input.target(), input.baseVersion(), run,
-                                    output, input.digest(), context)).subscribeOn(scheduler));
+                            drafts.saveReactive(actor, auth, input.target(), input.baseVersion(), run, output, input.digest(), context, scheduler));
                 }));
     }
 
@@ -201,9 +211,11 @@ public class ArticleAutomationController {
                 .switchIfEmpty(Mono.error(new ArticleFailure(NOT_FOUND)));
     }
 
-    private ResourceVersionRef fixed(TrustedActor actor, Target target, long revision) {
-        String canonical = writing.revision(actor, target, revision).document().canonicalJson();
-        return new ResourceVersionRef(ARTICLE.value(), target.articleId(), Long.toString(revision), null, null, ContentDigests.sha256(canonical));
+    private Mono<ResourceVersionRef> fixed(Authentication auth, TrustedActor actor, Target target, long revision) {
+        var stored = queries == null ? Mono.fromSupplier(() -> writing.revision(actor, target, revision)).subscribeOn(scheduler)
+                : queries.revision(auth, target, revision);
+        return stored.publishOn(scheduler).map(value -> new ResourceVersionRef(ARTICLE.value(), target.articleId(), Long.toString(revision),
+                null, null, ContentDigests.sha256(value.document().canonicalJson())));
     }
 
     private <T> Mono<ResultContext<T>> scoped(Authentication auth, Target target, boolean write, int timeout, String key,
@@ -213,7 +225,8 @@ public class ArticleAutomationController {
 
     private <T> Mono<ResultContext<T>> authorized(Authentication auth, TrustedActor actor, Target target, boolean write, int timeout,
                                                   String key, Function<ExecutionContext, Mono<T>> work) {
-        return Mono.fromSupplier(() -> writing.get(actor, target)).subscribeOn(scheduler)
+        var visible = queries == null ? Mono.fromSupplier(() -> writing.get(actor, target)).subscribeOn(scheduler) : queries.get(auth, target);
+        return visible
                 .flatMap(view -> contexts.prepare(auth, target, write ? Operation.AUTOMATION : Operation.ACTION_RECEIPT,
                         Duration.ofSeconds(timeout), null, releaseRef, key == null ? UUID.randomUUID().toString() : key, context -> {
                             if (!context.authorization().principal().subjectId().equals(actor.principal().subjectId())) {

@@ -4,6 +4,7 @@ import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.api.entry.ChatResultEvidenceService;
+import com.arte.ainew.pojo.automation.Automation;
 import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
@@ -18,6 +19,7 @@ import com.arte.article.application.ArticleAiService.Evidence;
 import com.arte.article.application.ArticleAiService.Proposal;
 import com.arte.article.application.ArticleAiService.ReactiveOperations;
 import com.arte.article.application.ArticleAiService.SelectionInputs;
+import com.arte.article.application.ArticleAutomationDrafts;
 import com.arte.article.contract.ArticleAi.Adopted;
 import com.arte.article.contract.ArticleAi.Apply;
 import com.arte.article.contract.ArticleAi.Base;
@@ -40,6 +42,7 @@ import com.arte.article.contract.ArticleContracts.SaveReason;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleContracts.SyncDraft;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting.DraftReceipt;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.infrastructure.ArticleAiStore;
@@ -149,7 +152,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 @Component
 @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled",
         "arte.ai-new.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
-public final class R2dbcArticleAiOperations implements ReactiveOperations, ReactiveAdoptions {
+public final class R2dbcArticleAiOperations implements ReactiveOperations, ReactiveAdoptions, ArticleAutomationDrafts.ReactiveWrite {
     private static final int COLLECTION_MEMBER_PAGE_SIZE = 100;
     private static final int COLLECTION_REFERENCE_LIMIT = 8;
     private static final String SELECT = """
@@ -573,6 +576,33 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
 
     private static Applied appliedDraft(Target target, com.arte.article.contract.ArticleWriting.DraftReceipt receipt) {
         return new Applied(target, receipt.baseArticleVersion(), receipt.baseRevision(), receipt.draftId(), receipt.draftRevision());
+    }
+
+    @Override
+    public Mono<CommandReceipt<DraftReceipt>> saveAutomationDraft(TrustedActor actor, Authentication authentication, Target target,
+                                                                   long baseVersion, String runId, ResourceVersionRef source,
+                                                                   Automation.Output output, ExecutionContext context) {
+        var authority = context.authorization();
+        if (!actor.principal().subjectId().equals(authority.principal().subjectId())
+                || !target.scope().equals(new Scope(authority.tenantId(), authority.workspaceId()))) {
+            return Mono.error(new ArticleFailure(ACCESS_DENIED));
+        }
+        long revision = Long.parseLong(source.version());
+        var meta = ArticleAutomationDrafts.draftCommand(runId, output, baseVersion);
+        return transactions.required(() -> identities.requireCurrentActor(authentication)
+                .filter(current -> current.actor().principal().equals(actor.principal()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(ACCESS_DENIED)))
+                .flatMap(current -> access.requireActions(current.actor().principal(), target, List.of(ARTICLE_READ, ARTICLE_EDIT, ARTICLE_EXPORT)))
+                .then(Mono.defer(() -> sources.requireInReactiveTransaction(List.of(source), Purpose.REPLAY, context)))
+                .then(Mono.defer(() -> targetSql(target, """
+                        SELECT canonical_json FROM arte_article_revision
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
+                        FOR UPDATE
+                        """).bind("revision", revision).mapValue(String.class).one()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .publishOn(Schedulers.boundedElastic())
+                .map(canonical -> ArticleAutomationDrafts.draftDocument(canonical, runId, output))
+                .flatMap(document -> revisions.createDraft(authentication, meta, target, runId, baseVersion, revision, document)));
     }
 
     @Override

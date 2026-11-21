@@ -16,6 +16,7 @@ import com.arte.article.application.*;
 import com.arte.article.infrastructure.ArticleAiStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticlePersistenceContext;
+import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.transport.ArticleAiController;
@@ -224,9 +225,11 @@ class ArticleAiConfiguration {
                                                             ArticleWritingService writing, ArticleAiExecutionContext contexts, ArticleActorResolver actors,
                                                             @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, ArticleAiContextAdapter sources,
                                                             ArticleJdbcStore articles, WorkspaceWriteGuard guard, ArticlePersistenceContext persistence,
+                                                            ObjectProvider<ArticleWritingQueries> queries, ObjectProvider<ArticleAutomationDrafts.ReactiveWrite> draftWrites,
                                                             NewAiProperties properties) {
         return new ArticleAutomationController(workflow, agents, skills, writing, contexts, actors, scheduler,
-                new ArticleAutomationDrafts(writing, sources, articles, guard, persistence.transactions()), properties.releaseRef());
+                new ArticleAutomationDrafts(writing, sources, articles, guard, persistence.transactions(), draftWrites.getIfAvailable()),
+                properties.releaseRef(), queries.getIfAvailable());
     }
 
     @Bean

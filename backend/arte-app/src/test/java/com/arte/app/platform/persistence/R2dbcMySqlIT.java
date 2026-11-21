@@ -28,6 +28,7 @@ import com.arte.ainew.infrastructure.http.GenerationException;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
+import com.arte.ainew.pojo.automation.Automation;
 import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.BudgetSettlement;
@@ -5104,6 +5105,7 @@ class R2dbcMySqlIT {
             String digest = com.arte.ainew.serialization.CanonicalJson.digest(submit);
             String contentDigest = codec.validate(document).digest();
             var reference = new ResourceVersionRef("article", target.articleId(), "1", null, null, contentDigest);
+            verifyArticleAutomationDraft(actor, auth, target, reference, operations);
             var action = new com.arte.ainew.api.entry.ActionConfigurations.Active(
                     com.arte.ainew.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT, new DefinitionRef("action", "title", "2"), null, true);
             var now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
@@ -5249,6 +5251,45 @@ class R2dbcMySqlIT {
                 {"type":"doc","content":[{"type":"heading","attrs":{"nodeId":"h1","level":2},"content":[{"type":"text","text":"章节"}]},
                   {"type":"paragraph","attrs":{"nodeId":"p1"},"content":[{"type":"text","text":"%s"}]}]}
                 """.formatted(body));
+    }
+
+    private void verifyArticleAutomationDraft(TrustedActor actor, Authentication auth, ArticleWriting.Target target,
+                                               ResourceVersionRef source, R2dbcArticleAiOperations operations) {
+        var drafts = new com.arte.article.application.ArticleAutomationDrafts(null, null, null, null, null, operations);
+        var limit = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
+        var intent = new Automation.Start(Automation.Kind.DRAFTING, null, source, List.of(source),
+                new DefinitionRef("capability", RUN, "1"), new DefinitionRef("binding", RUN, "1"), RUN + "-draft-budget", limit,
+                128, 64, 3, 4, 180, "起草", "");
+        var deadline = Instant.now().plusSeconds(180);
+        var run = new Automation.Run(RUN + "-article-automation", "1".repeat(64), 1, intent, deadline,
+                Automation.State.COMPLETED, List.of(), null, null, limit, new DefinitionRef("rate", RUN, "1"),
+                null, null, new DefinitionRef("workflow", "article-drafting", "1"), RUN);
+        var principal = new ExecutionPrincipal(actor.principal().subjectId(), ACTOR, ExecutionPrincipal.Kind.USER);
+        var execution = new ExecutionContext(RUN + "-automation-confirm", RUN,
+                new ExecutionAuthorization(principal, target.scope().tenantId(), target.scope().workspaceId(), Set.of("ai:read"), RUN),
+                deadline, null, null, RUN, null);
+        var output = new Automation.Output(RUN + "-automation-invocation", RUN + "-automation-result", "2".repeat(64), "自动化私有草稿内容", List.of(source));
+        assertEquals(ArticleErrorCode.SOURCE_CHANGED, assertThrows(ArticleFailure.class, () -> drafts.saveReactive(actor, auth, target, 1,
+                run, output, "3".repeat(64), execution, Schedulers.immediate()).block(DEADLINE)).code());
+        var another = new ResourceVersionRef(source.resourceType(), source.resourceId(), "2", null, null, source.contentDigest());
+        var invalid = new Automation.Output(output.invocationId(), output.resultId(), output.digest(), output.text(), List.of(another));
+        assertEquals(ArticleErrorCode.PROPAGATION_DENIED, assertThrows(ArticleFailure.class, () -> drafts.saveReactive(actor, auth, target, 1,
+                run, invalid, invalid.digest(), execution, Schedulers.immediate()).block(DEADLINE)).code());
+
+        var write = drafts.saveReactive(actor, auth, target, 1, run, output, output.digest(), execution, Schedulers.immediate());
+        var rollback = new IllegalStateException("rollback automation draft");
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                write.then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+        assertEquals(0L, countOrganizationRows("arte_article_draft", "article_id", target.articleId()));
+        var accepted = write.block(DEADLINE);
+        var replayed = write.block(DEADLINE);
+        assertEquals(accepted.operationId(), replayed.operationId());
+        assertEquals(accepted.value(), replayed.value());
+        assertEquals(1L, countOrganizationRows("arte_article_draft", "article_id", target.articleId()));
+        assertTrue(db.sql("SELECT canonical_json FROM arte_article_draft WHERE id = :id")
+                .bind("id", accepted.value().draftId()).mapValue(String.class).one().block(DEADLINE).contains(output.text()));
+        assertEquals(source.contentDigest(), db.sql("SELECT content_digest FROM arte_article_revision WHERE article_id = :id AND revision_no = 1")
+                .bind("id", target.articleId()).mapValue(String.class).one().block(DEADLINE));
     }
 
     private void verifyArticleSectionSummary(TrustedActor actor, Authentication auth, ArticleWriting.Target target, R2dbcArticleRevisionCommands articles,
