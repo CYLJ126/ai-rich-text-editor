@@ -11230,7 +11230,6 @@ class R2dbcMySqlIT {
         var legacyExecution = new com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence(source, codec, scheduler);
         var legacyAdmission = new com.arte.ainew.persistence.mybatis.MybatisToolAdmissionStore(source, codec, scheduler,
                 legacyExecution, legacyBindings, catalog);
-        var approvals = new R2dbcToolApprovalReadStore(db, codec);
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
@@ -11242,6 +11241,7 @@ class R2dbcMySqlIT {
                 new StaticListableBeanFactory().getBeanProvider(R2dbcToolOutcomeRegistration.class));
         var wakeup = new LocalDispatchNotifier();
         var preparation = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, props);
+        var approvals = new R2dbcToolApprovalReadStore(db, codec, preparation);
         var store = new R2dbcToolApprovalDecisionStore(db, transactions, codec, budgets, approvals,
                 preparation, bindings, outbox, completion, wakeup);
         var admission = new R2dbcToolAdmissionStore(db, transactions, codec, new R2dbcExecutionReadStore(db, transactions, codec),
@@ -11446,7 +11446,7 @@ class R2dbcMySqlIT {
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
         var preparation = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, properties);
         var store = new R2dbcToolAdmissionStore(db, transactions, codec, new R2dbcExecutionReadStore(db, transactions, codec), bindings,
-                new R2dbcToolApprovalReadStore(db, codec), budgets, outbox, preparation,
+                new R2dbcToolApprovalReadStore(db, codec, preparation), budgets, outbox, preparation,
                 dispatch, Schedulers.boundedElastic(), Clock.systemUTC());
         var owner = binding.owner();
         var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
@@ -11593,6 +11593,9 @@ class R2dbcMySqlIT {
                     attempt.fencingToken() + 1, attempt.leaseExpiresAt(), attempt.version(), attempt.state(), attempt.dispatch(),
                     attempt.remoteRequestId(), attempt.budgetReservationId(), attempt.usage(), null, attempt.createdAt(), attempt.updatedAt());
             var wrongFence = new GatewayCall<>(approved.request(), approved.binding(), stale, approved.runtime());
+            var approvalRead = new R2dbcToolApprovalReadStore(db, codec, prep);
+            assertThrows(AccessDeniedException.class, () -> approvalRead.requireApproved(wrongFence).block(DEADLINE));
+            approvalRead.requireApproved(approved).block(DEADLINE);
             assertEquals(StoreOutcome.Code.LEASE_LOST.name(),
                     assertThrows(RuntimeException.class, () -> adapter.invoke(wrongFence).block(DEADLINE)).getMessage());
             assertEquals(0L, countOrganizationRows("arte_platform_command", "actor_id", subject));
@@ -11691,7 +11694,7 @@ class R2dbcMySqlIT {
         var completions = new R2dbcExecutionCompletionStore(db, transactions, codec, budgets, attempts, outbox,
                 new R2dbcExecutionResultStore(db, transactions, codec, budgets), new StaticListableBeanFactory().getBeanProvider(R2dbcToolOutcomeRegistration.class));
         var preparation = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, props);
-        var approvals = new R2dbcToolApprovalReadStore(db, codec);
+        var approvals = new R2dbcToolApprovalReadStore(db, codec, preparation);
         var expiry = new R2dbcToolApprovalExpiryStore(db, transactions, approvals, budgets, preparation, completions);
         var records = new R2dbcExecutionReadStore(db, transactions, codec);
         String execution = RUN + "-expiry-approval";
@@ -11774,7 +11777,11 @@ class R2dbcMySqlIT {
     @Test
     void toolApprovalReadsScopeAudienceAndPendingCursor() {
         var codec = new JacksonExecutionRecordCodec();
-        var store = new R2dbcToolApprovalReadStore(db, codec);
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var props = newAiExecutionProperties();
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, props);
+        var preparation = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, props);
+        var store = new R2dbcToolApprovalReadStore(db, codec, preparation);
         var owner = new ExecutionOwner(RUN + "-approval-tenant", RUN + "-approval-workspace", RUN + "-requester");
         var approver = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-approver");
         var outsider = new ExecutionOwner(owner.tenantId(), RUN + "-outside", approver.subjectId());

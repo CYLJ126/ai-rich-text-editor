@@ -1919,7 +1919,7 @@ RBAC Mapper 清理后，使用 `clean verify` 和同一验收环境复跑 104 �
 | --- | --- | --- |
 | D5 | 未通过 | 启动包 `BOOT-INF/lib` 仍含 MyBatis 3.5.19、Druid 1.2.28、MySQL JDBC 8.0.33 及 Spring JDBC 7.0.10。模型与工具常规运行已走响应式端口，下面的业务仍绑定 JDBC。 |
 | D6 | 未通过 | `DataSourceConfig` 仍装配 Druid `appDataSource` 和 `JdbcTransactionManager`。同一次启动日志记录 Druid 初始化和 R2DBC 池获取 MySQL 连接。`R2dbcTransactionConfiguration` 仍从 JDBC URL 校验双栈同库。 |
-| 5.8.1 | 部分通过 | 已复验同事务派发、常规模型与工具终态、普通文本 UNKNOWN、工具恢复、结果字节、回滚与事件游标，以及无预留和有预留且外呼不明的停止／终态竞态。真实发布的 DeepSeek 模型、跨工作区共享模型及真实助手试用均由应用 Worker 派发并完成结算。外发后取消进入 UNKNOWN 并保留待核对预算。审批后同一子调用派发、终态及恢复到下一模型轮在实库通过，尚待用完整 Worker 推进至 Run 终态。 |
+| 5.8.1 | 部分通过 | 已复验同事务派发、常规模型与工具终态、普通文本 UNKNOWN、工具恢复、结果字节、回滚与事件游标，以及无预留和有预留且外呼不明的停止／终态竞态。真实发布的 DeepSeek 模型、跨工作区共享模型及真实助手试用均由应用 Worker 派发并完成结算。外发后取消进入 UNKNOWN 并保留待核对预算。HTTP 审批、原子调用派发、工作区写入及 Run 成功终态已在完整应用链复验。仍缺少同一审批的 HTTP／MCP 入口行为对照，完整矩阵继续按 5.8.1 收口。 |
 | R4 出口 | 未通过 | D5、D6 和完整 5.8.1 尚未通过，R5 尚未开始。 |
 
 2026-11-21 直接调用 DeepSeek 官方接口验证两个验收模型。模型目录列出 `deepseek-flash` 和 `deepseek-v4-pro`，两者的普通请求均返回 HTTP 200 与 usage，流式请求均收到正文、usage 帧和结束标记。另一次 `deepseek-flash` 流式请求在首个正文帧后关闭客户端，关闭前尚无 usage 或结束标记。远端执行结果、最终费用及本应用停止后的待核对状态需用同一执行号和账本复验。供应商直连结果单独记录。
@@ -1939,6 +1939,10 @@ RBAC Mapper 清理后，使用 `clean verify` 和同一验收环境复跑 104 �
 三个调用各有一条 Attempt、一条派发 Outbox 和一条结算记录，日志各记录一次供应商 HTTP 发起。取消后的账本保留待核对状态，供应商最后执行及计费结果未知。
 
 真实共享模型复验通过。应用 HTTP 创建验收组织和两个工作区，在管理空间登记租户凭据，批准另一个工作区和同一租户成员作为消费者，探测成功后发布 `RESOURCE/TENANT` 模型。在消费空间启用精确发布版本并准备本空间预算。应用 Worker 执行 `83102a47-047c-4f75-a558-c2e9bb17f5f8`，供应商 HTTP 发起一次。实库确认一条 Attempt、一条派发 Outbox、一条结算记录及 `SUCCEEDED/CONFIRMED/SETTLED`，用量由供应商报告为 12 Token。验收使用同一主体跨两个工作区，独立消费者成员代次和撤销使用前述实库授权用例复验。
+
+真实审批复验通过。首轮文本计数工具的固定 30 秒策略无法同时满足审批及执行余量，Run 返回 `AI_TOOL_APPROVAL_WINDOW_INVALID`，改用现有、已审核发布的 `workspace.updateDetails`。第二轮 `d5222ea4-6709-41f2-9121-b8b089ee69b9` 的审批已提交，网关仍按旧 JDBC 审批 Bean 查找派发校验，工具进入前返回 `TOOL_ACCESS_DENIED`。网关已切换到现有 R2DBC 审批端口，使用同一数据库事务复核固定审批、绑定、当前 Attempt、租约和取消标记，工具写入事务保留提交前复核。3 项 `arte_verify` 定向用例和 43 项回归通过，无跳过。定向用例验证当前批准和 Attempt 通过，fencing token 不匹配时拒绝派发。
+
+修复后应用 Worker 处理 Run `4d76e3f6-cc1d-4a1e-89ee-91aee7113e19`。真实 DeepSeek 提议一次工作区写入，HTTP 用原决定键批准两次，均返回同一子调用回执。MySQL 保存一份 `APPROVED` 版本 1、工具子调用的一次 Attempt 和一条派发 Outbox，无免费工具预算分配。工作区版本由 9 增至 10。两个模型子调用各发起一次供应商 HTTP，均成功且各自的 Run 费用分配已结算，Run 剩余预留为 0。Run `SUCCEEDED/FINISHED`，仅有一条成功终态事件，结果及预算接口返回 HTTP 200。此轮使用 HTTP 审批入口，MCP 入口的同判定对照仍待验证。
 
 文章目录装配迁移后再次用 `jar tf` 检查同一启动包。仍包含上表四项依赖。应用在 `arte_verify` 启动，公钥接口返回 HTTP 200，日志同时记录 Druid 初始化、`transactionManager`、`platformTransactionRunner`、`connectionFactory` 实例化及 R2DBC 连接池获取连接。成员邀请和通用聊天的启动表结构检查已改用 R2DBC。保留 JDBC 池与事务桥的直接依赖如下。
 

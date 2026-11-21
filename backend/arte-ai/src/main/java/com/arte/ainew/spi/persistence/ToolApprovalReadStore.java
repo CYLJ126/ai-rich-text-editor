@@ -1,6 +1,8 @@
 package com.arte.ainew.spi.persistence;
 
+import com.arte.ainew.pojo.execution.GatewayCall;
 import com.arte.ainew.pojo.tool.ToolApproval;
+import com.arte.ainew.pojo.tool.ToolInvocation;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import reactor.core.publisher.Mono;
 
@@ -14,6 +16,11 @@ import java.util.List;
  */
 public interface ToolApprovalReadStore {
     Mono<ToolApproval> find(ExecutionOwner owner, String invocationId);
+
+    /** 网关须根据已持久化的审批和当前 Attempt 验证本次派发。 */
+    default Mono<Void> requireApproved(GatewayCall<ToolInvocation> call) {
+        return Mono.error(new org.springframework.security.access.AccessDeniedException("Approval dispatch verification unavailable"));
+    }
 
     /** 按可信主体的完整归属定位参与的审批。 */
     default Mono<ToolApproval> visible(ExecutionOwner actor, String approvalId, String invocationId) {

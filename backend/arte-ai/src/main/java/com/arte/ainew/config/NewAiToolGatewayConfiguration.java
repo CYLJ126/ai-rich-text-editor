@@ -7,7 +7,7 @@ import com.arte.ainew.application.tool.schema.ToolSchemaValidator;
 import com.arte.ainew.spi.auth.ToolExecutionAccess;
 import com.arte.ainew.spi.gateway.ToolGateway;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ToolApprovalStore;
+import com.arte.ainew.spi.persistence.ToolApprovalReadStore;
 import com.arte.ainew.spi.persistence.ToolCatalogStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -47,7 +47,7 @@ public class NewAiToolGatewayConfiguration {
     ToolGateway gateway(ToolBindingService bindings, ToolCatalogStore catalog, StaticToolRegistry registry,
                         ToolExecutionAccess access, ExecutionRecordCodec codec,
                         @Qualifier("newAiToolInvocationScheduler") Scheduler scheduler,
-                        @Qualifier("newAiClock") Clock clock, ObjectProvider<ToolApprovalStore> approvals) {
+                        @Qualifier("newAiClock") Clock clock, ObjectProvider<ToolApprovalReadStore> approvals) {
         return new DefaultToolGateway(bindings, catalog, registry, access, new ToolSchemaValidator(), codec, scheduler, clock,
                 call -> {
                     var store = approvals.getIfAvailable();

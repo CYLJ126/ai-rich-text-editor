@@ -320,6 +320,12 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                 }));
     }
 
+    Mono<Void> verifyApprovedDispatch(GatewayCall<ToolInvocation> call) {
+        return transactions.required(() -> lockApprovedWrite(call))
+                .onErrorMap(R2dbcBudgetSettlementService.Rejected.class,
+                        error -> new org.springframework.security.access.AccessDeniedException("Current approval or Attempt rejected", error));
+    }
+
     Mono<Void> lockApprovedWrite(GatewayCall<ToolInvocation> call) {
         var context = call.request().context();
         var owner = ExecutionOwners.from(context);

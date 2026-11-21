@@ -25,13 +25,6 @@ public interface ToolApprovalStore extends ToolApprovalReadStore, ToolApprovalEx
                                                    BiConsumer<ToolApproval, ToolExecutionSnapshot> authorization);
 
     /**
-     * 网关必须验证批准与当前真实 Attempt，不能只检查调用参数中声明已批准。
-     */
-    default Mono<Void> requireApproved(GatewayCall<ToolInvocation> call) {
-        return Mono.error(new UnsupportedOperationException("Approval dispatch verification unavailable"));
-    }
-
-    /**
      * 业务写入必须在同一物理写事务内持有调用／批准／Attempt 锁；不得以异步初检代替提交门控。
      */
     default void requireApprovedInCurrentTransaction(GatewayCall<ToolInvocation> call) {

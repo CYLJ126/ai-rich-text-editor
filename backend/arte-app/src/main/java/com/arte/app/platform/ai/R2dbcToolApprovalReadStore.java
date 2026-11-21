@@ -1,7 +1,9 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.pojo.execution.GatewayCall;
 import com.arte.ainew.pojo.tool.ToolApproval;
+import com.arte.ainew.pojo.tool.ToolInvocation;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ToolApprovalReadStore;
@@ -34,10 +36,17 @@ public final class R2dbcToolApprovalReadStore implements ToolApprovalReadStore {
             """;
     private final DatabaseClient database;
     private final ExecutionRecordCodec codec;
+    private final R2dbcToolDispatchPreparation dispatch;
 
-    public R2dbcToolApprovalReadStore(DatabaseClient database, ExecutionRecordCodec codec) {
+    public R2dbcToolApprovalReadStore(DatabaseClient database, ExecutionRecordCodec codec, R2dbcToolDispatchPreparation dispatch) {
         this.database = database;
         this.codec = codec;
+        this.dispatch = dispatch;
+    }
+
+    @Override
+    public Mono<Void> requireApproved(GatewayCall<ToolInvocation> call) {
+        return dispatch.verifyApprovedDispatch(call);
     }
 
     @Override
