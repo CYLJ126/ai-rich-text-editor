@@ -10,7 +10,7 @@ import com.arte.app.common.constant.RbacConstant;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.HttpHeaders;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -61,12 +61,12 @@ public class TokenServiceImpl extends AbstractSecurityService implements TokenSe
     }
 
     @Override
-    public String getToken(HttpServletRequest request) {
-        String token = request.getHeader(webSecurityProperties.getHeader());
-        if (CharSequenceUtil.startWith(token, webSecurityProperties.getTokenStartWith())) {
-            return CharSequenceUtil.subAfter(token, webSecurityProperties.getTokenStartWith(), false);
-        }
-        return CharSequenceUtil.EMPTY;
+    public String getToken(HttpHeaders headers) {
+        String header = headers.getFirst(webSecurityProperties.getHeader());
+        String prefix = webSecurityProperties.getTokenStartWith();
+        if (!CharSequenceUtil.startWith(header, prefix)) return CharSequenceUtil.EMPTY;
+        String token = header.substring(prefix.length()).trim();
+        return token.chars().anyMatch(Character::isWhitespace) ? CharSequenceUtil.EMPTY : token;
     }
 
     @Override

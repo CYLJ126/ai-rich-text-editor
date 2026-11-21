@@ -6,7 +6,6 @@ import com.arte.app.api.rbac.OnlineService;
 import com.arte.app.api.rbac.TokenService;
 import com.arte.app.api.rbac.UserService;
 import com.arte.app.config.bean.LoginProperties;
-import com.arte.app.config.bean.WebSecurityProperties;
 import com.arte.app.pojo.rbac.UserPo;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.app.service.rbac.ReactiveOnlineSessions;
@@ -16,19 +15,21 @@ import com.arte.core.i18n.MessageUtils;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.UserOnlineInfo;
 import jakarta.annotation.Resource;
-import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
-import org.redisson.api.RedissonClient;
-import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.ReactiveAuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.util.Locale;
 
 /**
  * 认证相关 Controller
@@ -42,19 +43,13 @@ import reactor.core.publisher.Mono;
 public class AuthorizationController {
 
     @Resource
-    protected WebSecurityProperties webSecurityProperties;
-
-    @Resource
     private LoginProperties loginProperties;
-
-    @Resource
-    private RedissonClient redissonClient;
 
     @Resource
     private ReactiveOnlineSessions onlineSessions;
 
     @Resource
-    private AuthenticationManager authenticationManager;
+    private ReactiveAuthenticationManager authenticationManager;
 
     @Resource
     private TokenService tokenService;
@@ -67,40 +62,34 @@ public class AuthorizationController {
 
     @PostMapping(value = "/login", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     @AnonymousAccess
-    public ResultContext<String> login(@RequestBody UserPo param, HttpServletRequest request) throws Exception {
-        // 密码解密
-        String password = tokenService.decrypt(param.getPassword());
-        // TODO 查询、验证、清除验证码
-        try {
-            UsernamePasswordAuthenticationToken authenticationToken = new UsernamePasswordAuthenticationToken(param.getUserName(), password);
-            Authentication authentication = authenticationManager.authenticate(authenticationToken);
-            // 生成令牌
-            String token = tokenService.createToken(authentication);
-            // 保存在线信息
-            onlineService.saveOnlineInfo(authentication, token, request);
-            if (loginProperties.isSingleLogin()) {
-                // 确保单点登录
-                onlineService.ensureSingleOnline(authentication, token);
-            }
-            return ResultContext.success(token);
-        } catch (Exception e) {
-            log.error("认证失败", e);
-            return ResultContext.fail(ResultCodeEnum.FAIL_AUTH);
-        }
+    public Mono<ResultContext<String>> login(@RequestBody UserPo param, @RequestHeader HttpHeaders headers, Locale locale) {
+        return authenticate(param.getUserName(), param.getPassword()).flatMap(authentication -> {
+                    String token = tokenService.createToken(authentication);
+                    Mono<Void> store = onlineService.saveOnlineInfo(authentication, token, headers.getFirst(HttpHeaders.USER_AGENT));
+                    if (loginProperties.isSingleLogin()) {
+                        store = store.then(Mono.defer(() -> onlineService.ensureSingleOnline(authentication, token)))
+                                .onErrorResume(error -> onlineSessions.revoke(token).onErrorComplete().then(Mono.error(error)));
+                    }
+                    return store.thenReturn(ResultContext.success(token, ResultCodeEnum.SUCCESS, locale));
+                }).defaultIfEmpty(ResultContext.fail(ResultCodeEnum.FAIL_AUTH, locale))
+                .onErrorResume(error -> {
+                    log.warn("Login failed, type={}", error.getClass().getSimpleName());
+                    return Mono.just(ResultContext.fail(ResultCodeEnum.FAIL_AUTH, locale));
+                });
     }
 
     @PostMapping("/logout")
     @AnonymousAccess
-    public Mono<ResultContext<Void>> logout(HttpServletRequest request) {
-        return onlineSessions.revoke(tokenService.getToken(request))
-                .map(deleted -> deleted ? ResultContext.success() : ResultContext.fail("error.auth.logout"));
+    public Mono<ResultContext<Void>> logout(@RequestHeader HttpHeaders headers, Locale locale) {
+        return onlineSessions.revoke(tokenService.getToken(headers))
+                .map(deleted -> deleted ? ResultContext.success(null, ResultCodeEnum.SUCCESS, locale)
+                        : ResultContext.fail(ResultCodeEnum.FAIL, "error.auth.logout", locale));
     }
 
     @PostMapping("/onlineInfo")
     @AnonymousAccess
-    public Mono<ResultContext<UserOnlineInfo>> getOnlineInfo(HttpServletRequest request) {
-        var locale = LocaleContextHolder.getLocale();
-        return onlineService.getOnlineInfo(tokenService.getToken(request))
+    public Mono<ResultContext<UserOnlineInfo>> getOnlineInfo(@RequestHeader HttpHeaders headers, Locale locale) {
+        return onlineService.getOnlineInfo(tokenService.getToken(headers))
                 .map(info -> {
                     info.setPassword(CharSequenceUtil.EMPTY);
                     info.setAvatar("https://gw.alipayobjects.com/zos/antfincdn/XAosXuNZyF/BiazfanxmamNRoxxVxka.png");
@@ -111,35 +100,34 @@ public class AuthorizationController {
 
     @PostMapping("/changePassword")
     @AnonymousAccess
-    public Mono<ResultContext<Boolean>> changePassword(HttpServletRequest request, @RequestBody UserParam param) {
-        Assert.notBlank(param.getUserName(), MessageUtils.get("error.field.userNameRequired"));
-        Assert.notBlank(param.getOldPassword(), MessageUtils.get("error.field.oldPasswordRequired"));
-        Assert.notBlank(param.getNewPassword(), MessageUtils.get("error.field.newPasswordRequired"));
-        Authentication verified;
-        String newPassword;
-        try {
-            UsernamePasswordAuthenticationToken authenticationToken = new UsernamePasswordAuthenticationToken(param.getUserName(), tokenService.decrypt(param.getOldPassword()));
-            verified = authenticationManager.authenticate(authenticationToken);
-            if (!verified.isAuthenticated()) {
-                return Mono.just(ResultContext.fail("error.auth.wrongOldPassword"));
-            }
-            // 让当前用户登录信息失效
-            boolean delete = redissonClient.getBucket(webSecurityProperties.getOnlineKey() + tokenService.getToken(request)).delete();
-            if (!delete) {
-                return Mono.just(ResultContext.fail("error.auth.logout"));
-            }
-            newPassword = tokenService.decrypt(param.getNewPassword());
-        } catch (Exception e) {
-            log.error("验证旧密码异常", e);
-            return Mono.just(ResultContext.fail("error.auth.verifyOldPassword"));
-        }
-        var locale = LocaleContextHolder.getLocale();
-        return userService.changePassword(verified, newPassword)
-                .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+    public Mono<ResultContext<Boolean>> changePassword(@RequestHeader HttpHeaders headers, @RequestBody UserParam param, Locale locale) {
+        Assert.notBlank(param.getUserName(), MessageUtils.get(locale, "error.field.userNameRequired"));
+        Assert.notBlank(param.getOldPassword(), MessageUtils.get(locale, "error.field.oldPasswordRequired"));
+        Assert.notBlank(param.getNewPassword(), MessageUtils.get(locale, "error.field.newPasswordRequired"));
+        return authenticate(param.getUserName(), param.getOldPassword())
+                .flatMap(verified -> onlineSessions.revoke(tokenService.getToken(headers)).flatMap(deleted -> {
+                    if (!deleted) return Mono.just(ResultContext.<Boolean>fail(ResultCodeEnum.FAIL, "error.auth.logout", locale));
+                    return decrypt(param.getNewPassword()).flatMap(password -> userService.changePassword(verified, password)
+                            .map(result -> ResultContext.success(result, ResultCodeEnum.SUCCESS, locale))
+                            .onErrorResume(error -> {
+                                log.warn("Password update failed, type={}", error.getClass().getSimpleName());
+                                return Mono.just(ResultContext.exception(error, locale));
+                            }));
+                })).defaultIfEmpty(ResultContext.fail(ResultCodeEnum.FAIL, "error.auth.wrongOldPassword", locale))
                 .onErrorResume(error -> {
-                    log.error("更新密码失败", error);
-                    return Mono.just(ResultContext.exception(error, locale));
+                    log.warn("Previous password verification failed, type={}", error.getClass().getSimpleName());
+                    return Mono.just(ResultContext.fail(ResultCodeEnum.FAIL, "error.auth.verifyOldPassword", locale));
                 });
+    }
+
+    private Mono<Authentication> authenticate(String username, String password) {
+        return decrypt(password).flatMap(plain -> authenticationManager
+                .authenticate(UsernamePasswordAuthenticationToken.unauthenticated(username, plain)))
+                .filter(Authentication::isAuthenticated);
+    }
+
+    private Mono<String> decrypt(String password) {
+        return Mono.fromCallable(() -> tokenService.decrypt(password)).subscribeOn(Schedulers.boundedElastic());
     }
 
     @PostMapping("/getPubKey")

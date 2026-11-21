@@ -1,7 +1,7 @@
 package com.arte.app.api.rbac;
 
 import com.arte.app.pojo.rbac.JwtUserDto;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 
@@ -32,10 +32,10 @@ public interface TokenService extends SecurityService {
     /**
      * 根据会话信息获取 Token
      *
-     * @param request 会话信息
+     * @param headers 请求头
      * @return Token
      */
-    String getToken(HttpServletRequest request);
+    String getToken(HttpHeaders headers);
 
     /**
      * 根据 Token 获取用户信息

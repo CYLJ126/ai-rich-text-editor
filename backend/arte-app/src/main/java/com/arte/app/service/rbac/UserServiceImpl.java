@@ -17,11 +17,10 @@ import com.arte.core.spi.platform.PublicOutboxStore;
 import io.r2dbc.spi.Row;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.jspecify.annotations.NonNull;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.UserDetails;
-import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.ReactiveUserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -40,7 +39,7 @@ import java.util.*;
  */
 @Slf4j
 @Service
-public class UserServiceImpl implements UserService, UserDetailsService {
+public class UserServiceImpl implements UserService, ReactiveUserDetailsService {
 
     @Resource
     private WebSecurityProperties webSecurityProperties;
@@ -231,9 +230,8 @@ public class UserServiceImpl implements UserService, UserDetailsService {
     }
 
     @Override
-    public @NonNull UserDetails loadUserByUsername(@NonNull String username) throws UsernameNotFoundException {
-        // Servlet AuthenticationManager 的同步接口在 R6 切换。
-        return Objects.requireNonNull(readLoginDetails(username).block());
+    public Mono<UserDetails> findByUsername(String username) {
+        return readLoginDetails(username);
     }
 
     public Mono<UserDetails> readLoginDetails(String username) {

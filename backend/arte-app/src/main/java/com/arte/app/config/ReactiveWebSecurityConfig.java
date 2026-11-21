@@ -1,7 +1,6 @@
 package com.arte.app.config;
 
 import com.arte.app.api.rbac.TokenService;
-import com.arte.app.config.bean.WebSecurityProperties;
 import com.arte.core.annotations.AnonymousAccess;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.serialize.SerializerFactory;
@@ -55,7 +54,7 @@ public class ReactiveWebSecurityConfig {
     private static final tools.jackson.databind.json.JsonMapper SECURITY_JSON = SerializerFactory.buildJsonMapperWithoutTypeProperty();
 
     @Bean
-    SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http, TokenService tokens, WebSecurityProperties properties,
+    SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http, TokenService tokens,
             @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings) {
         return http.csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .httpBasic(ServerHttpSecurity.HttpBasicSpec::disable)
@@ -93,18 +92,13 @@ public class ReactiveWebSecurityConfig {
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint((exchange, failure) -> failure(exchange, HttpStatus.UNAUTHORIZED, UNAUTHENTICATED))
                         .accessDeniedHandler((exchange, failure) -> failure(exchange, HttpStatus.FORBIDDEN, ACCESS_DENIED)))
-                .addFilterAt((exchange, chain) -> authenticate(exchange, chain, tokens, properties), SecurityWebFiltersOrder.AUTHENTICATION)
+                .addFilterAt((exchange, chain) -> authenticate(exchange, chain, tokens), SecurityWebFiltersOrder.AUTHENTICATION)
                 .build();
     }
 
-    private static Mono<Void> authenticate(ServerWebExchange exchange, WebFilterChain chain, TokenService tokens,
-                                            WebSecurityProperties properties) {
-        String header = exchange.getRequest().getHeaders().getFirst(properties.getHeader());
-        String prefix = properties.getTokenStartWith();
-        if (header == null || !header.startsWith(prefix)) return chain.filter(exchange);
-        String token = header.substring(prefix.length()).trim();
-        if (token.isEmpty() || token.chars().anyMatch(Character::isWhitespace) || !tokens.verifyToken(token))
-            return chain.filter(exchange);
+    private static Mono<Void> authenticate(ServerWebExchange exchange, WebFilterChain chain, TokenService tokens) {
+        String token = tokens.getToken(exchange.getRequest().getHeaders());
+        if (token.isEmpty() || !tokens.verifyToken(token)) return chain.filter(exchange);
         return tokens.getUserDetailsByToken(token)
                 .filter(user -> user.isEnabled() && user.userOnlineInfo().getId() != null)
                 .flatMap(user -> tokens.renewal(token).onErrorResume(error -> {

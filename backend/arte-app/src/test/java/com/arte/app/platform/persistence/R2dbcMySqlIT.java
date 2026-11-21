@@ -1036,7 +1036,7 @@ class R2dbcMySqlIT {
                     .block(DEADLINE);
             caller.executeWithoutResult(transaction -> {
                 jdbc.update("UPDATE arte_rbac_user SET password = 'fixture-uncommitted', status = '3' WHERE id = ?", actorId);
-                var details = (JwtUserDto) users.loadUserByUsername(ACTOR);
+                var details = (JwtUserDto) users.findByUsername(ACTOR).block(DEADLINE);
                 assertEquals("unused", details.getPassword());
                 assertTrue(details.isEnabled());
                 assertEquals(actorId, details.userOnlineInfo().getId());
@@ -1064,7 +1064,7 @@ class R2dbcMySqlIT {
         ReflectionTestUtils.setField(users, "databaseClient", db);
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         var rejected = org.springframework.security.core.userdetails.UsernameNotFoundException.class;
-        assertThrows(rejected, () -> new UserServiceImpl().loadUserByUsername(" "));
+        assertThrows(rejected, () -> new UserServiceImpl().findByUsername(" ").block(DEADLINE));
         assertThrows(rejected, () -> users.readLoginDetails(RUN + "-missing").block(DEADLINE));
         assertThrows(rejected, () -> users.readLoginDetails(ACTOR + "' OR '1'='1").block(DEADLINE));
         try {
@@ -1144,13 +1144,27 @@ class R2dbcMySqlIT {
         byte[] key = new byte[32];
         new java.security.SecureRandom().nextBytes(key);
         ReflectionTestUtils.setField(tokens, "key", key);
+        ReflectionTestUtils.setField(tokens, "webSecurityProperties", properties);
+        var pair = com.arte.core.utils.crypto.Sm2Util.generateKeyPair();
+        ReflectionTestUtils.setField(tokens, "privateKey", pair.privateKey());
+        ReflectionTestUtils.setField(tokens, "publicKey", pair.publicKey());
+        var login = new com.arte.app.config.bean.LoginProperties();
+        login.setSingleLogin(true);
+        var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
+        var manager = new com.arte.app.config.WebConfig().reactiveAuthenticationManager(users, encoder);
         var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
                 new JwtUserDto(account), null, List.of());
         String token = tokens.createToken(authentication);
         try (var web = new org.springframework.boot.web.context.reactive.AnnotationConfigReactiveWebApplicationContext()) {
             web.getBeanFactory().registerSingleton("tokenService", tokens);
             web.getBeanFactory().registerSingleton("webSecurityProperties", properties);
-            web.register(ReactiveSecurityFixture.class, com.arte.app.config.ReactiveWebSecurityConfig.class, ReactiveSecurityEndpoints.class);
+            web.getBeanFactory().registerSingleton("loginProperties", login);
+            web.getBeanFactory().registerSingleton("authenticationManager", manager);
+            web.getBeanFactory().registerSingleton("onlineService", online);
+            web.getBeanFactory().registerSingleton("onlineSessions", sessions);
+            web.getBeanFactory().registerSingleton("userService", users);
+            web.register(ReactiveSecurityFixture.class, com.arte.app.config.ReactiveWebSecurityConfig.class, ReactiveSecurityEndpoints.class,
+                    com.arte.app.web.controller.rbac.AuthorizationController.class);
             web.refresh();
             var http = org.springframework.test.web.reactive.server.WebTestClient.bindToApplicationContext(web)
                     .configureClient().responseTimeout(DEADLINE).build();
@@ -1186,6 +1200,36 @@ class R2dbcMySqlIT {
             assertNull(tokens.getUserDetailsByToken(token).block(DEADLINE));
             http.get().uri("/r6-probe/role").headers(headers -> headers.setBearerAuth(token))
                     .exchange().expectStatus().isUnauthorized();
+
+            String password = "fixture-login-password";
+            db.sql("UPDATE arte_rbac_user SET password = :password WHERE id = :id")
+                    .bind("password", encoder.encode(password)).bind("id", actorId).then().block(DEADLINE);
+            try {
+                http.post().uri("/auth/login").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .bodyValue(Map.of("userName", ACTOR, "password", tokens.encrypt("wrong-password")))
+                        .exchange().expectStatus().isOk().expectBody().jsonPath("$.success").isEqualTo(false);
+                var request = Map.of("userName", ACTOR, "password", tokens.encrypt(password));
+                String first = loginBearer(http, request);
+                try {
+                    String second = loginBearer(http, request);
+                    try {
+                        assertNotEquals(first, second);
+                        assertNull(sessions.find(first).block(DEADLINE));
+                        assertNull(sessions.find(second).block(DEADLINE).getPassword());
+                        http.post().uri("/auth/onlineInfo").headers(headers -> headers.setBearerAuth(second))
+                                .exchange().expectStatus().isOk().expectBody().jsonPath("$.data.userName").isEqualTo(ACTOR);
+                        http.post().uri("/auth/logout").headers(headers -> headers.setBearerAuth(second))
+                                .exchange().expectStatus().isOk().expectBody().jsonPath("$.success").isEqualTo(true);
+                        assertNull(sessions.find(second).block(DEADLINE));
+                    } finally {
+                        sessions.revoke(second).block(DEADLINE);
+                    }
+                } finally {
+                    sessions.revoke(first).block(DEADLINE);
+                }
+            } finally {
+                db.sql("UPDATE arte_rbac_user SET password = 'unused' WHERE id = :id").bind("id", actorId).then().block(DEADLINE);
+            }
         } finally {
             try {
                 sessions.revoke(token).block(DEADLINE);
@@ -1193,6 +1237,12 @@ class R2dbcMySqlIT {
                 client.shutdown();
             }
         }
+    }
+
+    private static String loginBearer(org.springframework.test.web.reactive.server.WebTestClient http, Map<String, String> request) {
+        byte[] body = http.post().uri("/auth/login").contentType(org.springframework.http.MediaType.APPLICATION_JSON).bodyValue(request)
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.success").isEqualTo(true).returnResult().getResponseBody();
+        return tools.jackson.databind.json.JsonMapper.builder().build().readTree(body).path("data").asString();
     }
 
     /**
