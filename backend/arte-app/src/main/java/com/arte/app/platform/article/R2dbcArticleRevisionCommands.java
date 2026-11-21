@@ -37,6 +37,7 @@ import com.arte.article.application.ArticleSharingService.Selection;
 import com.arte.article.application.ArticleSharingService;
 import com.arte.article.application.ArticleOrganizationService.MoveItem;
 import com.arte.article.application.ArticleDocumentCodec.Document;
+import com.arte.article.application.ArticleDocumentCodec.MetadataSnapshot;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleEditPlan;
@@ -95,10 +96,8 @@ import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.infrastructure.ArticleDeliveryStore.Candidate;
-import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleAttachmentStore.Content;
 import com.arte.article.infrastructure.ArticleRemoteImages.Image;
-import com.arte.article.infrastructure.ArticleJdbcStore.MetadataSnapshot;
 import com.arte.article.infrastructure.ArticleOrganizationStore.CatalogRank;
 import com.arte.article.infrastructure.ArticleSharingStore;
 import com.arte.article.infrastructure.ArticleSharingStore.Job;
@@ -2661,7 +2660,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         if (!expired && !item.revoked() && item.available() && item.relationGeneration() != null) {
             valid = sharing.relationGeneration(source, item.articleId(), false).filter(item.relationGeneration()::equals).hasElement();
         }
-        String pinnedTitle = ArticleJdbcStore.readRevisionMetadata(item.metadata()).title();
+        String pinnedTitle = ArticleDocumentCodec.readRevisionMetadata(item.metadata()).title();
         return valid.map(deliverable -> Map.entry(
                 new DeliveredItemStatus(item.articleId(), item.revision(), pinnedTitle, deliverable),
                 deliverable && item.currentRevision() != null && item.currentRevision() > item.revision()));
@@ -5510,7 +5509,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 FROM arte_article_revision WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
                 """ + (lock ? " FOR UPDATE" : "")).bind("revision", revision).map((row, metadata) -> {
             var document = new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class));
-            return new Revision(ArticleJdbcStore.readRevisionMetadata(row.get("metadata_snapshot", String.class)), new Document(document.canonicalJson(),
+            return new Revision(ArticleDocumentCodec.readRevisionMetadata(row.get("metadata_snapshot", String.class)), new Document(document.canonicalJson(),
                     row.get("content_digest", String.class), row.get("plain_text", String.class), document.schemaVersion()));
         }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
@@ -5524,7 +5523,7 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                     :json, :text, :digest, :metadata, :kind, :source, :subject, :now)
                 """).bind("revision", revision).bind("schema", content.schemaVersion()).bind("digestVersion", ArticleDocumentCodec.DIGEST_VERSION)
                 .bind("converterVersion", ArticleDocumentCodec.CONVERTER_VERSION).bind("json", content.json())
-                .bind("digest", content.digest()).bind("metadata", ArticleJdbcStore.writeRevisionMetadata(candidate.title(), candidate.metadata()))
+                .bind("digest", content.digest()).bind("metadata", ArticleDocumentCodec.writeRevisionMetadata(candidate.title(), candidate.metadata()))
                 .bind("kind", candidate.origin()).bind("subject", author).bind("now", now);
         insert = content.plainText() == null ? insert.bindNull("text", String.class) : insert.bind("text", content.plainText());
         if (candidate.sourceRevision() == null) {

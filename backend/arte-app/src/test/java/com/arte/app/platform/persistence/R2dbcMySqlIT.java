@@ -260,7 +260,6 @@ import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.application.ArticleCanvasDocument;
 import com.arte.article.infrastructure.ArticleAiStore;
 import com.arte.app.platform.article.R2dbcArticleAiOperations;
-import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
 import com.arte.article.pojo.ArticleContentLimits;
 import com.arte.core.enums.access.GrantSourceEnum;
@@ -1613,7 +1612,7 @@ class R2dbcMySqlIT {
                             VALUES (:tenant, :workspace, :article, 1, 'fixture', 'fixture', 'fixture',
                                     '{}', :digest, :metadata, 'CREATE', 'fixture', UTC_TIMESTAMP(6))
                             """).bind("article", article).bind("digest", "a".repeat(64)).bind("metadata",
-                            ArticleJdbcStore.writeRevisionMetadata("Pinned revision", null)).then())
+                            ArticleDocumentCodec.writeRevisionMetadata("Pinned revision", null)).then())
                     .then(scopeSql(scope, """
                             INSERT INTO arte_article_folder
                                 (id, tenant_id, workspace_id, name, sort_rank, state, version, created_by, updated_by, created_at, updated_at)
@@ -2120,7 +2119,7 @@ class R2dbcMySqlIT {
             com.arte.app.platform.article.R2dbcArticleProjectionWorker worker, Instant pollTime, Clock clock) {
         var assembly = verificationElasticsearch();
         if (assembly == null) return;
-        String namespace = "r5-" + RUN.substring(0, 8);
+        String namespace = "r5-" + RUN;
         try (var rest = assembly.rest5Client()) {
             var client = assembly.reactiveElasticsearchClient(assembly.elasticsearchTransport(rest));
             var versions = List.of("previous", "next");
@@ -2130,6 +2129,26 @@ class R2dbcMySqlIT {
                         UPDATE arte_article_search_work SET state = 'PENDING', run_at = :time
                         WHERE tenant_id = :tenant AND workspace_id = :workspace
                         """).bind("time", pollTime).then().block(DEADLINE);
+                String blockedIndex = "arte-article-private-v2-" + namespace + "-previous";
+                index.refreshReactive("previous").block(DEADLINE);
+                client.indices().putSettings(request -> request.index(blockedIndex)
+                        .settings(settings -> settings.blocks(blocks -> blocks.readOnlyAllowDelete(true)))).block(DEADLINE);
+                try {
+                    var rejected = assertThrows(IllegalStateException.class, () -> index.putBatch("previous", List.of(
+                            new ArticleSearchIndex.Projection(scope, ArticleSearch.Kind.PRIVATE, article, 1, 1,
+                                    List.of(new ArticleSearchIndex.Text("增量检索文章", ""))))).block(DEADLINE));
+                    assertTrue(rejected.getMessage().contains("HTTP 429"), rejected::getMessage);
+                    worker.poll(index, false).block(FIXTURE_DEADLINE);
+                    assertEquals("PENDING", db.sql("""
+                            SELECT state FROM arte_article_search_work WHERE resource_id = :id
+                                AND error_code = 'INDEX_UNAVAILABLE' AND lease_until IS NULL
+                            """).bind("id", article).mapValue(String.class).one().block(DEADLINE));
+                } finally {
+                    client.indices().putSettings(request -> request.index(blockedIndex)
+                            .settings(settings -> settings.blocks(blocks -> blocks.readOnlyAllowDelete(false)))).block(DEADLINE);
+                }
+                db.sql("UPDATE arte_article_search_work SET run_at = :time WHERE resource_id = :id")
+                        .bind("time", pollTime).bind("id", article).then().block(DEADLINE);
                 worker.poll(index, false).block(FIXTURE_DEADLINE);
                 assertEquals(List.of(1L, 2L), scopeSql(scope, """
                         SELECT applied_version FROM arte_article_search_work
@@ -2148,6 +2167,27 @@ class R2dbcMySqlIT {
                         beans.getBeanProvider(ArticleSearchIndex.class));
                 assertEquals(List.of(article), exchange.searchPublic("固定检索正文", null, 20, true).block(DEADLINE)
                         .items().stream().map(ArticleSearch.PublicMatch::articleId).toList());
+
+                // Rebuild into an empty generation, then query it through the production read path.
+                client.indices().delete(request -> request.index("arte-article-private-v2-" + namespace + "-next",
+                        "arte-article-public-v1-" + namespace + "-next")).block(DEADLINE);
+                var rebuildIndex = new com.arte.article.infrastructure.search.ArticleElasticsearchIndex(client, namespace);
+                worker.rebuild(rebuildIndex, false, null).block(FIXTURE_DEADLINE);
+                worker.rebuild(rebuildIndex, false, null).block(FIXTURE_DEADLINE);
+                var publish = new com.arte.app.platform.article.R2dbcArticleProjectionWorker(db, transactions,
+                        Clock.fixed(pollTime.plusSeconds(6), ZoneOffset.UTC), true);
+                publish.rebuild(rebuildIndex, false, null).block(FIXTURE_DEADLINE);
+                assertEquals("next", scopeSql(scope, """
+                        SELECT active_generation FROM arte_article_search_scope
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND state = 'READY' AND build_generation IS NULL
+                        """).mapValue(String.class).one().block(DEADLINE));
+                assertEquals(List.of(article), exchange.searchPublic("固定检索正文", null, 20, true).block(DEADLINE)
+                        .items().stream().map(ArticleSearch.PublicMatch::articleId).toList());
+                scopeSql(scope, """
+                        UPDATE arte_article_search_scope SET active_generation = 'previous', build_generation = 'next',
+                            state = 'BUILDING', version = 1, phase = 'PRIVATE', after_id = '', indexed_count = 0, run_at = :time
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace
+                        """).bind("time", pollTime).then().block(DEADLINE);
             } finally {
                 for (String generation : versions) {
                     for (String prefix : List.of("arte-article-private-v2-", "arte-article-public-v1-")) {
@@ -2724,8 +2764,7 @@ class R2dbcMySqlIT {
                     """).bind("id", cover).bind("owner", subject).bind("digest", "f".repeat(64)).then().then(scopeSql(scope, """
                     UPDATE arte_article_revision SET metadata_snapshot = :metadata WHERE tenant_id = :tenant AND workspace_id = :workspace
                       AND article_id = :source AND revision_no = 1
-                    """).bind("source", source).bind("metadata", com.arte.article.infrastructure.ArticleJdbcStore
-                    .writeRevisionMetadata("引用来源", copiedMetadata)).then()).then(scopeSql(scope, """
+                    """).bind("source", source).bind("metadata", ArticleDocumentCodec.writeRevisionMetadata("引用来源", copiedMetadata)).then()).then(scopeSql(scope, """
                     INSERT INTO arte_article_attachment_link (tenant_id, workspace_id, article_id, attachment_id, reference_kind,
                         reference_id, reference_version, node_id)
                     VALUES (:tenant, :workspace, :source, :attachment, 'COVER', :source, 1, 'cover')
@@ -9733,7 +9772,7 @@ class R2dbcMySqlIT {
                             """).bind("article", article).bind("subject", subject).bind("digest", original.digest()).bind("json", original.json())
                             .bind("schema", original.schemaVersion()).bind("digestVersion", ArticleDocumentCodec.DIGEST_VERSION)
                             .bind("converter", ArticleDocumentCodec.CONVERTER_VERSION)
-                            .bind("metadata", ArticleJdbcStore.writeRevisionMetadata("source", new ArticleWriting.Metadata("", null, null, null))).then())
+                            .bind("metadata", ArticleDocumentCodec.writeRevisionMetadata("source", new ArticleWriting.Metadata("", null, null, null))).then())
                     .then(scopeSql(scope, """
                             INSERT INTO arte_article_notice (tenant_id, workspace_id, article_id, kind, created_at)
                             VALUES (:tenant, :workspace, :article, 'REVISION', UTC_TIMESTAMP(6))
@@ -9892,7 +9931,7 @@ class R2dbcMySqlIT {
                             """).bind("article", article).bind("subject", subject).bind("digest", original.digest()).bind("json", original.json())
                             .bind("schema", original.schemaVersion()).bind("digestVersion", ArticleDocumentCodec.DIGEST_VERSION)
                             .bind("converter", ArticleDocumentCodec.CONVERTER_VERSION)
-                            .bind("metadata", ArticleJdbcStore.writeRevisionMetadata(oldTitle, initialMetadata)).then())
+                            .bind("metadata", ArticleDocumentCodec.writeRevisionMetadata(oldTitle, initialMetadata)).then())
                     .then(scopeSql(scope, """
                             INSERT INTO arte_article_folder (id, tenant_id, workspace_id, name, sort_rank, state, version, created_by, updated_by, created_at, updated_at)
                             VALUES (:folder, :tenant, :workspace, 'checkpoint source', 1, 'ACTIVE', 0, :subject, :subject, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))

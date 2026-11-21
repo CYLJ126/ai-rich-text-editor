@@ -1,11 +1,11 @@
 package com.arte.app.platform.article;
 
+import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.configuration.ArticleTagConfiguration;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleSearchStore.Build;
 import com.arte.article.infrastructure.ArticleSearchStore.Work;
 import com.arte.article.spi.ArticleSearchIndex;
@@ -128,34 +128,35 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
             if (!state.equals(WorkspaceStateEnum.ACTIVE.getValue())) return fail(build, "WORKSPACE_NOT_ACTIVE");
             if ("VERIFY".equals(build.view().phase())) return verify(index, build);
             var kind = Kind.valueOf(build.view().phase());
-            return transactions.readOnly(() -> rebuildPage(build, kind, includePrivateBody))
-                    .flatMap(page -> index.putBatch(build.view().buildGeneration(), page)
-                            .then(Mono.defer(() -> checkpointPage(build, kind, page, semanticModel))));
+            return transactions.readOnly(() -> rebuildIds(build, kind)).flatMap(ids -> {
+                Mono<Void> writes = kind == Kind.PRIVATE
+                        ? transactions.readOnly(() -> workspaceState(scope, false).flatMap(current -> Flux.fromIterable(ids)
+                                .concatMap(id -> privateProjection(new Work(scope, kind, id, 0, 0, 0), readable(current), includePrivateBody), 1)
+                                .collectList())).flatMap(page -> index.putBatch(build.view().buildGeneration(), page))
+                        : Flux.fromIterable(ids).concatMap(id -> transactions.readOnly(() ->
+                                        projection(new Work(scope, kind, id, 0, 0, 0), includePrivateBody))
+                                .flatMap(document -> index.putBatch(build.view().buildGeneration(), List.of(document))), 1).then();
+                return writes.then(Mono.defer(() -> checkpointPage(build, kind, ids, semanticModel)));
+            });
         }).onErrorResume(RuntimeException.class, failure -> fail(build, "INDEX_UNAVAILABLE"));
     }
 
-    private Mono<List<Projection>> rebuildPage(Build build, Kind kind, boolean includePrivateBody) {
-        var scope = build.view().scope();
+    private Mono<List<String>> rebuildIds(Build build, Kind kind) {
         String from = kind == Kind.PRIVATE ? "arte_article_document" : "arte_article_delivery";
         String publication = kind == Kind.PUBLIC ? " AND kind = 'PUBLICATION'" : "";
-        return workspaceState(scope, false).flatMap(state -> scopeSql(scope, "SELECT id FROM " + from + """
+        return scopeSql(build.view().scope(), "SELECT id FROM " + from + """
                  WHERE tenant_id = :tenant AND workspace_id = :space AND id > :after
                 """ + publication + " ORDER BY id LIMIT :limit").bind("after", build.after()).bind("limit", BUILD_BATCH)
-                .mapValue(String.class).all().collectList()
-                .flatMapMany(Flux::fromIterable).concatMap(id -> {
-                    var work = new Work(scope, kind, id, 0, 0, 0);
-                    var readable = readable(state);
-                    return kind == Kind.PRIVATE ? privateProjection(work, readable, includePrivateBody) : publicProjection(work, readable);
-                }, 1).collectList());
+                .mapValue(String.class).all().collectList();
     }
 
-    private Mono<Void> checkpointPage(Build build, Kind kind, List<Projection> page, String semanticModel) {
-        var phase = page.size() == BUILD_BATCH ? kind.name() : kind == Kind.PRIVATE ? "PUBLIC" : "VERIFY";
-        var after = page.size() == BUILD_BATCH ? page.getLast().id() : "";
-        return transactions.required(() -> checkpoint(build, phase, after, page.size(), false).flatMap(changed ->
+    private Mono<Void> checkpointPage(Build build, Kind kind, List<String> ids, String semanticModel) {
+        var phase = ids.size() == BUILD_BATCH ? kind.name() : kind == Kind.PRIVATE ? "PUBLIC" : "VERIFY";
+        var after = ids.size() == BUILD_BATCH ? ids.getLast() : "";
+        return transactions.required(() -> checkpoint(build, phase, after, ids.size(), false).flatMap(changed ->
                 changed && semanticModel != null && kind == Kind.PRIVATE
-                        ? Flux.fromIterable(page).concatMap(value -> revisionProjections.semanticBackfill(
-                                new Target(value.scope(), value.id()), semanticModel, now()), 1).then() : Mono.empty()));
+                        ? Flux.fromIterable(ids).concatMap(id -> revisionProjections.semanticBackfill(
+                                new Target(build.view().scope(), id), semanticModel, now()), 1).then() : Mono.empty()));
     }
 
     private Mono<Void> verify(ArticleSearchIndex index, Build build) {
@@ -347,7 +348,7 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
                 .map((row, metadata) -> new TagRow(row.get("folder_id", String.class), row.get("id", String.class),
                         row.get("name", String.class), row.get("tag_version", Long.class))).all().collectList()
                 .publishOn(Schedulers.boundedElastic()).map(tags -> new Facets(head.author(), tags.getFirst().folder(),
-                        ArticleJdbcStore.characterCount(body), tags.stream().map(TagRow::id).filter(Objects::nonNull).toList(),
+                        ArticleDocumentCodec.characterCount(body), tags.stream().map(TagRow::id).filter(Objects::nonNull).toList(),
                         tags.stream().map(TagRow::name).filter(Objects::nonNull).toList(), head.updated(), head.created(),
                         publicTags ? tags.stream().map(TagRow::version).filter(Objects::nonNull).reduce(0L, Math::addExact) : null));
     }
@@ -429,7 +430,7 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
      */
     private record RevisionText(String body, String metadata) {
         Text view(String title, boolean includeBody) {
-            var snapshot = ArticleJdbcStore.readRevisionMetadata(metadata);
+            var snapshot = ArticleDocumentCodec.readRevisionMetadata(metadata);
             return new Text(Objects.requireNonNullElse(title, snapshot.title()), includeBody ? Objects.toString(body, "") : "",
                     snapshot.metadata().summary());
         }

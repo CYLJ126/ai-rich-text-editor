@@ -12,6 +12,7 @@ import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiAdoptionService.ReactiveAdoptions;
 import com.arte.article.application.ArticleAiAdoptionService.Applied;
@@ -49,7 +50,6 @@ import com.arte.article.infrastructure.ArticleAiStore;
 import com.arte.article.infrastructure.ArticleAiStore.Plan;
 import com.arte.article.infrastructure.ArticleAiStore.Row;
 import com.arte.article.infrastructure.ArticleAiStore.TemplateSource;
-import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.access.DefaultRolePermissions;
@@ -299,7 +299,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                             """).bind("tenant", scope.tenantId()).bind("space", scope.workspaceId()).bind("article", target.articleId())
                             .bind("revision", source.selection().base().revisionNo()).mapValue(String.class).one())
                     .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                    .publishOn(Schedulers.boundedElastic()).map(metadata -> source.withTitle(ArticleJdbcStore.readRevisionMetadata(metadata).title()))
+                    .publishOn(Schedulers.boundedElastic()).map(metadata -> source.withTitle(ArticleDocumentCodec.readRevisionMetadata(metadata).title()))
                     .flatMap(fixed -> insertPreparation(ArticleAiStore.templateSourceKey(context.authorization().principal().subjectId(), sourceId),
                             fixed.expiresAt(), () -> ArticleAiStore.encodeTemplateSource(fixed)).thenReturn(fixed));
         });
@@ -545,7 +545,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
         });
     }
 
-    private Mono<ArticleJdbcStore.MetadataSnapshot> adoptionMetadata(Target target, long revision) {
+    private Mono<ArticleDocumentCodec.MetadataSnapshot> adoptionMetadata(Target target, long revision) {
         return targetSql(target, """
                         SELECT d.title, r.metadata_snapshot FROM arte_article_document d JOIN arte_article_revision r
                           ON d.tenant_id = r.tenant_id AND d.workspace_id = r.workspace_id AND d.id = r.article_id
@@ -554,7 +554,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                         """).bind("revision", revision)
                 .map((row, metadata) -> Tuples.of(row.get("title", String.class), row.get("metadata_snapshot", String.class))).one()
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).publishOn(Schedulers.boundedElastic())
-                .map(row -> new ArticleJdbcStore.MetadataSnapshot(row.getT1(), ArticleJdbcStore.readRevisionMetadata(row.getT2()).metadata()));
+                .map(row -> new ArticleDocumentCodec.MetadataSnapshot(row.getT1(), ArticleDocumentCodec.readRevisionMetadata(row.getT2()).metadata()));
     }
 
     private Mono<String> adoptedDigest(Applied written, String subject) {
@@ -761,7 +761,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
                         WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
                         """).bind("revision", input.base().revisionNo()).mapValue(String.class).one()
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).publishOn(Schedulers.boundedElastic())
-                .map(metadata -> Optional.ofNullable(ArticleJdbcStore.readRevisionMetadata(metadata).metadata().summary()));
+                .map(metadata -> Optional.ofNullable(ArticleDocumentCodec.readRevisionMetadata(metadata).metadata().summary()));
     }
 
     @Override

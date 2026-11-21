@@ -3,6 +3,7 @@ package com.arte.article.application;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting.Metadata;
 import com.arte.article.pojo.ArticleContentLimits;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
@@ -49,6 +50,36 @@ public final class ArticleDocumentCodec {
         }
     }
 
+    /**
+     * 写入修订时固定的标题和元数据。
+     *
+     * @param title 文章标题或目标副本标题
+     * @param metadata 文章标题之外的元数据
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 23:20 ✾
+     */
+    public record MetadataSnapshot(String title, Metadata metadata) {
+    }
+
+    /** 统计正式修订正文中去除空白后的 Unicode 码点数。 */
+    public static int characterCount(String plainText) {
+        return plainText == null ? 0 : (int) plainText.codePoints()
+                .filter(c -> !Character.isWhitespace(c) && !Character.isSpaceChar(c)).count();
+    }
+
+    public static String writeRevisionMetadata(String title, Metadata metadata) {
+        return REVISION_METADATA_JSON.writeValueAsString(new MetadataSnapshot(title, metadata));
+    }
+
+    public static MetadataSnapshot readRevisionMetadata(String value) {
+        JsonNode node = REVISION_METADATA_JSON.readTree(value);
+        if (node.isString()) {
+            node = REVISION_METADATA_JSON.readTree(node.asString()); // H2 JSON text binding
+        }
+        return REVISION_METADATA_JSON.treeToValue(node, MetadataSnapshot.class);
+    }
+
+    private static final JsonMapper REVISION_METADATA_JSON = JsonMapper.builder().build();
     public static final String DIGEST_VERSION = "article-json-sha256-v1";
     public static final String CONVERTER_VERSION = "article-text-v1";
     private static final Pattern CONTENT_TERM = Pattern.compile("(\\([^)]*\\)|[a-zA-Z]+)([+*]?)");

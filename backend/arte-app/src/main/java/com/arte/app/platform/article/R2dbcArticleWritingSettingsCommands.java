@@ -48,7 +48,6 @@ import com.arte.article.contract.ArticleGovernance.WritingSettings;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.infrastructure.ArticleGovernanceStore.Versioned;
-import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.spi.ArticleWritingSettingsCommands;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -671,7 +670,7 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
                     if (fixed.nodeId() != null && !ArticleAnchors.hasNode(row.get("anchored_document", String.class), fixed.nodeId())) {
                         throw new ArticleFailure(STALE_ANCHOR);
                     }
-                    return ArticleJdbcStore.readRevisionMetadata(row.get("metadata_snapshot", String.class)).title();
+                    return ArticleDocumentCodec.readRevisionMetadata(row.get("metadata_snapshot", String.class)).title();
                 }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 

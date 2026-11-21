@@ -8,6 +8,7 @@ import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.platform.article.R2dbcArticleCanvasWriteStore.CanvasDraft;
+import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiContextAdapter.Excerpt;
 import com.arte.article.application.ArticleCanvasAiService;
@@ -20,7 +21,6 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.infrastructure.ArticleCanvasAiStore;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Material;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Work;
-import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.Principal;
@@ -127,7 +127,7 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
                         row.get("canonical_json", String.class), row.get("plain_text", String.class))).one()
                 .switchIfEmpty(Mono.error(R2dbcArticleSourceAuthorization::unavailable))
                 .flatMap(revision -> readContent(principal, snapshot, ref, Mono.just(revision.canonical()))
-                        .map(text -> ArticleAiContextAdapter.excerpt(ArticleJdbcStore.readRevisionMetadata(revision.metadata()).title(),
+                        .map(text -> ArticleAiContextAdapter.excerpt(ArticleDocumentCodec.readRevisionMetadata(revision.metadata()).title(),
                                 ref, revision.plainText(), text)));
     }
 

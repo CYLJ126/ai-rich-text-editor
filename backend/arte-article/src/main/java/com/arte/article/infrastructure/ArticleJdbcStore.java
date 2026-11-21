@@ -1,6 +1,7 @@
 package com.arte.article.infrastructure;
 
 import com.arte.article.application.ArticleDocumentCodec;
+import com.arte.article.application.ArticleDocumentCodec.MetadataSnapshot;
 import com.arte.article.application.ArticleOrganizationService;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleOrganization.FeedView;
@@ -13,7 +14,6 @@ import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.ResultSet;
@@ -116,14 +116,8 @@ public final class ArticleJdbcStore {
      */
     public record RevisionData(Revision view, String digest, String plainText) {
         public int characterCount() {
-            return ArticleJdbcStore.characterCount(plainText);
+            return ArticleDocumentCodec.characterCount(plainText);
         }
-    }
-
-    /** 统计正式修订正文中去除空白后的 Unicode 码点数。 */
-    public static int characterCount(String plainText) {
-        return plainText == null ? 0 : (int) plainText.codePoints()
-                .filter(c -> !Character.isWhitespace(c) && !Character.isSpaceChar(c)).count();
     }
 
     private record FacetRow(String author, String folderId, Instant updatedAt, Instant createdAt, String tagId,
@@ -453,7 +447,7 @@ public final class ArticleJdbcStore {
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """, target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), revision,
                 content.schemaVersion(), ArticleDocumentCodec.DIGEST_VERSION, ArticleDocumentCodec.CONVERTER_VERSION,
-                content.json(), content.plainText(), content.digest(), writeRevisionMetadata(title, metadata),
+                content.json(), content.plainText(), content.digest(), ArticleDocumentCodec.writeRevisionMetadata(title, metadata),
                 origin, source, actor, Timestamp.from(now));
         if (search != null) {
             long version = head(target.scope().tenantId(), target.articleId(), true).orElseThrow().view().articleVersion();
@@ -651,19 +645,7 @@ public final class ArticleJdbcStore {
     }
 
     private MetadataSnapshot metadata(ResultSet result) throws SQLException {
-        return readRevisionMetadata(result.getString("metadata_snapshot"));
-    }
-
-    public static String writeRevisionMetadata(String title, Metadata metadata) {
-        return JSON.writeValueAsString(new MetadataSnapshot(title, metadata));
-    }
-
-    public static MetadataSnapshot readRevisionMetadata(String value) {
-        JsonNode node = JSON.readTree(value);
-        if (node.isString()) {
-            node = JSON.readTree(node.asString()); // H2 JSON text binding
-        }
-        return JSON.treeToValue(node, MetadataSnapshot.class);
+        return ArticleDocumentCodec.readRevisionMetadata(result.getString("metadata_snapshot"));
     }
 
     private static RevisionSummary revisionSummary(ResultSet r, String title, List<String> checkpointNames) throws SQLException {
@@ -673,14 +655,5 @@ public final class ArticleJdbcStore {
 
     private static Scope scope(ResultSet r) throws SQLException {
         return new Scope(r.getString("tenant_id"), r.getString("workspace_id"));
-    }
-
-    /**
-     * 写入修订时固定的标题和元数据。
-     *
-     * @param title 文章标题或目标副本标题
-     * @param metadata 文章标题之外的元数据
-     */
-    public record MetadataSnapshot(String title, Metadata metadata) {
     }
 }

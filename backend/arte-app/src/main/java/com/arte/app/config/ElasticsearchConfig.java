@@ -1,6 +1,5 @@
 package com.arte.app.config;
 
-import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.json.jackson.Jackson3JsonpMapper;
 import co.elastic.clients.transport.TransportUtils;
 import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
@@ -79,11 +78,6 @@ public class ElasticsearchConfig {
     @Bean(destroyMethod = "")
     public Rest5ClientTransport elasticsearchTransport(Rest5Client rest5Client) {
         return new Rest5ClientTransport(rest5Client, new Jackson3JsonpMapper(ELASTICSEARCH_OBJECT_MAPPER));
-    }
-
-    @Bean(destroyMethod = "")
-    public ElasticsearchClient elasticsearchClient(Rest5ClientTransport transport) {
-        return new ElasticsearchClient(transport);
     }
 
     @Bean(destroyMethod = "")

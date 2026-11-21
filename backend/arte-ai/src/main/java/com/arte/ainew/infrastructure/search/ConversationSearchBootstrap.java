@@ -118,7 +118,7 @@ public final class ConversationSearchBootstrap {
                 if (read != null && write != null && !read.equals(write)) throw failure("ALIASES_DISAGREE");
                 return new InitialIndex(properties.sync().generation(), read, write, read != null ? read : write);
             });
-        });
+        }).timeout(properties.limits().requestTimeout());
     }
 
     private Mono<Void> verifyOrCreate(InitialIndex index, boolean registered, Scheduler io) {

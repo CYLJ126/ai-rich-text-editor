@@ -67,6 +67,10 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
                 .concatMap(group -> {
                     Kind kind = group.getKey();
                     String name = index(kind, generation);
+                    if (kind == Kind.PUBLIC) {
+                        return ensure(name, kind).thenMany(Flux.fromIterable(group.getValue()))
+                                .concatMap(projection -> putPublication(name, generation, projection), 1);
+                    }
                     var operations = group.getValue().stream().map(projection -> operation(name, generation, projection)).toList();
                     var batches = ElasticsearchBulkBatches.partition(operations, client._transport().jsonpMapper());
                     return ensure(name, kind).thenMany(Flux.fromIterable(batches))
@@ -95,6 +99,40 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
     }
 
     private BulkOperation operation(String name, String generation, Projection projection) {
+        Map<String, Object> document = document(generation, projection);
+        if (projection.publicTags()) {
+            long tagRevision = projection.facets() == null ? 0 : projection.facets().tagRevision();
+            document.put("tag_revision", tagRevision);
+            return BulkOperation.of(op -> op.update(update -> update.index(name).id(projection.id()).retryOnConflict(6)
+                    .action(action -> action.scriptedUpsert(true).upsert(Map.of()).script(script -> script.source(src -> src.scriptString("""
+                            def incoming = params.document;
+                            def old = ctx._source;
+                            if (ctx.op == 'create' || old.source_version < incoming.source_version ||
+                                (old.source_version == incoming.source_version &&
+                                 (incoming.tombstone || (!old.tombstone &&
+                                  (old.tag_revision == null || old.tag_revision <= incoming.tag_revision))))) {
+                                ctx._source = incoming;
+                            } else {
+                                ctx.op = 'noop';
+                            }
+                            """)).params("document", JsonData.of(document))))));
+        }
+        return BulkOperation.of(op -> op.index(write -> write.index(name).id(projection.id()).document(document)
+                .version(version(projection)).versionType(VersionType.ExternalGte)));
+    }
+
+    private Mono<Void> putPublication(String name, String generation, Projection projection) {
+        return client.index(request -> request.index(name).id(projection.id()).document(document(generation, projection))
+                        .version(version(projection)).versionType(VersionType.ExternalGte)).then()
+                .onErrorResume(ElasticsearchException.class,
+                        failure -> failure.status() == 409 ? Mono.empty() : Mono.error(failure));
+    }
+
+    private static long version(Projection projection) {
+        return Math.addExact(Math.multiplyExact(projection.sourceVersion(), 2), projection.tombstone() ? 2 : 1);
+    }
+
+    private static Map<String, Object> document(String generation, Projection projection) {
         resourceId(projection.id());
         Map<String, Object> document = new HashMap<>(Map.of(
                 "tenant_id", projection.scope().tenantId(), "workspace_id", projection.scope().workspaceId(),
@@ -117,26 +155,7 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
         } else {
             document.put("body", projection.items().stream().map(Text::body).toList());
         }
-        if (projection.publicTags()) {
-            long tagRevision = projection.facets() == null ? 0 : projection.facets().tagRevision();
-            document.put("tag_revision", tagRevision);
-            return BulkOperation.of(op -> op.update(update -> update.index(name).id(projection.id()).retryOnConflict(6)
-                    .action(action -> action.scriptedUpsert(true).upsert(Map.of()).script(script -> script.source(src -> src.scriptString("""
-                            def incoming = params.document;
-                            def old = ctx._source;
-                            if (ctx.op == 'create' || old.source_version < incoming.source_version ||
-                                (old.source_version == incoming.source_version &&
-                                 (incoming.tombstone || (!old.tombstone &&
-                                  (old.tag_revision == null || old.tag_revision <= incoming.tag_revision))))) {
-                                ctx._source = incoming;
-                            } else {
-                                ctx.op = 'noop';
-                            }
-                            """)).params("document", JsonData.of(document))))));
-        }
-        long version = Math.addExact(Math.multiplyExact(projection.sourceVersion(), 2), projection.tombstone() ? 2 : 1);
-        return BulkOperation.of(op -> op.index(write -> write.index(name).id(projection.id()).document(document)
-                .version(version).versionType(VersionType.ExternalGte)));
+        return document;
     }
 
     @Override

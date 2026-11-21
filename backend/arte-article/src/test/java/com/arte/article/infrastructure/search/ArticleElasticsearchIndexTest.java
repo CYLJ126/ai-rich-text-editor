@@ -92,6 +92,14 @@ class ArticleElasticsearchIndexTest {
             assertEquals(Set.of(new Ref("independent", 1)),
                     index.match("initial", Kind.PRIVATE, scope, List.of("independent"), "标题"));
             assertTrue(index.match("initial", Kind.PRIVATE, scope, List.of("doc"), "标题").isEmpty());
+            var largeBody = "正文".repeat(300_000);
+            var collection = java.util.stream.IntStream.range(0, 5)
+                    .mapToObj(position -> new Text("文章 " + position, largeBody + (position == 4 ? "最后一篇" : ""))).toList();
+            index.putBatch("initial", List.of(new Projection(scope, Kind.PUBLIC, "collection", 1, 1, collection)))
+                    .block(java.time.Duration.ofSeconds(30));
+            index.refresh("initial");
+            assertEquals(Set.of(new Ref("collection", 1)),
+                    index.match("initial", Kind.PUBLIC, scope, List.of("collection"), "最后一篇"));
             index.put("rebuild", new Projection(scope, Kind.PRIVATE, "doc", 3, 1, privateVersion.items()));
             index.refresh("rebuild");
             assertEquals(Set.of(new Ref("doc", 1)), index.match("rebuild", Kind.PRIVATE, scope, List.of("doc"), "标题"));

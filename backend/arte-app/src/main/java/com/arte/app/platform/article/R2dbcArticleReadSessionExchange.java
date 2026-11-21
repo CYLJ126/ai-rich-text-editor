@@ -1,5 +1,6 @@
 package com.arte.app.platform.article;
 
+import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleDeliveryService;
 import com.arte.article.application.ArticleFeedCursor;
 import com.arte.article.application.ArticleSearchService;
@@ -12,7 +13,6 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch;
 import com.arte.article.contract.ArticleSearch.PublicMatch;
 import com.arte.article.contract.ArticleSearch.PublicResults;
-import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleJdbcStore.Cursor;
 import com.arte.article.infrastructure.ArticleJdbcStore.KeywordRevision;
 import com.arte.article.spi.ArticlePublicDeliveryQueries;
@@ -229,7 +229,7 @@ public final class R2dbcArticleReadSessionExchange implements ArticleReadSession
                 """).bind("keyword", keyword).bind("tenant", delivery.scope().tenantId()).bind("workspace", delivery.scope().workspaceId())
                 .bind("article", item.articleId()).bind("revision", item.revisionNo())
                 .map((row, metadata) -> new KeywordRevision(item.articleId(), item.revisionNo(),
-                        ArticleJdbcStore.readRevisionMetadata(row.get("metadata_snapshot", String.class)).title(),
+                        ArticleDocumentCodec.readRevisionMetadata(row.get("metadata_snapshot", String.class)).title(),
                         row.get("matched_at", Integer.class), row.get("excerpt", String.class))).one();
     }
 
@@ -316,7 +316,7 @@ public final class R2dbcArticleReadSessionExchange implements ArticleReadSession
                         """).bind("tenant", delivery.scope().tenantId()).bind("workspace", delivery.scope().workspaceId())
                 .bind("article", item.articleId()).bind("revision", item.revisionNo())
                 .map((row, metadata) -> new DeliveredArticle(item.articleId(), item.revisionNo(),
-                        ArticleJdbcStore.readRevisionMetadata(row.get("metadata_snapshot", String.class)).title(),
+                        ArticleDocumentCodec.readRevisionMetadata(row.get("metadata_snapshot", String.class)).title(),
                         item.author(), row.get("canonical_json", String.class), List.of())).one()
                 .switchIfEmpty(Mono.error(R2dbcArticleReadSessionExchange::unavailable))
                 .flatMap(snapshot -> assets(delivery, item.articleId(), """
