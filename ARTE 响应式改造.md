@@ -1997,6 +1997,12 @@ AI 控制面由 R2DBC 准入实现直接提供当前身份、权限、固定配�
 
 出口：真实 ES 9 集成通过，客户端/服务端/IK 版本记录完整，不保留 ES 8 请求头兼容代码。
 
+阶段记录（2026-11-21）
+
+- 应用部署镜像固定 ES 9.4.9 及匹配的 IK，基础镜像和插件文件均校验摘要。全新隔离容器返回 ES 9.4.9，节点加载 `analysis-ik` 9.4.9。项目的 Java Client 与 Rest5Client 9.4.8 在该容器使用原生协议头完成认证、版本读取和 IK 分词。可选 Kibana 配置对齐 9.4.9，Compose 配置解析通过。[Elastic 官方 Kibana 镜像目录](https://www.docker.elastic.co/r/kibana/kibana)
+- 删除 ES 8 头部改写，连接池获取连接采用 `elasticsearch.connection-request-timeout`，HTTPS 使用正常证书与主机名校验。关闭 Apache HTTP 头和原始报文输出，调试级别复跑认证请求时日志未输出授权头。此轮使用隔离 HTTP 连接，TLS 握手留在 R5 集成验收。
+- 重新打包通过 7 项 `arte_verify` 定向实库及单池装配回归。响应式查询、PIT、bulk、文章与对话索引投影尚在 R5 后续迁移范围。
+
 ### R6：WebFlux 与 MCP 同步切换
 
 - HTTP Filter、方法安全、异常、codec、base-path、上传下载、SSE/WebSocket 迁移。

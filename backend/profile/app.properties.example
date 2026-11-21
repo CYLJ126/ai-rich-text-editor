@@ -30,7 +30,6 @@ spring.servlet.multipart.max-file-size=10MB
 spring.servlet.multipart.max-request-size=10MB
 # ======================== 日志配置 ========================
 # es 交互时的日志级别
-logging.level.org.apache.hc.client5.http.wire=INFO
 logging.level.org.apache.hc.core5=INFO
 # spring ai 包日志级别
 logging.level.org.springframework.ai=DEBUG

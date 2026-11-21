@@ -11,12 +11,9 @@ import com.arte.core.serialize.SerializerFactory;
 import org.apache.hc.client5.http.impl.async.HttpAsyncClientBuilder;
 import org.apache.hc.client5.http.impl.routing.DefaultProxyRoutePlanner;
 import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
-import org.apache.hc.client5.http.ssl.NoopHostnameVerifier;
-import org.apache.hc.client5.http.ssl.TrustAllStrategy;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
-import org.apache.hc.core5.ssl.SSLContextBuilder;
 import org.apache.hc.core5.util.Timeout;
 import org.jspecify.annotations.NonNull;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -68,8 +65,7 @@ public class ElasticsearchConfig {
     }
 
     /**
-     * 底层 HTTP 客户端（Apache HttpClient5 异步），
-     * 兼容 ES 客户端 9.x 连接 ES 服务端 8.x 的核心 Bean。
+     * ES 9 使用的 Apache HttpClient5 异步连接。
      */
     @Bean(destroyMethod = "close")
     public Rest5Client rest5Client() {
@@ -87,7 +83,7 @@ public class ElasticsearchConfig {
 
     /**
      * 参考 {@link Rest5Clients#getRest5ClientBuilder(ClientConfiguration)}
-     * 在客户端版本为 9.X 的情况下，兼容 elasticsearch 8.X 服务端，注入 Content-Type/Accept 兼容拦截器。
+     * 保留 Java 客户端生成的 ES 9 协议头。
      *
      * @return Rest5ClientBuilder
      */
@@ -121,25 +117,13 @@ public class ElasticsearchConfig {
                     throw new IllegalStateException("Invalid proxy URI: " + proxy, e);
                 }
             });
-            // 4-2. 动态请求头注入（优先级最高，放 first）
-            httpAsyncClientBuilder.addRequestInterceptorFirst((request, entity, context) -> {
-                clientConfiguration.getHeadersSupplier().get()
-                        .forEach((header, values) -> {
-                            if ("Accept".equalsIgnoreCase(header)
-                                    || "Content-Type".equalsIgnoreCase(header)) {
-                                request.removeHeaders(header);
-                            }
+            httpAsyncClientBuilder.addRequestInterceptorFirst((request, entity, context) ->
+                    clientConfiguration.getHeadersSupplier().get().forEach((header, values) -> {
+                        if (!"Accept".equalsIgnoreCase(header) && !"Content-Type".equalsIgnoreCase(header)) {
                             values.forEach(value -> request.addHeader(header, value));
-                        });
-            });
-            // 4-3. 兼容拦截器：ES 8.x 服务端不认 application/vnd.elasticsearch+json
-            //      强制覆写为标准 application/json（放 last，确保最终生效）
-            httpAsyncClientBuilder.addRequestInterceptorLast(
-                    (request, entityDetails, context) -> {
-                        request.setHeader("Content-Type", "application/json");
-                        request.setHeader("Accept", "application/json");
-                    });
-            // 4-4. 用户自定义 HttpClient 回调
+                        }
+                    }));
+            // 应用显式的 HttpClient 回调。
             for (ClientConfiguration.ClientConfigurationCallback<?> callback
                     : clientConfiguration.getClientConfigurers()) {
                 if (callback instanceof Rest5Clients.ElasticsearchHttpClientConfigurationCallback cfg) {
@@ -169,7 +153,7 @@ public class ElasticsearchConfig {
         // --- 6. 连接池 + TLS ---
         builder.setConnectionManagerCallback(poolingBuilder -> {
             SSLContext sslContext = resolveSslContext(clientConfiguration);
-            poolingBuilder.setTlsStrategy(new DefaultClientTlsStrategy(sslContext, NoopHostnameVerifier.INSTANCE));
+            poolingBuilder.setTlsStrategy(new DefaultClientTlsStrategy(sslContext));
             poolingBuilder.setMaxConnTotal(props.pool().maxConnTotal());
             poolingBuilder.setMaxConnPerRoute(props.pool().maxConnPerRoute());
             for (ClientConfiguration.ClientConfigurationCallback<?> callback
@@ -181,10 +165,10 @@ public class ElasticsearchConfig {
         });
         // --- 7. 请求配置（connectionRequestTimeout、用户回调） ---
         builder.setRequestConfigCallback(requestConfigBuilder -> {
-            long socketMs = clientConfiguration.getSocketTimeout().toMillis();
+            long acquireMs = props.connectionRequestTimeout().toMillis();
             requestConfigBuilder.setConnectionRequestTimeout(
-                    socketMs >= 0
-                            ? Timeout.of(Math.toIntExact(socketMs), TimeUnit.MILLISECONDS)
+                    acquireMs >= 0
+                            ? Timeout.of(acquireMs, TimeUnit.MILLISECONDS)
                             : Timeout.of(Rest5Clients.DEFAULT_RESPONSE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS));
             for (ClientConfiguration.ClientConfigurationCallback<?> callback
                     : clientConfiguration.getClientConfigurers()) {
@@ -223,7 +207,7 @@ public class ElasticsearchConfig {
     }
 
     /**
-     * 默认使用 TrustAllStrategy.INSTANCE，信任自签名证书，类似于 curl -k
+     * 采用配置的 CA／信任上下文，默认使用 JVM 信任库。
      */
     private static SSLContext resolveSslContext(ClientConfiguration clientConfiguration) {
         try {
@@ -234,10 +218,7 @@ public class ElasticsearchConfig {
             if (clientConfiguration.getSslContext().isPresent()) {
                 return clientConfiguration.getSslContext().get();
             }
-            // 默认兜底：如果没有配置 CA 指纹或 SSLContext，构建一个信任各种证书的 SSLContext
-            return new SSLContextBuilder()
-                    .loadTrustMaterial(null, TrustAllStrategy.INSTANCE)
-                    .build();
+            return SSLContext.getDefault();
         } catch (Exception e) {
             throw new IllegalStateException("Could not create SSL context", e);
         }

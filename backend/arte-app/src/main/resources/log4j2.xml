@@ -122,9 +122,9 @@
         <Logger name="javax.management.remote.rmi" level="info">
             <AppenderRef ref="Console"/>
         </Logger>
-        <!-- es 交互时的日志级别 -->
-        <Logger name="org.apache.hc.client5.http.wire"
-                level="@logging.level.org.apache.hc.client5.http.wire@"/>
+        <!-- ES 诊断日志保留连接信息，关闭包含授权头的原始报文日志。 -->
+        <Logger name="org.apache.hc.client5.http.headers" level="off"/>
+        <Logger name="org.apache.hc.client5.http.wire" level="off"/>
         <Logger name="org.apache.hc.core5"
                 level="@logging.level.org.apache.hc.core5@"/>
 
