@@ -13,6 +13,7 @@ import com.arte.ainew.pojo.automation.WritingSkill;
 import com.arte.ainew.pojo.automation.WritingSkill.State;
 import com.arte.ainew.pojo.automation.WritingSkill.Version;
 import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.persistence.AutomationStateStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -22,6 +23,7 @@ import reactor.core.scheduler.Scheduler;
 import java.time.Clock;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -32,20 +34,31 @@ import java.util.function.Supplier;
  */
 public final class DefaultSkillRegistry implements SkillRegistry {
 
-    private final JdbcAutomationStore store;
+    private final AutomationStateStore store;
     private final AdmissionAuthorization authorization;
     private final AiActionService actions;
     private final BindingManager bindings;
-    private final Scheduler scheduler;
+    private final Function<ExecutionContext, Mono<Void>> requireWrite;
     private final Clock clock;
 
     public DefaultSkillRegistry(JdbcAutomationStore store, AdmissionAuthorization authorization, AiActionService actions,
                                 BindingManager bindings, Scheduler scheduler, Clock clock) {
+        this(store.reactive(scheduler), authorization, actions, bindings, clock,
+                context -> Mono.fromRunnable(() -> authorization.requireInCurrentTransaction(context, AdmissionAuthorization.INVOKE)));
+    }
+
+    public DefaultSkillRegistry(AutomationStateStore store, AdmissionAuthorization authorization, AiActionService actions,
+                                BindingManager bindings, Clock clock) {
+        this(store, authorization, actions, bindings, clock, context -> authorization.requireInReactiveTransaction(context, AdmissionAuthorization.INVOKE));
+    }
+
+    private DefaultSkillRegistry(AutomationStateStore store, AdmissionAuthorization authorization, AiActionService actions,
+                                 BindingManager bindings, Clock clock, Function<ExecutionContext, Mono<Void>> requireWrite) {
         this.store = store;
         this.authorization = authorization;
         this.actions = actions;
         this.bindings = bindings;
-        this.scheduler = scheduler;
+        this.requireWrite = requireWrite;
         this.clock = clock;
     }
 
@@ -57,94 +70,74 @@ public final class DefaultSkillRegistry implements SkillRegistry {
             }
             return bindings.resolve(draft.binding(), draft.capability(), current).flatMap(binding -> mutate(current, () -> {
                 ExecutionOwner owner = ExecutionOwners.from(current);
-                long number = draft.expectedVersion() + 1;
-                DefinitionRef ref = new DefinitionRef("skill", draft.skillId(), Long.toString(number));
-                Version existing = store.skill(owner, ref).orElse(null);
-                if (existing != null && existing.draft().equals(draft)) {
-                    return existing;
-                }
-                if (store.lastVersion(owner, draft.skillId()) != draft.expectedVersion()) {
-                    throw new AdmissionException(ResultCodeEnum.AI_VERSION_CONFLICT);
-                }
-                Version version = new Version(ref, draft, State.DRAFT, null, clock.instant());
-                if (store.insertSkill(owner, version)) {
-                    return version;
-                }
-                return store.skill(owner, ref).filter(value -> value.draft().equals(draft))
-                        .orElseThrow(() -> new AdmissionException(ResultCodeEnum.AI_VERSION_CONFLICT));
+                var reference = new DefinitionRef("skill", draft.skillId(), Long.toString(draft.expectedVersion() + 1));
+                return sameDraft(owner, reference, draft)
+                        .switchIfEmpty(Mono.defer(() -> store.lastVersion(owner, draft.skillId()).flatMap(latest -> {
+                            if (latest != draft.expectedVersion()) return Mono.error(conflict());
+                            var version = new Version(reference, draft, State.DRAFT, null, clock.instant());
+                            return store.insertSkill(owner, version).flatMap(inserted -> inserted ? Mono.just(version)
+                                    : sameDraft(owner, reference, draft).switchIfEmpty(Mono.error(DefaultSkillRegistry::conflict)));
+                        })));
             }));
         });
+    }
+
+    private Mono<Version> sameDraft(ExecutionOwner owner, DefinitionRef reference, WritingSkill.Draft draft) {
+        return store.skill(owner, reference, false).filter(value -> value.draft().equals(draft));
     }
 
     @Override
     public Mono<Version> transition(WritingSkill.Transition change, ExecutionContext context) {
         return authorization.requireWrite(context, AdmissionAuthorization.INVOKE).then(mutate(context, () -> {
             ExecutionOwner owner = ExecutionOwners.from(context);
-            Version old = require(owner, change.reference());
-            if (old.state() == change.next() && (change.trialRunId() == null || change.trialRunId().equals(old.trialRunId()))) {
-                return old;
-            }
-            if (old.state() != change.expected()) {
-                throw new AdmissionException(ResultCodeEnum.AI_VERSION_CONFLICT);
-            }
-            String trial = old.trialRunId();
-            switch (change.next()) {
-                case VERIFIED -> {
-                    if (old.state() != State.DRAFT) {
-                        throw invalid();
-                    }
-                    Automation.Run run = store.run(owner, change.trialRunId()).orElseThrow(DefaultSkillRegistry::invalid);
-                    if (run.intent().kind() != Automation.Kind.SKILL_TRIAL || run.state() != Automation.State.COMPLETED
-                            || !old.reference().equals(run.intent().skill()) || !CanonicalJson.digest(old.draft()).equals(run.skillDigest())) {
-                        throw invalid();
-                    }
-                    trial = run.id();
+            return require(owner, change.reference(), true).flatMap(old -> {
+                if (old.state() == change.next() && (change.trialRunId() == null || change.trialRunId().equals(old.trialRunId()))) {
+                    return Mono.just(old);
                 }
-                case PUBLISHED -> {
-                    if (old.state() != State.VERIFIED) {
-                        throw invalid();
-                    }
-                }
-                case DISABLED -> {
-                    if (old.state() != State.PUBLISHED) {
-                        throw invalid();
-                    }
-                }
-                default -> throw invalid();
-            }
-            Version next = new Version(old.reference(), old.draft(), change.next(), trial, clock.instant());
-            if (!store.changeSkill(owner, next, old.state())) {
-                throw new AdmissionException(ResultCodeEnum.AI_VERSION_CONFLICT);
-            }
-            return next;
+                if (old.state() != change.expected()) return Mono.error(conflict());
+                return nextVersion(owner, old, change).flatMap(next -> store.changeSkill(owner, next, old.state())
+                        .flatMap(changed -> changed ? Mono.just(next) : Mono.error(conflict())));
+            });
         }));
+    }
+
+    private Mono<Version> nextVersion(ExecutionOwner owner, Version old, WritingSkill.Transition change) {
+        return switch (change.next()) {
+            case VERIFIED -> old.state() != State.DRAFT ? Mono.error(invalid()) : store.run(owner, change.trialRunId())
+                    .filter(run -> run.intent().kind() == Automation.Kind.SKILL_TRIAL && run.state() == Automation.State.COMPLETED
+                            && old.reference().equals(run.intent().skill()) && CanonicalJson.digest(old.draft()).equals(run.skillDigest()))
+                    .switchIfEmpty(Mono.error(DefaultSkillRegistry::invalid))
+                    .map(run -> new Version(old.reference(), old.draft(), change.next(), run.id(), clock.instant()));
+            case PUBLISHED -> old.state() != State.VERIFIED ? Mono.error(invalid())
+                    : Mono.just(new Version(old.reference(), old.draft(), change.next(), old.trialRunId(), clock.instant()));
+            case DISABLED -> old.state() != State.PUBLISHED ? Mono.error(invalid())
+                    : Mono.just(new Version(old.reference(), old.draft(), change.next(), old.trialRunId(), clock.instant()));
+            default -> Mono.error(invalid());
+        };
     }
 
     @Override
     public Mono<Version> get(DefinitionRef reference, ExecutionContext context) {
         return authorization.requireFreshRead(context, AdmissionAuthorization.READ)
-                .then(db(() -> require(ExecutionOwners.from(context), reference)));
+                .then(Mono.defer(() -> require(ExecutionOwners.from(context), reference, false)));
     }
 
     @Override
     public Mono<List<Version>> list(ExecutionContext context) {
         return authorization.requireFreshRead(context, AdmissionAuthorization.READ)
-                .then(db(() -> store.skills(ExecutionOwners.from(context))));
+                .then(Mono.defer(() -> store.skills(ExecutionOwners.from(context))));
     }
 
-    private Version require(ExecutionOwner owner, DefinitionRef ref) {
-        return store.skill(owner, ref).orElseThrow(() -> new AdmissionException(ResultCodeEnum.AI_NOT_FOUND));
+    private Mono<Version> require(ExecutionOwner owner, DefinitionRef ref, boolean lock) {
+        return store.skill(owner, ref, lock).switchIfEmpty(Mono.error(() -> new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)));
     }
 
-    private <T> Mono<T> mutate(ExecutionContext context, Supplier<T> work) {
-        return db(() -> store.transaction(() -> {
-            authorization.requireInCurrentTransaction(context, AdmissionAuthorization.INVOKE);
-            return work.get();
-        }));
+    private <T> Mono<T> mutate(ExecutionContext context, Supplier<Mono<T>> work) {
+        return store.required(() -> requireWrite.apply(context).then(Mono.defer(work)));
     }
 
-    private <T> Mono<T> db(Supplier<T> work) {
-        return Mono.fromSupplier(work).subscribeOn(scheduler);
+    private static AdmissionException conflict() {
+        return new AdmissionException(ResultCodeEnum.AI_VERSION_CONFLICT);
     }
 
     private static AdmissionException invalid() {

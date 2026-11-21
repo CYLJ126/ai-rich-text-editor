@@ -5,6 +5,8 @@ import com.arte.ainew.application.execution.LocalDispatchNotifier;
 import com.arte.ainew.application.execution.DefaultExecutionEventService;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.assistant.DefaultAssistantManager;
+import com.arte.ainew.application.automation.DefaultAutomationRuntime;
+import com.arte.ainew.application.automation.DefaultSkillRegistry;
 import com.arte.ainew.application.conversation.DefaultConversationService;
 import com.arte.ainew.application.entry.DefaultExecutionReceiptService;
 import com.arte.ainew.application.support.TextInputs;
@@ -29,6 +31,7 @@ import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
 import com.arte.ainew.pojo.automation.Automation;
+import com.arte.ainew.pojo.automation.WritingSkill;
 import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.BudgetSettlement;
@@ -45,6 +48,9 @@ import com.arte.ainew.pojo.conversation.ConversationExecutionState;
 import com.arte.ainew.pojo.conversation.AnswerCandidate;
 import com.arte.ainew.api.entry.ChatResultEvidenceService;
 import com.arte.ainew.api.entry.ExecutionReceiptService;
+import com.arte.ainew.api.entry.AiActionService;
+import com.arte.ainew.api.entry.AiActionDefinition;
+import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.pojo.assistant.Assistants.Content;
 import com.arte.ainew.pojo.assistant.Assistants.Draft;
 import com.arte.ainew.pojo.conversation.Turn;
@@ -10309,6 +10315,93 @@ class R2dbcMySqlIT {
                             CanonicalJson.key("invocation-id", execution), CanonicalJson.key("context-payload", snapshotKey),
                             CanonicalJson.key("turn-id", turn.turnId()), CanonicalJson.key("conversation-creation", ownerKey, CanonicalJson.key(createOperation)))).then())
                     .block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void automationStateKeepsSkillAndWorkflowTransactions() {
+        var state = new com.arte.app.platform.ai.R2dbcAutomationStateStore(db, transactions);
+        var at = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        var clock = Clock.fixed(at, ZoneOffset.UTC);
+        var owner = new ExecutionOwner(RUN + "-automation-tenant", RUN + "-automation-space", RUN + "-automation-owner");
+        var context = new ExecutionContext(RUN + "-automation-execution", RUN,
+                new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER),
+                        owner.tenantId(), owner.workspaceId(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE), RUN),
+                at.plusSeconds(600), null, null, RUN, RUN + "-automation-key");
+        var authorization = org.mockito.Mockito.mock(AdmissionAuthorization.class);
+        org.mockito.Mockito.when(authorization.requireWrite(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(call -> Mono.just(call.getArgument(0)));
+        org.mockito.Mockito.when(authorization.requireFreshRead(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(call -> Mono.just(call.getArgument(0)));
+        org.mockito.Mockito.when(authorization.prepare(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anySet(),
+                        org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(call -> Mono.defer(() -> call.<java.util.function.Function<ExecutionContext, Mono<Object>>>getArgument(3)
+                        .apply(call.getArgument(0))));
+        var revoked = new java.util.concurrent.atomic.AtomicBoolean();
+        org.mockito.Mockito.when(authorization.requireInReactiveTransaction(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(call -> transactions.requireWritable().then(Mono.defer(() -> revoked.get()
+                        ? Mono.error(new AccessDeniedException("automation authorization revoked")) : Mono.empty())));
+        var capability = new DefinitionRef("capability", RUN, "1");
+        var binding = new DefinitionRef("binding", RUN, "1");
+        var rate = new DefinitionRef("rate", RUN, "1");
+        var action = new DefinitionRef("action", RUN, "1");
+        var definition = org.mockito.Mockito.mock(AiActionDefinition.class);
+        org.mockito.Mockito.when(definition.reference()).thenReturn(action);
+        var actions = org.mockito.Mockito.mock(AiActionService.class);
+        org.mockito.Mockito.when(actions.published()).thenReturn(List.of(definition));
+        var bindings = org.mockito.Mockito.mock(BindingManager.class);
+        var selected = org.mockito.Mockito.mock(ResolvedBinding.class);
+        org.mockito.Mockito.when(selected.rate()).thenReturn(rate);
+        org.mockito.Mockito.when(bindings.resolve(org.mockito.ArgumentMatchers.eq(binding), org.mockito.ArgumentMatchers.eq(capability),
+                org.mockito.ArgumentMatchers.any())).thenReturn(Mono.just(selected));
+        var catalog = org.mockito.Mockito.mock(com.arte.ainew.spi.control.PublishedAiCatalog.class);
+        var limit = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
+        org.mockito.Mockito.when(catalog.rate(org.mockito.ArgumentMatchers.eq(rate), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(Mono.just(new RateDefinition(rate, limit, limit, null)));
+        var skills = new DefaultSkillRegistry(state, authorization, actions, bindings, clock);
+        var workflow = new DefaultAutomationRuntime(state, authorization, bindings, catalog, actions, null, null, null,
+                clock, Duration.ofSeconds(60), false);
+        var legacy = new com.arte.ainew.infrastructure.automation.JdbcAutomationStore(R2dbcMySqlIT.context.getBean(DataSource.class));
+        var draft = new WritingSkill.Draft(RUN + "-skill", 0, "草稿", "校验写作规范", "按固定来源写作", List.of(), List.of(),
+                action, capability, binding, "返回原文对应摘要");
+        String ownerKey = CanonicalJson.digest(owner);
+        try {
+            var rollback = new IllegalStateException("rollback automation skill");
+            assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    skills.draft(draft, context).then(Mono.error(rollback))).block(DEADLINE)));
+            assertTrue(skills.list(context).block(DEADLINE).isEmpty());
+            var saved = skills.draft(draft, context).block(DEADLINE);
+            assertEquals(saved, skills.draft(draft, context).block(DEADLINE));
+            assertEquals(saved, legacy.skill(owner, saved.reference()).orElseThrow());
+
+            var target = new ResourceVersionRef("article", RUN + "-automation-source", "1", null, null, "4".repeat(64));
+            var intent = new Automation.Start(Automation.Kind.SKILL_TRIAL, saved.reference(), target, List.of(), capability, binding,
+                    RUN + "-budget", limit, 128, 64, 1, 4, 180, "进行试用", "");
+            var run = workflow.start(intent, context).block(DEADLINE);
+            assertEquals(run, workflow.start(intent, context).block(DEADLINE));
+            assertEquals(run, legacy.run(owner, run.id()).orElseThrow());
+            assertEquals(List.of(run), workflow.recent(target.resourceType(), target.resourceId(), context).block(DEADLINE));
+            var verify = new WritingSkill.Transition(saved.reference(), WritingSkill.State.DRAFT, WritingSkill.State.VERIFIED, run.id());
+            assertEquals(ResultCodeEnum.AI_INVALID_STATE,
+                    assertThrows(AdmissionException.class, () -> skills.transition(verify, context).block(DEADLINE)).getResultCode());
+            revoked.set(true);
+            assertThrows(AccessDeniedException.class, () -> workflow.stop(new Automation.Advance(run.id(), run.revision(), null), context).block(DEADLINE));
+            assertEquals(run, workflow.get(run.id(), context).block(DEADLINE));
+            revoked.set(false);
+            var completed = run.change(Automation.State.COMPLETED, List.of(), null, null);
+            assertTrue(state.required(() -> state.updateRun(owner, completed, run.revision(), at)).block(DEADLINE));
+            assertFalse(state.required(() -> state.updateRun(owner, run, run.revision(), at)).block(DEADLINE));
+            assertEquals(completed, workflow.get(run.id(), context).block(DEADLINE));
+            var verified = skills.transition(verify, context).block(DEADLINE);
+            assertEquals(run.id(), verified.trialRunId());
+            var publish = new WritingSkill.Transition(saved.reference(), WritingSkill.State.VERIFIED, WritingSkill.State.PUBLISHED, null);
+            var published = skills.transition(publish, context).block(DEADLINE);
+            assertEquals(WritingSkill.State.PUBLISHED, published.state());
+            assertEquals(published, legacy.skill(owner, saved.reference()).orElseThrow());
+            assertTrue(state.skills(new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other-automation-owner")).block(DEADLINE).isEmpty());
+        } finally {
+            db.sql("DELETE FROM arte_ai_automation_run WHERE owner_key = :owner").bind("owner", ownerKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_skill_version WHERE owner_key = :owner").bind("owner", ownerKey).then()).block(FIXTURE_DEADLINE);
         }
     }
 

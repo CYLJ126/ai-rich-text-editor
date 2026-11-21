@@ -22,6 +22,7 @@ import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
+import com.arte.ainew.spi.persistence.AutomationStateStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
@@ -34,6 +35,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -48,7 +50,7 @@ import static com.arte.ainew.application.auth.AdmissionAuthorization.READ;
  */
 public final class DefaultAutomationRuntime implements WorkflowRuntime {
 
-    private final JdbcAutomationStore store;
+    private final AutomationStateStore store;
     private final AdmissionAuthorization authorization;
     private final BindingManager bindings;
     private final PublishedAiCatalog catalog;
@@ -56,7 +58,7 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
     private final ExecutionReceiptService receipts;
     private final ExecutionEventService events;
     private final ExecutionControl control;
-    private final Scheduler scheduler;
+    private final BiFunction<ExecutionContext, String, Mono<Void>> requireWrite;
     private final Clock clock;
     private final Duration maxStepTimeout;
     private final boolean agentEnabled;
@@ -65,6 +67,22 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
                                     PublishedAiCatalog catalog, AiActionService actions, ExecutionReceiptService receipts,
                                     ExecutionEventService events, ExecutionControl control, Scheduler scheduler, Clock clock,
                                     Duration maxStepTimeout, boolean agentEnabled) {
+        this(store.reactive(scheduler), authorization, bindings, catalog, actions, receipts, events, control, clock, maxStepTimeout, agentEnabled,
+                (context, scope) -> Mono.fromRunnable(() -> authorization.requireInCurrentTransaction(context, scope)));
+    }
+
+    public DefaultAutomationRuntime(AutomationStateStore store, AdmissionAuthorization authorization, BindingManager bindings,
+                                    PublishedAiCatalog catalog, AiActionService actions, ExecutionReceiptService receipts,
+                                    ExecutionEventService events, ExecutionControl control, Clock clock,
+                                    Duration maxStepTimeout, boolean agentEnabled) {
+        this(store, authorization, bindings, catalog, actions, receipts, events, control, clock, maxStepTimeout, agentEnabled,
+                authorization::requireInReactiveTransaction);
+    }
+
+    private DefaultAutomationRuntime(AutomationStateStore store, AdmissionAuthorization authorization, BindingManager bindings,
+                                     PublishedAiCatalog catalog, AiActionService actions, ExecutionReceiptService receipts,
+                                     ExecutionEventService events, ExecutionControl control, Clock clock,
+                                     Duration maxStepTimeout, boolean agentEnabled, BiFunction<ExecutionContext, String, Mono<Void>> requireWrite) {
         this.store = store;
         this.authorization = authorization;
         this.bindings = bindings;
@@ -73,7 +91,7 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
         this.receipts = receipts;
         this.events = events;
         this.control = control;
-        this.scheduler = scheduler;
+        this.requireWrite = requireWrite;
         this.clock = clock;
         this.maxStepTimeout = maxStepTimeout;
         this.agentEnabled = agentEnabled;
@@ -100,13 +118,10 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
     @Override
     public Mono<Run> redraft(Redraft command, ExecutionContext context) {
         String digest = CanonicalJson.digest(command);
-        return authorization.requireWrite(context, INVOKE).then(db(() ->
-                store.run(ExecutionOwners.from(context), runId(context)))).flatMap(existing -> {
-            if (existing.isPresent()) {
-                return Mono.just(sameIntent(existing.get(), digest));
-            }
-            return newDraft(command, context, digest);
-        });
+        return authorization.requireWrite(context, INVOKE)
+                .then(Mono.defer(() -> store.run(ExecutionOwners.from(context), runId(context))))
+                .map(existing -> sameIntent(existing, digest))
+                .switchIfEmpty(Mono.defer(() -> newDraft(command, context, digest)));
     }
 
     private Mono<Run> newDraft(Redraft command, ExecutionContext context, String digest) {
@@ -124,11 +139,8 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
     private Mono<Run> create(Start intent, ExecutionContext context, Run origin, String digest) {
         String id = runId(context);
         return authorization.prepare(context, Set.of(INVOKE), true, current ->
-                db(() -> store.run(ExecutionOwners.from(current), id)).flatMap(existing -> {
-                    if (existing.isPresent()) {
-                        return Mono.just(sameIntent(existing.get(), digest));
-                    }
-                    return bindings.resolve(intent.binding(), intent.capability(), current)
+                store.run(ExecutionOwners.from(current), id).map(existing -> sameIntent(existing, digest))
+                        .switchIfEmpty(Mono.defer(() -> bindings.resolve(intent.binding(), intent.capability(), current)
                             .flatMap(binding -> catalog.rate(binding.rate(), current).flatMap(rate -> {
                                 Money quote = GenerationPricing.amount(rate, intent.inputTokens(), intent.outputTokens());
                                 int paidSteps = origin != null ? intent.maxSteps() - 1 : intent.kind() == Kind.SKILL_TRIAL ? 1 : intent.maxSteps();
@@ -136,9 +148,9 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
                                         .multiply(java.math.BigDecimal.valueOf(paidSteps)).compareTo(intent.maxCost().amount()) > 0) {
                                     return Mono.error(failure(ResultCodeEnum.AI_INSUFFICIENT_BUDGET));
                                 }
-                                return mutate(current, INVOKE, () -> {
+                                return mutate(current, INVOKE, () -> skill(intent, current, true).singleOptional().flatMap(selected -> {
                                     var owner = ExecutionOwners.from(current);
-                                    WritingSkill.Version skill = skill(intent, current, true);
+                                    WritingSkill.Version skill = selected.orElse(null);
                                     references(intent, skill);
                                     Instant deadline = earlier(current.deadline(), clock.instant().plusSeconds(intent.timeoutSeconds()));
                                     Run run = new Run(id, digest, 0, intent, deadline,
@@ -147,19 +159,16 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
                                             origin == null ? first(intent.kind()) : StepKind.DRAFT, null,
                                             quote, binding.rate(), skill == null ? null : CanonicalJson.digest(skill.draft()),
                                             origin == null ? null : origin.id(), plan(intent.kind()), current.releaseRef());
-                                    if (store.insertRun(owner, run, clock.instant())) {
-                                        return run;
-                                    }
-                                    return sameIntent(require(current, id), digest);
-                                });
-                            }));
-                }));
+                                    return store.insertRun(owner, run, clock.instant()).flatMap(inserted -> inserted ? Mono.just(run)
+                                            : require(current, id).map(existing -> sameIntent(existing, digest)));
+                                }));
+                            })))));
     }
 
     @Override
     public Mono<Run> get(String id, ExecutionContext context) {
         ContractChecks.digest(id, "runId");
-        return authorization.requireFreshRead(context, READ).then(db(() -> require(context, id)));
+        return authorization.requireFreshRead(context, READ).then(Mono.defer(() -> require(context, id)));
     }
 
     @Override
@@ -167,7 +176,7 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
         ContractChecks.id(resourceType, "resourceType");
         ContractChecks.id(resourceId, "resourceId");
         return authorization.requireFreshRead(context, READ)
-                .then(db(() -> store.recent(ExecutionOwners.from(context), resourceType, resourceId)));
+                .then(Mono.defer(() -> store.recent(ExecutionOwners.from(context), resourceType, resourceId)));
     }
 
     @Override
@@ -217,15 +226,14 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
         Instant deadline = stepDeadline(run, context);
         ExecutionContext stepContext = stepContext(run, run.steps().size(), deadline, context);
         return request(run, run.next(), context, stepContext).flatMap(request -> actions.requestDigest(request, stepContext)
-                .flatMap(digest -> mutate(context, INVOKE, () -> {
-                    Run current = require(context, run.id());
+                .flatMap(digest -> mutate(context, INVOKE, () -> require(context, run.id()).flatMap(current -> {
                     if (current.revision() != run.revision()) {
-                        return current;
+                        return Mono.just(current);
                     }
                     List<Step> next = new ArrayList<>(current.steps());
                     next.add(new Step(current.next(), deadline, digest, null, null, null));
                     return update(current, current.change(State.ADMITTING, next, null, null), context);
-                }))).flatMap(value -> value.state() == State.ADMITTING && value.revision() == run.revision() + 1
+                })))).flatMap(value -> value.state() == State.ADMITTING && value.revision() == run.revision() + 1
                 ? dispatch(value, context) : Mono.just(value));
     }
 
@@ -265,20 +273,18 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
                     if (!run.rate().equals(binding.rate())) {
                         return Mono.error(failure(ResultCodeEnum.AI_RATE_MISMATCH));
                     }
-                    return db(() -> skillInput(run, current)).zipWith(previous)
+                    return skillInput(run, current).zipWith(previous)
                             .map(input -> actionRequest(run, kind, input.getT1(), input.getT2(), stepContext));
                 }));
     }
 
-    private SkillInput skillInput(Run run, ExecutionContext context) {
-        WritingSkill.Version version = skill(run.intent(), context, false);
-        if (version == null) {
-            return new SkillInput("", run.intent().sources(), null);
-        }
-        if (!CanonicalJson.digest(version.draft()).equals(run.skillDigest())) {
-            throw failure(ResultCodeEnum.AI_VERSION_CONFLICT);
-        }
-        return new SkillInput(version.draft().guidance(), references(run.intent(), version), version.draft().action());
+    private Mono<SkillInput> skillInput(Run run, ExecutionContext context) {
+        return skill(run.intent(), context, false).map(version -> {
+            if (!CanonicalJson.digest(version.draft()).equals(run.skillDigest())) {
+                throw failure(ResultCodeEnum.AI_VERSION_CONFLICT);
+            }
+            return new SkillInput(version.draft().guidance(), references(run.intent(), version), version.draft().action());
+        }).defaultIfEmpty(new SkillInput("", run.intent().sources(), null));
     }
 
     private EntryRequests.Action actionRequest(Run run, StepKind kind, SkillInput input, String previous, ExecutionContext current) {
@@ -322,7 +328,7 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
             return Mono.empty();
         }
         Mono<DefinitionRef> action = step.kind() == StepKind.TRIAL
-                ? db(() -> skill(run.intent(), context, false).draft().action()) : Mono.just(action(step.kind()));
+                ? skill(run.intent(), context, false).map(value -> value.draft().action()) : Mono.just(action(step.kind()));
         return action.flatMap(ref -> receipts.find(new ExecutionReceiptService.Query(run.intent().capability(), ref, null,
                 stepKey(run, run.steps().size() - 1), step.requestDigest()), context));
     }
@@ -466,20 +472,22 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
         });
     }
 
-    private WritingSkill.Version skill(Start intent, ExecutionContext context, boolean usable) {
+    private Mono<WritingSkill.Version> skill(Start intent, ExecutionContext context, boolean usable) {
         if (intent.skill() == null) {
-            return null;
+            return Mono.empty();
         }
-        WritingSkill.Version value = store.skill(ExecutionOwners.from(context), intent.skill(), usable)
-                .orElseThrow(() -> failure(ResultCodeEnum.AI_NOT_FOUND));
-        if (usable) {
-            WritingSkill.State required = intent.kind() == Kind.SKILL_TRIAL ? WritingSkill.State.DRAFT : WritingSkill.State.PUBLISHED;
-            if (value.state() != required || !value.draft().capability().equals(intent.capability())
-                    || !value.draft().binding().equals(intent.binding())) {
-                throw failure(ResultCodeEnum.AI_INVALID_STATE);
-            }
-        }
-        return value;
+        return store.skill(ExecutionOwners.from(context), intent.skill(), usable)
+                .switchIfEmpty(Mono.error(() -> failure(ResultCodeEnum.AI_NOT_FOUND)))
+                .map(value -> {
+                    if (usable) {
+                        WritingSkill.State required = intent.kind() == Kind.SKILL_TRIAL ? WritingSkill.State.DRAFT : WritingSkill.State.PUBLISHED;
+                        if (value.state() != required || !value.draft().capability().equals(intent.capability())
+                                || !value.draft().binding().equals(intent.binding())) {
+                            throw failure(ResultCodeEnum.AI_INVALID_STATE);
+                        }
+                    }
+                    return value;
+                });
     }
 
     private static List<ResourceVersionRef> references(Start intent, WritingSkill.Version version) {
@@ -528,8 +536,8 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
         return new DefinitionRef("action", id, "1");
     }
 
-    private Run require(ExecutionContext context, String id) {
-        return store.run(ExecutionOwners.from(context), id).orElseThrow(() -> failure(ResultCodeEnum.AI_NOT_FOUND));
+    private Mono<Run> require(ExecutionContext context, String id) {
+        return store.run(ExecutionOwners.from(context), id).switchIfEmpty(Mono.error(() -> failure(ResultCodeEnum.AI_NOT_FOUND)));
     }
 
     private static Run sameIntent(Run run, String digest) {
@@ -543,19 +551,13 @@ public final class DefaultAutomationRuntime implements WorkflowRuntime {
         return mutate(context, scope, () -> update(previous, next, context));
     }
 
-    private Run update(Run previous, Run next, ExecutionContext context) {
-        return store.updateRun(ExecutionOwners.from(context), next, previous.revision(), clock.instant()) ? next : require(context, previous.id());
+    private Mono<Run> update(Run previous, Run next, ExecutionContext context) {
+        return store.updateRun(ExecutionOwners.from(context), next, previous.revision(), clock.instant())
+                .flatMap(saved -> saved ? Mono.just(next) : require(context, previous.id()));
     }
 
-    private <T> Mono<T> mutate(ExecutionContext context, String scope, Supplier<T> work) {
-        return db(() -> store.transaction(() -> {
-            authorization.requireInCurrentTransaction(context, scope);
-            return work.get();
-        }));
-    }
-
-    private <T> Mono<T> db(Supplier<T> work) {
-        return Mono.fromSupplier(work).subscribeOn(scheduler);
+    private <T> Mono<T> mutate(ExecutionContext context, String scope, Supplier<Mono<T>> work) {
+        return store.required(() -> requireWrite.apply(context, scope).then(Mono.defer(work)));
     }
 
     private boolean expired(Run run) {

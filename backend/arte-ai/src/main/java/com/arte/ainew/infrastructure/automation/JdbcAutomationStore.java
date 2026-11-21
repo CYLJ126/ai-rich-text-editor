@@ -3,6 +3,7 @@ package com.arte.ainew.infrastructure.automation;
 import com.arte.ainew.pojo.automation.Automation.Run;
 import com.arte.ainew.pojo.automation.WritingSkill;
 import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.persistence.AutomationStateStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.springframework.dao.DuplicateKeyException;
@@ -10,6 +11,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 import tools.jackson.databind.json.JsonMapper;
 
 import javax.sql.DataSource;
@@ -52,7 +55,7 @@ public final class JdbcAutomationStore {
     public Optional<WritingSkill.Version> skill(ExecutionOwner owner, DefinitionRef ref, boolean lock) {
         return jdbc.query("select * from arte_ai_skill_version where owner_key=? and skill_key=? and version_no=?"
                         + (lock ? " for update" : ""), JdbcAutomationStore::skillRow, ownerKey(owner), skillKey(owner, ref.id()),
-                version(ref)).stream().findFirst();
+                WritingSkill.versionNumber(ref)).stream().findFirst();
     }
 
     public List<WritingSkill.Version> skills(ExecutionOwner owner) {
@@ -72,7 +75,7 @@ public final class JdbcAutomationStore {
             jdbc.update("""
                             insert into arte_ai_skill_version (owner_key,skill_key,version_no,state,definition,trial_run_id,updated_at)
                             values (?,?,?,?,?,?,?)
-                            """, ownerKey(owner), skillKey(owner, value.reference().id()), version(value.reference()), value.state().name(),
+                            """, ownerKey(owner), skillKey(owner, value.reference().id()), WritingSkill.versionNumber(value.reference()), value.state().name(),
                     JSON.writeValueAsString(value.draft()), value.trialRunId(), Timestamp.from(value.updatedAt()));
             return true;
         } catch (DuplicateKeyException existing) {
@@ -85,7 +88,7 @@ public final class JdbcAutomationStore {
                         update arte_ai_skill_version set state=?,trial_run_id=?,updated_at=?
                         where owner_key=? and skill_key=? and version_no=? and state=?
                         """, value.state().name(), value.trialRunId(), Timestamp.from(value.updatedAt()), ownerKey(owner),
-                skillKey(owner, value.reference().id()), version(value.reference()), expected.name()) == 1;
+                skillKey(owner, value.reference().id()), WritingSkill.versionNumber(value.reference()), expected.name()) == 1;
     }
 
     public Optional<Run> run(ExecutionOwner owner, String id) {
@@ -124,19 +127,65 @@ public final class JdbcAutomationStore {
                 row.getTimestamp("updated_at").toInstant());
     }
 
-    public static long version(DefinitionRef ref) {
-        ref.requireType("skill");
-        if (!ref.version().matches("[1-9][0-9]{0,5}")) {
-            throw new IllegalArgumentException("Invalid Skill version");
-        }
-        return Long.parseLong(ref.version());
-    }
-
     private static String ownerKey(ExecutionOwner owner) {
         return CanonicalJson.digest(owner);
     }
 
     private static String skillKey(ExecutionOwner owner, String id) {
         return CanonicalJson.key(ownerKey(owner), id);
+    }
+
+    public AutomationStateStore reactive(Scheduler scheduler) {
+        return new AutomationStateStore() {
+            @Override
+            public <T> Mono<T> required(Supplier<Mono<T>> work) {
+                return Mono.fromCallable(() -> transaction(() -> work.get().block())).subscribeOn(scheduler);
+            }
+
+            @Override
+            public Mono<WritingSkill.Version> skill(ExecutionOwner owner, DefinitionRef reference, boolean lock) {
+                return Mono.fromCallable(() -> JdbcAutomationStore.this.skill(owner, reference, lock).orElse(null));
+            }
+
+            @Override
+            public Mono<List<WritingSkill.Version>> skills(ExecutionOwner owner) {
+                return Mono.fromSupplier(() -> JdbcAutomationStore.this.skills(owner));
+            }
+
+            @Override
+            public Mono<Long> lastVersion(ExecutionOwner owner, String id) {
+                return Mono.fromSupplier(() -> JdbcAutomationStore.this.lastVersion(owner, id));
+            }
+
+            @Override
+            public Mono<Boolean> insertSkill(ExecutionOwner owner, WritingSkill.Version version) {
+                return Mono.fromSupplier(() -> JdbcAutomationStore.this.insertSkill(owner, version));
+            }
+
+            @Override
+            public Mono<Boolean> changeSkill(ExecutionOwner owner, WritingSkill.Version version, WritingSkill.State expected) {
+                return Mono.fromSupplier(() -> JdbcAutomationStore.this.changeSkill(owner, version, expected));
+            }
+
+            @Override
+            public Mono<Run> run(ExecutionOwner owner, String id) {
+                return Mono.fromCallable(() -> JdbcAutomationStore.this.run(owner, id).orElse(null));
+            }
+
+            @Override
+            public Mono<List<Run>> recent(ExecutionOwner owner, String resourceType, String resourceId) {
+                return Mono.fromSupplier(() -> JdbcAutomationStore.this.recent(owner, resourceType, resourceId));
+            }
+
+            @Override
+            public Mono<Boolean> insertRun(ExecutionOwner owner, Run run, Instant now) {
+                return Mono.fromSupplier(() -> JdbcAutomationStore.this.insertRun(owner, run, now));
+            }
+
+            @Override
+            public Mono<Boolean> updateRun(ExecutionOwner owner, Run run, long expected, Instant now) {
+                return Mono.fromSupplier(() -> JdbcAutomationStore.this.updateRun(owner, run, expected, now));
+            }
+        };
     }
 }

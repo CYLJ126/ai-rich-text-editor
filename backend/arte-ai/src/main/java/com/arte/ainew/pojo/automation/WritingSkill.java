@@ -68,6 +68,14 @@ public final class WritingSkill {
         return value;
     }
 
+    public static long versionNumber(DefinitionRef reference) {
+        reference.requireType("skill");
+        if (!reference.version().matches("[1-9][0-9]{0,5}")) {
+            throw new IllegalArgumentException("Invalid Skill version");
+        }
+        return Long.parseLong(reference.version());
+    }
+
     private static String text(String value, int length, String name) {
         String cleaned = Objects.requireNonNull(value, name).strip();
         ContractChecks.require(!cleaned.isEmpty() && cleaned.length() <= length, "Invalid " + name);
