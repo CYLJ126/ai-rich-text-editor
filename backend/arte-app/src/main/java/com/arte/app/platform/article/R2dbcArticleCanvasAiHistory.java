@@ -78,6 +78,7 @@ import static com.arte.article.application.ArticleCanvasAiService.ADOPT_COMMAND;
 import static com.arte.article.application.ArticleCanvasAiService.OPERATION_SCHEMA;
 import static com.arte.article.application.ArticleCanvasAiService.SUBMIT_COMMAND;
 import static com.arte.article.application.ArticleCanvasAiService.UNDO_COMMAND;
+import static com.arte.article.application.ArticleCanvasAiService.emptyDraftSource;
 import static com.arte.article.application.ArticleCanvasAiService.settled;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.AI_OPERATION_EXPIRED;
@@ -86,6 +87,7 @@ import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_CANDIDATE_EXP
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_INVALID_OUTPUT;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_THREAD_BUSY;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
+import static com.arte.article.contract.ArticleErrorCode.CANVAS_TARGET_MISSING;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
@@ -116,6 +118,7 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     private final R2dbcArticleWriteAccess access;
     private final R2dbcArticleSourceAuthorization sources;
     private final R2dbcArticleCanvasWriteStore drafts;
+    private final R2dbcArticleRevisionCommands revisions;
     private final R2dbcCommandReceiptStore receipts;
     private final PlatformIdGenerator ids;
     private final PublicOutboxStore outbox;
@@ -124,7 +127,7 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     private final boolean canvasEnabled;
 
     public R2dbcArticleCanvasAiHistory(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
-                                      PlatformJson json, R2dbcArticleSourceAuthorization sources, R2dbcCommandReceiptStore receipts,
+                                      PlatformJson json, R2dbcArticleSourceAuthorization sources, R2dbcArticleRevisionCommands revisions, R2dbcCommandReceiptStore receipts,
                                       PlatformIdGenerator ids, PublicOutboxStore outbox, @Qualifier("platformWorkspaceClock") Clock clock,
                                       @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
                                       @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled) {
@@ -135,6 +138,7 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
         this.access = new R2dbcArticleWriteAccess(database, workspaces, json, clock, organizationEnabled);
         this.sources = sources;
         this.drafts = new R2dbcArticleCanvasWriteStore(database, json);
+        this.revisions = revisions;
         this.receipts = receipts;
         this.ids = ids;
         this.outbox = outbox;
@@ -374,7 +378,7 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     }
 
     @Override
-    public Mono<CommandReceipt<Adoption>> adoptDraft(TrustedActor actor, CommandMeta meta, Adopt input, String digest) {
+    public Mono<CommandReceipt<Adoption>> adopt(TrustedActor actor, CommandMeta meta, Adopt input, String digest) {
         var target = input.target();
         var principal = actor.principal();
         String subject = principal.subjectId();
@@ -385,16 +389,21 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
                     }
                     return material(target, subject, candidate.materialId()).flatMap(material -> verifySources(principal, snapshot, material)
                             .then(Mono.defer(() -> thread(target, subject, candidate.threadId(), true)))
-                            .flatMap(thread -> applyAdoption(target, input, subject, operation, candidate, material, thread)));
+                            .flatMap(thread -> {
+                                if (thread.version() != input.expectedThreadVersion()) return Mono.error(new ArticleFailure(CANVAS_AI_BASE_CHANGED));
+                                if (!canvasEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+                                return "NEW_DRAFT".equals(input.destination())
+                                        ? adoptAsNewDraft(principal, snapshot, input, operation, candidate, material, thread)
+                                        : applyAdoption(target, input, subject, operation, candidate, material, thread);
+                            }));
                 }));
     }
 
     private Mono<Adoption> applyAdoption(TargetRef target, Adopt input, String subject, String operation, Candidate candidate, Material material, Thread thread) {
         DraftRef expected = input.targetDraft();
-        if (thread.version() != input.expectedThreadVersion() || !expected.equals(material.request().targetDraft())) {
+        if (!expected.equals(material.request().targetDraft())) {
             return Mono.error(new ArticleFailure(CANVAS_AI_BASE_CHANGED));
         }
-        if (!canvasEnabled) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
         return sources.lockCanvasDraft(target, expected, subject)
                 .onErrorMap(ArticleFailure.class, ignored -> new ArticleFailure(CANVAS_AI_BASE_CHANGED))
                 .flatMap(draft -> replaceDraft(target, subject, expected, draft, material.request().canvasType(), candidate.source(), candidate.sourceDigest())
@@ -406,6 +415,27 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
                             return saveAdoption(target, subject, stored, true)
                                     .then(Mono.defer(() -> advanceAdoption(target, thread, operation, ADOPT_COMMAND, saved, candidate.source(), stored, true)));
                         }));
+    }
+
+    private Mono<Adoption> adoptAsNewDraft(Principal principal, WorkspaceSnapshot snapshot, Adopt input, String operation,
+                                          Candidate candidate, Material material, Thread thread) {
+        var target = input.target();
+        var position = input.targetDraft().targetNode();
+        if ("REPLACE".equals(position.kind())) return Mono.error(new ArticleFailure(CANVAS_TARGET_MISSING));
+        String editor = ids.nextId();
+        var source = new ArticleCanvas.Source(material.request().canvasType(), "AI 画布", candidate.source(), candidate.sourceDigest(), 1);
+        var draft = new ArticleCanvas.SaveDraft(target.scope(), target.articleId(), target.branch(), position, editor, null, 0, source);
+        var meta = new CommandMeta(ArticleCanvasAiSource.digest("article-canvas-ai:new-" + operation), operation);
+        return revisions.createAiCanvasDraftInTransaction(principal, snapshot, meta, draft).flatMap(receipt -> {
+            var saved = receipt.value();
+            String before = emptyDraftSource(source.canvasType());
+            String beforeDigest = ArticleCanvasAiSource.digest(before);
+            var initial = new DraftRef(saved.canvasDraftId(), 0, editor, beforeDigest, position);
+            var stored = new ArticleCanvasAiStore.Adoption(operation, candidate.id(), thread.id(), saved.canvasDraftId(), editor, initial,
+                    before, beforeDigest, saved.sourceDigest(), saved.canvasDraftVersion(), "APPLIED", saved.updatedAt());
+            return saveAdoption(target, principal.subjectId(), stored, true).then(Mono.defer(() ->
+                    advanceAdoption(target, thread, operation, ADOPT_COMMAND, saved, candidate.source(), stored, true)));
+        });
     }
 
     @Override
@@ -439,13 +469,13 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     }
 
     private Mono<ArticleCanvas.DraftReceipt> replaceDraft(TargetRef target, String subject, DraftRef expected,
-                                                         R2dbcArticleCanvasWriteStore.CanvasDraft draft, String type, String bytes, String digest) {
+                                                         R2dbcArticleCanvasWriteStore.CanvasDraft draft, String type, String sourceText, String digest) {
         if (!draft.source().canvasType().equals(type)) return Mono.error(new ArticleFailure(CANVAS_CONFLICT));
-        var proof = new ArticleCanvas.Source(type, draft.source().title(), bytes, digest, 1);
+        var proof = new ArticleCanvas.Source(type, draft.source().title(), sourceText, digest, 1);
         return Mono.fromCallable(() -> ArticleCanvasService.validateDraftSource(proof)).subscribeOn(Schedulers.boundedElastic())
                 .flatMap(pages -> {
                     int cover = Math.min(draft.source().coverPage(), pages.size());
-                    var source = new ArticleCanvas.Source(type, proof.title(), bytes, digest, cover);
+                    var source = new ArticleCanvas.Source(type, proof.title(), sourceText, digest, cover);
                     var now = PlatformTimes.businessNow(clock);
                     return drafts.replaceDraft(target.target(), subject, expected.canvasDraftId(), expected.canvasDraftVersion(), source, pages, now)
                             .thenReturn(new ArticleCanvas.DraftReceipt(expected.canvasDraftId(), expected.canvasDraftVersion() + 1, digest, now));
@@ -453,13 +483,13 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     }
 
     private Mono<Adoption> advanceAdoption(TargetRef target, Thread thread, String operation, String command, ArticleCanvas.DraftReceipt draft,
-                                          String bytes, ArticleCanvasAiStore.Adoption row, boolean undoAvailable) {
+                                          String sourceText, ArticleCanvasAiStore.Adoption row, boolean undoAvailable) {
         long version = thread.version() + 1;
         var next = new Thread(thread.id(), thread.target(), thread.subjectId(), thread.canvasType(), thread.canvasDraftId(), version,
                 thread.headTurnId(), thread.activeTurnId(), PlatformTimes.businessNow(clock));
         return saveThread(target, next, thread.version(), false).then(Mono.defer(() -> changed(target, thread.subjectId(), command, operation,
                         draft.canvasDraftId(), draft.canvasDraftVersion(), draft.updatedAt())))
-                .thenReturn(new Adoption(row.id(), version, draft.canvasDraftId(), draft.canvasDraftVersion(), draft.sourceDigest(), bytes,
+                .thenReturn(new Adoption(row.id(), version, draft.canvasDraftId(), draft.canvasDraftVersion(), draft.sourceDigest(), sourceText,
                         row.editorInstance(), undoAvailable));
     }
 

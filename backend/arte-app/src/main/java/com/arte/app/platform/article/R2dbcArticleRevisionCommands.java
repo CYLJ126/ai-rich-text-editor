@@ -5020,13 +5020,38 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
         var target = input.target();
         return transactions.required(() -> identities.requireCurrentActor(authentication).flatMap(current -> {
             var principal = current.actor().principal();
-            var identity = new CommandIdentity(principal.subjectId(), scope, ArticleCanvasService.SAVE_DRAFT, meta.operationKey());
-            return access.requireReadAndEdit(principal, target).flatMap(snapshot -> receipts.findCurrent(identity)
-                    .flatMap(stored -> replayCanvasDraft(stored, digest, meta)
-                            .flatMap(value -> editableBranch(target, input.branch(), principal.subjectId()).thenReturn(value)))
-                    .switchIfEmpty(Mono.defer(() -> editableBranch(target, input.branch(), principal.subjectId()).flatMap(branch ->
-                            applyCanvasDraft(target, input, principal, snapshot, pages, branch, identity, digest, meta, canonical, proofs)))));
+            return access.requireReadAndEdit(principal, target).flatMap(snapshot ->
+                    writeCanvasDraftInTransaction(principal, snapshot, meta, input, pages, digest, scope, canonical, proofs));
         }));
+    }
+
+    Mono<CommandReceipt<ArticleCanvas.DraftReceipt>> createAiCanvasDraftInTransaction(Principal principal, WorkspaceSnapshot snapshot,
+                                                                                      CommandMeta meta, ArticleCanvas.SaveDraft original) {
+        if (!canvasSourceEnabled(original.data())) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+        if (original.canvasDraftId() != null || original.canvasDraftVersion() != 0 || "whiteboard".equals(original.data().canvasType())) {
+            return Mono.error(new IllegalArgumentException("Expected a new AI canvas draft"));
+        }
+        return transactions.requireWritable()
+                .then(Mono.fromCallable(() -> ArticleCanvasService.canonicalDraft(original)).subscribeOn(Schedulers.boundedElastic()))
+                .flatMap(input -> {
+                    var pages = ArticleCanvasService.validateDraftSource(input.data());
+                    String canonical = input.data().source().equals(original.data().source()) ? null : input.data().source();
+                    String digest = DefaultCommandExecutor.digest(ArticleCanvasService.draftDigestFields(input));
+                    var scope = new CommandScope(input.scope().tenantId(), input.scope().workspaceId());
+                    return writeCanvasDraftInTransaction(principal, snapshot, meta, input, pages, digest, scope, canonical, List.of());
+                });
+    }
+
+    private Mono<CommandReceipt<ArticleCanvas.DraftReceipt>> writeCanvasDraftInTransaction(Principal principal, WorkspaceSnapshot snapshot,
+            CommandMeta meta, ArticleCanvas.SaveDraft input, List<String> pages, String digest, CommandScope scope, String canonical,
+            List<R2dbcWhiteboardAssets.Proof> proofs) {
+        var target = input.target();
+        var identity = new CommandIdentity(principal.subjectId(), scope, ArticleCanvasService.SAVE_DRAFT, meta.operationKey());
+        return receipts.findCurrent(identity)
+                .flatMap(stored -> replayCanvasDraft(stored, digest, meta)
+                        .flatMap(value -> editableBranch(target, input.branch(), principal.subjectId()).thenReturn(value)))
+                .switchIfEmpty(Mono.defer(() -> editableBranch(target, input.branch(), principal.subjectId()).flatMap(branch ->
+                        applyCanvasDraft(target, input, principal, snapshot, pages, branch, identity, digest, meta, canonical, proofs))));
     }
 
     Mono<java.util.Optional<Draft>> editableBranch(Target target, ArticleCanvas.Branch branch, String subject) {

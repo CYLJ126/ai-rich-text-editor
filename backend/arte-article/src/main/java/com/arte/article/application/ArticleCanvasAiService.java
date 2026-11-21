@@ -166,7 +166,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
 
         Mono<CommandReceipt<?>> adoptionReceipt(TrustedActor actor, AdoptionQuery query);
 
-        Mono<CommandReceipt<Adoption>> adoptDraft(TrustedActor actor, CommandMeta meta, Adopt input, String requestDigest);
+        Mono<CommandReceipt<Adoption>> adopt(TrustedActor actor, CommandMeta meta, Adopt input, String requestDigest);
 
         Mono<CommandReceipt<Adoption>> undo(TrustedActor actor, CommandMeta meta, Undo input, String requestDigest);
     }
@@ -816,10 +816,10 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<CommandReceipt<Adoption>> adopt(TrustedActor actor, Adopt input, String key) {
-        if (reactiveHistory != null && "APPLY_DRAFT".equals(input.destination())) {
+        if (reactiveHistory != null) {
             CommandMeta meta = meta(key);
             return database(() -> DefaultCommandExecutor.digest(List.of(JSON.writeValueAsString(input))))
-                    .flatMap(digest -> reactiveHistory.adoptDraft(actor, meta, input, digest));
+                    .flatMap(digest -> reactiveHistory.adopt(actor, meta, input, digest));
         }
         return database(() -> commands.execute(actor, input.target().scope(), meta(key), ADOPT_COMMAND, ADOPTION_SCHEMA, Adoption.class,
                 List.of(JSON.writeValueAsString(input)), editGates(input.target()), prior -> requireRead(actor, input.target()), operation -> {
@@ -858,7 +858,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                         if ("REPLACE".equals(input.targetDraft().targetNode().kind())) {
                             throw new ArticleFailure(CANVAS_TARGET_MISSING);
                         }
-                        before = "drawio".equals(source.canvasType()) ? "<mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/></root></mxGraphModel>" : "{\"nodeData\":{\"id\":\"root\",\"topic\":\"中心主题\",\"root\":true}}";
+                        before = emptyDraftSource(source.canvasType());
                         instance = commands.id();
                         receipt = canvases.saveDraft(actor, meta(aiKey("new-" + operation)), new ArticleCanvas.SaveDraft(input.target().scope(), input.target().articleId(), input.target().branch(),
                                 input.targetDraft().targetNode(), instance, null, 0, source)).value();
@@ -1026,6 +1026,11 @@ public final class ArticleCanvasAiService implements AutoCloseable {
 
     public static DefinitionRef schema(String type, String task) {
         return new DefinitionRef("schema", "PATCH".equals(task) ? "article-canvas-patch" : "drawio".equals(type) ? "article-canvas-graph" : "article-canvas-tree", "1");
+    }
+
+    public static String emptyDraftSource(String type) {
+        return "drawio".equals(type) ? "<mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/></root></mxGraphModel>"
+                : "{\"nodeData\":{\"id\":\"root\",\"topic\":\"中心主题\",\"root\":true}}";
     }
 
     private void tick() {

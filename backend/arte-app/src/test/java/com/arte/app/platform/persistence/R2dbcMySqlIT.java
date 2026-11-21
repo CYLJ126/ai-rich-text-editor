@@ -4552,10 +4552,10 @@ class R2dbcMySqlIT {
         var identities = new R2dbcRbacIdentityService(db, transactions, provider);
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, clock,
-                true, true, false, false, false, false, false, new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+                true, true, false, false, true, false, false, new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, true,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
-        var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources,
+        var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources, revisions,
                 new R2dbcCommandReceiptStore(db, transactions, json), () -> RUN + "-artifact-" + UUID.randomUUID(), context.getBean(PublicOutboxStore.class), clock, true, true);
         var auth = authentication(actorCreatedAt, "user:list");
         var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
@@ -4695,6 +4695,7 @@ class R2dbcMySqlIT {
         assertFalse(view.stale());
         assertEquals("根节点", history.selection(actor, new ArticleCanvasAi.Options(target, draft, candidateId)).block(DEADLINE).get(0).path("label").asString());
         verifyCanvasDraftAdoption(history, actor, target, candidate, draft, original, json);
+        verifyCanvasAdoptionAsNewDraft(history, actor, target, candidate, draft, json);
         assertTrue(history.candidate(actor, query).block(DEADLINE).stale());
         var expired = new com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate(candidateId, turn, thread, materialId, digest,
                 "fixture", jsonResult, source, digest, jsonResult, now.minusSeconds(1));
@@ -4713,14 +4714,14 @@ class R2dbcMySqlIT {
         String digest = DefaultCommandExecutor.digest(List.of(json.write(input)));
         var source = db.sql("SELECT source_data FROM arte_article_canvas_draft WHERE id = :id").bind("id", draft.canvasDraftId()).mapValue(String.class).one();
         var rollback = new IllegalStateException("canvas adoption rollback");
-        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() -> history.adoptDraft(actor, meta, input, digest)
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() -> history.adopt(actor, meta, input, digest)
                 .then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
         assertEquals(original, source.block(DEADLINE));
-        var adopted = history.adoptDraft(actor, meta, input, digest).block(DEADLINE);
+        var adopted = history.adopt(actor, meta, input, digest).block(DEADLINE);
         assertEquals(3L, adopted.resultVersion());
         assertEquals(2L, adopted.value().canvasDraftVersion());
         assertEquals(candidate.source(), source.block(DEADLINE));
-        var replayed = history.adoptDraft(actor, meta, input, digest).block(DEADLINE);
+        var replayed = history.adopt(actor, meta, input, digest).block(DEADLINE);
         assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
         assertEquals(adopted.operationId(), replayed.operationId());
 
@@ -4736,6 +4737,39 @@ class R2dbcMySqlIT {
         assertEquals(undone, history.adoptionReceipt(actor, new ArticleCanvasAi.AdoptionQuery(target, undoMeta.operationKey(), "undo")).block(DEADLINE));
         var title = db.sql("SELECT title FROM arte_article_canvas_draft WHERE id = :id").bind("id", draft.canvasDraftId()).mapValue(String.class).one().block(DEADLINE);
         assertEquals("fixture", title);
+    }
+
+    private void verifyCanvasAdoptionAsNewDraft(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history, TrustedActor actor,
+                                                ArticleCanvasAi.TargetRef target, com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate candidate,
+                                                ArticleCanvasAi.DraftRef original, PlatformJson json) {
+        var input = new ArticleCanvasAi.Adopt(target, candidate.id(), candidate.resultDigest(), candidate.sourceDigest(), "NEW_DRAFT", original, 4);
+        var meta = new CommandMeta(RUN + "-artifact-create", RUN);
+        String digest = DefaultCommandExecutor.digest(List.of(json.write(input)));
+        var rollback = new IllegalStateException("canvas adoption as new draft rollback");
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() -> history.adopt(actor, meta, input, digest)
+                .then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+        assertEquals(1L, countOrganizationRows("arte_article_canvas_draft", "article_id", target.articleId()));
+
+        var created = history.adopt(actor, meta, input, digest).block(DEADLINE);
+        assertEquals(5L, created.resultVersion());
+        assertNotEquals(original.canvasDraftId(), created.value().canvasDraftId());
+        assertNotEquals(original.editorInstance(), created.value().editorInstance());
+        assertEquals(1L, created.value().canvasDraftVersion());
+        assertEquals(candidate.source(), created.value().source());
+        assertEquals(2L, countOrganizationRows("arte_article_canvas_draft", "article_id", target.articleId()));
+        String draftKey = ContentDigests.sha256("article-canvas-ai:new-" + created.operationId());
+        assertEquals(1L, countOrganizationRows("arte_platform_command", "operation_key", draftKey));
+        var replayed = history.adopt(actor, meta, input, digest).block(DEADLINE);
+        assertEquals(created.operationId(), replayed.operationId());
+        assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+
+        var undo = new ArticleCanvasAi.Undo(target, created.value().adoptionId(), created.value().editorInstance(),
+                created.value().canvasDraftVersion(), created.value().sourceDigest());
+        var undoMeta = new CommandMeta(RUN + "-artifact-undo-new", RUN);
+        var undone = history.undo(actor, undoMeta, undo, DefaultCommandExecutor.digest(List.of(json.write(undo)))).block(DEADLINE);
+        assertEquals(6L, undone.resultVersion());
+        assertEquals(2L, undone.value().canvasDraftVersion());
+        assertEquals(com.arte.article.application.ArticleCanvasAiService.emptyDraftSource("mindmap"), undone.value().source());
     }
 
     private void verifyStoredCanvasAdoptionReceipt(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history, TrustedActor actor,
@@ -4772,11 +4806,11 @@ class R2dbcMySqlIT {
         var beans = new StaticListableBeanFactory();
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, true,
                 beans.getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
-        var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources,
-                new R2dbcCommandReceiptStore(db, transactions, json), () -> RUN + "-canvas-" + UUID.randomUUID(), context.getBean(PublicOutboxStore.class), clock, true, true);
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
                 true, true, false, false, false, false, false, beans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
+        var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources, revisions,
+                new R2dbcCommandReceiptStore(db, transactions, json), () -> RUN + "-canvas-" + UUID.randomUUID(), context.getBean(PublicOutboxStore.class), clock, true, true);
         var auth = authentication(actorCreatedAt, "user:list");
         var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
         String subject = actor.principal().subjectId();
