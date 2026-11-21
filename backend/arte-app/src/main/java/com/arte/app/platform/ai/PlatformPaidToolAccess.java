@@ -103,8 +103,7 @@ public final class PlatformPaidToolAccess {
                 }
 
                 public void requireInCurrentTransaction(ToolExecutionSnapshot actual) {
-                    platform.requireUseInCurrentTransaction(context, actual.binding().tool().tool().risk().requiredScopes());
-                    requirePublishedBudget(actual, context);
+                    throw denied();
                 }
             };
         });

@@ -38,11 +38,11 @@ public class PlatformToolInvocationConfiguration {
      * 历史及停止资格不依赖执行端口；工具执行关闭后仍可对已有记录收尾。
      */
     @Bean
-    ToolInvocationAccess toolInvocationAccess(RbacIdentityProvider identities,
-                                              @Qualifier("appDataSource") DataSource source,
-                                              @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
-                                              WorkspaceWriteGuard guard, NewAiProperties properties,
-                                              @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
+    ToolInvocationAccess toolInvocationAccess(ObjectProvider<RbacIdentityProvider> identities,
+                                              @Qualifier("appDataSource") ObjectProvider<DataSource> source,
+                                              @Qualifier("platformTransactionRunner") ObjectProvider<JdbcTransactionRunner> transactions,
+                                              ObjectProvider<WorkspaceWriteGuard> guard, NewAiProperties properties,
+                                              @Qualifier("newAiPersistenceScheduler") ObjectProvider<Scheduler> scheduler, @Qualifier("newAiClock") Clock clock,
                                               Environment environment, ObjectProvider<DatabaseClient> database, ObjectProvider<PublicTransactionRunner> reactive,
                                               ObjectProvider<R2dbcRbacIdentityService> currentIdentities, ObjectProvider<PlatformJson> json) {
         for (var module : java.util.List.of("identity", "persistence", "workspace"))
@@ -50,12 +50,13 @@ public class PlatformToolInvocationConfiguration {
                 throw new IllegalStateException("Tool invocation access requires public " + module);
         if (!"appDataSource".equals(properties.dataSourceBean()))
             throw new IllegalStateException("Tool invocation access requires appDataSource");
-        var access = new PlatformToolInvocationAccess(identities, new RbacToolPermissionReader(source), transactions, guard, scheduler, clock);
         var reactiveIdentities = currentIdentities.getIfAvailable();
-        if (reactiveIdentities == null) return access;
+        if (reactiveIdentities == null) return new PlatformToolInvocationAccess(identities.getObject(), new RbacToolPermissionReader(source.getObject()),
+                transactions.getObject(), guard.getObject(), scheduler.getObject(), clock);
         var db = database.getObject();
         var runner = reactive.getObject();
-        return access.reactive(runner, reactiveIdentities, new R2dbcWorkspaceAccessStore(db, runner, json.getObject(), clock), new R2dbcCurrentOperations(db));
+        return new PlatformToolInvocationAccess(runner, reactiveIdentities, new R2dbcWorkspaceAccessStore(db, runner, json.getObject(), clock),
+                new R2dbcCurrentOperations(db), clock);
     }
 
 }

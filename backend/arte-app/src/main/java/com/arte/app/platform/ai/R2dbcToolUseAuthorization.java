@@ -137,7 +137,8 @@ public final class R2dbcToolUseAuthorization {
         boolean reconcile = operation == ToolManagementAccess.Operation.RECONCILE;
         boolean manage = operation == ToolManagementAccess.Operation.MANAGE;
         boolean write = operation == ToolManagementAccess.Operation.BINDING_WRITE;
-        if (!reconcile && !manage && !write && operation != ToolManagementAccess.Operation.BINDING_DISABLE
+        boolean approve = operation == ToolManagementAccess.Operation.APPROVE;
+        if (!reconcile && !manage && !write && !approve && operation != ToolManagementAccess.Operation.BINDING_DISABLE
                 && operation != ToolManagementAccess.Operation.LIST) return Mono.error(denied());
         return transactions.requireWritable().then(Mono.defer(() -> {
             if (!clock.instant().isBefore(deadline)) return Mono.error(denied());
@@ -148,7 +149,7 @@ public final class R2dbcToolUseAuthorization {
                             return Mono.error(denied());
                         return managementMenu(current.accountName(), operation).flatMap(allowed -> allowed ? enabled(scope) : Mono.error(denied()))
                                 .map(ai -> {
-                                    if ((write && !ai) || !clock.instant().isBefore(deadline)) throw denied();
+                                    if ((write || approve) && !ai || !clock.instant().isBefore(deadline)) throw denied();
                                     boolean canInvoke = ai && DefaultRolePermissions.workspace(WORKSPACE_AI_USE, workspace) == AccessReasonEnum.ALLOWED;
                                     return Map.entry(current.actor(), canInvoke ? EXECUTION_SCOPES : Set.of(AdmissionAuthorization.READ));
                                 });
@@ -158,6 +159,7 @@ public final class R2dbcToolUseAuthorization {
 
     private Mono<Boolean> managementMenu(String account, ToolManagementAccess.Operation operation) {
         if (operation == ToolManagementAccess.Operation.RECONCILE) return operations.permitted(account, "aiTool:reconcile");
+        if (operation == ToolManagementAccess.Operation.APPROVE) return operations.permitted(account, "aiTool:approve");
         if (operation == ToolManagementAccess.Operation.LIST) return operations.permitted(account, List.of("admin", "aiTool:list"));
         if (operation == ToolManagementAccess.Operation.BINDING_WRITE || operation == ToolManagementAccess.Operation.BINDING_DISABLE)
             return operations.permitted(account, List.of("admin", "aiTool:invoke"));

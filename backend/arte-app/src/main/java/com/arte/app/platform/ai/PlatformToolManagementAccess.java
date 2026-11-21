@@ -55,12 +55,22 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
     private final PlatformJson json;
     private final Scheduler scheduler;
     private final Clock clock;
-    private R2dbcToolUseAuthorization reactive;
+    private final R2dbcToolUseAuthorization reactive;
 
     /**
      * 组合现有身份、权限、空间门控及配置读取能力；数据库检查由指定调度器执行。
      */
     public PlatformToolManagementAccess(RbacIdentityProvider identities, RbacToolPermissionReader permissions, JdbcTransactionRunner transactions, WorkspaceWriteGuard guard, AuthorizationService authorization, PlatformAiControlMapper configuration, PlatformJson json, Scheduler scheduler, Clock clock) {
+        this(identities, permissions, transactions, guard, authorization, configuration, json, scheduler, clock, null);
+    }
+
+    public PlatformToolManagementAccess(R2dbcToolUseAuthorization reactive, Clock clock) {
+        this(null, null, null, null, null, null, null, null, clock, java.util.Objects.requireNonNull(reactive));
+    }
+
+    private PlatformToolManagementAccess(RbacIdentityProvider identities, RbacToolPermissionReader permissions, JdbcTransactionRunner transactions,
+                                         WorkspaceWriteGuard guard, AuthorizationService authorization, PlatformAiControlMapper configuration,
+                                         PlatformJson json, Scheduler scheduler, Clock clock, R2dbcToolUseAuthorization reactive) {
         this.identities = identities;
         this.permissions = permissions;
         this.transactions = transactions;
@@ -70,11 +80,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
         this.json = json;
         this.scheduler = scheduler;
         this.clock = clock;
-    }
-
-    PlatformToolManagementAccess reactive(R2dbcToolUseAuthorization authorization) {
-        this.reactive = authorization;
-        return this;
+        this.reactive = reactive;
     }
 
     /**
@@ -91,7 +97,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
         var captured = UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(copy), null, List.of());
         return (scope, operation) -> Mono.defer(() -> {
             var deadline = clock.instant().plus(Duration.ofSeconds(30));
-            if (reactive != null && operation != Operation.APPROVE)
+            if (reactive != null)
                 return reactive.checkReviewLogin(captured, scope, operation, deadline).map(value ->
                         new CurrentPermit(captured, value.getKey(), scope, operation, value.getValue(), deadline));
             // 每次订阅独立授权；仅在本次事务的同步检查内复用身份事实，返回 Permit 前清空。
@@ -108,6 +114,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
      * 返回的 Permit 支持提交时再次检查；工具免费及领域资源资格由执行适配器另行批准。
      */
     public Mono<Permit> authorizeUse(ExecutionContext context) {
+        if (reactive != null) return Mono.error(PlatformToolManagementAccess::denied);
         return Mono.defer(() -> {
             // 授权等待也消耗原调用期限，不因重新检查而续期。
             var remaining = Duration.between(clock.instant(), context.deadline());
@@ -176,6 +183,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
      * 审批组合事务复用当前 AI／资源使用资格；调用前由审批适配器按序预锁完整主体集合。
      */
     public void requireUseInCurrentTransaction(ExecutionContext context, Set<String> scopes) {
+        if (reactive != null) throw denied();
         transactions.requireWritable();
         checkUse(context, useActor(context), new Scope(context.authorization().tenantId(), context.authorization().workspaceId()), scopes);
     }
@@ -197,6 +205,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
     }
 
     private void requireApprovalOperation(ExecutionContext context, Operation operation, Set<String> required) {
+        if (reactive != null) throw denied();
         transactions.requireWritable();
         var expected = context.authorization().principal();
         if (expected.kind() != ExecutionPrincipal.Kind.USER) throw denied();
@@ -274,6 +283,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
          * 在调用方原写事务内重验会话、当前资格及本次要求的权限。
          */
         public void requireInCurrentTransaction(Set<String> requiredScopes) {
+            if (reactive != null) throw denied();
             check(login, actor, scope, operation, Set.copyOf(requiredScopes), deadline);
         }
 

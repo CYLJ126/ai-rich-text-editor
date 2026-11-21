@@ -63,7 +63,7 @@ public class PlatformToolExecutionConfiguration {
             }
             if (reactive != null) {
                 return reactive.authorize(current, null, scopes).map(ignored -> toolChatPermit(current,
-                        () -> platform.requireUseInCurrentTransaction(current, scopes), () -> reactive.require(current, null, scopes).then()));
+                        null, () -> reactive.require(current, null, scopes).then()));
             }
             return platform.authorizeUse(current).map(permit -> toolChatPermit(current,
                     () -> permit.requireInCurrentTransaction(scopes), null));
@@ -82,6 +82,7 @@ public class PlatformToolExecutionConfiguration {
             @Override
             public void requireInCurrentTransaction(ToolChatRunSnapshot snapshot) {
                 requireOwner(snapshot);
+                if (synchronous == null) throw new AccessDeniedException("Tool chat requires a reactive transaction");
                 synchronous.run();
             }
 
@@ -254,14 +255,19 @@ public class PlatformToolExecutionConfiguration {
     }
 
     @Bean
-    ToolApprovalAccess toolApprovalAccess(PlatformToolManagementAccess platform, RbacIdentityProvider identities,
-                                          @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions, TenantStore tenants, WorkspaceStore workspaces,
-                                          TenantMembershipStore tenantMembers, WorkspaceMembershipStore workspaceMembers, PreferenceStore preferences,
+    ToolApprovalAccess toolApprovalAccess(ObjectProvider<PlatformToolManagementAccess> platform, ObjectProvider<RbacIdentityProvider> identities,
+                                          @Qualifier("platformTransactionRunner") ObjectProvider<JdbcTransactionRunner> transactions,
+                                          ObjectProvider<TenantStore> tenants, ObjectProvider<WorkspaceStore> workspaces,
+                                          ObjectProvider<TenantMembershipStore> tenantMembers, ObjectProvider<WorkspaceMembershipStore> workspaceMembers,
+                                          ObjectProvider<PreferenceStore> preferences,
                                           ToolUsagePolicy tools, NewAiToolApprovalProperties properties,
-                                          @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
+                                          @Qualifier("newAiPersistenceScheduler") ObjectProvider<Scheduler> scheduler, @Qualifier("newAiClock") Clock clock,
                                           ObjectProvider<R2dbcToolUseAuthorization> reactive) {
-        return new PlatformToolApprovalAccess(platform, identities,
-                new WorkspaceGovernanceLocks(transactions, tenants, workspaces, tenantMembers, workspaceMembers, preferences),
-                transactions, tools, properties, scheduler, clock).reactive(reactive.getIfAvailable());
+        var current = reactive.getIfAvailable();
+        if (current != null) return new PlatformToolApprovalAccess(current, tools, properties);
+        var tx = transactions.getObject();
+        return new PlatformToolApprovalAccess(platform.getObject(), identities.getObject(),
+                new WorkspaceGovernanceLocks(tx, tenants.getObject(), workspaces.getObject(), tenantMembers.getObject(),
+                        workspaceMembers.getObject(), preferences.getObject()), tx, tools, properties, scheduler.getObject(), clock);
     }
 }

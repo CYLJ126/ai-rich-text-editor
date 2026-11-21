@@ -49,28 +49,36 @@ public final class PlatformToolInvocationAccess implements ToolInvocationAccess 
     private final WorkspaceWriteGuard guard;
     private final Scheduler scheduler;
     private final Clock clock;
-    private PublicTransactionRunner reactiveTransactions;
-    private R2dbcRbacIdentityService reactiveIdentities;
-    private R2dbcWorkspaceAccessStore reactiveWorkspaces;
-    private R2dbcCurrentOperations reactivePermissions;
+    private final PublicTransactionRunner reactiveTransactions;
+    private final R2dbcRbacIdentityService reactiveIdentities;
+    private final R2dbcWorkspaceAccessStore reactiveWorkspaces;
+    private final R2dbcCurrentOperations reactivePermissions;
 
     public PlatformToolInvocationAccess(RbacIdentityProvider identities, RbacToolPermissionReader permissions,
                                         JdbcTransactionRunner transactions, WorkspaceWriteGuard guard, Scheduler scheduler, Clock clock) {
+        this(identities, permissions, transactions, guard, scheduler, clock, null, null, null, null);
+    }
+
+    public PlatformToolInvocationAccess(PublicTransactionRunner reactiveTransactions, R2dbcRbacIdentityService reactiveIdentities,
+                                        R2dbcWorkspaceAccessStore reactiveWorkspaces, R2dbcCurrentOperations reactivePermissions, Clock clock) {
+        this(null, null, null, null, null, clock, java.util.Objects.requireNonNull(reactiveTransactions),
+                reactiveIdentities, reactiveWorkspaces, reactivePermissions);
+    }
+
+    private PlatformToolInvocationAccess(RbacIdentityProvider identities, RbacToolPermissionReader permissions,
+                                         JdbcTransactionRunner transactions, WorkspaceWriteGuard guard, Scheduler scheduler, Clock clock,
+                                         PublicTransactionRunner reactiveTransactions, R2dbcRbacIdentityService reactiveIdentities,
+                                         R2dbcWorkspaceAccessStore reactiveWorkspaces, R2dbcCurrentOperations reactivePermissions) {
         this.identities = identities;
         this.permissions = permissions;
         this.transactions = transactions;
         this.guard = guard;
         this.scheduler = scheduler;
         this.clock = clock;
-    }
-
-    PlatformToolInvocationAccess reactive(PublicTransactionRunner runner, R2dbcRbacIdentityService currentIdentities,
-                                          R2dbcWorkspaceAccessStore currentWorkspaces, R2dbcCurrentOperations currentPermissions) {
-        reactiveTransactions = runner;
-        reactiveIdentities = currentIdentities;
-        reactiveWorkspaces = currentWorkspaces;
-        reactivePermissions = currentPermissions;
-        return this;
+        this.reactiveTransactions = reactiveTransactions;
+        this.reactiveIdentities = reactiveIdentities;
+        this.reactiveWorkspaces = reactiveWorkspaces;
+        this.reactivePermissions = reactivePermissions;
     }
 
     @Override
@@ -117,6 +125,7 @@ public final class PlatformToolInvocationAccess implements ToolInvocationAccess 
                 }
 
                 public void requireInCurrentTransaction() {
+                    if (reactive) throw denied();
                     check(owner, context, operation);
                 }
 

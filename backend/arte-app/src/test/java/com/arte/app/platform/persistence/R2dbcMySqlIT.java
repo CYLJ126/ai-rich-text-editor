@@ -10904,8 +10904,7 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
-        var access = new PlatformToolManagementAccess(null, null, null, null, null, null, json, Schedulers.immediate(), clock);
-        ReflectionTestUtils.invokeMethod(access, "reactive", new R2dbcToolUseAuthorization(db, transactions, identities, json, clock));
+        var access = new PlatformToolManagementAccess(new R2dbcToolUseAuthorization(db, transactions, identities, json, clock), clock);
         var login = authentication(actorCreatedAt, "aiTool:manage");
         var actor = transactions.required(() -> identities.requireCurrentActor(login)).block(DEADLINE).actor();
         var scope = new Scope(RUN + "-tool-ctrl-t", RUN + "-tool-ctrl-w");
@@ -12159,8 +12158,7 @@ class R2dbcMySqlIT {
         var auth = new ExecutionAuthorization(ExecutionPrincipal.from(actor.actor().principal(), ACTOR), scope.tenantId(), scope.workspaceId(), Set.of("ai:invoke"), RUN);
         var execution = new ExecutionContext(RUN + "-remote-tool", RUN, auth, clock.instant().plusSeconds(300), null, null, RUN, RUN + "-remote-key");
         var paid = new ExecutionContext(execution.executionId(), RUN, auth, execution.deadline(), null, RUN + "-paid-account", RUN, execution.idempotencyKey());
-        var manager = new PlatformToolManagementAccess(null, null, null, null, null, null, json, Schedulers.immediate(), clock);
-        ReflectionTestUtils.invokeMethod(manager, "reactive", new R2dbcToolUseAuthorization(db, transactions, identity, json, clock));
+        var manager = new PlatformToolManagementAccess(new R2dbcToolUseAuthorization(db, transactions, identity, json, clock), clock);
         var http = new NewAiHttpProperties(null, null, null);
         var origin = java.net.URI.create("https://arte-tool-fixture.example");
         var endpoint = origin.resolve("/health");
@@ -12209,8 +12207,7 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
         var workspaces = new R2dbcWorkspaceAccessStore(db, transactions, json, clock);
-        var access = new PlatformToolInvocationAccess(null, null, null, null, Schedulers.immediate(), clock);
-        ReflectionTestUtils.invokeMethod(access, "reactive", transactions, identities, workspaces, new R2dbcCurrentOperations(db));
+        var access = new PlatformToolInvocationAccess(transactions, identities, workspaces, new R2dbcCurrentOperations(db), clock);
         var scope = new Scope(RUN + "-tool-stop-tenant", RUN + "-tool-stop-space");
         var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
         var principal = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
@@ -12222,9 +12219,10 @@ class R2dbcMySqlIT {
                 new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(), Set.of("ai:invoke"), RUN),
                 actor.deadline(), null, null, RUN, RUN + "-tool-admit-key");
         var admission = new R2dbcToolUseAuthorization(db, transactions, identities, json, clock);
-        var management = new PlatformToolManagementAccess(null, null, null, null, null, null, json, Schedulers.immediate(), clock);
-        ReflectionTestUtils.invokeMethod(management, "reactive", admission);
+        var management = new PlatformToolManagementAccess(admission, clock);
         var reviewSession = management.capture(authentication(actorCreatedAt, "aiTool:reconcile"));
+        var approvalSession = management.capture(authentication(actorCreatedAt, "aiTool:approve"));
+        var approve = approvalSession.authorize(scope, ToolManagementAccess.Operation.APPROVE);
         Mono<Set<String>> verifyToolUse = ReflectionTestUtils.invokeMethod(admission, "require", admissionContext, LocalTextTools.TOOL, Set.of("ai:invoke"));
         Mono<Void> verifyConfirmation = ReflectionTestUtils.invokeMethod(admission, "requireApproval", actor, true, true, Set.of("ai:invoke"));
         Mono<Void> verifyReviewer = ReflectionTestUtils.invokeMethod(admission, "requireApproval", actor, false, true, Set.of());
@@ -12242,7 +12240,27 @@ class R2dbcMySqlIT {
                         .then(verifyConfirmation)
                         .then(verifyReviewer.then(Mono.<Void>error(new AssertionError("Independent approval admitted without explicit operation")))
                                 .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
+                        .then(approve.flatMap(ignored -> Mono.<Void>error(new AssertionError("Stale login approval permission passed")))
+                                .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
                         .then(grant(ACTOR, "user_to_operation", "aiTool:approve")).then(verifyReviewer)
+                        .then(approve).switchIfEmpty(Mono.error(new AssertionError("Approval permit was not issued")))
+                        .flatMap(permit -> {
+                            assertEquals(owner, permit.owner());
+                            assertThrows(AccessDeniedException.class, () -> permit.requireInCurrentTransaction(Set.of("ai:read")));
+                            return permit.requireInReactiveTransaction(Set.of("ai:read"))
+                                    .then(db.sql("""
+                                            DELETE FROM arte_rbac_relation WHERE source = :actor AND binding_type = 'user_to_operation'
+                                              AND target = 'aiTool:approve'
+                                            """).bind("actor", ACTOR).then())
+                                    .then(grant(ACTOR, "user_to_operation", "admin"))
+                                    .then(permit.requireInReactiveTransaction(Set.of("ai:read"))
+                                            .then(Mono.<Void>error(new AssertionError("Admin substituted for independent approval")))
+                                            .onErrorResume(AccessDeniedException.class, denied -> Mono.empty()))
+                                    .then(db.sql("""
+                                            DELETE FROM arte_rbac_relation WHERE source = :actor AND binding_type = 'user_to_operation'
+                                              AND target = 'admin'
+                                            """).bind("actor", ACTOR).then());
+                        })
                         .then(grant(ACTOR, "user_to_operation", "aiTool:reconcile"))
                         .then(reviewSession.authorize(scope, ToolManagementAccess.Operation.RECONCILE)).flatMap(permit -> {
                             assertEquals(owner, permit.owner());

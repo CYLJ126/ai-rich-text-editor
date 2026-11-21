@@ -74,9 +74,7 @@ public final class PlatformToolExecutionAccess implements ToolAdmissionAccess, T
                         }
 
                         public void requireInCurrentTransaction(ToolExecutionSnapshot actual) {
-                            verify(actual.input(), context, actual.binding());
-                            platform.requireUseInCurrentTransaction(context, actual.binding().tool().tool().risk().requiredScopes());
-                            tools.requireResource(actual.input(), context, actual.binding());
+                            throw denied();
                         }
                     };
                 });

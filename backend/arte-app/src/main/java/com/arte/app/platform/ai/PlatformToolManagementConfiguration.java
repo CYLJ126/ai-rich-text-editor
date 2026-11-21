@@ -29,18 +29,23 @@ import java.time.Clock;
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
 public class PlatformToolManagementConfiguration {
     @Bean
-    PlatformToolManagementAccess toolManagementAccess(RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource source,
-                                              @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
-                                              WorkspaceWriteGuard guard, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
-                                              PlatformAiControlMapper configuration, PlatformJson json, NewAiProperties properties,
-                                              @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
+    PlatformToolManagementAccess toolManagementAccess(ObjectProvider<RbacIdentityProvider> identities,
+                                              @Qualifier("appDataSource") ObjectProvider<DataSource> source,
+                                              @Qualifier("platformTransactionRunner") ObjectProvider<JdbcTransactionRunner> transactions,
+                                              ObjectProvider<WorkspaceWriteGuard> guard,
+                                              @Qualifier("platformAuthorizationService") ObjectProvider<AuthorizationService> authorization,
+                                              ObjectProvider<PlatformAiControlMapper> configuration, ObjectProvider<PlatformJson> json, NewAiProperties properties,
+                                              @Qualifier("newAiPersistenceScheduler") ObjectProvider<Scheduler> scheduler, @Qualifier("newAiClock") Clock clock,
                                               Environment environment, ObjectProvider<R2dbcToolUseAuthorization> reactive) {
         for (var module : java.util.List.of("identity", "persistence", "workspace"))
             if (!environment.getProperty("arte.platform." + module + ".enabled", Boolean.class, false))
                 throw new IllegalStateException("Tool management requires public " + module);
         if (!"appDataSource".equals(properties.dataSourceBean()))
             throw new IllegalStateException("Tool management requires appDataSource");
-        return new PlatformToolManagementAccess(identities, new RbacToolPermissionReader(source), transactions, guard, authorization,
-                configuration, json, scheduler, clock).reactive(reactive.getIfAvailable());
+        var current = reactive.getIfAvailable();
+        return current != null ? new PlatformToolManagementAccess(current, clock)
+                : new PlatformToolManagementAccess(identities.getObject(), new RbacToolPermissionReader(source.getObject()),
+                        transactions.getObject(), guard.getObject(), authorization.getObject(), configuration.getObject(), json.getObject(),
+                        scheduler.getObject(), clock);
     }
 }

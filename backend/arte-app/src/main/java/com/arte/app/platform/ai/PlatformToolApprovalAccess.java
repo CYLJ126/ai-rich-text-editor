@@ -40,11 +40,21 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
     private final NewAiToolApprovalProperties properties;
     private final Scheduler scheduler;
     private final Clock clock;
-    private R2dbcToolUseAuthorization reactive;
+    private final R2dbcToolUseAuthorization reactive;
 
     public PlatformToolApprovalAccess(PlatformToolManagementAccess platform, RbacIdentityProvider identities,
                                       WorkspaceGovernanceLocks locks, JdbcTransactionRunner transactions, ToolUsagePolicy tools,
                                       NewAiToolApprovalProperties properties, Scheduler scheduler, Clock clock) {
+        this(platform, identities, locks, transactions, tools, properties, scheduler, clock, null);
+    }
+
+    PlatformToolApprovalAccess(R2dbcToolUseAuthorization reactive, ToolUsagePolicy tools, NewAiToolApprovalProperties properties) {
+        this(null, null, null, null, tools, properties, null, null, java.util.Objects.requireNonNull(reactive));
+    }
+
+    private PlatformToolApprovalAccess(PlatformToolManagementAccess platform, RbacIdentityProvider identities,
+                                       WorkspaceGovernanceLocks locks, JdbcTransactionRunner transactions, ToolUsagePolicy tools,
+                                       NewAiToolApprovalProperties properties, Scheduler scheduler, Clock clock, R2dbcToolUseAuthorization reactive) {
         this.platform = platform;
         this.identities = identities;
         this.locks = locks;
@@ -53,11 +63,7 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
         this.properties = properties;
         this.scheduler = scheduler;
         this.clock = clock;
-    }
-
-    PlatformToolApprovalAccess reactive(R2dbcToolUseAuthorization authorization) {
-        this.reactive = authorization;
-        return this;
+        this.reactive = reactive;
     }
 
     private <T> Mono<T> io(ExecutionContext context, Supplier<T> work) {
@@ -76,7 +82,7 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
             validatePlan(snapshot, plan, requester);
             return reactive.checkApprovalPlan(requester, snapshot, plan).thenReturn(new PlanPermit() {
                 public void requireInCurrentTransaction(ToolExecutionSnapshot actual, ToolApproval.Plan fixed) {
-                    checkPlan(actual, fixed, requester);
+                    throw denied();
                 }
 
                 public boolean supportsReactiveTransaction() {
@@ -132,7 +138,7 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
             return reactive.checkApproval(actor, requester, deciding, snapshot.binding().tool().tool().risk().requiredScopes())
                     .thenReturn(new Permit() {
                         public void requireInCurrentTransaction(ToolApproval actual, ToolExecutionSnapshot fixed) {
-                            check(actual, fixed, actor, deciding);
+                            throw denied();
                         }
 
                         public boolean supportsReactiveTransaction() {
