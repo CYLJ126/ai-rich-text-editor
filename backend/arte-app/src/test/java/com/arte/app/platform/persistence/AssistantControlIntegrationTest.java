@@ -6,7 +6,6 @@ import com.arte.ainew.pojo.assistant.Assistants.Content;
 import com.arte.ainew.pojo.assistant.Assistants.State;
 import com.arte.ainew.spi.assistant.AssistantTrialVerifier;
 import com.arte.app.platform.assistant.AssistantAccessAdapter;
-import com.arte.app.platform.assistant.PlatformAssistantConfiguration;
 import com.arte.app.platform.identity.*;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.web.controller.platform.AssistantManagementController;
@@ -239,11 +238,11 @@ class AssistantControlIntegrationTest {
     }
 
     @Test
-    void productionBeansAreOptInAndCreateThroughTheCommonAclGraph() {
+    void jdbcComparisonBeansAreOptInAndCreateThroughTheCommonAclGraph() {
         var stores = new PlatformServiceTestFactory(fixture.source, fixture.tx, fixture.json, null);
         var runner = PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner())
-                .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformMybatisConfiguration.class, PlatformAssistantConfiguration.class,
-                        AssistantManagementController.class)
+                .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class,
+                        PlatformMybatisConfiguration.class, LegacyAssistantFixtureConfiguration.class)
                 .withPropertyValues("arte.ai-new.enabled=true", "arte.platform.identity.enabled=true",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> fixture.source)
@@ -272,7 +271,6 @@ class AssistantControlIntegrationTest {
         });
         runner.withPropertyValues("arte.ai-new-assistant.enabled=true").run(context -> {
             assertNull(context.getStartupFailure());
-            assertNotNull(context.getBean(AssistantManagementController.class));
             var manager = context.getBean(AssistantManager.class);
             var created = manager.create(fixture.actor, scope, FIRST, meta("configured")).value();
             assertEquals(FIRST, manager.get(fixture.actor, scope, created.assistantId()).draft().content());

@@ -15,7 +15,6 @@ import com.arte.core.pojo.platform.TrustedActor;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -44,15 +43,16 @@ public class AssistantManagementController {
     private final R2dbcAssistantManagement reactive;
 
     public AssistantManagementController(PlatformAuthenticatedExecutor executor, AssistantManager assistants) {
-        this(executor, assistants, null);
+        this.executor = executor;
+        this.assistants = assistants;
+        this.reactive = null;
     }
 
     @Autowired
-    public AssistantManagementController(PlatformAuthenticatedExecutor executor, AssistantManager assistants,
-                                         ObjectProvider<R2dbcAssistantManagement> reactive) {
-        this.executor = executor;
-        this.assistants = assistants;
-        this.reactive = reactive == null ? null : reactive.getIfAvailable();
+    public AssistantManagementController(R2dbcAssistantManagement reactive) {
+        this.executor = null;
+        this.assistants = null;
+        this.reactive = reactive;
     }
 
     public record DirectoryRequest(@NotNull Scope scope, @Size(max = 36) String cursor, @Size(max = 160) String name,

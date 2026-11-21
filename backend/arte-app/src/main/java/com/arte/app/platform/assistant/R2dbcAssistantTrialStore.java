@@ -15,7 +15,7 @@ import com.arte.ainew.pojo.assistant.Assistants.Trial;
 import com.arte.ainew.pojo.assistant.Assistants.TrialHistory;
 import com.arte.ainew.pojo.context.AssistantSource;
 import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.spi.assistant.AssistantContextAccess.Prompt;
+import com.arte.ainew.spi.assistant.AssistantContextAccess;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.app.platform.ai.R2dbcContextSnapshotStore;
@@ -61,7 +61,7 @@ import static com.arte.core.enums.ResultCodeEnum.*;
  */
 @Component
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled", "ai-new-assistant.enabled"}, havingValue = "true")
-public final class R2dbcAssistantTrialStore {
+public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -126,10 +126,11 @@ public final class R2dbcAssistantTrialStore {
                 .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, "assistant-trial"))).then();
     }
 
+    @Override
     public Mono<Void> requireEligible(ExecutionContext context, ContextSnapshot snapshot) {
         var source = snapshot.assistant();
         if (source.profile() != null) {
-            return resolvePublished(context, source.profile()).filter(prompt -> source.equals(prompt.source())
+            return resolve(context, source.profile()).filter(prompt -> source.equals(prompt.source())
                             && PlatformAssistantExecutionAccess.hasInstruction(snapshot, prompt.instruction()))
                     .switchIfEmpty(Mono.error(R2dbcAssistantTrialStore::unavailable)).then();
         }
@@ -200,7 +201,8 @@ public final class R2dbcAssistantTrialStore {
                         })));
     }
 
-    public Mono<Prompt> resolvePublished(ExecutionContext context, DefinitionRef profile) {
+    @Override
+    public Mono<Prompt> resolve(ExecutionContext context, DefinitionRef profile) {
         return transactions.required(() -> eligibleRelease(context, profile, false).map(published -> {
             var assistant = published.resource().resource().resourceId();
             var source = new AssistantSource(assistant, profile, null, published.draftRevision(), published.digest(),
@@ -209,8 +211,24 @@ public final class R2dbcAssistantTrialStore {
         }));
     }
 
-    public Mono<Void> requireNewConversation(ExecutionContext context, DefinitionRef profile) {
+    @Override
+    public boolean supportsReactiveNewConversation() {
+        return true;
+    }
+
+    @Override
+    public Mono<Void> requireNewConversationReactive(ExecutionContext context, DefinitionRef profile) {
         return transactions.requireWritable().then(Mono.defer(() -> eligibleRelease(context, profile, true))).then();
+    }
+
+    @Override
+    public void requireNewConversation(ExecutionContext context, DefinitionRef profile) {
+        throw unavailable();
+    }
+
+    @Override
+    public void requireCurrent(ExecutionContext context, ContextSnapshot snapshot) {
+        throw unavailable();
     }
 
     private Mono<PublishedRelease> eligibleRelease(ExecutionContext context, DefinitionRef profile, boolean latest) {

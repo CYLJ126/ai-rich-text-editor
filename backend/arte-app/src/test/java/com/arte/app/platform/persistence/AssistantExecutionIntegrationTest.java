@@ -29,7 +29,6 @@ import com.arte.ainew.spi.adapter.ResourceContextAdapter;
 import com.arte.ainew.web.NewAiHttpContext;
 import com.arte.ainew.web.request.ConversationRequests;
 import com.arte.app.platform.assistant.AssistantTrialService;
-import com.arte.app.platform.assistant.PlatformAssistantConfiguration;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.app.web.controller.platform.AssistantTrialController;
 import com.arte.core.enums.ResultCodeEnum;
@@ -100,7 +99,7 @@ class AssistantExecutionIntegrationTest {
             String origin = "http://127.0.0.1:" + server.port();
             fixture.f.f.allowOrigins(origin);
             fixture.useLoopbackSeed(origin, false);
-            fixture.realGenerationContext().withUserConfiguration(PlatformAssistantConfiguration.class)
+            fixture.realGenerationContext().withUserConfiguration(LegacyAssistantFixtureConfiguration.class)
                     .withBean(ResourceContextAdapter.class, () -> source)
                     .withConfiguration(AutoConfigurations.of(NewAiExecutionConfiguration.class))
                     .withPropertyValues("arte.ai-new-assistant.enabled=true", "arte.ai-new-execution.enabled=true",

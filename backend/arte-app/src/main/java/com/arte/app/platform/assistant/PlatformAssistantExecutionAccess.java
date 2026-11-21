@@ -85,7 +85,7 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
     @Override
     public Mono<Prompt> resolve(ExecutionContext context, DefinitionRef profile) {
         var queries = reactive.getIfAvailable();
-        return queries == null ? executor.inTransaction(() -> published(context, profile, false)) : queries.resolvePublished(context, profile);
+        return queries == null ? executor.inTransaction(() -> published(context, profile, false)) : queries.resolve(context, profile);
     }
 
     @Override
@@ -101,7 +101,7 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
     @Override
     public Mono<Void> requireNewConversationReactive(ExecutionContext context, DefinitionRef profile) {
         var queries = reactive.getIfAvailable();
-        return queries == null ? Mono.error(PlatformAssistantExecutionAccess::unavailable) : queries.requireNewConversation(context, profile);
+        return queries == null ? Mono.error(PlatformAssistantExecutionAccess::unavailable) : queries.requireNewConversationReactive(context, profile);
     }
 
     /**

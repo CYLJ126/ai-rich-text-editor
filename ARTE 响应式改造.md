@@ -1948,6 +1948,8 @@ RBAC Mapper 清理后，使用 `clean verify` 和同一验收环境复跑 104 �
 
 画布 HTTP 使用响应式读写端口，能力接口读取当前画布路由的实际开关。画布 AI 配置直接要求 R2DBC 历史与受理，不再装配 JDBC 画布服务或画布 AI 存储；同步文章写入仍持有用于校验画布引用的兼容存储。3 项 `arte_verify` 实库和 10 项回归通过，无跳过，覆盖准备事务、历史、采用、恢复和画布内容校验。打包应用在手绘关闭和启用两种配置下均通过文章能力接口复验，返回的画布、手绘及画布 AI 状态与配置一致。
 
+助手管理、固定发布版本解析、会话受理和草稿试用直接使用 R2DBC 实现，旧助手 JDBC 装配移入 H2 对照测试。2 项 `arte_verify` 实库和 9 项回归通过，无跳过。打包应用以真实模型试用并发布验收助手，试用调用 `f3ccff7d-56c1-42d7-834a-79dc138ac1f1`，随后用同一助手的精确发布版本建会话并完成调用 `2d5bfbe2-077b-409d-9600-a6371290770c`。两次均为 `SUCCEEDED`，各一次外呼、Attempt、派发和结算。应用 HTTP 可回读试用关联及发布版本，启动时未装配旧助手存储、管理或执行授权 Bean。
+
 文章目录装配迁移后再次用 `jar tf` 检查同一启动包。仍包含上表四项依赖。应用在 `arte_verify` 启动，公钥接口返回 HTTP 200，日志同时记录 Druid 初始化、`transactionManager`、`platformTransactionRunner`、`connectionFactory` 实例化及 R2DBC 连接池获取连接。成员邀请和通用聊天的启动表结构检查已改用 R2DBC。保留 JDBC 池与事务桥的直接依赖如下。
 
 - `PlatformPersistenceConfiguration` 仍装配 JDBC 事务桥与 MyBatis 平台存储。文章宿主仍构造注入该事务桥及 JDBC 数据源的 `ArticlePersistenceContext`，同步正文、附件绑定和部分内部 AI 调用继续依赖这一装配。原生执行启用后不再创建 MyBatis 执行与快照存储，关闭执行时的兼容服务及平台控制面仍保留 JDBC。删除连接池前须迁移这些调用，再以全功能配置启动并复查运行包。
