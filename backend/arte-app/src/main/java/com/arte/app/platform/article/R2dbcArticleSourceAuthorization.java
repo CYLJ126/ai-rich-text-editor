@@ -7,6 +7,7 @@ import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.app.platform.article.R2dbcArticleCanvasWriteStore.CanvasDraft;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiContextAdapter.Excerpt;
 import com.arte.article.application.ArticleCanvasAiService;
@@ -103,9 +104,15 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
             return transactions.readOnly(() -> identities.displayName(principal.subjectId())
                     .switchIfEmpty(Mono.error(R2dbcArticleSourceAuthorization::unavailable))
                     .then(workspaces.displaySnapshot(principal, scope).switchIfEmpty(Mono.error(R2dbcArticleSourceAuthorization::unavailable)))
-                    .flatMap(snapshot -> requireAccess(principal, snapshot, List.of(ref), Purpose.REPLAY, false, false)
-                            .then(Mono.defer(() -> readExcerpt(principal, snapshot, ref)))));
+                    .flatMap(snapshot -> previewInSnapshot(principal, snapshot, ref)));
         }).onErrorMap(PlatformException.class, cause -> new AccessDeniedException("AI source unavailable", cause))
+                .onErrorMap(IllegalArgumentException.class, cause -> new AccessDeniedException("AI source unavailable", cause));
+    }
+
+    Mono<Excerpt> previewInSnapshot(Principal principal, WorkspaceSnapshot snapshot, ResourceVersionRef ref) {
+        return requireAccess(principal, snapshot, List.of(ref), Purpose.REPLAY, false, false)
+                .then(Mono.defer(() -> readExcerpt(principal, snapshot, ref)))
+                .onErrorMap(PlatformException.class, cause -> new AccessDeniedException("AI source unavailable", cause))
                 .onErrorMap(IllegalArgumentException.class, cause -> new AccessDeniedException("AI source unavailable", cause));
     }
 
@@ -278,19 +285,31 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
                 String subject = principal.subjectId();
                 return access.requireReadAndEdit(principal, target.target())
                         .then(Mono.defer(() -> requireCanvasTurn(target, turnId, subject, lease)))
-                        .then(Mono.defer(() -> canvasBranchContent(target, subject)))
-                        .flatMap(content -> canvases.draft(target.target(), subject, target.branch(), draft.canvasDraftId(), NOT_FOUND)
-                                .filter(current -> current.version() == draft.canvasDraftVersion()
-                                        && current.source().sourceDigest().equals(draft.sourceDigest())
-                                        && current.editor().equals(draft.editorInstance()) && current.position().equals(draft.targetNode()))
-                                .switchIfEmpty(Mono.error(() -> new ArticleFailure(DRAFT_CONFLICT)))
-                                .publishOn(Schedulers.boundedElastic()).doOnNext(current -> {
-                                    if (!ArticleCanvasDocument.positionPathDigest(content, draft.targetNode()).equals(current.path())) {
-                                        throw new ArticleFailure(CANVAS_CONFLICT);
-                                    }
-                                }).then());
+                        .then(Mono.defer(() -> matchingCanvasDraft(target, draft, subject, true))).then();
             });
         }));
+    }
+
+    Mono<CanvasDraft> canvasDraftInSnapshot(Principal principal, WorkspaceSnapshot snapshot, ArticleCanvasAi.TargetRef target,
+                                          ArticleCanvasAi.DraftRef draft) {
+        return access.requireActionsInSnapshot(principal, target.target(), snapshot, List.of(ARTICLE_EDIT))
+                .onErrorMap(PlatformException.class, denied -> denied.getCode() == com.arte.core.enums.platform.PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
+                        ? denied : new ArticleFailure(ACCESS_DENIED))
+                .then(Mono.defer(() -> matchingCanvasDraft(target, draft, principal.subjectId(), false)));
+    }
+
+    private Mono<CanvasDraft> matchingCanvasDraft(ArticleCanvasAi.TargetRef target, ArticleCanvasAi.DraftRef draft, String subject, boolean lock) {
+        return canvasBranchContent(target, subject, lock).flatMap(content -> (lock
+                        ? canvases.draft(target.target(), subject, target.branch(), draft.canvasDraftId(), NOT_FOUND)
+                        : canvases.readDraft(target.target(), subject, target.branch(), draft.canvasDraftId()))
+                .filter(current -> current.version() == draft.canvasDraftVersion() && current.source().sourceDigest().equals(draft.sourceDigest())
+                        && current.editor().equals(draft.editorInstance()) && current.position().equals(draft.targetNode()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(DRAFT_CONFLICT)))
+                .publishOn(Schedulers.boundedElastic()).doOnNext(current -> {
+                    if (!ArticleCanvasDocument.positionPathDigest(content, draft.targetNode()).equals(current.path())) {
+                        throw new ArticleFailure(CANVAS_CONFLICT);
+                    }
+                }));
     }
 
     private Mono<Void> requireCanvasTurn(ArticleCanvasAi.TargetRef target, String turnId, String subject, Work lease) {
@@ -316,17 +335,17 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
                 }).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(lease == null ? NOT_FOUND : OPERATION_PENDING))).then();
     }
 
-    private Mono<DocumentInput> canvasBranchContent(ArticleCanvasAi.TargetRef target, String subject) {
+    private Mono<DocumentInput> canvasBranchContent(ArticleCanvasAi.TargetRef target, String subject, boolean lock) {
         var query = target.branch().draftId() == null ? article(target.scope(), target.articleId(), """
                 SELECT r.document_schema, r.canonical_json FROM arte_article_document d JOIN arte_article_revision r
                   ON r.tenant_id = d.tenant_id AND r.workspace_id = d.workspace_id AND r.article_id = d.id
                   AND r.revision_no = d.current_revision
-                WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :article AND d.state = 'ACTIVE' FOR UPDATE
-                """) : article(target.scope(), target.articleId(), """
+                WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :article AND d.state = 'ACTIVE'
+                """ + (lock ? " FOR UPDATE" : "")) : article(target.scope(), target.articleId(), """
                 SELECT document_schema, canonical_json FROM arte_article_draft
                 WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
-                  AND id = :draft AND subject_id = :subject AND state = 'EDITING' FOR UPDATE
-                """).bind("draft", target.branch().draftId()).bind("subject", subject);
+                  AND id = :draft AND subject_id = :subject AND state = 'EDITING'
+                """ + (lock ? " FOR UPDATE" : "")).bind("draft", target.branch().draftId()).bind("subject", subject);
         return query.map((row, metadata) -> new DocumentInput(row.get("document_schema", String.class), row.get("canonical_json", String.class)))
                 .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }

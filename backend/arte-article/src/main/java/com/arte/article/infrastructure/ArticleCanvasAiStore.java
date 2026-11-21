@@ -98,6 +98,10 @@ public final class ArticleCanvasAiStore {
         return JSON.readValue(body, Turn.class);
     }
 
+    public static Candidate decodeCandidate(String body) {
+        return JSON.readValue(body, Candidate.class);
+    }
+
     public Optional<Thread> thread(ArticleCanvasAi.TargetRef target, String subject, String id, boolean lock) {
         return get("thread", target, subject, id, lock, Thread.class);
     }

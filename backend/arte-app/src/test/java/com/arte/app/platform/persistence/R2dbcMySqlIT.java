@@ -4543,21 +4543,25 @@ class R2dbcMySqlIT {
     void canvasAiHistoryReusesExclusiveCursorAndChecksBranchScope() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
+        var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults(), true);
         var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
         var identities = new R2dbcRbacIdentityService(db, transactions, provider);
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, clock,
                 true, true, false, false, false, false, false, new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
-        var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, clock, true);
+        var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, true,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
+        var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources, clock, true, true);
         var auth = authentication(actorCreatedAt, "user:list");
         var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
         String subject = actor.principal().subjectId();
         var scope = new Scope(RUN + "-canvas-history-tenant", RUN + "-canvas-history-space");
         try {
             seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
+            var document = new ArticleContracts.DocumentInput(ArticleContracts.CANVAS_SCHEMA_VERSION,
+                    "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"nodeId\":\"p1\"}}]}");
             var created = revisions.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-canvas-history-create", RUN), scope,
-                    null, "画布历史", ResourceAclIntegrationTest.articleDocument("历史验收"))).block(DEADLINE).value();
+                    null, "画布历史", document)).block(DEADLINE).value();
             String article = created.articleId();
             var target = new ArticleCanvasAi.TargetRef(scope, article, new ArticleCanvas.Branch("FORMAL", 1, null));
             var otherBranch = new ArticleCanvasAi.TargetRef(scope, article, new ArticleCanvas.Branch("DRAFT", 1, RUN + "-private"));
@@ -4609,14 +4613,72 @@ class R2dbcMySqlIT {
                     new ArticleCanvasAi.Query(target, newer, null, null, null, turnCursor, 1), 1).block(DEADLINE).getFirst().id());
             assertEquals(ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () -> history.turns(actor,
                     new ArticleCanvasAi.Query(otherBranch, newer, null, null, null, null, 1), 1).block(DEADLINE)).code());
+            verifyCanvasArtifacts(history, actor, json, codec, target, newer, document, now);
         } finally {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
-                    .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_canvas_ai_turn",
+                    .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_canvas_ai_candidate",
+                            "arte_article_canvas_draft", "arte_article_canvas_ai_turn",
                             "arte_article_canvas_ai_thread", "arte_article_canvas_ai_material", "arte_article_location", "arte_article_folder_membership",
                             "arte_article_notice", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private void verifyCanvasArtifacts(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history, TrustedActor actor, PlatformJson json,
+                                       ArticleDocumentCodec codec, ArticleCanvasAi.TargetRef target, String thread,
+                                       ArticleContracts.DocumentInput document, Instant now) {
+        String subject = actor.principal().subjectId();
+        String own = ContentDigests.sha256(subject);
+        String draftId = RUN + "-artifact-draft";
+        String materialId = RUN + "-history-material-z";
+        String turn = RUN + "-history-turn-z";
+        String candidateId = RUN + "-artifact-candidate";
+        var position = new ArticleCanvas.Position("INSERT_EMPTY", null, null, null, null, null, null);
+        String source = "{\"nodeData\":{\"id\":\"main\",\"topic\":\"根节点\",\"children\":[]}}";
+        String digest = ContentDigests.sha256(source);
+        var draft = new ArticleCanvasAi.DraftRef(draftId, 1, "canvas-editor", digest, position);
+        var reference = new ResourceVersionRef("article", target.articleId(), "1", null, null, codec.validate(document).digest());
+        var request = new ArticleCanvasAi.Prepare(target, draft, "mindmap", "GENERATE", "整理结构", new ArticleCanvasAi.Basis("CURRENT", null, digest),
+                new ArticleCanvasAi.Selection("ALL", null, List.of(), null), thread, 0, null, new ArticleCanvasAi.History("NONE", null, 0),
+                List.of(reference), new DefinitionRef("capability", "generation", "1"), new DefinitionRef("binding", "fixture", "1"),
+                "fixture-budget", 128, 32, 30);
+        String input = "{\"selection\":\"ALL\"}";
+        var material = new com.arte.article.infrastructure.ArticleCanvasAiStore.Material(materialId, subject, ACTOR, request, reference, source,
+                digest, digest, input, ContentDigests.sha256(input), List.of(reference), List.of(), List.of(), RUN + "-prepared-artifact", RUN,
+                now.plusSeconds(600), now.plusSeconds(600), null);
+        var jsonResult = json.read("{}", tools.jackson.databind.JsonNode.class);
+        var candidate = new com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate(candidateId, turn, thread, materialId, digest,
+                "fixture", jsonResult, source, digest, jsonResult, now.plusSeconds(600));
+        db.sql("UPDATE arte_article_canvas_ai_material SET body_json = :body WHERE id = :id").bind("body", json.write(material)).bind("id", materialId).then()
+                .then(scopeSql(target.scope(), """
+                        INSERT INTO arte_article_canvas_draft (id, tenant_id, workspace_id, article_id, subject_id, branch_id, editor_instance,
+                            target_node, target_path_digest, base_revision, draft_version, canvas_type, title, source_data, source_digest,
+                            pages, cover_page, updated_at)
+                        VALUES (:id, :tenant, :workspace, :article, :subject, '', 'canvas-editor', :position, :path, 1, 1, 'mindmap', 'fixture',
+                            :source, :digest, '["Page"]', 1, :now)
+                        """).bind("id", draftId).bind("article", target.articleId()).bind("subject", subject).bind("position", json.write(position))
+                        .bind("path", ArticleCanvasDocument.positionPathDigest(document, position)).bind("source", source).bind("digest", digest).bind("now", now).then())
+                .then(scopeSql(target.scope(), """
+                        INSERT INTO arte_article_canvas_ai_candidate (id, tenant_id, workspace_id, article_id, subject_id, owner_key, body_json, turn_id, expires_at)
+                        VALUES (:id, :tenant, :workspace, :article, :subject, :owner, :body, :turn, :expires)
+                        """).bind("id", candidateId).bind("article", target.articleId()).bind("subject", subject).bind("owner", own)
+                        .bind("body", json.write(candidate)).bind("turn", turn).bind("expires", candidate.expiresAt()).then()).block(FIXTURE_DEADLINE);
+        var query = new ArticleCanvasAi.Query(target, thread, null, candidateId, materialId, null, null);
+        assertEquals("ALL", history.materials(actor, query).block(DEADLINE).path("selection").asString());
+        assertEquals("画布历史", history.reference(actor, target, reference).block(DEADLINE).title());
+        var view = history.candidate(actor, query).block(DEADLINE);
+        assertEquals(candidate, view.candidate());
+        assertFalse(view.stale());
+        assertEquals("根节点", history.selection(actor, new ArticleCanvasAi.Options(target, draft, candidateId)).block(DEADLINE).get(0).path("label").asString());
+        db.sql("UPDATE arte_article_canvas_draft SET draft_version = 2 WHERE id = :id").bind("id", draftId).then().block(DEADLINE);
+        assertTrue(history.candidate(actor, query).block(DEADLINE).stale());
+        var expired = new com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate(candidateId, turn, thread, materialId, digest,
+                "fixture", jsonResult, source, digest, jsonResult, now.minusSeconds(1));
+        db.sql("UPDATE arte_article_canvas_ai_candidate SET body_json = :body, expires_at = :expiry WHERE id = :id")
+                .bind("body", json.write(expired)).bind("expiry", expired.expiresAt()).bind("id", candidateId).then().block(DEADLINE);
+        assertEquals(ArticleErrorCode.CANVAS_AI_CANDIDATE_EXPIRED,
+                assertThrows(ArticleFailure.class, () -> history.candidate(actor, query).block(DEADLINE)).code());
     }
 
     @Test

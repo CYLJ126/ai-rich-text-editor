@@ -110,6 +110,16 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         Mono<List<ArticleCanvasAiStore.Thread>> threads(TrustedActor actor, Query query, int limit);
 
         Mono<List<Turn>> turns(TrustedActor actor, Query query, int limit);
+
+        Mono<JsonNode> materials(TrustedActor actor, Query query);
+
+        Mono<JsonNode> selection(TrustedActor actor, Options input);
+
+        Mono<CandidateView> candidate(TrustedActor actor, Query query);
+
+        Mono<Void> requireRead(TrustedActor actor, TargetRef target);
+
+        Mono<ArticleAiContextAdapter.Excerpt> reference(TrustedActor actor, TargetRef target, ResourceVersionRef ref);
     }
 
     private ReactiveHistory reactiveHistory;
@@ -435,6 +445,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<JsonNode> materials(TrustedActor actor, Query query) {
+        if (reactiveHistory != null) return reactiveHistory.materials(actor, query);
         return database(() -> {
             requireRead(actor, query.target());
             Material material = material(actor, query.target(), query.materialSnapshotId());
@@ -469,6 +480,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<JsonNode> selection(TrustedActor actor, Options input) {
+        if (reactiveHistory != null) return reactiveHistory.selection(actor, input);
         return database(() -> {
             requireRead(actor, input.target());
             ArticleCanvasStore.Draft draft = draft(actor, input.target(), input.targetDraft());
@@ -478,15 +490,16 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<ArticleAiContextAdapter.Excerpt> reference(TrustedActor actor, Authentication auth, Reference input) {
-        return database(() -> {
+        var readable = reactiveHistory == null ? database(() -> {
             requireRead(actor, input.target());
             return input;
-        }).flatMap(ignored ->
-                contexts.prepare(auth, input.target().target(), CANVAS_RECOVERY, Duration.ofSeconds(30), null, properties.releaseRef(), UUID.randomUUID().toString(), current -> {
+        }).then() : reactiveHistory.requireRead(actor, input.target());
+        return readable.then(Mono.defer(() -> contexts.prepare(auth, input.target().target(), CANVAS_RECOVERY, Duration.ofSeconds(30), null, properties.releaseRef(), UUID.randomUUID().toString(), current -> {
                     same(actor, current);
                     return texts.pin(new ResourceSelection("article", input.articleId(), Long.toString(input.revisionNo()), null, null, input.headingId(), null), current)
-                            .flatMap(ref -> database(() -> preview(actor, input.target().scope(), ref)));
-                }));
+                            .flatMap(ref -> reactiveHistory == null ? database(() -> preview(actor, input.target().scope(), ref))
+                                    : reactiveHistory.reference(actor, input.target(), ref));
+                })));
     }
 
     public Mono<CommandReceipt<?>> adoptionReceipt(TrustedActor actor, AdoptionQuery query) {
@@ -507,6 +520,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<CandidateView> candidate(TrustedActor actor, Query query) {
+        if (reactiveHistory != null) return reactiveHistory.candidate(actor, query);
         return database(() -> {
             requireRead(actor, query.target());
             Candidate candidate = candidate(actor, query.target(), query.candidateId());
