@@ -4,6 +4,8 @@ import com.arte.ainew.pojo.conversation.AnswerCandidate;
 import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 
 import java.util.List;
 import java.util.Map;
@@ -47,20 +49,44 @@ public interface ConversationSearchReads {
     /**
      * 批量回查 ES 命中的当前可见性，返回以 entryKey 为键的有效记录及展示、定位信息。
      */
-    Map<String, Visible> visible(ExecutionOwner owner, List<ConversationSearchIndex.Hit> hits);
+    default Map<String, Visible> visible(ExecutionOwner owner, List<ConversationSearchIndex.Hit> hits) {
+        throw new UnsupportedOperationException("Use the reactive search read");
+    }
+
+    default Mono<Map<String, Visible>> visible(ExecutionOwner owner, List<ConversationSearchIndex.Hit> hits, Scheduler scheduler) {
+        return Mono.fromCallable(() -> visible(owner, hits)).subscribeOn(scheduler);
+    }
 
     /**
      * 校验会话归属、有效及未归档状态，并检查版本是否一致；不满足时抛出异常。
      */
-    void requireConversation(ExecutionOwner owner, String conversationId, long version);
+    default void requireConversation(ExecutionOwner owner, String conversationId, long version) {
+        throw new UnsupportedOperationException("Use the reactive search read");
+    }
+
+    default Mono<Void> requireConversation(ExecutionOwner owner, String conversationId, long version, Scheduler scheduler) {
+        return Mono.fromRunnable(() -> requireConversation(owner, conversationId, version)).subscribeOn(scheduler).then();
+    }
 
     /**
      * 校验会话可见性及版本后，读取目标轮次附近或指定翻页方向的聊天历史窗口。
      */
-    Window around(ExecutionOwner owner, Around request);
+    default Window around(ExecutionOwner owner, Around request) {
+        throw new UnsupportedOperationException("Use the reactive search read");
+    }
+
+    default Mono<Window> around(ExecutionOwner owner, Around request, Scheduler scheduler) {
+        return Mono.fromCallable(() -> around(owner, request)).subscribeOn(scheduler);
+    }
 
     /**
      * 批量检查调用归属及所属会话、轮次的当前可见性，返回允许读取的调用 ID 集合。
      */
-    Set<String> readableInvocations(ExecutionOwner owner, Map<String, Invocation> invocations);
+    default Set<String> readableInvocations(ExecutionOwner owner, Map<String, Invocation> invocations) {
+        throw new UnsupportedOperationException("Use the reactive search read");
+    }
+
+    default Mono<Set<String>> readableInvocations(ExecutionOwner owner, Map<String, Invocation> invocations, Scheduler scheduler) {
+        return Mono.fromCallable(() -> readableInvocations(owner, invocations)).subscribeOn(scheduler);
+    }
 }

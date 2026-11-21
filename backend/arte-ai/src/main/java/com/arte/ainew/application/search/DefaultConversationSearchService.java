@@ -113,13 +113,11 @@ public final class DefaultConversationSearchService implements ConversationSearc
         });
     }
 
-    private <T> Mono<T> database(Operation op, Supplier<T> work) {
-        return Mono.fromCallable(() -> {
+    private static <T> Mono<T> database(Operation op, Supplier<Mono<T>> work) {
+        return Mono.defer(() -> {
             op.remaining();
-            var result = work.get();
-            op.remaining();
-            return result;
-        }).subscribeOn(scheduler);
+            return work.get().doOnSuccess(ignored -> op.remaining());
+        });
     }
 
     private Mono<Void> require(Operation op, ExecutionContext context, boolean content) {
@@ -137,7 +135,8 @@ public final class DefaultConversationSearchService implements ConversationSearc
                             .then(Mono.defer(() -> openCursor(current, owner, query)))
                             .flatMap(cursor -> scan(current, owner, query, new CandidateScan(cursor))
                                     .flatMap(scan -> require(current, context, true)
-                                            .then(database(current, () -> finishPage(current, owner, query, scan)))))
+                                            .then(database(current, () -> searchReads.visible(owner, scan.visibleHits, scheduler)))
+                                            .map(visible -> finishPage(current, query, scan, visible))))
                             .flatMap(page -> searchSessions.complete(owner, current.lease, current.remaining())
                                     .switchIfEmpty(Mono.error(() -> new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE)))
                                     .thenReturn(page)),
@@ -233,15 +232,14 @@ public final class DefaultConversationSearchService implements ConversationSearc
                     .switchIfEmpty(Mono.error(() -> new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE)))
                     .flatMap(batch -> op.remember(owner, batch.pit(), expires).then(Mono.defer(() -> {
                         if (batch.hits().size() > take) throw new SearchFailure(SearchFailure.Code.INCOMPLETE_RESPONSE);
-                        return database(op, () -> searchReads.visible(owner, batch.hits()))
+                        return database(op, () -> searchReads.visible(owner, batch.hits(), scheduler))
                                 .doOnNext(allowed -> scan.accept(batch, allowed, take, query.size()));
                     })))
                     .then(scan(op, owner, query, scan));
         });
     }
 
-    private Page finishPage(Operation op, ExecutionOwner owner, Query query, CandidateScan scan) {
-        var current = searchReads.visible(owner, scan.visibleHits);
+    private Page finishPage(Operation op, Query query, CandidateScan scan, Map<String, ConversationSearchReads.Visible> current) {
         var items = new ArrayList<Item>();
         for (var hit : scan.visibleHits) {
             var allowed = current.get(hit.entryKey());
@@ -308,9 +306,10 @@ public final class DefaultConversationSearchService implements ConversationSearc
             request = new ConversationSearchReads.Around(query.conversationId(), history.turn(), history.version(), query.size(),
                     history.direction() == Direction.BACKWARD, history.sequence());
         }
-        return database(op, () -> searchReads.around(owner, request))
-                .flatMap(confirmed -> require(op, context, false).then(database(op, () -> {
-                    searchReads.requireConversation(owner, request.conversationId(), request.version());
+        return database(op, () -> searchReads.around(owner, request, scheduler))
+                .flatMap(confirmed -> require(op, context, false)
+                        .then(database(op, () -> searchReads.requireConversation(owner, request.conversationId(), request.version(), scheduler)))
+                        .then(Mono.fromSupplier(() -> {
                     long expires = history == null ? clock.millis() + properties.session().maxLifetime().toMillis() : history.expiresAt();
                     var first = confirmed.turns().isEmpty() ? null : confirmed.turns().getFirst();
                     var last = confirmed.turns().isEmpty() ? null : confirmed.turns().getLast();

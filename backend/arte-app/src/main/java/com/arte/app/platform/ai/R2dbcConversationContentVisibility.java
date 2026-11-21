@@ -15,6 +15,7 @@ import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -35,7 +36,8 @@ import static com.arte.ainew.serialization.CanonicalJson.key;
  * @since 2026/11/21 07:23 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnExpression("${arte.ai-new-tool.enabled:false} || (${arte.ai-new-search.enabled:false} && ${arte.ai-new-search.query-enabled:false})")
 public final class R2dbcConversationContentVisibility implements ConversationContentVisibility {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
@@ -78,14 +80,14 @@ public final class R2dbcConversationContentVisibility implements ConversationCon
         });
     }
 
-    private Mono<Set<String>> archived(ExecutionOwner owner, Set<String> conversationIds) {
+    Mono<Set<String>> archived(ExecutionOwner owner, Set<String> conversationIds) {
         if (conversationIds.isEmpty()) return Mono.just(Set.of());
         return archives.findArchivedConversationIds(owner, Set.copyOf(conversationIds)).timeout(Duration.ofSeconds(2),
                         Mono.error(() -> new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE)))
                 .switchIfEmpty(Mono.error(() -> new SearchFailure(SearchFailure.Code.DEPENDENCY_UNAVAILABLE)));
     }
 
-    private Mono<Map<String, ToolChatLink>> finalLinks(ExecutionOwner owner, Collection<Invocation> invocations) {
+    Mono<Map<String, ToolChatLink>> finalLinks(ExecutionOwner owner, Collection<Invocation> invocations) {
         var children = invocations.stream().filter(i -> i.conversation() == null && i.request().context().parentExecutionId() != null).toList();
         if (children.isEmpty()) return Mono.just(Map.of());
         var keys = children.stream().map(i -> key(i.request().context().parentExecutionId())).distinct().toList();
@@ -116,10 +118,14 @@ public final class R2dbcConversationContentVisibility implements ConversationCon
     }
 
     private Mono<Set<String>> activeConversations(ExecutionOwner owner, Set<String> ids, Set<String> excluded) {
+        return activeSnapshots(owner, ids, excluded).map(Map::keySet);
+    }
+
+    Mono<Map<String, ActiveConversation>> activeSnapshots(ExecutionOwner owner, Set<String> ids, Set<String> excluded) {
         var allowed = ids.stream().filter(id -> !excluded.contains(id)).map(CanonicalJson::key).toList();
-        if (allowed.isEmpty()) return Mono.just(Set.of());
+        if (allowed.isEmpty()) return Mono.just(Map.of());
         return database.sql("""
-                        SELECT c.id_key, c.workspace_snapshot FROM arte_ai_conversation c
+                        SELECT c.id_key, c.workspace_snapshot, m.title AS current_title FROM arte_ai_conversation c
                         LEFT JOIN arte_ai_conversation_metadata m ON c.id_key = m.id_key AND c.owner_key = m.owner_key
                         WHERE c.owner_key = :owner AND c.id_key IN (:ids) AND (m.active IS NULL OR m.active = TRUE)
                         """).bind("owner", ownerKey(owner)).bind("ids", allowed).map((row, metadata) -> {
@@ -127,12 +133,13 @@ public final class R2dbcConversationContentVisibility implements ConversationCon
                     if (!key(conversation.conversationId()).equals(row.get("id_key", String.class)) || !owner.equals(conversation.owner())) {
                         throw new IllegalStateException("Conversation scope mismatch");
                     }
-                    return conversation;
-                }).all().filter(conversation -> conversation.state() == Conversation.State.ACTIVE)
-                .map(Conversation::conversationId).collect(Collectors.toUnmodifiableSet());
+                    var title = row.get("current_title", String.class);
+                    return new ActiveConversation(conversation, title == null ? conversation.title() : title);
+                }).all().filter(value -> value.conversation().state() == Conversation.State.ACTIVE)
+                .collectMap(value -> value.conversation().conversationId());
     }
 
-    private Mono<Map<String, Turn>> turns(Set<String> conversations, Set<String> ids) {
+    Mono<Map<String, Turn>> turns(Set<String> conversations, Set<String> ids) {
         if (conversations.isEmpty() || ids.isEmpty()) return Mono.just(Map.of());
         return database.sql("""
                         SELECT id_key, conversation_key, workspace_snapshot FROM arte_ai_turn
@@ -165,6 +172,15 @@ public final class R2dbcConversationContentVisibility implements ConversationCon
 
     private static String ownerKey(ExecutionOwner owner) {
         return key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+    }
+
+    /**
+     * 同一快照内的活动会话及当前标题。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/21 13:31 ✾
+     */
+    record ActiveConversation(Conversation conversation, String title) {
     }
 
     /**

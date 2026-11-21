@@ -24,6 +24,10 @@ import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Collection;
+import java.util.function.Function;
+import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -185,6 +189,30 @@ public final class R2dbcExecutionResultStore implements ExecutionResultStore {
                     }
                     return verified(row, entry.getValue());
                 })));
+    }
+
+    Mono<Function<Invocation, InvocationResult.Generation>> searchResultEvidence(ExecutionOwner owner, Collection<Invocation> invocations) {
+        var ids = invocations.stream().filter(R2dbcExecutionResultStore::hasSearchResult).map(invocation -> invocation.result().resultId())
+                .distinct().toList();
+        if (ids.isEmpty()) return Mono.just(ignored -> null);
+        String key = ownerKey(owner);
+        return database.sql(RESULTS + " WHERE owner_key = :owner AND id_key IN (:ids)")
+                .bind("owner", key).bind("ids", ids).map((row, metadata) -> payload(row)).all().collectMap(Payload::id)
+                .map(rows -> invocation -> {
+                    if (!hasSearchResult(invocation)) return null;
+                    var row = rows.get(invocation.result().resultId());
+                    if (row == null) return null;
+                    if (!key.equals(row.ownerKey()) || !key(invocation.request().context().executionId()).equals(row.invocationKey())
+                            || invocation.activeAttemptId() == null || !key(invocation.activeAttemptId()).equals(row.attemptKey()))
+                        throw new IllegalStateException("Indexed result evidence belongs to another attempt");
+                    return (InvocationResult.Generation) verified(row, invocation.result());
+                });
+    }
+
+    private static boolean hasSearchResult(Invocation invocation) {
+        return invocation.state().terminal() && invocation.result() != null && "model-result".equals(invocation.result().resultType())
+                && invocation.request().kind() == CapabilityDescriptor.Kind.GENERATION
+                && (!(invocation.request().input() instanceof GenerationRequest request) || request.sources().isEmpty());
     }
 
     private Mono<Payload> findPayload(String id) {

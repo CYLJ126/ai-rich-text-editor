@@ -60,7 +60,7 @@ public class NewAiSearchQueryConfiguration {
     @ConditionalOnMissingBean(com.arte.ainew.spi.conversation.ConversationContentVisibility.class)
     com.arte.ainew.spi.conversation.ConversationContentVisibility searchContentVisibility(ConversationSearchReads reads,
                                                                                           @Qualifier("newAiSearchApplicationScheduler") Scheduler scheduler) {
-        return (owner, invocations) -> reactor.core.publisher.Mono.fromCallable(() -> reads.readableInvocations(owner, invocations)).subscribeOn(scheduler);
+        return (owner, invocations) -> reads.readableInvocations(owner, invocations, scheduler);
     }
 
     @Bean

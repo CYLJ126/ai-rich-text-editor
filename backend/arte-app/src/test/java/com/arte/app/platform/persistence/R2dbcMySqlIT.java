@@ -1,5 +1,9 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.ai.R2dbcConversationSearchReads;
+import com.arte.ainew.pojo.search.SearchIndexRecord;
+import com.arte.ainew.spi.search.ConversationSearchIndex;
+import com.arte.ainew.spi.search.ConversationSearchReads;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
 import com.arte.app.platform.ai.tool.LocalToolWriteProperties;
 import com.arte.app.platform.ai.PlatformToolExecutionConfiguration;
@@ -13351,6 +13355,21 @@ class R2dbcMySqlIT {
             assertEquals(Set.of(conversationId), ids);
             return Mono.just(archive.get() ? ids : Set.of());
         });
+        var reads = new R2dbcConversationSearchReads(db, transactions, visibility, codec,
+                new R2dbcExecutionResultStore(db, transactions, codec, budgets));
+        var around = new ConversationSearchReads.Around(conversationId, turnId, 0, 1, false, null);
+        var scope = Map.<String, Object>of("tenantId", owner.tenantId(), "workspaceId", owner.workspaceId(),
+                "subjectId", owner.subjectId(), "conversationId", conversationId, "searchable", true);
+        var titleSource = new java.util.HashMap<>(scope);
+        titleSource.put("recordKind", "TITLE");
+        var answerSource = new java.util.HashMap<>(scope);
+        answerSource.putAll(Map.of("recordKind", "MESSAGE", "turnId", turnId, "role", "ASSISTANT",
+                "invocationId", child, "messageId", child + "-answer"));
+        var titleHit = new ConversationSearchIndex.Hit(SearchIndexRecord.key(owner, conversationId, "TITLE"), titleSource, List.of(1, 1, 1, 1), Map.of());
+        var answerHit = new ConversationSearchIndex.Hit(SearchIndexRecord.key(owner, conversationId, "MESSAGE", turnId, child, child + "-answer"),
+                answerSource, List.of(1, 1, 1, 1), Map.of());
+        var forged = new ConversationSearchIndex.Hit(CanonicalJson.key("forged"), answerSource, List.of(1, 1, 1, 1), Map.of());
+        var hits = List.of(titleHit, answerHit, forged);
         try {
             assertEquals(StoreOutcome.Code.APPLIED, states.createConversationOnce(conversation, id + "-create", CanonicalJson.key(id, "create"))
                     .block(FIXTURE_DEADLINE).code());
@@ -13376,6 +13395,29 @@ class R2dbcMySqlIT {
                             """).bind("run", rootKey).bind("conversation", conversationId).bind("turn", turnId).bind("digest", rootKey).bind("child", child).then())
                     .block(FIXTURE_DEADLINE);
 
+            db.sql("UPDATE arte_ai_conversation_metadata SET title = :title WHERE id_key = :id")
+                    .bind("title", "更新标题").bind("id", conversationKey).then().block(DEADLINE);
+            var confirmed = reads.visible(owner, hits, Schedulers.immediate()).block(DEADLINE);
+            assertEquals(Set.of(titleHit.entryKey(), answerHit.entryKey()), confirmed.keySet());
+            assertEquals("更新标题", confirmed.get(titleHit.entryKey()).title());
+            assertEquals("Complete answer", confirmed.get(answerHit.entryKey()).fallbackText());
+            assertEquals(2, confirmed.get(answerHit.entryKey()).candidateOrdinal());
+            assertEquals(AnswerCandidate.run(id), confirmed.get(answerHit.entryKey()).candidate());
+            var history = reads.around(owner, around, Schedulers.immediate()).block(DEADLINE);
+            assertEquals(List.of(turn), history.turns());
+            assertFalse(history.hasEarlier());
+            assertFalse(history.hasLater());
+            assertEquals(ResultCodeEnum.AI_VERSION_CONFLICT, assertThrows(AdmissionException.class, () ->
+                    reads.requireConversation(owner, conversationId, 1, Schedulers.immediate()).block(DEADLINE)).getResultCode());
+            assertEquals(ResultCodeEnum.AI_VERSION_CONFLICT, assertThrows(AdmissionException.class, () ->
+                    reads.around(owner, new ConversationSearchReads.Around(conversationId, turnId, 0, 1, false, 2L),
+                            Schedulers.immediate()).block(DEADLINE)).getResultCode());
+            db.sql("UPDATE arte_ai_result SET attempt_key = :fake WHERE id_key = :id").bind("fake", CanonicalJson.key("fake-attempt"))
+                    .bind("id", result.resultId()).then().block(DEADLINE);
+            assertThrows(IllegalStateException.class, () -> reads.visible(owner, hits, Schedulers.immediate()).block(DEADLINE));
+            db.sql("UPDATE arte_ai_result SET attempt_key = :attempt WHERE id_key = :id").bind("attempt", CanonicalJson.key(child + "-attempt"))
+                    .bind("id", result.resultId()).then().block(DEADLINE);
+
             var actual = new R2dbcExecutionReadStore(db, transactions, codec).find(owner, child).block(DEADLINE);
             var direct = visibilityInvocation(actual, id + "-direct", null, new Invocation.ConversationLink(conversationId, 0, turnId));
             var standalone = visibilityInvocation(actual, id + "-standalone", null, null);
@@ -13385,6 +13427,9 @@ class R2dbcMySqlIT {
             assertEquals(expected, visibility.readableInvocations(owner, inputs).block(DEADLINE));
             assertEquals(Set.of(), visibility.readableInvocations(new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other"), inputs).block(DEADLINE));
             archive.set(true);
+            assertTrue(reads.visible(owner, hits, Schedulers.immediate()).block(DEADLINE).isEmpty());
+            assertEquals(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND, assertThrows(AdmissionException.class, () ->
+                    reads.around(owner, around, Schedulers.immediate()).block(DEADLINE)).getResultCode());
             assertEquals(Set.of(id + "-standalone"), visibility.readableInvocations(owner, inputs).block(DEADLINE));
             archive.set(false);
             db.sql("UPDATE arte_ai_conversation_metadata SET active = FALSE WHERE id_key = :id")

@@ -10,6 +10,7 @@ import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.spi.conversation.ConversationContentVisibility;
 import com.arte.ainew.testing.TestAuthorizations;
+import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.core.enums.ResultCodeEnum;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +28,8 @@ public class SearchInvocationVisibilityTest {
 
     SearchQueryFixture q;
     DefaultExecutionEventService events;
+    private final TestAiConfiguration configuration = new TestAiConfiguration(true, "appDataSource", "release", null, null,
+            List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
 
     @BeforeEach
     public void setup() {
@@ -42,7 +45,7 @@ public class SearchInvocationVisibilityTest {
         var store = new MybatisExecutionPersistence(q.f.ds, q.f.codec, q.scheduler);
         var payloads = new MybatisPayloadPersistence(q.f.ds, q.f.codec, q.scheduler);
         ConversationContentVisibility visibility = (owner, invocations) -> Mono.fromCallable(() -> q.reads.readableInvocations(owner, invocations)).subscribeOn(q.scheduler);
-        events = new DefaultExecutionEventService(TestAuthorizations.create(q.resolver, null, q.clock), store, store, payloads, null, q.clock, null, null, visibility);
+        events = new DefaultExecutionEventService(TestAuthorizations.create(q.resolver, configuration, q.clock), store, store, payloads, null, q.clock, null, null, visibility);
     }
 
     @AfterEach
@@ -76,7 +79,7 @@ public class SearchInvocationVisibilityTest {
     @Test
     public void ordinaryDetailUsedByLowerSearchActionRejectsArchivedParentWithoutDependingOnQueryFlag() {
         var store = new MybatisExecutionPersistence(q.f.ds, q.f.codec, q.scheduler);
-        var service = new DefaultConversationService(store, TestAuthorizations.create(q.resolver, null, q.clock), q.clock,
+        var service = new DefaultConversationService(store, TestAuthorizations.create(q.resolver, configuration, q.clock), q.clock,
                 (owner, ids) -> Mono.just(ids.stream().filter(q.f.archived::contains).collect(java.util.stream.Collectors.toSet())));
         assertEquals("conv", service.find("conv", q.context()).block().conversationId());
         q.f.archived.add("conv");
@@ -87,7 +90,7 @@ public class SearchInvocationVisibilityTest {
     @Test
     public void archiveReadFailureInOrdinaryDetailCannotFallBackToVisible() {
         var store = new MybatisExecutionPersistence(q.f.ds, q.f.codec, q.scheduler);
-        var service = new DefaultConversationService(store, TestAuthorizations.create(q.resolver, null, q.clock), q.clock,
+        var service = new DefaultConversationService(store, TestAuthorizations.create(q.resolver, configuration, q.clock), q.clock,
                 (owner, ids) -> Mono.error(new IllegalStateException("test qualification unavailable")));
         assertThrows(IllegalStateException.class, () -> service.find("conv", q.context()).block());
     }

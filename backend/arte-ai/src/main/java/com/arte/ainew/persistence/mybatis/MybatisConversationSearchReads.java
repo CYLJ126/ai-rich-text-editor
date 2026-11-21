@@ -1,6 +1,7 @@
 package com.arte.ainew.persistence.mybatis;
 
 import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ainew.application.search.ConversationSearchEvidence;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.search.SearchFailure;
 import com.arte.ainew.persistence.mybatis.mapper.PayloadMapper;
@@ -12,9 +13,7 @@ import com.arte.ainew.pojo.conversation.Turn;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationResult;
 import com.arte.ainew.pojo.execution.ResultRef;
-import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationRequest;
-import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.conversation.ConversationArchiveReader;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
@@ -112,67 +111,30 @@ public final class MybatisConversationSearchReads implements ConversationSearchR
         return result;
     }
 
-    private static String string(Map<String, Object> source, String name) {
-        return source.get(name) instanceof String value ? value : null;
-    }
-
-    private static String text(ChatMessage message) {
-        return message.content().stream().filter(ChatMessage.Text.class::isInstance).map(ChatMessage.Text.class::cast).map(ChatMessage.Text::text).collect(Collectors.joining("\n"));
-    }
-
     @Override
     public Map<String, Visible> visible(ExecutionOwner owner, List<ConversationSearchIndex.Hit> hits) {
         if (hits.size() > 100) throw new IllegalArgumentException("Visibility batch exceeds limit");
         if (hits.isEmpty()) return Map.of();
-        var candidates = hits.stream().filter(h -> owner.tenantId().equals(h.source().get("tenantId")) && owner.workspaceId().equals(h.source().get("workspaceId"))
-                && owner.subjectId().equals(h.source().get("subjectId")) && Boolean.TRUE.equals(h.source().get("searchable"))).toList();
-        var ids = candidates.stream().map(h -> string(h.source(), "conversationId")).filter(Objects::nonNull).collect(Collectors.toSet());
+        var candidates = ConversationSearchEvidence.candidates(owner, hits);
+        var ids = candidates.stream().map(h -> ConversationSearchEvidence.field(h.source(), "conversationId")).filter(Objects::nonNull).collect(Collectors.toSet());
         var excluded = archived(owner, ids);
         return read.execute(status -> {
             var conversations = conversations(owner, ids);
             excluded.forEach(conversations::remove);
-            var turns = turns(conversations.keySet(), candidates.stream().map(h -> string(h.source(), "turnId")).filter(Objects::nonNull).collect(Collectors.toSet()));
-            var invocations = invocations(owner, candidates.stream().map(h -> string(h.source(), "invocationId")).filter(Objects::nonNull).collect(Collectors.toSet()));
+            var turns = turns(conversations.keySet(), candidates.stream().map(h -> ConversationSearchEvidence.field(h.source(), "turnId")).filter(Objects::nonNull).collect(Collectors.toSet()));
+            var invocations = invocations(owner, candidates.stream().map(h -> ConversationSearchEvidence.field(h.source(), "invocationId")).filter(Objects::nonNull).collect(Collectors.toSet()));
             var runLinks = ToolChatProjection.finalChats(runs, codec, invocations.values());
             var resultIds = invocations.values().stream().filter(i -> i.result() != null && i.state().terminal()).map(i -> i.result().resultId()).distinct().toList();
             var results = new HashMap<String, PersistenceRows.ResultBatchRow>();
             if (!resultIds.isEmpty())
                 for (var r : payloads.results(ownerKey(owner), resultIds)) results.put(r.idKey(), r);
-            var decoded = new HashMap<String, InvocationResult.Generation>();
-            var output = new LinkedHashMap<String, Visible>();
-            for (var hit : candidates) {
-                var s = hit.source();
-                String convId = string(s, "conversationId");
-                var c = conversations.get(convId);
-                if (c == null) continue;
-                if ("TITLE".equals(s.get("recordKind"))) {
-                    if (hit.entryKey().equals(SearchIndexRecord.key(owner, convId, "TITLE")))
-                        output.put(hit.entryKey(), new Visible(c.title(), null, null, null, null, false, c.title()));
-                    continue;
-                }
-                if (!"MESSAGE".equals(s.get("recordKind"))) continue;
-                String turnId = string(s, "turnId"), messageId = string(s, "messageId"), invocationId = string(s, "invocationId");
-                var turn = turns.get(turnId);
-                if (turn == null || !turn.conversationId().equals(convId) || messageId == null) continue;
-                if (!hit.entryKey().equals(SearchIndexRecord.key(owner, convId, "MESSAGE", turnId, invocationId == null ? "" : invocationId, messageId)))
-                    continue;
-                if (invocationId == null) {
-                    if ("USER".equals(s.get("role")) && turn.userMessage().messageId().equals(messageId) && !text(turn.userMessage()).isBlank())
-                        output.put(hit.entryKey(), new Visible(c.title(), turnId, messageId, null, null, false, text(turn.userMessage())));
-                    continue;
-                }
-                var invocation = invocations.get(invocationId);
-                int ordinal = invocation == null ? -1 : turn.candidates().indexOf(ToolChatProjection.candidate(invocation));
-                if (!"ASSISTANT".equals(s.get("role")) || ordinal < 0 || invocation == null || !linked(invocation, convId, turnId, runLinks.get(invocationId)) || !invocation.state().terminal() || invocation.result() == null)
-                    continue;
-                var row = results.get(invocation.result().resultId());
-                if (row == null) continue;
-                var generation = decoded.computeIfAbsent(invocationId, id -> generation(owner, invocation, row));
-                if (generation == null) continue;
-                generation.value().outputs().stream().filter(m -> m.messageId().equals(messageId) && !text(m).isBlank()).findFirst().ifPresent(m ->
-                        output.put(hit.entryKey(), new Visible(c.title(), turnId, messageId, invocationId, ordinal + 1, row.partial() == 1, text(m), ToolChatProjection.candidate(invocation))));
-            }
-            return Map.copyOf(output);
+            var titles = conversations.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().title()));
+            return ConversationSearchEvidence.visible(owner, candidates, titles, turns, invocations,
+                    (invocation, turn) -> linked(invocation, turn.conversationId(), turn.turnId(),
+                            runLinks.get(invocation.request().context().executionId())), invocation -> {
+                        var row = results.get(invocation.result().resultId());
+                        return row == null ? null : generation(owner, invocation, row);
+                    });
         });
     }
 
