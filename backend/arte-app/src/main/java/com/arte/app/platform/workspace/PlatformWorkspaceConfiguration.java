@@ -7,14 +7,11 @@ import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.platform.persistence.WorkspaceCursorStore;
 import com.arte.core.application.access.DefaultActionRegistry;
 import com.arte.core.application.access.DefaultAuthorizationService;
-import com.arte.core.application.access.DefaultResourceAccessService;
 import com.arte.core.application.access.DefaultWorkspaceWriteGuard;
 import com.arte.core.application.platform.CurrentPrincipalResolver;
-import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.application.workspace.WorkspaceAccessSupport;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
-import com.arte.core.application.workspace.WorkspaceMutationEffects;
 import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
 import com.arte.core.spi.access.DomainAccessConditionProvider;
 import com.arte.core.spi.access.ResourceDescriptorProvider;
@@ -122,19 +119,6 @@ public class PlatformWorkspaceConfiguration {
                     .orElse(false);
         };
         return new DefaultAuthorizationService(access, DefaultActionRegistry.standard(), clock, grants, descriptors, conditions, update);
-    }
-
-    @Bean
-    DefaultResourceAccessService platformResourceAccessService(ResourceGrantStore grants,
-            List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions,
-            WorkspaceAccessSupport access, DefaultAuthorizationService authorization, WorkspaceGovernanceLocks locks,
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions, TenantStore tenants, WorkspaceStore workspaces,
-            IdentityProvider identity, CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
-            @Qualifier("platformWorkspaceClock") Clock clock) {
-        var commands = new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identity), receipts, ids, clock);
-        var effects = new WorkspaceMutationEffects(outbox, audit, ids, clock);
-        return new DefaultResourceAccessService(grants, descriptors, conditions, access, authorization, locks, commands, effects,
-                transactions, tenants, workspaces, identity, ids, clock);
     }
 
     @Bean

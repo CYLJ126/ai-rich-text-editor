@@ -1954,7 +1954,9 @@ RBAC Mapper 清理后，使用 `clean verify` 和同一验收环境复跑 104 �
 
 正文、附件写入、共享及画布引用的旧同步写服务退出启动装配，原存储对照测试由测试夹具提供旧实现。6 项 `arte_verify` 实库和 61 项回归通过，另有 2 项旧流程按原 MySQL 前置条件跳过。实库覆盖文章修订、初始 ACL、附件复制和存储、分享会话、撤权及回执原子性。全功能文章配置启动后再次通过文章 HTTP 验收，启动时仍保留文章描述与兼容读取所需的 JDBC 存储。
 
-文章 AI 装配迁移后再次用 `jar tf` 检查当前启动包。仍包含上表四项依赖。应用在 `arte_verify` 启动，公钥接口返回 HTTP 200，日志同时记录 `appDataSource`、`transactionManager`、`platformTransactionRunner` 和 `connectionFactory` 实例化。成员邀请和通用聊天的启动表结构检查已改用 R2DBC。保留 JDBC 池与事务桥的直接依赖如下。
+公共 ACL 从已迁移的文章、模型、助手和预算权限链读取和写入，旧同步 ACL 管理和初始化服务退出生产装配。5 项 `arte_verify` 实库和 30 项回归通过，无跳过，覆盖批量权限读取一致性、模型派发前撤权复核、模型及助手私有授权和文章初始 ACL 同事务写入。整包启动检查文章与模型批量授权，按请求顺序返回允许、资源不存在、允许，并成功返回文章管理权限和授权列表。启动时未创建 `platformResourceAccessService`。
+
+公共 ACL 装配迁移后再次用 `jar tf` 检查当前启动包。仍包含上表四项依赖。应用在 `arte_verify` 启动，公钥接口返回 HTTP 200，日志同时记录 `appDataSource`、`transactionManager`、`platformTransactionRunner` 和 `connectionFactory` 实例化。成员邀请和通用聊天的启动表结构检查已改用 R2DBC。保留 JDBC 池与事务桥的直接依赖如下。
 
 - `PlatformPersistenceConfiguration` 仍装配 JDBC 事务桥与 MyBatis 平台存储。文章宿主仍构造注入该事务桥及 JDBC 数据源的 `ArticlePersistenceContext`，供资源描述、检索和内部读取的兼容装配使用。原生执行启用后不再创建 MyBatis 执行与快照存储，关闭执行时的兼容服务及平台控制面仍保留 JDBC。删除连接池前须迁移这些调用，再以全功能配置启动并复查运行包。
 

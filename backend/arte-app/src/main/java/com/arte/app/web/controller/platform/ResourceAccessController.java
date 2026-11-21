@@ -86,23 +86,31 @@ public class ResourceAccessController {
 
     public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
                                     @Qualifier("platformAuthorizationService") AuthorizationService authorization) {
-        this(executor, resources, authorization, null, null, null, null);
+        this(executor, resources, authorization, null, null, null, null, null, null, null);
     }
 
-    public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
-                                    @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+    public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources, AuthorizationService authorization,
                                     ObjectProvider<ArticleRevisionCommands> articles, ObjectProvider<ArticleWritingQueries> articleQueries,
                                     ObjectProvider<R2dbcModelAclOperations> models, ObjectProvider<R2dbcBudgetReviewAuthorization> budgets) {
         this(executor, resources, authorization, articles, articleQueries, models, budgets, null, null, null);
     }
 
     @Autowired
-    public ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
-                                    @Qualifier("platformAuthorizationService") AuthorizationService authorization,
+    public ResourceAccessController(ObjectProvider<PlatformAuthenticatedExecutor> executor, ObjectProvider<ResourceAccessService> resources,
+                                    @Qualifier("platformAuthorizationService") ObjectProvider<AuthorizationService> authorization,
                                     ObjectProvider<ArticleRevisionCommands> articles, ObjectProvider<ArticleWritingQueries> articleQueries,
                                     ObjectProvider<R2dbcModelAclOperations> models, ObjectProvider<R2dbcBudgetReviewAuthorization> budgets,
-                                    ObjectProvider<R2dbcWorkspaceDisplayAccess> display, ObjectProvider<R2dbcArticleRevisionCommands> articleChecks,
-                                    ObjectProvider<R2dbcAssistantAclOperations> assistants) {
+                                    @org.jspecify.annotations.Nullable R2dbcWorkspaceDisplayAccess display,
+                                    ObjectProvider<R2dbcArticleRevisionCommands> articleChecks, ObjectProvider<R2dbcAssistantAclOperations> assistants) {
+        this(display == null ? executor.getObject() : null, display == null ? resources.getObject() : null,
+                display == null ? authorization.getObject() : null, articles, articleQueries, models, budgets, display, articleChecks, assistants);
+    }
+
+    private ResourceAccessController(PlatformAuthenticatedExecutor executor, ResourceAccessService resources,
+                                     AuthorizationService authorization, ObjectProvider<ArticleRevisionCommands> articles,
+                                     ObjectProvider<ArticleWritingQueries> articleQueries, ObjectProvider<R2dbcModelAclOperations> models,
+                                     ObjectProvider<R2dbcBudgetReviewAuthorization> budgets, R2dbcWorkspaceDisplayAccess display,
+                                     ObjectProvider<R2dbcArticleRevisionCommands> articleChecks, ObjectProvider<R2dbcAssistantAclOperations> assistants) {
         this.executor = executor;
         this.resources = resources;
         this.authorization = authorization;
@@ -110,7 +118,7 @@ public class ResourceAccessController {
         this.articleQueries = articleQueries;
         this.models = models;
         this.budgets = budgets;
-        this.display = display == null ? null : display.getIfAvailable();
+        this.display = display;
         this.articleChecks = articleChecks;
         this.assistants = assistants;
     }

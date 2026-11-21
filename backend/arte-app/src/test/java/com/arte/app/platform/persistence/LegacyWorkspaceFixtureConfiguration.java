@@ -6,8 +6,18 @@ import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.platform.workspace.PlatformWorkspaceProperties;
 import com.arte.app.platform.workspace.TenantGovernanceProperties;
 import com.arte.core.api.workspace.*;
+import com.arte.core.application.access.DefaultAuthorizationService;
+import com.arte.core.application.access.DefaultResourceAccessService;
+import com.arte.core.application.platform.CurrentPrincipalResolver;
+import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
+import com.arte.core.application.workspace.WorkspaceAccessSupport;
+import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
+import com.arte.core.application.workspace.WorkspaceMutationEffects;
+import com.arte.core.spi.access.DomainAccessConditionProvider;
+import com.arte.core.spi.access.ResourceDescriptorProvider;
+import com.arte.core.spi.access.ResourceGrantStore;
 import com.arte.core.spi.platform.*;
 import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ObjectProvider;
@@ -17,6 +27,7 @@ import org.springframework.context.annotation.Configuration;
 
 import javax.sql.DataSource;
 import java.time.Clock;
+import java.util.List;
 
 /**
  * 旧同步空间业务的 H2 对照装配，保留原有存储与权限回归用例。
@@ -26,6 +37,19 @@ import java.time.Clock;
  */
 @Configuration(proxyBeanMethods = false)
 class LegacyWorkspaceFixtureConfiguration {
+    @Bean
+    DefaultResourceAccessService platformResourceAccessService(ResourceGrantStore grants,
+            List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions,
+            WorkspaceAccessSupport access, DefaultAuthorizationService authorization, WorkspaceGovernanceLocks locks,
+            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions, TenantStore tenants, WorkspaceStore workspaces,
+            IdentityProvider identity, CommandReceiptStore receipts, JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids,
+            @Qualifier("platformWorkspaceClock") Clock clock) {
+        var commands = new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identity), receipts, ids, clock);
+        var effects = new WorkspaceMutationEffects(outbox, audit, ids, clock);
+        return new DefaultResourceAccessService(grants, descriptors, conditions, access, authorization, locks, commands, effects,
+                transactions, tenants, workspaces, identity, ids, clock);
+    }
+
     @Bean
     DefaultWorkspaceServices platformWorkspaceServices(IdentityProvider identity,
                                                        @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,

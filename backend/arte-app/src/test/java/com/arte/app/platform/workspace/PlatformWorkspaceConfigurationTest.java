@@ -51,8 +51,8 @@ class PlatformWorkspaceConfigurationTest {
                 .withBean("legacyClock", Clock.class, Clock::systemDefaultZone)
                 .run(context -> {
                     assertNull(context.getStartupFailure());
-                    assertSame(context.getBean(com.arte.core.api.access.ResourceAccessService.class),
-                            context.getBean(com.arte.core.api.access.ResourceRegistrationService.class));
+                    assertTrue(context.getBeansOfType(com.arte.core.api.access.ResourceAccessService.class).isEmpty());
+                    assertTrue(context.getBeansOfType(com.arte.core.api.access.ResourceRegistrationService.class).isEmpty());
                     assertTrue(context.getBeansOfType(DefaultWorkspaceServices.class).isEmpty());
                     assertTrue(context.getBeansOfType(PersonalWorkspaceService.class).isEmpty());
                     assertTrue(context.getBeansOfType(WorkspaceService.class).isEmpty());

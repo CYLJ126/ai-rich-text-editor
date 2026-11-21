@@ -3521,7 +3521,7 @@ class R2dbcMySqlIT {
             var aclHttp = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null,
                     aclBeans.getBeanProvider(com.arte.article.spi.ArticleRevisionCommands.class),
                     aclBeans.getBeanProvider(com.arte.article.spi.ArticleWritingQueries.class), null, null,
-                    aclBeans.getBeanProvider(R2dbcWorkspaceDisplayAccess.class),
+                    aclBeans.getBean(R2dbcWorkspaceDisplayAccess.class),
                     aclBeans.getBeanProvider(R2dbcArticleRevisionCommands.class), null);
             var attachment = new com.arte.app.web.platform.ResourceAccessPayload.Target(source, attachmentType.value(), small);
             var read = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(attachment, "article-attachment:read");
@@ -7100,7 +7100,7 @@ class R2dbcMySqlIT {
         var beans = new StaticListableBeanFactory(Map.of("modelAclOperations", acl, "workspaceDisplayAccess", display));
         var controller = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null, null,
                 beans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), null,
-                beans.getBeanProvider(R2dbcWorkspaceDisplayAccess.class), null, null);
+                beans.getBean(R2dbcWorkspaceDisplayAccess.class), null, null);
         var target = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, ref.type().value(), ref.resourceId());
         var missingTarget = new com.arte.app.web.platform.ResourceAccessPayload.Target(scope, ref.type().value(), RUN + "-missing-model-check");
         var allowed = new com.arte.app.web.platform.ResourceAccessPayload.CheckRequest(target, use.value());
