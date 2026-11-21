@@ -3,6 +3,7 @@ package com.arte.app.platform.article;
 import com.arte.ainew.common.execution.AcceptedExecution;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.api.entry.ChatResultEvidenceService;
 import com.arte.ainew.pojo.conversation.ConversationList;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
@@ -35,12 +36,15 @@ import com.arte.article.infrastructure.ArticleAiStore.TemplateSource;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
+import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessRequest;
+import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandMeta;
@@ -77,16 +81,22 @@ import static com.arte.article.application.ArticleAiAdoptionService.SECTION_SCHE
 import static com.arte.article.application.ArticleAiAdoptionService.SCHEMA;
 import static com.arte.article.application.ArticleAiAdoptionService.requireFormalSection;
 import static com.arte.article.application.ArticleAiAdoptionService.sectionDigest;
+import static com.arte.article.application.ArticleAiAdoptionService.availableChatActions;
+import static com.arte.article.application.ArticleAiAdoptionService.buildChatPreview;
+import static com.arte.article.application.ArticleAiAdoptionService.sameArticleFormalSources;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.AI_OPERATION_EXPIRED;
 import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
+import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.SOURCE_UNAVAILABLE;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EGRESS;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_AI_USE;
 import static com.arte.core.constant.platform.PlatformActions.COLLECTION_READ;
@@ -327,9 +337,64 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     }
 
     @Override
+    public Mono<ArticleChatProposal.Availability> chatAvailability(TrustedActor actor, Target target, ChatResultEvidenceService.Evidence evidence) {
+        return read(actor, target, (principal, snapshot) -> chatAvailability(principal, snapshot, target, evidence));
+    }
+
+    private Mono<ArticleChatProposal.Availability> chatAvailability(Principal principal, WorkspaceSnapshot snapshot, Target target,
+                                                                    ChatResultEvidenceService.Evidence evidence) {
+        if (evidence.adoption() != ChatResultEvidenceService.Adoption.ELIGIBLE) {
+            return Mono.just(new ArticleChatProposal.Availability(List.of(), evidence.adoption().name()));
+        }
+        return mayPropagate(principal, snapshot, target, evidence).flatMap(allowed -> {
+            if (!allowed) return Mono.just(new ArticleChatProposal.Availability(List.of(), PROPAGATION_DENIED.name()));
+            boolean create = DefaultRolePermissions.workspace(ARTICLE_CREATE, snapshot) == AccessReasonEnum.ALLOWED;
+            return mayActOnArticle(principal, snapshot, target, ARTICLE_EDIT).map(edit -> availableChatActions(edit, create));
+        });
+    }
+
+    private Mono<Boolean> mayPropagate(Principal principal, WorkspaceSnapshot snapshot, Target target, ChatResultEvidenceService.Evidence evidence) {
+        if (evidence.sources().isEmpty()) return Mono.just(true);
+        if (!sameArticleFormalSources(target, evidence)) return Mono.just(false);
+        return targetSql(target, """
+                        SELECT access_restriction_mode FROM arte_article_document
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article
+                        """).mapValue(String.class).one().filter("UNRESTRICTED"::equals)
+                .flatMap(mode -> mayActOnArticle(principal, snapshot, target, ARTICLE_EXPORT)).defaultIfEmpty(false);
+    }
+
+    private Mono<Boolean> mayActOnArticle(Principal principal, WorkspaceSnapshot snapshot, Target target, Action action) {
+        return access.requireActionsInSnapshot(principal, target, snapshot, List.of(action)).thenReturn(true)
+                .onErrorResume(PlatformException.class, failure -> failure.getCode() == PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
+                        ? Mono.error(failure) : Mono.just(false));
+    }
+
+    @Override
+    public Mono<ArticleChatProposal.Preview> previewChat(TrustedActor actor, ArticleChatProposal.Prepare input, ChatResultEvidenceService.Evidence evidence) {
+        var target = input.locate().target();
+        return read(actor, target, (principal, snapshot) -> chatAvailability(principal, snapshot, target, evidence).flatMap(available -> {
+            if (!available.actions().contains(input.action())) return Mono.error(new ArticleFailure(PROPAGATION_DENIED));
+            var canonical = input.base() == null ? Mono.just(Optional.<String>empty())
+                    : sources.selectionBase(target, input.base(), principal.subjectId(), false).singleOptional();
+            return canonical.flatMap(body -> currentSummary(input, target).publishOn(Schedulers.boundedElastic()).map(summary ->
+                    buildChatPreview(input, evidence, body.orElse(null), summary.orElse(null), ids.nextId(), clock.instant().plusSeconds(900))));
+        }));
+    }
+
+    private Mono<Optional<String>> currentSummary(ArticleChatProposal.Prepare input, Target target) {
+        if (input.action() != ArticleChatProposal.Action.SUMMARY) return Mono.just(Optional.empty());
+        return targetSql(target, """
+                        SELECT metadata_snapshot FROM arte_article_revision
+                        WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article AND revision_no = :revision
+                        """).bind("revision", input.base().revisionNo()).mapValue(String.class).one()
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).publishOn(Schedulers.boundedElastic())
+                .map(metadata -> Optional.ofNullable(ArticleJdbcStore.readRevisionMetadata(metadata).metadata().summary()));
+    }
+
+    @Override
     public Mono<Optional<SectionSummary>> section(TrustedActor actor, Target target, Base base, String heading) {
         return read(actor, target, () -> currentSectionDigest(target, base, heading, actor.principal().subjectId(), false).flatMap(digest ->
-                sectionQuery(target, """
+                targetSql(target, """
                         SELECT revision_no, section_digest, summary FROM arte_article_section_summary
                         WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :article
                           AND heading_id = :heading AND revision_no <= :revision
@@ -360,7 +425,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
             var saved = new SectionSummary(input.headingId(), input.base().revisionNo(), sectionDigest, summary, false);
             var receipt = new CommandReceipt<>(ids.nextId(), CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
                     saved, saved.revisionNo(), now, PlatformTimes.notBefore(clock, now));
-            return sectionQuery(target, """
+            return targetSql(target, """
                     INSERT INTO arte_article_section_summary (article_id, tenant_id, workspace_id, heading_id, revision_no, section_digest, summary, updated_at)
                     VALUES (:article, :tenant, :space, :heading, :revision, :digest, :summary, :now)
                     ON DUPLICATE KEY UPDATE section_digest = :digest, summary = :summary, updated_at = :now
@@ -391,7 +456,7 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
         });
     }
 
-    private DatabaseClient.GenericExecuteSpec sectionQuery(Target target, String sql) {
+    private DatabaseClient.GenericExecuteSpec targetSql(Target target, String sql) {
         return database.sql(sql).bind("tenant", target.scope().tenantId()).bind("space", target.scope().workspaceId()).bind("article", target.articleId());
     }
 

@@ -29,6 +29,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -71,6 +72,10 @@ public final class ArticleAiAdoptionService {
         Mono<Void> saveChatProposal(TrustedActor actor, Target target, String proposalId, ArticleChatProposal.Fixed fixed);
 
         Mono<ArticleChatProposal.Fixed> chatProposal(TrustedActor actor, ArticleChatProposal.Confirm input);
+
+        Mono<ArticleChatProposal.Availability> chatAvailability(TrustedActor actor, Target target, ChatResultEvidenceService.Evidence evidence);
+
+        Mono<ArticleChatProposal.Preview> previewChat(TrustedActor actor, ArticleChatProposal.Prepare input, ChatResultEvidenceService.Evidence evidence);
 
         Mono<Optional<SectionSummary>> section(TrustedActor actor, Target target, Base base, String heading);
 
@@ -183,14 +188,16 @@ public final class ArticleAiAdoptionService {
     }
 
     public Mono<ArticleChatProposal.Availability> chatAvailability(TrustedActor actor, Authentication auth, ArticleChatProposal.Locate locate) {
-        return chatEvidence(actor, auth, locate).flatMap(checked -> database(() -> tx.readOnly(() ->
-                availability(actor, locate.target(), checked.evidence()))));
+        return chatEvidence(actor, auth, locate).flatMap(checked -> reactiveAdoptions == null
+                ? database(() -> tx.readOnly(() -> availability(actor, locate.target(), checked.evidence())))
+                : reactiveAdoptions.chatAvailability(actor, locate.target(), checked.evidence()));
     }
 
     public Mono<ArticleChatProposal.Preview> prepareChat(TrustedActor actor, Authentication auth, ArticleChatProposal.Prepare input) {
         var target = input.locate().target();
-        return chatEvidence(actor, auth, input.locate()).flatMap(checked ->
-                database(() -> tx.readOnly(() -> prepareChatPreview(actor, input, checked.evidence()))))
+        return chatEvidence(actor, auth, input.locate()).flatMap(checked -> reactiveAdoptions == null
+                        ? database(() -> tx.readOnly(() -> prepareChatPreview(actor, input, checked.evidence())))
+                        : reactiveAdoptions.previewChat(actor, input, checked.evidence()))
                 .flatMap(preview -> saveChatProposal(actor, target, preview).thenReturn(preview));
     }
 
@@ -198,17 +205,22 @@ public final class ArticleAiAdoptionService {
         var target = input.locate().target();
         requireChatAction(actor, target, input.action(), evidence);
         String canonical = input.base() == null ? null : ai.base(actor, target, input.base(), false);
-        String original = null;
+        String existingSummary = input.action() != ArticleChatProposal.Action.SUMMARY ? null
+                : articles.revision(target, input.base().revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().metadata().summary();
+        return buildChatPreview(input, evidence, canonical, existingSummary, UUID.randomUUID().toString(), proposalClock.instant().plusSeconds(900));
+    }
+
+    public static ArticleChatProposal.Preview buildChatPreview(ArticleChatProposal.Prepare input, ChatResultEvidenceService.Evidence evidence,
+                                                               String canonical, String existingSummary, String id, Instant expires) {
+        String original = existingSummary;
         if (input.range() != null) {
             var range = input.range();
             original = ArticleAnchors.rangeText(canonical, range.nodeId(), range.from(), range.to());
             if (original == null || !ArticleAiDocument.supportsRange(canonical, range.nodeId())) throw new ArticleFailure(STALE_ANCHOR);
         }
-        if (input.action() == ArticleChatProposal.Action.SUMMARY)
-            original = articles.revision(target, input.base().revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().metadata().summary();
         var fixed = new ArticleChatProposal.Fixed(input, evidence.result(),
-                canonical == null ? null : ContentDigests.sha256(canonical), proposalClock.instant().plusSeconds(900));
-        return new ArticleChatProposal.Preview(UUID.randomUUID().toString(), fixed, evidence.text(), original);
+                canonical == null ? null : ContentDigests.sha256(canonical), expires);
+        return new ArticleChatProposal.Preview(id, fixed, evidence.text(), original);
     }
 
     public Mono<CommandReceipt<Adopted>> adoptChat(TrustedActor actor, Authentication auth, ArticleChatProposal.Confirm input, CommandMeta meta) {
@@ -328,13 +340,17 @@ public final class ArticleAiAdoptionService {
             return new ArticleChatProposal.Availability(List.of(), evidence.adoption().name());
         if (!canPropagate(target, evidence, false) || !evidence.sources().isEmpty() && !allowed(actor, export(target)))
             return new ArticleChatProposal.Availability(List.of(), PROPAGATION_DENIED.name());
+        return availableChatActions(allowed(actor, edit(target)), allowed(actor, create(target)));
+    }
+
+    public static ArticleChatProposal.Availability availableChatActions(boolean edit, boolean create) {
         var actions = new ArrayList<ArticleChatProposal.Action>();
-        if (allowed(actor, edit(target))) {
+        if (edit) {
             actions.add(ArticleChatProposal.Action.APPEND);
             actions.add(ArticleChatProposal.Action.REPLACE);
             actions.add(ArticleChatProposal.Action.SUMMARY);
         }
-        if (allowed(actor, create(target))) actions.add(ArticleChatProposal.Action.NEW_ARTICLE);
+        if (create) actions.add(ArticleChatProposal.Action.NEW_ARTICLE);
         return new ArticleChatProposal.Availability(List.copyOf(actions), actions.isEmpty() ? ACCESS_DENIED.name() : null);
     }
 
@@ -355,12 +371,16 @@ public final class ArticleAiAdoptionService {
         if (evidence.adoption() != ChatResultEvidenceService.Adoption.ELIGIBLE) return false;
         if (evidence.sources().isEmpty()) return true;
         // This path only creates copies of explicitly exportable formal content from the linked article.
+        return sameArticleFormalSources(target, evidence) && articles.head(target.scope().tenantId(), target.articleId(), current)
+                .filter(head -> "UNRESTRICTED".equals(head.restriction())).isPresent();
+    }
+
+    public static boolean sameArticleFormalSources(Target target, ChatResultEvidenceService.Evidence evidence) {
         return evidence.sources().stream().allMatch(source -> {
             var ref = source.resource();
-            return sources.resourceType().equals(ref.resourceType()) && target.articleId().equals(ref.resourceId())
+            return "article".equals(ref.resourceType()) && target.articleId().equals(ref.resourceId())
                     && ref.draftId() == null && ArticleCollectionQa.qualifier(ref.rangeRef()) == null;
-        }) && articles.head(target.scope().tenantId(), target.articleId(), current)
-                .filter(head -> "UNRESTRICTED".equals(head.restriction())).isPresent();
+        });
     }
 
     private static AccessRequest create(Target target) {
