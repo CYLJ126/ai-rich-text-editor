@@ -12,7 +12,7 @@ import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.serialization.ToolCatalogDigests;
 import com.arte.ainew.spi.adapter.BusinessToolAdapter;
 import com.arte.ainew.spi.adapter.StaticToolDefinitionSource;
-import com.arte.article.application.ArticleKnowledgeService;
+import com.arte.app.platform.article.R2dbcArticleRevisionCommands;
 import com.arte.article.contract.ArticleEditPlan;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
@@ -49,7 +49,7 @@ public final class LocalArticleEditTool {
                     DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
             .build();
 
-    private final ArticleKnowledgeService knowledge;
+    private final R2dbcArticleRevisionCommands revisions;
     private final Clock clock;
     private final ToolProviderDefinition provider = new ToolProviderDefinition(ref("tool-provider", "arte.article"),
             ToolProviderDefinition.Kind.LOCAL, ref("tool-provider-adapter", "arte-article-local-source"), null);
@@ -66,8 +66,8 @@ public final class LocalArticleEditTool {
             """);
     private final ToolDefinitionRevision revision;
 
-    public LocalArticleEditTool(ArticleKnowledgeService knowledge, Clock clock) {
-        this.knowledge = knowledge;
+    public LocalArticleEditTool(R2dbcArticleRevisionCommands revisions, Clock clock) {
+        this.revisions = revisions;
         this.clock = clock;
         ToolDefinition unsigned = new ToolDefinition(TOOL, provider.definition().id(), "准备文章编辑",
                 "按固定版本和节点检查文章树修改。planJson 为文章编辑计划。只返回预览摘要，无写入、模型调用或网络访问。",
@@ -99,16 +99,19 @@ public final class LocalArticleEditTool {
                             || invocation.arguments().fields().size() != 1 || plan.value().length() > 32_000) {
                         throw new IllegalArgumentException("Invalid article plan");
                     }
-                    ArticleEditPlan.Preview preview = knowledge.preview(call.request().context(), JSON.readValue(plan.value(), ArticleEditPlan.class));
-                    StructuredValue.ObjectValue result = new StructuredValue.ObjectValue(Map.of(
-                            "confirmationDigest", new StructuredValue.StringValue(preview.confirmationDigest()),
-                            "candidateDigest", new StructuredValue.StringValue(preview.candidateDigest()),
-                            "affectedNodes", new StructuredValue.ArrayValue(preview.affectedNodes().stream()
-                                    .<StructuredValue>map(StructuredValue.StringValue::new).toList())));
-                    call.runtime().checkActive(clock);
-                    return new ToolResult(invocation.callId(), ToolResult.Outcome.SUCCEEDED, result, List.of(), List.of(),
-                            ExecutionError.SideEffect.NONE, null);
-                }).subscribeOn(Schedulers.boundedElastic());
+                    return JSON.readValue(plan.value(), ArticleEditPlan.class);
+                }).subscribeOn(Schedulers.boundedElastic())
+                        .flatMap(plan -> revisions.previewToolEditPlan(call.request().context(), plan))
+                        .flatMap(preview -> Mono.fromCallable(() -> {
+                            StructuredValue.ObjectValue result = new StructuredValue.ObjectValue(Map.of(
+                                    "confirmationDigest", new StructuredValue.StringValue(preview.confirmationDigest()),
+                                    "candidateDigest", new StructuredValue.StringValue(preview.candidateDigest()),
+                                    "affectedNodes", new StructuredValue.ArrayValue(preview.affectedNodes().stream()
+                                            .<StructuredValue>map(StructuredValue.StringValue::new).toList())));
+                            call.runtime().checkActive(clock);
+                            return new ToolResult(call.request().input().callId(), ToolResult.Outcome.SUCCEEDED, result, List.of(), List.of(),
+                                    ExecutionError.SideEffect.NONE, null);
+                        }));
             }
         };
         return new StaticToolRegistry.Registration(provider, () -> Mono.just(definitions), Map.of(ADAPTER, adapter));

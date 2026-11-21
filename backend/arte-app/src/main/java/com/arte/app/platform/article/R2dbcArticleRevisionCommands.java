@@ -1,4 +1,5 @@
 package com.arte.app.platform.article;
+import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -1356,16 +1357,26 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
 
     @Override
     public Mono<ArticleEditPlan.Preview> previewEditPlan(Authentication authentication, ArticleEditPlan plan) {
+        return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current ->
+                transactions.readOnly(() -> previewEditPlan(current.actor().principal(), plan)));
+    }
+
+    public Mono<ArticleEditPlan.Preview> previewToolEditPlan(ExecutionContext context, ArticleEditPlan plan) {
+        var authority = context.authorization();
+        if (!plan.target().scope().equals(new Scope(authority.tenantId(), authority.workspaceId()))) {
+            return Mono.error(new ArticleFailure(NOT_FOUND));
+        }
+        return transactions.readOnly(() -> identities.requireExecutionPrincipalInSnapshot(authority.principal())
+                .flatMap(principal -> previewEditPlan(principal, plan)));
+    }
+
+    private Mono<ArticleEditPlan.Preview> previewEditPlan(Principal principal, ArticleEditPlan plan) {
         var target = plan.target();
-        return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {
-            var principal = current.actor().principal();
-            return transactions.readOnly(() -> access.displayWorkspaces(principal, Set.of(target.scope()))
-                    .flatMap(snapshots -> snapshots.getOrDefault(target.scope(), Mono.empty()))
-                    .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                    .flatMap(snapshot -> access.requireReadInSnapshot(principal, target, snapshot).then(
-                            editPlanBase(principal, plan, false)))
-                    .publishOn(Schedulers.boundedElastic()).map(base -> ArticleKnowledgeService.previewPlan(codec, plan, base)));
-        });
+        return access.displayWorkspaces(principal, Set.of(target.scope()))
+                .flatMap(snapshots -> snapshots.getOrDefault(target.scope(), Mono.empty()))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(snapshot -> access.requireReadInSnapshot(principal, target, snapshot).then(editPlanBase(principal, plan, false)))
+                .publishOn(Schedulers.boundedElastic()).map(base -> ArticleKnowledgeService.previewPlan(codec, plan, base));
     }
 
     @Override

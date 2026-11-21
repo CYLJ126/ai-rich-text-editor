@@ -14,9 +14,9 @@ import com.arte.ainew.spi.auth.ToolInvocationAccess;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ToolApprovalStore;
 import com.arte.app.platform.ai.tool.*;
+import com.arte.app.platform.article.R2dbcArticleRevisionCommands;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
-import com.arte.article.application.ArticleKnowledgeService;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.workspace.WorkspaceService;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
@@ -106,8 +106,8 @@ public class PlatformToolExecutionConfiguration {
     @Bean
     @ConditionalOnProperty(name = {"arte.article.local-edit-tool.enabled", "arte.article.ai-writing.enabled",
             "arte.article.ai-context.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
-    LocalArticleEditTool localArticleEditTool(ArticleKnowledgeService knowledge, @Qualifier("newAiClock") Clock clock) {
-        return new LocalArticleEditTool(knowledge, clock);
+    LocalArticleEditTool localArticleEditTool(R2dbcArticleRevisionCommands revisions, @Qualifier("newAiClock") Clock clock) {
+        return new LocalArticleEditTool(revisions, clock);
     }
 
     @Bean

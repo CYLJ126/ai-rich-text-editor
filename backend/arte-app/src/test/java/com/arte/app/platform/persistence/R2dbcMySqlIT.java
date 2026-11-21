@@ -4596,6 +4596,12 @@ class R2dbcMySqlIT {
                     transactions.required(() -> sources.requireCurrentTarget(submission, staleDigest, execution)).block(DEADLINE)).code());
             var plan = replaceParagraph(target, base, formal, null, "正式新正文");
             var preview = service.previewEditPlan(auth, plan).block(DEADLINE);
+            assertEquals(preview, service.previewToolEditPlan(execution, plan).block(DEADLINE));
+            var foreign = new ExecutionContext(execution.executionId(), execution.traceId(),
+                    new ExecutionAuthorization(principal, scope.tenantId(), RUN + "-foreign-edit-workspace", Set.of("ai:invoke"), RUN),
+                    execution.deadline(), null, null, RUN, execution.idempotencyKey());
+            assertEquals(ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () ->
+                    service.previewToolEditPlan(foreign, plan).block(DEADLINE)).code());
             assertEquals(List.of("p1"), preview.affectedNodes());
             assertTrue(preview.candidate().canonicalJson().contains("正式新正文"));
             var meta = new CommandMeta(RUN + "-confirm-formal-plan", RUN);
@@ -4636,6 +4642,7 @@ class R2dbcMySqlIT {
             var draftPlan = replaceParagraph(target, draftBase,
                     draftDocument, editor, "草稿新正文");
             var draftPreview = service.previewEditPlan(auth, draftPlan).block(DEADLINE);
+            assertEquals(draftPreview, service.previewToolEditPlan(execution, draftPlan).block(DEADLINE));
             var draftMeta = new CommandMeta(RUN + "-confirm-draft-plan", RUN);
             var editedDraft = service.applyEditPlan(auth, draftMeta, draftPlan, draftPreview.confirmationDigest()).block(DEADLINE);
             assertEquals(draft.draftId(), editedDraft.value().draftId());
@@ -4647,6 +4654,8 @@ class R2dbcMySqlIT {
             assertFalse(queries.get(auth, target).block(DEADLINE).document().canonicalJson().contains("草稿新正文"));
             assertEquals(com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT, assertThrows(ArticleFailure.class, () ->
                     service.previewEditPlan(auth, draftPlan).block(DEADLINE)).code());
+            assertEquals(ArticleErrorCode.DRAFT_CONFLICT, assertThrows(ArticleFailure.class, () ->
+                    service.previewToolEditPlan(execution, draftPlan).block(DEADLINE)).code());
         } finally {
             var tenant = scope.tenantId();
             db.sql("""
