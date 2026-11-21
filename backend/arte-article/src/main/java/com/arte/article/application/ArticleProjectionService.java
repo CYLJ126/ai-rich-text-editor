@@ -72,6 +72,11 @@ public final class ArticleProjectionService {
     private final ArticleSemanticProjection semantic;
     private final ReactiveWork reactiveWork;
 
+    public ArticleProjectionService(ArticleSearchIndex index, ArticleSemanticProjection semantic, ReactiveWork reactiveWork) {
+        this(null, null, null, null, null, null, index, semantic,
+                index == null ? reactiveWork : java.util.Objects.requireNonNull(reactiveWork));
+    }
+
     public ArticleProjectionService(ArticleSearchStore store, ArticleJdbcStore articles, ArticleDeliveryStore deliveries,
                                     ArticleOrganizationCommands commands, JdbcTransactionRunner tx, WorkspaceStore workspaces,
                                     ArticleSearchIndex index) {

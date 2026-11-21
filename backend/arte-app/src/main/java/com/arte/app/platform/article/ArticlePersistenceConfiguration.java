@@ -1,11 +1,8 @@
 package com.arte.app.platform.article;
 
-import com.arte.article.infrastructure.ArticlePersistenceContext;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.R2dbcException;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -14,10 +11,8 @@ import org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-import javax.sql.DataSource;
-
 /**
- * 文章表使用应用 R2DBC 工厂核验，兼容业务仍使用平台 JDBC 事务。
+ * 用应用 R2DBC 工厂核验当前启用的文章表。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/11 19:50 ✾
@@ -141,10 +136,4 @@ public class ArticlePersistenceConfiguration {
         return Flux.from(connection.createStatement(sql).execute()).concatMap(result -> result.map((row, metadata) -> 1), 1).then();
     }
 
-    @Bean("articlePersistenceContext")
-    ArticlePersistenceContext articlePersistenceContext(
-            @Qualifier("appDataSource") DataSource source,
-            @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions) {
-        return new ArticlePersistenceContext(source, transactions, true);
-    }
 }

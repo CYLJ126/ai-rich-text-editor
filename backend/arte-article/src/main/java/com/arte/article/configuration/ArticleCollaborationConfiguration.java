@@ -1,17 +1,12 @@
 package com.arte.article.configuration;
 
-import com.arte.article.infrastructure.ArticleAttachmentStore;
-import com.arte.article.infrastructure.ArticleDeliveryStore;
-import com.arte.article.infrastructure.ArticlePersistenceContext;
 import com.arte.article.infrastructure.ArticleRemoteImages;
-import com.arte.article.infrastructure.ArticleSearchStore;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.article.spi.ArticlePublicDeliveryQueries;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.transport.ArticleCollaborationController;
 import com.arte.article.transport.ArticlePublicController;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -27,16 +22,6 @@ import org.springframework.context.annotation.Import;
 @ConditionalOnProperty(prefix = "arte.article.collaboration", name = "enabled", havingValue = "true")
 @Import(ArticleSearchConfiguration.class)
 class ArticleCollaborationConfiguration {
-
-    @Bean
-    ArticleAttachmentStore articleAttachmentStore(ArticlePersistenceContext context) {
-        return new ArticleAttachmentStore(context);
-    }
-
-    @Bean
-    ArticleDeliveryStore articleDeliveryStore(ArticlePersistenceContext context, ObjectProvider<ArticleSearchStore> search) {
-        return new ArticleDeliveryStore(context, search.getIfAvailable());
-    }
 
     @Bean
     ArticleRemoteImages articleRemoteImages() {

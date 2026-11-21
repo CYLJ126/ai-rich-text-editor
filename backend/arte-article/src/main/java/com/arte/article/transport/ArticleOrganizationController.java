@@ -49,6 +49,10 @@ public class ArticleOrganizationController {
         this.publicTags = publicTags;
     }
 
+    boolean publicTagsEnabled() {
+        return publicTags;
+    }
+
     /**
      * 分页读取文章首页列表。
      */

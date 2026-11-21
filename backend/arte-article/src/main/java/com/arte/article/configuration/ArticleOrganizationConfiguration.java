@@ -1,21 +1,13 @@
 package com.arte.article.configuration;
 
-import com.arte.article.application.*;
-import com.arte.article.infrastructure.*;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.transport.ArticleOrganizationController;
-import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.*;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
-
-import java.time.Clock;
 
 /**
  * 装配文章目录、集合、共享和治理服务。
@@ -24,27 +16,6 @@ import java.time.Clock;
 @ConditionalOnProperty(prefix = "arte.article.organization", name = "enabled", havingValue = "true")
 @Import({ArticleCollaborationConfiguration.class, ArticleGovernanceConfiguration.class})
 class ArticleOrganizationConfiguration {
-
-    @Bean
-    ArticleOrganizationStore articleOrganizationStore(ArticlePersistenceContext context) {
-        ArticleOrganizationStore store = new ArticleOrganizationStore(context);
-        if (!context.hostSchemaChecks()) store.verifySchema();
-        return store;
-    }
-
-    @Bean
-    ArticleSharingStore articleSharingStore(ArticlePersistenceContext context) {
-        return new ArticleSharingStore(context);
-    }
-
-    @Bean
-    ArticleOrganizationCommands articleOrganizationCommands(
-            @Qualifier("platformAuthorizationService") AuthorizationService authorization, WorkspaceWriteGuard guard,
-            ArticlePersistenceContext context, IdentityProvider identities, CommandReceiptStore receipts,
-            JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids) {
-        return new ArticleOrganizationCommands(authorization, guard, context.transactions(), identities,
-                receipts, outbox, audit, ids, Clock.systemUTC());
-    }
 
     @Bean
     ArticleOrganizationController articleOrganizationController(ArticleWritingQueries queries, ArticleRevisionCommands revisions,

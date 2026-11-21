@@ -40,7 +40,6 @@ public class ArticleCapabilitiesController {
     private final ObjectProvider<ArticleGovernanceController> governance;
     private final ObjectProvider<ArticleAutomationController> automation;
     private final ObjectProvider<AgentRuntime> agents;
-    private final ObjectProvider<ArticleTagAdapter> tags;
     private final ObjectProvider<ArticleCanvasController> canvases;
     private final ObjectProvider<ArticleCanvasAiService> canvasAi;
 
@@ -50,7 +49,7 @@ public class ArticleCapabilitiesController {
                                          ObjectProvider<ArticleProjectionService> projection, ObjectProvider<ArticleAiService> ai,
                                          ObjectProvider<ArticleGovernanceController> governance,
                                          ObjectProvider<ArticleAutomationController> automation, ObjectProvider<AgentRuntime> agents,
-                                         ObjectProvider<ArticleTagAdapter> tags, ObjectProvider<ArticleAiController> aiController,
+                                         ObjectProvider<ArticleAiController> aiController,
                                          ObjectProvider<ArticleCanvasController> canvases, ObjectProvider<ArticleCanvasAiService> canvasAi) {
         this.writing = writing;
         this.organization = organization;
@@ -61,7 +60,6 @@ public class ArticleCapabilitiesController {
         this.governance = governance;
         this.automation = automation;
         this.agents = agents;
-        this.tags = tags;
         this.canvases = canvases;
         this.canvasAi = canvasAi;
     }
@@ -72,7 +70,8 @@ public class ArticleCapabilitiesController {
     @GetMapping(ArticleContracts.HTTP_PREFIX + "/capabilities")
     public ResultContext<Capabilities> capabilities() {
         boolean writing = this.writing.getIfAvailable() != null;
-        boolean organized = organization.getIfAvailable() != null;
+        var organizationController = organization.getIfAvailable();
+        boolean organized = organizationController != null;
         boolean collaborative = collaboration.getIfAvailable() != null;
         ArticleProjectionService search = projection.getIfAvailable();
         boolean aiWriting = ai.getIfAvailable() != null;
@@ -85,7 +84,7 @@ public class ArticleCapabilitiesController {
                 Map.entry("keywordSearch", search != null), Map.entry("esProjection", search != null && search.available()),
                 Map.entry("semanticSearch", search != null && search.semanticAvailable()), Map.entry("aiWriting", aiWriting),
                 Map.entry("aiSharedChat", aiSurface != null && aiSurface.sharedChatAvailable()),
-                Map.entry("publication", collaborative), Map.entry("publicTags", tags.getIfAvailable() != null),
+                Map.entry("publication", collaborative), Map.entry("publicTags", organized && organizationController.publicTagsEnabled()),
                 Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),
                 Map.entry("automation", automated), Map.entry("automationAgent", automated && agents.getIfAvailable() != null),
                 Map.entry("canvasWriting", canvas != null && canvas.enabled()), Map.entry("canvasHandwriting", canvas != null && canvas.handwritingEnabled()),

@@ -86,6 +86,10 @@ public final class ArticleSemanticProjection {
     private record Input(Chunk chunk, int from, int to, String text, String digest) {
     }
 
+    public ArticleSemanticProjection(ArticleEmbeddingPort embedding, ArticleSemanticIndex index, Clock clock, ReactiveState reactiveState) {
+        this(embedding, index, null, null, null, null, clock, java.util.Objects.requireNonNull(reactiveState));
+    }
+
     public ArticleSemanticProjection(ArticleEmbeddingPort embedding, ArticleSemanticIndex index, ArticleSemanticStore store,
                                      ArticleJdbcStore articles, WorkspaceStore workspaces, JdbcTransactionRunner tx, Clock clock) {
         this(embedding, index, store, articles, workspaces, tx, clock, null);

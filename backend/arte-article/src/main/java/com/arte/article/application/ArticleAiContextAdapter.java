@@ -119,6 +119,11 @@ public final class ArticleAiContextAdapter implements ResourceContextAdapter {
         this.clock = clock;
     }
 
+    public ArticleAiContextAdapter(ReactiveSources source) {
+        this(null, null, null, null, null, null);
+        this.reactiveSources = java.util.Objects.requireNonNull(source);
+    }
+
     @Override
     public String resourceType() {
         return ARTICLE.value();

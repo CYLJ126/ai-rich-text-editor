@@ -904,6 +904,7 @@ class ResourceAclIntegrationTest {
         AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("article-fixture", switches));
         context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
+        registerLegacyArticleReads(context);
         registerLegacyArticleWrites(context);
         if (context.getEnvironment().getProperty("arte.article.organization.enabled", Boolean.class, false)) {
             registerLegacyArticleOrganization(context);
@@ -1009,6 +1010,51 @@ class ResourceAclIntegrationTest {
                 () -> UUID.randomUUID().toString(), Clock.systemUTC(), context.getBeanProvider(ArticleSharingService.class).getIfAvailable(),
                 context.getBeanProvider(ArticleAttachmentService.class).getIfAvailable(), context.getBeanProvider(ArticleDeliveryStore.class).getIfAvailable(),
                 context.getBean(ArticleCanvasStore.class)));
+    }
+
+    private void registerLegacyArticleReads(AnnotationConfigApplicationContext context) {
+        var environment = context.getEnvironment();
+        if (!environment.getProperty("arte.article.writing.enabled", Boolean.class, false)) return;
+        boolean organized = environment.getProperty("arte.article.organization.enabled", Boolean.class, false);
+        boolean collaborative = organized && environment.getProperty("arte.article.collaboration.enabled", Boolean.class, false);
+        boolean search = collaborative && environment.getProperty("arte.article.search.enabled", Boolean.class, false);
+        boolean tags = com.arte.article.configuration.ArticleTagConfiguration.enabled(environment);
+        context.registerBean(ArticleJdbcStore.class, () -> {
+            var articles = new ArticleJdbcStore(context.getBean(ArticlePersistenceContext.class),
+                    context.getBeanProvider(ArticleSearchStore.class).getIfAvailable(), tags);
+            articles.verifySchema();
+            return articles;
+        });
+        context.registerBean(ArticleResourceAccess.class, () -> new ArticleResourceAccess(context.getBean(ArticleJdbcStore.class), tx,
+                context.getBeanProvider(ArticleOrganizationStore.class).getIfAvailable(),
+                context.getBeanProvider(ArticleSharingStore.class).getIfAvailable(), clock,
+                context.getBeanProvider(ArticleAttachmentStore.class).getIfAvailable()));
+        if (tags) context.registerBean(ArticleTagAdapter.class,
+                () -> new ArticleTagAdapter(context.getBean(ArticleResourceAccess.class), context.getBean(ArticleJdbcStore.class), tx, clock));
+        if (organized) registerLegacyArticleReadStores(context);
+        if (collaborative) {
+            context.registerBean(ArticleAttachmentStore.class, () -> new ArticleAttachmentStore(context.getBean(ArticlePersistenceContext.class)));
+            context.registerBean(ArticleDeliveryStore.class, () -> new ArticleDeliveryStore(context.getBean(ArticlePersistenceContext.class),
+                    context.getBeanProvider(ArticleSearchStore.class).getIfAvailable()));
+        }
+        if (search) {
+            context.registerBean(ArticleSearchStore.class, () -> new ArticleSearchStore(context.getBean(ArticlePersistenceContext.class)));
+            context.registerBean(ArticleProjectionService.class, () -> new ArticleProjectionService(context.getBean(ArticleSearchStore.class),
+                    context.getBean(ArticleJdbcStore.class), context.getBean(ArticleDeliveryStore.class),
+                    context.getBean(ArticleOrganizationCommands.class), tx, stores.workspaces(),
+                    context.getBeanProvider(ArticleSearchIndex.class).getIfAvailable()));
+        }
+    }
+
+    private void registerLegacyArticleReadStores(AnnotationConfigApplicationContext context) {
+        context.registerBean(ArticleOrganizationStore.class, () -> {
+            var store = new ArticleOrganizationStore(context.getBean(ArticlePersistenceContext.class));
+            store.verifySchema();
+            return store;
+        });
+        context.registerBean(ArticleSharingStore.class, () -> new ArticleSharingStore(context.getBean(ArticlePersistenceContext.class)));
+        context.registerBean(ArticleOrganizationCommands.class, () -> new ArticleOrganizationCommands(services.authorization(), services.writeGuard(),
+                tx, identity, stores.receipts(), stores.outbox(), stores.audit(), () -> UUID.randomUUID().toString(), Clock.systemUTC()));
     }
 
     private void allowArticleFiles() {
@@ -1837,6 +1883,7 @@ class ResourceAclIntegrationTest {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("ac2-fixture",
                     Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true")));
             context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
+            registerLegacyArticleReads(context);
             registerLegacyArticleWrites(context);
             registerLegacyArticleOrganization(context);
             context.registerBean(ArticleRevisionCommands.class, () -> {
