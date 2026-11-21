@@ -71,6 +71,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
 
     public static final String OPERATION_SCHEMA = ArticleCanvasAi.OPERATION_RESULT;
     public static final String ADOPTION_SCHEMA = ArticleCanvasAi.ADOPTION_RESULT;
+    public static final String SUBMIT_COMMAND = "article:canvas-ai:submit";
     public static final String CANCEL_COMMAND = "article:canvas-ai:cancel";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final ArticleCanvasAiStore records;
@@ -137,6 +138,8 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         Mono<Void> releaseWork(Work work);
 
         Mono<CommandReceipt<Operation>> cancel(TrustedActor actor, CommandMeta meta, Cancel input, String requestDigest);
+
+        Mono<CommandReceipt<Operation>> submit(TrustedActor actor, CommandMeta meta, Submit input, String encoded, boolean enabled);
     }
 
     private ReactiveHistory reactiveHistory;
@@ -412,7 +415,11 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<CommandReceipt<Operation>> submit(TrustedActor actor, Submit input, String key) {
-        return database(() -> commands.execute(actor, input.target().scope(), meta(key), "article:canvas-ai:submit", OPERATION_SCHEMA, Operation.class,
+        if (reactiveHistory != null) {
+            CommandMeta meta = meta(key);
+            return database(() -> JSON.writeValueAsString(input)).flatMap(encoded -> reactiveHistory.submit(actor, meta, input, encoded, enabled()));
+        }
+        return database(() -> commands.execute(actor, input.target().scope(), meta(key), SUBMIT_COMMAND, OPERATION_SCHEMA, Operation.class,
                 List.of(JSON.writeValueAsString(input)), editGates(input.target()), prior -> requireRead(actor, prior.target()), operation -> {
                     Material material = records.prepared(input.target(), subject(actor), input.prepareId()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
                     if (!enabled()) {
@@ -451,7 +458,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                         throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
                     }
                     records.insertTurn(input.target(), subject(actor), turn);
-                    commands.changed(actor, input.target().scope(), "article:canvas-ai:submit", operation, turn.id(), next.version());
+                    commands.changed(actor, input.target().scope(), SUBMIT_COMMAND, operation, turn.id(), next.version());
                     return new Result<>(new Operation(input.target(), threadId, next.version(), turn), next.version());
                 }));
     }

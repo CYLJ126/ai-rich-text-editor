@@ -98,6 +98,10 @@ public final class ArticleCanvasAiStore {
         return JSON.readValue(body, Thread.class);
     }
 
+    public static String encodeThread(Thread thread) {
+        return JSON.writeValueAsString(thread);
+    }
+
     public static Turn decodeTurn(String body) {
         return JSON.readValue(body, Turn.class);
     }
@@ -158,12 +162,12 @@ public final class ArticleCanvasAiStore {
         ArticleCanvasAi.TargetRef target = thread.target();
         jdbc.update("INSERT INTO arte_article_canvas_ai_thread(id,tenant_id,workspace_id,article_id,subject_id,owner_key,branch_id,version,active_turn_id,body_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 thread.id(), target.scope().tenantId(), target.scope().workspaceId(), target.articleId(), thread.subjectId(), ContentDigests.sha256(thread.subjectId()), target.branch().key(), thread.version(),
-                thread.activeTurnId(), JSON.writeValueAsString(thread), Timestamp.from(thread.updatedAt()));
+                thread.activeTurnId(), encodeThread(thread), Timestamp.from(thread.updatedAt()));
     }
 
     public boolean updateThread(Thread next, long expected) {
         return jdbc.update("UPDATE arte_article_canvas_ai_thread SET version=?,active_turn_id=?,body_json=?,updated_at=? WHERE " + OWN + "id=? AND version=?",
-                next.version(), next.activeTurnId(), JSON.writeValueAsString(next), Timestamp.from(next.updatedAt()), next.target().scope().tenantId(),
+                next.version(), next.activeTurnId(), encodeThread(next), Timestamp.from(next.updatedAt()), next.target().scope().tenantId(),
                 next.target().scope().workspaceId(), next.target().articleId(), next.subjectId(), ContentDigests.sha256(next.subjectId()), next.id(), expected) == 1;
     }
 

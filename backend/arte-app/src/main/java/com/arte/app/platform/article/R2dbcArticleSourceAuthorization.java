@@ -285,7 +285,7 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
                 String subject = principal.subjectId();
                 return access.requireReadAndEdit(principal, target.target())
                         .then(Mono.defer(() -> requireCanvasTurn(target, turnId, subject, lease)))
-                        .then(Mono.defer(() -> matchingCanvasDraft(target, draft, subject, true))).then();
+                        .then(Mono.defer(() -> lockCanvasDraft(target, draft, subject))).then();
             });
         }));
     }
@@ -296,6 +296,10 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
                 .onErrorMap(PlatformException.class, denied -> denied.getCode() == com.arte.core.enums.platform.PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE
                         ? denied : new ArticleFailure(ACCESS_DENIED))
                 .then(Mono.defer(() -> matchingCanvasDraft(target, draft, principal.subjectId(), false)));
+    }
+
+    Mono<CanvasDraft> lockCanvasDraft(ArticleCanvasAi.TargetRef target, ArticleCanvasAi.DraftRef draft, String subject) {
+        return transactions.requireWritable().then(Mono.defer(() -> matchingCanvasDraft(target, draft, subject, true)));
     }
 
     private Mono<CanvasDraft> matchingCanvasDraft(ArticleCanvasAi.TargetRef target, ArticleCanvasAi.DraftRef draft, String subject, boolean lock) {

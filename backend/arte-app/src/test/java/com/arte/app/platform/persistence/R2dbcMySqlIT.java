@@ -4552,7 +4552,7 @@ class R2dbcMySqlIT {
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, true,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
         var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources,
-                new R2dbcCommandReceiptStore(db, transactions, json), () -> UUID.randomUUID().toString(), clock, true, true);
+                new R2dbcCommandReceiptStore(db, transactions, json), () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), clock, true, true);
         var auth = authentication(actorCreatedAt, "user:list");
         var actor = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor();
         String subject = actor.principal().subjectId();
@@ -4693,7 +4693,7 @@ class R2dbcMySqlIT {
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, true,
                 beans.getBeanProvider(com.arte.article.infrastructure.ArticleCanvasAiStore.class));
         var history = new com.arte.app.platform.article.R2dbcArticleCanvasAiHistory(db, transactions, identities, json, sources,
-                new R2dbcCommandReceiptStore(db, transactions, json), () -> UUID.randomUUID().toString(), clock, true, true);
+                new R2dbcCommandReceiptStore(db, transactions, json), () -> RUN + "-canvas-" + UUID.randomUUID(), context.getBean(PublicOutboxStore.class), clock, true, true);
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
                 true, true, false, false, false, false, false, beans.getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
@@ -4714,9 +4714,10 @@ class R2dbcMySqlIT {
             var position = new ArticleCanvas.Position("INSERT_EMPTY", null, null, null, null, null, null);
             String input = "{\"instruction\":\"整理结构\"}";
             String digest = ContentDigests.sha256(input);
-            var request = new ArticleCanvasAi.Prepare(target, new ArticleCanvasAi.DraftRef(RUN + "-prepare-draft", 1, "canvas-editor", digest, position),
-                    "mindmap", "GENERATE", "整理结构", new ArticleCanvasAi.Basis("CURRENT_DRAFT", null, digest),
-                    new ArticleCanvasAi.Selection("ALL", null, List.of(), null), null, 0, null, new ArticleCanvasAi.History("NONE", null, 0),
+            String source = "{\"nodeData\":{\"id\":\"main\",\"topic\":\"根节点\",\"children\":[]}}";
+            var request = new ArticleCanvasAi.Prepare(target, new ArticleCanvasAi.DraftRef(RUN + "-prepare-draft", 1, "canvas-editor", ContentDigests.sha256(source), position),
+                    "mindmap", "GENERATE", "整理结构", new ArticleCanvasAi.Basis("EMPTY", null, null),
+                    new ArticleCanvasAi.Selection("WHOLE", null, List.of(), null), null, 0, null, new ArticleCanvasAi.History("NONE", null, 0),
                     List.of(), new DefinitionRef("capability", "generation", "1"), new DefinitionRef("binding", "fixture", "1"), "fixture-budget", 128, 32, 30);
             var reference = new ResourceVersionRef("article", article, "1", null, "canvas-material-" + id, digest);
             var expires = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plusSeconds(600);
@@ -4742,43 +4743,65 @@ class R2dbcMySqlIT {
             assertEquals(prepared, stored);
             assertEquals(ArticleErrorCode.IDEMPOTENCY_CONFLICT,
                     assertThrows(ArticleFailure.class, () -> history.persistMaterial(actor, prepared).block(DEADLINE)).code());
-            var turn = verifyCanvasWorkerRecovery(history, prepared, json, clock.instant());
+            var turn = verifyCanvasSubmit(history, actor, prepared, source, document, json, clock.instant());
+            verifyCanvasWorkerRecovery(history, prepared, turn, json, clock.instant());
             verifyCanvasCancelReceipt(history, actor, target, turn, json);
         } finally {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
                     .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_canvas_ai_turn",
-                            "arte_article_canvas_ai_thread", "arte_article_canvas_ai_material",
+                            "arte_article_canvas_ai_thread", "arte_article_canvas_ai_material", "arte_article_canvas_draft",
                             "arte_article_location", "arte_article_folder_membership", "arte_article_notice", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then()))
+                    .then(db.sql("DELETE FROM arte_platform_outbox WHERE event_type = 'article:canvas-ai:submit' AND id LIKE :id")
+                            .bind("id", RUN + "-canvas-%").then())
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
     }
 
-    private ArticleCanvasAi.Turn verifyCanvasWorkerRecovery(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history,
-                                                             com.arte.article.infrastructure.ArticleCanvasAiStore.Material material, PlatformJson json, Instant now) {
+    private ArticleCanvasAi.Turn verifyCanvasSubmit(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history, TrustedActor actor,
+                                                    com.arte.article.infrastructure.ArticleCanvasAiStore.Material material, String source,
+                                                    ArticleContracts.DocumentInput document, PlatformJson json, Instant now) {
         var target = material.request().target();
         String subject = material.subjectId();
-        String owner = ContentDigests.sha256(subject);
-        String threadId = RUN + "-prepare-thread";
-        String turnId = RUN + "-prepare-turn";
-        String key = RUN + "-prepare-operation";
-        var thread = new com.arte.article.infrastructure.ArticleCanvasAiStore.Thread(threadId, target, subject, "mindmap",
-                material.request().targetDraft().canvasDraftId(), 1, turnId, turnId, now);
-        var turn = new ArticleCanvasAi.Turn(turnId, threadId, null, material.id(), key, material.inputDigest(), null,
-                "SUBMITTING", "PENDING", null, null, null, 1, now);
+        var draft = material.request().targetDraft();
         scopeSql(target.scope(), """
-                INSERT INTO arte_article_canvas_ai_thread (id, tenant_id, workspace_id, article_id, subject_id, owner_key,
-                    body_json, branch_id, version, active_turn_id, updated_at)
-                VALUES (:id, :tenant, :workspace, :article, :subject, :owner, :body, '', 1, :turn, :created)
-                """).bind("id", threadId).bind("article", target.articleId()).bind("subject", subject).bind("owner", owner)
-                .bind("body", json.write(thread)).bind("turn", turnId).bind("created", now).then()
-                .then(scopeSql(target.scope(), """
-                        INSERT INTO arte_article_canvas_ai_turn (id, tenant_id, workspace_id, article_id, subject_id, owner_key,
-                            body_json, thread_id, material_id, operation_key, request_digest, execution_state, candidate_state, created_at)
-                        VALUES (:id, :tenant, :workspace, :article, :subject, :owner, :body, :thread, :material, :key, :digest, 'SUBMITTING', 'PENDING', :created)
-                        """).bind("id", turnId).bind("article", target.articleId()).bind("subject", subject).bind("owner", owner).bind("body", json.write(turn))
-                        .bind("thread", threadId).bind("material", material.id()).bind("key", key).bind("digest", turn.requestDigest()).bind("created", now).then())
-                .block(FIXTURE_DEADLINE);
+                INSERT INTO arte_article_canvas_draft (id, tenant_id, workspace_id, article_id, subject_id, branch_id, editor_instance,
+                    target_node, target_path_digest, base_revision, draft_version, canvas_type, title, source_data, source_digest, pages, cover_page, updated_at)
+                VALUES (:id, :tenant, :workspace, :article, :subject, '', :editor, :position, :path, 1, 1, 'mindmap', 'fixture',
+                    :source, :digest, '["Page"]', 1, :now)
+                """).bind("id", draft.canvasDraftId()).bind("article", target.articleId()).bind("subject", subject).bind("editor", draft.editorInstance())
+                .bind("position", json.write(draft.targetNode())).bind("path", ArticleCanvasDocument.positionPathDigest(document, draft.targetNode()))
+                .bind("source", source).bind("digest", draft.sourceDigest()).bind("now", now).then().block(DEADLINE);
+        var input = new ArticleCanvasAi.Submit(target, material.preview().prepareId(), material.preview().contentDigest(), 0);
+        var meta = new CommandMeta(RUN + "-canvas-submit", RUN);
+        String encoded = tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(input);
+        var rollback = new IllegalStateException("canvas turn registration rollback");
+        assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() -> history.submit(actor, meta, input, encoded, true)
+                .then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
+        assertEquals(0L, countOrganizationRows("arte_article_canvas_ai_turn", "material_id", material.id()));
+        assertEquals(0L, countOrganizationRows("arte_article_canvas_ai_thread", "article_id", target.articleId()));
+        var submitted = history.submit(actor, meta, input, encoded, true).block(DEADLINE);
+        var turn = submitted.value().turn();
+        assertEquals(submitted.operationId(), turn.id());
+        assertEquals(1L, submitted.resultVersion());
+        assertEquals(ContentDigests.sha256(encoded), turn.requestDigest());
+        assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", turn.id()));
+        var outbox = db.sql("SELECT event FROM arte_platform_outbox WHERE event_type = 'article:canvas-ai:submit' AND id LIKE :id")
+                .bind("id", RUN + "-canvas-%").mapValue(String.class).one().map(body -> json.read(body, PublicEvent.class)).block(DEADLINE);
+        assertEquals(turn.id(), outbox.attributes().get("resourceId"));
+        var replay = history.submit(actor, meta, input, encoded, false).block(DEADLINE);
+        assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
+        assertEquals(submitted.operationId(), replay.operationId());
+        var anotherKey = new CommandMeta(RUN + "-canvas-submit-again", RUN);
+        assertEquals(ArticleErrorCode.IDEMPOTENCY_CONFLICT,
+                assertThrows(ArticleFailure.class, () -> history.submit(actor, anotherKey, input, encoded, true).block(DEADLINE)).code());
+        return turn;
+    }
+
+    private void verifyCanvasWorkerRecovery(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history,
+                                            com.arte.article.infrastructure.ArticleCanvasAiStore.Material material, ArticleCanvasAi.Turn turn,
+                                            PlatformJson json, Instant now) {
+        String turnId = turn.id();
         var selected = history.pendingWork().filter(work -> turnId.equals(work.turnId())).single().block(DEADLINE);
         assertEquals(0L, selected.fencing());
         var claimed = Mono.zip(history.claimWork(selected), history.claimWork(selected)).block(DEADLINE);
@@ -4799,7 +4822,6 @@ class R2dbcMySqlIT {
         assertEquals(ArticleErrorCode.OPERATION_PENDING,
                 assertThrows(ArticleFailure.class, () -> history.workerInput(selected).block(DEADLINE)).code());
         history.releaseWork(successor).block(DEADLINE);
-        return turn;
     }
 
     private void verifyCanvasCancelReceipt(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history, TrustedActor actor,
