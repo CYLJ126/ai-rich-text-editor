@@ -1,6 +1,9 @@
 package com.arte.article.infrastructure.search;
 
+import co.elastic.clients.json.jackson.Jackson3JsonpMapper;
+import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.spi.ArticleSearchIndex.Facets;
@@ -42,7 +45,8 @@ class ArticleElasticsearchIndexTest {
         String port = System.getProperty("article.search.test.es.port");
         assumeTrue(port != null, "requires an isolated local Elasticsearch node");
         try (Rest5Client client = client(port)) {
-            ArticleElasticsearchIndex index = new ArticleElasticsearchIndex(client, "tagtest-" + UUID.randomUUID().toString().substring(0, 8));
+            var reactive = new ReactiveElasticsearchClient(new Rest5ClientTransport(client, new Jackson3JsonpMapper()));
+            var index = new ArticleElasticsearchIndex(reactive, "tagtest-" + UUID.randomUUID().toString().substring(0, 8));
             Scope scope = new Scope("tenant", "space");
             String generation = "initial";
             var time = Instant.parse("2026-11-14T00:00:00Z");
@@ -69,7 +73,8 @@ class ArticleElasticsearchIndexTest {
         String port = System.getProperty("article.search.test.es.port");
         assumeTrue(port != null, "requires an isolated local Elasticsearch node");
         try (Rest5Client client = client(port)) {
-            ArticleElasticsearchIndex index = new ArticleElasticsearchIndex(client, "ac4test-" + UUID.randomUUID().toString().substring(0, 8));
+            var reactive = new ReactiveElasticsearchClient(new Rest5ClientTransport(client, new Jackson3JsonpMapper()));
+            var index = new ArticleElasticsearchIndex(reactive, "ac4test-" + UUID.randomUUID().toString().substring(0, 8));
             Scope scope = new Scope("tenant", "space");
             Scope other = new Scope("tenant", "other");
             Projection privateVersion = new Projection(scope, Kind.PRIVATE, "doc", 1, 1, List.of(new Text("中文标题", "字面*问?正文")));
@@ -81,8 +86,11 @@ class ArticleElasticsearchIndexTest {
             assertTrue(index.match("initial", Kind.PUBLIC, scope, List.of("doc"), "正文").isEmpty());
             assertEquals(Set.of(new Ref("delivery", 1)), index.match("initial", Kind.PUBLIC, scope, List.of("delivery"), "公告"));
             index.put("initial", new Projection(scope, Kind.PRIVATE, "doc", 2, 1, List.of()));
-            index.put("initial", privateVersion);
+            var independent = new Projection(scope, Kind.PRIVATE, "independent", 1, 1, privateVersion.items());
+            index.putBatch("initial", List.of(privateVersion, independent)).block(java.time.Duration.ofSeconds(15));
             index.refresh("initial");
+            assertEquals(Set.of(new Ref("independent", 1)),
+                    index.match("initial", Kind.PRIVATE, scope, List.of("independent"), "标题"));
             assertTrue(index.match("initial", Kind.PRIVATE, scope, List.of("doc"), "标题").isEmpty());
             index.put("rebuild", new Projection(scope, Kind.PRIVATE, "doc", 3, 1, privateVersion.items()));
             index.refresh("rebuild");

@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 
 /**
  * 文章搜索索引配置
@@ -21,7 +22,7 @@ import org.springframework.context.annotation.Configuration;
 public class ArticleSearchIndexConfiguration {
 
     @Bean
-    ArticleSearchIndex articleSearchIndex(Rest5Client client,
+    ArticleSearchIndex articleSearchIndex(ReactiveElasticsearchClient client,
                                           @Value("${arte.article.search.elasticsearch.namespace:local}") String namespace) {
         return new ArticleElasticsearchIndex(client, namespace);
     }

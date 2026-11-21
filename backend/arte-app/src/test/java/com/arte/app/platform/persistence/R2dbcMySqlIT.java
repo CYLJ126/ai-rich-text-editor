@@ -1808,7 +1808,7 @@ class R2dbcMySqlIT {
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
                 true, true, true, false, false, false, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
-        var titleIndex = org.mockito.Mockito.mock(ArticleSearchIndex.class);
+        var titleIndex = articleSearchFixture();
         var beans = new StaticListableBeanFactory(Map.of("index", titleIndex));
         var queries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, service, json, false, false, null,
                 beans.getBeanProvider(ArticleSearchIndex.class), null);
@@ -1936,7 +1936,7 @@ class R2dbcMySqlIT {
         var scope = new Scope(RUN + "-projection-tenant", RUN + "-projection-space");
         var pollTime = Instant.parse("2000-01-01T00:00:01Z");
         var worker = new com.arte.app.platform.article.R2dbcArticleProjectionWorker(db, transactions, Clock.fixed(pollTime, ZoneOffset.UTC), true);
-        var index = interfaceFixture(ArticleSearchIndex.class);
+        var index = articleSearchFixture();
         var snapshots = new LinkedHashMap<String, ArticleSearchIndex.Projection>();
         org.mockito.Mockito.doAnswer(call -> {
             var value = call.<ArticleSearchIndex.Projection>getArgument(1);
@@ -1985,6 +1985,7 @@ class R2dbcMySqlIT {
                     WHERE tenant_id = :tenant AND workspace_id = :workspace AND state = 'DONE' ORDER BY applied_version
                     """).mapValue(Long.class).all().collectList().block(DEADLINE));
             verifyIndexedPublicSearch(scope, article, publication, clock);
+            verifyReactiveArticleProjection(scope, article, publication, worker, pollTime, clock);
 
             db.sql("UPDATE arte_article_delivery SET state = 'REVOKED', version = 3 WHERE id = :id").bind("id", publication).then()
                     .then(db.sql("""
@@ -2025,7 +2026,7 @@ class R2dbcMySqlIT {
                 INSERT INTO arte_article_delivery_policy (policy_kind, tenant_id, workspace_id, version, rules_json)
                 VALUES ('TENANT', :tenant, '', 1, :rules), ('WORKSPACE', :tenant, :workspace, 1, :rules)
                 """).bind("rules", new PlatformJson().write(new Rule(1, true, Set.of()))).then().block(DEADLINE);
-        var index = interfaceFixture(ArticleSearchIndex.class);
+        var index = articleSearchFixture();
         var beans = new StaticListableBeanFactory(Map.of("articleSearchIndex", index));
         var exchange = new R2dbcArticleReadSessionExchange(db, transactions, clock, true, null,
                 beans.getBeanProvider(ArticleSearchIndex.class));
@@ -2050,6 +2051,51 @@ class R2dbcMySqlIT {
         assertEquals(result, exchange.searchPublic(keyword, null, 20, true).block(DEADLINE));
     }
 
+    private void verifyReactiveArticleProjection(Scope scope, String article, String publication,
+            com.arte.app.platform.article.R2dbcArticleProjectionWorker worker, Instant pollTime, Clock clock) {
+        var assembly = verificationElasticsearch();
+        if (assembly == null) return;
+        String namespace = "r5-" + RUN.substring(0, 8);
+        try (var rest = assembly.rest5Client()) {
+            var client = assembly.reactiveElasticsearchClient(assembly.elasticsearchTransport(rest));
+            var versions = List.of("previous", "next");
+            var index = new com.arte.article.infrastructure.search.ArticleElasticsearchIndex(client, namespace);
+            try {
+                scopeSql(scope, """
+                        UPDATE arte_article_search_work SET state = 'PENDING', run_at = :time
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace
+                        """).bind("time", pollTime).then().block(DEADLINE);
+                worker.poll(index, false).block(FIXTURE_DEADLINE);
+                assertEquals(List.of(1L, 2L), scopeSql(scope, """
+                        SELECT applied_version FROM arte_article_search_work
+                        WHERE tenant_id = :tenant AND workspace_id = :workspace AND state = 'DONE' ORDER BY applied_version
+                        """).mapValue(Long.class).all().collectList().block(DEADLINE));
+                for (String generation : versions) {
+                    index.refreshReactive(generation).block(DEADLINE);
+                    assertEquals(Set.of(new ArticleSearchIndex.Ref(article, 1)),
+                            index.matchReactive(generation, ArticleSearch.Kind.PRIVATE, scope, List.of(article), "检索文章").block(DEADLINE));
+                    assertEquals(Set.of(new ArticleSearchIndex.Ref(publication, 3)),
+                            index.matchReactive(generation, ArticleSearch.Kind.PUBLIC, scope, List.of(publication), "固定检索正文").block(DEADLINE));
+                }
+
+                var beans = new StaticListableBeanFactory(Map.of("articleSearchIndex", index));
+                var exchange = new R2dbcArticleReadSessionExchange(db, transactions, clock, true, null,
+                        beans.getBeanProvider(ArticleSearchIndex.class));
+                assertEquals(List.of(article), exchange.searchPublic("固定检索正文", null, 20, true).block(DEADLINE)
+                        .items().stream().map(ArticleSearch.PublicMatch::articleId).toList());
+            } finally {
+                for (String generation : versions) {
+                    for (String prefix : List.of("arte-article-private-v2-", "arte-article-public-v1-")) {
+                        client.indices().delete(request -> request.index(prefix + namespace + "-" + generation)
+                                .ignoreUnavailable(true)).block(DEADLINE);
+                    }
+                }
+            }
+        } catch (java.io.IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
+        }
+    }
+
     private void verifyArticleProjectionRebuild(Scope scope, String article, com.arte.app.platform.article.R2dbcArticleProjectionWorker worker,
                                                  ArticleSearchIndex index, Instant pollTime) {
         String model = ContentDigests.sha256(RUN + "-projection-model");
@@ -2064,7 +2110,7 @@ class R2dbcMySqlIT {
                 SELECT phase FROM arte_article_search_scope WHERE tenant_id = :tenant AND workspace_id = :workspace
                 """).mapValue(String.class).one().block(DEADLINE));
 
-        var caughtUp = interfaceFixture(ArticleSearchIndex.class);
+        var caughtUp = articleSearchFixture();
         var confirm = new com.arte.app.platform.article.R2dbcArticleProjectionWorker(db, transactions,
                 Clock.fixed(pollTime.plusSeconds(6), ZoneOffset.UTC), true);
         confirm.rebuild(caughtUp, false, model).block(FIXTURE_DEADLINE);
@@ -14830,6 +14876,12 @@ class R2dbcMySqlIT {
                         """).bind("key", key).bind("invocation", CanonicalJson.key(execution)).bind("execution", execution)
                 .bind("tenant", owner.tenantId()).bind("workspace", owner.workspaceId()).bind("subject", owner.subjectId())
                 .bind("kind", kind.name()).bind("sequence", kind == OutboxMessage.Kind.DISPATCH ? 0 : 1).then();
+    }
+
+    private static ArticleSearchIndex articleSearchFixture() {
+        return org.mockito.Mockito.mock(ArticleSearchIndex.class, org.mockito.Mockito.withSettings()
+                .mockMaker(org.mockito.MockMakers.PROXY).defaultAnswer(call -> call.getMethod().isDefault()
+                        ? call.callRealMethod() : org.mockito.Mockito.RETURNS_DEFAULTS.answer(call)));
     }
 
     private static <T> T interfaceFixture(Class<T> fixture) {

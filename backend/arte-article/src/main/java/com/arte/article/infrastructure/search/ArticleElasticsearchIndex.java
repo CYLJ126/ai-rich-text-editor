@@ -1,24 +1,30 @@
 package com.arte.article.infrastructure.search;
 
-import co.elastic.clients.transport.rest5_client.low_level.Request;
-import co.elastic.clients.transport.rest5_client.low_level.Response;
-import co.elastic.clients.transport.rest5_client.low_level.ResponseException;
-import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import co.elastic.clients.elasticsearch._types.ElasticsearchException;
+import co.elastic.clients.elasticsearch._types.VersionType;
+import co.elastic.clients.elasticsearch.core.bulk.BulkOperation;
+import co.elastic.clients.elasticsearch.core.search.Hit;
+import co.elastic.clients.json.JsonData;
 import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleSearchIndex;
+import com.arte.core.es.ElasticsearchBulkBatches;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
-import java.io.InputStream;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleContracts.*;
 
@@ -34,11 +40,14 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
     private static final String METADATA_SCHEMA = "v2";
     private static final ClassPathResource METADATA_MAPPING = new ClassPathResource("es/mappings/article-metadata-v2.json");
     private static final ClassPathResource PUBLIC_MAPPING = new ClassPathResource("es/mappings/article-keyword-v1.json");
-    private final Rest5Client client;
+    private final ReactiveElasticsearchClient client;
+    private final String metadataMapping = mapping(METADATA_MAPPING);
+    private final String publicMapping = mapping(PUBLIC_MAPPING);
+    private final String metadataFields = JSON.writeValueAsString(JSON.readTree(metadataMapping).path("mappings"));
     private final String namespace;
     private final Set<String> ready = ConcurrentHashMap.newKeySet();
 
-    public ArticleElasticsearchIndex(Rest5Client client, String namespace) {
+    public ArticleElasticsearchIndex(ReactiveElasticsearchClient client, String namespace) {
         if (!namespace.matches("[a-z0-9][a-z0-9-]{0,31}")) {
             throw new IllegalArgumentException("Invalid article ES namespace");
         }
@@ -48,9 +57,45 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
 
     @Override
     public void put(String generation, Projection projection) {
+        putBatch(generation, List.of(projection)).block();
+    }
+
+    @Override
+    public Mono<Void> putBatch(String generation, List<Projection> projections) {
+        return Flux.fromIterable(projections.stream().collect(
+                        Collectors.groupingBy(Projection::kind)).entrySet())
+                .concatMap(group -> {
+                    Kind kind = group.getKey();
+                    String name = index(kind, generation);
+                    var operations = group.getValue().stream().map(projection -> operation(name, generation, projection)).toList();
+                    var batches = ElasticsearchBulkBatches.partition(operations, client._transport().jsonpMapper());
+                    return ensure(name, kind).thenMany(Flux.fromIterable(batches))
+                            .concatMap(batch -> write(name, batch), 1);
+                }, 1).then();
+    }
+
+    private Mono<Void> write(String name, List<BulkOperation> batch) {
+        return client.bulk(request -> request.operations(batch)).doOnNext(response -> {
+            if (response.items().size() != batch.size()) {
+                throw new IllegalStateException("Incomplete article index bulk");
+            }
+            for (int i = 0; i < batch.size(); i++) {
+                BulkOperation operation = batch.get(i);
+                var item = response.items().get(i);
+                String id = operation.isIndex() ? operation.index().id() : operation.update().id();
+                if (!name.equals(item.index()) || !id.equals(item.id())) {
+                    throw new IllegalStateException("Mismatched article index bulk item");
+                }
+                if (operation.isIndex() && item.status() == 409) continue;
+                if (item.error() != null || item.status() < 200 || item.status() >= 300) {
+                    throw new IllegalStateException("Article index bulk item failed, HTTP " + item.status());
+                }
+            }
+        }).then();
+    }
+
+    private BulkOperation operation(String name, String generation, Projection projection) {
         resourceId(projection.id());
-        String name = index(projection.kind(), generation);
-        ensure(name, projection.kind());
         Map<String, Object> document = new HashMap<>(Map.of(
                 "tenant_id", projection.scope().tenantId(), "workspace_id", projection.scope().workspaceId(),
                 "resource_id", projection.id(), "source_version", projection.sourceVersion(),
@@ -72,14 +117,11 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
         } else {
             document.put("body", projection.items().stream().map(Text::body).toList());
         }
-        Request request;
         if (projection.publicTags()) {
             long tagRevision = projection.facets() == null ? 0 : projection.facets().tagRevision();
             document.put("tag_revision", tagRevision);
-            request = new Request("POST", "/" + name + "/_update/" + projection.id());
-            request.addParameter("retry_on_conflict", "6");
-            request.setJsonEntity(JSON.writeValueAsString(Map.of("scripted_upsert", true, "upsert", Map.of(),
-                    "script", Map.of("source", """
+            return BulkOperation.of(op -> op.update(update -> update.index(name).id(projection.id()).retryOnConflict(6)
+                    .action(action -> action.scriptedUpsert(true).upsert(Map.of()).script(script -> script.source(src -> src.scriptString("""
                             def incoming = params.document;
                             def old = ctx._source;
                             if (ctx.op == 'create' || old.source_version < incoming.source_version ||
@@ -90,25 +132,11 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
                             } else {
                                 ctx.op = 'noop';
                             }
-                            """, "params", Map.of("document", document)))));
-        } else {
-            request = new Request("PUT", "/" + name + "/_doc/" + projection.id());
-            long version = Math.addExact(Math.multiplyExact(projection.sourceVersion(), 2), projection.tombstone() ? 2 : 1);
-            request.addParameter("version_type", "external_gte");
-            request.addParameter("version", Long.toString(version));
-            request.setJsonEntity(JSON.writeValueAsString(document));
+                            """)).params("document", JsonData.of(document))))));
         }
-        try {
-            int status = client.performRequest(request).getStatusCode();
-            if (status >= 300 && (status != 409 || projection.publicTags()))
-                throw new IllegalStateException("Article index write failed, HTTP " + status);
-        } catch (ResponseException failure) {
-            if (failure.getResponse().getStatusCode() != 409 || projection.publicTags()) {
-                throw new IllegalStateException("Article index write failed");
-            }
-        } catch (IOException failure) {
-            throw new IllegalStateException("Article index write unavailable");
-        }
+        long version = Math.addExact(Math.multiplyExact(projection.sourceVersion(), 2), projection.tombstone() ? 2 : 1);
+        return BulkOperation.of(op -> op.index(write -> write.index(name).id(projection.id()).document(document)
+                .version(version).versionType(VersionType.ExternalGte)));
     }
 
     @Override
@@ -119,6 +147,12 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
     @Override
     public List<TitleHit> searchTitles(List<Scope> scopes, String keyword, Collection<String> excludedKeys, int limit,
                                        Filters facets, boolean titleOnly) {
+        return searchTitlesReactive(scopes, keyword, excludedKeys, limit, facets, titleOnly).block();
+    }
+
+    @Override
+    public Mono<List<TitleHit>> searchTitlesReactive(List<Scope> scopes, String keyword, Collection<String> excludedKeys,
+                                                     int limit, Filters facets, boolean titleOnly) {
         List<Object> filters = new ArrayList<>();
         filters.add(term("tombstone", false));
         if (!scopes.isEmpty()) {
@@ -137,35 +171,20 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
             range(filters, "update_time", iso(facets.updatedFrom()), iso(facets.updatedTo()));
             range(filters, "create_time", iso(facets.createdFrom()), iso(facets.createdTo()));
         }
-        Request request = new Request("POST", "/" + privatePrefix() + "*/_search");
-        request.addParameter("allow_no_indices", "true");
-        request.addParameter("allow_partial_search_results", "false");
-        request.setJsonEntity(JSON.writeValueAsString(Map.of(
+        return search(privatePrefix() + "*", true, Map.of(
                 "size", limit, "track_total_hits", false,
-                "sort", List.of(Map.of("_score", "desc"), Map.of("resource_id", "asc"), Map.of("projection_key", "asc")),
+                "sort", List.of(Map.of("_score", Map.of("order", "desc")), Map.of("resource_id", Map.of("order", "asc")),
+                        Map.of("projection_key", Map.of("order", "asc"))),
                 "_source", List.of("tenant_id", "workspace_id", "resource_id", "generation", "content_version"),
                 "query", Map.of("bool", Map.of("filter", filters, "must", titleOnly
                         ? Map.of("match", Map.of("title", Map.of("query", keyword, "operator", "and")))
-                        : titleQuery(keyword))))));
-        try {
-            Response response = client.performRequest(request);
-            if (response.getStatusCode() >= 300) throw new IllegalStateException("Article metadata search failed");
-            JsonNode result = json(response);
-            if (result.path("timed_out").asBoolean() || result.path("_shards").path("failed").asInt() > 0) {
-                throw new IllegalStateException("Article metadata search incomplete");
-            }
-            List<TitleHit> matches = new ArrayList<>();
-            for (JsonNode hit : result.path("hits").path("hits")) {
-                JsonNode source = hit.path("_source");
-                Target target = new Target(new Scope(source.path("tenant_id").asString(), source.path("workspace_id").asString()),
-                        source.path("resource_id").asString());
-                matches.add(new TitleHit(target, source.path("generation").asString(), source.path("content_version").asLong(),
-                        hit.path("_score").asDouble()));
-            }
-            return matches;
-        } catch (IOException failure) {
-            throw new IllegalStateException("Article metadata search unavailable", failure);
-        }
+                        : titleQuery(keyword))))).map(hits -> hits.stream().map(hit -> {
+            JsonNode source = Objects.requireNonNull(hit.source());
+            Target target = new Target(new Scope(source.path("tenant_id").asString(), source.path("workspace_id").asString()),
+                    source.path("resource_id").asString());
+            return new TitleHit(target, source.path("generation").asString(), source.path("content_version").asLong(),
+                    hit.score() == null ? 0 : hit.score());
+        }).toList());
     }
 
     private static String iso(Instant time) {
@@ -190,17 +209,21 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
 
     @Override
     public Set<Ref> match(String generation, Kind kind, Scope scope, List<String> ids, String keyword) {
+        return matchReactive(generation, kind, scope, ids, keyword).block();
+    }
+
+    @Override
+    public Mono<Set<Ref>> matchReactive(String generation, Kind kind, Scope scope, List<String> ids, String keyword) {
         if (ids.isEmpty()) {
-            return Set.of();
+            return Mono.just(Set.of());
         }
         String name = index(kind, generation);
         String wildcard = "*" + keyword.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?") + "*";
         Map<String, Object> wildcardParams = Map.of("value", wildcard, "case_insensitive", true);
-        Request request = new Request("POST", "/" + name + "/_search");
         Map<String, Object> textQuery = kind == Kind.PRIVATE ? titleQuery(keyword) : Map.of("bool", Map.of(
                 "should", List.of(Map.of("wildcard", Map.of("title", wildcardParams)),
                         Map.of("wildcard", Map.of("body", wildcardParams))), "minimum_should_match", 1));
-        request.setJsonEntity(JSON.writeValueAsString(Map.of(
+        return search(name, false, Map.of(
                 "size", ids.size(), "track_total_hits", false, "_source", List.of("resource_id", "content_version"),
                 "query", Map.of("bool", Map.of(
                         "filter", List.of(Map.of("terms", Map.of("resource_id", ids)),
@@ -208,85 +231,71 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
                                 Map.of("term", Map.of("workspace_id", scope.workspaceId())),
                                 Map.of("term", Map.of("generation", generation)),
                                 Map.of("term", Map.of("tombstone", false))),
-                        "must", textQuery)))));
-        try {
-            JsonNode payload = json(client.performRequest(request));
-            if (payload.path("timed_out").asBoolean(false) || payload.path("_shards").path("failed").asInt(0) > 0) {
-                throw new IllegalStateException("Article index result is partial");
-            }
+                        "must", textQuery)))).map(hits -> {
             Set<Ref> result = new HashSet<>();
-            for (JsonNode hit : payload.path("hits").path("hits")) {
-                JsonNode source = hit.path("_source");
+            for (var hit : hits) {
+                JsonNode source = Objects.requireNonNull(hit.source());
                 result.add(new Ref(source.path("resource_id").asString(), source.path("content_version").asLong()));
             }
             return result;
-        } catch (IOException failure) {
-            throw new IllegalStateException("Article index search unavailable");
-        }
+        });
+    }
+
+    private Mono<List<Hit<JsonNode>>> search(String name, boolean allowNoIndices, Map<String, Object> body) {
+        return client.search(request -> request.index(name).allowNoIndices(allowNoIndices).allowPartialSearchResults(false)
+                        .withJson(new StringReader(JSON.writeValueAsString(body))), JsonNode.class)
+                .map(response -> {
+                    if (response.timedOut() || response.shards().failed().intValue() > 0) {
+                        throw new IllegalStateException("Article index result is partial");
+                    }
+                    return response.hits().hits();
+                });
     }
 
     @Override
     public void refresh(String generation) {
-        for (Kind kind : Kind.values()) {
+        refreshReactive(generation).block();
+    }
+
+    @Override
+    public Mono<Void> refreshReactive(String generation) {
+        return Flux.fromArray(Kind.values()).concatMap(kind -> {
             String name = index(kind, generation);
-            ensure(name, kind);
-            try {
-                JsonNode result = json(client.performRequest(new Request("POST", "/" + name + "/_refresh")));
-                if (result.path("_shards").path("failed").asInt(0) > 0) {
-                    throw new IllegalStateException("Article index refresh incomplete");
-                }
-            } catch (IOException failure) {
-                throw new IllegalStateException("Article index refresh unavailable");
-            }
-        }
+            return ensure(name, kind).then(Mono.defer(() -> client.indices().refresh(request -> request.index(name))))
+                    .doOnNext(response -> {
+                        if (response.shards().failed().intValue() > 0) {
+                            throw new IllegalStateException("Article index refresh incomplete");
+                        }
+                    });
+        }, 1).then();
     }
 
-    private void ensure(String name, Kind kind) {
-        if (ready.contains(name)) {
-            return;
-        }
-        try {
-            if (client.performRequest(new Request("HEAD", "/" + name)).getStatusCode() == 200) {
-                if (kind == Kind.PRIVATE) extendMetadataMapping(name);
-                ready.add(name);
-                return;
-            }
-        } catch (ResponseException failure) {
-            if (failure.getResponse().getStatusCode() != 404) {
-                throw new IllegalStateException("Article index status unavailable");
-            }
-        } catch (IOException failure) {
-            throw new IllegalStateException("Article index status unavailable");
-        }
-        Request create = new Request("PUT", "/" + name);
-        try {
-            ClassPathResource mapping = kind == Kind.PRIVATE ? METADATA_MAPPING : PUBLIC_MAPPING;
-            create.setJsonEntity(mapping.getContentAsString(StandardCharsets.UTF_8));
-            Response response = client.performRequest(create);
-            if (response.getStatusCode() >= 300 && !alreadyExists(response)) {
-                throw new IllegalStateException("Article index creation failed");
-            }
-        } catch (ResponseException failure) {
-            try {
-                if (!alreadyExists(failure.getResponse())) {
-                    throw new IllegalStateException("Article index creation failed");
+    private Mono<Void> ensure(String name, Kind kind) {
+        return Mono.defer(() -> {
+            if (ready.contains(name)) return Mono.empty();
+            return client.indices().exists(request -> request.index(name)).flatMap(exists -> {
+                if (exists.value()) {
+                    return kind == Kind.PRIVATE ? extendMetadataMapping(name) : Mono.empty();
                 }
-            } catch (IOException unavailable) {
-                throw new IllegalStateException("Article index creation unavailable");
-            }
-        } catch (IOException failure) {
-            throw new IllegalStateException("Article index creation unavailable");
-        }
-        ready.add(name);
+                String mapping = kind == Kind.PRIVATE ? metadataMapping : publicMapping;
+                return client.indices().create(request -> request.index(name).withJson(new StringReader(mapping))).then()
+                        .onErrorResume(ElasticsearchException.class, failure -> {
+                            if (!"resource_already_exists_exception".equals(failure.error().type())) return Mono.error(failure);
+                            return kind == Kind.PRIVATE ? extendMetadataMapping(name) : Mono.empty();
+                        });
+            }).doOnSuccess(ignored -> ready.add(name));
+        });
     }
 
-    private void extendMetadataMapping(String name) throws IOException {
-        try (InputStream stream = METADATA_MAPPING.getInputStream()) {
-            Request update = new Request("PUT", "/" + name + "/_mapping");
-            update.setJsonEntity(JSON.writeValueAsString(JSON.readTree(stream).path("mappings")));
-            int status = client.performRequest(update).getStatusCode();
-            if (status >= 300)
-                throw new IllegalStateException("Article metadata mapping update failed, HTTP " + status);
+    private Mono<Void> extendMetadataMapping(String name) {
+        return client.indices().putMapping(request -> request.index(name).withJson(new StringReader(metadataFields))).then();
+    }
+
+    private static String mapping(ClassPathResource resource) {
+        try {
+            return resource.getContentAsString(StandardCharsets.UTF_8);
+        } catch (IOException failure) {
+            throw new IllegalStateException("Article index mapping unavailable", failure);
         }
     }
 
@@ -299,15 +308,5 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
 
     private String privatePrefix() {
         return PRIVATE_INDEX_PREFIX + METADATA_SCHEMA + "-" + namespace + "-";
-    }
-
-    private static boolean alreadyExists(Response response) throws IOException {
-        return "resource_already_exists_exception".equals(json(response).path("error").path("type").asString());
-    }
-
-    private static JsonNode json(Response response) throws IOException {
-        try (InputStream content = response.getEntity().getContent()) {
-            return JSON.readTree(content);
-        }
     }
 }

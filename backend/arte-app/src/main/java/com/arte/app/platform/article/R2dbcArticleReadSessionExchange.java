@@ -35,7 +35,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -43,7 +42,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -186,14 +184,15 @@ public final class R2dbcArticleReadSessionExchange implements ArticleReadSession
     }
 
     private Mono<Set<Ref>> indexMatches(ArticleSearchIndex index, List<PublicationPosition> candidates, String keyword) {
-        return Mono.fromCallable(() -> {
+        return Mono.defer(() -> {
             var byScope = candidates.stream().collect(Collectors.groupingBy(PublicationPosition::indexedScope));
             if (byScope.size() > 8) throw new ArticleFailure(INDEX_NOT_READY);
-            Set<Ref> matches = new HashSet<>();
-            byScope.forEach((scope, positions) -> matches.addAll(index.match(positions.getFirst().activeIndex(), ArticleSearch.Kind.PUBLIC, scope,
-                    positions.stream().map(item -> item.cursor().articleId()).toList(), keyword)));
-            return matches;
-        }).subscribeOn(Schedulers.boundedElastic()).onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY));
+            return Flux.fromIterable(byScope.entrySet()).concatMap(group -> {
+                var positions = group.getValue();
+                return index.matchReactive(positions.getFirst().activeIndex(), ArticleSearch.Kind.PUBLIC, group.getKey(),
+                        positions.stream().map(item -> item.cursor().articleId()).toList(), keyword);
+            }, 1).flatMapIterable(matches -> matches).collect(Collectors.toSet());
+        }).onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY));
     }
 
     private Mono<PublicMatch> publicMatch(PublicationPosition position, String keyword) {

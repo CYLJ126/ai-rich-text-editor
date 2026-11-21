@@ -5,6 +5,8 @@ import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.utils.ContentDigests;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -100,6 +102,25 @@ public interface ArticleSearchIndex {
                                         Filters filters, boolean titleOnly) {
         if (titleOnly) throw new IllegalStateException("Title-only search is unavailable");
         return searchTitles(scopes, keyword, excludedKeys, limit, filters);
+    }
+
+    default Mono<Void> putBatch(String generation, List<Projection> projections) {
+        return Mono.<Void>fromRunnable(() -> projections.forEach(projection -> put(generation, projection)))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    default Mono<Set<Ref>> matchReactive(String generation, Kind kind, Scope scope, List<String> ids, String keyword) {
+        return Mono.fromCallable(() -> match(generation, kind, scope, ids, keyword)).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    default Mono<List<TitleHit>> searchTitlesReactive(List<Scope> scopes, String keyword, Collection<String> excludedKeys,
+                                                     int limit, Filters filters, boolean titleOnly) {
+        return Mono.fromCallable(() -> searchTitles(scopes, keyword, excludedKeys, limit, filters, titleOnly))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    default Mono<Void> refreshReactive(String generation) {
+        return Mono.<Void>fromRunnable(() -> refresh(generation)).subscribeOn(Schedulers.boundedElastic());
     }
 
     static String projectionKey(String articleId, String generation) {

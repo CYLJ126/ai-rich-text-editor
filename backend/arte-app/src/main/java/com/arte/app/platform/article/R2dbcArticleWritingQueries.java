@@ -139,7 +139,6 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -520,21 +519,19 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     private static Mono<Set<Target>> matchingIndexTargets(ArticleSearchIndex index, IndexWindow window, String keyword) {
-        return Mono.<Set<Target>>fromCallable(() -> {
+        return Mono.defer(() -> {
             var byScope = window.visible().stream().map(FeedCandidate::summary).collect(Collectors.groupingBy(Summary::scope));
             if (byScope.size() > 8) throw new ArticleFailure(INDEX_NOT_READY);
-            Set<Target> matched = new HashSet<>();
-            for (var group : byScope.entrySet()) {
+            return Flux.fromIterable(byScope.entrySet()).concatMap(group -> {
                 var scope = group.getKey();
                 var articles = group.getValue();
-                var hits = index.match(generation(window.generations(), scope), Kind.PRIVATE, scope,
-                        articles.stream().map(Summary::articleId).toList(), keyword);
-                articles.stream().filter(article -> hits.contains(new Ref(article.articleId(), article.revisionNo())))
-                        .map(R2dbcArticleWritingQueries::target).forEach(matched::add);
-            }
-            return matched;
-        }).subscribeOn(Schedulers.boundedElastic())
-                .onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY));
+                return index.matchReactive(generation(window.generations(), scope), Kind.PRIVATE, scope,
+                                articles.stream().map(Summary::articleId).toList(), keyword)
+                        .flatMapIterable(hits -> articles.stream()
+                                .filter(article -> hits.contains(new Ref(article.articleId(), article.revisionNo())))
+                                .map(R2dbcArticleWritingQueries::target).toList());
+            }, 1).collect(Collectors.toSet());
+        }).onErrorMap(RuntimeException.class, failure -> new ArticleFailure(INDEX_NOT_READY));
     }
 
     private Mono<List<Map.Entry<FeedCandidate, Match>>> verifyIndexedPage(Principal principal, Query query, IndexWindow window,

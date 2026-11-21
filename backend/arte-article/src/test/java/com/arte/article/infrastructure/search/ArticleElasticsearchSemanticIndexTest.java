@@ -1,7 +1,10 @@
 package com.arte.article.infrastructure.search;
 
 import co.elastic.clients.transport.rest5_client.low_level.Request;
+import co.elastic.clients.json.jackson.Jackson3JsonpMapper;
+import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
@@ -60,7 +63,8 @@ class ArticleElasticsearchSemanticIndexTest {
             Target article = new Target(new Scope("tenant", "space"), "doc");
             Target other = new Target(new Scope("tenant", "other"), "other");
             try {
-                var metadata = new ArticleElasticsearchIndex(client, namespace);
+                var reactive = new ReactiveElasticsearchClient(new Rest5ClientTransport(client, new Jackson3JsonpMapper()));
+                var metadata = new ArticleElasticsearchIndex(reactive, namespace);
                 Instant created = Instant.parse("2026-11-12T00:00:00Z");
                 Instant updated = Instant.parse("2026-11-13T00:00:00Z");
                 var facets = new Facets("作者", "folder-1", 0, List.of("tag-1"), List.of("协作"), updated, created);
@@ -79,7 +83,7 @@ class ArticleElasticsearchSemanticIndexTest {
                 assertEquals("title-only", metadata.searchTitles(List.of(article.scope()), "共享 权限", List.of(), 10, filters)
                         .getFirst().target().articleId());
                 var moved = new Facets("作者", "folder-2", 0, List.of("tag-2"), List.of("设计"), updated, created);
-                var secondMetadataWriter = new ArticleElasticsearchIndex(client, namespace);
+                var secondMetadataWriter = new ArticleElasticsearchIndex(reactive, namespace);
                 secondMetadataWriter.put("initial", new Projection(article.scope(), Kind.PRIVATE, "title-only", 2, 1, items, moved));
                 metadata.put("initial", new Projection(article.scope(), Kind.PRIVATE, "title-only", 1, 1, items, facets));
                 client.performRequest(new Request("POST", "/" + metadataName + "/_refresh"));

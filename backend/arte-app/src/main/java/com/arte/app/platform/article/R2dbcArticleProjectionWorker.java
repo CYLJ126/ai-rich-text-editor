@@ -129,8 +129,8 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
             if ("VERIFY".equals(build.view().phase())) return verify(index, build);
             var kind = Kind.valueOf(build.view().phase());
             return transactions.readOnly(() -> rebuildPage(build, kind, includePrivateBody))
-                    .flatMap(page -> Mono.<Void>fromRunnable(() -> page.forEach(document -> index.put(build.view().buildGeneration(), document)))
-                            .subscribeOn(Schedulers.boundedElastic()).then(Mono.defer(() -> checkpointPage(build, kind, page, semanticModel))));
+                    .flatMap(page -> index.putBatch(build.view().buildGeneration(), page)
+                            .then(Mono.defer(() -> checkpointPage(build, kind, page, semanticModel))));
         }).onErrorResume(RuntimeException.class, failure -> fail(build, "INDEX_UNAVAILABLE"));
     }
 
@@ -167,8 +167,8 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
             if (failed) return fail(build, "LIVE_PROJECTION_FAILED");
             return transactions.required(() -> unfinished(scope).flatMap(value -> value ? Mono.empty() : watermark(scope))).singleOptional()
                     .flatMap(mark -> mark.isEmpty() ? transactions.required(() -> checkpoint(build, "VERIFY", "", 0, false)).then()
-                            : Mono.<Void>fromRunnable(() -> index.refresh(build.view().buildGeneration()))
-                                    .subscribeOn(Schedulers.boundedElastic()).then(Mono.defer(() -> publish(build, mark.get()))));
+                            : index.refreshReactive(build.view().buildGeneration())
+                                    .then(Mono.defer(() -> publish(build, mark.get()))));
         });
     }
 
@@ -260,13 +260,15 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
     private Mono<Void> project(ArticleSearchIndex index, Work work, boolean includePrivateBody) {
         return transactions.readOnly(() -> generations(work.scope()).flatMap(generations ->
                         projection(work, includePrivateBody).map(value -> Tuples.of(generations, value))))
-                .flatMap(result -> Mono.fromCallable(() -> {
+                .flatMap(result -> {
                     Generations generations = result.getT1();
                     Projection snapshot = result.getT2();
-                    index.put(generations.active(), snapshot);
-                    if (generations.building() != null) index.put(generations.building(), snapshot);
-                    return snapshot.sourceVersion();
-                }).subscribeOn(Schedulers.boundedElastic()))
+                    var documents = List.of(snapshot);
+                    Mono<Void> active = index.putBatch(generations.active(), documents);
+                    return (generations.building() == null ? active
+                            : active.then(Mono.defer(() -> index.putBatch(generations.building(), documents))))
+                            .thenReturn(snapshot.sourceVersion());
+                })
                 .onErrorResume(RuntimeException.class, failure -> Mono.empty()).singleOptional()
                 .flatMap(version -> transactions.required(() -> finish(work, version.orElse(null), now())));
     }
