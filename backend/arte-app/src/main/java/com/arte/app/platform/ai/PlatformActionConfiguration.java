@@ -13,44 +13,42 @@ import com.arte.ainew.application.entry.ActionConfigurationService;
 import com.arte.ainew.application.entry.DefaultPreparedActionService;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.persistence.jdbc.JdbcActionConfigurationStore;
-import com.arte.ainew.persistence.jdbc.JdbcPreparedActionStore;
 import com.arte.ainew.spi.auth.ActionConfigurationAccess;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.persistence.ContextSnapshotStore;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
-import com.arte.ainew.spi.persistence.ExecutionStore;
-import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
+import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.pojo.rbac.JwtUserDto;
-import com.arte.core.application.access.DefaultAuthorizationService;
+import com.arte.core.application.access.DefaultRolePermissions;
+import com.arte.core.enums.access.AccessReasonEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
-import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.access.AccessDeniedException;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import com.arte.ainew.api.entry.ActionTemplateSample;
 import com.arte.ainew.application.entry.ActionTemplateSamples;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 import java.util.List;
-import java.util.function.Function;
 
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
 
@@ -72,50 +70,37 @@ public class PlatformActionConfiguration {
     @Bean
     ActionConfigurationService actionConfigurationService(ObjectProvider<ActionPresetDefinition> definitions,
                                                           ObjectProvider<WritingActionRegistration> registrations,
-                                                          @Qualifier("appDataSource") DataSource source,
-                                                          @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
-                                                          @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
-                                                          NewAiProperties properties, ObjectProvider<R2dbcActionConfigurationStore> reactiveStore) {
-        if (!"appDataSource".equals(properties.dataSourceBean()))
-            throw new IllegalStateException("Action configuration requires appDataSource");
+                                                          R2dbcActionConfigurationStore store, PublicTransactionRunner transactions) {
         var presets = java.util.stream.Stream.concat(definitions.orderedStream(),
                 registrations.orderedStream().map(WritingActionRegistration::preset)).toList();
-        var configuration = new ActionConfigurationService(presets, new JdbcActionConfigurationStore(source), transactions, scheduler);
-        var reactive = reactiveStore.getIfAvailable();
-        return reactive == null ? configuration : configuration.reactiveLock(reactive::lock);
+        return new ActionConfigurationService(presets, store, transactions);
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-execution", name = "enabled", havingValue = "true")
     PreparedActionService preparedActionService(ObjectProvider<WritingActionDefinition> definitions,
                                                 ObjectProvider<WritingActionRegistration> registrations, ActionConfigurationService configurations,
-                                                @Qualifier("appDataSource") ObjectProvider<DataSource> source, AdmissionAuthorization authorization,
+                                                AdmissionAuthorization authorization,
                                                 BindingManager bindings, AiExecutionPolicyProvider policies, NewAiProperties properties,
                                                 PublishedAiCatalog catalog, @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
                                                 ObjectProvider<ModelGateway> gateway, BudgetService budgets,
                                                 AiAdmissionAuthorizationGuard guard, InvocationCoordinator coordinator, ExecutionControl control,
-                                                ObjectProvider<ExecutionStore> executions, ExecutionRecordCodec codec, ExecutionResultStore results,
-                                                ObjectProvider<ContextSnapshotStore> snapshots,
-                                                @Qualifier("platformTransactionRunner") ObjectProvider<JdbcTransactionRunner> transactions,
+                                                ExecutionResultStore results,
                                                 @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
-                                                ExecutionLookupStore lookups, ContextSnapshotReader reader, ObjectProvider<GenerationAdmissionStore> admissions,
-                                                ObjectProvider<R2dbcPreparedActionTicketStore> reactiveTickets) {
+                                                ExecutionLookupStore lookups, ContextSnapshotReader reader, GenerationAdmissionStore admissions,
+                                                R2dbcPreparedActionTicketStore tickets) {
         var actions = java.util.stream.Stream.concat(definitions.orderedStream(),
                 registrations.orderedStream().map(WritingActionRegistration::action)).toList();
-        var nativeTickets = reactiveTickets.getIfAvailable();
-        if (nativeTickets != null) {
-            return new DefaultPreparedActionService(actions, configurations, authorization, bindings, policies, properties.limits(), catalog,
-                    egress.getIfAvailable(), gateway.getIfAvailable(), budgets, guard, coordinator, control, lookups, results, reader,
-                    admissions.getObject(), nativeTickets, scheduler, clock);
-        }
-        return new DefaultPreparedActionService(actions, configurations, new JdbcPreparedActionStore(source.getObject(), codec),
-                authorization, bindings, policies, properties.limits(), catalog, egress.getIfAvailable(), gateway.getIfAvailable(), budgets,
-                guard, coordinator,
-                control, executions.getObject(), results, snapshots.getObject(), transactions.getObject(), scheduler, clock);
+        return new DefaultPreparedActionService(actions, configurations, authorization, bindings, policies, properties.limits(), catalog,
+                egress.getIfAvailable(), gateway.getIfAvailable(), budgets, guard, coordinator, control, lookups, results, reader,
+                admissions, tickets, scheduler, clock);
     }
 
     @Bean
-    ActionConfigurationAccess actionConfigurationAccess(RbacIdentityProvider identities, WorkspaceWriteGuard guard) {
+    ActionConfigurationAccess actionConfigurationAccess(R2dbcRbacIdentityService identities, DatabaseClient database,
+                                                        PublicTransactionRunner transactions, PlatformJson json,
+                                                        @Qualifier("newAiClock") Clock clock) {
+        var workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         return authentication -> {
             if (authentication == null || !authentication.isAuthenticated()
                     || !(authentication.getPrincipal() instanceof JwtUserDto(UserOnlineInfo online))) {
@@ -125,13 +110,21 @@ public class PlatformActionConfiguration {
             var login = UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(copy), null, List.of());
             return new ActionConfigurationAccess.Session() {
                 @Override
-                public <T> T inCurrentTransaction(Scope scope, Function<ExecutionOwner, T> operation) {
-                    var actor = identities.actor(login);
-                    var request = DefaultAuthorizationService.workspaceRequest(scope, WORKSPACE_AI_USE, "ai-action-configuration");
-                    return guard.inCurrentTransaction(actor, List.of(request), () -> {
-                        if (!identities.actorCurrent(login).principal().equals(actor.principal()))
-                            throw new AccessDeniedException("Account changed");
-                        return operation.apply(new ExecutionOwner(scope.tenantId(), scope.workspaceId(), actor.principal().subjectId()));
+                public Mono<ExecutionOwner> requireInReactiveTransaction(Scope scope) {
+                    return identities.requireCurrentActor(login).flatMap(current -> {
+                        var principal = current.actor().principal();
+                        return workspaces.currentSnapshot(principal, scope).map(snapshot -> {
+                            var decision = DefaultRolePermissions.workspace(WORKSPACE_AI_USE, snapshot);
+                            if (decision != AccessReasonEnum.ALLOWED) {
+                                var code = switch (decision) {
+                                    case POLICY_DENIED -> PlatformErrorCodeEnum.POLICY_DENIED;
+                                    case LIFECYCLE_DENIED -> PlatformErrorCodeEnum.SPACE_READ_ONLY;
+                                    default -> PlatformErrorCodeEnum.ACCESS_DENIED;
+                                };
+                                throw new PlatformException(code, "ai-action-configuration");
+                            }
+                            return new ExecutionOwner(scope.tenantId(), scope.workspaceId(), principal.subjectId());
+                        });
                     });
                 }
             };

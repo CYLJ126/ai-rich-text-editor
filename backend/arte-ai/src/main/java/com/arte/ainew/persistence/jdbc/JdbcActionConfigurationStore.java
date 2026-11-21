@@ -5,8 +5,13 @@ import com.arte.ainew.api.entry.ActionConfigurations.Revision;
 import com.arte.ainew.api.entry.ActionConfigurations.RevisionRef;
 import com.arte.ainew.api.entry.ActionMessageTemplate;
 import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.persistence.ActionConfigurationStore;
+import com.arte.ainew.spi.persistence.ActionConfigurationStore.Command;
+import com.arte.ainew.spi.persistence.ActionConfigurationStore.History;
+import com.arte.ainew.spi.persistence.ActionConfigurationStore.State;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.springframework.jdbc.core.JdbcTemplate;
+import reactor.core.publisher.Mono;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -28,7 +33,6 @@ public final class JdbcActionConfigurationStore {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final TypeReference<Map<String, JsonNode>> OVERRIDES = new TypeReference<>() {
     };
-    public static final State EMPTY = new State(0, null, null, true);
 
     private final JdbcTemplate jdbc;
 
@@ -36,13 +40,45 @@ public final class JdbcActionConfigurationStore {
         jdbc = new JdbcTemplate(source);
     }
 
-    public record State(long version, RevisionRef active, String definitionVersion, boolean enabled) {
-    }
+    /** 兼容调用在其 JDBC 事务线程中订阅，SQL 操作不切换线程。 */
+    public ActionConfigurationStore compatibilityPort() {
+        return new ActionConfigurationStore() {
+            public Mono<State> state(String id) {
+                return Mono.fromCallable(() -> JdbcActionConfigurationStore.this.state(id));
+            }
 
-    public record History(long position, Revision revision) {
-    }
+            public Mono<State> lock(String id) {
+                return Mono.fromCallable(() -> JdbcActionConfigurationStore.this.lock(id));
+            }
 
-    public record Command(String digest, Receipt receipt) {
+            public Mono<List<History>> history(String id, String entryId, Long before, int limit) {
+                return Mono.fromCallable(() -> JdbcActionConfigurationStore.this.history(id, entryId, before, limit));
+            }
+
+            public Mono<Long> latestRevision(String id, String presetId) {
+                return Mono.fromCallable(() -> JdbcActionConfigurationStore.this.latestRevision(id, presetId));
+            }
+
+            public Mono<Revision> revision(String id, String entryId, RevisionRef ref) {
+                return Mono.fromCallable(() -> JdbcActionConfigurationStore.this.revision(id, entryId, ref));
+            }
+
+            public Mono<Void> append(String id, long version, Revision revision) {
+                return Mono.fromRunnable(() -> JdbcActionConfigurationStore.this.append(id, version, revision));
+            }
+
+            public Mono<Void> update(String id, State state) {
+                return Mono.fromRunnable(() -> JdbcActionConfigurationStore.this.update(id, state));
+            }
+
+            public Mono<Command> command(String id, String key) {
+                return Mono.fromCallable(() -> JdbcActionConfigurationStore.this.command(id, key));
+            }
+
+            public Mono<Void> record(String id, String digest, Receipt receipt) {
+                return Mono.fromRunnable(() -> JdbcActionConfigurationStore.this.record(id, digest, receipt));
+            }
+        };
     }
 
     public State state(String id) {
@@ -63,7 +99,7 @@ public final class JdbcActionConfigurationStore {
                             preset == null ? null : new RevisionRef(preset, rs.getString("active_revision")),
                             rs.getString("active_definition_version"), rs.getBoolean("enabled"));
                 }, id);
-        return rows.isEmpty() ? EMPTY : rows.getFirst();
+        return rows.isEmpty() ? State.EMPTY : rows.getFirst();
     }
 
     public List<History> history(String id, String entryId, Long before, int limit) {

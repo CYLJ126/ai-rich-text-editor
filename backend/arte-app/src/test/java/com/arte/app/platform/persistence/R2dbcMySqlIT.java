@@ -10509,6 +10509,58 @@ class R2dbcMySqlIT {
     }
 
     @Test
+    void actionConfigurationKeepsImmutableRevisionsAndReceiptsInOneTransaction() {
+        var store = new com.arte.app.platform.ai.R2dbcActionConfigurationStore(db, transactions);
+        var owner = new ExecutionOwner(RUN + "-actions-tenant", RUN + "-actions-space", RUN + "-actions-user");
+        var scope = new Scope(owner.tenantId(), owner.workspaceId());
+        var definition = new DefinitionRef("action", RUN + "-action", "v1");
+        var preset = new com.arte.ainew.api.entry.ActionPresetDefinition(definition, "写作动作", Map.of(), List.of());
+        var service = new com.arte.ainew.application.entry.ActionConfigurationService(List.of(preset), store, transactions);
+        var session = new com.arte.ainew.spi.auth.ActionConfigurationAccess.Session() {
+            @Override
+            public Mono<ExecutionOwner> requireInReactiveTransaction(Scope target) {
+                assertEquals(scope, target);
+                return transactions.requireWritable().thenReturn(owner);
+            }
+        };
+        String entry = definition.id();
+        String id = CanonicalJson.key("action-configuration", owner.tenantId(), owner.workspaceId(), owner.subjectId(), entry);
+        var save = new com.arte.ainew.api.entry.ActionConfigurations.Save("0", definition, null, null, Map.of());
+        try {
+            assertEquals("rollback action save", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
+                    service.save(session, scope, entry, "action-save", save)
+                            .then(Mono.error(new IllegalStateException("rollback action save")))).block(DEADLINE)).getMessage());
+            assertEquals("0", service.detail(session, scope, entry, null).block(DEADLINE).configurationVersion());
+            assertNull(store.command(id, "action-save").block(DEADLINE));
+            var saved = service.save(session, scope, entry, "action-save", save).block(DEADLINE);
+            assertEquals(saved, service.save(session, scope, entry, "action-save", save).block(DEADLINE));
+            var selected = new com.arte.ainew.api.entry.ActionConfigurations.Activate("1",
+                    com.arte.ainew.api.entry.ActionConfigurations.Selection.PERSONAL, saved.savedRevision().ref());
+            var activation = service.activate(session, scope, entry, "action-select", selected).block(DEADLINE);
+            var next = new com.arte.ainew.api.entry.ActionConfigurations.Save("2", definition,
+                    saved.savedRevision().ref().presetId(), "1", Map.of());
+            var second = service.save(session, scope, entry, "action-save-next", next).block(DEADLINE);
+            assertEquals("2", second.savedRevision().ref().presetRevision());
+            assertEquals(activation.active(), service.effective(owner, entry, Map.of()).block(DEADLINE).active());
+            var detail = service.detail(session, scope, entry, "3").block(DEADLINE);
+            assertEquals(saved.savedRevision(), detail.activeRevision());
+            assertEquals(List.of(saved.savedRevision()), detail.history().records());
+            assertEquals(activation, service.receipt(session, scope, entry, "action-select").block(DEADLINE));
+            service.enable(session, scope, entry, "action-disable",
+                    new com.arte.ainew.api.entry.ActionConfigurations.Enable("3", false)).block(DEADLINE);
+            assertEquals(ResultCodeEnum.AI_CAPABILITY_DISABLED,
+                    assertThrows(AdmissionException.class, () -> service.requireEnabled(owner, entry).block(DEADLINE)).getResultCode());
+            var jdbc = new com.arte.ainew.persistence.jdbc.JdbcActionConfigurationStore(context.getBean(DataSource.class));
+            assertEquals(jdbc.revision(id, entry, second.savedRevision().ref()), second.savedRevision());
+            assertEquals(jdbc.command(id, "action-select").receipt(), activation);
+        } finally {
+            db.sql("DELETE FROM arte_ai_action_command WHERE configuration_id = :id").bind("id", id).then()
+                    .then(db.sql("DELETE FROM arte_ai_action_revision WHERE configuration_id = :id").bind("id", id).then())
+                    .then(db.sql("DELETE FROM arte_ai_action_configuration WHERE id = :id").bind("id", id).then()).block(DEADLINE);
+        }
+    }
+
+    @Test
     void preparedTemplateTrialClaimsTicketWithInvocationAndReplaysWithoutReclaiming() {
         var codec = new JacksonExecutionRecordCodec();
         var clock = Clock.systemUTC();
@@ -10520,8 +10572,7 @@ class R2dbcMySqlIT {
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var tickets = new com.arte.app.platform.ai.R2dbcPreparedActionTicketStore(db, transactions, codec, clock);
         var configurations = new com.arte.app.platform.ai.R2dbcActionConfigurationStore(db, transactions);
-        var actionConfig = new com.arte.ainew.application.entry.ActionConfigurationService(List.of(), null, null, Schedulers.immediate())
-                .reactiveLock(configurations::lock);
+        var actionConfig = new com.arte.ainew.application.entry.ActionConfigurationService(List.of(), configurations, transactions);
         var owner = new ExecutionOwner(RUN + "-template-tenant", RUN + "-template-space", RUN + "-template-user");
         var action = new DefinitionRef("action", RUN + "-trial-template", "v1");
         var capability = new DefinitionRef("capability", RUN + "-trial-capability", "v1");
