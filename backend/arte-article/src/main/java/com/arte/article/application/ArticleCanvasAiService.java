@@ -161,6 +161,8 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         Mono<Material> advanceMaterial(TrustedActor actor, TargetRef target, String materialId);
 
         Mono<Operation> changeTurn(TrustedActor actor, TargetRef target, String turnId, Work lease, Function<Turn, TurnUpdate> change);
+
+        Mono<CommandReceipt<?>> adoptionReceipt(TrustedActor actor, AdoptionQuery query);
     }
 
     private ReactiveHistory reactiveHistory;
@@ -199,16 +201,11 @@ public final class ArticleCanvasAiService implements AutoCloseable {
 
     public Mono<List<Task>> tasks(TrustedActor actor, Authentication auth, TargetRef target) {
         if (!enabled()) {
-            return database(() -> {
-                requireRead(actor, target);
-                return List.of(new Task("drawio", "GENERATE", entry("drawio", "GENERATE"), false, "画布 AI 新调用尚未开放，可核对已有轮次", 0, 0),
-                        new Task("mindmap", "GENERATE", entry("mindmap", "GENERATE"), false, "画布 AI 新调用尚未开放，可核对已有轮次", 0, 0));
-            });
+            return readable(actor, target).thenReturn(List.of(
+                    new Task("drawio", "GENERATE", entry("drawio", "GENERATE"), false, "画布 AI 新调用尚未开放，可核对已有轮次", 0, 0),
+                    new Task("mindmap", "GENERATE", entry("mindmap", "GENERATE"), false, "画布 AI 新调用尚未开放，可核对已有轮次", 0, 0)));
         }
-        return database(() -> {
-            requireRead(actor, target);
-            return target;
-        }).flatMap(ignored ->
+        return readable(actor, target).then(Mono.defer(() ->
                 contexts.prepare(auth, target.target(), CANVAS_RECOVERY, Duration.ofSeconds(30), null, properties.releaseRef(), UUID.randomUUID().toString(), current -> {
                     same(actor, current);
                     return Flux.fromIterable(List.of("drawio", "mindmap")).concatMap(type -> Flux.fromIterable(List.of("GENERATE", "PATCH"))
@@ -216,7 +213,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                                                     active.action().available() && active.action().enabledForUse() ? "" : "此动作尚未启用", Math.min(32768, properties.limits().maxOutputTokens()), Math.min(300, (int) properties.limits().maximumTimeout().toSeconds())))
                                             .onErrorResume(failure -> Mono.just(new Task(type, task, entry(type, task), false, "动作或模型执行配置未就绪", 0, 0)))))
                             .collectList();
-                })).onErrorResume(failure -> Mono.just(List.of(new Task("drawio", "GENERATE", entry("drawio", "GENERATE"), false, "当前账号缺少 AI 执行或读取资格", 0, 0),
+                }))).onErrorResume(failure -> Mono.just(List.of(new Task("drawio", "GENERATE", entry("drawio", "GENERATE"), false, "当前账号缺少 AI 执行或读取资格", 0, 0),
                 new Task("mindmap", "GENERATE", entry("mindmap", "GENERATE"), false, "当前账号缺少 AI 执行或读取资格", 0, 0))));
     }
 
@@ -538,11 +535,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<ArticleAiContextAdapter.Excerpt> reference(TrustedActor actor, Authentication auth, Reference input) {
-        var readable = reactiveHistory == null ? database(() -> {
-            requireRead(actor, input.target());
-            return input;
-        }).then() : reactiveHistory.requireRead(actor, input.target());
-        return readable.then(Mono.defer(() -> contexts.prepare(auth, input.target().target(), CANVAS_RECOVERY, Duration.ofSeconds(30), null, properties.releaseRef(), UUID.randomUUID().toString(), current -> {
+        return readable(actor, input.target()).then(Mono.defer(() -> contexts.prepare(auth, input.target().target(), CANVAS_RECOVERY, Duration.ofSeconds(30), null, properties.releaseRef(), UUID.randomUUID().toString(), current -> {
                     same(actor, current);
                     return texts.pin(new ResourceSelection("article", input.articleId(), Long.toString(input.revisionNo()), null, null, input.headingId(), null), current)
                             .flatMap(ref -> reactiveHistory == null ? database(() -> preview(actor, input.target().scope(), ref))
@@ -551,6 +544,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<CommandReceipt<?>> adoptionReceipt(TrustedActor actor, AdoptionQuery query) {
+        if (reactiveHistory != null) return reactiveHistory.adoptionReceipt(actor, query);
         return database(() -> {
             requireRead(actor, query.target());
             if (!List.of("adopt", "undo").contains(query.command())) {
@@ -930,6 +924,11 @@ public final class ArticleCanvasAiService implements AutoCloseable {
 
     private void requireRead(TrustedActor actor, TargetRef target) {
         article(actor, target);
+    }
+
+    private Mono<Void> readable(TrustedActor actor, TargetRef target) {
+        if (reactiveHistory != null) return reactiveHistory.requireRead(actor, target);
+        return Mono.fromRunnable(() -> requireRead(actor, target)).subscribeOn(Schedulers.boundedElastic()).then();
     }
 
     private void requireEdit(TrustedActor actor, TargetRef target) {

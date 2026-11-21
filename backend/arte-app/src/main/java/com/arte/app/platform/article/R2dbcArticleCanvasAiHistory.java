@@ -10,6 +10,8 @@ import com.arte.article.application.ArticleCanvasAiService.CandidateView;
 import com.arte.article.application.ArticleCanvasAiService.ReactiveHistory;
 import com.arte.article.application.ArticleCanvasAiService.TurnUpdate;
 import com.arte.article.application.ArticleCanvasAiSource;
+import com.arte.article.contract.ArticleCanvasAi.Adoption;
+import com.arte.article.contract.ArticleCanvasAi.AdoptionQuery;
 import com.arte.article.contract.ArticleCanvasAi.DraftRef;
 import com.arte.article.contract.ArticleCanvasAi.Cancel;
 import com.arte.article.contract.ArticleCanvasAi.Operation;
@@ -66,6 +68,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static com.arte.article.application.ArticleCanvasAiService.CANCEL_COMMAND;
+import static com.arte.article.application.ArticleCanvasAiService.ADOPTION_SCHEMA;
 import static com.arte.article.application.ArticleCanvasAiService.OPERATION_SCHEMA;
 import static com.arte.article.application.ArticleCanvasAiService.SUBMIT_COMMAND;
 import static com.arte.article.application.ArticleCanvasAiService.settled;
@@ -340,6 +343,36 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     @Override
     public Mono<Material> advanceMaterial(TrustedActor actor, TargetRef target, String materialId) {
         return read(actor, target, () -> material(target, actor.principal().subjectId(), materialId));
+    }
+
+    @Override
+    public Mono<CommandReceipt<?>> adoptionReceipt(TrustedActor actor, AdoptionQuery query) {
+        var target = query.target();
+        String subject = actor.principal().subjectId();
+        var identity = new CommandIdentity(subject, commandScope(target), "article:canvas-ai:" + query.command(), query.operationKey());
+        return read(actor, target, () -> receipts.find(identity).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
+                .flatMap(stored -> {
+                    var receipt = stored.receipt();
+                    if (!ADOPTION_SCHEMA.equals(stored.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                            || !(receipt.value() instanceof Adoption adoption) || adoption.threadVersion() != receipt.resultVersion()) {
+                        return Mono.error(new ArticleFailure(NOT_FOUND));
+                    }
+                    return adoption(target, subject, adoption.adoptionId())
+                            .flatMap(row -> threadExists(target, subject, row.threadId())).thenReturn(receipt);
+                }));
+    }
+
+    private Mono<ArticleCanvasAiStore.Adoption> adoption(TargetRef target, String subject, String id) {
+        return owned(target, subject, """
+                        SELECT candidate_id, body_json FROM arte_article_canvas_ai_adoption WHERE tenant_id = :tenant AND workspace_id = :space
+                          AND article_id = :article AND subject_id = :subject AND owner_key = :owner AND id = :id
+                        """).bind("id", id)
+                .map((row, metadata) -> Tuples.of(row.get("candidate_id", String.class), row.get("body_json", String.class))).one()
+                .publishOn(Schedulers.boundedElastic()).map(row -> {
+                    var adoption = ArticleCanvasAiStore.decodeAdoption(row.getT2());
+                    if (!id.equals(adoption.id()) || !row.getT1().equals(adoption.candidateId())) throw new IllegalStateException("Canvas AI adoption identity mismatch");
+                    return adoption;
+                }).switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
     @Override

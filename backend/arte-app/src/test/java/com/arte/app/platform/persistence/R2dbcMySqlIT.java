@@ -303,14 +303,18 @@ import com.arte.core.cache.redis.RedissonReactiveCache;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.enums.YesOrNoEnum;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
+import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.UserOnlineInfo;
+import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandScope;
 import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
 import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
@@ -4617,7 +4621,7 @@ class R2dbcMySqlIT {
             verifyCanvasArtifacts(history, actor, json, codec, target, newer, document, now);
         } finally {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key IN (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)")
-                    .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_canvas_ai_candidate",
+                    .bind("tenant", scope.tenantId()).then().thenMany(Flux.fromIterable(List.of("arte_platform_resource_access", "arte_article_canvas_ai_adoption", "arte_article_canvas_ai_candidate",
                             "arte_article_canvas_draft", "arte_article_canvas_ai_turn",
                             "arte_article_canvas_ai_thread", "arte_article_canvas_ai_material", "arte_article_location", "arte_article_folder_membership",
                             "arte_article_notice", "arte_article_revision", "arte_article_document"))
@@ -4649,7 +4653,7 @@ class R2dbcMySqlIT {
                 now.plusSeconds(600), now.plusSeconds(600), null);
         var jsonResult = json.read("{}", tools.jackson.databind.JsonNode.class);
         var candidate = new com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate(candidateId, turn, thread, materialId, digest,
-                "fixture", jsonResult, source, digest, jsonResult, now.plusSeconds(600));
+                "fixture", jsonResult, source, digest, jsonResult, now.plusSeconds(3600));
         var validating = new ArticleCanvasAi.Turn(turn, thread, null, materialId, turn, ContentDigests.sha256(RUN), RUN + "-canvas-result",
                 "SUCCEEDED", "VALIDATING", null, null, null, 2, now);
         var active = new com.arte.article.infrastructure.ArticleCanvasAiStore.Thread(thread, target, subject, "mindmap", draftId, 1, turn, turn, now);
@@ -4695,6 +4699,31 @@ class R2dbcMySqlIT {
                 .bind("body", json.write(expired)).bind("expiry", expired.expiresAt()).bind("id", candidateId).then().block(DEADLINE);
         assertEquals(ArticleErrorCode.CANVAS_AI_CANDIDATE_EXPIRED,
                 assertThrows(ArticleFailure.class, () -> history.candidate(actor, query).block(DEADLINE)).code());
+        verifyStoredCanvasAdoptionReceipt(history, actor, target, candidate, draft, json, now);
+    }
+
+    private void verifyStoredCanvasAdoptionReceipt(com.arte.app.platform.article.R2dbcArticleCanvasAiHistory history, TrustedActor actor,
+                                                   ArticleCanvasAi.TargetRef target, com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate candidate,
+                                                   ArticleCanvasAi.DraftRef draft, PlatformJson json, Instant now) {
+        String subject = actor.principal().subjectId();
+        String id = RUN + "-artifact-adoption";
+        String key = RUN + "-artifact-adopt-key";
+        var row = new com.arte.article.infrastructure.ArticleCanvasAiStore.Adoption(id, candidate.id(), candidate.threadId(),
+                draft.canvasDraftId(), draft.editorInstance(), draft, candidate.source(), candidate.sourceDigest(), candidate.sourceDigest(), 2, "APPLIED", now);
+        var value = new ArticleCanvasAi.Adoption(id, 3, draft.canvasDraftId(), 2, candidate.sourceDigest(), candidate.source(), draft.editorInstance(), true);
+        var receipt = new CommandReceipt<>(id, CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED, value, 3, now, now);
+        var identity = new CommandIdentity(subject, new CommandScope(target.scope().tenantId(), target.scope().workspaceId()), "article:canvas-ai:adopt", key);
+        var stored = new StoredCommandReceipt(identity, ContentDigests.sha256(key), ArticleCanvasAi.ADOPTION_RESULT, receipt, 0);
+        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
+        assertTrue(transactions.required(() -> scopeSql(target.scope(), """
+                INSERT INTO arte_article_canvas_ai_adoption (id, tenant_id, workspace_id, article_id, subject_id, owner_key, candidate_id, body_json)
+                VALUES (:id, :tenant, :workspace, :article, :subject, :owner, :candidate, :body)
+                """).bind("id", id).bind("article", target.articleId()).bind("subject", subject).bind("owner", ContentDigests.sha256(subject))
+                .bind("candidate", candidate.id()).bind("body", json.write(row)).then().then(receipts.insertIfAbsent(stored))).block(DEADLINE));
+        assertEquals(receipt, history.adoptionReceipt(actor, new ArticleCanvasAi.AdoptionQuery(target, key, "adopt")).block(DEADLINE));
+        var other = new ArticleCanvasAi.TargetRef(target.scope(), target.articleId(), new ArticleCanvas.Branch("DRAFT", 1, RUN + "-other-adoption-branch"));
+        assertEquals(ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class, () -> history.adoptionReceipt(actor,
+                new ArticleCanvasAi.AdoptionQuery(other, key, "adopt")).block(DEADLINE)).code());
     }
 
     @Test
