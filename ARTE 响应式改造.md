@@ -1921,7 +1921,7 @@ RBAC Mapper 清理后，使用 `clean verify` 和同一验收环境复跑 104 �
 | --- | --- | --- |
 | D5 | 未通过 | 启动包 `BOOT-INF/lib` 仍含 MyBatis 3.5.19、Druid 1.2.28、MySQL JDBC 8.0.33 及 Spring JDBC 7.0.10。模型与工具常规运行已走响应式端口，下面的业务仍绑定 JDBC。 |
 | D6 | 未通过 | `DataSourceConfig` 仍装配 Druid `appDataSource` 和 `JdbcTransactionManager`。同一次启动日志记录 Druid 初始化和 R2DBC 池获取 MySQL 连接。`R2dbcTransactionConfiguration` 仍从 JDBC URL 校验双栈同库。 |
-| 5.8.1 | 部分通过 | 已复验同事务派发、常规模型与工具终态、普通文本 UNKNOWN、工具恢复、结果字节、回滚与事件游标，以及无预留和有预留且外呼不明的停止／终态竞态。真实发布的 DeepSeek 模型、跨工作区共享模型及真实助手试用均由应用 Worker 派发并完成结算。外发后取消进入 UNKNOWN 并保留待核对预算。HTTP 审批、原子调用派发、工作区写入及 Run 成功终态已在完整应用链复验。观看断开与重连、模型返回后提交失败等情景继续按矩阵逐项核对实库证据。 |
+| 5.8.1 | 部分通过 | 已复验同事务派发、常规模型与工具终态、普通文本 UNKNOWN、工具恢复、结果字节与终态回滚，以及无预留和有预留且外呼不明的停止／终态竞态。真实发布、共享模型、助手试用、外发后取消、HTTP 审批到 Run 成功、SSE 断开后模型继续及游标补读均有实库证据。仍待用真实 Worker 或受控 HTTP 端点验证数据库提交结果不明后按原回执恢复且外呼次数不增加，并补齐观看超时和慢消费者场景。 |
 | R4 出口 | 未通过 | D5、D6 和完整 5.8.1 尚未通过，R5 尚未开始。 |
 
 2026-11-21 直接调用 DeepSeek 官方接口验证两个验收模型。模型目录列出 `deepseek-flash` 和 `deepseek-v4-pro`，两者的普通请求均返回 HTTP 200 与 usage，流式请求均收到正文、usage 帧和结束标记。另一次 `deepseek-flash` 流式请求在首个正文帧后关闭客户端，关闭前尚无 usage 或结束标记。远端执行结果、最终费用及本应用停止后的待核对状态需用同一执行号和账本复验。供应商直连结果单独记录。
@@ -1974,6 +1974,10 @@ AI 控制面由 R2DBC 准入实现直接提供当前身份、权限、固定配�
 - 租户和工作区的展示型权限查询、RBAC 角色和菜单管理请求、账号新增及提交后的默认数据初始化、登录读取、存量会话核验与权限刷新已迁移。通用 ACL HTTP 展示检查及工作区写工具已迁移。兼容身份映射、平台 MyBatis Store 装配和旧 RBAC Mapper 仍随应用启动。文章检索增量、重建、语义后台及站内和公开索引候选复核已走 R2DBC，AI 会话检索候选回查、定位、扫描、回填、对账、同步账本及索引代次的数据库锁已走 R2DBC。ES 客户端及索引验收归 R5。
 
 打包应用连接 `arte_verify`，启用当前 MCP Server 后，以验收账号复跑 `initialize` 和 `tools/list`，均为 HTTP 200。目录只有 `article.v1.list_collections`、`article.v1.prepare_edit`、`article.v1.read_version` 和 `article.v1.search`。AI 工具审批现有入口为 HTTP `getApproval`、`decideApproval` 等。按修订后的矩阵，前述审批经 Worker 至 Run 成功终态的实测通过审批项。
+
+观看断开实测使用调用 `d55ccf94-c75a-4a97-8c09-d3f21181cbe5`。在 `ACCEPTED` 收到耐久事件 1 后关闭 SSE，真实 Worker 继续派发并完成供应商调用，最终 `SUCCEEDED/SETTLED`。按游标 1 重连补齐事件 2 至 7，顺序与 MySQL 耐久事件分页一致，实库各一条 Attempt、派发及结算，日志只有一次外呼。较长输出的前一轮 `57a85238-0886-410e-92f0-abe4f0b26adc` 在断开后也发起一次外呼，因 `RESPONSE_LIMIT_EXCEEDED` 到达 `UNKNOWN/PENDING_RECONCILIATION`。它验证未知结果保留预算，成功和游标补读取短输出复跑为证。
+
+在上述实测后重跑 17 项 `arte_verify` 持久化用例和 18 项回归，无跳过。结果字节保存和终态写入分别在写事务返回前注入失败，验证回滚后的旧状态、事件、Outbox、会话占用及原命令重放。停止先后顺序、审批后的当前 Attempt、过期尝试恢复和迟到围栏同时复验。此批事务故障使用已固定的模型结果，数据库提交已发生但确认丢失后的 Worker 外呼计数仍待实测。
 
 ### R5：ES 9 响应式检索和投影
 
