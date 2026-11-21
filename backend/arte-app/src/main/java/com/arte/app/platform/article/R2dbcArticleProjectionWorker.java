@@ -4,7 +4,9 @@ import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.configuration.ArticleTagConfiguration;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch.Kind;
+import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
+import com.arte.article.infrastructure.ArticleSearchStore.Build;
 import com.arte.article.infrastructure.ArticleSearchStore.Work;
 import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.spi.ArticleSearchIndex.Facets;
@@ -14,6 +16,7 @@ import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.r2dbc.spi.Row;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,6 +28,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.function.Tuples;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -38,7 +42,7 @@ import static com.arte.article.infrastructure.ArticleSearchStore.MAX_ATTEMPTS;
 import static com.arte.article.infrastructure.ArticleSearchStore.retryAt;
 
 /**
- * 用应用 R2DBC 工厂领取增量索引任务、读取投影快照并按租约提交结果。
+ * 用应用 R2DBC 工厂领取增量索引和重建任务，读取投影快照并按租约提交结果。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/21 10:42 ✾
@@ -47,15 +51,25 @@ import static com.arte.article.infrastructure.ArticleSearchStore.retryAt;
 @ConditionalOnProperty(name = {"arte.platform.workspace.enabled", "arte.article.writing.enabled", "arte.article.organization.enabled",
         "arte.article.collaboration.enabled", "arte.article.search.enabled", "arte.article.search.elasticsearch.enabled"}, havingValue = "true")
 public final class R2dbcArticleProjectionWorker implements ArticleProjectionService.ReactiveWork {
+    private static final int BUILD_BATCH = 20;
     private static final String WORK_FENCE = """
             WHERE tenant_id = :tenant AND workspace_id = :space AND kind = :kind AND resource_id = :id
               AND source_version = :version AND fencing = :fence
+            """;
+    private static final String BUILD_FENCE = """
+            WHERE tenant_id = :tenant AND workspace_id = :space AND version = :version AND fencing = :fence
+              AND state = 'BUILDING'
+            """;
+    private static final String BUILD_COLUMNS = """
+            SELECT tenant_id, workspace_id, state, active_generation, build_generation, version, phase, indexed_count,
+                   error_code, after_id, fencing, attempts FROM arte_article_search_scope
             """;
 
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final Clock clock;
     private final boolean publicTags;
+    private final R2dbcArticleRevisionProjections revisionProjections;
 
     @Autowired
     public R2dbcArticleProjectionWorker(DatabaseClient database, PublicTransactionRunner transactions,
@@ -68,6 +82,7 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
         this.transactions = transactions;
         this.clock = clock;
         this.publicTags = publicTags;
+        this.revisionProjections = new R2dbcArticleRevisionProjections(database, false, true, false);
     }
 
     @Override
@@ -76,6 +91,144 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
                 .flatMapMany(Flux::fromIterable)
                 .concatMap(work -> transactions.required(() -> claim(work, now()))
                         .flatMap(claimed -> project(index, claimed, includePrivateBody)), 1).then();
+    }
+
+    @Override
+    public Mono<Void> rebuild(ArticleSearchIndex index, boolean includePrivateBody, String semanticModel) {
+        return Mono.defer(() -> transactions.readOnly(() -> dueBuilds(now()).collectList()))
+                .flatMapMany(Flux::fromIterable)
+                .concatMap(build -> transactions.required(() -> claimBuild(build, now()))
+                        .flatMap(claimed -> rebuild(index, claimed, includePrivateBody, semanticModel)), 1).then();
+    }
+
+    private Flux<Build> dueBuilds(Instant now) {
+        return database.sql(BUILD_COLUMNS + """
+                WHERE state = 'BUILDING' AND run_at <= :now AND (lease_until IS NULL OR lease_until <= :now)
+                ORDER BY run_at, tenant_id, workspace_id LIMIT 3
+                """).bind("now", now).map((row, metadata) -> build(row)).all();
+    }
+
+    private Mono<Build> claimBuild(Build build, Instant now) {
+        if (build.attempts() >= MAX_ATTEMPTS) {
+            return buildSql(build, """
+                    UPDATE arte_article_search_scope SET state = 'FAILED', error_code = 'RETRY_LIMIT',
+                        lease_until = NULL, version = version + 1
+                    """ + BUILD_FENCE + " AND lease_until <= :now").bind("now", now).then().then(Mono.empty());
+        }
+        return buildSql(build, """
+                UPDATE arte_article_search_scope SET lease_until = :lease, fencing = fencing + 1, attempts = attempts + 1
+                """ + BUILD_FENCE + " AND run_at <= :now AND (lease_until IS NULL OR lease_until <= :now)")
+                .bind("now", now).bind("lease", now.plusSeconds(90)).fetch().rowsUpdated().filter(count -> count == 1)
+                .map(count -> new Build(build.view(), build.after(), build.fence() + 1, build.attempts() + 1));
+    }
+
+    private Mono<Void> rebuild(ArticleSearchIndex index, Build build, boolean includePrivateBody, String semanticModel) {
+        var scope = build.view().scope();
+        return transactions.readOnly(() -> workspaceState(scope, false)).flatMap(state -> {
+            if (!state.equals(WorkspaceStateEnum.ACTIVE.getValue())) return fail(build, "WORKSPACE_NOT_ACTIVE");
+            if ("VERIFY".equals(build.view().phase())) return verify(index, build);
+            var kind = Kind.valueOf(build.view().phase());
+            return transactions.readOnly(() -> rebuildPage(build, kind, includePrivateBody))
+                    .flatMap(page -> Mono.<Void>fromRunnable(() -> page.forEach(document -> index.put(build.view().buildGeneration(), document)))
+                            .subscribeOn(Schedulers.boundedElastic()).then(Mono.defer(() -> checkpointPage(build, kind, page, semanticModel))));
+        }).onErrorResume(RuntimeException.class, failure -> fail(build, "INDEX_UNAVAILABLE"));
+    }
+
+    private Mono<List<Projection>> rebuildPage(Build build, Kind kind, boolean includePrivateBody) {
+        var scope = build.view().scope();
+        String from = kind == Kind.PRIVATE ? "arte_article_document" : "arte_article_delivery";
+        String publication = kind == Kind.PUBLIC ? " AND kind = 'PUBLICATION'" : "";
+        return workspaceState(scope, false).flatMap(state -> scopeSql(scope, "SELECT id FROM " + from + """
+                 WHERE tenant_id = :tenant AND workspace_id = :space AND id > :after
+                """ + publication + " ORDER BY id LIMIT :limit").bind("after", build.after()).bind("limit", BUILD_BATCH)
+                .mapValue(String.class).all().collectList()
+                .flatMapMany(Flux::fromIterable).concatMap(id -> {
+                    var work = new Work(scope, kind, id, 0, 0, 0);
+                    var readable = readable(state);
+                    return kind == Kind.PRIVATE ? privateProjection(work, readable, includePrivateBody) : publicProjection(work, readable);
+                }, 1).collectList());
+    }
+
+    private Mono<Void> checkpointPage(Build build, Kind kind, List<Projection> page, String semanticModel) {
+        var phase = page.size() == BUILD_BATCH ? kind.name() : kind == Kind.PRIVATE ? "PUBLIC" : "VERIFY";
+        var after = page.size() == BUILD_BATCH ? page.getLast().id() : "";
+        return transactions.required(() -> checkpoint(build, phase, after, page.size(), false).flatMap(changed ->
+                changed && semanticModel != null && kind == Kind.PRIVATE
+                        ? Flux.fromIterable(page).concatMap(value -> revisionProjections.semanticBackfill(
+                                new Target(value.scope(), value.id()), semanticModel, now()), 1).then() : Mono.empty()));
+    }
+
+    private Mono<Void> verify(ArticleSearchIndex index, Build build) {
+        var scope = build.view().scope();
+        return transactions.readOnly(() -> scopeSql(scope, """
+                SELECT resource_id FROM arte_article_search_work WHERE tenant_id = :tenant AND workspace_id = :space
+                    AND state = 'FAILED' LIMIT 1
+                """).mapValue(String.class).one().hasElement()).flatMap(failed -> {
+            if (failed) return fail(build, "LIVE_PROJECTION_FAILED");
+            return transactions.required(() -> unfinished(scope).flatMap(value -> value ? Mono.empty() : watermark(scope))).singleOptional()
+                    .flatMap(mark -> mark.isEmpty() ? transactions.required(() -> checkpoint(build, "VERIFY", "", 0, false)).then()
+                            : Mono.<Void>fromRunnable(() -> index.refresh(build.view().buildGeneration()))
+                                    .subscribeOn(Schedulers.boundedElastic()).then(Mono.defer(() -> publish(build, mark.get()))));
+        });
+    }
+
+    private Mono<Void> publish(Build build, BigDecimal before) {
+        var scope = build.view().scope();
+        return transactions.required(() -> workspaceState(scope, true)
+                .filter(state -> state.equals(WorkspaceStateEnum.ACTIVE.getValue()))
+                .flatMap(state -> scopeSql(scope, BUILD_COLUMNS + """
+                         WHERE tenant_id = :tenant AND workspace_id = :space FOR UPDATE
+                        """).map((row, metadata) -> build(row)).one())
+                .filter(current -> current.fence() == build.fence() && current.view().version() == build.view().version())
+                .flatMap(current -> unfinished(scope).flatMap(value -> value ? Mono.just(false) : watermark(scope)
+                                .map(after -> before.compareTo(after) == 0))
+                        .flatMap(quiet -> checkpoint(build, "VERIFY", "", 0, quiet)))).then();
+    }
+
+    private Mono<Boolean> unfinished(Scope scope) {
+        return scopeSql(scope, """
+                SELECT resource_id FROM arte_article_search_work WHERE tenant_id = :tenant AND workspace_id = :space
+                    AND state <> 'DONE' LIMIT 1 FOR UPDATE
+                """).mapValue(String.class).one().hasElement();
+    }
+
+    private Mono<BigDecimal> watermark(Scope scope) {
+        return scopeSql(scope, """
+                SELECT COALESCE(SUM(fencing), 0) FROM arte_article_search_work WHERE tenant_id = :tenant AND workspace_id = :space
+                """).mapValue(BigDecimal.class).one();
+    }
+
+    private Mono<Boolean> checkpoint(Build build, String phase, String after, int count, boolean publish) {
+        var now = now();
+        var update = buildSql(build, """
+                UPDATE arte_article_search_scope SET phase = :phase, after_id = :after, indexed_count = indexed_count + :count,
+                    attempts = 0, lease_until = NULL, run_at = :run, error_code = NULL, state = :state, version = version + :bump,
+                    active_generation = :active, build_generation = :building
+                """ + BUILD_FENCE + " AND lease_until > :now").bind("phase", phase).bind("after", after).bind("count", count)
+                .bind("run", phase.equals("VERIFY") && !publish ? now.plusSeconds(5) : now).bind("now", now)
+                .bind("state", publish ? "READY" : "BUILDING").bind("bump", publish ? 1 : 0)
+                .bind("active", publish ? build.view().buildGeneration() : build.view().activeGeneration());
+        return (publish ? update.bindNull("building", String.class) : update.bind("building", build.view().buildGeneration()))
+                .fetch().rowsUpdated().map(changed -> changed == 1);
+    }
+
+    private Mono<Void> fail(Build build, String code) {
+        boolean terminal = build.attempts() >= MAX_ATTEMPTS || List.of("WORKSPACE_NOT_ACTIVE", "LIVE_PROJECTION_FAILED").contains(code);
+        return transactions.required(() -> Mono.defer(() -> {
+            var now = now();
+            return buildSql(build, """
+                    UPDATE arte_article_search_scope SET state = :state, version = version + :bump, error_code = :error,
+                        run_at = :run, lease_until = NULL
+                    """ + BUILD_FENCE + " AND lease_until > :now").bind("state", terminal ? "FAILED" : "BUILDING")
+                    .bind("bump", terminal ? 1 : 0).bind("error", code).bind("run", retryAt(now, build.attempts()))
+                    .bind("now", now).then();
+        }));
+    }
+
+    private static Build build(Row row) {
+        var scope = new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class));
+        return new Build(R2dbcArticleRevisionProjections.rebuildRow(scope, row), row.get("after_id", String.class),
+                row.get("fencing", Long.class), row.get("attempts", Integer.class));
     }
 
     private Flux<Work> due(Instant now) {
@@ -139,12 +292,19 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
     }
 
     private Mono<Projection> projection(Work work, boolean includePrivateBody) {
-        return scopeSql(work.scope(), "SELECT state FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :space")
-                .mapValue(Integer.class).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(AUTHORITY_UNAVAILABLE)))
+        return workspaceState(work.scope(), false)
                 .flatMap(state -> {
-                    boolean readable = state.equals(WorkspaceStateEnum.ACTIVE.getValue()) || state.equals(WorkspaceStateEnum.ARCHIVED.getValue());
-                    return work.kind() == Kind.PRIVATE ? privateProjection(work, readable, includePrivateBody) : publicProjection(work, readable);
+                    return work.kind() == Kind.PRIVATE ? privateProjection(work, readable(state), includePrivateBody) : publicProjection(work, readable(state));
                 });
+    }
+
+    private Mono<Integer> workspaceState(Scope scope, boolean lock) {
+        return scopeSql(scope, "SELECT state FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :space" + (lock ? " FOR UPDATE" : ""))
+                .mapValue(Integer.class).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(AUTHORITY_UNAVAILABLE)));
+    }
+
+    private static boolean readable(Integer state) {
+        return state.equals(WorkspaceStateEnum.ACTIVE.getValue()) || state.equals(WorkspaceStateEnum.ARCHIVED.getValue());
     }
 
     private Mono<Projection> privateProjection(Work work, boolean readable, boolean includeBody) {
@@ -218,6 +378,10 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
     private DatabaseClient.GenericExecuteSpec workSql(Work work, String sql) {
         return scopeSql(work.scope(), sql).bind("kind", work.kind().name()).bind("id", work.id())
                 .bind("version", work.sourceVersion()).bind("fence", work.fence());
+    }
+
+    private DatabaseClient.GenericExecuteSpec buildSql(Build build, String sql) {
+        return scopeSql(build.view().scope(), sql).bind("version", build.view().version()).bind("fence", build.fence());
     }
 
     private DatabaseClient.GenericExecuteSpec scopeSql(Scope scope, String sql) {

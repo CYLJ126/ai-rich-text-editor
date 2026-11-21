@@ -174,6 +174,17 @@ final class R2dbcArticleRevisionProjections {
     }
 
     private Mono<Void> semantic(Target target, long version, Instant now) {
+        return semantic(target, version, now, null);
+    }
+
+    Mono<Void> semanticBackfill(Target target, String model, Instant now) {
+        return scoped(target, """
+                SELECT version FROM arte_article_document
+                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :article FOR UPDATE
+                """).mapValue(Long.class).one().flatMap(version -> semantic(target, version, now, model));
+    }
+
+    private Mono<Void> semantic(Target target, long version, Instant now, String model) {
         if (!semanticEnabled) return Mono.empty();
         var scheduledAt = now.plusSeconds(5);
         return database.sql("SELECT source_version FROM arte_article_semantic_work WHERE article_id = :article FOR UPDATE")
@@ -184,11 +195,16 @@ final class R2dbcArticleRevisionProjections {
                                 VALUES (:article, :tenant, :space, :version, 'PENDING', 0, 0, :now)
                                 """).bind("version", version).bind("now", scheduledAt).then();
                     }
-                    if (previous.get() >= version) return Mono.empty();
-                    return database.sql("""
+                    if (previous.get() > version || (previous.get() == version && model == null)) return Mono.empty();
+                    String staleModel = model == null ? "" : """
+                            OR (source_version = :version AND
+                            (state = 'FAILED' OR (state = 'DONE' AND (applied_model IS NULL OR applied_model <> :model))))
+                            """;
+                    var update = database.sql("""
                             UPDATE arte_article_semantic_work SET source_version = :version, state = 'PENDING', attempts = 0,
-                               lease_until = NULL, run_at = :now WHERE article_id = :article AND source_version < :version
-                            """).bind("article", target.articleId()).bind("version", version).bind("now", scheduledAt).then();
+                               lease_until = NULL, run_at = :now WHERE article_id = :article AND (source_version < :version
+                            """ + staleModel + ")").bind("article", target.articleId()).bind("version", version).bind("now", scheduledAt);
+                    return (model == null ? update : update.bind("model", model)).then();
                 });
     }
 

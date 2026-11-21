@@ -50,13 +50,15 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.WORKSPACE;
 public final class ArticleProjectionService {
 
     /**
-     * 从权威数据库领取增量索引工作并记录处理结果。
+     * 从权威数据库领取索引工作并提交增量及重建进度。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 10:42 ✾
      */
     public interface ReactiveWork {
         Mono<Void> poll(ArticleSearchIndex index, boolean includePrivateBody);
+
+        Mono<Void> rebuild(ArticleSearchIndex index, boolean includePrivateBody, String semanticModel);
     }
 
     private static final int BUILD_BATCH = 20;
@@ -144,7 +146,7 @@ public final class ArticleProjectionService {
         if (index == null) return Mono.empty();
         if (reactiveWork == null) return Mono.fromRunnable(this::poll).subscribeOn(Schedulers.boundedElastic()).then();
         return Mono.defer(() -> reactiveWork.poll(index, semantic == null))
-                .then(Mono.<Void>fromRunnable(this::pollBuilds).subscribeOn(Schedulers.boundedElastic()));
+                .then(Mono.defer(() -> reactiveWork.rebuild(index, semantic == null, semantic == null ? null : semantic.model().key())));
     }
 
     public void poll() {

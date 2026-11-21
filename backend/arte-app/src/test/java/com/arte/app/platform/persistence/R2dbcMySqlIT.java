@@ -1817,16 +1817,50 @@ class R2dbcMySqlIT {
                     .bind("id", publication).mapValue(String.class).one().block(DEADLINE));
             assertEquals(2L, db.sql("SELECT applied_version FROM arte_article_search_work WHERE resource_id = :id")
                     .bind("id", publication).mapValue(Long.class).one().block(DEADLINE));
+            verifyArticleProjectionRebuild(scope, article, worker, index, pollTime);
         } finally {
             db.sql("""
                             DELETE FROM arte_platform_resource_grant WHERE resource_key IN
                                 (SELECT resource_key FROM arte_platform_resource_access WHERE tenant_id = :tenant)
                             """).bind("tenant", scope.tenantId()).then()
                     .thenMany(Flux.fromIterable(List.of("arte_article_delivery_item", "arte_article_delivery", "arte_article_search_work", "arte_article_search_scope",
+                                    "arte_article_semantic_work",
                                     "arte_article_notice", "arte_platform_resource_access", "arte_article_location", "arte_article_revision", "arte_article_document"))
                             .concatMap(table -> db.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").bind("tenant", scope.tenantId()).then(), 1))
                     .then(purgeWorkspaceTenant(scope.tenantId(), subject)).block(FIXTURE_DEADLINE);
         }
+    }
+
+    private void verifyArticleProjectionRebuild(Scope scope, String article, com.arte.app.platform.article.R2dbcArticleProjectionWorker worker,
+                                                 ArticleSearchIndex index, Instant pollTime) {
+        String model = ContentDigests.sha256(RUN + "-projection-model");
+        worker.rebuild(index, false, model).block(FIXTURE_DEADLINE);
+        assertEquals("PUBLIC", scopeSql(scope, """
+                SELECT phase FROM arte_article_search_scope WHERE tenant_id = :tenant AND workspace_id = :workspace
+                """).mapValue(String.class).one().block(DEADLINE));
+        assertEquals("PENDING", db.sql("SELECT state FROM arte_article_semantic_work WHERE article_id = :id")
+                .bind("id", article).mapValue(String.class).one().block(DEADLINE));
+        worker.rebuild(index, false, model).block(FIXTURE_DEADLINE);
+        assertEquals("VERIFY", scopeSql(scope, """
+                SELECT phase FROM arte_article_search_scope WHERE tenant_id = :tenant AND workspace_id = :workspace
+                """).mapValue(String.class).one().block(DEADLINE));
+
+        var caughtUp = org.mockito.Mockito.mock(ArticleSearchIndex.class);
+        var confirm = new com.arte.app.platform.article.R2dbcArticleProjectionWorker(db, transactions,
+                Clock.fixed(pollTime.plusSeconds(6), ZoneOffset.UTC), true);
+        confirm.rebuild(caughtUp, false, model).block(FIXTURE_DEADLINE);
+        org.mockito.Mockito.verify(caughtUp, org.mockito.Mockito.never()).refresh(org.mockito.ArgumentMatchers.anyString());
+        confirm.poll(caughtUp, false).block(FIXTURE_DEADLINE);
+
+        var publish = new com.arte.app.platform.article.R2dbcArticleProjectionWorker(db, transactions,
+                Clock.fixed(pollTime.plusSeconds(12), ZoneOffset.UTC), true);
+        publish.rebuild(caughtUp, false, model).block(FIXTURE_DEADLINE);
+        org.mockito.Mockito.verify(caughtUp).refresh("next");
+        assertEquals(List.of("next", "READY", "2"), scopeSql(scope, """
+                SELECT active_generation, state, version FROM arte_article_search_scope
+                WHERE tenant_id = :tenant AND workspace_id = :workspace AND build_generation IS NULL
+                """).map((row, metadata) -> List.of(row.get("active_generation", String.class), row.get("state", String.class),
+                Long.toString(row.get("version", Long.class)))).one().block(DEADLINE));
     }
 
     @Test
