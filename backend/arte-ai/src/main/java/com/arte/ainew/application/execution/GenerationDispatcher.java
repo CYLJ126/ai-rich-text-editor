@@ -81,12 +81,18 @@ public final class GenerationDispatcher {
     private final Clock clock;
     private final LiveTextNotifier liveTextNotifier;
     private ToolChatRunStore toolChats;
+    private DispatchPreparationStore runDispatch;
 
     /**
      * 装配时注入；普通聊天不读取 Run。工具生成缺少该权威存储时拒绝。
      */
     public GenerationDispatcher toolChats(ToolChatRunStore runs) {
         this.toolChats = Objects.requireNonNull(runs);
+        return this;
+    }
+
+    public GenerationDispatcher runDispatch(DispatchPreparationStore store) {
+        this.runDispatch = Objects.requireNonNull(store);
         return this;
     }
 
@@ -274,10 +280,17 @@ public final class GenerationDispatcher {
                         ? rejectBeforeAttempt(invocation, error).then(Mono.empty()) : Mono.error(error))
                 .doOnNext(prepared -> timing.mark("PREFLIGHT_READY"))
                 .flatMap(prepared -> withPermit(invocation, message, prepared, () -> {
+                    if (prepared.request().context().parentExecutionId() != null && attempts instanceof ExecutionAttemptStore.ReactiveDispatch) {
+                        if (runDispatch == null || !prepared.permit().supportsReactiveDispatch())
+                            return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
+                        return startAtomically(invocation, message, prepared, timing,
+                                command -> runDispatch.prepareGenerationDispatch(command, () -> requireDispatchReactive(prepared)));
+                    }
                     // 自定义预算/Outbox 包装器仍走独立端口，避免绕过其校验或故障恢复行为。
                     if (executionStore instanceof DispatchPreparationStore atomic
                             && budgetService == executionStore && executionOutboxStore == executionStore)
-                        return startAtomically(invocation, message, prepared, timing, atomic);
+                        return startAtomically(invocation, message, prepared, timing,
+                                command -> atomic.prepareDispatch(command, () -> requireDispatch(prepared)));
                     return executionOutboxStore.validateClaim(message).flatMap(GenerationDispatcher::applied)
                             .then(invocation.activeAttemptId() == null ? Mono.just(1)
                                     : lookups.findAttempt(message.owner(), message.invocationId(), invocation.activeAttemptId())
@@ -290,7 +303,7 @@ public final class GenerationDispatcher {
     }
 
     private Mono<Void> startAtomically(Invocation invocation, OutboxMessage message, Prepared prepared, InvocationTiming timing,
-                                       DispatchPreparationStore store) {
+                                       Function<DispatchPreparationStore.Command, Mono<StoreOutcome<DispatchPreparationStore.PreparedDispatch>>> prepare) {
         var amount = GenerationPricing.amount(prepared.rate(), prepared.snapshot().budget().maxInputTokens(),
                 prepared.request().input().options().maxOutputTokens());
         return (invocation.activeAttemptId() == null ? Mono.just(1)
@@ -303,7 +316,7 @@ public final class GenerationDispatcher {
                     DispatchPreparationStore.Command command = new DispatchPreparationStore.Command(version(invocation), message,
                             CanonicalJson.key(message.invocationId(), "attempt-" + number), newAiExecutionProperties.attemptLease(),
                             new DispatchPreparationStore.Charge(amount, prepared.binding().rate(), newAiExecutionProperties.reservationRetention()));
-                    return store.prepareDispatch(command, () -> requireDispatch(prepared))
+                    return prepare.apply(command)
                             .doOnNext(result -> {
                                 if (result.successful()) timing.mark("DISPATCH_PREPARATION_COMMITTED", started, 0);
                             });
@@ -321,6 +334,12 @@ public final class GenerationDispatcher {
         prepared.permit().requireInCurrentTransaction(prepared.request());
         admissionAuthorization.resourceContexts().requireInCurrentTransaction(prepared.snapshot().sources().stream()
                 .map(source -> source.resource()).toList(), Purpose.DISPATCH, prepared.request().context());
+    }
+
+    private Mono<Void> requireDispatchReactive(Prepared prepared) {
+        return prepared.permit().requireInReactiveTransaction(prepared.request())
+                .then(admissionAuthorization.resourceContexts().requireInReactiveTransaction(prepared.snapshot().sources().stream()
+                        .map(source -> source.resource()).toList(), Purpose.DISPATCH, prepared.request().context()));
     }
 
     private Mono<Void> deferred(Invocation invocation, Duration delay) {
@@ -535,9 +554,7 @@ public final class GenerationDispatcher {
         private Mono<StoreOutcome<Attempt>> markDispatch(ExecutionCommands.Guard guard) {
             var command = new ExecutionCommands.Dispatch(guard, CanonicalJson.key(claimed.attemptId(), "remote-request"));
             if (attempts instanceof ExecutionAttemptStore.ReactiveDispatch reactive && prepared.permit().supportsReactiveDispatch()) {
-                return reactive.markGenerationDispatch(command, () -> prepared.permit().requireInReactiveTransaction(prepared.request())
-                        .then(admissionAuthorization.resourceContexts().requireInReactiveTransaction(prepared.snapshot().sources().stream()
-                                .map(source -> source.resource()).toList(), Purpose.DISPATCH, prepared.request().context())));
+                return reactive.markGenerationDispatch(command, () -> requireDispatchReactive(prepared));
             }
             return executionStore.markDispatch(command, () -> requireDispatch(prepared));
         }

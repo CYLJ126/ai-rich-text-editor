@@ -73,7 +73,10 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
     @Override
     public Mono<StoreOutcome<Attempt>> createAttempt(CreateAttempt command) {
         return transactions.required(() -> budgets.lockInvocation(command.invocation().owner(), command.invocation().invocationId())
-                        .flatMap(fact -> verifyGeneration(command, fact).flatMap(at -> start(command, fact, at))))
+                        .flatMap(fact -> {
+                            require(fact.invocation().request().context().parentExecutionId() == null, INVALID_STATE);
+                            return verifyGeneration(command, fact).flatMap(at -> start(command, fact, at));
+                        }))
                 .map(started -> StoreOutcome.applied(started.attempt()))
                 .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
@@ -282,9 +285,9 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
         ContractChecks.require(backoff != null && !backoff.isNegative() && backoff.compareTo(Duration.ofMinutes(1)) <= 0, "Invalid retry backoff");
     }
 
-    private Mono<Instant> verifyGeneration(CreateAttempt command, ExecutionFact fact) {
+    Mono<Instant> verifyGeneration(CreateAttempt command, ExecutionFact fact) {
         var invocation = fact.invocation();
-        require(invocation.request().kind() == CapabilityDescriptor.Kind.GENERATION && invocation.request().context().parentExecutionId() == null
+        require(invocation.request().kind() == CapabilityDescriptor.Kind.GENERATION
                 && !invocation.state().terminal() && invocation.state() != Invocation.State.WAITING_APPROVAL, INVALID_STATE);
         require(invocation.version() == command.invocation().expectedVersion(), VERSION_CONFLICT);
         return requireQueueDeadline(fact).then(cancelled(fact))

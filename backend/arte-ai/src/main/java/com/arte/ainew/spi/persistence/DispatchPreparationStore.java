@@ -9,6 +9,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * 执行派发前的原子存储边界
@@ -171,5 +172,10 @@ public interface DispatchPreparationStore {
      */
     default Mono<StoreOutcome<PreparedDispatch>> prepareDispatch(Command command, Runnable authorization) {
         return Mono.error(new UnsupportedOperationException("Atomic dispatch authorization is required"));
+    }
+
+    /** 在派发事务中复核模型子调用的权限、父 Run 和预算。 */
+    default Mono<StoreOutcome<PreparedDispatch>> prepareGenerationDispatch(Command command, Supplier<Mono<Void>> authorization) {
+        return Mono.error(new UnsupportedOperationException("Reactive model dispatch preparation is unavailable"));
     }
 }

@@ -11,6 +11,7 @@ import com.arte.ainew.pojo.execution.ExecutionCommands;
 import com.arte.ainew.pojo.execution.GatewayCall;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.tool.ToolApproval;
 import com.arte.ainew.pojo.tool.ToolChatBudget;
 import com.arte.ainew.pojo.tool.ToolChatBudgetPlan;
@@ -36,6 +37,7 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.serialization.CanonicalJson.key;
@@ -43,7 +45,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 
 /**
- * 在同一响应式事务内准备工具的执行尝试、调用账户与父 Run 报价预留以及派发标记。
+ * 在同一响应式事务内准备工具及 Run 子模型的执行尝试、预算预留与派发标记。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/19 18:21 ✾
@@ -81,6 +83,23 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                         failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 
+    @Override
+    public Mono<StoreOutcome<PreparedDispatch>> prepareGenerationDispatch(Command command, Supplier<Mono<Void>> authorization) {
+        Objects.requireNonNull(authorization, "authorization");
+        var expected = command.invocation();
+        return transactions.required(() -> Mono.defer(authorization)
+                        .then(budgets.lockInvocation(expected.owner(), expected.invocationId()))
+                        .flatMap(fact -> {
+                            var request = fact.invocation().request();
+                            require(fact.invocation().version() == expected.expectedVersion(), VERSION_CONFLICT);
+                            require(request.kind() == CapabilityDescriptor.Kind.GENERATION && request.context().parentExecutionId() != null
+                                    && command.billingPlan() instanceof Charge, INVALID_STATE);
+                            return validateClaim(command).then(Mono.defer(() -> lockRun(fact.invocation(), command.billingPlan(), null)))
+                                    .flatMap(balances -> prepare(command, fact, balances));
+                        }))
+                .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
+    }
+
     private Mono<StoreOutcome<PreparedDispatch>> prepare(Command command, R2dbcBudgetSettlementService.ExecutionFact fact) {
         var invocation = fact.invocation();
         require(invocation.version() == command.invocation().expectedVersion(), VERSION_CONFLICT);
@@ -94,18 +113,20 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
         var invocation = fact.invocation();
         var billing = command.billingPlan();
         boolean free = billing instanceof Free;
+        boolean tool = invocation.request().kind() == CapabilityDescriptor.Kind.TOOL;
         String budgetRef = invocation.request().context().budgetRef();
+        var create = new ExecutionCommands.CreateAttempt(command.invocation(), command.attemptId(),
+                command.claim().workerId(), command.attemptLease());
         return Mono.defer(() -> {
                     if (free) {
                         require(budgetRef == null, INVALID_STATE);
                         return Mono.empty();
                     }
                     require(budgetRef != null, NOT_FOUND);
-                    return requirePaidQuote(command, fact);
+                    return tool ? requirePaidQuote(command, fact) : Mono.empty();
                 })
-                .then(Mono.defer(() -> verifyStart(command, fact)))
-                .flatMap(at -> attempts.start(new ExecutionCommands.CreateAttempt(command.invocation(), command.attemptId(),
-                        command.claim().workerId(), command.attemptLease()), fact, at))
+                .then(Mono.defer(() -> tool ? verifyStart(command, fact) : attempts.verifyGeneration(create, fact)))
+                .flatMap(at -> attempts.start(create, fact, at))
                 .flatMap(running -> {
                     if (free) return markDispatch(command, running, null);
                     var attempt = running.attempt();
@@ -136,6 +157,10 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
         var price = snapshot.binding().tool().tool().price();
         BillingPlan billing = price == null ? new Free() : new Charge(price.perCall(), price.rate(), java.time.Duration.ofHours(1));
         return lockRun(invocation, billing, snapshot).then();
+    }
+
+    Mono<Void> requireRunGenerationAdmission(Invocation invocation) {
+        return lockRun(invocation, null, null).then();
     }
 
     private Mono<List<ToolChatBudget>> lockRun(Invocation invocation, BillingPlan billing, ToolExecutionSnapshot admission) {
@@ -195,18 +220,23 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                 }).one().switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
                 .doOnNext(step -> {
                     require(step.runId().equals(root.runId()) && step.childExecutionId().equals(executionId)
-                            && step.roundIndex() == root.checkpoint().roundIndex()
-                            && (root.checkpoint().phase() == ToolChatRun.Phase.WAITING_TOOLS || root.checkpoint().phase() == ToolChatRun.Phase.WAITING_APPROVAL)
-                            && step.input() instanceof ToolChatStep.Tool && input.input() instanceof ToolInvocation, INVALID_STATE);
+                            && step.roundIndex() == root.checkpoint().roundIndex(), INVALID_STATE);
                     ToolChatBudgetPlan.Selection selection;
                     try {
                         selection = parent.snapshot().budgetPlan().selection(input.binding());
                     } catch (IllegalArgumentException missing) {
                         throw rejected(INVALID_STATE);
                     }
+                    var mode = billing == null ? BillingMode.CHARGE : billing.mode();
                     require(selection.capability().equals(input.capability()) && selection.kind() == input.kind()
-                            && selection.mode() == billing.mode()
+                            && selection.mode() == mode
                             && Objects.equals(selection.budgetRef(), input.context().budgetRef()), INVALID_STATE);
+                    if (input.kind() == CapabilityDescriptor.Kind.GENERATION) {
+                        requireModelStep(invocation, parent, step, selection, billing);
+                        return;
+                    }
+                    require((root.checkpoint().phase() == ToolChatRun.Phase.WAITING_TOOLS || root.checkpoint().phase() == ToolChatRun.Phase.WAITING_APPROVAL)
+                            && step.input() instanceof ToolChatStep.Tool && input.input() instanceof ToolInvocation, INVALID_STATE);
                     if (billing instanceof Charge charge) {
                         require(selection.toolPrice() != null && selection.rate().equals(charge.rate())
                                 && selection.toolPrice().perCall().equals(charge.amount()), INVALID_STATE);
@@ -216,6 +246,20 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                     require(call.callId().equals(actual.callId()) && call.tool().equals(actual.tool())
                             && call.arguments().equals(actual.arguments()), INVALID_STATE);
                 }).then();
+    }
+
+    private static void requireModelStep(Invocation invocation, ParentRun parent, ToolChatStep step,
+                                         ToolChatBudgetPlan.Selection selection, BillingPlan billing) {
+        require(parent.run().checkpoint().phase() == ToolChatRun.Phase.WAITING_MODEL
+                && step.input() instanceof ToolChatStep.Model && invocation.request().input() instanceof GenerationRequest, INVALID_STATE);
+        var snapshot = ((ToolChatStep.Model) step.input()).context();
+        var request = (GenerationRequest) invocation.request().input();
+        require(Objects.equals(invocation.contextSnapshotId(), snapshot.snapshotId()) && request.messages().equals(snapshot.messages())
+                && request.options().equals(parent.snapshot().generation()) && request.tools().equals(parent.snapshot().tools().descriptions()), INVALID_STATE);
+        if (billing instanceof Charge charge) {
+            require(charge.rate().equals(selection.rate()), RATE_MISMATCH);
+            require(charge.amount().equals(selection.price().quote(snapshot.budget().maxInputTokens(), request.options().maxOutputTokens())), INVALID_STATE);
+        }
     }
 
     private Mono<Void> requirePaidQuote(Command command, R2dbcBudgetSettlementService.ExecutionFact fact) {

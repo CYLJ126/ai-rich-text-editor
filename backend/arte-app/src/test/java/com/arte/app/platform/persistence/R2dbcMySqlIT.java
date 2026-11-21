@@ -10504,7 +10504,8 @@ class R2dbcMySqlIT {
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, newAiExecutionProperties());
         var snapshots = new R2dbcContextSnapshotStore(db, transactions, codec);
-        var admission = new R2dbcGenerationAdmissionStore(db, transactions, codec, snapshots, budget, outbox, new LocalDispatchNotifier(), true);
+        var admission = new R2dbcGenerationAdmissionStore(db, transactions, codec, snapshots, budget, outbox, new LocalDispatchNotifier(), true,
+                new StaticListableBeanFactory().getBeanProvider(R2dbcToolDispatchPreparation.class));
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var tickets = new com.arte.app.platform.ai.R2dbcPreparedActionTicketStore(db, transactions, codec, clock);
         var configurations = new com.arte.app.platform.ai.R2dbcActionConfigurationStore(db, transactions);
@@ -10586,7 +10587,7 @@ class R2dbcMySqlIT {
         var dispatch = new LocalDispatchNotifier();
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, newAiExecutionProperties());
         var store = new R2dbcGenerationAdmissionStore(db, transactions, codec, new R2dbcContextSnapshotStore(db, transactions, codec),
-                budget, outbox, dispatch, true);
+                budget, outbox, dispatch, true, new StaticListableBeanFactory().getBeanProvider(R2dbcToolDispatchPreparation.class));
         var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budget);
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
@@ -13683,7 +13684,15 @@ class R2dbcMySqlIT {
         var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, java.util.Optional.of(outbox), true);
         var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         var conversation = new Conversation(conversationId, owner, "Run 聊天", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
-        var snapshot = newToolRunInput(id, owner, now);
+        var fixture = newToolRunInput(id, owner, now);
+        var modelSelection = fixture.budgetPlan().selection(fixture.model().definition());
+        var unit = new Money(BigDecimal.ONE, modelSelection.price().inputPerMillion().currency());
+        var paidModel = new ToolChatBudgetPlan.Selection(modelSelection.binding(), modelSelection.capability(), modelSelection.kind(),
+                modelSelection.mode(), modelSelection.budgetRef(), modelSelection.rate(), new ToolChatBudgetPlan.ModelPrice(unit, unit));
+        var budgetPlan = new ToolChatBudgetPlan(fixture.budgetPlan().limits(), fixture.budgetPlan().selections().stream()
+                .map(selection -> selection.equals(modelSelection) ? paidModel : selection).toList());
+        var snapshot = new ToolChatRunSnapshot(fixture.context(), fixture.initialContext(), fixture.model(), fixture.generation(), fixture.tools(),
+                fixture.limits(), fixture.receivedAt(), budgetPlan);
         var turn = Turn.typed(turnId, conversationId, 1, null, null, snapshot.initialContext().messages().getLast(),
                 List.of(com.arte.ainew.pojo.conversation.AnswerCandidate.run(id)), null, 0, now, now);
         var actor = snapshot.context();
@@ -13727,9 +13736,21 @@ class R2dbcMySqlIT {
                     runs.acceptReactive(snapshot, ignored -> transactions.requireWritable()).block(FIXTURE_DEADLINE).code());
             verifyNativeToolRunCheckpoint(runs, codec, snapshot, owner, id, turnKey, conversationKey, child, plan, succeeds);
         } finally {
-            db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id").bind("id", runKey).then().then(clearToolRun(id))
-                    .then(db.sql("DELETE FROM arte_ai_result WHERE invocation_key = :id").bind("id", CanonicalJson.key(child)).then())
-                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", CanonicalJson.key(child)).then())
+            String childKey = CanonicalJson.key(child);
+            String reservationKey = CanonicalJson.key(CanonicalJson.key(child + "-attempt", "reservation"));
+            String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+            db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key IN (:ids)").bind("ids", List.of(runKey, childKey)).then().then(clearToolRun(id))
+                    .then(db.sql("DELETE FROM arte_ai_settlement WHERE reservation_key = :id").bind("id", reservationKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_reservation WHERE invocation_key = :id").bind("id", childKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_result WHERE invocation_key = :id").bind("id", childKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_operation WHERE invocation_key = :id").bind("id", childKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_event WHERE invocation_key = :id").bind("id", childKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key = :id").bind("id", childKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_acceptance WHERE invocation_key = :id").bind("id", childKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key = :id").bind("id", childKey).then())
+                    .then(db.sql("DELETE FROM arte_ai_context_snapshot WHERE id_key = :id")
+                            .bind("id", CanonicalJson.key(ownerKey, snapshot.initialContext().snapshotId())).then())
+                    .then(db.sql("DELETE FROM arte_ai_account WHERE id_key = :id").bind("id", CanonicalJson.key(paidModel.budgetRef())).then())
                     .then(db.sql("DELETE FROM arte_ai_chat_command WHERE command_key = :id").bind("id", commandKey).then())
                     .then(db.sql("DELETE FROM arte_ai_turn WHERE id_key = :id").bind("id", turnKey).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation_message_fact WHERE conversation_key = :id").bind("id", conversationKey).then())
@@ -13754,10 +13775,9 @@ class R2dbcMySqlIT {
         assertEquals(scheduled.value().steps(), runs.steps(owner, id).block(DEADLINE));
         assertEquals(StoreOutcome.replayed(scheduled.value()), runs.advanceReactive(schedule, ignored -> transactions.requireWritable()).block(DEADLINE));
 
-        ResultRef result = null;
-        if (succeeds) result = seedFinalToolRunModel(codec, snapshot, owner, child);
-        else assertEquals(StoreOutcome.Code.APPLIED, runs.cancelReactive(owner, id, id + "-cancel", ignored -> transactions.requireWritable())
+        if (!succeeds) assertEquals(StoreOutcome.Code.APPLIED, runs.cancelReactive(owner, id, id + "-cancel", ignored -> transactions.requireWritable())
                 .block(FIXTURE_DEADLINE).code());
+        ResultRef result = verifyNativeToolRunModel(runs, codec, snapshot, owner, child, succeeds);
 
         if (!succeeds) {
             var probeLease = runs.claim(id + "-probe", 32, duration).block(FIXTURE_DEADLINE).stream()
@@ -13787,6 +13807,89 @@ class R2dbcMySqlIT {
                 """).bind("id", conversationKey).mapValue(Long.class).one().block(DEADLINE));
         assertEquals(3L, countOrganizationRows("arte_ai_outbox", "invocation_key", CanonicalJson.key(id)));
         assertEquals(List.of(2L, 3L), runs.events(owner, id, 1, 3).block(DEADLINE).stream().map(ToolChatRunEvent::sequence).toList());
+    }
+
+    private ResultRef verifyNativeToolRunModel(R2dbcToolChatRunStore runs, JacksonExecutionRecordCodec codec, ToolChatRunSnapshot frozen,
+                                               ExecutionOwner owner, String child, boolean activeRun) {
+        var properties = newAiExecutionProperties();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
+        var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budgets, properties);
+        var dispatch = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, properties);
+        var beans = new StaticListableBeanFactory(Map.of("runDispatch", dispatch));
+        var snapshots = new R2dbcContextSnapshotStore(db, transactions, codec);
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
+        var admission = new R2dbcGenerationAdmissionStore(db, transactions, codec, snapshots, budgets, outbox, new LocalDispatchNotifier(), true,
+                beans.getBeanProvider(R2dbcToolDispatchPreparation.class));
+        var results = new R2dbcExecutionResultStore(db, transactions, codec, budgets);
+        var completions = new R2dbcExecutionCompletionStore(db, transactions, codec, budgets, attempts, outbox, results,
+                beans.getBeanProvider(R2dbcToolOutcomeRegistration.class));
+        var parent = frozen.context();
+        var binding = frozen.model();
+        var price = frozen.budgetPlan().selection(binding.definition());
+        var context = new ExecutionContext(child, parent.traceId(), parent.authorization(), parent.deadline(), parent.executionId(),
+                price.budgetRef(), parent.releaseRef(), child + "-admit");
+        var snapshot = frozen.initialContext();
+        var generation = new GenerationRequest(snapshot.messages(), frozen.generation(), frozen.tools().descriptions(), new GenerationRequest.TextOutput());
+        var request = new InvocationRequest<>(binding.capability().definition(), binding.definition(), CapabilityDescriptor.Kind.GENERATION,
+                generation, new ExecutionOptions(parent.deadline(), 1, 4096, frozen.limits().maxToolCalls(), frozen.limits().maxConcurrentTools()), context);
+        var candidate = new Invocation(request, CanonicalJson.key(child, "request"), null, snapshot.snapshotId(), null,
+                Invocation.State.ACCEPTED, 0, null, null, null, frozen.receivedAt(), frozen.receivedAt());
+        var write = new ExecutionCommands.Accept(candidate, null, new DispatchPlan(OutboxMessage.WorkClass.GENERATION, "fixture-provider"));
+        var accepted = admission.accept(write, snapshot, transactions::requireWritable).block(DEADLINE);
+        if (!activeRun) {
+            assertEquals(StoreOutcome.Code.INVALID_STATE, accepted.code());
+            assertNull(admission.findAccepted(owner, request.capability().id(), context.idempotencyKey()).block(DEADLINE));
+            assertNull(reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
+            assertEquals(0, countOrganizationRows("arte_ai_outbox", "invocation_key", CanonicalJson.key(child)));
+            return null;
+        }
+        assertEquals(StoreOutcome.Code.APPLIED, accepted.code());
+        assertEquals(StoreOutcome.replayed(accepted.value()), admission.accept(write, snapshot, transactions::requireWritable).block(DEADLINE));
+        assertEquals(snapshot, reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        var limit = frozen.budgetPlan().limits().getFirst();
+        var zero = new Money(BigDecimal.ZERO, limit.currency());
+        var account = new BudgetCommands.Account(price.budgetRef(), owner, limit, zero, zero, price.rate(), 0);
+        db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :payload)")
+                .bind("id", CanonicalJson.key(price.budgetRef())).bind("owner", ownerKey).bind("payload", codec.encode(account)).then().block(DEADLINE);
+        var claim = outbox.claim(OutboxMessage.Kind.DISPATCH, child + "-worker", Duration.ofMinutes(1), 32).block(FIXTURE_DEADLINE).stream()
+                .filter(item -> item.invocationId().equals(child)).findFirst().orElseThrow();
+        var expected = new ExecutionCommands.Version(owner, child, accepted.value().version());
+        var quote = price.price().quote(snapshot.budget().maxInputTokens(), generation.options().maxOutputTokens());
+        var start = new DispatchPreparationStore.Command(expected, claim, child + "-attempt", Duration.ofMinutes(1), quote, price.rate(), Duration.ofMinutes(5));
+        assertThrows(AccessDeniedException.class, () -> dispatch.prepareGenerationDispatch(start,
+                () -> Mono.error(new AccessDeniedException("fixture permission revoked"))).block(DEADLINE));
+        var incorrect = new DispatchPreparationStore.Command(expected, claim, start.attemptId(), start.attemptLease(), zero, price.rate(), start.retention());
+        assertEquals(StoreOutcome.Code.INVALID_STATE, dispatch.prepareGenerationDispatch(incorrect, transactions::requireWritable).block(DEADLINE).code());
+        assertEquals(account, budgets.account(owner, price.budgetRef()).block(DEADLINE));
+        assertEquals(0L, countOrganizationRows("arte_ai_attempt", "invocation_key", CanonicalJson.key(child)));
+        var prepared = dispatch.prepareGenerationDispatch(start, transactions::requireWritable).block(DEADLINE).value();
+        assertTrue(prepared.ready());
+        assertEquals(Attempt.Dispatch.MAY_HAVE_EXECUTED, prepared.attempt().dispatch());
+        assertEquals(quote, budgets.account(owner, price.budgetRef()).block(DEADLINE).held());
+        assertEquals(quote, runs.budgets(owner, parent.executionId()).block(DEADLINE).getFirst().held());
+        assertEquals(StoreOutcome.Code.VERSION_CONFLICT, dispatch.prepareGenerationDispatch(start, transactions::requireWritable).block(DEADLINE).code());
+
+        var usage = new Usage(Usage.Basis.PROVIDER_REPORTED, 10L, 5L, 15L);
+        var message = new ChatMessage(child + "-answer", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text("Complete answer")), List.of(), null);
+        var model = new ModelResult(child, new ModelResult.ModelIdentity("fixture-provider", "fixture-model", null), List.of(message),
+                ModelResult.FinishReason.STOP, true, null, usage, List.of());
+        var result = results.put(owner, child, prepared.attempt().attemptId(), "generation-result", new InvocationResult.Generation(model))
+                .block(DEADLINE).value();
+        var guard = ExecutionCommands.Guard.from(owner, prepared.invocation(), prepared.attempt());
+        var terminal = new ExecutionPayload.Terminal(Invocation.State.SUCCEEDED, result, null);
+        var complete = new ExecutionCommands.Complete(guard, child + "-completed", terminal, usage, null);
+        var completed = completions.commitCompletion(complete).block(DEADLINE).value();
+        var settlement = new BudgetSettlement(child + "-bill", prepared.attempt().budgetReservationId(), BudgetSettlement.State.SETTLED,
+                usage, price.price().quote(10, 5), completed.updatedAt());
+        var settle = new BudgetCommands.Settle(owner, 0, settlement, BudgetCommands.Evidence.PROVIDER_BILL, child + "-provider-usage");
+        assertEquals(StoreOutcome.Code.APPLIED, budgets.settle(settle).block(DEADLINE).code());
+        assertEquals(StoreOutcome.Code.REPLAYED, budgets.settle(settle).block(DEADLINE).code());
+        assertEquals(settlement.charge(), runs.budgets(owner, parent.executionId()).block(DEADLINE).getFirst().charged());
+        assertEquals(zero, runs.budgets(owner, parent.executionId()).block(DEADLINE).getFirst().held());
+        assertEquals(settlement.charge(), budgets.account(owner, price.budgetRef()).block(DEADLINE).charged());
+        return result;
     }
 
     private ResultRef seedFinalToolRunModel(JacksonExecutionRecordCodec codec, ToolChatRunSnapshot frozen, ExecutionOwner owner, String child) {

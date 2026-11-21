@@ -245,14 +245,13 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
         var request = invocation.request();
         var context = request.context();
         var refs = snapshot.sources().stream().map(SourceRef::resource).toList();
-        if (reactiveAdmission != null && permit.supportsReactiveAdmission() && (claim == null || claim.reactive() != null)
-                && context.parentExecutionId() == null) {
+        if (reactiveAdmission != null && permit.supportsReactiveAdmission() && (claim == null || claim.reactive() != null)) {
             java.util.function.Supplier<Mono<Void>> authority = () -> permit.requireInReactiveTransaction(request)
                     .then(admissionAuthorization.resourceContexts().requireInReactiveTransaction(refs, Purpose.ADMISSION, context));
             return claim == null ? reactiveAdmission.accept(command, snapshot, authority)
                     : reactiveAdmission.acceptPrepared(command, snapshot, authority, claim.reactive());
         }
-        if (claim != null && claim.reactive() != null) {
+        if ((reactiveAdmission != null && context.parentExecutionId() != null) || (claim != null && claim.reactive() != null)) {
             return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
         }
         if (refs.isEmpty()) {

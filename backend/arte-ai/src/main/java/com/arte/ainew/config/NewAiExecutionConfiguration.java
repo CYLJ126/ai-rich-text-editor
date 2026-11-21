@@ -27,6 +27,7 @@ import com.arte.ainew.spi.persistence.ExecutionAttemptStore;
 import com.arte.ainew.spi.persistence.ExecutionCompletionStore;
 import com.arte.ainew.spi.persistence.ExecutionEventStore;
 import com.arte.ainew.spi.persistence.ContextSnapshotReader;
+import com.arte.ainew.spi.persistence.DispatchPreparationStore;
 import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
 import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
@@ -89,12 +90,17 @@ public class NewAiExecutionConfiguration {
                                     ContextSnapshotReader snapshots, ExecutionResultStore results, BudgetService budgets, ModelGateway gateway,
                                     NewAiProperties admission, NewAiExecutionProperties execution, @Qualifier("newAiClock") Clock clock,
                                     LiveTextNotifier liveText, ObjectProvider<com.arte.ainew.spi.persistence.ToolChatRunStore> runs,
-                                    AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard) {
+                                    ObjectProvider<DispatchPreparationStore> preparations, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard) {
         var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, executions, events, outbox, snapshots, results,
                 budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups)
                 .executionAttempts(attempts).executionCompletions(completions);
         var store = runs.getIfAvailable();
-        return store == null ? dispatcher : dispatcher.toolChats(store);
+        if (store != null) {
+            dispatcher.toolChats(store);
+            var preparation = preparations.getIfAvailable();
+            if (preparation != null) dispatcher.runDispatch(preparation);
+        }
+        return dispatcher;
     }
 
     @Bean("newAiInvocationCoordinator")

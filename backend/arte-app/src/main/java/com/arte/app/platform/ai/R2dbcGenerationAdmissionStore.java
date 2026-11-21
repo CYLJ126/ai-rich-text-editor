@@ -17,6 +17,7 @@ import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -52,11 +53,13 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
     private final R2dbcExecutionOutboxStore outbox;
     private final LocalDispatchNotifier dispatch;
     private final R2dbcConversationAdmission conversations;
+    private final ObjectProvider<R2dbcToolDispatchPreparation> runDispatch;
 
     public R2dbcGenerationAdmissionStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                          R2dbcContextSnapshotStore snapshots, R2dbcBudgetSettlementService execution,
                                          R2dbcExecutionOutboxStore outbox, LocalDispatchNotifier dispatch,
-                                         @Value("${arte.ai-new-chat-command.gate-enabled:false}") boolean commandGateEnabled) {
+                                         @Value("${arte.ai-new-chat-command.gate-enabled:false}") boolean commandGateEnabled,
+                                         ObjectProvider<R2dbcToolDispatchPreparation> runDispatch) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;
@@ -65,6 +68,7 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
         this.outbox = outbox;
         this.dispatch = dispatch;
         this.conversations = new R2dbcConversationAdmission(database, codec, execution, outbox, commandGateEnabled);
+        this.runDispatch = runDispatch;
     }
 
     @Override
@@ -96,7 +100,7 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
         String idempotency = key(context.idempotencyKey());
         return transactions.required(() -> Mono.defer(() -> {
             require(request.kind() == CapabilityDescriptor.Kind.GENERATION && request.input() instanceof GenerationRequest
-                    && context.parentExecutionId() == null && (candidate.conversation() != null || candidate.replacesInvocationId() == null),
+                    && (candidate.conversation() != null || candidate.replacesInvocationId() == null),
                     INVALID_STATE);
             var generation = (GenerationRequest) request.input();
             require(snapshot != null && snapshot.snapshotId().equals(candidate.contextSnapshotId())
@@ -105,6 +109,10 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
             if (claim != null) {
                 require(candidate.conversation() == null && snapshot.preparedAction().equals(generation.action())
                         && !snapshot.sources().isEmpty() && generation.tools().isEmpty(), INVALID_STATE);
+            }
+            if (context.parentExecutionId() != null) {
+                require(candidate.conversation() == null && claim == null && generation.action() == null
+                        && generation.sources().isEmpty(), INVALID_STATE);
             }
             return Mono.defer(authorization).then(outbox.lockKey(key("acceptance", scope, idempotency)))
                     .then(accepted(owner, request.capability().id(), context.idempotencyKey(), true)
@@ -141,9 +149,17 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
                                             """).bind("scope", scope).bind("key", idempotency).bind("digest", invocation.requestDigest()).bind("invocation", id)))
                                     .then(execution.appendEvent(owner, new ExecutionFact(invocation, 0, 0, 0, 0), null,
                                             new ExecutionPayload.Status(Invocation.State.ACCEPTED), "status", Mono.just(now)))
+                                    .then(Mono.defer(() -> requireCurrentRun(invocation)))
                                     .then(outbox.insertGenerationDispatch(invocation, command.dispatchPlan()))
                                     .then(notifyDispatch()).thenReturn(StoreOutcome.applied(invocation));
                         }));
+    }
+
+    private Mono<Void> requireCurrentRun(Invocation invocation) {
+        if (invocation.request().context().parentExecutionId() == null) return Mono.empty();
+        var preparation = runDispatch.getIfAvailable();
+        require(preparation != null, INVALID_STATE);
+        return preparation.requireRunGenerationAdmission(invocation);
     }
 
     private Mono<Invocation> accepted(ExecutionOwner owner, String capability, String idempotency, boolean current) {
