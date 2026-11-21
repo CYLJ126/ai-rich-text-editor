@@ -187,6 +187,7 @@ import com.arte.app.platform.assistant.PlatformAssistantExecutionAccess;
 import com.arte.article.contract.ArticleWriting;
 import com.arte.article.contract.ArticleAi;
 import com.arte.article.application.ArticleDocumentCodec;
+import com.arte.article.application.ArticleAiAdoptionService;
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleRevisionCommitted;
@@ -5210,6 +5211,7 @@ class R2dbcMySqlIT {
             assertNull(operations.linkedArticle(actor, scope, missing).block(DEADLINE));
             verifyLinkedArticleConversation(actor, target, operations, now);
             verifyArticleSectionSummary(actor, auth, target, articles, operations);
+            verifyArticleAdoptionReceipts(actor, auth, target, articles, operations, sectionReceipts, now);
         } finally {
             var preparationKeys = preparationKey == null ? List.of(sourceKey, expiredKey) : List.of(sourceKey, expiredKey, preparationKey);
             db.sql("DELETE FROM arte_article_ai_preparation WHERE id IN (:ids)").bind("ids", preparationKeys).then().block(DEADLINE);
@@ -5261,6 +5263,35 @@ class R2dbcMySqlIT {
         assertEquals(saved.value(), replayed.value());
         assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
                 operations.saveSection(actor, input, new CommandMeta(RUN + "-section-stale", RUN)).block(DEADLINE)).code());
+    }
+
+    private void verifyArticleAdoptionReceipts(TrustedActor actor, Authentication auth, ArticleWriting.Target target, R2dbcArticleRevisionCommands articles,
+                                                R2dbcArticleAiOperations operations, R2dbcCommandReceiptStore receipts, Instant now) {
+        var created = articles.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-adopted-result-article", RUN),
+                target.scope(), null, "采纳结果", ResourceAclIntegrationTest.articleDocument("采纳内容"))).block(DEADLINE).value();
+        var resultTarget = new ArticleWriting.Target(target.scope(), created.articleId());
+        var missingTarget = new ArticleWriting.Target(target.scope(), RUN + "-missing-adopted-article");
+        String digest = ContentDigests.sha256("采纳内容");
+        String key = RUN + "-adoption-receipt";
+        var scope = new CommandScope(target.scope().tenantId(), target.scope().workspaceId());
+        String subject = actor.principal().subjectId();
+        var adoption = new ArticleAi.Adopted(RUN + "-receipt-evidence", 1, digest, digest, digest, false,
+                ArticleAi.Destination.NEW_ARTICLE, target, resultTarget, 1L, 1L, null, null, List.of(), "independent");
+        var inaccessible = new ArticleAi.Adopted(adoption.invocationId(), 1, digest, digest, digest, false,
+                ArticleAi.Destination.NEW_ARTICLE, target, missingTarget, 1L, 1L, null, null, List.of(), "independent");
+        var standard = new StoredCommandReceipt(new CommandIdentity(subject, scope, ArticleAiAdoptionService.COMMAND, key), digest,
+                ArticleAiAdoptionService.SCHEMA, new CommandReceipt<>(RUN + "-adoption-receipt-operation", CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
+                adoption, 1L, now, now), 0);
+        var chat = new StoredCommandReceipt(new CommandIdentity(subject, scope, ArticleAiAdoptionService.CHAT_COMMAND, key), digest,
+                ArticleAiAdoptionService.SCHEMA, new CommandReceipt<>(RUN + "-chat-adoption-receipt-operation", CommandStatusEnum.APPLIED, CommandDeliveryEnum.APPLIED,
+                inaccessible, 1L, now, now), 0);
+        assertTrue(transactions.required(() -> receipts.insertIfAbsent(standard).then(receipts.insertIfAbsent(chat))).block(DEADLINE));
+        assertEquals(standard, operations.adoptionReceipt(actor, target, ArticleAiAdoptionService.COMMAND, key).block(DEADLINE));
+        assertEquals(ArticleErrorCode.NOT_FOUND, assertThrows(ArticleFailure.class,
+                () -> operations.adoptionReceipt(actor, resultTarget, ArticleAiAdoptionService.COMMAND, key).block(DEADLINE)).code());
+        assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
+                () -> operations.adoptionReceipt(actor, target, ArticleAiAdoptionService.CHAT_COMMAND, key).block(DEADLINE)).getCode());
+        assertNull(operations.adoptionReceipt(actor, target, ArticleAiAdoptionService.COMMAND, key + "-absent").block(DEADLINE));
     }
 
     private void verifyLinkedArticleConversation(TrustedActor actor, ArticleWriting.Target target, R2dbcArticleAiOperations operations, Instant now) {

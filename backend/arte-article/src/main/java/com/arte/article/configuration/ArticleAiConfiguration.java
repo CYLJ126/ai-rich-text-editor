@@ -189,12 +189,12 @@ class ArticleAiConfiguration {
                                                       IdentityProvider identities, CommandReceiptStore receipts, PlatformIdGenerator ids,
                                                       ObjectProvider<com.arte.ainew.api.entry.ChatResultEvidenceService> chatResults,
                                                       ObjectProvider<ChatCommandService> chatCommands,
-                                                      ObjectProvider<ArticleAiAdoptionService.ReactiveSectionSummaries> sectionSummaries,
+                                                      ObjectProvider<ArticleAiAdoptionService.ReactiveAdoptions> sectionSummaries,
                                                       @org.springframework.beans.factory.annotation.Value("${arte.article.ai-chat-proposal.enabled:false}") boolean publicChat) {
         JdbcTransactionRunner tx = persistence.transactions();
         DefaultCommandExecutor commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, Clock.systemUTC());
         var adoption = new ArticleAiAdoptionService(ai, store, writing, articles, codec, sources, authorization, guard, tx, commands, receipts)
-                .reactiveSectionSummaries(sectionSummaries.getIfAvailable());
+                .reactiveAdoptions(sectionSummaries.getIfAvailable());
         return publicChat && chatCommands.getIfAvailable() != null ? adoption.publicChat(chatResults.getObject(), Clock.systemUTC()) : adoption;
     }
 

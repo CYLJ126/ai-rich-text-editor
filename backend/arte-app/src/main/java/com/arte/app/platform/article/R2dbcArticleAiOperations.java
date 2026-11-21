@@ -11,9 +11,10 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiContextAdapter;
-import com.arte.article.application.ArticleAiAdoptionService.ReactiveSectionSummaries;
+import com.arte.article.application.ArticleAiAdoptionService.ReactiveAdoptions;
 import com.arte.article.application.ArticleAiService.ReactiveOperations;
 import com.arte.article.application.ArticleAiService.SelectionInputs;
+import com.arte.article.contract.ArticleAi.Adopted;
 import com.arte.article.contract.ArticleAi.Base;
 import com.arte.article.contract.ArticleAi.CollectionInput;
 import com.arte.article.contract.ArticleAi.Material;
@@ -72,10 +73,12 @@ import java.util.function.Supplier;
 
 import static com.arte.article.application.ArticleAiAdoptionService.SECTION_COMMAND;
 import static com.arte.article.application.ArticleAiAdoptionService.SECTION_SCHEMA;
+import static com.arte.article.application.ArticleAiAdoptionService.SCHEMA;
 import static com.arte.article.application.ArticleAiAdoptionService.requireFormalSection;
 import static com.arte.article.application.ArticleAiAdoptionService.sectionDigest;
 import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
 import static com.arte.article.contract.ArticleErrorCode.AI_OPERATION_EXPIRED;
+import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
 import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
@@ -98,7 +101,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
 @Component
 @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled",
         "arte.ai-new.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
-public final class R2dbcArticleAiOperations implements ReactiveOperations, ReactiveSectionSummaries {
+public final class R2dbcArticleAiOperations implements ReactiveOperations, ReactiveAdoptions {
     private static final int COLLECTION_MEMBER_PAGE_SIZE = 100;
     private static final int COLLECTION_REFERENCE_LIMIT = 8;
     private static final String SELECT = """
@@ -260,6 +263,22 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     @Override
     public Mono<Void> requireRead(TrustedActor actor, Target target) {
         return read(actor, target, Mono::empty);
+    }
+
+    @Override
+    public Mono<StoredCommandReceipt> adoptionReceipt(TrustedActor actor, Target target, String command, String key) {
+        var identity = new CommandIdentity(actor.principal().subjectId(), new CommandScope(target.scope().tenantId(), target.scope().workspaceId()),
+                command, key);
+        return read(actor, target, (principal, snapshot) -> receipts.find(identity).flatMap(stored -> {
+            if (!SCHEMA.equals(stored.resultSchema()) || !(stored.receipt().value() instanceof Adopted adopted) || adopted.target() == null) {
+                return Mono.error(new ArticleFailure(AUTHORITY_UNAVAILABLE));
+            }
+            if (!target.equals(adopted.originalTarget()) || !target.scope().equals(adopted.target().scope())) {
+                return Mono.error(new ArticleFailure(NOT_FOUND));
+            }
+            if (target.equals(adopted.target())) return Mono.just(stored);
+            return access.requireReadInSnapshot(principal, adopted.target(), snapshot).thenReturn(stored);
+        }));
     }
 
     @Override

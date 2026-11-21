@@ -54,22 +54,24 @@ public final class ArticleAiAdoptionService {
     public static final String CHAT_COMMAND = "article:chat:adopt";
     private ChatResultEvidenceService chatResults;
     private Clock proposalClock;
-    private ReactiveSectionSummaries reactiveSectionSummaries;
+    private ReactiveAdoptions reactiveAdoptions;
 
     /**
-     * 正文章节摘要的响应式读取及保存。
+     * AI 采纳回执及正文章节摘要的响应式持久化。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 09:33 ✾
      */
-    public interface ReactiveSectionSummaries {
+    public interface ReactiveAdoptions {
+        Mono<StoredCommandReceipt> adoptionReceipt(TrustedActor actor, Target target, String command, String key);
+
         Mono<Optional<SectionSummary>> section(TrustedActor actor, Target target, Base base, String heading);
 
         Mono<CommandReceipt<SectionSummary>> saveSection(TrustedActor actor, SaveSection input, CommandMeta meta);
     }
 
-    public ArticleAiAdoptionService reactiveSectionSummaries(ReactiveSectionSummaries summaries) {
-        this.reactiveSectionSummaries = summaries;
+    public ArticleAiAdoptionService reactiveAdoptions(ReactiveAdoptions summaries) {
+        this.reactiveAdoptions = summaries;
         return this;
     }
 
@@ -109,16 +111,13 @@ public final class ArticleAiAdoptionService {
     }
 
     public Mono<CommandReceipt<Adopted>> adopt(TrustedActor actor, Authentication auth, Apply input, CommandMeta meta) {
-        return database(() -> previous(actor, input.target(), meta.operationKey())).flatMap(previous -> {
-            if (previous.isPresent()) {
-                if (!previous.get().requestDigest().equals(DefaultCommandExecutor.digest(fields(input)))) {
-                    return Mono.error(new ArticleFailure(IDEMPOTENCY_CONFLICT));
-                }
-                return Mono.just(visibleReceipt(actor, input.target(), previous.get()));
+        return lookupReceipt(actor, input.target(), COMMAND, meta.operationKey()).flatMap(previous -> {
+            if (!previous.requestDigest().equals(DefaultCommandExecutor.digest(fields(input)))) {
+                return Mono.error(new ArticleFailure(IDEMPOTENCY_CONFLICT));
             }
-            return ai.evidence(actor, auth, input.target(), input.invocationId())
-                    .flatMap(evidence -> database(() -> apply(actor, input, meta, evidence)));
-        });
+            return Mono.just(checkedReceipt(actor, input.target(), previous));
+        }).switchIfEmpty(Mono.defer(() -> ai.evidence(actor, auth, input.target(), input.invocationId())
+                .flatMap(evidence -> database(() -> apply(actor, input, meta, evidence)))));
     }
 
     public Mono<CommandReceipt<Adopted>> undo(TrustedActor actor, Undo input) {
@@ -171,8 +170,9 @@ public final class ArticleAiAdoptionService {
     }
 
     public Mono<CommandReceipt<Adopted>> receipt(TrustedActor actor, Target target, String key) {
-        return database(() -> visibleReceipt(actor, target, previous(actor, target, key)
-                .orElseThrow(() -> new ArticleFailure(NOT_FOUND))));
+        return lookupReceipt(actor, target, COMMAND, key)
+                .map(stored -> checkedReceipt(actor, target, stored))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
     public Mono<ArticleChatProposal.Availability> chatAvailability(TrustedActor actor, Authentication auth, ArticleChatProposal.Locate locate) {
@@ -209,23 +209,21 @@ public final class ArticleAiAdoptionService {
         requireChatEnabled();
         var target = input.target();
         var fields = List.of(CanonicalJson.digest(input));
-        return database(() -> receipts.find(new CommandIdentity(subject(actor), scope(target), CHAT_COMMAND, meta.operationKey())))
+        return lookupReceipt(actor, target, CHAT_COMMAND, meta.operationKey())
                 .flatMap(previous -> {
-                    if (previous.isPresent()) {
-                        if (!previous.get().requestDigest().equals(DefaultCommandExecutor.digest(fields)))
-                            return Mono.error(new ArticleFailure(IDEMPOTENCY_CONFLICT));
-                        return Mono.just(visibleReceipt(actor, target, previous.get()));
-                    }
-                    return database(() -> chatProposal(actor, input, false))
-                            .flatMap(fixed -> chatEvidence(actor, auth, fixed.selection().locate())
-                                    .flatMap(checked -> database(() -> applyChat(actor, input, meta, fields, fixed, checked))));
-                });
+                    if (!previous.requestDigest().equals(DefaultCommandExecutor.digest(fields)))
+                        return Mono.error(new ArticleFailure(IDEMPOTENCY_CONFLICT));
+                    return Mono.just(checkedReceipt(actor, target, previous));
+                }).switchIfEmpty(Mono.defer(() -> database(() -> chatProposal(actor, input, false))
+                        .flatMap(fixed -> chatEvidence(actor, auth, fixed.selection().locate())
+                                .flatMap(checked -> database(() -> applyChat(actor, input, meta, fields, fixed, checked))))));
     }
 
     public Mono<CommandReceipt<Adopted>> chatReceipt(TrustedActor actor, Target target, String key) {
         requireChatEnabled();
-        return database(() -> visibleReceipt(actor, target, receipts.find(new CommandIdentity(subject(actor), scope(target), CHAT_COMMAND, key))
-                .orElseThrow(() -> new ArticleFailure(NOT_FOUND))));
+        return lookupReceipt(actor, target, CHAT_COMMAND, key)
+                .map(stored -> checkedReceipt(actor, target, stored))
+                .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
     }
 
     private CommandReceipt<Adopted> applyChat(TrustedActor actor, ArticleChatProposal.Confirm input, CommandMeta meta, List<String> fields,
@@ -359,7 +357,7 @@ public final class ArticleAiAdoptionService {
 
     public Mono<Optional<SectionSummary>> section(TrustedActor actor, Target target, Base base, String heading) {
         ArticleContracts.resourceId(heading);
-        if (reactiveSectionSummaries != null) return reactiveSectionSummaries.section(actor, target, base, heading);
+        if (reactiveAdoptions != null) return reactiveAdoptions.section(actor, target, base, heading);
         return database(() -> tx.readOnly(() -> {
             authorization.require(actor, read(target));
             String digest = sectionDigest(actor, target, base, heading, false);
@@ -369,7 +367,7 @@ public final class ArticleAiAdoptionService {
     }
 
     public Mono<CommandReceipt<SectionSummary>> saveSection(TrustedActor actor, SaveSection input, CommandMeta meta) {
-        if (reactiveSectionSummaries != null) return reactiveSectionSummaries.saveSection(actor, input, meta);
+        if (reactiveAdoptions != null) return reactiveAdoptions.saveSection(actor, input, meta);
         Target target = input.target();
         return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target), edit(target)), () ->
                 commands.execute(actor, meta, scope(target), SECTION_COMMAND, SECTION_SCHEMA, SectionSummary.class,
@@ -592,12 +590,27 @@ public final class ArticleAiAdoptionService {
         return receipts.find(new CommandIdentity(subject(actor), scope(target), COMMAND, key));
     }
 
-    @SuppressWarnings("unchecked")
+    private Mono<StoredCommandReceipt> lookupReceipt(TrustedActor actor, Target target, String command, String key) {
+        if (reactiveAdoptions != null) return reactiveAdoptions.adoptionReceipt(actor, target, command, key);
+        return database(() -> receipts.find(new CommandIdentity(subject(actor), scope(target), command, key)))
+                .flatMap(Mono::justOrEmpty);
+    }
+
+    private CommandReceipt<Adopted> checkedReceipt(TrustedActor actor, Target target, StoredCommandReceipt stored) {
+        return reactiveAdoptions == null ? visibleReceipt(actor, target, stored) : typedReceipt(stored);
+    }
+
     private CommandReceipt<Adopted> visibleReceipt(TrustedActor actor, Target target, StoredCommandReceipt stored) {
-        if (!SCHEMA.equals(stored.resultSchema()) || !(stored.receipt().value() instanceof Adopted adopted)) {
+        var receipt = typedReceipt(stored);
+        requireReceiptTarget(actor, target, receipt.value(), false);
+        return receipt;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static CommandReceipt<Adopted> typedReceipt(StoredCommandReceipt stored) {
+        if (!SCHEMA.equals(stored.resultSchema()) || !(stored.receipt().value() instanceof Adopted)) {
             throw new ArticleFailure(AUTHORITY_UNAVAILABLE);
         }
-        requireReceiptTarget(actor, target, adopted, false);
         return (CommandReceipt<Adopted>) stored.receipt();
     }
 
