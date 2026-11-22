@@ -37,9 +37,9 @@ import java.util.Objects;
 import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
 import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
+import static com.arte.article.domain.ArticleProjectionRetryPolicy.MAX_ATTEMPTS;
+import static com.arte.article.domain.ArticleProjectionRetryPolicy.retryAt;
 import static com.arte.article.infrastructure.ArticleSearchStore.INITIAL_GENERATION;
-import static com.arte.article.infrastructure.ArticleSearchStore.MAX_ATTEMPTS;
-import static com.arte.article.infrastructure.ArticleSearchStore.retryAt;
 
 /**
  * 用应用 R2DBC 工厂领取增量索引和重建任务，读取投影快照并按租约提交结果。

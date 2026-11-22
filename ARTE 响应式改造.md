@@ -2304,6 +2304,12 @@ R6 本地分链回归已固定可复验判据。连接和内存的目标部署�
 - 第 146 秒仅对本项目的文章私有物理索引启用写阻断，11.63 秒后解除并验证已还原。该段普通 HTTP 请求均成功，投影待处理由 1 增至 27，恢复后前台继续写入时增至 103。负载结束后仍有 149 条 PENDING 和 1 条过期 RUNNING，线程栈显示 `scheduling-1` 等待一次响应式定时订阅完成。具体验证停在单次调度内部的哪个异步调用仍待定位。停止并重启隔离后端后，从发起重启算起约 31 秒公钥可用、72 秒积压为 0，FAILED 为 0。该次手工重启的追平记录不作为自动恢复预算。[Elastic 索引写阻断说明](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-block)
 - 该次故障态重启操作中，修复后的 JVM 收到停止信号，Netty 在约 9 ms 内记录优雅排空完成，但进程在 20 秒后仍由 Docker 以 SIGKILL 结束，退出 137、OOM 标记为 false。空闲关停结果仍有效。卡住的投影订阅和 JVM 后续关闭阶段需结合关停栈复验，故障态优雅关闭与追平均保持未冻结。
 
+**文章投影失败回写与过期租约复验**
+
+- 在原启动包只阻断四条新文章所在专用 ES 索引的写入。解除阻断后 69 秒仍为 3 条 `PENDING`、1 条过期 `RUNNING`，领取次数停在 1。应用栈为 `R2dbcArticleProjectionWorker.finish → ArticleSearchStore.<clinit> → NoClassDefFoundError: org/springframework/jdbc/core/RowMapper`。索引返回失败后，退避计算触发旧 JDBC 类的静态初始化，Reactor 将该链接错误视为 JVM fatal，定时订阅停在固定延迟轮询的等待点。固定延迟任务会等待本次响应式订阅结束后再开始下一轮。[Spring 定时任务契约](https://docs.spring.io/spring-framework/reference/integration/scheduling.html#scheduling-annotation-support-scheduled)
+- 增量投影和重建改用独立于存储实现的同一重试规则，保留最多 6 次和原退避序列。JDK 21 打包通过，检查最终启动包仍无 Spring JDBC、MyBatis、Druid、Hikari 或 MySQL JDBC 驱动。部署新启动包后，原过期租约和同批其余 3 项均补入 ES，无需人工调整状态或租约。
+- 两轮各阻断约 12 秒并写入 4 篇文章。故障期间 R2DBC 写回 `PENDING/INDEX_UNAVAILABLE`，解除阻断后无需重启，两轮分别在 9、11 秒采到全部 `DONE`，实际索引查询均返回 4 篇。另一次保持写阻断且 4 项都待重试时，通过 Compose 正常关停，Netty 记录完成排空，2.791 秒退出 143 且无 OOM；解除阻断并启动后 12 秒采到全部完成，ES 写阻断设置已恢复。冻结该拓扑小批复验为解除写阻断后 15 秒内追平、故障态空闲 5 秒内优雅退出。叠加 MySQL、Redis 停启或更大积压时仍按混合故障口径复测。
+
 **带在途 SSE 的关停**
 
 - 在一次受控模型已发出首预览后停止容器，旧生命周期下 20 秒后被强制结束。再用 50 秒诊断窗口，JVM 于 32.60 秒自行退出，但 Netty 截至约 30 秒仍有活动请求并中止排空，两轮客户端均未收到完整输出，重启后首次查询仍为 `RUNNING/RESERVED`。线程栈确认 JVM 正在等待 Netty，日志显示派发 Worker 和事件发布器先于 Netty 排空停止。Worker 在原停止阶段取消了在途执行。

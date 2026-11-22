@@ -5,6 +5,7 @@ import com.arte.article.contract.ArticleSearch.Notice;
 import com.arte.article.contract.ArticleSearch.Rebuild;
 import com.arte.article.contract.ArticleSearch.Status;
 import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.domain.ArticleProjectionRetryPolicy;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -27,7 +28,7 @@ public final class ArticleSearchStore {
 
     private static final String SCOPE = "tenant_id=? AND workspace_id=?";
     public static final String INITIAL_GENERATION = "initial";
-    public static final int MAX_ATTEMPTS = 6;
+    public static final int MAX_ATTEMPTS = ArticleProjectionRetryPolicy.MAX_ATTEMPTS;
     private static final RowMapper<Work> WORK = (row, index) -> new Work(scope(row), Kind.valueOf(row.getString("kind")),
             row.getString("resource_id"), row.getLong("source_version"), row.getLong("fencing"), row.getInt("attempts"));
     private static final RowMapper<Build> BUILD = (row, index) -> new Build(new Rebuild(scope(row), row.getString("state"),
@@ -324,6 +325,6 @@ public final class ArticleSearchStore {
     }
 
     public static Instant retryAt(Instant now, int attempts) {
-        return now.plusSeconds(Math.min(300, 1L << Math.min(8, attempts)));
+        return ArticleProjectionRetryPolicy.retryAt(now, attempts);
     }
 }
