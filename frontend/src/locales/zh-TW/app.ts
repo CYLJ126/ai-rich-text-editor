@@ -744,6 +744,17 @@ export default {
   'app.article.mermaid.mermaidview.043407b5': 'Mermaid 渲染錯誤',
   'app.article.mermaid.mermaidview.edit': '編輯 Mermaid 圖表',
   'app.article.mermaid.mermaidview.delete': '刪除 Mermaid 圖表',
+  'app.article.mermaid.preview.open': '全螢幕檢視 Mermaid 圖',
+  'app.article.mermaid.preview.title': 'Mermaid 圖表預覽',
+  'app.article.mermaid.preview.previous': '上一張 Mermaid 圖',
+  'app.article.mermaid.preview.next': '下一張 Mermaid 圖',
+  'app.article.mermaid.preview.zoomOut': '縮小',
+  'app.article.mermaid.preview.zoomIn': '放大',
+  'app.article.mermaid.preview.fitWhole': '適應整張圖',
+  'app.article.mermaid.preview.fitWidth': '適應寬度',
+  'app.article.mermaid.preview.locate': '定位到正文',
+  'app.article.mermaid.preview.loading': '正在繪製 Mermaid 圖…',
+  'app.article.mermaid.preview.empty': '此 Mermaid 圖沒有內容',
 
   // components/Article/extension/MyLink/index.ts
   'app.article.mylink.09d2505a': '顯示文字',

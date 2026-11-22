@@ -1,0 +1,6 @@
+html:has([data-mermaid-preview-dialog]) {
+  /* biome-ignore lint/complexity/noImportantStyles: Overrides the inline scrollbar lock used by Base UI. */
+  overflow: hidden !important;
+  /* biome-ignore lint/complexity/noImportantStyles: Lets the fullscreen dialog cover the reserved scrollbar gutter. */
+  scrollbar-gutter: auto !important;
+}

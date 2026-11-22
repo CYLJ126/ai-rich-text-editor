@@ -773,6 +773,17 @@ export default {
   'app.article.mermaid.mermaidview.043407b5': 'Mermaid Rendering Error',
   'app.article.mermaid.mermaidview.edit': 'Edit Mermaid diagram',
   'app.article.mermaid.mermaidview.delete': 'Delete Mermaid diagram',
+  'app.article.mermaid.preview.open': 'View Mermaid diagram full screen',
+  'app.article.mermaid.preview.title': 'Mermaid diagram preview',
+  'app.article.mermaid.preview.previous': 'Previous Mermaid diagram',
+  'app.article.mermaid.preview.next': 'Next Mermaid diagram',
+  'app.article.mermaid.preview.zoomOut': 'Zoom out',
+  'app.article.mermaid.preview.zoomIn': 'Zoom in',
+  'app.article.mermaid.preview.fitWhole': 'Fit entire diagram',
+  'app.article.mermaid.preview.fitWidth': 'Fit width',
+  'app.article.mermaid.preview.locate': 'Locate in article',
+  'app.article.mermaid.preview.loading': 'Rendering Mermaid diagram…',
+  'app.article.mermaid.preview.empty': 'This Mermaid diagram is empty',
 
   // components/Article/extension/MyLink/index.ts
   'app.article.mylink.09d2505a': 'Display text',
