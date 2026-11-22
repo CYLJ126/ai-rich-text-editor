@@ -101,7 +101,9 @@ import {isAbsoluteHttpUrl, isArticleLinkUrl} from './extension/MyLink/linkUrl';
 import {MathFormulaView} from './extension/MathFormula';
 import {ArticleCanvasContext} from './extension/canvas/LazyCanvasBlockView';
 import {
+  articleOpeningRecovery,
   articleRecoveryEntries,
+  clearConfirmedWritingEntries,
   documentEnvelope,
   type RecoveryEntry,
   useArticleWritingSession
@@ -174,10 +176,10 @@ export function ArticleWritingEditor(props: ArticleWritingEditorProps) {
   const [recoveryError, setRecoveryError] = useState('');
   const recoveryRead = useRef<AbortController | null>(null);
   useEffect(() => () => recoveryRead.current?.abort(), []);
-  const [decided, setDecided] = useState(false);
-  const entries = useMemo(() => articleRecoveryEntries(subjectId, detail.article)
-      .filter(({value}) => !props.classicLayout || value.dirty || value.markdown || value.pending),
-    [subjectId, detail.article, props.classicLayout]);
+  const [skippedRecovery, setSkippedRecovery] = useState<RecoveryEntry[]>();
+  const opening = useMemo(() => articleOpeningRecovery(subjectId, detail), [subjectId, detail]);
+  useEffect(() => clearConfirmedWritingEntries(opening.confirmed), [opening.confirmed]);
+  const entries = opening.entries.filter(({value}) => !props.classicLayout || value.dirty || value.markdown || value.pending);
 
   async function recover(entry: RecoveryEntry) {
     if (recoveryRead.current) return;
@@ -209,26 +211,26 @@ export function ArticleWritingEditor(props: ArticleWritingEditorProps) {
       }
     }
     setRecovery(entry);
-    setDecided(true);
   }
   if (!supportsArticleSchema(detail.document.schemaVersion)) return <div className="p-5">
     <Button onClick={props.onBackHome}>返回文章主页</Button>
     <Alert type="warning" title="此文章使用更新的正文格式，请升级编辑器后打开。"/>
   </div>;
-  if (!decided && detail.editable && entries.length) return <div className="p-5">
+  if (!recovery && !skippedRecovery && detail.editable && entries.length) return <div className="p-5">
     <Alert type="info" title="发现本地写作记录"
-           description="恢复时会核对原操作和文章版本；如基准已过期，可确认按恢复后的当前内容保存。"/>
+           description="恢复时会核对原操作和文章版本。选择打开服务端版本并保存成功后，本次跳过的本地正文会退出恢复列表。"/>
     {recoveryError && <Alert type="warning" title={recoveryError}/>}
     <Space wrap className="mt-3">
       {entries.map(entry => <Button key={entry.key} disabled={recoveryBusy} onClick={() => void recover(entry)}>
         {entry.value.draft ? draftMessage('recoverLocal', {revision: entry.value.draft.baseRevision})
           : `恢复本地正文 · 基准 v${entry.value.articleVersion}`}
       </Button>)}
-      <Button disabled={recoveryBusy} onClick={() => setDecided(true)}>打开服务端版本</Button>
+      <Button disabled={recoveryBusy} onClick={() => setSkippedRecovery(entries)}>打开服务端版本</Button>
       <Button onClick={props.onBackHome}>返回主页</Button>
     </Space>
   </div>;
-  return <EditorSession {...props} recovered={recovery} recoveryConflict={recoveryConflict}/>;
+  return <EditorSession {...props} recovered={recovery} recoveryConflict={recoveryConflict}
+                        skippedRecovery={skippedRecovery}/>;
 }
 
 const labels = {
@@ -248,6 +250,7 @@ function EditorSession({
                          headingId,
                          recovered,
                          recoveryConflict,
+                         skippedRecovery,
                          organization,
                          publicTags,
                          collaboration,
@@ -264,7 +267,9 @@ function EditorSession({
                          onOpenArticle,
                          classicLayout,
                        }:
-                         ArticleWritingEditorProps & { recovered?: RecoveryEntry; recoveryConflict: boolean }) {
+                         ArticleWritingEditorProps & {
+                         recovered?: RecoveryEntry; recoveryConflict: boolean; skippedRecovery?: RecoveryEntry[];
+                       }) {
   const [confirm, modalContext] = Modal.useModal();
   const queryClient = useQueryClient();
   const editorRef = useRef<Editor | null>(null);
@@ -282,7 +287,7 @@ function EditorSession({
       }
       setMarkdown(articleMarkdownProjection(instance).source);
     }
-  }, loginName, recoveryConflict);
+  }, loginName, recoveryConflict, skippedRecovery);
   const {model, status} = writing;
   const target = {scope: detail.article.scope, articleId: detail.article.articleId};
   const quickContext = {userId: chatUserId ?? subjectId, scope: target.scope};

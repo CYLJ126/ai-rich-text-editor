@@ -46,6 +46,7 @@ import {
   getWritingRevision,
   locateWritingArticle,
   type RevisionSummary,
+  type SaveReceipt,
   submitArticleWrite
 } from '@/services/arte-article/writing';
 import {LayoutMenuContextProvider} from '@/contexts/LayoutMenuContext';
@@ -225,6 +226,84 @@ function addTag(input: HTMLElement, name: string) {
 }
 
 describe('原版文章内容页', () => {
+  it.each([false, true])('刷新时直接打开内容一致的已保存文章（本地保留操作记录=%s）', async pending => {
+    const json: JSONContent = JSON.parse(detail.document.canonicalJson);
+    const local = {
+      instance: 'old-saved-session', json, title: detail.article.title,
+      articleVersion: 120, revisionNo: 120, generation: 2, dirty: true,
+      pending: pending ? {
+        kind: 'save', path: 'articles/save', type: 'article:save', key: 'already-saved', generation: 2,
+        body: {...detail.article, expectedVersion: 120, document: {json}},
+      } : undefined,
+    };
+    const key = articleRecoveryKey('owner', detail.article.scope, detail.article.articleId, local.instance);
+    localStorage.setItem(key, JSON.stringify(local));
+    openArticle({
+      article: {...detail.article, articleVersion: 121, revisionNo: 121},
+      document: {...detail.document, canonicalJson: JSON.stringify({content: json.content, type: 'doc'})},
+    });
+
+    expect(await screen.findByText('原来的正文', {selector: '.tiptap p'})).toBeInTheDocument();
+    expect(screen.queryByText('发现本地写作记录')).not.toBeInTheDocument();
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(getArticleWriteReceipt).not.toHaveBeenCalled();
+    expect(submitArticleWrite).not.toHaveBeenCalled();
+  });
+
+  it('选择服务端版本并保存后，刷新直接进入新正文，不再提示旧本地分支', async () => {
+    const local = {
+      instance: 'old-local-branch', json: {
+        type: 'doc', content: [
+          {type: 'paragraph', attrs: {nodeId: 'old-p'}, content: [{type: 'text', text: '已跳过的本地正文'}]},
+        ]
+      },
+      title: '旧本地标题', articleVersion: 120, revisionNo: 120, generation: 2, dirty: true,
+    };
+    const key = articleRecoveryKey('owner', detail.article.scope, detail.article.articleId, local.instance);
+    localStorage.setItem(key, JSON.stringify(local));
+    const fresh = {...detail, article: {...detail.article, articleVersion: 121, revisionNo: 121}};
+    let acknowledge!: (receipt: CommandReceipt<SaveReceipt>) => void;
+    vi.mocked(submitArticleWrite).mockReturnValueOnce(new Promise(resolve => {
+      acknowledge = resolve;
+    }));
+    openArticle(fresh);
+    expect(await screen.findByRole('button', {name: '恢复本地正文 · 基准 v120'})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '打开服务端版本'}));
+    const paragraph = await screen.findByText('原来的正文', {selector: '.tiptap p'});
+    const area = paragraph.closest('.tiptap') as HTMLElement & { editor: Editor };
+    act(() => {
+      area.editor.commands.insertContentAt(1, '在正式版上继续：');
+    });
+    const savedJson = area.editor.getJSON();
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    await waitFor(() => expect(submitArticleWrite).toHaveBeenCalledWith(expect.objectContaining({
+      path: 'articles/save',
+      body: expect.objectContaining({expectedVersion: 121, document: expect.objectContaining({json: savedJson})}),
+    })));
+    expect(articleRecoveryEntries('owner', detail.article).some(entry => entry.key === key)).toBe(true);
+
+    await act(async () => acknowledge({
+      operationId: 'save-server-branch', status: 1, delivery: 0,
+      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt, resultVersion: 122,
+      value: {
+        articleId: detail.article.articleId,
+        articleVersion: 122,
+        revisionNo: 122,
+        contentDigest: 'saved',
+        noChange: false
+      },
+    }));
+    expect(await screen.findByText(/保存成功/)).toBeInTheDocument();
+    cleanup();
+    openArticle({
+      ...fresh, article: {...fresh.article, articleVersion: 122, revisionNo: 122},
+      document: {...fresh.document, canonicalJson: JSON.stringify(savedJson)},
+    });
+    expect(await screen.findByText('在正式版上继续：原来的正文', {selector: '.tiptap p'})).toBeInTheDocument();
+    expect(screen.queryByText('发现本地写作记录')).not.toBeInTheDocument();
+    expect(submitArticleWrite).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     {entry: '保存文章内容', cancel: false}, {entry: '按当前内容保存', cancel: false}, {
       entry: '按当前内容保存',

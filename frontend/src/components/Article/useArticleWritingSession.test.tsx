@@ -2,6 +2,7 @@ import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
 import {webcrypto} from 'node:crypto';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AiApiError} from '@/services/arte-ai/request';
+import {articleRecoveryKey} from '@/services/arte-article/contract';
 import type {CommandReceipt} from '@/services/platform/workspaceTypes';
 import {
   type ArticleDetail,
@@ -12,7 +13,12 @@ import {
   type SaveReceipt,
   submitArticleWrite
 } from '@/services/arte-article/writing';
-import {articleRecoveryEntries, type RecoveryEntry, useArticleWritingSession} from './useArticleWritingSession';
+import {
+  articleOpeningRecovery,
+  articleRecoveryEntries,
+  type RecoveryEntry,
+  useArticleWritingSession
+} from './useArticleWritingSession';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-article/writing', () => ({
@@ -243,6 +249,106 @@ describe('AC1 save and recovery', () => {
       expectedVersion: 2, document: {json: doc('latest')},
     });
     expect(result.current.status).toBe('saved');
+  });
+
+  it('clears matching local records when a save finishes after editing and undoing', async () => {
+    let resolve!: (result: CommandReceipt<SaveReceipt>) => void;
+    send.mockReturnValueOnce(new Promise(done => {
+      resolve = done;
+    }));
+    const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument));
+    const local = (instance: string, text: string) => ({
+      instance, json: doc(text), title: '', articleVersion: 1, revisionNo: 1, generation: 1, dirty: true,
+    });
+    for (const record of [local('duplicate', '已保存正文'), local('other-tab', '另一标签页未保存的修改')]) {
+      localStorage.setItem(articleRecoveryKey('alice', target.scope, target.articleId, record.instance), JSON.stringify(record));
+    }
+    act(() => result.current.edit(doc('已保存正文')));
+    act(() => {
+      void result.current.save();
+    });
+    act(() => result.current.edit(doc('临时修改')));
+    act(() => result.current.edit(doc('已保存正文')));
+    await act(async () => {
+      resolve(receipt(2));
+    });
+
+    expect(result.current.status).toBe('saved');
+    expect(result.current.model.dirty).toBe(false);
+    expect(articleRecoveryEntries('alice', target).map(entry => entry.value.instance)).toEqual(['other-tab']);
+  });
+
+  it('supersedes the skipped snapshots once the formal save is applied and preserves concurrent changes and private drafts', async () => {
+    const skipped = {
+      instance: 'skipped',
+      json: doc('旧本地正文'),
+      title: '',
+      articleVersion: 1,
+      revisionNo: 1,
+      generation: 1,
+      dirty: true,
+    };
+    const changed = {...skipped, instance: 'changed'};
+    const privateDraft = {
+      ...skipped, instance: 'private-draft', draft: {
+        articleId: target.articleId,
+        draftId: 'draft',
+        draftRevision: 1,
+        baseArticleVersion: 1,
+        baseRevision: 1,
+        state: 'EDITING',
+      }
+    };
+    const key = (record: typeof skipped, draftId?: string) =>
+      articleRecoveryKey('alice', target.scope, target.articleId, record.instance, draftId);
+    for (const record of [skipped, changed, privateDraft]) {
+      localStorage.setItem(key(record, 'draft' in record ? privateDraft.draft.draftId : undefined), JSON.stringify(record));
+    }
+    const choice = articleRecoveryEntries('alice', target);
+    send.mockResolvedValueOnce({...receipt(2), status: 0});
+    lookup.mockResolvedValueOnce(receipt(2));
+    const {result} = renderHook(() => useArticleWritingSession('alice', detail, undefined, loadDocument, undefined, false, choice));
+    act(() => result.current.edit(doc('从服务端正文继续写')));
+    await act(async () => {
+      expect(await result.current.save()).toBe(false);
+    });
+    expect(result.current.status).toBe('uncertain');
+    expect(localStorage.getItem(key(skipped))).toBe(JSON.stringify(skipped));
+
+    const concurrent = {...changed, generation: 2, json: doc('另一标签页继续编辑')};
+    localStorage.setItem(key(changed), JSON.stringify(concurrent));
+    await act(async () => {
+      expect(await result.current.save()).toBe(true);
+    });
+    expect(result.current.status).toBe('saved');
+    expect(lookup).toHaveBeenCalledWith(target.scope, send.mock.calls[0][0]);
+    expect(articleRecoveryEntries('alice', target).map(entry => entry.value.instance)).toEqual(['changed', 'private-draft']);
+    expect(localStorage.getItem(key(skipped))).toBe(JSON.stringify(skipped));
+    expect(localStorage.getItem(key(changed))).toBe(JSON.stringify(concurrent));
+    localStorage.setItem(key(skipped), JSON.stringify({...skipped, generation: 2, json: doc('关闭提示后的新修改')}));
+    expect(articleRecoveryEntries('alice', target).map(entry => entry.value.instance)).toEqual(['skipped', 'changed', 'private-draft']);
+  });
+
+  it('keeps a different title, pending snapshot or unapplied Markdown for recovery', () => {
+    const local = {
+      json: doc(), title: '', articleVersion: 1, revisionNo: 1, generation: 1, dirty: true,
+    };
+    const entries = [
+      {instance: 'title', ...local, title: '未保存的新标题'},
+      {instance: 'markdown', ...local, markdown: {text: '# 待应用', base: detail.document.canonicalJson}},
+      {
+        instance: 'pending', ...local, pending: {
+          kind: 'save', path: 'articles/save', type: 'article:save', key: 'different-save', generation: 0,
+          body: {...target, title: '', document: {json: doc('以前发出的正文')}},
+        }
+      },
+    ];
+    for (const entry of entries) {
+      localStorage.setItem(articleRecoveryKey('alice', target.scope, target.articleId, entry.instance), JSON.stringify(entry));
+    }
+    const result = articleOpeningRecovery('alice', {...detail, article: {...detail.article, articleVersion: 2}});
+    expect(result.confirmed).toEqual([]);
+    expect(result.entries.map(entry => entry.value.instance)).toEqual(['title', 'markdown', 'pending']);
   });
 
   it.each([true, false])('reloads the frozen operation and resolves it using the original key (committed: %s)', async committed => {

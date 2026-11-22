@@ -1,6 +1,8 @@
 import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import type {JSONContent} from '@tiptap/core';
+import {isEqual} from 'lodash';
 import {useCallback, useEffect, useRef, useState} from 'react';
+import sha from 'sha.js';
 import type {ArticleAiAdopted, ArticleAiBase} from '@/services/arte-article/ai';
 import type {CanvasCommit, CanvasPosition} from '@/services/arte-article/canvas';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
@@ -65,6 +67,30 @@ interface Journal {
 export interface RecoveryEntry {
   key: string;
   value: Journal;
+  storedValue?: string;
+}
+
+type WritingContent = Pick<Journal, 'title' | 'json'>;
+type SavedWriting = WritingContent & Pick<Journal, 'articleVersion' | 'revisionNo'>;
+
+const supersededWritingKey = (key: string) => `arte-article-superseded:v1:${key}`;
+
+function writingSnapshotDigest(raw: string) {
+  const checksum = sha('sha256');
+  checksum.update(new TextEncoder().encode(raw));
+  return checksum.digest('hex');
+}
+
+function sameWritingContent(left: WritingContent, right: WritingContent) {
+  return left.title === right.title && isEqual(left.json, right.json);
+}
+
+function submittedWriting(pending: Pending): WritingContent | undefined {
+  if (pending.kind !== 'save') return undefined;
+  const body = pending.body as { title?: string; document?: { json?: JSONContent } };
+  const json = body?.document?.json;
+  if (typeof body?.title !== 'string' || json?.type !== 'doc') return undefined;
+  return {title: body.title, json};
 }
 
 export const documentEnvelope = (json: JSONContent) => ({schemaVersion: documentSchema(json), json});
@@ -119,11 +145,13 @@ export function articleRecoveryEntries(subjectId: string, target: ArticleTarget)
           || !Number.isSafeInteger(value.articleVersion) || typeof value.title !== 'string'
           || key !== articleRecoveryKey(subjectId, target.scope, target.articleId, value.instance, value.draft?.draftId)
           || (value.draft && value.draft.articleId !== target.articleId)) continue;
+        const superseded = localStorage.getItem(supersededWritingKey(key));
+        if (superseded && superseded === writingSnapshotDigest(raw)) continue;
         if (value.pending && !matchesTarget(value.pending, target)) {
           value.pending = undefined;
           value.dirty = true;
         }
-        if (value.dirty || value.pending || value.draft || value.markdown) entries.push({key, value});
+        if (value.dirty || value.pending || value.draft || value.markdown) entries.push({key, value, storedValue: raw});
       } catch {
         // Skip only the unreadable entry.
       }
@@ -132,6 +160,58 @@ export function articleRecoveryEntries(subjectId: string, target: ArticleTarget)
     // The editor reports local persistence failure on the next attempted write.
   }
   return entries;
+}
+
+function confirmedWritingEntries(entries: RecoveryEntry[], saved: SavedWriting) {
+  return entries.filter(({value}) => {
+    if (value.draft || value.markdown || value.articleVersion > saved.articleVersion
+      || !Number.isSafeInteger(value.revisionNo) || value.revisionNo > saved.revisionNo
+      || !sameWritingContent(value, saved)) return false;
+    if (!value.pending) return true;
+    // A pending write for a different snapshot or another operation still needs recovery.
+    const submitted = submittedWriting(value.pending);
+    return !!submitted && sameWritingContent(submitted, saved);
+  });
+}
+
+export function articleOpeningRecovery(subjectId: string, detail: ArticleDetail) {
+  const entries = articleRecoveryEntries(subjectId, detail.article);
+  if (!entries.length || !supportsArticleSchema(detail.document.schemaVersion)) return {entries, confirmed: []};
+  let json: JSONContent;
+  try {
+    json = JSON.parse(detail.document.canonicalJson);
+  } catch {
+    return {entries, confirmed: []};
+  }
+  const confirmed = confirmedWritingEntries(entries, {...detail.article, json});
+  return {entries: entries.filter(entry => !confirmed.includes(entry)), confirmed};
+}
+
+export function clearConfirmedWritingEntries(entries: RecoveryEntry[]) {
+  for (const {key, value} of entries) {
+    try {
+      if (localStorage.getItem(key) === JSON.stringify(value)) localStorage.removeItem(key);
+    } catch {
+      // The snapshot can still be recognized as saved on the next open.
+    }
+  }
+}
+
+function supersedeSkippedWritingEntries(entries: readonly RecoveryEntry[], articleVersion: number): RecoveryEntry[] {
+  const retry: RecoveryEntry[] = [];
+  for (const entry of entries) {
+    const {key, value, storedValue} = entry;
+    if (value.draft || value.articleVersion > articleVersion) continue;
+    try {
+      const raw = localStorage.getItem(key);
+      // Another tab may have changed this branch since the user chose the server version.
+      if (!raw || raw !== (storedValue ?? JSON.stringify(value))) continue;
+      localStorage.setItem(supersededWritingKey(key), writingSnapshotDigest(raw));
+    } catch {
+      retry.push(entry);
+    }
+  }
+  return retry;
 }
 
 function matchesTarget(pending: Pending, target: ArticleTarget) {
@@ -162,6 +242,7 @@ export function useArticleWritingSession(
   loadDocument: (json: JSONContent, undoable?: boolean) => void,
   loginName?: string | null,
   draftRecoveryConflict = false,
+  skippedRecovery: readonly RecoveryEntry[] = [],
 ) {
   const target: ArticleTarget = {scope: detail.article.scope, articleId: detail.article.articleId};
   const credential = useRef(currentAiCredential());
@@ -178,6 +259,7 @@ export function useArticleWritingSession(
     };
   }
   const state = journal.current;
+  const skippedWriting = useRef(skippedRecovery);
   const lastKey = useRef<string | undefined>(recovered?.key);
   const [status, setStatus] = useState<Status>(state.pending ? 'uncertain'
     : draftRecoveryConflict || state.dirty && !state.draft && detail.article.articleVersion !== state.articleVersion ? 'conflict'
@@ -298,13 +380,23 @@ export function useArticleWritingSession(
         setSavedChanges(true);
       }
     }
+    const submitted = submittedWriting(pending);
     state.pending = undefined;
-    state.dirty = state.generation !== pending.generation;
+    state.dirty = state.generation !== pending.generation && (!submitted || !sameWritingContent(state, submitted));
     firstDirty.current = state.dirty ? lastEdit.current : 0;
     setStatus(state.dirty ? 'dirty' : 'saved');
     if (pending.kind === 'checkpoint') setVersionReceipt({kind: 'checkpoint', value: result as CheckpointReceipt});
     if (pending.kind === 'restore') setVersionReceipt({kind: 'restore', value: result as SaveReceipt});
     publish();
+    if (submitted) {
+      const {articleVersion, revisionNo} = result as SaveReceipt;
+      if (skippedWriting.current.length) {
+        skippedWriting.current = supersedeSkippedWritingEntries(skippedWriting.current, articleVersion);
+        if (skippedWriting.current.length) setStorageFailure(true);
+      }
+      clearConfirmedWritingEntries(confirmedWritingEntries(articleRecoveryEntries(subjectId, target),
+        {...submitted, articleVersion, revisionNo}));
+    }
   };
 
   const send = async (pending: Pending, lookup: boolean): Promise<boolean> => {
@@ -338,6 +430,7 @@ export function useArticleWritingSession(
       if (!isCurrent()) return false;
       receipt ??= await submitArticleWrite<WriteResult>(pending);
       accepted = true;
+      if (pending.kind === 'save' && receipt.status !== 1) throw new Error('保存结果待确认');
       await finish(pending, receipt.value, receipt.completedAt);
       succeeded = isCurrent();
       return succeeded;
