@@ -2,7 +2,7 @@ package com.arte.ainew.tool.management;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.http.MediaType;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -12,11 +12,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-
 /**
- * 显式手动运行的隔离页面验收：固定测试主体、真实 MVC 和 H2；不连接业务数据库或执行工具。
+ * 显式手动运行的隔离页面验收，使用固定测试主体、WebFlux 和 H2。
  */
 public class ToolBrowserAcceptance extends ToolManagementHttpTest {
     @Test
@@ -36,21 +33,17 @@ public class ToolBrowserAcceptance extends ToolManagementHttpTest {
                     exchange.sendResponseHeaders(413, -1);
                     return;
                 }
-                var request = post(path.substring("/arte".length())).contentType("application/json").content(input)
-                        .principal(new UsernamePasswordAuthenticationToken("alice", "unused", List.of()));
+                var request = browserClient().post().uri(path.substring("/arte".length()))
+                        .contentType(MediaType.APPLICATION_JSON).header(TEST_SUBJECT_HEADER, "alice");
                 for (var header : List.of("Idempotency-Key", "Accept-Language")) {
                     var value = exchange.getRequestHeaders().getFirst(header);
                     if (value != null) request.header(header, value);
                 }
-                var result = browserMvc().perform(request).andReturn();
-                if (result.getRequest().isAsyncStarted()) {
-                    result.getAsyncResult(15000);
-                    result = browserMvc().perform(asyncDispatch(result)).andReturn();
-                }
-                var output = result.getResponse().getContentAsByteArray();
+                var result = request.bodyValue(input).exchange().expectBody().returnResult();
+                byte[] output = result.getResponseBody();
                 exchange.getResponseHeaders().set("Content-Type", "application/json;charset=UTF-8");
-                exchange.sendResponseHeaders(result.getResponse().getStatus(), output.length);
-                exchange.getResponseBody().write(output);
+                exchange.sendResponseHeaders(result.getStatus().value(), output == null ? -1 : output.length);
+                if (output != null) exchange.getResponseBody().write(output);
             } catch (Exception failure) {
                 var body = "{\"success\":false,\"code\":\"305002\",\"desc\":\"隔离验收桥故障\"}".getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(503, body.length);

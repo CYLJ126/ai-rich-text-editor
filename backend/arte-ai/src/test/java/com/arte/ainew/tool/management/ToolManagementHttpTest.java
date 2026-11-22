@@ -32,14 +32,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import reactor.core.publisher.Mono;
@@ -59,18 +59,16 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 /**
- * 真实 MVC、标准 JSON、隔离 MyBatis/H2 及事务内权限失效；不执行任何工具或外连。
+ * WebFlux HTTP、标准 JSON、隔离 MyBatis/H2 及事务内权限失效；不执行任何工具或外连。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/18 12:52 ✾
  */
 public class ToolManagementHttpTest {
     private static final Duration WAIT = Duration.ofSeconds(15);
+    static final String TEST_SUBJECT_HEADER = "X-Tool-Test-Subject";
     private static final Map<String, Object> SCOPE = Map.of("tenantId", "tenant", "workspaceId", "workspace");
     private final Fixture v1 = managementFixture("v1"), v2 = managementFixture("v2"), v3 = managementFixture("v3");
     private final JsonMapper json = JsonMapper.builder().enable(tools.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
@@ -84,7 +82,7 @@ public class ToolManagementHttpTest {
     private Connection ddl;
     private Scheduler scheduler;
     private LocalValidatorFactoryBean beanValidator;
-    private MockMvc mvc;
+    private WebTestClient http;
     private MybatisToolCatalogStore catalog;
     private MybatisToolReleaseStore releases;
     private MybatisToolBindingStore bindings;
@@ -142,7 +140,13 @@ public class ToolManagementHttpTest {
         assertEquals(ToolReleaseReceipt.Rejection.NONE, releaseService.execute(actor("alice"), new ToolReleaseCommand(v1.revision().tool().definition(), ToolReleaseCommand.Action.PUBLISH, 0, "setup-publish", "setup", review, null)).block(WAIT).value().rejection());
         beanValidator = new LocalValidatorFactoryBean();
         beanValidator.afterPropertiesSet();
-        mvc = standaloneSetup(new NewAiToolController(service, new TestAccess())).setValidator(beanValidator).setControllerAdvice(new ToolManagementExceptionHandler()).build();
+        http = WebTestClient.bindToController(new NewAiToolController(service, new TestAccess()))
+                .validator(beanValidator).controllerAdvice(new ToolManagementExceptionHandler())
+                .webFilter((exchange, chain) -> {
+                    String subject = exchange.getRequest().getHeaders().getFirst(TEST_SUBJECT_HEADER);
+                    if (subject == null) return chain.filter(exchange);
+                    return chain.filter(exchange.mutate().principal(Mono.just(login(subject))).build());
+                }).configureClient().responseTimeout(WAIT).build();
     }
 
     private ToolManagementService service(StaticToolDiscovery node) {
@@ -644,10 +648,10 @@ public class ToolManagementHttpTest {
     }
 
     /**
-     * 仅供显式启动的本机浏览器验收桥复用真实 MVC／H2，不属于生产装配。
+     * 供显式启动的本机浏览器验收桥复用 WebFlux／H2 夹具。
      */
-    MockMvc browserMvc() {
-        return mvc;
+    WebTestClient browserClient() {
+        return http;
     }
 
     private final class TestAccess implements ToolManagementAccess {
@@ -724,17 +728,13 @@ public class ToolManagementHttpTest {
     }
 
     private JsonNode raw(String path, String body, String key, String name, String language, int expected) throws Exception {
-        var request = post("/ai-new/tool/" + path).contentType("application/json").characterEncoding("UTF-8").header("Accept-Language", language).content(body);
+        var request = http.post().uri("/ai-new/tool/" + path).contentType(MediaType.APPLICATION_JSON)
+                .header("Accept-Language", language);
         if (key != null) request.header("Idempotency-Key", key);
-        if (name != null) request.principal(login(name));
-        MvcResult result = mvc.perform(request).andReturn();
-        if (result.getRequest().isAsyncStarted()) {
-            result.getAsyncResult(WAIT.toMillis());
-            result = mvc.perform(asyncDispatch(result)).andReturn();
-        }
-        String response = result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(expected, result.getResponse().getStatus(), response);
-        return json.readTree(response);
+        if (name != null) request.header(TEST_SUBJECT_HEADER, name);
+        var result = request.bodyValue(body).exchange().expectBody().returnResult();
+        assertEquals(expected, result.getStatus().value());
+        return json.readTree(result.getResponseBody());
     }
 
     private int count(String table) {
