@@ -43,6 +43,24 @@
   }
 }
 
+/* Keep native markers inside the cell, including lists with wider numbers. */
+[data-content-type="table"] table :is(td, th) :is(ol, ul:not([data-type="taskList"])) {
+  list-style-position: inside;
+  padding-inline-start: 0;
+
+  & > li > p:first-child {
+    display: inline;
+  }
+
+  & :is(ol, ul:not([data-type="taskList"])) {
+    padding-inline-start: 1em;
+  }
+}
+
+[data-content-type="table"] table :is(td, th) ul:not([data-type="taskList"]) > li::marker {
+  color: var(--tw-prose-bullets, currentColor);
+}
+
 /* 去掉与容器边框重叠的四边 */
 [data-content-type="table"] table tr:first-child td,
 [data-content-type="table"] table tr:first-child th {
