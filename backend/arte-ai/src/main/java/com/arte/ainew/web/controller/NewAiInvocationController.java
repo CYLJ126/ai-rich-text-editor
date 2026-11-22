@@ -10,6 +10,7 @@ import com.arte.ainew.application.gateway.DefaultModelGateway;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.application.support.InvocationTiming;
 import com.arte.ainew.common.execution.ExecutionEvent;
+import com.arte.ainew.common.execution.LiveTextDelta;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
@@ -202,9 +203,8 @@ public class NewAiInvocationController {
                                     var delta = preview.value();
                                     if (firstPreview.compareAndSet(false, true))
                                         timing.mark("SSE_FIRST_LIVE_TEXT_ENQUEUED");
-                                    return ServerSentEvent.<Object>builder(SSE_JSON.writeValueAsString(Map.of("executionId", delta.executionId(),
-                                                    "attemptId", delta.attemptId(), "offset", delta.offset(), "text", delta.text())))
-                                            .event("text-delta").build();
+                                    return ServerSentEvent.<Object>builder(delta.sseData())
+                                            .event(LiveTextDelta.SSE_EVENT).build();
                                 }
                                 var event = ((ExecutionEventService.WatchSignal.Event) signal).value();
                                 var notification = InvocationNotification.from(event);

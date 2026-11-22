@@ -2,7 +2,10 @@ package com.arte.ainew.common.execution;
 
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -14,6 +17,9 @@ import java.util.Objects;
  */
 public record LiveTextDelta(ExecutionOwner owner, String executionId, String attemptId, int offset, String text) {
     public static final int MAX_CHARS = 256;
+    public static final String SSE_EVENT = "text-delta";
+    private static final int SSE_OVERHEAD = ("event:" + SSE_EVENT + "\ndata:\n\n").length();
+    private static final JsonMapper SSE_JSON = JsonMapper.builder().build();
 
     public LiveTextDelta {
         Objects.requireNonNull(owner, "owner");
@@ -22,5 +28,15 @@ public record LiveTextDelta(ExecutionOwner owner, String executionId, String att
         Objects.requireNonNull(text, "text");
         ContractChecks.range(text.length(), "text.length", 1, MAX_CHARS);
         ContractChecks.range(offset, "offset", 0, ContractChecks.MAX_TEXT_CHARS - text.length());
+    }
+
+    public String sseData() {
+        return SSE_JSON.writeValueAsString(Map.of("executionId", executionId, "attemptId", attemptId,
+                "offset", offset, "text", text));
+    }
+
+    public int sseFrameBytes() {
+        // 紧凑 JSON 的换行已转义，Spring 只写一个 data 字段。
+        return SSE_OVERHEAD + sseData().getBytes(StandardCharsets.UTF_8).length;
     }
 }
