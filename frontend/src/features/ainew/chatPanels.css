@@ -546,6 +546,31 @@
   }
 }
 
+.ainew-compose-row.ant-flex {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+
+.ainew-compose-row.ant-flex > .ant-select {
+  flex: 1 0 125px;
+  min-width: 125px;
+  max-width: none;
+}
+
+.ainew-compose-row > .ant-btn {
+  flex: none;
+  min-width: 60px;
+}
+
+.ainew-compose-row.ant-flex > .ainew-muted {
+  order: 1;
+  flex: none;
+  white-space: nowrap;
+}
+
 /* 目录仅保留最多 100 条真实行；关闭原生锚定，由窗口提交统一恢复滚动锚点。 */
 .ainew-directory.ant-flex {
   box-sizing: border-box;

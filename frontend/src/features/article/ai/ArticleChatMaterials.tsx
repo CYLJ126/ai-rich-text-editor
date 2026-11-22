@@ -1,5 +1,5 @@
-import {Alert, Button, Flex, Select, Typography} from 'antd';
-import {useEffect, useState} from 'react';
+import {Alert, Button, Flex, Select} from 'antd';
+import {type ReactNode, useEffect, useState} from 'react';
 import type {ComposerMaterial} from '@/features/ainew/chatComposerDraft';
 import type {ArticleAiBase} from '@/services/arte-article/ai';
 import {type ArticleSummary, type ArticleTarget, listWritingArticles} from '@/services/arte-article/writing';
@@ -16,7 +16,8 @@ export default function ArticleChatMaterials({
                                                base,
                                                clean,
                                                chapters,
-                                               capture
+                                               capture,
+                                               children,
                                              }: {
   materials: ComposerMaterial[];
   onChange: (materials: ComposerMaterial[]) => void;
@@ -27,6 +28,7 @@ export default function ArticleChatMaterials({
   clean: boolean;
   chapters: { id: string; title: string }[];
   capture: () => CapturedRange;
+  children: ReactNode;
 }) {
   const [kind, setKind] = useState<Kind>();
   const [chosen, setChosen] = useState<string>();
@@ -96,9 +98,8 @@ export default function ArticleChatMaterials({
     }
   }
 
-  return <Flex vertical gap={4} className="article-ai-materials">
-    {!materials.length && <Typography.Text type="secondary">本次不附正文</Typography.Text>}
-    <Flex wrap gap={4}>
+  return <>
+    <Flex align="center" gap={8} className="ainew-compose-row tiny-scrollbar">
       <Select size="small" aria-label="添加本次资料" placeholder="添加本次资料" allowClear value={kind}
               disabled={disabled || materials.length >= 16}
               options={[
@@ -134,7 +135,8 @@ export default function ArticleChatMaterials({
                        onMouseDown={event => event.preventDefault()} onClick={add}>添加</Button>}
       {!!materials.length &&
         <Button size="small" disabled={disabled} onClick={() => onChange([])}>清除本轮资料</Button>}
+      {children}
     </Flex>
     {error && <Alert type="warning" title={error}/>}
-  </Flex>;
+  </>;
 }

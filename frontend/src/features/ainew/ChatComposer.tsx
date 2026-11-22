@@ -21,12 +21,14 @@ export interface ChatPanelOptions {
   workArea: string;
   publicSend: boolean;
   modelPlacement?: 'composer' | 'host';
+  scrollComposerActions?: boolean;
   configurationPendingMessage?: string;
   initialMaterials?: ComposerMaterial[];
   renderMaterialPicker?: (controls: {
     materials: ComposerMaterial[];
     onChange: (materials: ComposerMaterial[]) => void;
     disabled: boolean;
+    children: React.ReactNode;
   }) => React.ReactNode;
   resultActions?: {
     canShow: (candidate: ChatResultCandidate) => boolean;
@@ -124,7 +126,8 @@ export function ChatComposer({
                                beforeInput,
                                controls,
                                stop,
-                               recovery
+                               recovery,
+                               scrollActions = false,
                              }: {
   inputRef: React.Ref<React.ComponentRef<typeof Input.TextArea>>;
   value: string;
@@ -137,6 +140,7 @@ export function ChatComposer({
   controls?: React.ReactNode;
   stop?: React.ReactNode;
   recovery?: React.ReactNode;
+  scrollActions?: boolean;
 }) {
   const composing = useRef(false);
   return <Flex vertical gap={8} className="ainew-composer">
@@ -155,9 +159,11 @@ export function ChatComposer({
                       event.preventDefault();
                       if (!blocked && value.trim()) onSend();
                     }}/>
-    <Flex align="center" gap={8} wrap className="ainew-compose-actions">
+    <Flex align="center" gap={8} wrap={!scrollActions}
+          className={scrollActions ? 'ainew-compose-actions ainew-compose-row tiny-scrollbar' : 'ainew-compose-actions'}>
       {controls}
-      <Typography.Text type="secondary" className="ainew-muted" role="status">{reason}</Typography.Text>
+      {(reason || !scrollActions) &&
+        <Typography.Text type="secondary" className="ainew-muted" role="status">{reason}</Typography.Text>}
       {stop}
       {recovery ?? <Button aria-label="发送" type="primary" loading={busy} disabled={blocked || !value.trim()}
                            onClick={onSend}>发送</Button>}
@@ -232,12 +238,7 @@ export function ChatMaterials({state, picker, disabled}: {
   disabled: boolean;
 }) {
   const {draft, patch} = state;
-  return <Flex align="center" wrap gap={8}>
-    {picker?.({
-      materials: draft.materials,
-      onChange: materials => patch({materials, rewriteSource: undefined}),
-      disabled
-    })}
+  const controls = <>
     {draft.materials.map((material, index) => <Button key={JSON.stringify(material.selection)} size="small"
                                                       disabled={disabled}
                                                       title={`${material.label} · ${material.selection.version}`}
@@ -251,7 +252,13 @@ export function ChatMaterials({state, picker, disabled}: {
     })}>移除历史回答来源</Button>}
     <Select size="small" aria-label="历史资料使用方式" value={draft.historyMode} options={historyOptions}
             disabled={disabled || !!draft.rewriteSource} onChange={historyMode => patch({historyMode})}/>
-  </Flex>;
+  </>;
+  return picker ? picker({
+    materials: draft.materials,
+    onChange: materials => patch({materials, rewriteSource: undefined}),
+    disabled,
+    children: controls,
+  }) : <Flex align="center" wrap gap={8}>{controls}</Flex>;
 }
 
 export function ChatCommandFeedback({

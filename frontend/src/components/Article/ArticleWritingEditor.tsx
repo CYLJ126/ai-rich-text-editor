@@ -293,6 +293,7 @@ function EditorSession({
     conversationId?: string;
     operation?: import('@/services/arte-article/ai').ArticleAiOperation
   }>();
+  const [quickSidebarFocus, setQuickSidebarFocus] = useState(0);
   const slashAi = useRef<(range: Range) => void>(() => undefined);
   const slashAiEnabled = useRef(false);
   const quickKey = useRef<(event: KeyboardEvent) => boolean>(() => false);
@@ -1059,8 +1060,10 @@ function EditorSession({
 
   function openQuickSidebar() {
     setQuickSidebar(quick.handoff);
-    if (sharedArticleAi) openArticleAi?.();
-    else setAiOpen(true);
+    if (sharedArticleAi) {
+      setQuickSidebarFocus(request => request + 1);
+      openArticleAi?.();
+    } else setAiOpen(true);
   }
 
   function rememberQuickLanguage(value: string) {
@@ -2295,7 +2298,8 @@ function EditorSession({
     </Modal>
     </>}
     {sharedArticleAi && aiSlot?.target && sharedAiVisited && createPortal(
-      <ArticleAiSidebar active={aiSlot.active} target={target} subjectId={subjectId} chatUserId={chatUserId}
+      <ArticleAiSidebar active={aiSlot.active} focusRequest={quickSidebarFocus}
+                        target={target} subjectId={subjectId} chatUserId={chatUserId}
                         title={model.title} initialConversationId={quickSidebar?.conversationId ?? aiConversationId}
                         base={aiBase}
                         quickOperation={quickSidebar?.operation} onQuickModel={quick.onModel}

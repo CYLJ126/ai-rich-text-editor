@@ -550,7 +550,8 @@ export default function BusinessChatPanel({
           : toolModelUnsupported ? '当前模型不支持工具调用，请选择支持工具调用的模型，或关闭工具。'
             : toolChoiceInvalid ? '请选择工具并填写模型及工具所需币种的本次费用上限。'
                           : dirty && presentation?.configurationPendingMessage ? presentation.configurationPendingMessage
-                            : !config ? '请选择模型和兼容预算。' : dirty ? '有未应用配置，请应用或取消修改。'
+                            : !config ? (presentation?.modelPlacement === 'host' ? '' : '请选择模型和兼容预算。')
+                              : dirty ? '有未应用配置，请应用或取消修改。'
                 : chat.historyLoading ? '正在恢复历史…' : chat.historyError ? '历史读取失败，请刷新状态。'
                   : chat.budgetLoading ? '正在刷新预算…' : chat.budgetError ? '预算读取失败，请刷新状态。'
                     : !available ? hasPendingFees ? t('recovery.insufficientWithPending')
@@ -817,6 +818,7 @@ export default function BusinessChatPanel({
       </Tooltip>}
     </Flex>
     <ChatComposer inputRef={composer} value={draft} onChange={changeDraft} onSend={sendMessage}
+                  scrollActions={presentation?.scrollComposerActions}
                   blocked={blocked || tooLarge || (publicSend && !sendConfigurationReady)}
                   busy={chat.submitting || toolCommand.busy || command.busy}
                   reason={tooLarge ? '本轮文本超过模型输入字节上限。' : reason}

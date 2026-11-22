@@ -2432,6 +2432,19 @@ describe('原版文章内容页', () => {
       expect(enter.compareDocumentPosition(chatNew) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       fireEvent.click(enter);
       expect(messagesTab).toHaveAttribute('aria-selected', 'true');
+      const editor = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+      act(() => {
+        editor.focus();
+        editor.editor.commands.setTextSelection({from: 1, to: 6});
+      });
+      const [aiTaskButton] = await screen.findAllByRole('button', {name: '选区 AI 任务'});
+      fireEvent.mouseEnter(aiTaskButton);
+      const menu = within(await screen.findByRole('menu', {name: '选区 AI 任务'}));
+      fireEvent.click(menu.getByRole('menuitem', {name: '续写'}));
+      const quickCard = within(await screen.findByRole('dialog', {name: '续写'}));
+      fireEvent.click(quickCard.getByRole('button', {name: '打开 AI 侧栏'}));
+      expect(sidebar.getByLabelText('文章 AI', {selector: '.article-ai-sidebar'})).toHaveFocus();
+      expect(messagesTab).toHaveAttribute('aria-selected', 'true');
       expect(writes).toHaveLength(2);
     } finally {
       vi.useRealTimers();

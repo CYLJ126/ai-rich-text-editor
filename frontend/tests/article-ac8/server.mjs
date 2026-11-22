@@ -75,6 +75,18 @@ export async function startArticleFixture() {
     executionState: 'PENDING'
   };
   const directoryPage = records => ({records, nextCursor: null, hasMore: false, total: records.length});
+  const history = Array.from({length: 20}, (_, index) => ({
+    turnId: `turn-${index}`, conversationId: conversation.conversationId, sequence: index + 1,
+    parentTurnId: null, supersedesTurnId: null,
+    userMessage: {
+      messageId: `question-${index}`,
+      role: 'USER',
+      content: [{text: `历史消息 ${index + 1}。${'这是一段用于验证滚动的正文。'.repeat(12)}`}],
+      toolCalls: [],
+      toolCallId: null,
+    },
+    invocationIds: [], selectedInvocationId: null, version: 0, createdAt: at, updatedAt: at,
+  }));
   const outlineDigest = 'b'.repeat(64);
   const automation = {
     id: 'a'.repeat(64),
@@ -285,7 +297,7 @@ export async function startArticleFixture() {
                 anchorConversationId: null, anchorFallback: false
               }));
             case '/arte/ai-new/conversation/queryTurnsOfConversation':
-              return send({...envelope(null), records: [], current: 1, size: 20, total: 0});
+              return send({...envelope(null), records: history, current: 1, size: 20, total: history.length});
             case '/arte/ai-new/chat/commands/defaults/get':
               return send(envelope({version: 0, settings: {assistant: null, tools: []}}));
             case '/arte/ai-new/chat/commands/recent':

@@ -1,6 +1,6 @@
 import {Alert, Button, ConfigProvider, Flex, Input, Select, Tabs, Typography} from 'antd';
 import {history} from '@umijs/max';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ainew/BusinessChatPanel';
 import ChatConversationDefaults from '@/features/ainew/ChatConversationDefaults';
 import {referenceKey, toolBindingReference, useChatSelectionDirectory} from '@/features/ainew/ChatComposer';
@@ -21,6 +21,7 @@ import {
   type NewArticleConversation,
 } from '@/services/arte-article/ai';
 import {getWorkspace} from '@/services/platform/workspace';
+import {useComponentHeight} from '@/utils/useDynamicHeight';
 import ArticleAiPanel, {articleAiCompactControlsTheme, type ArticleAiPanelProps} from './ArticleAiPanel';
 import ArticleChatProposal, {
   ArticleChatProposalAction,
@@ -34,6 +35,7 @@ import './articleAiSidebar.css';
 type Tab = 'tasks' | 'directory' | 'settings' | 'messages';
 type Props = Omit<ArticleAiPanelProps, 'open' | 'close' | 'inlineTasks' | 'sharedConfig'> & {
   active: boolean;
+  focusRequest: number;
   onNavigate: (open: () => void, description?: string) => void;
 };
 
@@ -59,7 +61,32 @@ function defaultConversationTitle(title: string) {
 }
 
 export default function ArticleAiSidebar(props: Props) {
-  const {target, active} = props;
+  const {target, active, focusRequest} = props;
+  const sidebar = useRef<HTMLElement>(null);
+  const [sidebarTop, setSidebarTop] = useState(0);
+  const height = useComponentHeight(sidebarTop, 0);
+  const lastFocusRequest = useRef(0);
+  useLayoutEffect(() => {
+    const section = sidebar.current;
+    if (!active || !section) return;
+    const measureTop = () => {
+      if (section.getClientRects().length) setSidebarTop(Math.max(0, section.getBoundingClientRect().top));
+    };
+    measureTop();
+    const observer = new ResizeObserver(measureTop);
+    if (section.parentElement) observer.observe(section.parentElement);
+    window.addEventListener('resize', measureTop);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measureTop);
+    };
+  }, [active]);
+  useEffect(() => {
+    if (!active || focusRequest === lastFocusRequest.current) return;
+    sidebar.current?.focus({preventScroll: true});
+    lastFocusRequest.current = focusRequest;
+  }, [active, focusRequest]);
+
   const context = useMemo<BrowserContext>(() => ({userId: props.chatUserId ?? props.subjectId, scope: target.scope}),
     [props.chatUserId, props.subjectId, target.scope.tenantId, target.scope.workspaceId]);
   const configKey = storageKey(context, 'article-sidebar-chat-config', target.articleId);
@@ -279,7 +306,7 @@ export default function ArticleAiSidebar(props: Props) {
 
   const pane = (key: Tab, child: React.ReactNode) => <div
     className={key === 'messages' || key === 'directory' ? 'article-ai-fill' : 'article-ai-scroll'}>{child}</div>;
-  return <section className="article-ai-sidebar" aria-label="文章 AI">
+  return <section ref={sidebar} className="article-ai-sidebar" aria-label="文章 AI" tabIndex={-1} style={{height}}>
     <Flex vertical gap={6} className="article-ai-model">
       <Select aria-label="文章 AI 可用模型" placeholder="选择文章 AI 模型" value={model} loading={loading}
               showSearch={{optionFilterProp: 'label'}} onSelect={chooseModel} disabled={budgetUnsafe || loading}
@@ -321,7 +348,8 @@ export default function ArticleAiSidebar(props: Props) {
       {routeError && <Alert type="warning" title={routeError}/>}
       {notice && <Typography.Text role="status">{notice}</Typography.Text>}
     </Flex>
-    <Tabs className="article-ai-tabs" size="small" activeKey={tab} onChange={value => setTab(value as Tab)}
+    <Tabs className="article-ai-tabs" classNames={{body: 'article-ai-tabs-body', content: 'article-ai-tab-content'}}
+          size="small" activeKey={tab} onChange={value => setTab(value as Tab)}
           destroyOnHidden={false} items={[
       {
         key: 'tasks',
@@ -419,6 +447,7 @@ export default function ArticleAiSidebar(props: Props) {
                                onInteraction={setInteraction} writable={writable}
                                presentation={{
                                  workArea: directoryId, publicSend: true, modelPlacement: 'host',
+                                 scrollComposerActions: true,
                                  configurationPendingMessage: requestedModel
                                    ? '所选模型尚未就绪，请核对侧栏顶部的预算状态。'
                                    : '请在会话配置中保存修改后的参数。',

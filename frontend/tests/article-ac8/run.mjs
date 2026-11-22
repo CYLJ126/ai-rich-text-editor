@@ -61,7 +61,7 @@ function selectOption(label) {
   })()`));
 }
 
-const has = text => evaluate(`document.body.innerText.includes(${JSON.stringify(text)})`);
+const has = text => evaluate(`document.body?.innerText.includes(${JSON.stringify(text)}) ?? false`);
 const navigate = url => call('Page.navigate', {url});
 const screenshot = async name => writeFile(join(output, name),
   Buffer.from((await call('Page.captureScreenshot', {format: 'png'})).data, 'base64'));
@@ -186,17 +186,89 @@ try {
   await until('同会话配置', () => has('在 ChatNew 打开'));
   await tab('会话列表');
   await byLabel('打开会话：关联验收会话');
-  await until('共享消息组件与空资料', () => has('本次不附正文'));
+  const hasArticleComposer = () => evaluate(`!!document.querySelector('.article-ai-sidebar textarea[aria-label="输入问题"]')?.getClientRects().length`);
+  await until('共享消息输入框', hasArticleComposer);
   assert.equal(await evaluate('!!document.querySelector("[aria-label=当前发送模型]")'), false);
   assert.ok(state.articleConversationOpens.length >= 2 && state.articleConversationOpens.every(id => id === 'conversation-r1'));
   assert.equal(state.aiSubmits, 0);
   checks.push('shared-directory-settings-and-messages-without-submission');
+  const chatLayout = () => evaluate(`(() => {
+    const sidebar = document.querySelector('.article-ai-sidebar');
+    const model = sidebar.querySelector('.article-ai-model').getBoundingClientRect();
+    const tabs = sidebar.querySelector('[role=tablist]').getBoundingClientRect();
+    const messages = sidebar.querySelector('.ainew-messages');
+    const list = messages.getBoundingClientRect();
+    const composer = sidebar.querySelector('.ainew-composer').getBoundingClientRect();
+    const drawer = sidebar.closest('.ant-drawer-body');
+    const outerScroll = [];
+    for (let node = messages.parentElement; node; node = node.parentElement) outerScroll.push(node.scrollTop);
+    return {
+      modelTop: model.top, tabsTop: tabs.top, composerBottom: composer.bottom,
+      visible: model.top >= 0 && tabs.bottom <= list.top + 1 && list.height > 0 && list.bottom <= composer.top + 1 &&
+        composer.height > 0 && composer.bottom <= Math.min(innerHeight, drawer.getBoundingClientRect().bottom) + 1,
+      x: Math.round(list.left + list.width / 2), y: Math.round(list.top + list.height / 2),
+      scrollTop: messages.scrollTop, scrollRange: messages.scrollHeight - messages.clientHeight,
+      outerScroll,
+    };
+  })()`);
+  const checkChatScroll = async () => {
+    await until('消息历史可滚动', async () => (await chatLayout()).scrollRange > 700);
+    await evaluate(`(() => {
+      const messages = document.querySelector('.article-ai-sidebar .ainew-messages');
+      messages.scrollTop = messages.scrollHeight;
+    })()`);
+    const before = await chatLayout();
+    assert.ok(before.visible, JSON.stringify(before));
+    await call('Input.dispatchMouseEvent', {type: 'mouseWheel', x: before.x, y: before.y, deltaX: 0, deltaY: -320});
+    const after = await until('滚动消息历史', async () => {
+      const current = await chatLayout();
+      return current.scrollTop < before.scrollTop - 100 && current;
+    });
+    assert.ok(after.visible, JSON.stringify(after));
+    for (const key of ['modelTop', 'tabsTop', 'composerBottom', 'outerScroll']) assert.deepEqual(after[key], before[key], key);
+  };
+  await checkChatScroll();
+  checks.push('article-ai-desktop-scrolls-only-messages');
+  const composerRows = () => evaluate(`(() => {
+    const composer = document.querySelector('.article-ai-sidebar .ainew-composer');
+    const rows = Array.from(composer.querySelectorAll('.ainew-compose-row'), row => {
+      const rect = row.getBoundingClientRect();
+      const controls = Array.from(row.children, control => control.getBoundingClientRect());
+      const centers = controls.map(control => control.top + control.height / 2);
+      return {
+        count: controls.length, singleLine: Math.max(...centers) - Math.min(...centers) <= 1,
+        fillsRow: Math.max(...controls.map(control => control.right)) >= rect.right - 1,
+        smallestSelect: Math.min(...Array.from(row.querySelectorAll(':scope > .ant-select'), select => select.getBoundingClientRect().width)),
+        overflow: row.scrollWidth - row.clientWidth, scrollLeft: row.scrollLeft,
+        x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2),
+      };
+    });
+    return {rows, text: composer.innerText};
+  })()`);
+  const checkComposerRows = async () => {
+    const {rows, text} = await composerRows();
+    assert.equal(rows.length, 2);
+    assert.ok(rows.every(row => row.count >= 2 && row.singleLine && row.fillsRow && row.smallestSelect >= 125), JSON.stringify(rows));
+    assert.doesNotMatch(text, /本次不附正文|请选择模型和兼容预算/);
+    return rows;
+  };
+  await checkComposerRows();
+  await call('Emulation.setDeviceMetricsOverride', {width: 1100, height: 900, deviceScaleFactor: 1, mobile: false});
+  await until('窄侧栏的两行发送控件均可横向滚动', async () => (await composerRows()).rows.every(row => row.overflow > 10));
+  const narrowComposer = await checkComposerRows();
+  for (const [index, row] of narrowComposer.entries()) {
+    await call('Input.dispatchMouseEvent', {type: 'mouseWheel', x: row.x, y: row.y, deltaX: 260, deltaY: 0});
+    await until('横向滚动发送控件', async () => (await composerRows()).rows[index].scrollLeft > row.scrollLeft + 5);
+  }
+  checks.push('article-ai-composer-rows-scroll-horizontally');
   await call('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
   await until('窄屏保持原消息容器', () => evaluate(`document.querySelector('.article-ai-mobile-drawer [aria-modal=true] [aria-label="聊天内容"]')?.getBoundingClientRect().width > 250`));
+  await checkChatScroll();
+  await checkComposerRows();
   assert.equal(await evaluate('document.querySelectorAll("[aria-label=聊天内容]").length'), 1);
-  checks.push('same-article-chat-on-narrow-screen');
+  checks.push('same-article-chat-on-narrow-screen', 'article-ai-mobile-scrolls-only-messages');
   await navigate(url + '/?articleId=article-r1-demo&aiConversation=conversation-r1');
-  await until('按会话直达窄屏消息', () => has('本次不附正文'));
+  await until('按会话直达窄屏消息', hasArticleComposer);
   checks.push('article-deep-link-restores-authorized-conversation');
   await call('Emulation.setDeviceMetricsOverride', {width: 1365, height: 900, deviceScaleFactor: 1, mobile: false});
   await tab('会话配置');
@@ -205,21 +277,21 @@ try {
   await until('无前端开关时 ChatNew 按后端能力启用共享输入区', () => evaluate(
     `['助手使用方式', '工具使用方式'].every(label => document.querySelector('[aria-label="' + label + '"]'))`));
   await click('返回文章·关联验收会话');
-  await until('返回文章直接恢复原会话', () => has('本次不附正文'));
+  await until('返回文章直接恢复原会话', hasArticleComposer);
   assert.equal(state.aiSubmits, 0);
   checks.push('same-conversation-round-trip-through-chatnew');
   state.mode = 'legacy';
   await navigate(url + '/?articleId=article-r1-demo&aiConversation=linked');
-  await until('新链接在关闭时保留提示', () => has('此链接需要启用新文章工作台'));
+  await until('新链接在关闭时保留提示', () => has('文章工作台未启用'));
   assert.equal(await has('旧入口夹具'), false);
   await click('返回主页');
-  await until('返回旧主页', () => has('旧入口夹具'));
+  await until('返回主页后清除文章会话链接', () => evaluate(`!location.search.includes('articleId=') && !location.search.includes('aiConversation=')`));
   checks.push('modern-link-does-not-enter-legacy');
   await navigate(url + '/?articleId=42');
-  await until('显式旧入口', () => has('旧入口夹具'));
+  await until('历史数字链接也显示工作台未启用', () => has('文章工作台未启用'));
   assert.equal(state.legacyCalls, 0);
   assert.deepEqual(pageErrors, []);
-  checks.push('explicit-legacy-capability');
+  checks.push('numeric-link-does-not-enter-legacy');
   const report = {
     scope: 'Chrome / production ArticleWritingEntry, ArticleWritingPage, Tiptap and ChatNew / synthetic HTTP',
     revision: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),
