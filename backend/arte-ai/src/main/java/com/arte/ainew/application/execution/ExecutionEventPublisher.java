@@ -28,6 +28,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 @Slf4j
 public final class ExecutionEventPublisher implements SmartLifecycle {
+    // Keep execution and publishing alive during Spring Boot 4's Netty drain at DEFAULT_PHASE - 1024.
+    static final int LIFECYCLE_PHASE = SmartLifecycle.DEFAULT_PHASE - 2048;
 
     /**
      * 每次最多领取的 EVENT 消息数；一批成功发布并确认满 64 条后，主动唤醒下一次领取。
@@ -225,6 +227,6 @@ public final class ExecutionEventPublisher implements SmartLifecycle {
 
     @Override
     public int getPhase() {
-        return Integer.MAX_VALUE;
+        return LIFECYCLE_PHASE;
     }
 }

@@ -78,6 +78,7 @@ services:
   backend:
     image: ${ARTE_REGISTRY:-ghcr.io/cylj126}/${ARTE_IMAGE_NAME:-ai-rich-text-editor}-backend:${ARTE_VERSION:-latest}
     restart: unless-stopped
+    stop_grace_period: 40s
     depends_on:
       mysql:
         condition: service_healthy

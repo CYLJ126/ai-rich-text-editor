@@ -65,4 +65,9 @@ public final class LiveTextPublisher implements SmartLifecycle {
         return queue != null;
     }
 
+    @Override
+    public int getPhase() {
+        return ExecutionEventPublisher.LIFECYCLE_PHASE;
+    }
+
 }

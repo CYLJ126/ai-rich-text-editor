@@ -341,6 +341,6 @@ public final class RedisExecutionEventBroadcast implements ExecutionEventBroadca
 
     @Override
     public int getPhase() {
-        return Integer.MAX_VALUE - 1;
+        return ExecutionEventPublisher.LIFECYCLE_PHASE - 1;
     }
 }

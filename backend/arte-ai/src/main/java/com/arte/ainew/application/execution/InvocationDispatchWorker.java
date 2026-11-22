@@ -357,6 +357,6 @@ public final class InvocationDispatchWorker implements SmartLifecycle {
 
     @Override
     public int getPhase() {
-        return Integer.MAX_VALUE;
+        return ExecutionEventPublisher.LIFECYCLE_PHASE;
     }
 }
