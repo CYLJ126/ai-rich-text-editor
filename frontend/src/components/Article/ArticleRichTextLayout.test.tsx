@@ -1486,8 +1486,9 @@ describe('原版文章内容页', () => {
         const collapse = formula.getByRole('button', {name: '收起公式'});
         expect(formula.getAllByRole('button')).toHaveLength(2);
         expect(formula.queryByRole('button', {name: '删除公式'})).not.toBeInTheDocument();
-        expect(fenced.getAllByRole('button')).toHaveLength(2);
+        expect(fenced.getAllByRole('button')).toHaveLength(3);
         expect(fenced.getByRole('button', {name: '复制代码'})).toBeInTheDocument();
+        expect(fenced.getByRole('button', {name: '自动折行'})).toBeInTheDocument();
         expect(fenced.getByRole('button', {name: '折叠代码块'})).toBeInTheDocument();
         act(() => {
           area.editor.commands.setNodeSelection(area.editor.state.doc.firstChild!.nodeSize);
@@ -1540,6 +1541,50 @@ describe('原版文章内容页', () => {
     fireEvent.click(editDiagram);
     const diagram = within(await screen.findByRole('dialog'));
     expect(await diagram.findByDisplayValue('graph TD; A --> B')).toBeInTheDocument();
+  });
+
+  it('自动折行只切换当前代码块的显示，阅读模式和原始代码复制仍可用', async () => {
+    const document: JSONContent = JSON.parse(detail.document.canonicalJson);
+    const source = `const longValue = "${'x'.repeat(180)}";\n\n\treturn longValue;\n`;
+    document.content?.push(
+      {
+        type: 'codeBlock',
+        attrs: {nodeId: 'wrap-target', language: 'javascript'},
+        content: [{type: 'text', text: source}]
+      },
+      {
+        type: 'codeBlock',
+        attrs: {nodeId: 'wrap-other', language: 'plaintext'},
+        content: [{type: 'text', text: 'other'}]
+      },
+    );
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    try {
+      openArticle({document: {...detail.document, canonicalJson: JSON.stringify(document)}});
+      const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+      const before = area.editor.getJSON();
+      const [first, second] = area.querySelectorAll<HTMLElement>('.node-codeBlock');
+      const target = within(first);
+      const wrap = target.getByRole('button', {name: '自动折行'});
+      expect(wrap).toHaveAttribute('aria-pressed', 'false');
+      fireEvent.click(wrap);
+      expect(wrap).toHaveAttribute('aria-pressed', 'true');
+      expect(within(second).getByRole('button', {name: '自动折行'})).toHaveAttribute('aria-pressed', 'false');
+      fireEvent.click(target.getByRole('button', {name: '复制代码'}));
+      expect(copy).toHaveBeenCalledWith(source);
+      expect(area.editor.getJSON()).toEqual(before);
+
+      fireEvent.click(screen.getByRole('button', {name: '编辑模式'}));
+      fireEvent.click(await screen.findByText('阅读模式'));
+      expect(target.queryByRole('button', {name: '删除代码块'})).not.toBeInTheDocument();
+      fireEvent.click(wrap);
+      expect(wrap).toHaveAttribute('aria-pressed', 'false');
+      fireEvent.click(wrap);
+      expect(wrap).toHaveAttribute('aria-pressed', 'true');
+      expect(area.editor.getJSON()).toEqual(before);
+    } finally {
+      copy.mockRestore();
+    }
   });
 
   it.each(['正文段落', '另一代码块'] as const)('光标在%s时切换语言，只更新操作的代码块', async (cursorBlock) => {

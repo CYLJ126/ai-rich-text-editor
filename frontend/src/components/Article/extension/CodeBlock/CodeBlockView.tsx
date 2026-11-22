@@ -8,7 +8,8 @@ import {NodeViewContent, NodeViewWrapper, type ReactNodeViewProps,} from '@tipta
 import {Button, Input, Popover} from 'antd';
 import {createStyles} from 'antd-style';
 import {common} from 'lowlight';
-import {useEffect, useMemo, useState} from 'react';
+import {TextWrap} from 'lucide-react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {i18nText} from '@/utils/i18n';
 import {useArticleNodeEditable} from '../articleEditorMode';
@@ -73,6 +74,11 @@ const useStyles = createStyles(({ css, token }) => ({
       color: #f3f4f6 !important;
     }
 
+    &[aria-pressed='true'] {
+      color: #f3f4f6 !important;
+      background: #374151 !important;
+    }
+
     &:disabled {
       opacity: 0.5 !important;
       cursor: not-allowed !important;
@@ -86,6 +92,15 @@ const useStyles = createStyles(({ css, token }) => ({
     /* 隐藏滚动条但保留滚动 */
     scrollbar-width: thin;
     scrollbar-color: #374151 transparent;
+
+    &[data-code-wrap='true'] > pre {
+      min-width: 0;
+
+      > code {
+        white-space: pre-wrap !important;
+        overflow-wrap: anywhere;
+      }
+    }
 
     &::-webkit-scrollbar {
       height: 6px;
@@ -130,6 +145,7 @@ const useStyles = createStyles(({ css, token }) => ({
   `,
 
   code: css`
+    display: block;
     background: transparent !important;
     color: #e5e7eb !important;
     font-family: inherit !important;
@@ -184,6 +200,27 @@ const useStyles = createStyles(({ css, token }) => ({
   `,
 }));
 
+function getWrappedLineRows(code: HTMLElement) {
+  const lineHeight = Number.parseFloat(getComputedStyle(code).lineHeight);
+  const {top, width} = code.getBoundingClientRect();
+  if (!lineHeight || !width) return [0];
+
+  const rows = [0];
+  const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    const value = text.nodeValue ?? '';
+    for (let index = value.indexOf('\n'); index !== -1; index = value.indexOf('\n', index + 1)) {
+      range.setStart(text, index);
+      range.setEnd(text, index + 1);
+      // The line after each source newline starts one visual row below it.
+      const lastRow = Math.round((range.getBoundingClientRect().top - top) / lineHeight);
+      rows.push(Math.max(rows[rows.length - 1], lastRow) + 1);
+    }
+  }
+  return rows;
+}
+
 // 代码扩展 - 代码块视图
 const CodeBlockView = ({
   editor,
@@ -198,6 +235,9 @@ const CodeBlockView = ({
   const [search, setSearch] = useState('');
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [isCopied, setCopied] = useState(false);
+  const [wrapCode, setWrapCode] = useState(false);
+  const [wrappedLineRows, setWrappedLineRows] = useState<number[]>([]);
+  const codeRef = useRef<HTMLElement>(null);
   // false-代码块正常显示；true-代码块折叠
   const [foldFlag, setFoldFlag] = useState(false);
 
@@ -208,6 +248,7 @@ const CodeBlockView = ({
   const lineCount = codeLines.length;
   const canFold = lineCount > 3;
   const isFolded = foldFlag && canFold;
+  const lineNumbers = isFolded ? [1, '…', lineCount] : codeLines.map((_, index) => index + 1);
 
   // 语言列表
   const languages = useMemo(() => {
@@ -228,6 +269,21 @@ const CodeBlockView = ({
   const languageClassPrefix =
     extension.options.languageClassPrefix ?? 'language-';
   const language: string = node.attrs.language ?? 'plaintext';
+
+  useLayoutEffect(() => {
+    const code = codeRef.current;
+    if (!wrapCode || !code) return;
+
+    const measure = () => {
+      const rows = getWrappedLineRows(code);
+      setWrappedLineRows(previous => previous.length === rows.length && previous.every((row, index) => row === rows[index])
+        ? previous : rows);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(code);
+    return () => observer.disconnect();
+  }, [wrapCode, codeLines, isFolded, language]);
 
   // 过滤语言列表
   const filteredLanguages = useMemo(() => {
@@ -345,6 +401,17 @@ const CodeBlockView = ({
                 }
               />
             </ArticleTooltip>
+            <ArticleTooltip label={i18nText('app.article.code.wrap')}>
+              <Button
+                type="text"
+                size="small"
+                className={s.iconBtn}
+                aria-pressed={wrapCode}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => setWrapCode(previous => !previous)}
+                icon={<TextWrap size={14} aria-hidden="true"/>}
+              />
+            </ArticleTooltip>
             {/* 删除 */}
             {editable && <ArticleTooltip label={i18nText('app.article.code.delete')}>
               <Button
@@ -373,53 +440,27 @@ const CodeBlockView = ({
         </div>
 
         {/* 代码区域 */}
-        {isFolded ? (
-          <div className={s.codeBody}>
-            <div className={s.lineNumbers}>
-              <span className={s.lineNumber}>1</span>
-              <span className={s.lineNumber}>…</span>
-              <span className={s.lineNumber}>{lineCount}</span>
-            </div>
-
-            <pre className={s.pre}>
-              <code
-                className={cx(
-                  s.code,
-                  language ? `${languageClassPrefix}${language}` : undefined,
-                )}
-              >
+        <div className={s.codeBody} data-code-wrap={wrapCode}>
+          <div className={s.lineNumbers} aria-hidden="true">
+            {lineNumbers.map((lineNumber, index) => {
+              const extraRows = wrapCode ? (wrappedLineRows[index] ?? index) - index : 0;
+              return <span key={lineNumber} className={s.lineNumber}
+                           style={extraRows ? {transform: `translateY(${extraRows * 100}%)`} : undefined}>
+                {lineNumber}
+              </span>;
+            })}
+          </div>
+          <pre className={s.pre}>
+            <code ref={codeRef} className={cx(s.code, language ? `${languageClassPrefix}${language}` : undefined)}>
+              {isFolded ? <>
                 {[codeLines[0], '……', codeLines[lineCount - 1]].join('\n')}
-              </code>
-            </pre>
-          </div>
-        ) : (
-          <div className={s.codeBody}>
-            {/* 行号 */}
-            <div className={s.lineNumbers}>
-              {Array.from({length: lineCount}, (_, index) => index + 1).map(
-                (lineNumber) => (
-                  <span key={`line-${lineNumber}`} className={s.lineNumber}>
-                    {lineNumber}
-                  </span>
-                ),
+                {codeLines[lineCount - 1] === '' && <br/>}
+              </> : (
+                <NodeViewContent style={{whiteSpace: 'inherit', display: 'block'}}/>
               )}
-            </div>
-
-            {/* 代码内容 */}
-            <pre className={s.pre}>
-              <code
-                className={cx(
-                  s.code,
-                  language ? `${languageClassPrefix}${language}` : undefined,
-                )}
-              >
-                <NodeViewContent
-                  style={{ whiteSpace: 'pre', display: 'block' }}
-                />
-              </code>
-            </pre>
-          </div>
-        )}
+            </code>
+          </pre>
+        </div>
       </div>
     </NodeViewWrapper>
   );

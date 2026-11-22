@@ -29,6 +29,7 @@ export default {
   'app.examples.secondMenuItem': 'Second menu item',
   'app.article.mermaid.codePlaceholder': 'Enter Mermaid code',
   'app.article.code.copy': 'Copy code',
+  'app.article.code.wrap': 'Wrap long lines',
   'app.article.code.delete': 'Delete code block',
   'app.article.code.fold': 'Fold code block',
   'app.article.table.addColumnBefore': 'Add column before',

@@ -28,6 +28,7 @@ export default {
   'app.examples.secondMenuItem': '第二個選單項目',
   'app.article.mermaid.codePlaceholder': '請輸入 Mermaid 程式碼',
   'app.article.code.copy': '複製程式碼',
+  'app.article.code.wrap': '自動換行',
   'app.article.code.delete': '刪除程式碼區塊',
   'app.article.code.fold': '摺疊程式碼區塊',
   'app.article.table.addColumnBefore': '在前面新增欄',

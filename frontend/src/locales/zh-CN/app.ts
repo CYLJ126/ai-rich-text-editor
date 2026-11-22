@@ -28,6 +28,7 @@ export default {
   'app.examples.secondMenuItem': '第二个菜单项',
   'app.article.mermaid.codePlaceholder': '请输入 Mermaid 代码',
   'app.article.code.copy': '复制代码',
+  'app.article.code.wrap': '自动折行',
   'app.article.code.delete': '删除代码块',
   'app.article.code.fold': '折叠代码块',
   'app.article.table.addColumnBefore': '在前面添加列',
