@@ -5,6 +5,11 @@ import {CopyIcon, PaletteIcon, ScissorsIcon, TrashIcon} from 'lucide-react';
 import React, {useEffect, useMemo, useRef} from 'react';
 import {createPortal} from 'react-dom';
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
+import {
+  articleBlockToolbarButtonClassName,
+  articleBlockToolbarClassName,
+  articleBlockToolbarIconClassName,
+} from '@/components/Article/components/articleNodeActionStyles';
 import {Button} from '@/components/ui/button';
 import {i18nText} from '@/utils/i18n';
 import {TableActionsPlugin, tableActionsPluginKey,} from './table-actions-plugin';
@@ -31,9 +36,6 @@ export interface TableActionsProps {
   actions: TableActionItem[];
   editable: boolean;
 }
-
-const TABLE_ACTION_ICON_CLASS =
-  'size-4 text-[var(--ant-color-text-tertiary)] dark:text-[var(--ant-color-bg-spotlight)]';
 
 /** Generic table action bar. Add another icon by appending an action item. */
 export const TableActions = ({editor, actions, editable}: TableActionsProps) => {
@@ -74,12 +76,12 @@ export const TableActions = ({editor, actions, editable}: TableActionsProps) => 
   };
 
   return createPortal(
-    <div className="table-actions__group" role="toolbar">
+    <div className={articleBlockToolbarClassName} role="toolbar">
       {actions.filter(action => editable || !action.requiresEdit).map((action) => {
         const trigger = (
           <Button
             aria-label={action.label}
-            className="size-7 cursor-pointer opacity-70 hover:opacity-100"
+            className={articleBlockToolbarButtonClassName}
             data-table-action
             onClick={() => runAction(action)}
             onMouseDown={(event) => event.preventDefault()}
@@ -126,7 +128,7 @@ export const DefaultTableActions = ({editor, editable}: { editor: Editor; editab
       {
         key: 'copy',
         label: i18nText('app.article.table.copyTable'),
-        icon: <CopyIcon className={TABLE_ACTION_ICON_CLASS} strokeWidth={3}/>,
+        icon: <CopyIcon className={articleBlockToolbarIconClassName} strokeWidth={3}/>,
         onClick: async ({editor: currentEditor, tablePos}) => {
           const succeeded = await copyTable(currentEditor, tablePos);
           if (succeeded) {
@@ -140,7 +142,7 @@ export const DefaultTableActions = ({editor, editable}: { editor: Editor; editab
       {
         key: 'cut',
         label: i18nText('app.article.table.cutTable'),
-        icon: <ScissorsIcon className={TABLE_ACTION_ICON_CLASS} strokeWidth={3}/>,
+        icon: <ScissorsIcon className={articleBlockToolbarIconClassName} strokeWidth={3}/>,
         requiresEdit: true,
         onClick: async ({editor: currentEditor, tablePos}) => {
           const succeeded = await cutTable(currentEditor, tablePos);
@@ -153,14 +155,14 @@ export const DefaultTableActions = ({editor, editable}: { editor: Editor; editab
       {
         key: 'style',
         label: i18nText('app.article.table.tableStyle'),
-        icon: <PaletteIcon className={TABLE_ACTION_ICON_CLASS} strokeWidth={3}/>,
+        icon: <PaletteIcon className={articleBlockToolbarIconClassName} strokeWidth={3}/>,
         requiresEdit: true,
         popoverContent: <TableStylePanel editor={editor}/>,
       },
       {
         key: 'copy-markdown',
         label: i18nText('app.article.table.copyTableAsMarkdown'),
-        icon: <MediumOutlined className={TABLE_ACTION_ICON_CLASS}/>,
+        icon: <MediumOutlined className={articleBlockToolbarIconClassName}/>,
         onClick: async ({editor: currentEditor, tablePos}) => {
           const succeeded = await copyTableAsMarkdown(currentEditor, tablePos);
           if (succeeded) {
@@ -176,7 +178,7 @@ export const DefaultTableActions = ({editor, editable}: { editor: Editor; editab
       {
         key: 'delete',
         label: i18nText('app.article.table.deleteTable'),
-        icon: <TrashIcon className={TABLE_ACTION_ICON_CLASS} strokeWidth={3}/>,
+        icon: <TrashIcon className={articleBlockToolbarIconClassName} strokeWidth={3}/>,
         destructive: true,
         requiresEdit: true,
         onClick: ({editor: currentEditor, tablePos}) =>

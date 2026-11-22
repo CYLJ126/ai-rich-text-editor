@@ -168,16 +168,13 @@ export function useRichTextToolbar(editorRef: React.RefObject<Editor | null>, op
         renderCustom: () => (
           <DropdownToolbarButton
             icon={<AlignCenterOutlined />}
+            ariaLabel={i18nText('app.article.editor.richtextcontext.0a5f9390')}
             options={[
               { label: i18nText("app.article.editor.richtextcontext.d0891109"), value: 'left' },
               { label: i18nText("app.article.editor.richtextcontext.e9a097b6"), value: 'center' },
               { label: i18nText("app.article.editor.richtextcontext.e2f3554d"), value: 'right' },
             ]}
-            onSelect={(val) =>
-              (editorRef.current?.chain().focus() as any)
-                ?.setTextAlign(val)
-                ?.run()
-            }
+            onSelect={(val) => editorRef.current?.chain().focus().setTextAlign(val).run()}
           />
         ),
       },

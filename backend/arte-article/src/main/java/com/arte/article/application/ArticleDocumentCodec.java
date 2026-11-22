@@ -413,6 +413,9 @@ public final class ArticleDocumentCodec {
             case "linkUrl", "mediaUrl" -> {
                 if (!validUrl(string(value, invalid), type.equals("linkUrl"))) throw invalid.get();
             }
+            case "imageAlignment" -> {
+                if (!Set.of("left", "center", "right").contains(string(value, invalid))) throw invalid.get();
+            }
             case "canvasData", "canvasPreview" -> {
                 String data = string(value, invalid);
                 // Canvas data may be saved before rendering. Active markup and embedded URLs are excluded.

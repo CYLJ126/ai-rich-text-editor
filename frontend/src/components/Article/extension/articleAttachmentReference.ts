@@ -1,5 +1,6 @@
 import {ARTICLE_SCHEMA} from '@/services/arte-article/contract';
 import {isAbsoluteHttpUrl} from './MyLink/linkUrl';
+import {isImageAlignment} from './image/image-alignment';
 
 export const attachmentNodeTypes = ['image', 'audio', 'video', 'fileAttachment'] as const;
 export type AttachmentNodeType = typeof attachmentNodeTypes[number];
@@ -26,6 +27,8 @@ export function attachmentPresentation(type: AttachmentNodeType, value: unknown)
         return typeof attr === 'boolean';
       case 'string':
         return typeof attr === 'string';
+      case 'imageAlignment':
+        return isImageAlignment(attr);
       case 'mediaUrl':
         return typeof attr === 'string' && (attr === '' || /^https:/i.test(attr) && isAbsoluteHttpUrl(attr));
       case 'positiveInteger':

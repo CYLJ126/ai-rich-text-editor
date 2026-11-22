@@ -207,16 +207,6 @@ td {
   transition: opacity 120ms ease;
 }
 
-[data-content-type="table"] .table-actions__group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px;
-  border: 1px solid var(--ant-color-border);
-  border-radius: 3px;
-  background: var(--ant-color-bg-container);
-}
-
 /* ── 列宽调整手柄 ── */
 [data-content-type="table"] table .column-resize-handle {
   background-color: var(--ant-color-primary-hover);

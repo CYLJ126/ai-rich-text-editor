@@ -19,6 +19,7 @@ import {CustomCodeBlock} from '@/components/Article/extension/CodeBlock';
 import {ContentHelperExtension} from '@/components/Article/extension/ContentHelper';
 import {CanvasBlock} from '@/components/Article/extension/canvas';
 import {TiptapImage} from '@/components/Article/extension/image';
+import {isImageAlignment} from '@/components/Article/extension/image/image-alignment';
 import {configureMathFormula} from '@/components/Article/extension/MathFormula';
 import {configureLink} from '@/components/Article/extension/MyLink';
 import {MyTextStyle} from '@/components/Article/extension/MyTextStyle';
@@ -132,7 +133,21 @@ export const codeBlock = CustomCodeBlock.configure({
   lowlight: lowlight,
 });
 
-export const TiptapTextAlign = TextAlign.configure({
+export const TiptapTextAlign = TextAlign.extend({
+  addCommands() {
+    const textCommands = this.parent?.();
+    return {
+      ...textCommands,
+      setTextAlign: (alignment) => (props) => {
+        const textUpdated = textCommands?.setTextAlign?.(alignment)(props) ?? false;
+        const imageUpdated = isImageAlignment(alignment)
+          && !!props.state.schema.nodes.image?.spec.attrs?.alignment
+          && props.commands.updateAttributes('image', {alignment});
+        return textUpdated || imageUpdated;
+      },
+    };
+  },
+}).configure({
   types: ['heading', 'paragraph', 'math'],
 });
 

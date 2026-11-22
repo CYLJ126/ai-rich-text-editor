@@ -8,11 +8,12 @@ import {
   ZoomOutOutlined,
 } from '@ant-design/icons';
 import type {Editor} from '@tiptap/core';
-import {App, Button, Modal} from 'antd';
+import {Button, Modal} from 'antd';
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import React, {useContext, useEffect, useRef, useState} from 'react';
 import {ArticleAttachmentContext, useAttachmentUrl} from '../articleAttachmentMedia';
 import styles from './image-preview.less';
+import {useImageClipboard} from './useImageClipboard';
 
 interface PreviewImage {
   src?: string;
@@ -50,37 +51,18 @@ function normalizeScale(value: number) {
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, value));
 }
 
-async function getClipboardPng(src: string) {
-  const response = await fetch(src);
-  const sourceBlob = await response.blob();
-  const bitmap = await createImageBitmap(sourceBlob);
-  const canvas = document.createElement('canvas');
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
-  bitmap.close();
-
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) resolve(blob);
-      else reject(new Error(i18nText("app.article.image.imagepreview.e068a8ee")));
-    }, 'image/png');
-  });
-}
-
 export function ImagePreview({
   editor,
   open,
   initialPosition,
   onClose,
 }: ImagePreviewProps) {
-  const { message } = App.useApp();
+  const {copying, copyImage} = useImageClipboard();
   const [images, setImages] = useState<PreviewImage[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [scale, setScale] = useState(1);
   const [fitScale, setFitScale] = useState(1);
   const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
-  const [copying, setCopying] = useState(false);
   const [dragging, setDragging] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -190,22 +172,6 @@ export function ImagePreview({
     if (panRef.current?.pointerId !== event.pointerId) return;
     panRef.current = undefined;
     setDragging(false);
-  };
-
-  const copyImage = async () => {
-    if (!activeSrc) return;
-    setCopying(true);
-    try {
-      const blob = await getClipboardPng(activeSrc);
-      await navigator.clipboard.write([
-        new ClipboardItem({ 'image/png': blob }),
-      ]);
-      message.success(i18nText("app.article.image.imagepreview.56c04ac0"));
-    } catch {
-      message.error(i18nText("app.article.image.imagepreview.3b348d0f"));
-    } finally {
-      setCopying(false);
-    }
   };
 
   const locateImage = () => {
@@ -340,7 +306,7 @@ export function ImagePreview({
             icon={<CopyOutlined />}
             disabled={!activeSrc}
             loading={copying}
-            onClick={copyImage}
+            onClick={() => activeSrc && void copyImage(activeSrc)}
           />
         </ArticleTooltip>
         <ArticleTooltip title={i18nText("app.article.image.imagepreview.2bcaf666")}>

@@ -1794,6 +1794,128 @@ describe('原版文章内容页', () => {
     }));
   });
 
+  it('图片右上角设置的对齐在保存校验失败后可重试，重新打开仍按所选位置显示', async () => {
+    const json = JSON.parse(detail.document.canonicalJson) as JSONContent;
+    json.content!.push(
+      {
+        type: 'image',
+        attrs: {nodeId: 'first-image', src: 'https://images.example.test/first.png', alt: '第一张图', width: 200}
+      },
+      {
+        type: 'image',
+        attrs: {nodeId: 'second-image', src: 'https://images.example.test/second.png', alt: '第二张图', width: 120}
+      },
+    );
+    const reason = '图片带有不支持的属性，请清除格式或重新插入。';
+    const error = `文章正文无效：第 3 个正文块，${reason}`;
+    vi.mocked(submitArticleWrite).mockRejectedValueOnce(new AiApiError(422, {
+      code: 'INVALID_DOCUMENT', desc: error, data: {path: [3], reason},
+    })).mockResolvedValueOnce({
+      operationId: 'save-image-alignment', status: 1, delivery: 0, resultVersion: 97,
+      acceptedAt: detail.article.updatedAt, completedAt: detail.article.updatedAt,
+      value: {
+        articleId: detail.article.articleId,
+        articleVersion: 97,
+        revisionNo: 92,
+        contentDigest: 'saved',
+        noChange: false
+      },
+    } as never);
+    vi.mocked(locateWritingArticle).mockResolvedValue({
+      ...detail,
+      document: {...detail.document, canonicalJson: JSON.stringify(json)}
+    });
+    render(<ConfigProvider theme={{token: {motion: false}}}>{articlePage('doc', false)}</ConfigProvider>);
+    const image = await screen.findByRole('img', {name: '第二张图'});
+    const first = screen.getByRole('img', {name: '第一张图'}).closest<HTMLElement>('[data-node-view-wrapper]')!;
+    const second = image.closest<HTMLElement>('[data-node-view-wrapper]')!;
+    const area = image.closest('.tiptap') as HTMLElement & { editor: Editor };
+    act(() => area.editor.commands.setTextSelection(2));
+    const trigger = within(second).getByRole('button', {name: '图片对齐'});
+    expect(second.style.marginLeft).toBe('0px');
+
+    fireEvent.mouseEnter(trigger);
+    await waitFor(() => expect(screen.getByRole('menuitem', {name: '居左'})).toBeVisible());
+    fireEvent.click(screen.getByRole('menuitem', {name: '居中'}));
+    await waitFor(() => expect(second.style.marginLeft).toBe('auto'));
+    expect(second.style.marginRight).toBe('auto');
+    expect(area.editor.state.selection.from).toBe(2);
+    await waitFor(() => expect(screen.queryByRole('menuitem', {name: '居中'})).not.toBeInTheDocument());
+
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('menuitem', {name: '居右'}));
+    await waitFor(() => expect(second.style.marginRight).toBe('0px'));
+    expect(second.style.marginLeft).toBe('auto');
+    expect(first.style.marginLeft).toBe('0px');
+    expect(first.style.marginRight).toBe('auto');
+    expect(image).toHaveAttribute('width', '120');
+
+    fireEvent.click(screen.getByRole('button', {name: '保存文章内容'}));
+    expect(await screen.findByText(error)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '重试或核对原操作'}));
+    await waitFor(() => expect(submitArticleWrite).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(submitArticleWrite).mock.calls[1][0].body).toEqual(vi.mocked(submitArticleWrite).mock.calls[0][0].body);
+    const {document: saved} = vi.mocked(submitArticleWrite).mock.lastCall![0].body as {
+      document: { json: JSONContent }
+    };
+    expect(saved.json.content?.filter(node => node.type === 'image').map(node => node.attrs?.alignment)).toEqual([null, 'right']);
+    expect(await screen.findByText(/保存成功/)).toBeInTheDocument();
+    cleanup();
+    openArticle({
+      article: {...detail.article, articleVersion: 97, revisionNo: 92},
+      document: {...detail.document, canonicalJson: JSON.stringify(saved.json)}
+    });
+    await screen.findByRole('img', {name: '第二张图'});
+    fireEvent.click(screen.getByRole('button', {name: '编辑模式'}));
+    fireEvent.click(await screen.findByText('阅读模式'));
+    const reopened = screen.getByRole('img', {name: '第二张图'}).closest<HTMLElement>('[data-node-view-wrapper]')!;
+    expect(reopened.style.marginLeft).toBe('auto');
+    expect(reopened.style.marginRight).toBe('0px');
+    expect(screen.queryByRole('button', {name: '图片对齐'})).not.toBeInTheDocument();
+  });
+
+  it('图片操作栏可复制、编辑、删除和全屏预览对应的图片', async () => {
+    const json = JSON.parse(detail.document.canonicalJson) as JSONContent;
+    const src = 'https://images.example.test/current.png';
+    json.content!.push(
+      {type: 'image', attrs: {nodeId: 'target-image', src, alt: '当前图片', alignment: 'right'}},
+      {type: 'image', attrs: {nodeId: 'other-image', src, alt: '另一张图片'}},
+    );
+    const png = new Blob(['PNG bytes'], {type: 'image/png'});
+    const fetchImage = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(png));
+    const write = vi.spyOn(navigator.clipboard, 'write').mockResolvedValue(undefined);
+    try {
+      vi.mocked(locateWritingArticle).mockResolvedValue({
+        ...detail,
+        document: {...detail.document, canonicalJson: JSON.stringify(json)}
+      });
+      render(<App>{articlePage('doc', false)}</App>);
+      const image = await screen.findByRole('img', {name: '当前图片'});
+      const wrapper = image.closest<HTMLElement>('[data-node-view-wrapper]')!;
+      const toolbar = within(within(wrapper).getByRole('toolbar', {name: '图片操作'}));
+      fireEvent.click(toolbar.getByRole('button', {name: '复制图片'}));
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      expect(fetchImage).toHaveBeenCalledWith(src);
+      expect(await (await write.mock.calls[0][0][0].getType('image/png')).text()).toBe('PNG bytes');
+
+      fireEvent.click(toolbar.getByRole('button', {name: '修改图片'}));
+      const dialog = within(await screen.findByRole('dialog', {name: '修改图片'}));
+      fireEvent.change(dialog.getByRole('textbox', {name: 'Alt 文本'}), {target: {value: '编辑后的图片'}});
+      fireEvent.click(dialog.getByRole('button', {name: /^更\s*新$/}));
+      await screen.findByRole('img', {name: '编辑后的图片'});
+      expect(wrapper.style.marginRight).toBe('0px');
+      fireEvent.click(toolbar.getByRole('button', {name: '删除图片'}));
+      await waitFor(() => expect(screen.queryByRole('img', {name: '编辑后的图片'})).not.toBeInTheDocument());
+      const other = screen.getByRole('img', {name: '另一张图片'}).closest<HTMLElement>('[data-node-view-wrapper]')!;
+      fireEvent.click(within(other).getByRole('button', {name: '全屏预览图片'}));
+      const preview = within(await screen.findByRole('dialog'));
+      expect(await preview.findByRole('img', {name: '另一张图片'})).toHaveAttribute('src', src);
+    } finally {
+      write.mockRestore();
+      fetchImage.mockRestore();
+    }
+  });
+
   it('单击附件图片可预览，与外链图片前后切换并定位到正文', async () => {
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL() {

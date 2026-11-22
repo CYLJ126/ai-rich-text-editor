@@ -709,6 +709,13 @@ export default {
   'app.article.image.imageinputdialog.feab32c6': 'Height',
 
   // components/Article/extension/image/image-preview.tsx
+  'app.article.image.alignment.title': 'Image alignment',
+  'app.article.image.alignment.left': 'Align left',
+  'app.article.image.alignment.center': 'Center',
+  'app.article.image.alignment.right': 'Align right',
+  'app.article.image.actions.toolbar': 'Image actions',
+  'app.article.image.actions.preview': 'Preview Image Full Screen',
+  'app.article.image.actions.delete': 'Delete Image',
   'app.article.image.imagepreview.0ac68cec': 'Fit to Window',
   'app.article.image.imagepreview.21216d85': 'Zoom Out',
   'app.article.image.imagepreview.2bcaf666': 'Locate in Content',

@@ -54,6 +54,19 @@ class ArticleDocumentCodecTest {
     }
 
     @Test
+    void validatesImageAlignmentAndAcceptsOldImagesWithoutIt() {
+        String image = """
+                {"type":"doc","content":[{"type":"image","attrs":{"nodeId":"image", "src":"https://example.test/image.png"%s}}]}
+                """;
+        assertEquals(validate(image.formatted("")), validate(image.formatted(",\"alignment\":null")));
+        for (String alignment : List.of("left", "center", "right")) {
+            String field = "\"alignment\":\"" + alignment + "\"";
+            assertTrue(validate(image.formatted("," + field)).json().contains(field));
+        }
+        rejects(image.formatted(",\"alignment\":\"justify\""));
+    }
+
+    @Test
     void pointsToTheInvalidImageInsidePastedContentWithoutReturningItsAddress() {
         var failure = assertThrows(ArticleFailure.class, () -> validate("""
                 {"type":"doc","content":[

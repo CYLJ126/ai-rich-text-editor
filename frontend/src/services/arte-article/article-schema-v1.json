@@ -458,6 +458,11 @@
           "default": null,
           "valueType": "positiveInteger",
           "nullable": true
+        },
+        "alignment": {
+          "default": null,
+          "valueType": "imageAlignment",
+          "nullable": true
         }
       }
     },

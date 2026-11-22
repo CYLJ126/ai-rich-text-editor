@@ -5,6 +5,8 @@ import {NodeViewWrapper} from '@tiptap/react';
 import {type PointerEvent as ReactPointerEvent, useContext, useEffect, useMemo, useRef, useState,} from 'react';
 import {useEditorStore} from '@/components/Article/stores/editorStore';
 import {ArticleAttachmentContext, useAttachmentUrl} from '../articleAttachmentMedia';
+import {ImageActions} from './image-actions';
+import {imageAlignmentMargins, isImageAlignment} from './image-alignment';
 import {type ImageAttributes, ImageInputDialog} from './image-input-dialog';
 import {ImagePreview} from './image-preview';
 import {calculateImageDimensions, type ImageResizeSide} from './image-resize';
@@ -14,13 +16,13 @@ const IMAGE_RESIZE_HANDLES = [
     corner: 'top-left',
     side: 'left',
     label: i18nText("app.article.image.imageview.fe15423f"),
-    className: '-top-2 -left-2 cursor-nwse-resize',
+    className: '-top-[5px] -left-2 cursor-nwse-resize',
   },
   {
     corner: 'top-right',
     side: 'right',
     label: i18nText("app.article.image.imageview.e8bd64ae"),
-    className: '-top-2 -right-2 cursor-nesw-resize',
+    className: '-top-[5px] -right-2 cursor-nesw-resize',
   },
   {
     corner: 'bottom-left',
@@ -64,6 +66,7 @@ export function ImageView({
   getPos,
   node,
   updateAttributes,
+                            deleteNode,
 }: ReactNodeViewProps) {
   const operationMode = useEditorStore((state) => state.operationMode);
   const media = useContext(ArticleAttachmentContext);
@@ -85,6 +88,9 @@ export function ImageView({
   const height = getPositiveDimension(attributes.height);
   const displayedWidth = resizingDimensions?.width ?? width;
   const displayedHeight = resizingDimensions?.height ?? height;
+  const aspectRatio = displayedWidth !== undefined && displayedHeight !== undefined
+    ? `${displayedWidth} / ${displayedHeight}` : undefined;
+  const alignment = isImageAlignment(node.attrs.alignment) ? node.attrs.alignment : 'left';
 
   useEffect(
     () => () => {
@@ -195,55 +201,67 @@ export function ImageView({
   return (
     <NodeViewWrapper
       data-article-attachment={attachmentId ?? undefined}
-      className="group relative my-3 block w-fit max-w-full not-prose"
+      className="group/image relative my-3 block w-fit max-w-full not-prose"
+      tabIndex={canEdit && src ? 0 : undefined}
       style={{
+        ...imageAlignmentMargins(alignment),
         width: displayedWidth === undefined ? 'fit-content' : displayedWidth,
         maxWidth: '100%',
-        aspectRatio:
-          displayedWidth !== undefined && displayedHeight !== undefined
-            ? `${displayedWidth} / ${displayedHeight}`
-            : undefined,
       }}
     >
-      {src ? <ArticleTooltip title={attributes.title ?? undefined}>
-        <img
-          src={src}
-          alt={attributes.alt ?? (attachmentId ? '文章附件' : '')}
-          width={width}
-          height={height}
-          draggable={false}
-          className={`tiptap-img block max-w-full cursor-zoom-in rounded-md shadow-[4px_5px_10px_rgba(0,0,0,0.22)] ${
-            resizingDimensions === undefined
-              ? ''
-              : 'pointer-events-none select-none'
-          }`}
-          style={{
-            width: displayedWidth === undefined ? undefined : '100%',
-            height:
-              displayedWidth !== undefined && displayedHeight !== undefined
-                ? '100%'
-                : (displayedHeight ?? 'auto'),
-          }}
-          onClick={handleImageClick}
-          onDoubleClick={handleImageDoubleClick}
-        />
-      </ArticleTooltip> : attachmentId && <span>{attachment.loading ? '正在读取附件…' : '附件当前不可读'}</span>}
+      {canEdit && src && <ImageActions
+        src={src}
+        alignment={alignment}
+        onAlign={(value) => {
+          if (editor.isEditable) updateAttributes({alignment: value});
+        }}
+        onPreview={openPreview}
+        onEdit={() => {
+          if (editor.isEditable) setIsDialogOpen(true);
+        }}
+        onDelete={() => {
+          if (editor.isEditable) deleteNode();
+        }}
+      />}
 
-      {canEdit && src &&
-        IMAGE_RESIZE_HANDLES.map((handle) => (
-          <ArticleTooltip key={handle.corner} label={handle.label}>
-            <button
-              type="button"
-              data-image-resize-handle={handle.corner}
-              contentEditable={false}
-              className={`absolute z-20 size-4 touch-none ${handle.className}`}
-              onPointerDown={(event) => startResize(event, handle.side)}
-              onPointerMove={resize}
-              onPointerUp={commitResize}
-              onPointerCancel={cancelResize}
-            />
-          </ArticleTooltip>
-        ))}
+      <div className="relative" style={{aspectRatio}}>
+        {src ? <ArticleTooltip title={attributes.title ?? undefined}>
+          <img
+            src={src}
+            alt={attributes.alt ?? (attachmentId ? '文章附件' : '')}
+            width={width}
+            height={height}
+            draggable={false}
+            className={`tiptap-img block max-w-full cursor-zoom-in rounded-md shadow-[4px_5px_10px_rgba(0,0,0,0.22)] ${
+              resizingDimensions === undefined
+                ? ''
+                : 'pointer-events-none select-none'
+            }`}
+            style={{
+              width: displayedWidth === undefined ? undefined : '100%',
+              height: aspectRatio ? '100%' : (displayedHeight ?? 'auto'),
+            }}
+            onClick={handleImageClick}
+            onDoubleClick={handleImageDoubleClick}
+          />
+        </ArticleTooltip> : attachmentId && <span>{attachment.loading ? '正在读取附件…' : '附件当前不可读'}</span>}
+
+        {canEdit && src &&
+          IMAGE_RESIZE_HANDLES.map((handle) => (
+            <ArticleTooltip key={handle.corner} label={handle.label}>
+              <button
+                type="button"
+                data-image-resize-handle={handle.corner}
+                contentEditable={false}
+                className={`absolute z-20 size-4 touch-none ${handle.className}`}
+                onPointerDown={(event) => startResize(event, handle.side)}
+                onPointerMove={resize}
+                onPointerUp={commitResize}
+                onPointerCancel={cancelResize}
+              />
+            </ArticleTooltip>
+          ))}
+      </div>
 
       <ImageInputDialog
         value={dialogValue}

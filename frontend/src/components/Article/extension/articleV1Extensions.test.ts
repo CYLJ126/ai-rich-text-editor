@@ -95,6 +95,54 @@ describe('BasicWriting 新文章 Schema', () => {
     }
   });
 
+  it('round trips alignment for attachment and external images through the Markdown editor', () => {
+    const images = [
+      {type: 'image', attrs: {attachmentId: 'asset-1', alignment: 'right'}},
+      {
+        type: 'image',
+        attrs: {src: 'https://example.test/photo.png?a=1&b=2', alt: '"照片"', width: 180, alignment: 'center'}
+      },
+    ];
+    const editor = new Editor({extensions: articleV1Extensions(), content: {type: 'doc', content: images}});
+    try {
+      const projection = articleMarkdownProjection(editor);
+      expect(projection.parse(projection.source).content).toMatchObject(images);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it('aligns the paragraphs and images in a mixed selection together', () => {
+    const image = {type: 'image', attrs: {src: 'https://example.test/photo.png', width: 180}};
+    const editor = new Editor({
+      extensions: articleV1Extensions(),
+      content: {
+        type: 'doc', content: [
+          {type: 'paragraph', content: [{type: 'text', text: '图片前的文字'}]},
+          image,
+          {type: 'paragraph', content: [{type: 'text', text: '图片后的文字'}]},
+          image,
+        ]
+      },
+    });
+    try {
+      const to = editor.state.doc.child(0).nodeSize + editor.state.doc.child(1).nodeSize + 3;
+      editor.commands.setTextSelection({from: 2, to});
+      for (const alignment of ['center', 'left', 'right']) {
+        expect(editor.chain().setTextAlign(alignment).run()).toBe(true);
+        const [before, selected, after, outside] = editor.getJSON().content!;
+        expect(before.attrs?.textAlign).toBe(alignment);
+        expect(selected.attrs).toMatchObject({...image.attrs, alignment});
+        expect(selected.attrs).not.toHaveProperty('textAlign');
+        expect(after.attrs?.textAlign).toBe(alignment);
+        expect(outside.attrs?.alignment).toBeNull();
+        expect(editor.state.selection).toMatchObject({from: 2, to});
+      }
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it('keeps new recovery scoped and does not open unknown schema versions for editing', () => {
     const scope = {tenantId: 'tenant', workspaceId: 'one'};
     expect(articleRecoveryKey('alice', scope, 'doc-1', 'tab-1'))

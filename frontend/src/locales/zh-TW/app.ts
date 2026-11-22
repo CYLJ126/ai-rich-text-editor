@@ -686,6 +686,13 @@ export default {
   'app.article.image.imageinputdialog.feab32c6': '高度',
 
   // components/Article/extension/image/image-preview.tsx
+  'app.article.image.alignment.title': '圖片對齊',
+  'app.article.image.alignment.left': '居左',
+  'app.article.image.alignment.center': '置中',
+  'app.article.image.alignment.right': '居右',
+  'app.article.image.actions.toolbar': '圖片操作',
+  'app.article.image.actions.preview': '全螢幕預覽圖片',
+  'app.article.image.actions.delete': '刪除圖片',
   'app.article.image.imagepreview.0ac68cec': '適應窗口',
   'app.article.image.imagepreview.21216d85': '縮小',
   'app.article.image.imagepreview.2bcaf666': '定位到正文',
