@@ -29,13 +29,16 @@ import org.springframework.security.web.server.context.NoOpServerSecurityContext
 import org.springframework.security.web.server.header.XFrameOptionsServerHttpHeadersWriter;
 import org.springframework.security.web.server.savedrequest.NoOpServerRequestCache;
 import org.springframework.security.web.server.util.matcher.PathPatternParserServerWebExchangeMatcher;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 
 import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
 
@@ -51,6 +54,8 @@ import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
 @EnableWebFluxSecurity
 @EnableReactiveMethodSecurity
 public class ReactiveWebSecurityConfig {
+    private static final Duration AUTHORITY_LOOKUP_TIMEOUT = Duration.ofSeconds(4);
+    private static final Duration SESSION_RENEWAL_TIMEOUT = Duration.ofSeconds(2);
 
     private static final tools.jackson.databind.json.JsonMapper SECURITY_JSON = SerializerFactory.buildJsonMapperWithoutTypeProperty();
 
@@ -102,15 +107,17 @@ public class ReactiveWebSecurityConfig {
         String token = tokens.getToken(exchange.getRequest().getHeaders());
         if (token.isEmpty() || !tokens.verifyToken(token)) return chain.filter(exchange);
         return tokens.getUserDetailsByToken(token)
+                .timeout(AUTHORITY_LOOKUP_TIMEOUT)
                 .filter(user -> user.isEnabled() && user.userOnlineInfo().getId() != null)
-                .flatMap(user -> tokens.renewal(token).onErrorResume(error -> {
+                .flatMap(user -> tokens.renewal(token).timeout(SESSION_RENEWAL_TIMEOUT).onErrorResume(error -> {
                             log.warn("Token renewal failed, type={}", error.getClass().getSimpleName());
                             return Mono.empty();
                         }).thenReturn((Authentication) UsernamePasswordAuthenticationToken.authenticated(user, null, user.getAuthorities())))
                 .materialize().flatMap(result -> {
                     if (result.isOnError()) {
                         Throwable error = result.getThrowable();
-                        if (error instanceof DataAccessException || error instanceof RedisException)
+                        if (error instanceof DataAccessException || error instanceof RedisException
+                                || error instanceof CannotCreateTransactionException || error instanceof TimeoutException)
                             return failure(exchange, HttpStatus.SERVICE_UNAVAILABLE, AUTHORITY_UNAVAILABLE);
                         return Mono.error(error);
                     }

@@ -14,6 +14,7 @@ import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
 import com.arte.ainew.testing.TestControlCatalog;
 import com.arte.ainew.web.ConversationExceptionHandler;
+import com.arte.core.enums.ResultCodeEnum;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -21,6 +22,10 @@ import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.transaction.CannotCreateTransactionException;
 import reactor.core.publisher.Mono;
 
 import java.io.PrintWriter;
@@ -97,6 +102,20 @@ public class FailureDiagnosticsTest {
             assertEquals(400, handler.handle(new IllegalArgumentException("private-invalid"), request, Locale.US).getStatusCode().value());
             assertNull(logs.find("New AI HTTP rejected").getThrown());
         }
+    }
+
+    @Test
+    void invocationStatusReportsUnavailableDatabaseWithoutChangingUnexpectedErrors() {
+        var request = MockServerWebExchange.from(MockServerHttpRequest.post("/arte/ai-new/invocation/getInvocationStatus"));
+        var handler = new ConversationExceptionHandler();
+        for (var failure : List.of(new DataAccessResourceFailureException("Connection closed"),
+                new CannotCreateTransactionException("Could not open transaction"))) {
+            var response = handler.handle(failure, request, Locale.US);
+            assertEquals(503, response.getStatusCode().value());
+            assertEquals(ResultCodeEnum.SYSTEM_EXCEPTION.getCode(), response.getBody().getCode());
+        }
+        assertEquals(500, handler.handle(new IllegalStateException("Unexpected state"), request, Locale.US)
+                .getStatusCode().value());
     }
 
     private ToolChatCoordinator coordinator(ToolChatLoopTest.Rig r, ToolChatRunStore runs, ExecutionResultStore results) {

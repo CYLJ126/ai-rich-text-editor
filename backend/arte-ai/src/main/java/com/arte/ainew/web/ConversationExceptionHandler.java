@@ -17,12 +17,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -87,7 +89,12 @@ public class ConversationExceptionHandler {
                     request.getRequest().getMethod(), request.getRequest().getPath().value(), status.value(), code.getCode(), search.code());
             return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(body);
         }
-        if (exception instanceof java.util.concurrent.TimeoutException
+        String path = request.getRequest().getPath().value();
+        if (path.endsWith("/getInvocationStatus") && (exception instanceof DataAccessResourceFailureException
+                || exception instanceof CannotCreateTransactionException)) {
+            status = HttpStatus.SERVICE_UNAVAILABLE;
+            code = ResultCodeEnum.SYSTEM_EXCEPTION;
+        } else if (exception instanceof java.util.concurrent.TimeoutException
                 || exception instanceof AsyncRequestTimeoutException) {
             status = HttpStatus.GATEWAY_TIMEOUT;
             code = ResultCodeEnum.AI_DEADLINE_EXCEEDED;
@@ -119,7 +126,6 @@ public class ConversationExceptionHandler {
                 default -> HttpStatus.BAD_REQUEST;
             };
         }
-        String path = request.getRequest().getPath().value();
         boolean paged = path.endsWith("/listConversations") || path.endsWith("/queryTurnsOfConversation");
         IResult body = paged ? (code == null ? PageView.exception(exception, locale) : PageView.fail(code, locale))
                 : (code == null ? ResultContext.exception(exception, locale) : ResultContext.fail(code, locale));
