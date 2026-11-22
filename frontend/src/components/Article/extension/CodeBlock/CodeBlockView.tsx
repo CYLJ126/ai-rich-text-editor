@@ -190,6 +190,7 @@ const CodeBlockView = ({
   extension,
   node,
   getPos,
+                         updateAttributes,
 }: ReactNodeViewProps) => {
   const { styles: s, cx } = useStyles();
   const editable = useArticleNodeEditable(editor);
@@ -263,11 +264,8 @@ const CodeBlockView = ({
   // 切换语言
   const handleSelectLanguage = (lang: string) => {
     if (!editable || !editor.isEditable) return;
-    editor
-      .chain()
-      .focus(undefined, { scrollIntoView: false })
-      .setCodeBlock({ language: lang })
-      .run();
+    updateAttributes({language: lang});
+    editor.commands.focus(undefined, {scrollIntoView: false});
     setPopoverOpen(false);
     setSearch('');
   };

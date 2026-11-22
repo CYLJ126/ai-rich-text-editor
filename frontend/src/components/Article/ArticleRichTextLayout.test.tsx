@@ -1463,6 +1463,49 @@ describe('原版文章内容页', () => {
     expect(await diagram.findByDisplayValue('graph TD; A --> B')).toBeInTheDocument();
   });
 
+  it.each(['正文段落', '另一代码块'] as const)('光标在%s时切换语言，只更新操作的代码块', async (cursorBlock) => {
+    const document: JSONContent = JSON.parse(detail.document.canonicalJson);
+    document.content?.push(
+      {
+        type: 'codeBlock', attrs: {nodeId: 'other-code', language: 'javascript'}, content: [
+          {type: 'text', text: 'const value = 1;'},
+        ]
+      },
+      {
+        type: 'codeBlock', attrs: {nodeId: 'target-code', language: 'python'}, content: [
+          {type: 'text', text: 'def greet():\n    return 1'},
+        ]
+      },
+    );
+    openArticle({document: {...detail.document, canonicalJson: JSON.stringify(document)}});
+    const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };
+    const {editor} = area;
+    const cursor = cursorBlock === '正文段落' ? 2 : editor.state.doc.child(0).nodeSize + 2;
+    act(() => {
+      editor.commands.setTextSelection(cursor);
+    });
+    const before = editor.getJSON();
+
+    const languageButton = await within(area).findByRole('button', {name: /^python/});
+    const targetBlock = languageButton.closest('.node-codeBlock');
+    expect(targetBlock?.querySelector('.language-python .hljs-title')).toHaveTextContent('greet');
+    fireEvent.click(languageButton);
+    const search = await screen.findByPlaceholderText('搜索...');
+    fireEvent.change(search, {target: {value: 'bash'}});
+    fireEvent.click(await screen.findByText('bash', {exact: true}));
+
+    expect(editor.getJSON()).toEqual({
+      ...before,
+      content: before.content?.map(node => node.attrs?.nodeId === 'target-code'
+        ? {...node, attrs: {...node.attrs, language: 'bash'}}
+        : node),
+    });
+    expect(editor.state.selection.from).toBe(cursor);
+    expect(editor.state.selection.to).toBe(cursor);
+    expect(await within(area).findByRole('button', {name: /^bash/})).toBeInTheDocument();
+    expect(targetBlock?.querySelector('.language-bash .hljs-built_in')).toHaveTextContent('return');
+  });
+
   it.each(['同工作空间', '跨工作空间', '跨工作空间被拒绝'] as const)('%s时复制粘贴私有媒体和附件', async outcome => {
     const source = {tenantId: 'team', workspaceId: outcome === '同工作空间' ? 'writing' : 'source-space'};
     const from = new Editor({
