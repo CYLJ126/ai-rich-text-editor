@@ -19,9 +19,17 @@
     &[data-type='inline-math'] {
       display: inline-block;
       margin: 0 2px;
+      background-color: var(--ant-color-fill-tertiary, rgba(0, 0, 0, 0.04));
+      border: 1px solid var(--ant-color-border, rgba(0, 0, 0, 0.14));
 
       &:hover {
         transform: scale(1.02);
+      }
+
+      &.tiptap-mathematics-render--editable:not(.inline-math-error):hover {
+        padding-block: 0;
+        background-color: var(--ant-color-primary-bg, rgba(24, 144, 255, 0.1));
+        border-color: var(--ant-color-primary-border, rgba(24, 144, 255, 0.3));
       }
     }
 

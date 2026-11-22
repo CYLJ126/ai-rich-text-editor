@@ -16,6 +16,11 @@ const formatProperty: CustomProperty = {
   handleMarkdownTable: false,
 };
 
+function mathSource(type: string | undefined, attrs: JSONContent['attrs']): string | undefined {
+  if (type !== 'inlineMath' && type !== 'blockMath') return undefined;
+  return typeof attrs?.latex === 'string' ? attrs.latex : '';
+}
+
 /**
  * 递归格式化节点
  * @param node 被选中的节点对象
@@ -38,6 +43,30 @@ function formatNode(node: JSONContent): JSONContent | null {
     };
   }
   return node;
+}
+
+function formatInlineContent(nodes: JSONContent[]): JSONContent[] {
+  const content: JSONContent[] = [];
+  let text = '';
+
+  const appendFormattedText = () => {
+    if (!text) return;
+    const formatted = TextProcessor.handleChinese(formatProperty, text);
+    if (formatted) content.push({type: 'text', text: formatted});
+    text = '';
+  };
+
+  for (const node of nodes) {
+    const plainText = node.type === 'text' ? node.text ?? '' : mathSource(node.type, node.attrs);
+    if (plainText !== undefined) {
+      text += plainText;
+    } else {
+      appendFormattedText();
+      content.push(node);
+    }
+  }
+  appendFormattedText();
+  return content;
 }
 
 function formatMultipleLines(editor: Editor) {
@@ -74,9 +103,26 @@ export function formatSelection(editor: Editor | null | undefined) {
   if (!editor || editor.state.selection.empty) return;
   const {doc, selection} = editor.state;
   const textWithBreaks = doc.textBetween(selection.from, selection.to, '\n',
-    node => node.type.name === 'hardBreak' ? '\n' : node.type.spec.leafText?.(node) ?? '');
+    node => {
+      if (node.type.name === 'hardBreak') return '\n';
+      const latex = mathSource(node.type.name, node.attrs);
+      return latex === undefined ? node.type.spec.leafText?.(node) ?? '' : (latex || '\uFFFC');
+    });
   if (selection.ranges.length > 1 || /[\r\n]/.test(textWithBreaks)) {
     formatMultipleLines(editor);
+    editor.chain().focus('end');
+    return;
+  }
+
+  const block = doc.nodeAt(selection.from);
+  if (block?.type.name === 'blockMath' && selection.to === selection.from + block.nodeSize) {
+    const latex = mathSource(block.type.name, block.attrs) ?? '';
+    const formatted = TextProcessor.handleChinese(formatProperty, latex);
+    editor.commands.replace({from: selection.from, to: selection.to}, {
+      type: 'paragraph',
+      attrs: {nodeId: block.attrs.nodeId},
+      content: formatted ? [{type: 'text', text: formatted}] : [],
+    });
     editor.chain().focus('end');
     return;
   }
@@ -85,15 +131,16 @@ export function formatSelection(editor: Editor | null | undefined) {
   if (!rawSelection?.hasSelection) return;
 
   const contentLevel = editor.commands.getContentLevel();
-  const formattedText = TextProcessor.handleChinese(
-    formatProperty,
-    rawSelection.text,
-  );
-
   if (contentLevel === 'inline') {
-    editor.commands.replaceSelectionInline([
-      { type: 'text', text: formattedText } as JSONContent,
-    ]);
+    const nodes = rawSelection.content?.content ?? [];
+    if (nodes.some(node => node.type !== 'text')) {
+      if (nodes.some(node => node.type === 'text' || node.type === 'inlineMath')) {
+        editor.commands.replaceSelectionInline(formatInlineContent(nodes));
+      }
+    } else {
+      const formattedText = TextProcessor.handleChinese(formatProperty, rawSelection.text);
+      editor.commands.replaceSelectionInline([{type: 'text', text: formattedText}]);
+    }
   } else {
     const cleanDoc: JSONContent = {
       type: 'doc',

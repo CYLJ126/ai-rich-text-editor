@@ -1,5 +1,6 @@
-import {type Editor, InputRule, nodePasteRule} from '@tiptap/core';
+import {type Editor, InputRule, mergeAttributes, nodePasteRule} from '@tiptap/core';
 import {BlockMath, InlineMath, Mathematics, type MathematicsOptions,} from '@tiptap/extension-mathematics';
+import type {DOMOutputSpec, Node} from '@tiptap/pm/model';
 import {ReactNodeViewRenderer} from '@tiptap/react';
 import {createElement} from 'react';
 import 'katex/dist/katex.min.css';
@@ -49,7 +50,24 @@ const insertMathFormula = (
     : chain.insertInlineMath({ latex }).run();
 };
 
+function renderFormulaText({node}: { node: Node }): string {
+  return typeof node.attrs.latex === 'string' ? node.attrs.latex : '';
+}
+
+function renderFormulaHtml({node, HTMLAttributes}: {
+  node: Node;
+  HTMLAttributes: Record<string, unknown>
+}): DOMOutputSpec {
+  return [
+    node.isInline ? 'span' : 'div',
+    mergeAttributes(HTMLAttributes, {'data-type': node.isInline ? 'inline-math' : 'block-math'}),
+    renderFormulaText({node}),
+  ];
+}
+
 const MathFormulaBlock = BlockMath.extend({
+  renderText: renderFormulaText,
+  renderHTML: renderFormulaHtml,
   markdownTokenizer: {
     name: 'blockMath',
     level: 'block',
@@ -97,6 +115,8 @@ const INLINE_MATH_PASTE_REGEX =
   /[ \t]*(?<!\\)\$(?!\$)([^$\r\n\u2028\u2029\uFFFC]*?[^$\s\uFFFC][^$\r\n\u2028\u2029\uFFFC]*?)(?<!\\)\$(?!\$)[ \t]*/g;
 
 const MathFormulaInline = InlineMath.extend({
+  renderText: renderFormulaText,
+  renderHTML: renderFormulaHtml,
   markdownTokenizer: {
     name: 'inlineMath',
     level: 'inline',

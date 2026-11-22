@@ -15,6 +15,55 @@ vi.mock('@/components', () => ({
     selector({operationMode: 'edit'}),
 }));
 
+describe('MathFormula clipboard', () => {
+  let editor: Editor | undefined;
+
+  afterEach(() => editor?.destroy());
+
+  it('copies inline formula text between the surrounding words and preserves the node in rich text', () => {
+    editor = new Editor({
+      extensions: [Document, Paragraph, Text, configureMathFormula()],
+      content: {
+        type: 'doc',
+        content: [{
+          type: 'paragraph', content: [
+            {type: 'text', text: '世界，'},
+            {type: 'inlineMath', attrs: {latex: '中.5'}},
+            {type: 'text', text: '持续'},
+          ]
+        }],
+      },
+    });
+    const original = editor.getJSON();
+    editor.commands.selectAll();
+    const clipboard = new Map<string, string>();
+    fireEvent.copy(editor.view.dom, {
+      clipboardData: {
+        clearData: () => clipboard.clear(),
+        setData: (format: string, value: string) => clipboard.set(format, value),
+      }
+    });
+
+    expect(clipboard.get('text/plain')).toBe('世界，中.5持续');
+    const html = clipboard.get('text/html') ?? '';
+    expect(new DOMParser().parseFromString(html, 'text/html').body.textContent).toBe('世界，中.5持续');
+    editor.commands.setContent(html);
+    expect(editor.getJSON()).toEqual(original);
+  });
+
+  it('copies block formula source, preserving its line breaks and HTML fallback', () => {
+    const latex = '\\frac{x}{2}\n+y';
+    editor = new Editor({
+      extensions: [Document, Paragraph, Text, configureMathFormula()],
+      content: {type: 'doc', content: [{type: 'blockMath', attrs: {latex}}]},
+    });
+    editor.commands.setNodeSelection(0);
+    const {text, dom} = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(text).toBe(latex);
+    expect(dom.querySelector('[data-type="block-math"]')?.textContent).toBe(latex);
+  });
+});
+
 describe('MathFormula paste rules', () => {
   let editor: Editor | undefined;
 
