@@ -32,18 +32,23 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.http.server.reactive.ServerHttpResponseDecorator;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
+import reactor.netty.http.server.HttpServerResponse;
 
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -172,7 +177,8 @@ public class NewAiInvocationController {
      * @return SSE 响应；事件重放、重新授权及结束判断由执行事件服务负责
      */
     @PostMapping(value = "/watchInvocation", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Mono<ResponseEntity<Flux<ServerSentEvent<Object>>>> watchInvocation(Authentication authentication, @Valid @RequestBody InvocationRequests.Watch request) {
+    public Mono<ResponseEntity<Flux<ServerSentEvent<Object>>>> watchInvocation(Authentication authentication,
+            @Valid @RequestBody InvocationRequests.Watch request, ServerWebExchange exchange) {
         long started = System.nanoTime();
         // 排他游标：仅接收大于 afterSequence 的事件，支持断线续读。
         var cursor = new ExecutionEvent.Cursor(request.invocationId(), request.afterSequence());
@@ -220,11 +226,30 @@ public class NewAiInvocationController {
                                     Flux.merge(1, updates, heartbeat))
                             .onErrorResume(error -> Flux.just(streamError(error)))
                             .doFinally(signal -> timing.mark("SSE_END_" + signal.name()));
+                    closeSlowWatchAtDeadline(exchange.getResponse(), started);
                     // 返回流式响应，禁止缓存，并请求代理关闭响应缓冲。
                     return ResponseEntity.ok().contentType(new MediaType("text", "event-stream", java.nio.charset.StandardCharsets.UTF_8))
                             .header("Cache-Control", "no-cache, no-transform").header("X-Accel-Buffering", "no")
                             .body(RequestObservation.observe(stream));
                 }));
+    }
+
+    private void closeSlowWatchAtDeadline(ServerHttpResponse response, long started) {
+        Object nativeResponse;
+        try {
+            nativeResponse = ServerHttpResponseDecorator.getNativeResponse(response);
+        } catch (IllegalStateException unavailable) {
+            // WebFlux 的模拟响应没有网络传输层。
+            return;
+        }
+        if (nativeResponse instanceof HttpServerResponse transport) {
+            response.beforeCommit(() -> Mono.fromRunnable(() -> transport.withConnection(connection -> {
+                long remaining = Math.max(0, watchTimeout.toNanos() - (System.nanoTime() - started));
+                // 事件流结束后，Netty 仍可能等待已排队的字节写出。
+                var deadline = connection.channel().eventLoop().schedule(connection::dispose, remaining, TimeUnit.NANOSECONDS);
+                connection.onTerminate().doFinally(signal -> deadline.cancel(false)).subscribe();
+            })));
+        }
     }
 
     private ServerSentEvent<Object> streamError(Throwable error) {
