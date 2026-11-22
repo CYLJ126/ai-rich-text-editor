@@ -193,6 +193,17 @@
   min-width: 0;
 }
 
+.ainew-chat-tools-end {
+  max-width: 45%;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+
+.ainew-chat-tools-end > .ant-btn {
+  max-width: 100%;
+  padding-inline: 0;
+}
+
 .ainew-composer {
   flex-shrink: 0;
 }

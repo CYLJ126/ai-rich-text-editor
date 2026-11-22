@@ -117,6 +117,7 @@ export default function BusinessChatPanel({
                                             location,
                                             onReturnLatest,
                                             onLocationInvalidated,
+                                            toolbarEnd,
                                             presentation,
                                           }: {
   config: ChatTestConfig | null; conversation: ConversationResponse; dirty: boolean; context: BrowserContext;
@@ -131,6 +132,7 @@ export default function BusinessChatPanel({
   toolSettingsActive?: boolean;
   location?: LocatedHistory | null; onReturnLatest?: () => void;
   onLocationInvalidated?: (error: unknown, target: LocatedHistory) => void;
+  toolbarEnd?: React.ReactNode;
   presentation?: ChatPanelOptions;
 }) {
   const assistantChat = !!conversation.chatProfile;
@@ -588,6 +590,7 @@ export default function BusinessChatPanel({
       <Button onClick={() => setFees(true)}>查看费用</Button>
       <Typography.Text>{chat.budget ? `可用余额 ${chat.budget.available} ${chat.budget.currency}` : '可用余额待查询'}</Typography.Text>
         </Flex>}
+        {toolsExpanded && toolbarEnd && <div className="ainew-chat-tools-end">{toolbarEnd}</div>}
     </Flex>
 
     {/* 消息记录列表 */}

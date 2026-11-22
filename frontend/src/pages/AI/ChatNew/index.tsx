@@ -790,9 +790,6 @@ function WorkspaceChat({
                    layout.open('settings');
                    setTab('models');
                  }}>查看模型设置</Button>}/>}
-    {articleOrigin?.conversationId === selectedId && <Button type="link" className="self-start"
-                                                             onClick={() => returnToArticle(articleOrigin)}>返回文章
-      · {articleOrigin.title}</Button>}
     {(workspace.state !== 0 && workspace.state !== null) && <Alert type="info" title="当前空间只读，历史仍按授权读取。"/>}
     {readBlocked && !conversations.selected ?
       <Flex vertical align="center" justify="center" gap={16} className="ainew-empty" aria-label="AI 访问提示">
@@ -810,6 +807,10 @@ function WorkspaceChat({
             <BusinessChatPanel
               key={conversations.selected.conversationId} context={context} config={config}
               presentation={{workArea: 'chat', publicSend, modelPlacement: 'composer'}}
+              toolbarEnd={articleOrigin?.conversationId === selectedId &&
+                <Button type="link" title={articleOrigin.title} onClick={() => returnToArticle(articleOrigin)}>
+                  <span className="truncate">返回文章 · {articleOrigin.title}</span>
+                </Button>}
               location={location?.conversationId === selectedId ? location : null}
               onReturnLatest={() => setLocation(null)}
               onLocationInvalidated={(error, target) => search.invalidate({

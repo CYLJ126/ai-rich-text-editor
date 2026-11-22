@@ -274,6 +274,21 @@ try {
   await tab('会话配置');
   await click('在ChatNew打开');
   await until('实际 ChatNew 显示来源', () => has('返回文章'));
+  assert.equal(await evaluate(`(() => {
+    const toolbar = document.querySelector('[aria-label="聊天操作"]');
+    const back = toolbar?.querySelector('button[title="关联验收会话"]')?.getBoundingClientRect();
+    const refresh = Array.from(toolbar?.querySelectorAll('button') ?? []).find(button => button.textContent === '刷新历史')?.getBoundingClientRect();
+    return !!back && !!refresh && Math.abs(back.top - refresh.top) <= 1 &&
+      Math.abs(toolbar.getBoundingClientRect().right - parseFloat(getComputedStyle(toolbar).paddingRight) - back.right) <= 1;
+  })()`), true);
+  await byLabel('收起聊天操作');
+  await until('聊天操作整行收起', () => evaluate(`(() => {
+    const toolbar = document.querySelector('[aria-label="聊天操作"]');
+    return toolbar?.childElementCount === 1 && !!toolbar.querySelector('[aria-label="展开聊天操作"]') &&
+      getComputedStyle(toolbar).position === 'absolute';
+  })()`));
+  await byLabel('展开聊天操作');
+  checks.push('article-return-aligned-at-end-of-chat-toolbar', 'article-return-collapses-with-chat-toolbar');
   await until('无前端开关时 ChatNew 按后端能力启用共享输入区', () => evaluate(
     `['助手使用方式', '工具使用方式'].every(label => document.querySelector('[aria-label="' + label + '"]'))`));
   await click('返回文章·关联验收会话');
