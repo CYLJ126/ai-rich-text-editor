@@ -18,6 +18,7 @@ import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
@@ -50,7 +51,8 @@ public class ConversationExceptionHandler {
 
     public static ResponseEntity<IResult> handleNewAiFailure(Exception exception, ServerWebExchange request, Locale locale) {
         if (exception instanceof InvalidTemplate invalid) {
-            return ResponseEntity.status(422).body(ResultContext.<Validation>fail(invalid.getResultCode(), locale)
+            return ResponseEntity.status(422).contentType(MediaType.APPLICATION_JSON)
+                    .body(ResultContext.<Validation>fail(invalid.getResultCode(), locale)
                     .setData(new Validation(invalid.issues())));
         }
         if (exception instanceof DispatchSchedulingException scheduling) {
@@ -60,7 +62,7 @@ public class ConversationExceptionHandler {
             if (full) response.header("Retry-After", "5");
             log.warn("New AI HTTP rejected, method={}, path={}, status={}, code={}, reason={}",
                     request.getRequest().getMethod(), request.getRequest().getPath().value(), full ? 429 : 503, code.getCode(), scheduling.reason());
-            return response.body(ResultContext.fail(code, locale));
+            return response.contentType(MediaType.APPLICATION_JSON).body(ResultContext.fail(code, locale));
         }
         var status = HttpStatus.INTERNAL_SERVER_ERROR;
         ResultCodeEnum code = null;
@@ -83,7 +85,7 @@ public class ConversationExceptionHandler {
             var body = ResultContext.fail(code, locale);
             log.warn("New AI HTTP rejected, method={}, path={}, status={}, code={}, reason={}",
                     request.getRequest().getMethod(), request.getRequest().getPath().value(), status.value(), code.getCode(), search.code());
-            return ResponseEntity.status(status).body(body);
+            return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(body);
         }
         if (exception instanceof java.util.concurrent.TimeoutException
                 || exception instanceof AsyncRequestTimeoutException) {
@@ -134,6 +136,6 @@ public class ConversationExceptionHandler {
             log.warn("New AI HTTP rejected, method={}, path={}, status={}, code={}, context={}, type={}",
                     request.getRequest().getMethod(), path, status.value(), code.getCode(), request.getAttribute(ConversationRequestDiagnostics.ATTRIBUTE), exception.getClass().getName());
         }
-        return ResponseEntity.status(status).body(body);
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(body);
     }
 }

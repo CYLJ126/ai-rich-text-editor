@@ -51,9 +51,9 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.security.core.Authentication;
+import org.springframework.test.web.reactive.server.FluxExchangeResult;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -63,6 +63,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -74,12 +76,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 /**
- * MVC＋隔离 H2＋真实派发／结果／事件存储，网关仅提供测试信号，不访问外部模型。
+ * WebFlux＋隔离 H2＋真实派发／结果／事件存储，网关仅提供测试信号，不访问外部模型。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/7 15:24 ✾
@@ -100,7 +99,9 @@ public class InvocationHttpIntegrationTest {
     private AdmissionFixture fixture;
     private InvocationDispatchWorker worker;
     private LocalValidatorFactoryBean validator;
-    private MockMvc mvc;
+    private WebTestClient client;
+    private Authentication authentication;
+    private boolean clearAfterRequestCapture;
     private String mode = "success";
     private reactor.core.publisher.Sinks.Many<GenerationSignal> controlled;
     private final CountDownLatch gatewaySubscribed = new CountDownLatch(1);
@@ -163,7 +164,7 @@ public class InvocationHttpIntegrationTest {
         worker = new InvocationDispatchWorker(fixture.executions, fixture.executions, coordinator, settings, timer);
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
-        configureMvc(fixture.properties, Clock.systemUTC());
+        configureHttp(fixture.properties, Clock.systemUTC());
         login("alice");
     }
 
@@ -171,28 +172,27 @@ public class InvocationHttpIntegrationTest {
         return com.arte.ainew.testing.TestAuthorizations.create(new TestAuthorizationResolver(properties), properties, clock);
     }
 
-    private void configureMvc(TestAiConfiguration properties, Clock clock) {
+    private void configureHttp(TestAiConfiguration properties, Clock clock) {
         var factory = new ExecutionContextFactory(new TestAuthorizationResolver(properties), clock);
         var http = new NewAiHttpContext(factory, properties.deployment());
         var authorization = authorization(properties, clock);
         eventService = new DefaultExecutionEventService(authorization, fixture.executions, fixture.executions, fixture.payloads, notifier, clock,
                 new InvocationBudgetStatusResolver(fixture.executions, fixture.executions), liveText);
-        mvc = standaloneSetup(
+        client = WebTestClient.bindToController(
                 new NewAiConversationController(fixture.conversations, new ConversationHttpContext(http, properties.deployment())),
                 new NewAiChatController(fixture.chat, fixture.catalog, http, properties.deployment()),
                 new NewAiInvocationController(new DefaultExecutionControl(authorization, fixture.executions, fixture.coordinator), eventService, http, properties.deployment(), new InvocationBudgetStatusResolver(fixture.executions, fixture.executions), new com.arte.ainew.application.conversation.ConversationExecutionPolicy(fixture.executions)))
-                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
+                .controllerAdvice(new ConversationExceptionHandler()).validator(validator)
+                .webFilter((exchange, chain) -> {
+                    Authentication captured = authentication;
+                    if (clearAfterRequestCapture) authentication = null;
+                    return chain.filter(exchange.mutate().principal(Mono.justOrEmpty(captured)).build());
+                }).configureClient().responseTimeout(Duration.ofSeconds(10)).build();
     }
 
     @AfterEach
     public void cleanup() {
-        SecurityContextHolder.clearContext();
+        authentication = null;
         worker.stop();
         publisher.stop();
         validator.close();
@@ -202,28 +202,33 @@ public class InvocationHttpIntegrationTest {
     }
 
     private void login(String name) {
-        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of()));
+        authentication = UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of());
     }
 
-    private JsonNode send(String path, Map<String, ?> request, int status) throws Exception {
-        var result = mvc.perform(post(path).accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
-                .contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en")
-                .content(json.writeValueAsString(request))).andReturn();
-        return finish(result, status);
+    private WebTestClient.RequestBodySpec post(String path) {
+        return client.post().uri(path).contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en");
     }
 
-    private JsonNode finish(MvcResult result, int status) throws Exception {
-        if (result.getRequest().isAsyncStarted()) {
-            result.getAsyncResult(5000);
-            result = mvc.perform(asyncDispatch(result)).andReturn();
-        }
-        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        return json.readTree(result.getResponse().getContentAsString());
+    private JsonNode send(String path, Map<String, ?> request, int status) {
+        return read(post(path).accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON).bodyValue(request), status);
     }
 
-    private JsonNode cancelHttp(String id, String key, int status) throws Exception {
-        return finish(mvc.perform(post("/ai-new/invocation/cancelInvocation").contentType(MediaType.APPLICATION_JSON)
-                .header("Idempotency-Key", key).content(json.writeValueAsString(query(id)))).andReturn(), status);
+    private JsonNode read(WebTestClient.RequestHeadersSpec<?> request, int status) {
+        var result = request.exchange().expectBody().returnResult();
+        assertEquals(status, result.getStatus().value());
+        assertEquals(MediaType.APPLICATION_JSON, result.getResponseHeaders().getContentType());
+        return json.readTree(result.getResponseBody());
+    }
+
+    private FluxExchangeResult<byte[]> watch(Map<String, ?> request) {
+        return post("/ai-new/invocation/watchInvocation").accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
+                .bodyValue(request).exchange()
+                .expectStatus().isOk().expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
+                .returnResult(byte[].class);
+    }
+
+    private JsonNode cancelHttp(String id, String key, int status) {
+        return read(post("/ai-new/invocation/cancelInvocation").header("Idempotency-Key", key).bodyValue(query(id)), status);
     }
 
     @Test
@@ -247,23 +252,22 @@ public class InvocationHttpIntegrationTest {
         cancelHttp(id, "foreign", 404);
         cancelHttp("missing", "missing", 404);
         login("alice");
-        finish(mvc.perform(post("/ai-new/invocation/cancelInvocation").contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(query(id)))).andReturn(), 400);
+        read(post("/ai-new/invocation/cancelInvocation").bodyValue(query(id)), 400);
         cancelHttp(id, " ", 400);
         assertEquals("ACCEPTED", send(STATUS, query(id), 200).path("data").path("state").asString());
     }
 
     private String submit() throws Exception {
-        var created = mvc.perform(post("/ai-new/conversation/createConversation").contentType(MediaType.APPLICATION_JSON)
-                .header("Idempotency-Key", "create-" + UUID.randomUUID()).content(json.writeValueAsString(Map.of("scope", SCOPE, "title", "HTTP invocation")))).andReturn();
-        var conversationId = finish(created, 200).path("data").path("conversationId").asString();
+        var created = read(post("/ai-new/conversation/createConversation").header("Idempotency-Key", "create-" + UUID.randomUUID())
+                .bodyValue(Map.of("scope", SCOPE, "title", "HTTP invocation")), 200);
+        var conversationId = created.path("data").path("conversationId").asString();
         var request = Map.of("scope", SCOPE, "conversationId", conversationId, "expectedVersion", 0,
                 "text", "private user input", "capability", AdmissionFixture.CAP, "binding", AdmissionFixture.BINDING,
                 "budgetRef", "alice-budget", "maxInputTokens", 768,
                 "generationOptions", Map.of("maxOutputTokens", 128, "stopSequences", List.of()), "timeoutSeconds", 60);
-        var accepted = mvc.perform(post("/ai-new/chat/turnsForChat").contentType(MediaType.APPLICATION_JSON)
-                .header("Idempotency-Key", "submit-" + UUID.randomUUID()).content(json.writeValueAsString(request))).andReturn();
-        return finish(accepted, 202).path("data").path("invocationId").asString();
+        var accepted = read(post("/ai-new/chat/turnsForChat").header("Idempotency-Key", "submit-" + UUID.randomUUID())
+                .bodyValue(request), 202);
+        return accepted.path("data").path("invocationId").asString();
     }
 
     private Map<String, Object> query(String id) {
@@ -380,20 +384,12 @@ public class InvocationHttpIntegrationTest {
         dispatch();
         var request = query(id);
         request.put("afterSequence", 0);
-        var first = mvc.perform(post("/ai-new/invocation/watchInvocation")
-                .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(request))).andReturn();
-        first.getAsyncResult(5000);
-        var stream = mvc.perform(asyncDispatch(first)).andReturn();
-        if (stream.getRequest().isAsyncStarted()) {
-            stream.getAsyncResult(5000);
-            stream = mvc.perform(asyncDispatch(stream)).andReturn();
-        }
-        assertEquals(200, stream.getResponse().getStatus());
-        assertTrue(stream.getResponse().getContentType().startsWith("text/event-stream"));
-        assertTrue(stream.getResponse().getContentType().toLowerCase(java.util.Locale.ROOT).contains("charset=utf-8"));
-        assertEquals("no", stream.getResponse().getHeader("X-Accel-Buffering"));
-        var body = stream.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        var stream = watch(request);
+        assertEquals(StandardCharsets.UTF_8, stream.getResponseHeaders().getContentType().getCharset());
+        assertEquals("no", stream.getResponseHeaders().getFirst("X-Accel-Buffering"));
+        var frames = new ByteArrayOutputStream();
+        stream.getResponseBody().doOnNext(frames::writeBytes).then().block(Duration.ofSeconds(5));
+        var body = frames.toString(StandardCharsets.UTF_8);
         assertFalse(body.contains("\\u4f60"), body);
         assertTrue(body.contains("event:invocation"), body);
         assertTrue(body.contains("TERMINAL"), body);
@@ -477,23 +473,21 @@ public class InvocationHttpIntegrationTest {
         var id = submit();
         var request = query(id);
         request.put("afterSequence", 0);
-        var response = mvc.perform(post("/ai-new/invocation/watchInvocation")
-                .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(request))).andReturn();
-        response.getAsyncResult(5000);
-        var stream = mvc.perform(asyncDispatch(response)).andReturn();
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        while (liveText.subscriberCount() == 0 && System.nanoTime() < end) Thread.sleep(5);
-        assertEquals(1, liveText.subscriberCount());
-        var work = worker.pollOnce().toFuture();
+        var frames = new ByteArrayOutputStream();
+        var streaming = watch(request).getResponseBody().doOnNext(frames::writeBytes).then().toFuture();
+        java.util.concurrent.CompletableFuture<Integer> work = null;
         try {
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (liveText.subscriberCount() == 0 && System.nanoTime() < end) Thread.sleep(5);
+            assertEquals(1, liveText.subscriberCount());
+            work = worker.pollOnce().toFuture();
             assertTrue(gatewaySubscribed.await(5, TimeUnit.SECONDS));
             controlled.tryEmitNext(new GenerationSignal.Delta(new GenerationEvent.TextDelta("你")));
             controlled.tryEmitNext(new GenerationSignal.Delta(new GenerationEvent.TextDelta(OUTPUT.substring(1))));
             end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-            while (!stream.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8).contains("保留空白")
+            while (!frames.toString(StandardCharsets.UTF_8).contains("保留空白")
                     && System.nanoTime() < end) Thread.sleep(5);
-            var body = stream.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            var body = frames.toString(StandardCharsets.UTF_8);
             assertTrue(body.contains("event:text-delta"), body);
             assertTrue(body.contains("保留空白"), body);
             assertTrue(body.contains("\"offset\":1"), body);
@@ -509,14 +503,14 @@ public class InvocationHttpIntegrationTest {
             controlled.tryEmitComplete();
             assertEquals(1, work.get(5, TimeUnit.SECONDS).intValue());
             publisher.pollOnce().block();
-            stream.getAsyncResult(5000);
-            mvc.perform(asyncDispatch(stream)).andReturn();
+            streaming.get(5, TimeUnit.SECONDS);
             assertEquals(0, liveText.subscriberCount());
             assertEquals("SUCCEEDED", send(STATUS, query(id), 200).path("data").path("state").asString());
             assertEquals(1, modelCalls.get());
         } finally {
             outputGate.tryEmitEmpty();
-            work.cancel(true);
+            if (work != null) work.cancel(true);
+            streaming.cancel(true);
         }
     }
 
@@ -528,53 +522,54 @@ public class InvocationHttpIntegrationTest {
         var owner = AdmissionFixture.owner("alice-id");
         var request = query(id);
         request.put("afterSequence", 0);
-        var response = mvc.perform(post("/ai-new/invocation/watchInvocation")
-                .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(request))).andReturn();
-        response.getAsyncResult(5000);
-        var stream = mvc.perform(asyncDispatch(response)).andReturn();
+        var frames = new ByteArrayOutputStream();
+        var streaming = watch(request).getResponseBody().doOnNext(frames::writeBytes).then().toFuture();
         var work = worker.pollOnce().toFuture();
-        assertTrue(gatewaySubscribed.await(5, TimeUnit.SECONDS));
-        controlled.tryEmitNext(new GenerationSignal.Delta(new GenerationEvent.TextDelta("你")));
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        List<ExecutionEvent<?>> outputs = List.of();
-        while (outputs.isEmpty() && System.nanoTime() < end) {
-            outputs = fixture.executions.replay(owner, new ExecutionEvent.Cursor(id, 0), 256).block().value().events().stream()
-                    .filter(event -> event.kind() == ExecutionEvent.Kind.OUTPUT).toList();
-            if (outputs.isEmpty()) Thread.sleep(10);
+        try {
+            assertTrue(gatewaySubscribed.await(5, TimeUnit.SECONDS));
+            controlled.tryEmitNext(new GenerationSignal.Delta(new GenerationEvent.TextDelta("你")));
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            List<ExecutionEvent<?>> outputs = List.of();
+            while (outputs.isEmpty() && System.nanoTime() < end) {
+                outputs = fixture.executions.replay(owner, new ExecutionEvent.Cursor(id, 0), 256).block().value().events().stream()
+                        .filter(event -> event.kind() == ExecutionEvent.Kind.OUTPUT).toList();
+                if (outputs.isEmpty()) Thread.sleep(10);
+            }
+            assertEquals(1, outputs.size());
+            assertFalse(work.isDone());
+            publisher.pollOnce().block();
+            end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (!frames.toString(StandardCharsets.UTF_8).contains("\"text\":\"你\"") && System.nanoTime() < end)
+                Thread.sleep(10);
+            assertTrue(frames.toString(StandardCharsets.UTF_8).contains("\"text\":\"你\""));
+            assertFalse(frames.toString(StandardCharsets.UTF_8).contains("TERMINAL"));
+            controlled.tryEmitNext(new GenerationSignal.Delta(new GenerationEvent.TextDelta(OUTPUT.substring(1))));
+            // 未达到 32 条，也未结束模型流，必须由时间阈值提交第二段。
+            end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (outputs.size() < 2 && System.nanoTime() < end) {
+                outputs = fixture.executions.replay(owner, new ExecutionEvent.Cursor(id, 0), 256).block().value().events().stream()
+                        .filter(event -> event.kind() == ExecutionEvent.Kind.OUTPUT).toList();
+                if (outputs.size() < 2) Thread.sleep(10);
+            }
+            assertEquals(2, outputs.size());
+            assertFalse(work.isDone());
+            var replay = eventService.watch(new ExecutionEvent.Cursor(id, outputs.getFirst().sequence()), fixture.context("alice", "resume"))
+                    .filter(event -> event.kind() == ExecutionEvent.Kind.OUTPUT).next().block(Duration.ofSeconds(3));
+            assertEquals(outputs.getLast().sequence(), replay.sequence());
+            var model = new ModelResult("controlled", new ModelResult.ModelIdentity("test-provider", "test-model", null),
+                    List.of(new ChatMessage("answer", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text(OUTPUT)), List.of(), null)),
+                    ModelResult.FinishReason.STOP, true, null, new Usage(Usage.Basis.PROVIDER_REPORTED, 3L, 2L, 5L), List.of());
+            controlled.tryEmitNext(new GenerationSignal.Result(model));
+            controlled.tryEmitComplete();
+            assertEquals(1, work.get(5, TimeUnit.SECONDS).intValue());
+            publisher.pollOnce().block();
+            streaming.get(5, TimeUnit.SECONDS);
+            assertEquals("SUCCEEDED", send(STATUS, query(id), 200).path("data").path("state").asString());
+            assertEquals(1, modelCalls.get());
+        } finally {
+            work.cancel(true);
+            streaming.cancel(true);
         }
-        assertEquals(1, outputs.size());
-        assertFalse(work.isDone());
-        publisher.pollOnce().block();
-        end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        while (!stream.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8).contains("\"text\":\"你\"") && System.nanoTime() < end)
-            Thread.sleep(10);
-        assertTrue(stream.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8).contains("\"text\":\"你\""));
-        assertFalse(stream.getResponse().getContentAsString().contains("TERMINAL"));
-        controlled.tryEmitNext(new GenerationSignal.Delta(new GenerationEvent.TextDelta(OUTPUT.substring(1))));
-        // 未达到 32 条，也未结束模型流，必须由时间阈值提交第二段。
-        end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        while (outputs.size() < 2 && System.nanoTime() < end) {
-            outputs = fixture.executions.replay(owner, new ExecutionEvent.Cursor(id, 0), 256).block().value().events().stream()
-                    .filter(event -> event.kind() == ExecutionEvent.Kind.OUTPUT).toList();
-            if (outputs.size() < 2) Thread.sleep(10);
-        }
-        assertEquals(2, outputs.size());
-        assertFalse(work.isDone());
-        var replay = eventService.watch(new ExecutionEvent.Cursor(id, outputs.getFirst().sequence()), fixture.context("alice", "resume"))
-                .filter(event -> event.kind() == ExecutionEvent.Kind.OUTPUT).next().block(Duration.ofSeconds(3));
-        assertEquals(outputs.getLast().sequence(), replay.sequence());
-        var model = new ModelResult("controlled", new ModelResult.ModelIdentity("test-provider", "test-model", null),
-                List.of(new ChatMessage("answer", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text(OUTPUT)), List.of(), null)),
-                ModelResult.FinishReason.STOP, true, null, new Usage(Usage.Basis.PROVIDER_REPORTED, 3L, 2L, 5L), List.of());
-        controlled.tryEmitNext(new GenerationSignal.Result(model));
-        controlled.tryEmitComplete();
-        assertEquals(1, work.get(5, TimeUnit.SECONDS).intValue());
-        publisher.pollOnce().block();
-        stream.getAsyncResult(5000);
-        mvc.perform(asyncDispatch(stream)).andReturn();
-        assertEquals("SUCCEEDED", send(STATUS, query(id), 200).path("data").path("state").asString());
-        assertEquals(1, modelCalls.get());
     }
 
     @Test
@@ -582,24 +577,23 @@ public class InvocationHttpIntegrationTest {
         var id = submit();
         var request = query(id);
         request.put("afterSequence", 0);
-        var first = mvc.perform(post("/ai-new/invocation/watchInvocation")
-                .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(request))).andReturn();
-        first.getAsyncResult(5000);
-        var stream = mvc.perform(asyncDispatch(first)).andReturn();
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        while (!stream.getResponse().getContentAsString().contains("ACCEPTED") && System.nanoTime() < end) {
-            Thread.sleep(10);
+        var frames = new ByteArrayOutputStream();
+        var streaming = watch(request).getResponseBody().doOnNext(frames::writeBytes).then().toFuture();
+        try {
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (!frames.toString(StandardCharsets.UTF_8).contains("ACCEPTED") && System.nanoTime() < end) {
+                Thread.sleep(10);
+            }
+            assertTrue(frames.toString(StandardCharsets.UTF_8).contains("ACCEPTED"));
+            assertFalse(frames.toString(StandardCharsets.UTF_8).contains("TERMINAL"));
+            dispatch();
+            publisher.pollOnce().block();
+            streaming.get(5, TimeUnit.SECONDS);
+            assertTrue(frames.toString(StandardCharsets.UTF_8).contains("TERMINAL"));
+            assertEquals(1, modelCalls.get());
+        } finally {
+            streaming.cancel(true);
         }
-        assertTrue(stream.getResponse().getContentAsString().contains("ACCEPTED"));
-        assertFalse(stream.getResponse().getContentAsString().contains("TERMINAL"));
-        dispatch();
-        publisher.pollOnce().block();
-        stream.getAsyncResult(5000);
-        stream = mvc.perform(asyncDispatch(stream)).andReturn();
-        assertEquals(200, stream.getResponse().getStatus());
-        assertTrue(stream.getResponse().getContentAsString().contains("TERMINAL"));
-        assertEquals(1, modelCalls.get());
     }
 
     @Test
@@ -613,7 +607,7 @@ public class InvocationHttpIntegrationTest {
         dispatch();
         publisher.pollOnce().block();
         assertTrue(fixture.executions.discardThrough(AdmissionFixture.owner("alice-id"), id, 1).block().successful());
-        send("/ai-new/invocation/watchInvocation", request, 410);
+        read(post("/ai-new/invocation/watchInvocation").accept(MediaType.TEXT_EVENT_STREAM).bodyValue(request), 410);
     }
 
     private BudgetReservation terminalWithReservedBudget(String id) {
@@ -1182,7 +1176,7 @@ public class InvocationHttpIntegrationTest {
         var id = submit();
         for (var path : List.of(STATUS, RESULT, EVENTS)) {
             var request = path.equals(EVENTS) ? replay(id, 0, 100) : query(id);
-            SecurityContextHolder.clearContext();
+            authentication = null;
             send(path, request, 401);
             login("alice");
             request.put("scope", Map.of("tenantId", "tenant", "workspaceId", "other"));
@@ -1197,7 +1191,7 @@ public class InvocationHttpIntegrationTest {
         }).toList();
         var restricted = new TestAiConfiguration(original.enabled(), original.dataSourceBean(), original.releaseRef(), original.persistence(),
                 original.limits(), grants, original.capabilities(), original.bindings(), original.connections(), original.rates(), original.budgets());
-        configureMvc(restricted, Clock.systemUTC());
+        configureHttp(restricted, Clock.systemUTC());
         for (var path : List.of(STATUS, RESULT, EVENTS)) {
             send(path, path.equals(EVENTS) ? replay(id, 0, 100) : query(id), 403);
         }
@@ -1214,7 +1208,7 @@ public class InvocationHttpIntegrationTest {
                 java.util.Set.of(AdmissionAuthorization.READ), grant.bindingIds(), grant.budgetRefs())).toList();
         var readOnly = new TestAiConfiguration(original.enabled(), original.dataSourceBean(), original.releaseRef(), original.persistence(),
                 original.limits(), grants, original.capabilities(), original.bindings(), original.connections(), original.rates(), original.budgets());
-        configureMvc(readOnly, Clock.systemUTC());
+        configureHttp(readOnly, Clock.systemUTC());
         send(STATUS, query(id), 200);
         send(RESULT, query(id), 200);
         send(EVENTS, replay(id, 0, 100), 200);
@@ -1237,7 +1231,7 @@ public class InvocationHttpIntegrationTest {
             invalid = new LinkedHashMap<>(original);
             invalid.put("scope", Map.of("tenantId", " ", "workspaceId", "workspace"));
             send(path, invalid, 400);
-            finish(mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{")).andReturn(), 400);
+            read(post(path).bodyValue("{"), 400);
         }
         send(EVENTS, replay("id", -1, 100), 400);
         send(EVENTS, replay("id", 0, 0), 400);
@@ -1250,7 +1244,7 @@ public class InvocationHttpIntegrationTest {
         var id = submit();
         dispatch();
         var afterDeadline = Clock.offset(Clock.systemUTC(), Duration.ofHours(1));
-        configureMvc(fixture.properties, afterDeadline);
+        configureHttp(fixture.properties, afterDeadline);
         send(STATUS, query(id), 200);
         send(RESULT, query(id), 200);
         send(EVENTS, replay(id, 0, 100), 200);
@@ -1270,9 +1264,8 @@ public class InvocationHttpIntegrationTest {
     @Test
     public void identityIsCapturedBeforeAsyncReadAndControllerDeclaresAuthentication() throws Exception {
         var id = submit();
-        var pending = mvc.perform(post(STATUS).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(query(id)))).andReturn();
-        SecurityContextHolder.clearContext();
-        assertEquals(id, finish(pending, 200).path("data").path("invocationId").asString());
+        clearAfterRequestCapture = true;
+        assertEquals(id, send(STATUS, query(id), 200).path("data").path("invocationId").asString());
         for (var name : List.of("getInvocationStatus", "getInvocationResult", "invocationEvent")) {
             var requestClass = name.equals("invocationEvent") ? InvocationRequests.Replay.class : InvocationRequests.Query.class;
             var method = NewAiInvocationController.class.getMethod(name, org.springframework.security.core.Authentication.class, requestClass, Locale.class);

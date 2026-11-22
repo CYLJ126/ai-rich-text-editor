@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @since 2026/10/6 21:38 ✾
  **/
 @RestController
-@RequestMapping("/ai-new/invocation")
+@RequestMapping(value = "/ai-new/invocation", produces = MediaType.APPLICATION_JSON_VALUE)
 @PreAuthorize("isAuthenticated()")
 @ConditionalOnProperty(name = {"arte.ai-new.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
 public class NewAiInvocationController {

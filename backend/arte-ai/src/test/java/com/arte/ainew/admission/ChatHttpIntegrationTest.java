@@ -37,13 +37,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.security.core.Authentication;
+import org.springframework.test.web.reactive.server.EntityExchangeResult;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
@@ -57,8 +56,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
  * HTTP 创建会话到耐久受理，使用隔离 H2、真实授权／Service／存储，不调用模型或当前数据库。
@@ -74,7 +71,9 @@ public class ChatHttpIntegrationTest {
     private JdbcTemplate jdbc;
     private Scheduler scheduler;
     private AdmissionFixture fixture;
-    private MockMvc mvc;
+    private WebTestClient client;
+    private Authentication authentication;
+    private boolean clearAfterRequestCapture;
     private LocalValidatorFactoryBean validator;
 
     @BeforeEach
@@ -87,12 +86,12 @@ public class ChatHttpIntegrationTest {
         fixture = new AdmissionFixture(dataSource, scheduler);
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
-        configureMvc();
+        configureHttp();
         login("alice");
         fixture.initializeBudget("alice");
     }
 
-    private void configureMvc() {
+    private void configureHttp() {
         var httpContext = new NewAiHttpContext(fixture.factory, fixture.properties.deployment());
         var authorization = TestAuthorizations.create(new TestAuthorizationResolver(fixture.properties), fixture.properties, Clock.systemUTC());
         // A supported test gateway; discovery / admission must never call the provider.
@@ -110,48 +109,51 @@ public class ChatHttpIntegrationTest {
         var discovery = new ChatConfigurationQueryService(fixture.properties.deployment(), authorization, fixture.catalog.entitlementAdapter(), fixture.catalog.readAdapter(), fixture.catalog.readAdapter(), () -> gateway, fixture.catalog.policyProvider());
         var executionBeans = new StaticListableBeanFactory();
         executionBeans.addBean("executionSettings", new com.arte.ainew.config.NewAiExecutionProperties(true, false, 4, null, null, null, null));
-        mvc = MockMvcBuilders.standaloneSetup(
+        client = bindHttp(
                         new NewAiConfigurationController(discovery, httpContext, fixture.properties.deployment()),
                         new NewAiConversationController(fixture.conversations, new ConversationHttpContext(httpContext, fixture.properties.deployment())),
-                        new NewAiChatController(fixture.chat, fixture.catalog, httpContext, fixture.properties.deployment(), executionBeans.getBeanProvider(com.arte.ainew.config.NewAiExecutionProperties.class), fixture.conversations))
-                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
+                        new NewAiChatController(fixture.chat, fixture.catalog, httpContext, fixture.properties.deployment(), executionBeans.getBeanProvider(com.arte.ainew.config.NewAiExecutionProperties.class), fixture.conversations));
     }
 
     @AfterEach
     public void cleanup() {
-        SecurityContextHolder.clearContext();
+        authentication = null;
         validator.close();
         jdbc.execute("DROP ALL OBJECTS");
         scheduler.dispose();
     }
 
     private void login(String name) {
-        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of()));
+        authentication = UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of());
     }
 
-    private MvcResult send(MockHttpServletRequestBuilder request, int status) throws Exception {
-        var result = mvc.perform(request.contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en")).andReturn();
-        if (result.getRequest().isAsyncStarted()) {
-            result.getAsyncResult(5000);
-            result = mvc.perform(asyncDispatch(result)).andReturn();
-        }
-        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
+    private WebTestClient bindHttp(Object... controllers) {
+        return WebTestClient.bindToController(controllers)
+                .controllerAdvice(new ConversationExceptionHandler()).validator(validator)
+                .webFilter((exchange, chain) -> {
+                    Authentication captured = authentication;
+                    if (clearAfterRequestCapture) authentication = null;
+                    return chain.filter(exchange.mutate().principal(Mono.justOrEmpty(captured)).build());
+                }).configureClient().responseTimeout(Duration.ofSeconds(10)).build();
+    }
+
+    private WebTestClient.RequestBodySpec post(String path) {
+        return client.post().uri(path).contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en");
+    }
+
+    private EntityExchangeResult<byte[]> send(WebTestClient.RequestHeadersSpec<?> request, int status) {
+        var result = request.exchange().expectBody().returnResult();
+        assertEquals(status, result.getStatus().value());
         return result;
     }
 
-    private JsonNode body(MvcResult result) throws Exception {
-        return json.readTree(result.getResponse().getContentAsString());
+    private JsonNode body(EntityExchangeResult<byte[]> result) {
+        return json.readTree(result.getResponseBody());
     }
 
     private String create() throws Exception {
         return body(send(post("/ai-new/conversation/createConversation").header("Idempotency-Key", "create-" + UUID.randomUUID())
-                .content(json.writeValueAsString(Map.of("scope", SCOPE, "title", "HTTP chat"))), 200))
+                .bodyValue(json.writeValueAsString(Map.of("scope", SCOPE, "title", "HTTP chat"))), 200))
                 .path("data").path("conversationId").asString();
     }
 
@@ -171,7 +173,7 @@ public class ChatHttpIntegrationTest {
     }
 
     private JsonNode submit(Map<String, Object> request, String key, int status) throws Exception {
-        return body(send(post(SUBMIT).header("Idempotency-Key", key).content(json.writeValueAsString(request)), status));
+        return body(send(post(SUBMIT).header("Idempotency-Key", key).bodyValue(json.writeValueAsString(request)), status));
     }
 
     private long count(String table) {
@@ -209,18 +211,11 @@ public class ChatHttpIntegrationTest {
                 guard, fixture.catalog.entitlementAdapter(), fixture.catalog.readAdapter(), fixture.catalog.policyProvider(), beans.getBeanProvider(ModelGateway.class), egress, scheduler,
                 fixture.executions, Clock.systemUTC(), fixture.properties.limits(), true);
         var http = new NewAiHttpContext(fixture.factory, fixture.properties.deployment());
-        mvc = MockMvcBuilders.standaloneSetup(new com.arte.ainew.web.controller.NewAiChatCommandController(publicCommands,
+        client = bindHttp(new com.arte.ainew.web.controller.NewAiChatCommandController(publicCommands,
                                 http, beans.getBeanProvider(com.arte.ainew.spi.auth.ToolManagementAccess.class), fixture.properties.deployment()),
                         new NewAiConversationController(fixture.conversations, new ConversationHttpContext(http, fixture.properties.deployment()),
                                 java.util.Optional.of(publicCommands)),
-                        new NewAiChatController(fixture.chat, fixture.catalog, http, fixture.properties.deployment()))
-                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
+                        new NewAiChatController(fixture.chat, fixture.catalog, http, fixture.properties.deployment()));
         return store;
     }
 
@@ -240,7 +235,7 @@ public class ChatHttpIntegrationTest {
     }
 
     private JsonNode command(String action, Map<String, ?> payload, String key, int status) throws Exception {
-        var request = post("/ai-new/chat/commands/" + action).content(json.writeValueAsString(payload));
+        var request = post("/ai-new/chat/commands/" + action).bodyValue(json.writeValueAsString(payload));
         if (key != null) request.header("Idempotency-Key", key);
         return body(send(request, status)).path("data");
     }
@@ -250,7 +245,7 @@ public class ChatHttpIntegrationTest {
         configurePublicCommands();
         String id = create();
         var detail = body(send(post("/ai-new/conversation/getConversation")
-                .content(json.writeValueAsString(Map.of("scope", SCOPE, "conversationId", id))), 200));
+                .bodyValue(json.writeValueAsString(Map.of("scope", SCOPE, "conversationId", id))), 200));
         assertTrue(detail.path("data").path("publicChatCommands").asBoolean());
         var intent = publicIntent(id, "公共发送");
         var query = Map.of("scope", SCOPE, "conversationId", id, "operationKey", "send-once");
@@ -368,20 +363,9 @@ public class ChatHttpIntegrationTest {
     }
 
     private int competingSend(Map<String, ?> payload, String key, CountDownLatch start) throws Exception {
-        login("alice");
-        try {
-            assertTrue(start.await(5, TimeUnit.SECONDS));
-            var request = post("/ai-new/chat/commands/send").contentType(MediaType.APPLICATION_JSON)
-                    .header("Idempotency-Key", key).content(json.writeValueAsString(payload));
-            var result = mvc.perform(request).andReturn();
-            if (result.getRequest().isAsyncStarted()) {
-                result.getAsyncResult(5000);
-                result = mvc.perform(asyncDispatch(result)).andReturn();
-            }
-            return result.getResponse().getStatus();
-        } finally {
-            SecurityContextHolder.clearContext();
-        }
+        assertTrue(start.await(5, TimeUnit.SECONDS));
+        return post("/ai-new/chat/commands/send").header("Idempotency-Key", key)
+                .bodyValue(payload).exchange().expectBody().returnResult().getStatus().value();
     }
 
     @Test
@@ -498,14 +482,7 @@ public class ChatHttpIntegrationTest {
                 return reactor.core.publisher.Mono.never();
             }
         };
-        mvc = MockMvcBuilders.standaloneSetup(new NewAiChatController(slow, fixture.catalog, new NewAiHttpContext(fixture.factory, fixture.properties.deployment()), fixture.properties.deployment()))
-                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
+        client = bindHttp(new NewAiChatController(slow, fixture.catalog, new NewAiHttpContext(fixture.factory, fixture.properties.deployment()), fixture.properties.deployment()));
         var request = request(id, 0, "deadline");
         request.put("timeoutSeconds", 1);
         var response = submit(request, "deadline", 504);
@@ -515,9 +492,9 @@ public class ChatHttpIntegrationTest {
         assertEquals(0, count("arte_ai_invocation"));
         assertEquals(0, count("arte_ai_turn"));
         var handler = new ConversationExceptionHandler();
-        var servlet = org.springframework.mock.web.server.MockServerWebExchange.from(org.springframework.mock.http.server.reactive.MockServerHttpRequest.post(SUBMIT));
-        assertEquals(504, handler.handle(new org.springframework.web.context.request.async.AsyncRequestTimeoutException(),
-                servlet, Locale.ENGLISH).getStatusCode().value());
+        var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(org.springframework.mock.http.server.reactive.MockServerHttpRequest.post(SUBMIT));
+        assertEquals(504, handler.handle(new java.util.concurrent.TimeoutException(),
+                exchange, Locale.ENGLISH).getStatusCode().value());
     }
 
     @Test
@@ -587,14 +564,9 @@ public class ChatHttpIntegrationTest {
         var start = new CountDownLatch(1);
         try (var executor = Executors.newFixedThreadPool(2)) {
             var futures = java.util.stream.IntStream.range(0, 2).mapToObj(index -> executor.submit(() -> {
-                login("alice");
-                try {
-                    ready.countDown();
-                    assertTrue(start.await(5, TimeUnit.SECONDS));
-                    return submit(request, "concurrent", 202).path("data");
-                } finally {
-                    SecurityContextHolder.clearContext();
-                }
+                ready.countDown();
+                assertTrue(start.await(5, TimeUnit.SECONDS));
+                return submit(request, "concurrent", 202).path("data");
             })).toList();
             assertTrue(ready.await(5, TimeUnit.SECONDS));
             start.countDown();
@@ -618,7 +590,7 @@ public class ChatHttpIntegrationTest {
     @Test
     public void anonymousAndUnauthorizedSpaceAreRejectedWithoutAccepting() throws Exception {
         var request = request(create(), 0, "hello");
-        SecurityContextHolder.clearContext();
+        authentication = null;
         submit(request, "anonymous", 401);
         login("alice");
         request.put("scope", Map.of("tenantId", "other", "workspaceId", "workspace"));
@@ -641,7 +613,7 @@ public class ChatHttpIntegrationTest {
                     original.persistence(), original.limits(), grants, original.capabilities(), original.bindings(),
                     original.connections(), original.rates(), original.budgets());
             fixture = new AdmissionFixture(dataSource, scheduler, fixture.codec, restricted);
-            configureMvc();
+            configureHttp();
             submit(request, "missing-" + denied, 403);
         }
         assertEquals(0, count("arte_ai_invocation"));
@@ -668,7 +640,7 @@ public class ChatHttpIntegrationTest {
     public void discoveryIsNotAnAuthorizationSnapshotForLaterChatSubmission() throws Exception {
         var id = create();
         var discovered = body(send(post("/ai-new/configuration/discoverChatOptions")
-                .content(json.writeValueAsString(Map.of("scope", SCOPE))), 200));
+                .bodyValue(json.writeValueAsString(Map.of("scope", SCOPE))), 200));
         var option = discovered.path("data").path("modelOptions").get(0);
         assertEquals(json.valueToTree(AdmissionFixture.BINDING), option.path("binding"));
         assertEquals(json.valueToTree(List.of("alice-budget")), option.path("budgetRefs"));
@@ -701,7 +673,7 @@ public class ChatHttpIntegrationTest {
             var changed = new TestAiConfiguration(original.enabled(), original.dataSourceBean(), original.releaseRef(), original.persistence(),
                     original.limits(), grants, List.of(capability), List.of(binding), original.connections(), rates, budgets);
             fixture = new AdmissionFixture(dataSource, scheduler, codec, changed);
-            configureMvc();
+            configureHttp();
             var failure = submit(request, "stale-discovery-" + scenario, scenario == 0 ? 403 : 400);
             if (scenario != 0) {
                 var expected = switch (scenario) {
@@ -722,7 +694,7 @@ public class ChatHttpIntegrationTest {
     @Test
     public void missingHeadersNullFieldsAndInvalidValuesAreBadRequests() throws Exception {
         var request = request(create(), 0, "hello");
-        send(post(SUBMIT).content(json.writeValueAsString(request)), 400);
+        send(post(SUBMIT).bodyValue(json.writeValueAsString(request)), 400);
         submit(request, " ", 400);
         submit(request, "k".repeat(257), 400);
         for (var field : request.keySet()) {
@@ -756,7 +728,7 @@ public class ChatHttpIntegrationTest {
                 binding.capability(), binding.connection(), binding.remoteOperation(), 65536L, binding.rate())),
                 previous.connections(), previous.rates(), previous.budgets());
         fixture = new AdmissionFixture(dataSource, scheduler, fixture.codec, properties);
-        configureMvc();
+        configureHttp();
         var id = create();
         var request = request(id, 0, "李白和哪些著名诗人有过交集");
         request.put("maxInputTokens", 65536);
@@ -811,13 +783,8 @@ public class ChatHttpIntegrationTest {
     @Test
     public void loginIsCapturedBeforeAsyncExecutionAndEndpointDeclaresSecurityAndFeatureFlag() throws Exception {
         var request = request(create(), 0, "captured");
-        var result = mvc.perform(post(SUBMIT).contentType(MediaType.APPLICATION_JSON)
-                .header("Idempotency-Key", "capture").content(json.writeValueAsString(request))).andReturn();
-        SecurityContextHolder.clearContext();
-        result.getAsyncResult(5000);
-        result = mvc.perform(asyncDispatch(result)).andReturn();
-        assertEquals(202, result.getResponse().getStatus());
-        var id = body(result).path("data").path("invocationId").asString();
+        clearAfterRequestCapture = true;
+        var id = submit(request, "capture", 202).path("data").path("invocationId").asString();
         assertNotNull(fixture.executions.find(new ExecutionOwner("tenant", "workspace", "alice-id"), id).block());
         var method = NewAiChatController.class.getMethod("turnsForChat", org.springframework.security.core.Authentication.class, com.arte.ainew.web.request.ChatRequests.Submit.class, String.class, Locale.class);
         var authorization = AnnotatedElementUtils.findMergedAnnotation(method, PreAuthorize.class);
