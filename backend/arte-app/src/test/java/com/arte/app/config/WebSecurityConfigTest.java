@@ -4,24 +4,32 @@ import com.arte.ainew.web.controller.*;
 import com.arte.app.web.controller.platform.WorkspaceAccessController;
 import com.arte.app.web.controller.platform.WorkspaceAiConfigurationController;
 import com.arte.app.web.controller.platform.WorkspaceController;
+import com.arte.app.pojo.rbac.JwtUserDto;
+import com.arte.app.service.rbac.TokenServiceImpl;
 import com.arte.core.annotations.AnonymousAccess;
+import com.arte.core.enums.StatusEnum;
+import com.arte.core.pojo.UserOnlineInfo;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.security.config.web.server.ServerHttpSecurity;
+import org.springframework.security.web.server.WebFilterChainProxy;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.method.HandlerMethod;
-import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
-import org.springframework.web.util.pattern.PathPatternParser;
+import org.springframework.web.reactive.result.method.RequestMappingInfo;
+import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
+import reactor.core.publisher.Mono;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -29,61 +37,90 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 验证真实 URL 分类逻辑；无需启动数据库、JWT 服务或模型。
+ * 验证 WebFlux 安全链依据控制器声明分类路由。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/22 16:53 ✾
  */
 class WebSecurityConfigTest {
-    private final WebSecurityConfig config = new WebSecurityConfig();
-
     private RequestMappingInfo mapping(String path) {
-        var options = new RequestMappingInfo.BuilderConfiguration();
-        options.setPatternParser(new PathPatternParser());
-        return RequestMappingInfo.paths(path).options(options).build();
+        return RequestMappingInfo.paths(path).methods(RequestMethod.POST).build();
     }
 
     private Map<RequestMappingInfo, HandlerMethod> endpoint(Object controller) throws Exception {
         return Map.of(mapping("/test-endpoint"), new HandlerMethod(controller, controller.getClass().getMethod("endpoint")));
     }
 
-    private Set<String> urls(String collector, Map<RequestMappingInfo, HandlerMethod> handlers) {
-        String[] result = ReflectionTestUtils.invokeMethod(config, collector, handlers);
-        assertNotNull(result);
-        return Set.copyOf(Arrays.asList(result));
+    private WebTestClient client(Map<RequestMappingInfo, HandlerMethod> handlers) {
+        var mappings = new RequestMappingHandlerMapping() {
+            @Override
+            public Map<RequestMappingInfo, HandlerMethod> getHandlerMethods() {
+                return handlers;
+            }
+        };
+        var tokens = new TokenServiceImpl() {
+            @Override
+            public String getToken(HttpHeaders headers) {
+                return headers.getFirst(HttpHeaders.AUTHORIZATION) == null ? "" : "test-token";
+            }
+
+            @Override
+            public boolean verifyToken(String token) {
+                return "test-token".equals(token);
+            }
+
+            @Override
+            public Mono<JwtUserDto> getUserDetailsByToken(String token) {
+                return Mono.just(new JwtUserDto(new UserOnlineInfo().setId(1L).setUserName("tester").setStatus(StatusEnum.DOING)));
+            }
+
+            @Override
+            public Mono<Boolean> renewal(String token) {
+                return Mono.just(true);
+            }
+        };
+        var chain = new ReactiveWebSecurityConfig().securityWebFilterChain(ServerHttpSecurity.http(), tokens, "/mcp", mappings);
+        return WebTestClient.bindToWebHandler(exchange -> exchange.getResponse().setComplete())
+                .webFilter(new WebFilterChainProxy(chain)).build();
+    }
+
+    private static void assertProtected(WebTestClient client, String path) {
+        client.post().uri(path).exchange().expectStatus().isUnauthorized();
+        client.post().uri(path).headers(headers -> headers.setBearerAuth("test-token"))
+                .exchange().expectStatus().isOk();
     }
 
     @Test
     void classAuthorizationAllowsAuthenticatedRoutingWithoutAnonymousAccess() throws Exception {
-        var handlers = endpoint(new ClassSecuredController());
-        assertTrue(urls("getUnControlUrls", handlers).isEmpty());
-        assertTrue(urls("getAnonymousUrls", handlers).isEmpty());
+        assertProtected(client(endpoint(new ClassSecuredController())), "/test-endpoint");
     }
 
     @Test
     void methodAuthorizationStillAllowsAuthenticatedRouting() throws Exception {
-        var handlers = endpoint(new MethodSecuredController());
-        assertTrue(urls("getUnControlUrls", handlers).isEmpty());
-        assertTrue(urls("getAnonymousUrls", handlers).isEmpty());
+        assertProtected(client(endpoint(new MethodSecuredController())), "/test-endpoint");
     }
 
     @Test
     void endpointsWithoutAccessDeclarationsRemainDenied() throws Exception {
-        assertEquals(Set.of("/test-endpoint"), urls("getUnControlUrls", endpoint(new UnsecuredController())));
+        client(endpoint(new UnsecuredController())).post().uri("/test-endpoint")
+                .headers(headers -> headers.setBearerAuth("test-token")).exchange().expectStatus().isForbidden();
     }
 
     @Test
     void explicitMethodAnonymousAccessRemainsAnonymous() throws Exception {
-        var handlers = endpoint(new AnonymousController());
-        assertTrue(urls("getUnControlUrls", handlers).isEmpty());
-        assertEquals(Set.of("/test-endpoint"), urls("getAnonymousUrls", handlers));
+        var client = client(endpoint(new AnonymousController()));
+        client.post().uri("/test-endpoint").exchange().expectStatus().isOk();
+        client.get().uri("/test-endpoint").exchange().expectStatus().isUnauthorized();
     }
 
     @Test
     void inheritedClassAuthorizationIsRecognized() throws Exception {
-        assertTrue(urls("getUnControlUrls", endpoint(new InheritedController())).isEmpty());
+        assertProtected(client(endpoint(new InheritedController())), "/test-endpoint");
     }
 
     @Test
     void composedClassAuthorizationIsRecognized() throws Exception {
-        assertTrue(urls("getUnControlUrls", endpoint(new ComposedController())).isEmpty());
+        assertProtected(client(endpoint(new ComposedController())), "/test-endpoint");
     }
 
     @Test
@@ -105,8 +142,12 @@ class WebSecurityConfigTest {
             }
         }
         assertFalse(handlers.isEmpty());
-        assertTrue(urls("getUnControlUrls", handlers).isEmpty());
-        assertTrue(urls("getAnonymousUrls", handlers).isEmpty());
+        var client = client(handlers);
+        for (var endpoint : handlers.keySet()) {
+            for (var path : endpoint.getPatternsCondition().getPatterns()) {
+                assertProtected(client, path.getPatternString());
+            }
+        }
     }
 
     @PreAuthorize("hasAuthority('chat:read')")

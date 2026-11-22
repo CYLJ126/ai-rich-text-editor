@@ -20,7 +20,7 @@ import reactor.core.scheduler.Schedulers;
 import java.time.Clock;
 
 /**
- * 查询独立灰度；协调线程与 ES／执行持久化线程分开，避免同步等待同一线程池。
+ * 组装会话搜索查询、Redis 会话和可见性校验。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/17 07:25 ✾
@@ -32,11 +32,6 @@ public class NewAiSearchQueryConfiguration {
     @Bean(name = "newAiSearchApplicationScheduler", destroyMethod = "dispose")
     Scheduler applicationScheduler(NewAiSearchProperties p) {
         return Schedulers.newBoundedElastic(p.limits().ioThreads(), p.limits().queuedTasks(), "arte-search-query");
-    }
-
-    @Bean(name = "newAiSearchCleanupScheduler", destroyMethod = "dispose")
-    Scheduler cleanupScheduler() {
-        return Schedulers.newBoundedElastic(1, 1000, "arte-search-cleanup");
     }
 
     @Bean
@@ -56,7 +51,7 @@ public class NewAiSearchQueryConfiguration {
     @ConditionalOnMissingBean(ConversationSearchService.class)
     ConversationSearchService searchService(ConversationSearchIndex index, ConversationSearchSessions sessions, ConversationSearchReads reads,
                                             ExecutionAuthorizationResolver resolver, NewAiSearchProperties p, @Qualifier("newAiClock") Clock clock,
-                                            @Qualifier("newAiSearchApplicationScheduler") Scheduler scheduler, @Qualifier("newAiSearchCleanupScheduler") Scheduler cleanup) {
-        return new DefaultConversationSearchService(index, sessions, reads, new SearchReadAuthorization(resolver, clock), p, scheduler, cleanup, clock);
+                                            @Qualifier("newAiSearchApplicationScheduler") Scheduler scheduler) {
+        return new DefaultConversationSearchService(index, sessions, reads, new SearchReadAuthorization(resolver, clock), p, scheduler, clock);
     }
 }

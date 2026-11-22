@@ -41,18 +41,16 @@ public final class DefaultConversationSearchService implements ConversationSearc
     private final SearchReadAuthorization authorization;
     private final NewAiSearchProperties properties;
     private final Scheduler scheduler;
-    private final Scheduler cleanup;
     private final Clock clock;
 
     public DefaultConversationSearchService(ConversationSearchIndex searchIndex, ConversationSearchSessions searchSessions, ConversationSearchReads searchReads,
-                                            SearchReadAuthorization authorization, NewAiSearchProperties properties, Scheduler scheduler, Scheduler cleanup, Clock clock) {
+                                            SearchReadAuthorization authorization, NewAiSearchProperties properties, Scheduler scheduler, Clock clock) {
         this.searchIndex = searchIndex;
         this.searchSessions = searchSessions;
         this.searchReads = searchReads;
         this.authorization = authorization;
         this.properties = properties;
         this.scheduler = scheduler;
-        this.cleanup = cleanup;
         this.clock = clock;
     }
 
@@ -344,7 +342,7 @@ public final class DefaultConversationSearchService implements ConversationSearc
             if (failure instanceof SearchFailure expired && expired.code() == SearchFailure.Code.SEARCH_EXPIRED)
                 return cleanup(searchSessions.close(owner, lease.id(), timeout).flatMap(closed -> closePit(closed.pit())));
             return cleanup(searchSessions.release(owner, lease, timeout));
-        }).subscribeOn(cleanup);
+        });
     }
 
     private Mono<Void> cleanup(Mono<Void> work) {

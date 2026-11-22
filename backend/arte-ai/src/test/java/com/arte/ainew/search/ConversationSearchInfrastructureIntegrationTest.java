@@ -63,7 +63,7 @@ public class ConversationSearchInfrastructureIntegrationTest {
     Rest5ClientTransport transport;
     ElasticsearchClient es;
     RedissonClient redis;
-    Scheduler io, app, cleanup;
+    Scheduler io, app;
     DefaultConversationSearchService service;
     RedisConversationSearchSessions sessions;
     ElasticsearchConversationSearchWriter writer;
@@ -105,7 +105,6 @@ public class ConversationSearchInfrastructureIntegrationTest {
         redis = Redisson.create(cfg);
         io = Schedulers.newBoundedElastic(2, 100, "s3-it-es");
         app = Schedulers.newBoundedElastic(4, 100, "s3-it-app");
-        cleanup = Schedulers.newBoundedElastic(1, 100, "s3-it-close");
         configure(Duration.ofMinutes(10), Duration.ofMinutes(30));
         writer = new ElasticsearchConversationSearchWriter(new ReactiveElasticsearchClient(es._transport()), p);
         writer.createGeneration(g);
@@ -118,7 +117,7 @@ public class ConversationSearchInfrastructureIntegrationTest {
         sessions = new RedisConversationSearchSessions(redis, p);
         var auth = new SearchReadAuthorization((name, t, w, scopes) -> Mono.just(new ExecutionAuthorization(new ExecutionPrincipal(OWNER.subjectId(), name, ExecutionPrincipal.Kind.USER), t, w, scopes, "grant")), Clock.systemUTC());
         service = new DefaultConversationSearchService(new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(transport), p), sessions,
-                new MybatisConversationSearchReads(f.ds, f.codec, (owner, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet()))), auth, p, app, cleanup, Clock.systemUTC());
+                new MybatisConversationSearchReads(f.ds, f.codec, (owner, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet()))), auth, p, app, Clock.systemUTC());
     }
 
     private ExecutionContext context() {
@@ -170,7 +169,6 @@ public class ConversationSearchInfrastructureIntegrationTest {
         } finally {
             if (io != null) io.dispose();
             if (app != null) app.dispose();
-            if (cleanup != null) cleanup.dispose();
             try {
                 if (redis != null) redis.shutdown();
                 if (transport != null) transport.close();

@@ -49,6 +49,7 @@ class NewAiManualConfigurationTest {
                     "spring.datasource.druid.app.max-active", "3")));
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("identity-test",
                     Map.of("arte.platform.identity.enabled", identityEnabled, "arte.platform.identity.legacy-user-id-ceiling", "0",
+                            "arte.ai-new-chat-command.gate-enabled", "false",
                             "arte.ai-new-events.transport", "LOCAL")));
             context.registerBean("testCredentialResolver", ConnectionCredentialResolver.class,
                     () -> (secret, execution) -> Mono.error(new AssertionError("Assembly must not read credentials")));

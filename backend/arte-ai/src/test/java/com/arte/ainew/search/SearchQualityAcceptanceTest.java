@@ -117,7 +117,7 @@ public class SearchQualityAcceptanceTest {
                 Mono.just(new ExecutionAuthorization(new ExecutionPrincipal(name.equals("alice") ? OWNER.subjectId() : name, name, ExecutionPrincipal.Kind.USER), t, w, scopes, "test-grant"));
         var reads = new MybatisConversationSearchReads(f.ds, f.codec, (o, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet())));
         service = new DefaultConversationSearchService(new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(env.es._transport()), config), env.sessions, reads,
-                new SearchReadAuthorization(resolver, clock), config, env.app, env.cleanup, clock);
+                new SearchReadAuthorization(resolver, clock), config, env.app, clock);
         var store = new MybatisExecutionPersistence(f.ds, f.codec, env.app);
         conversations = new DefaultConversationService(store, com.arte.ainew.testing.TestAuthorizations.create(resolver, null, clock), clock,
                 (o, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet())));

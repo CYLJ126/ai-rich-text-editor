@@ -37,7 +37,7 @@ final class SearchQueryFixture implements AutoCloseable {
     final AtomicBoolean denied = new AtomicBoolean();
     final ExecutionAuthorizationResolver resolver = (name, t, w, scopes) -> denied.get() ? Mono.error(new org.springframework.security.access.AccessDeniedException("test denied")) :
             Mono.just(new ExecutionAuthorization(new ExecutionPrincipal(name.equals("bob") ? "bob" : OWNER.subjectId(), name, ExecutionPrincipal.Kind.USER), t, w, scopes, "current-grant"));
-    final Scheduler scheduler = Schedulers.newBoundedElastic(4, 100, "search-query-test"), cleanup = Schedulers.newBoundedElastic(1, 100, "search-cleanup-test");
+    final Scheduler scheduler = Schedulers.newBoundedElastic(4, 100, "search-query-test");
     final MybatisConversationSearchReads reads = new MybatisConversationSearchReads(f.ds, f.codec, (owner, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet())));
     final Index index = new Index();
     final NewAiSearchProperties properties;
@@ -58,7 +58,7 @@ final class SearchQueryFixture implements AutoCloseable {
     }
 
     DefaultConversationSearchService service(ConversationSearchIndex i, ConversationSearchSessions s, ConversationSearchReads r, NewAiSearchProperties p) {
-        return new DefaultConversationSearchService(i, s, r, new SearchReadAuthorization(resolver, clock), p, scheduler, cleanup, clock);
+        return new DefaultConversationSearchService(i, s, r, new SearchReadAuthorization(resolver, clock), p, scheduler, clock);
     }
 
     ExecutionContext context() {
@@ -85,7 +85,6 @@ final class SearchQueryFixture implements AutoCloseable {
     @Override
     public void close() {
         scheduler.dispose();
-        cleanup.dispose();
         f.close();
     }
 
