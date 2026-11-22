@@ -7,6 +7,11 @@ import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.control.ControlConfiguration;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
+import com.arte.ainew.spi.auth.ExecutionAuthorizationResolver;
+import org.springframework.security.access.AccessDeniedException;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.List;
 
@@ -43,9 +48,9 @@ public record TestAiConfiguration(boolean enabled, String dataSourceBean, String
     }
 
     private static final java.util.Map<TestAiConfiguration, AiControlConfigurationSource> SOURCES = new java.util.IdentityHashMap<>();
-    private static final java.util.Map<TestAiConfiguration, com.arte.ainew.spi.auth.ExecutionAuthorizationResolver> CHECKS = new java.util.IdentityHashMap<>();
+    private static final java.util.Map<TestAiConfiguration, ExecutionAuthorizationResolver> CHECKS = new java.util.IdentityHashMap<>();
 
-    public synchronized AiControlConfigurationSource source(com.arte.ainew.spi.auth.ExecutionAuthorizationResolver resolver) {
+    public synchronized AiControlConfigurationSource source(ExecutionAuthorizationResolver resolver) {
         synchronized (SOURCES) {
             CHECKS.put(this, resolver);
             return source();
@@ -61,16 +66,35 @@ public record TestAiConfiguration(boolean enabled, String dataSourceBean, String
     private AiControlConfigurationSource createSource() {
         return new AiControlConfigurationSource() {
             public ControlConfiguration configuration(ExecutionContext context) {
-                com.arte.ainew.spi.auth.ExecutionAuthorizationResolver check;
-                synchronized (SOURCES) {
-                    check = CHECKS.get(TestAiConfiguration.this);
-                }
-                if (check == null) check = new TestAuthorizationResolver(TestAiConfiguration.this);
-                var original = context.authorization();
-                var current = check.resolve(original.principal().subjectName(), original.tenantId(), original.workspaceId(), original.scopes()).block();
-                if (!original.equals(current))
-                    throw new org.springframework.security.access.AccessDeniedException("Test source authorization changed");
-                return snapshot();
+                return configurationReactive(context, Schedulers.immediate()).block();
+            }
+
+            @Override
+            public Mono<ControlConfiguration> configurationReactive(ExecutionContext context, Scheduler legacyScheduler) {
+                return Mono.defer(() -> {
+                    ExecutionAuthorizationResolver check;
+                    synchronized (SOURCES) {
+                        check = CHECKS.get(TestAiConfiguration.this);
+                    }
+                    if (check == null) check = new TestAuthorizationResolver(TestAiConfiguration.this);
+                    var original = context.authorization();
+                    return check.resolve(original.principal().subjectName(), original.tenantId(), original.workspaceId(), original.scopes())
+                            .filter(original::equals)
+                            .switchIfEmpty(Mono.error(() ->
+                                    new AccessDeniedException("Test source authorization changed")))
+                            .map(current -> snapshot());
+                });
+            }
+
+            @Override
+            public Mono<PreparedConfiguration> prepareConfigurationReactive(ExecutionContext context, Scheduler legacyScheduler) {
+                return configurationReactive(context, legacyScheduler).map(configuration -> new PreparedConfiguration(configuration, null));
+            }
+
+            @Override
+            public Mono<PreparedConfiguration> revalidateReactive(ExecutionContext context, PreparedConfiguration prepared,
+                                                                                        Scheduler legacyScheduler) {
+                return prepareConfigurationReactive(context, legacyScheduler);
             }
 
             public ControlConfiguration configurationInCurrentTransaction(ExecutionContext context) {
@@ -83,6 +107,15 @@ public record TestAiConfiguration(boolean enabled, String dataSourceBean, String
 
             public ControlConfiguration.Grant grant(ExecutionContext context) {
                 configuration(context);
+                return matchingGrant(context);
+            }
+
+            @Override
+            public Mono<ControlConfiguration.Grant> grantReactive(ExecutionContext context, Scheduler legacyScheduler) {
+                return configurationReactive(context, legacyScheduler).map(configuration -> matchingGrant(context));
+            }
+
+            private ControlConfiguration.Grant matchingGrant(ExecutionContext context) {
                 return grants.stream().filter(g -> g.subjectName().equals(context.authorization().principal().subjectName())
                         && g.tenantId().equals(context.authorization().tenantId()) && g.workspaceId().equals(context.authorization().workspaceId())).findFirst().orElseThrow();
             }

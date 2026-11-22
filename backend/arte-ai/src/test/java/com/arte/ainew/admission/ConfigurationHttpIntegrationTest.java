@@ -38,9 +38,8 @@ import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.security.core.Authentication;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -54,9 +53,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 /**
  * 真实 MVC／授权／网关支持判断；没有数据源、账本、Worker 或可调用的模型。
@@ -71,7 +67,9 @@ public class ConfigurationHttpIntegrationTest {
     private final Clock clock = Clock.systemUTC();
     private final AtomicBoolean revoked = new AtomicBoolean();
     private LocalValidatorFactoryBean validator;
-    private MockMvc mvc;
+    private WebTestClient http;
+    private Authentication authentication;
+    private boolean clearAfterRequestCapture;
     private TestAiConfiguration properties;
     private TestControlCatalog catalog;
     private ExecutionContextFactory factory;
@@ -91,7 +89,7 @@ public class ConfigurationHttpIntegrationTest {
 
     @AfterEach
     public void cleanup() {
-        SecurityContextHolder.clearContext();
+        authentication = null;
         validator.close();
     }
 
@@ -123,14 +121,13 @@ public class ConfigurationHttpIntegrationTest {
             }
         };
         var service = new ChatConfigurationQueryService(configuration.deployment(), authorization, catalog.entitlementAdapter(), catalog.readAdapter(), catalog.readAdapter(), () -> gatewayAvailable ? gateway : null, catalog.policyProvider());
-        mvc = standaloneSetup(new NewAiConfigurationController(service, new NewAiHttpContext(factory, configuration.deployment()), configuration.deployment()))
-                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
+        http = WebTestClient.bindToController(new NewAiConfigurationController(service, new NewAiHttpContext(factory, configuration.deployment()), configuration.deployment()))
+                .controllerAdvice(new ConversationExceptionHandler()).validator(validator)
+                .webFilter((exchange, chain) -> {
+                    Authentication captured = authentication;
+                    if (clearAfterRequestCapture) authentication = null;
+                    return chain.filter(exchange.mutate().principal(Mono.justOrEmpty(captured)).build());
+                }).configureClient().responseTimeout(java.time.Duration.ofSeconds(10)).build();
     }
 
     private static TestAiConfiguration copy(TestAiConfiguration original, List<ControlConfiguration.Grant> grants,
@@ -158,21 +155,21 @@ public class ConfigurationHttpIntegrationTest {
     }
 
     private void login(String name) {
-        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of()));
+        authentication = UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of());
     }
 
-    private JsonNode send(Map<String, ?> request, int status) throws Exception {
-        return finish(mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en")
-                .content(json.writeValueAsString(request))).andReturn(), status);
+    private WebTestClient.RequestBodySpec post() {
+        return http.post().uri(PATH).contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en");
     }
 
-    private JsonNode finish(MvcResult result, int status) throws Exception {
-        if (result.getRequest().isAsyncStarted()) {
-            result.getAsyncResult(5000);
-            result = mvc.perform(asyncDispatch(result)).andReturn();
-        }
-        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        return json.readTree(result.getResponse().getContentAsString());
+    private JsonNode send(Map<String, ?> request, int status) {
+        return read(post().bodyValue(request), status);
+    }
+
+    private JsonNode read(WebTestClient.RequestHeadersSpec<?> request, int status) {
+        var result = request.exchange().expectBody().returnResult();
+        assertEquals(status, result.getStatus().value());
+        return json.readTree(result.getResponseBody());
     }
 
     private JsonNode options() throws Exception {
@@ -239,7 +236,7 @@ public class ConfigurationHttpIntegrationTest {
 
     @Test
     public void requiresAuthenticationAuthorizedScopeAndInvokePermission() throws Exception {
-        SecurityContextHolder.clearContext();
+        authentication = null;
         send(QUERY, 401);
         login("alice");
         for (var scope : List.of(Map.of("tenantId", "other", "workspaceId", "workspace"),
@@ -259,8 +256,8 @@ public class ConfigurationHttpIntegrationTest {
                 Map.<String, Object>of("scope", Map.of("tenantId", "tenant", "workspaceId", "x".repeat(257))))) {
             send(query, 400);
         }
-        finish(mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content("{")).andReturn(), 400);
-        finish(mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON)).andReturn(), 400);
+        read(post().bodyValue("{"), 400);
+        read(post(), 400);
     }
 
     @Test
@@ -365,9 +362,8 @@ public class ConfigurationHttpIntegrationTest {
 
     @Test
     public void capturesIdentityBeforeAsyncQueryAndDeclaresControllerAuthentication() throws Exception {
-        var pending = mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(QUERY))).andReturn();
-        SecurityContextHolder.clearContext();
-        assertEquals(json.valueToTree(List.of("alice-budget")), finish(pending, 200).path("data").path("modelOptions").get(0).path("budgetRefs"));
+        clearAfterRequestCapture = true;
+        assertEquals(json.valueToTree(List.of("alice-budget")), send(QUERY, 200).path("data").path("modelOptions").get(0).path("budgetRefs"));
         var method = NewAiConfigurationController.class.getMethod("discoverChatOptions", org.springframework.security.core.Authentication.class, ConfigurationRequests.DiscoverChatOptions.class, Locale.class);
         var authorization = AnnotatedElementUtils.findMergedAnnotation(method, PreAuthorize.class);
         if (authorization == null) {
@@ -380,7 +376,6 @@ public class ConfigurationHttpIntegrationTest {
     @Test
     public void discoveryDoesNotAuthorizeUseAfterGrantIsRevoked() throws Exception {
         assertEquals(1, options().size());
-        var authentication = SecurityContextHolder.getContext().getAuthentication();
         var context = factory.create(authentication, new ExecutionContextRequest("tenant", "workspace", Set.of(AdmissionAuthorization.INVOKE),
                 Duration.ofSeconds(30), null, null, properties.releaseRef(), null)).block();
         revoked.set(true);

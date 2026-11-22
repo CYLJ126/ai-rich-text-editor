@@ -2039,7 +2039,8 @@ AI 控制面由 R2DBC 准入实现直接提供当前身份、权限、固定配�
 - 在打包应用上用外部 HTTP 客户端复跑 MCP Streamable HTTP 初始化、通知、工具列表和四次成功调用。固定修订读取校验修订及摘要，编辑预检校验确认摘要；使用同一会话打开 GET 事件流，收到保活后主动断开，并复验无效 Bearer 拒绝和禁用 DELETE。验收使用配置的 WebFlux base path 和 MCP 路径。
 - 对 `/ai-new/invocation/watchInvocation` 用打包应用及 `arte_verify` 中已有的耐久事件复验。无凭据请求返回 401，负游标在开流前返回 400。正常请求带追踪头并收到 `connected`，收到第一条耐久事件后断开，按 `afterSequence` 重连，收到原序列中该游标之后的所有事件且无重复。本次用例覆盖实际 Netty 连接与耐久重放。
 - `ToolManagementHttpTest` 改用 WebFlux 夹具后，38 项工具管理回归通过，覆盖必填头、字段校验、422 错误信封、多语言、客户端身份与权限撤销。复用该夹具的本机浏览器桥已调整并通过编译，未单独运行页面验收。合并 3 项 `arte_verify` 与 2 项 Redis 用例，共 43 项通过，无跳过。
-- 其余扩展回归尚有失败。旧的 `BudgetHttpIntegrationTest`、`ConfigurationHttpIntegrationTest`、`ChatHttpIntegrationTest` 和 `InvocationHttpIntegrationTest` 共发现 85 项，其中 60 项执行错误、3 项按原条件跳过。错误包括 MockMvc 无法绑定 `ServerWebExchange`、未通过响应式异常处理和旧 H2 夹具缺表。待更新这些夹具并在 WebFlux 下复跑模型 HTTP、取消／重试和预算回归。
+- 预算和配置改用 WebFlux 夹具，测试配置源直接组合响应式身份复核。预算的无权限、账本错误、脱敏和配置发现等 27 项 HTTP 回归通过。另通过 23 项对话与配置准备回归、3 项 `arte_verify` 和 2 项 Redis 用例，合计 55 项，无跳过。
+- 聊天和调用的旧 MockMvc 夹具尚待迁移。此前两组共发现 58 项，其中 52 项执行错误、3 项按原条件跳过。待在 WebFlux 下复验受理、取消、重试和 SSE 实时输出。
 - 阶段出口待验收。按 5.1／5.8.2 在目标环境对多条限速 TCP 连接测真实写阻塞和断开后的 SSE 缓冲、数据库连接回落；填满 SDK／文件执行队列后分别取消等待任务和已运行任务，检查拒绝、实际占用、PDF 临时文件及对象存储资源清理，并重复关闭与恢复。当前缺少上述负载证据及 8.8 规定的目标环境阈值冻结记录，R7 尚未开始。
 
 ### R7：容量、故障、清理与发布验收

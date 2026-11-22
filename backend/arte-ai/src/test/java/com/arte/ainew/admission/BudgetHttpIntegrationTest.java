@@ -34,10 +34,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.security.core.Authentication;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
@@ -50,12 +50,9 @@ import java.util.*;
 import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 /**
- * MVC＋隔离 H2＋真实授权及账本，准备预算事实后仅通过 HTTP 读取，不调用真实模型。
+ * WebFlux＋隔离 H2＋真实授权及账本，准备预算事实后仅通过 HTTP 读取，不调用真实模型。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/7 17:38 ✾
@@ -68,7 +65,9 @@ public class BudgetHttpIntegrationTest {
     private Scheduler scheduler;
     private AdmissionFixture fixture;
     private LocalValidatorFactoryBean validator;
-    private MockMvc mvc;
+    private WebTestClient http;
+    private Authentication authentication;
+    private boolean clearAfterRequestCapture;
 
     @BeforeEach
     public void setup() {
@@ -81,35 +80,34 @@ public class BudgetHttpIntegrationTest {
         fixture.initializeBudget("alice");
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
-        configureMvc(fixture.properties);
+        configureHttp(fixture.properties);
         login("alice");
     }
 
-    private void configureMvc(TestAiConfiguration properties) {
+    private void configureHttp(TestAiConfiguration properties) {
         var clock = Clock.systemUTC();
         var resolver = new TestAuthorizationResolver(properties);
         var authorization = TestAuthorizations.create(resolver, properties, clock);
         var service = new BudgetAccountQueryService(new TestControlCatalog(properties, authorization, clock).readAdapter(), authorization, fixture.executions);
-        mvc = standaloneSetup(new NewAiBudgetController(service, new NewAiHttpContext(new ExecutionContextFactory(resolver, clock), properties.deployment()), properties.deployment()))
-                .setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator).setAsyncRequestTimeout(10000)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
+        http = WebTestClient.bindToController(new NewAiBudgetController(service, new NewAiHttpContext(new ExecutionContextFactory(resolver, clock), properties.deployment()), properties.deployment()))
+                .controllerAdvice(new ConversationExceptionHandler()).validator(validator)
+                .webFilter((exchange, chain) -> {
+                    Authentication captured = authentication;
+                    if (clearAfterRequestCapture) authentication = null;
+                    return chain.filter(exchange.mutate().principal(Mono.justOrEmpty(captured)).build());
+                }).configureClient().responseTimeout(java.time.Duration.ofSeconds(10)).build();
     }
 
     @AfterEach
     public void cleanup() {
-        SecurityContextHolder.clearContext();
+        authentication = null;
         validator.close();
         jdbc.execute("DROP ALL OBJECTS");
         scheduler.dispose();
     }
 
     private void login(String name) {
-        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of()));
+        authentication = UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of());
     }
 
     private Map<String, Object> query(String ref) {
@@ -119,18 +117,18 @@ public class BudgetHttpIntegrationTest {
         return request;
     }
 
-    private JsonNode send(Map<String, ?> request, int status) throws Exception {
-        return finish(mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en")
-                .content(json.writeValueAsString(request))).andReturn(), status);
+    private WebTestClient.RequestBodySpec post() {
+        return http.post().uri(PATH).contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en");
     }
 
-    private JsonNode finish(MvcResult result, int status) throws Exception {
-        if (result.getRequest().isAsyncStarted()) {
-            result.getAsyncResult(5000);
-            result = mvc.perform(asyncDispatch(result)).andReturn();
-        }
-        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        return json.readTree(result.getResponse().getContentAsString());
+    private JsonNode send(Map<String, ?> request, int status) {
+        return read(post().bodyValue(request), status);
+    }
+
+    private JsonNode read(WebTestClient.RequestHeadersSpec<?> request, int status) {
+        var result = request.exchange().expectBody().returnResult();
+        assertEquals(status, result.getStatus().value());
+        return json.readTree(result.getResponseBody());
     }
 
     private BudgetCommands.Account account() {
@@ -266,7 +264,7 @@ public class BudgetHttpIntegrationTest {
 
     @Test
     public void authenticationSpaceAndCurrentBudgetQualificationAreRequired() throws Exception {
-        SecurityContextHolder.clearContext();
+        authentication = null;
         send(query("alice-budget"), 401);
         login("alice");
         var request = query("alice-budget");
@@ -274,7 +272,7 @@ public class BudgetHttpIntegrationTest {
         send(request, 403);
         request.put("scope", Map.of("tenantId", "tenant", "workspaceId", "other"));
         send(request, 403);
-        configureMvc(changeGrants(grant -> new ControlConfiguration.Grant(grant.subjectName(), grant.subjectId(), grant.principalKind(),
+        configureHttp(changeGrants(grant -> new ControlConfiguration.Grant(grant.subjectName(), grant.subjectId(), grant.principalKind(),
                 grant.tenantId(), grant.workspaceId(), grant.grantRef(), grant.enabled(), grant.scopes(), grant.bindingIds(), Set.of())));
         assertEquals(ResultCodeEnum.AI_BUDGET_NOT_AVAILABLE.getCode(), send(query("alice-budget"), 404).path("code").asString());
     }
@@ -282,7 +280,7 @@ public class BudgetHttpIntegrationTest {
     @Test
     public void onlyReadScopeIsRequiredAndBudgetAdminAloneDoesNotGrantRead() throws Exception {
         for (var scopes : List.of(Set.of(AdmissionAuthorization.READ), Set.of(AdmissionAuthorization.BUDGET_ADMIN))) {
-            configureMvc(changeGrants(grant -> new ControlConfiguration.Grant(grant.subjectName(), grant.subjectId(), grant.principalKind(),
+            configureHttp(changeGrants(grant -> new ControlConfiguration.Grant(grant.subjectName(), grant.subjectId(), grant.principalKind(),
                     grant.tenantId(), grant.workspaceId(), grant.grantRef(), grant.enabled(), scopes, grant.bindingIds(), grant.budgetRefs())));
             send(query("alice-budget"), scopes.contains(AdmissionAuthorization.READ) ? 200 : 403);
         }
@@ -302,8 +300,8 @@ public class BudgetHttpIntegrationTest {
         var invalid = query("alice-budget");
         invalid.put("scope", Map.of("tenantId", " ", "workspaceId", "workspace"));
         send(invalid, 400);
-        finish(mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content("{")).andReturn(), 400);
-        finish(mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON)).andReturn(), 400);
+        read(post().bodyValue("{"), 400);
+        read(post(), 400);
     }
 
     @Test
@@ -334,9 +332,8 @@ public class BudgetHttpIntegrationTest {
 
     @Test
     public void identityIsCapturedBeforeAsyncQueryAndControllerDeclaresAuthentication() throws Exception {
-        var pending = mvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(query("alice-budget")))).andReturn();
-        SecurityContextHolder.clearContext();
-        assertEquals("alice-budget", finish(pending, 200).path("data").path("budgetRef").asString());
+        clearAfterRequestCapture = true;
+        assertEquals("alice-budget", send(query("alice-budget"), 200).path("data").path("budgetRef").asString());
         var method = NewAiBudgetController.class.getMethod("getBudget", org.springframework.security.core.Authentication.class, BudgetRequests.Query.class, Locale.class);
         var authorization = AnnotatedElementUtils.findMergedAnnotation(method, PreAuthorize.class);
         if (authorization == null) {
