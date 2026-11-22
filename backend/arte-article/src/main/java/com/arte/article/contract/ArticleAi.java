@@ -1,5 +1,6 @@
 package com.arte.article.contract;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.arte.ainew.api.entry.ActionConfigurations;
 import com.arte.ainew.api.entry.PreparedActionService;
 import com.arte.ainew.common.reference.SourceRef;
@@ -153,7 +154,8 @@ public final class ArticleAi {
      * @param draftId 私有草稿标识
      * @param draftRevision 私有草稿修订号
      */
-    public record Base(long articleVersion, long revisionNo, String draftId, Long draftRevision) {
+    public record Base(long articleVersion, long revisionNo, @JsonProperty(required = false) String draftId,
+                       @JsonProperty(required = false) Long draftRevision) {
         public Base {
             ArticleContracts.version(articleVersion);
             ArticleContracts.version(revisionNo);

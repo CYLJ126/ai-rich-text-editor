@@ -2031,6 +2031,7 @@ AI 控制面由 R2DBC 准入实现直接提供当前身份、权限、固定配�
 - 登录、在线信息、注销和密码修改入口使用 Spring 响应式 AuthenticationManager、Redis 和 R2DBC。保留 SM2 客户端密文、现有令牌格式与返回信封。单点登录按账户主键和创建时间撤销旧会话，在线记录只保存去除密码后的信息。实库与 Redis 联合验证 WebFlux 登录拒绝错误密码、成功签发、再次登录撤销旧会话、标准 Bearer 头查询在线信息和注销，23 项定向复验通过。
 - AI HTTP 入口直接接收 Spring 提供的 Authentication，并将主体显式传给上下文工厂。运行包已移除 `UserContext`，旧 MyBatis 对照代码保留在测试源码。AI HTTP 回归 133 项通过，3 项按原条件跳过；应用和平台边界定向 65 项通过，含 MySQL／Redis 实测和旧夹具回归。同步 Spring Security 上下文只剩待切换的 Servlet 过滤器。
 - 打包应用改用 Reactor Netty 与 WebFlux 安全链，原 `/arte` 路径用 WebFlux base path 保留。Servlet 安全过滤器、同步 Spring Security 上下文和 MVC SSE 写线程池移到测试夹具。保留授权后的流式范围下载与有界上传，PDF 继续接收 multipart 字段并限制文件累计 10 MiB。JSON 解码配置为 4 MiB，覆盖已有 2 MiB 正文及请求信封。修复了无前缀 SM2 密文首字节恰为 04 时偶发登录失败的问题。最终定向复验 58 项通过。用 `arte_verify` 和 Redis 实际启动 Netty，确认匿名读公钥、登录、读取在线信息、访问受保护文章能力及注销后拒绝。实际配置未创建 Servlet 安全链或 MVC 写线程池。低速连接、PDF 取消和临时资源峰值仍依 5.8.2／8.8 验收。
+- MCP 切换到 Spring AI 2.0.2 WebFlux Starter、Streamable HTTP、ASYNC。运行包只含 WebFlux 传输和 Reactor Netty，旧 MVC 依赖保留在对照测试的 test scope。传输每次从 Spring Security 的响应式 Principal 取身份，并沿用配置的 MCP 路径、保活与 DELETE 策略。修订引用、编辑计划的条件字段在工具 schema 中按实际业务约束可省略。隔离 Netty、`arte_verify` 和 Redis 联合验证自定义路径的初始化、四个工具注册及成功调用；复用会话但缺少或提供无效 Bearer 的调用被拒绝，禁用的 DELETE 返回 405。最终定向复验 59 项通过。
 
 ### R7：容量、故障、清理与发布验收
 

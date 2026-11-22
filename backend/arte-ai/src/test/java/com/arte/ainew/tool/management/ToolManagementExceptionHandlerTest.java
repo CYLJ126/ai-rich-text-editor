@@ -15,8 +15,9 @@ import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.MethodParameter;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
-import org.springframework.web.bind.MethodArgumentNotValidException;
-import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.support.WebExchangeBindException;
+import org.springframework.web.server.MissingRequestValueException;
+import org.springframework.web.server.ServerWebInputException;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -111,7 +112,7 @@ public class ToolManagementExceptionHandlerTest {
                         new String[]{"Size"}, null, "private-validation-message"));
             var parameter = new MethodParameter(ToolManagementExceptionHandlerTest.class.getDeclaredMethod("endpoint", String.class), 0);
             var request = org.springframework.mock.web.server.MockServerWebExchange.from(org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/ai-new/tool/publishTool"));
-            var result = handler.handle(new MethodArgumentNotValidException(parameter, binding), request, Locale.US);
+            var result = handler.handle(new WebExchangeBindException(parameter, binding), request, Locale.US);
             assertEquals(400, result.getStatusCode().value());
             assertNotNull(result.getBody());
             String response = result.getBody().getDesc();
@@ -150,11 +151,12 @@ public class ToolManagementExceptionHandlerTest {
         assertFalse(result.getBody().getDesc().contains("private-invalid-value"));
     }
 
-    private static MissingRequestHeaderException missing(boolean afterConversion) throws Exception {
+    private static ServerWebInputException missing(boolean afterConversion) throws Exception {
         var parameter = new MethodParameter(ToolManagementExceptionHandlerTest.class.getDeclaredMethod("endpoint", String.class), 0);
-        return new MissingRequestHeaderException("Idempotency-Key", parameter, afterConversion);
+        return afterConversion ? new ServerWebInputException("Cannot convert the header", parameter)
+                : new MissingRequestValueException("Idempotency-Key", String.class, "header", parameter);
     }
 
-    private static void endpoint(String key) {
+    private static void endpoint(@org.springframework.web.bind.annotation.RequestHeader("Idempotency-Key") String key) {
     }
 }

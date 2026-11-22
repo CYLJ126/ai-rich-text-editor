@@ -1,46 +1,60 @@
 package com.arte.app.config;
 
-import cn.hutool.core.util.StrUtil;
 import com.arte.core.constant.McpRequestAttributes;
 import io.modelcontextprotocol.common.McpTransportContext;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.mcp.server.webmvc.transport.WebMvcStreamableServerTransportProvider;
+import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
+import org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerStreamableHttpProperties;
+import org.springframework.ai.mcp.server.webflux.transport.WebFluxStreamableServerTransportProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.server.WebFilter;
+import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
 
-import java.util.HashMap;
 import java.util.Map;
 
 /**
- * MCP 配置
+ * MCP Streamable HTTP 的响应式传输与当前请求身份提取。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/8/27 20:14 ✾
  **/
-@Slf4j
-@Configuration
-@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
-@ConditionalOnProperty(name = "arte.article.mcp.enabled", havingValue = "true")
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
+@ConditionalOnProperty(name = {"arte.article.mcp.enabled", "spring.ai.mcp.server.enabled"}, havingValue = "true")
 public class McpServerConfiguration {
 
+    @Bean
+    @Order(Ordered.LOWEST_PRECEDENCE)
+    WebFilter mcpRequestAuthentication(McpServerStreamableHttpProperties properties) {
+        return (exchange, chain) -> {
+            if (!exchange.getRequest().getPath().pathWithinApplication().value().equals(properties.getMcpEndpoint()))
+                return chain.filter(exchange);
+            return exchange.getPrincipal().ofType(Authentication.class)
+                    .filter(auth -> auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken))
+                    .doOnNext(auth -> exchange.getAttributes().put(McpRequestAttributes.AUTHENTICATED_REQUEST, auth))
+                    .then(Mono.defer(() -> chain.filter(exchange)));
+        };
+    }
 
     @Bean
-    public WebMvcStreamableServerTransportProvider transport() {
-        return WebMvcStreamableServerTransportProvider.builder()
-                .contextExtractor(serverRequest -> {
-                    Map<String, Object> contextMap = new HashMap<>();
-                    String authorization = serverRequest.headers().firstHeader("Authorization");
-                    contextMap.put("authorization", StrUtil.nullToDefault(authorization, ""));
-                    String host = serverRequest.headers().firstHeader("Host");
-                    contextMap.put("host", StrUtil.nullToDefault(host, ""));
-                    if (serverRequest.principal().orElse(null) instanceof Authentication authentication && authentication.isAuthenticated()) {
-                        contextMap.put(McpRequestAttributes.AUTHENTICATED_REQUEST, authentication);
-                    }
-                    return McpTransportContext.create(contextMap);
-                })
-                .build();
+    WebFluxStreamableServerTransportProvider transport(JsonMapper mapper, McpServerStreamableHttpProperties properties) {
+        return WebFluxStreamableServerTransportProvider.builder()
+                .jsonMapper(new JacksonMcpJsonMapper(mapper))
+                .messageEndpoint(properties.getMcpEndpoint())
+                .disallowDelete(properties.isDisallowDelete())
+                .keepAliveInterval(properties.getKeepAliveInterval())
+                .contextExtractor(request -> {
+                    Object auth = request.attributes().get(McpRequestAttributes.AUTHENTICATED_REQUEST);
+                    return auth instanceof Authentication
+                            ? McpTransportContext.create(Map.of(McpRequestAttributes.AUTHENTICATED_REQUEST, auth))
+                            : McpTransportContext.EMPTY;
+                }).build();
     }
 }

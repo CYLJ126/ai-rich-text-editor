@@ -1,5 +1,6 @@
 package com.arte.article.contract;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.arte.article.contract.ArticleAi.Base;
 import com.arte.article.contract.ArticleAi.Range;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
@@ -22,7 +23,7 @@ import java.util.Objects;
  * @since 2026/11/12 16:59 ✾
  */
 public record ArticleEditPlan(Target target, Base base, String baseDigest, String schemaVersion,
-                              String editorInstance, List<Edit> operations) {
+                              @JsonProperty(required = false) String editorInstance, List<Edit> operations) {
 
     public static final String RECEIPT = "article:edit-plan:v1";
     public static final String COMMAND = "article:edit-plan:apply";
@@ -84,8 +85,9 @@ public record ArticleEditPlan(Target target, Base base, String baseDigest, Strin
      * @param fragment       待处理的正文片段
      * @param headingLevel   标题级别
      */
-    public record Edit(String id, Operation operation, String nodeId, Range range, String expectedDigest,
-                       Format format, String fragment, Integer headingLevel) {
+    public record Edit(String id, Operation operation, String nodeId, @JsonProperty(required = false) Range range,
+                       String expectedDigest, @JsonProperty(required = false) Format format,
+                       @JsonProperty(required = false) String fragment, @JsonProperty(required = false) Integer headingLevel) {
         public Edit {
             ArticleContracts.resourceId(id);
             ArticleContracts.resourceId(nodeId);

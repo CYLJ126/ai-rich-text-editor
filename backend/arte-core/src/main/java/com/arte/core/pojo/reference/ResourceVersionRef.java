@@ -1,5 +1,6 @@
 package com.arte.core.pojo.reference;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.arte.core.utils.validation.ContractChecks;
 
 import java.io.Serializable;
@@ -18,7 +19,9 @@ import java.io.Serializable;
  * @since 2026/10/4 22:01 ✾
  */
 public record ResourceVersionRef(String resourceType, String resourceId, String version,
-                                 String draftId, String rangeRef, String contentDigest,
+                                 @JsonProperty(required = false) String draftId,
+                                 @JsonProperty(required = false) String rangeRef, String contentDigest,
+                                 @JsonProperty(required = false)
                                  @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
                                  Long draftRevision) implements Serializable {
 

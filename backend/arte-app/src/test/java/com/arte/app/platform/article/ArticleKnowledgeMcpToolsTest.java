@@ -9,7 +9,7 @@ import com.arte.core.constant.McpRequestAttributes;
 import com.arte.core.pojo.platform.Scope;
 import io.modelcontextprotocol.common.McpTransportContext;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.mcp.annotation.context.McpSyncRequestContext;
+import org.springframework.ai.mcp.annotation.context.McpAsyncRequestContext;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
@@ -28,18 +28,18 @@ class ArticleKnowledgeMcpToolsTest {
         var queries = mock(ArticleWritingQueries.class);
         var sources = mock(ArticleAiContextAdapter.ReactiveSources.class);
         var revisions = mock(ArticleRevisionCommands.class);
-        var context = mock(McpSyncRequestContext.class);
+        var context = mock(McpAsyncRequestContext.class);
         var auth = mock(Authentication.class);
         var scope = new Scope("tenant", "space");
         var tools = new ArticleKnowledgeMcpTools(queries, sources, revisions, true, true);
         when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of("authorization", "untrusted")));
-        assertThrows(AccessDeniedException.class, () -> tools.search(context, scope, "测试", 3, null));
+        assertThrows(AccessDeniedException.class, () -> tools.search(context, scope, "测试", 3, null).block());
         verifyNoInteractions(queries, sources, revisions);
 
         when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of(McpRequestAttributes.AUTHENTICATED_REQUEST, auth)));
         when(auth.isAuthenticated()).thenReturn(true);
         var expected = new ArticleKnowledgeService.SearchResults(List.of(), null, false);
         when(queries.knowledgeSearch(auth, scope, "测试", null, 3)).thenReturn(Mono.just(expected));
-        assertEquals(expected, tools.search(context, scope, "测试", 3, null));
+        assertEquals(expected, tools.search(context, scope, "测试", 3, null).block());
     }
 }

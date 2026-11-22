@@ -10,7 +10,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
-import org.springframework.web.bind.ServletRequestBindingException;
+import org.springframework.web.server.ServerWebInputException;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 
@@ -98,7 +98,7 @@ public class ArticlePublicController {
                 .onErrorReturn(IllegalArgumentException.class, unavailable());
     }
 
-    @ExceptionHandler({HttpMessageNotReadableException.class, ServletRequestBindingException.class})
+    @ExceptionHandler({HttpMessageNotReadableException.class, ServerWebInputException.class})
     public ResponseEntity<Void> malformedRequest() {
         return unavailable();
     }

@@ -43,17 +43,18 @@ public class ToolManagementExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ResultContext<Void>> handle(Exception error, ServerWebExchange request, Locale locale) {
-        if (error instanceof org.springframework.web.bind.MissingRequestHeaderException missing) {
-            return missingHeader(missing.getHeaderName(), missing.isMissingAfterConversion(), error.getClass().getSimpleName(), request, locale);
-        }
         if (error instanceof org.springframework.web.server.MissingRequestValueException missing && "header".equals(missing.getLabel())) {
             return missingHeader(missing.getName(), false, error.getClass().getSimpleName(), request, locale);
         }
         if (error instanceof WebExchangeBindException invalid) {
             return invalidFields(invalid.getBindingResult(), invalid.getClass().getSimpleName(), request, locale);
         }
-        if (error instanceof org.springframework.web.bind.MethodArgumentNotValidException invalid) {
-            return invalidFields(invalid.getBindingResult(), invalid.getClass().getSimpleName(), request, locale);
+        if (error instanceof org.springframework.web.server.ServerWebInputException invalid && invalid.getMethodParameter() != null) {
+            var header = invalid.getMethodParameter().getParameterAnnotation(org.springframework.web.bind.annotation.RequestHeader.class);
+            if (header != null) {
+                String name = header.name().isEmpty() ? header.value() : header.name();
+                if (!name.isEmpty()) return missingHeader(name, true, invalid.getClass().getSimpleName(), request, locale);
+            }
         }
         if (error instanceof DispatchSchedulingException scheduling) {
             boolean full = scheduling.reason() == DispatchSchedulingException.Reason.QUEUE_FULL;
