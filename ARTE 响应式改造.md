@@ -2286,6 +2286,11 @@ R6 本地分链回归已固定可复验判据。连接和内存的目标部署�
 - 复验结束已停止本项目四个运行容器，核对隔离 ES 仍停止、六个隔离数据卷保留、复用的 R5 ES 仍运行。隔离后端的 Docker 事件记录 SIGTERM 后 20 秒由 SIGKILL 结束，退出码 137，`OOMKilled=false`。须另以容器入口进程和 JVM 关停日志定位信号传递及关停等待，部署优雅关闭仍待验收。
 - 原启动脚本复现 PID 1 为 `sh`，JVM 为其直接子进程，Docker 停止等待 5 秒后退出 137。修复 `deploy/backend/docker-entrypoint.sh`，继续按 shell 解释 `JAVA_OPTS` 中的引号，最后用 `exec java` 让 JVM 接任 PID 1。隔离应用绑定修复后的入口，复用 R5 ES，启动健康后两次以 20 秒保护期限停止。JVM 两次都收到 SIGTERM 并记录 Netty 开始和完成优雅关闭，Docker 分别用时 2.67 和 2.23 秒，退出码 143，均未触发 OOM 或 SIGKILL。该结果通过空闲状态关闭复验，带在途请求关闭另测。[Docker 入口信号说明](https://docs.docker.com/reference/dockerfile/#shell-form-entrypoint-example)
 
+**SSE 探针与 TCP 回落校准**
+
+- 验收启动器改按 SSE 响应订阅建立计数，在完成、失败或取消时注销，并按仍在观看的实际 Netty 通道汇总待写字节。另由隔离后端每 200 ms 读取 `/proc/net/tcp{,6}`，统计应用端口的 ESTABLISHED 和 TIME_WAIT。前者量的是请求生命周期，后者包含普通 HTTP 和代理 keep-alive 套接字。首轮校准遇到隔离 MySQL 224 MiB 的 cgroup OOM；仅将该容器上限提高到 320 MiB，继续用相同数据库、TLS、连接池和代理配置复跑。
+- 复跑通过真实文章索引、一个受控模型、正常 SSE 和暂停后断线重连、58 条耐久事件核对及对话 PIT 关闭。应用端峰值 2 个在途观看、2 个预览监听，待写峰值 950 字节。最后一个在途观看消失后 1.5–4 秒，观看、监听、待写均为 0，PIT 烟测期间池等待短时为 1。TCP 峰值 3，最后一次 HTTP 完成后约 60.24 秒首次观测到 ESTABLISHED 为 0，后续 138 个采样中的 ESTABLISHED 均为 0，符合 Nginx 的 60 秒上游 keep-alive。冻结相同拓扑的复验判据为应用观看排空窗口 1.5–4 秒、停止流量后 65 秒内 ESTABLISHED 归零。老探针的累计数不进入此判据。
+
 #### 8.8.3 正式容量与故障场景
 
 1. 普通读写接口按冻结构成执行至少 100 并发混合负载，持续 30 分钟，报告实际到达与完成 QPS。
