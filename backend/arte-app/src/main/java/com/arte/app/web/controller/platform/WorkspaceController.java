@@ -9,7 +9,7 @@ import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.*;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -125,7 +125,7 @@ public class WorkspaceController {
     public Mono<ResultContext<CommandReceipt<WorkspaceViews.PersonalWorkspaceView>>> initializePersonalWorkspace(
             Authentication authentication,
             @RequestHeader("Idempotency-Key") String operationKey,
-            HttpServletRequest httpRequest,
+            ServerWebExchange httpRequest,
             Locale locale) {
         return workspaceOperations.initializePersonal(authentication, commandMeta(operationKey, httpRequest))
                 .map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
@@ -157,7 +157,7 @@ public class WorkspaceController {
             Authentication authentication,
             @Valid @RequestBody CreateRequest request,
             @RequestHeader("Idempotency-Key") String operationKey,
-            HttpServletRequest httpRequest,
+            ServerWebExchange httpRequest,
             Locale locale) {
         var command = new WorkspaceCommands.CreateWorkspace(commandMeta(operationKey, httpRequest),
                 request.tenantId(), request.name(), request.description());
@@ -170,7 +170,7 @@ public class WorkspaceController {
             Authentication authentication,
             @Valid @RequestBody RenameRequest request,
             @RequestHeader("Idempotency-Key") String operationKey,
-            HttpServletRequest httpRequest,
+            ServerWebExchange httpRequest,
             Locale locale) {
         var meta = commandMeta(operationKey, httpRequest);
         var command = new WorkspaceCommands.RenameWorkspace(meta, request.scope(), request.expectedVersion(),
@@ -191,7 +191,7 @@ public class WorkspaceController {
             Authentication authentication,
             @Valid @RequestBody UpdatePreferenceRequest request,
             @RequestHeader("Idempotency-Key") String operationKey,
-            HttpServletRequest httpRequest,
+            ServerWebExchange httpRequest,
             Locale locale) {
         var command = new WorkspaceCommands.UpdatePreference(commandMeta(operationKey, httpRequest),
                 request.expectedPreferenceVersion(), request.startupScope(), request.lastScope(), request.favorites());
@@ -261,7 +261,7 @@ public class WorkspaceController {
     @PostMapping("/updateTenantPolicy")
     public Mono<ResultContext<CommandReceipt<TenantPolicy>>> updateTenantPolicy(Authentication authentication,
                                                                                 @Valid @RequestBody UpdateTenantPolicyRequest request, @RequestHeader("Idempotency-Key") String operationKey,
-                                                                                HttpServletRequest httpRequest, Locale locale) {
+                                                                                ServerWebExchange httpRequest, Locale locale) {
         var command = new TenantCommands.UpdateTenantPolicy(commandMeta(operationKey, httpRequest), request.tenantId(),
                 request.expectedTenantVersion(), request.expectedPolicyVersion(), request.rules(), request.membersMayCreateWorkspace());
         return workspaceOperations.updateTenantPolicy(authentication, command)
@@ -271,14 +271,14 @@ public class WorkspaceController {
     @PostMapping("/updateWorkspacePolicy")
     public Mono<ResultContext<CommandReceipt<WorkspacePolicy>>> updateWorkspacePolicy(Authentication authentication,
                                                                                       @Valid @RequestBody UpdateWorkspacePolicyRequest request, @RequestHeader("Idempotency-Key") String operationKey,
-                                                                                      HttpServletRequest httpRequest, Locale locale) {
+                                                                                      ServerWebExchange httpRequest, Locale locale) {
         var command = new WorkspaceCommands.UpdateWorkspacePolicy(commandMeta(operationKey, httpRequest), request.scope(),
                 request.expectedWorkspaceVersion(), request.expectedPolicyVersion(), request.rules(), request.expectedTenantPolicyVersion());
         return workspaceOperations.updateWorkspacePolicy(authentication, command)
                 .map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
     }
 
-    private static CommandMeta commandMeta(String operationKey, HttpServletRequest request) {
+    private static CommandMeta commandMeta(String operationKey, ServerWebExchange request) {
         return new CommandMeta(operationKey, PlatformHttpContext.traceId(request));
     }
 

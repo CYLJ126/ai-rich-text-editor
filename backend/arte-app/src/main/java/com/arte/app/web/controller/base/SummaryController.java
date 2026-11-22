@@ -52,10 +52,12 @@ public class SummaryController {
 
     @PostMapping("/formatContent")
     @PreAuthorize("hasAnyAuthority('admin','summary:format')")
-    public ResultContext<String> formatContent(@RequestBody SummaryDto param) {
-        Assert.notNull(param.getContent(), MessageUtils.get("error.field.contentRequired"));
-        Assert.notNull(param.getOperationType(), MessageUtils.get("error.field.operationTypeRequired"));
-        return ResultContext.wrap(param.getContent(), param.getOperationType(), summaryService::formatContent);
+    public Mono<ResultContext<String>> formatContent(@RequestBody SummaryDto param) {
+        return Mono.fromSupplier(() -> {
+            Assert.notNull(param.getContent(), MessageUtils.get("error.field.contentRequired"));
+            Assert.notNull(param.getOperationType(), MessageUtils.get("error.field.operationTypeRequired"));
+            return ResultContext.wrap(param.getContent(), param.getOperationType(), summaryService::formatContent);
+        });
     }
 
 }

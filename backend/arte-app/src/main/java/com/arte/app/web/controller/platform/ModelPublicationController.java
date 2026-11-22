@@ -15,7 +15,7 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -64,7 +64,7 @@ public class ModelPublicationController {
 
     @PostMapping("/publishModel")
     public Mono<ResultContext<CommandReceipt<ModelResourcePayload.Version>>> publish(Authentication auth, @Valid @RequestBody PublishRequest request,
-                                                                                     @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                     @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         CommandMeta meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
         Mono<CommandReceipt<ModelResourceVersion>> published = reactivePublications == null

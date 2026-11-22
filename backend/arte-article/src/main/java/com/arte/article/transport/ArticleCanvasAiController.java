@@ -4,7 +4,7 @@ import com.arte.article.application.ArticleCanvasAiService;
 import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.core.pojo.ResultContext;
-import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -21,7 +21,6 @@ import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
  */
 @RestController
 @RequestMapping(HTTP_PREFIX + "/canvases/ai")
-@PreAuthorize("isAuthenticated()")
 public class ArticleCanvasAiController {
     private final ArticleCanvasAiService service;
     private final ArticleActorResolver actors;
@@ -32,10 +31,11 @@ public class ArticleCanvasAiController {
     }
 
     @ModelAttribute
-    void privateResponse(HttpServletResponse response) {
-        response.setHeader("Cache-Control", "no-store");
+    void privateResponse(ServerHttpResponse response) {
+        response.getHeaders().setCacheControl("no-store");
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/tasks")
     public Mono<? extends ResultContext<?>> tasks(Authentication auth, @RequestBody ArticleCanvasAi.Query input) {
         return actors.resolve(auth)
@@ -43,6 +43,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/prepare")
     public Mono<? extends ResultContext<?>> prepare(Authentication auth, @RequestBody ArticleCanvasAi.Prepare input) {
         return actors.resolve(auth)
@@ -50,6 +51,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/materials")
     public Mono<? extends ResultContext<?>> materials(Authentication auth, @RequestBody ArticleCanvasAi.Query input) {
         return actors.resolve(auth)
@@ -57,6 +59,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/selection")
     public Mono<? extends ResultContext<?>> selection(Authentication auth, @RequestBody ArticleCanvasAi.Options input) {
         return actors.resolve(auth)
@@ -64,6 +67,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/reference")
     public Mono<? extends ResultContext<?>> reference(Authentication auth, @RequestBody ArticleCanvasAi.Reference input) {
         return actors.resolve(auth)
@@ -71,6 +75,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/adoptionReceipt")
     public Mono<? extends ResultContext<?>> adoptionReceipt(Authentication auth, @RequestBody ArticleCanvasAi.AdoptionQuery input) {
         return actors.resolve(auth)
@@ -78,6 +83,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/submit")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<? extends ResultContext<?>> submit(Authentication auth, @RequestHeader("Idempotency-Key") String key, @RequestBody ArticleCanvasAi.Submit input) {
@@ -86,6 +92,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/threads")
     public Mono<? extends ResultContext<?>> threads(Authentication auth, @RequestBody ArticleCanvasAi.Query input) {
         return actors.resolve(auth)
@@ -93,6 +100,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/turns")
     public Mono<? extends ResultContext<?>> turns(Authentication auth, @RequestBody ArticleCanvasAi.Query input) {
         return actors.resolve(auth)
@@ -100,6 +108,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping({"/receipt", "/resume"})
     public Mono<? extends ResultContext<?>> receipt(Authentication auth, @RequestBody ArticleCanvasAi.Query input) {
         return actors.resolve(auth)
@@ -107,6 +116,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/cancel")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<? extends ResultContext<?>> cancel(Authentication auth, @RequestHeader("Idempotency-Key") String key, @RequestBody ArticleCanvasAi.Cancel input) {
@@ -115,6 +125,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/candidate")
     public Mono<? extends ResultContext<?>> candidate(Authentication auth, @RequestBody ArticleCanvasAi.Query input) {
         return actors.resolve(auth)
@@ -122,6 +133,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/adopt")
     public Mono<? extends ResultContext<?>> adopt(Authentication auth, @RequestHeader("Idempotency-Key") String key, @RequestBody ArticleCanvasAi.Adopt input) {
         return actors.resolve(auth)
@@ -129,6 +141,7 @@ public class ArticleCanvasAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/undo")
     public Mono<? extends ResultContext<?>> undo(Authentication auth, @RequestHeader("Idempotency-Key") String key, @RequestBody ArticleCanvasAi.Undo input) {
         return actors.resolve(auth)

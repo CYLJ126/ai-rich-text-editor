@@ -9,6 +9,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import reactor.core.publisher.Mono;
+
 import java.util.Map;
 
 /**
@@ -68,7 +70,11 @@ public class ArticleCapabilitiesController {
      * 返回当前应用可用的文章能力。
      */
     @GetMapping(ArticleContracts.HTTP_PREFIX + "/capabilities")
-    public ResultContext<Capabilities> capabilities() {
+    public Mono<ResultContext<Capabilities>> capabilities() {
+        return Mono.fromSupplier(this::currentCapabilities);
+    }
+
+    private ResultContext<Capabilities> currentCapabilities() {
         boolean writing = this.writing.getIfAvailable() != null;
         var organizationController = organization.getIfAvailable();
         boolean organized = organizationController != null;

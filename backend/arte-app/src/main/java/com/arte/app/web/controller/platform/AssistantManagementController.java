@@ -12,7 +12,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -124,7 +124,7 @@ public class AssistantManagementController {
 
     @PostMapping("/createAssistant")
     public Mono<ResultContext<CommandReceipt<Receipt>>> create(Authentication auth, @Valid @RequestBody CreateRequest request,
-                                                               @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                               @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         CommandMeta meta = meta(key, http);
         if (reactive != null) return success(reactive.create(auth, request.scope(), request.content(), meta), locale);
         return call(auth, locale, actor -> assistants.create(actor, request.scope(), request.content(), meta));
@@ -132,7 +132,7 @@ public class AssistantManagementController {
 
     @PostMapping("/copyAssistant")
     public Mono<ResultContext<CommandReceipt<Receipt>>> copy(Authentication auth, @Valid @RequestBody CopyRequest request,
-                                                             @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                             @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         CommandMeta meta = meta(key, http);
         if (reactive != null) return success(reactive.copy(auth, request.scope(), request.sourceId(),
                 request.sourceVersion(), request.sourceDraftRevision(), meta), locale);
@@ -142,7 +142,7 @@ public class AssistantManagementController {
 
     @PostMapping("/saveAssistantDraft")
     public Mono<ResultContext<CommandReceipt<Receipt>>> save(Authentication auth, @Valid @RequestBody SaveRequest request,
-                                                             @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                             @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         CommandMeta meta = meta(key, http);
         if (reactive != null) return success(reactive.saveDraft(auth, request.scope(), request.assistantId(), request.expectedRevision(), request.content(), meta), locale);
         return call(auth, locale, actor -> assistants.saveDraft(actor, request.scope(), request.assistantId(),
@@ -151,7 +151,7 @@ public class AssistantManagementController {
 
     @PostMapping("/publishAssistant")
     public Mono<ResultContext<CommandReceipt<Receipt>>> publish(Authentication auth, @Valid @RequestBody PublishRequest request,
-                                                                @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         CommandMeta meta = meta(key, http);
         if (reactive != null) return success(reactive.publish(auth, request.scope(), request.assistantId(),
                 request.expectedVersion(), request.expectedRevision(), request.trialId(), meta), locale);
@@ -161,13 +161,13 @@ public class AssistantManagementController {
 
     @PostMapping("/disableAssistant")
     public Mono<ResultContext<CommandReceipt<Receipt>>> disable(Authentication auth, @Valid @RequestBody DisableRequest request,
-                                                                @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         CommandMeta meta = meta(key, http);
         if (reactive != null) return success(reactive.disable(auth, request.scope(), request.assistantId(), request.expectedVersion(), meta), locale);
         return call(auth, locale, actor -> assistants.disable(actor, request.scope(), request.assistantId(), request.expectedVersion(), meta));
     }
 
-    private static CommandMeta meta(String key, HttpServletRequest http) {
+    private static CommandMeta meta(String key, ServerWebExchange http) {
         return new CommandMeta(key, PlatformHttpContext.traceId(http));
     }
 

@@ -9,7 +9,7 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.IResult;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
@@ -21,7 +21,6 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
-import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
@@ -50,9 +49,9 @@ public class PlatformExceptionHandler {
     }
 
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<IResult> handle(Exception exception, HttpServletRequest request, Locale locale) {
-        if ((request.getRequestURI().endsWith("/trialAssistantDraft") || request.getRequestURI().endsWith("/getInvocationAssistant")
-                || request.getRequestURI().endsWith("/listAssistantTrials") || request.getRequestURI().endsWith("/getConversationAssistant"))
+    public ResponseEntity<IResult> handle(Exception exception, ServerWebExchange request, Locale locale) {
+        if ((request.getRequest().getPath().value().endsWith("/trialAssistantDraft") || request.getRequest().getPath().value().endsWith("/getInvocationAssistant")
+                || request.getRequest().getPath().value().endsWith("/listAssistantTrials") || request.getRequest().getPath().value().endsWith("/getConversationAssistant"))
                 && (exception instanceof com.arte.ainew.application.support.AdmissionException
                 || exception instanceof com.arte.ainew.application.execution.DispatchSchedulingException
                 || exception instanceof java.util.concurrent.TimeoutException
@@ -66,7 +65,7 @@ public class PlatformExceptionHandler {
         String code = error == null ? "PLATFORM_INTERNAL_ERROR" : "PLATFORM_" + error.name();
         String description = error == null ? ResultCodeEnum.EXCEPTION.getDesc(locale) : error.getDescription();
         IResult body;
-        if (request.getRequestURI().endsWith("/listAccessibleWorkspaces")) {
+        if (request.getRequest().getPath().value().endsWith("/listAccessibleWorkspaces")) {
             body = PageView.fail(ResultCodeEnum.FAIL, description, locale).setCode(code);
         } else {
             body = ResultContext.<ErrorDetails>fail(ResultCodeEnum.FAIL, description, locale).setCode(code)
@@ -74,12 +73,12 @@ public class PlatformExceptionHandler {
         }
         if (status.is5xxServerError()) {
             log.error("Platform HTTP failure, method={}, path={}, status={}, code={}, traceId={}, type={}",
-                    request.getMethod(), request.getRequestURI(), status.value(), code, traceId,
+                    request.getRequest().getMethod(), request.getRequest().getPath().value(), status.value(), code, traceId,
                     exception.getClass().getName(), SafeExceptionDiagnostics.forLogging(exception));
         } else {
             // 可预期拒绝不打印正文、异常消息或认证信息。
             log.warn("Platform HTTP rejected, method={}, path={}, status={}, code={}, traceId={}, type={}",
-                    request.getMethod(), request.getRequestURI(), status.value(), code, traceId, exception.getClass().getName());
+                    request.getRequest().getMethod(), request.getRequest().getPath().value(), status.value(), code, traceId, exception.getClass().getName());
         }
         return ResponseEntity.status(status).header("X-Trace-Id", traceId).body(body);
     }
@@ -89,7 +88,7 @@ public class PlatformExceptionHandler {
         if (exception instanceof AuthenticationException) return PlatformErrorCodeEnum.UNAUTHENTICATED;
         if (exception instanceof AccessDeniedException) return PlatformErrorCodeEnum.ACCESS_DENIED;
         if (exception instanceof MethodArgumentNotValidException || exception instanceof HttpMessageNotReadableException
-                || exception instanceof ServletRequestBindingException || exception instanceof ConstraintViolationException
+                || exception instanceof org.springframework.web.server.ServerWebInputException || exception instanceof ConstraintViolationException
                 || exception instanceof HandlerMethodValidationException || exception instanceof MethodArgumentTypeMismatchException
                 || exception instanceof IllegalArgumentException || exception instanceof ArithmeticException) {
             return PlatformErrorCodeEnum.INVALID_ARGUMENT;

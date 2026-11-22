@@ -14,7 +14,7 @@ import com.arte.ainew.web.response.ConversationTurnResponse;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import org.springframework.security.core.Authentication;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -110,7 +110,7 @@ public class NewAiConversationController {
     @PostMapping("/createConversation")
     public Mono<ResultContext<ConversationResponse>> createConversation(Authentication authentication, @Valid @RequestBody ConversationRequests.Create request,
                                                                         @RequestHeader("Idempotency-Key") String idempotencyKey,
-                                                                        Locale locale, HttpServletRequest http) {
+                                                                        Locale locale, ServerWebExchange http) {
         return ConversationRequestDiagnostics.capture(http, "createConversation", request.scope(), null, null, null,
                         () -> conversationHttpContext.create(authentication, request.scope(), idempotencyKey))
                 .flatMap(context -> conversationService.create(request.title(), request.chatProfile(),
@@ -119,7 +119,7 @@ public class NewAiConversationController {
     }
 
     @PostMapping("/listConversations")
-    public Mono<PageView<ConversationResponse>> listConversations(Authentication authentication, @Valid @RequestBody ConversationRequests.ListQuery request, Locale locale, HttpServletRequest http) {
+    public Mono<PageView<ConversationResponse>> listConversations(Authentication authentication, @Valid @RequestBody ConversationRequests.ListQuery request, Locale locale, ServerWebExchange http) {
         ConversationRequestDiagnostics.prepare(http, "listConversations", request.getScope(), null, request.getPage(), null);
         return conversationHttpContext.read(authentication, request.getScope(), context ->
                         ConversationRequestDiagnostics.capture(http, "listConversations", request.getScope(), null, request.getPage(), null,
@@ -128,7 +128,7 @@ public class NewAiConversationController {
     }
 
     @PostMapping("/getConversation")
-    public Mono<ResultContext<ConversationResponse>> getConversation(Authentication authentication, @Valid @RequestBody ConversationRequests.Find request, Locale locale, HttpServletRequest http) {
+    public Mono<ResultContext<ConversationResponse>> getConversation(Authentication authentication, @Valid @RequestBody ConversationRequests.Find request, Locale locale, ServerWebExchange http) {
         ConversationRequestDiagnostics.prepare(http, "getConversation", request.scope(), request.conversationId(), null, null);
         return conversationHttpContext.read(authentication, request.scope(), context ->
                         ConversationRequestDiagnostics.capture(http, "getConversation", request.scope(), request.conversationId(), null, null,
@@ -145,7 +145,7 @@ public class NewAiConversationController {
     }
 
     @PostMapping("/queryTurnsOfConversation")
-    public Mono<PageView<ConversationTurnResponse>> queryTurnsOfConversation(Authentication authentication, @Valid @RequestBody ConversationRequests.TurnsQuery request, Locale locale, HttpServletRequest http) {
+    public Mono<PageView<ConversationTurnResponse>> queryTurnsOfConversation(Authentication authentication, @Valid @RequestBody ConversationRequests.TurnsQuery request, Locale locale, ServerWebExchange http) {
         ConversationRequestDiagnostics.prepare(http, "queryTurnsOfConversation", request.getScope(), request.getConversationId(), request.getPage(), request.getExpectedVersion());
         return conversationHttpContext.read(authentication, request.getScope(), context ->
                         ConversationRequestDiagnostics.capture(http, "queryTurnsOfConversation", request.getScope(), request.getConversationId(), request.getPage(), request.getExpectedVersion(),

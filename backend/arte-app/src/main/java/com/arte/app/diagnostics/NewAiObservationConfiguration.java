@@ -7,10 +7,9 @@ import jakarta.annotation.PreDestroy;
 import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.web.server.WebFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.Ordered;
 import reactor.core.scheduler.Scheduler;
 
 /**
@@ -33,17 +32,9 @@ public class NewAiObservationConfiguration {
         RequestObservation.removeReactorPropagation();
     }
 
-    /**
-     * 注册新 AI 请求观察过滤器，在认证前开始计时，覆盖异步及错误派发。
-     */
     @Bean
-    FilterRegistrationBean<NewAiHttpObservationFilter> newAiHttpObservationFilter() {
-        var registration = new FilterRegistrationBean<>(new NewAiHttpObservationFilter());
-        registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 20);
-        registration.setAsyncSupported(true);
-        registration.setDispatcherTypes(jakarta.servlet.DispatcherType.REQUEST, jakarta.servlet.DispatcherType.ASYNC, jakarta.servlet.DispatcherType.ERROR);
-        registration.addUrlPatterns("/ai-new/*");
-        return registration;
+    WebFilter newAiHttpObservationFilter() {
+        return new NewAiHttpObservationWebFilter();
     }
 
     /**

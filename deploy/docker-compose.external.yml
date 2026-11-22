@@ -29,7 +29,7 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx2g}
       SERVER_PORT: 12636
-      SERVER_SERVLET_CONTEXT_PATH: /arte
+      SPRING_WEBFLUX_BASE_PATH: /arte
       SPRING_APPLICATION_NAME: AIRichTextEditor
       LOGGING_CONFIG: classpath:log4j2.xml
       ARTE_BACKEND_CONFIG_FILE: /app/config/source-app.properties

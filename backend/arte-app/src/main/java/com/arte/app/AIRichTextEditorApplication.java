@@ -6,13 +6,10 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.elasticsearch.autoconfigure.ElasticsearchClientAutoConfiguration;
 import org.springframework.boot.elasticsearch.autoconfigure.ElasticsearchRestClientAutoConfiguration;
-import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-import java.util.Map;
 
 /**
  * App 启动类
@@ -27,11 +24,6 @@ import java.util.Map;
 @ComponentScan(basePackages = {"com.arte.core", "com.arte.app", "com.arte.ainew.web"})
 public class AIRichTextEditorApplication {
     public static void main(String[] args) {
-        ConfigurableApplicationContext ctx = SpringApplication.run(AIRichTextEditorApplication.class, args);
-        // 打印所有 WebMvcConfigurer 的实现
-        Map<String, WebMvcConfigurer> configurers = ctx.getBeansOfType(WebMvcConfigurer.class);
-        configurers.forEach((name, bean) ->
-                System.out.println("WebMvcConfigurer Bean 打印: " + name + " -> " + bean.getClass().getName())
-        );
+        SpringApplication.run(AIRichTextEditorApplication.class, args);
     }
 }

@@ -5,7 +5,7 @@ import com.arte.article.contract.ArticleFailure;
 import com.arte.article.spi.ArticlePublicDeliveryQueries;
 import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.core.annotations.AnonymousAccess;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
@@ -55,11 +55,12 @@ public class ArticlePublicController {
      */
     @AnonymousAccess
     @PostMapping("/links/{id}/session")
-    public Mono<ResponseEntity<?>> exchange(@PathVariable String id, @RequestBody Secret secret, HttpServletRequest request) {
-        if (!attempt(request.getRemoteAddr())) {
+    public Mono<ResponseEntity<?>> exchange(@PathVariable String id, @RequestBody Secret secret, ServerWebExchange request) {
+        var peer = request.getRequest().getRemoteAddress();
+        if (!attempt(peer == null || peer.getAddress() == null ? null : peer.getAddress().getHostAddress())) {
             return Mono.just(ResponseEntity.status(429).headers(ArticleBinaryResponse.privateHeaders()).build());
         }
-        String path = request.getContextPath() + PREFIX + "/links/" + id + "/";
+        String path = request.getRequest().getPath().contextPath().value() + PREFIX + "/links/" + id + "/";
         return sessions.exchange(id, secret.secret()).<ResponseEntity<?>>map(token -> {
             ResponseCookie cookie = ResponseCookie.from(COOKIE, token.value()).httpOnly(true).secure(true).sameSite("Strict")
                     .maxAge(token.age()).path(path).build();

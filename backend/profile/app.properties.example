@@ -1,6 +1,6 @@
 # ======================== 服务端配置 ========================
 server.port=12636
-server.servlet.context-path=/arte
+spring.webflux.base-path=/arte
 # ======================== Redis 配置 ========================
 redis.singleServerConfig.address=redis://127.0.0.1:6379
 redis.singleServerConfig.password=
@@ -26,8 +26,7 @@ http.proxy.port=your-proxy-port-here
 # 控制应用启动时是否加载首页资讯
 arte.homepage.website.loadWhenStart=true
 # ======================== 文件上传下载配置 ========================
-spring.servlet.multipart.max-file-size=10MB
-spring.servlet.multipart.max-request-size=10MB
+spring.webflux.multipart.max-disk-usage-per-part=10MB
 # ======================== 日志配置 ========================
 # es 交互时的日志级别
 logging.level.org.apache.hc.core5=INFO

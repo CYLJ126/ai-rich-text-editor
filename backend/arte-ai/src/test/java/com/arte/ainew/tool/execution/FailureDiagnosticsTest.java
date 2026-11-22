@@ -21,7 +21,6 @@ import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.Test;
-import org.springframework.mock.web.MockHttpServletRequest;
 import reactor.core.publisher.Mono;
 
 import java.io.PrintWriter;
@@ -82,9 +81,9 @@ public class FailureDiagnosticsTest {
     @Test
     public void httpUnexpectedFailureHasSafeCauseFramesAndExpectedRejectionHasNoStack() {
         try (var logs = new Capture(ConversationExceptionHandler.class)) {
-            var request = new MockHttpServletRequest("POST", "/arte/ai-new/tool-chat/submitToolChat");
-            request.addHeader("Authorization", "Bearer private-header");
-            request.setContent("private-body".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var request = org.springframework.mock.web.server.MockServerWebExchange.from(
+                    org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/arte/ai-new/tool-chat/submitToolChat")
+                            .header("Authorization", "Bearer private-header").body("private-body"));
             var handler = new ConversationExceptionHandler();
             var failure = new IllegalStateException("private-model", new java.sql.SQLException("private-sql", "08006", 11));
             assertEquals(500, handler.handle(failure, request, Locale.US).getStatusCode().value());

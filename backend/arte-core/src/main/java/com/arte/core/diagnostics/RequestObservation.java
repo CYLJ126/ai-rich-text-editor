@@ -93,6 +93,10 @@ public final class RequestObservation {
         return value == null ? null : value.traceId;
     }
 
+    public <T> Mono<T> inContext(Mono<T> source) {
+        return source.contextWrite(context -> context.put(KEY, this));
+    }
+
     public static <T> Mono<T> observe(Mono<T> source) {
         var observation = current();
         return observation == null ? source : source.contextWrite(context -> context.put(KEY, observation));

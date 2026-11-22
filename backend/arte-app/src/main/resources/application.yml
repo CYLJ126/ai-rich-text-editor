@@ -1,8 +1,6 @@
 # Server 配置
 server:
   port: @server.port@
-  servlet:
-    context-path: @server.servlet.context-path@
 
 # 日志配置
 logging:
@@ -10,7 +8,7 @@ logging:
   level:
     # TOOL 阶段、生命周期点与新 AI HTTP 汇总日志。
     com.arte.core.diagnostics.OperationObservation: @logging.level.com.arte.core.diagnostics.OperationObservation@
-    com.arte.app.diagnostics.NewAiHttpObservationFilter: @logging.level.com.arte.app.diagnostics.NewAiHttpObservationFilter@
+    com.arte.app.diagnostics.NewAiHttpObservationWebFilter: @logging.level.com.arte.app.diagnostics.NewAiHttpObservationFilter@
 
 # 业务线程池配置
 threadPool:
@@ -33,10 +31,15 @@ spring:
     include: core
   application:
     name: @spring.application.name@
-  servlet:
+  main:
+    web-application-type: reactive
+  webflux:
+    base-path: @spring.webflux.base-path@
     multipart:
-      max-file-size: @spring.servlet.multipart.max-file-size@
-      max-request-size: @spring.servlet.multipart.max-request-size@
+      max-disk-usage-per-part: @spring.webflux.multipart.max-disk-usage-per-part@
+  http:
+    codecs:
+      max-in-memory-size: 4MB
   r2dbc:
     url: ${ARTE_DB_R2DBC_URL}
     username: ${ARTE_DB_USERNAME}

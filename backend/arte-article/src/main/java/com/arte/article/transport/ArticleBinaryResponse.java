@@ -1,11 +1,16 @@
 package com.arte.article.transport;
 
-import com.arte.article.application.ArticleAttachmentService.Download;
+import com.arte.article.contract.ArticleFailure;
+import com.arte.article.spi.ArticleWritingQueries.AttachmentDownload;
 import com.arte.article.contract.ArticleCollaboration.Binary;
-import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.http.*;
 
-import java.io.IOException;
+import org.springframework.core.io.buffer.DataBufferLimitException;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.http.*;
+import org.springframework.http.server.reactive.ServerHttpRequest;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
@@ -59,11 +64,12 @@ final class ArticleBinaryResponse {
         return ResponseEntity.ok().headers(headers).body(bytes);
     }
 
-    static void write(Download file, String range, boolean download, HttpServletResponse response) throws IOException {
-        privateHeaders().forEach((name, values) -> values.forEach(value -> response.addHeader(name, value)));
-        response.setHeader(HttpHeaders.ACCEPT_RANGES, "bytes");
+    static ResponseEntity<Flux<byte[]>> download(AttachmentDownload file, String range, boolean download) {
+        HttpHeaders headers = privateHeaders();
+        headers.set(HttpHeaders.ACCEPT_RANGES, "bytes");
         long start = 0;
         long length = file.size();
+        HttpStatus status = HttpStatus.OK;
         if (range != null) {
             try {
                 List<HttpRange> ranges = HttpRange.parseRanges(range);
@@ -73,18 +79,34 @@ final class ArticleBinaryResponse {
                 if (start < 0 || start > end || end >= file.size())
                     throw new IllegalArgumentException("range outside file");
                 length = end - start + 1;
-                response.setStatus(HttpStatus.PARTIAL_CONTENT.value());
-                response.setHeader(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + file.size());
+                status = HttpStatus.PARTIAL_CONTENT;
+                headers.set(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + file.size());
             } catch (IllegalArgumentException failure) {
-                response.setHeader(HttpHeaders.CONTENT_RANGE, "bytes */" + file.size());
-                response.setStatus(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE.value());
-                return;
+                headers.set(HttpHeaders.CONTENT_RANGE, "bytes */" + file.size());
+                return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE).headers(headers).build();
             }
         }
-        response.setContentType(file.mediaType());
-        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, (download ? ContentDisposition.attachment() : ContentDisposition.inline())
-                .filename(file.name(), StandardCharsets.UTF_8).build().toString());
-        response.setContentLengthLong(length);
-        file.transfer().write(start, length, response.getOutputStream());
+        headers.setContentType(MediaType.parseMediaType(file.mediaType()));
+        headers.setContentDisposition((download ? ContentDisposition.attachment() : ContentDisposition.inline())
+                .filename(file.name(), StandardCharsets.UTF_8).build());
+        headers.setContentLength(length);
+        long offset = start;
+        long count = length;
+        return ResponseEntity.status(status).headers(headers).body(Flux.defer(() -> file.bytes().apply(offset, count)));
+    }
+
+    static Mono<byte[]> read(ServerHttpRequest request, int limit) {
+        if (request.getHeaders().getContentLength() > limit)
+            return Mono.error(new ArticleFailure(com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED));
+        return DataBufferUtils.join(request.getBody(), limit).map(buffer -> {
+            try {
+                byte[] bytes = new byte[buffer.readableByteCount()];
+                buffer.read(bytes);
+                return bytes;
+            } finally {
+                DataBufferUtils.release(buffer);
+            }
+        }).defaultIfEmpty(new byte[0]).onErrorMap(DataBufferLimitException.class,
+                failure -> new ArticleFailure(com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED));
     }
 }

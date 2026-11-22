@@ -30,7 +30,6 @@ import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
  */
 @RestController
 @RequestMapping(HTTP_PREFIX + "/ai")
-@PreAuthorize("isAuthenticated()")
 public class ArticleAiController {
 
     private final ArticleAiService service;
@@ -61,6 +60,7 @@ public class ArticleAiController {
             throw new ArticleFailure(com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/conversations/public-create")
     public Mono<ResultContext<ConversationLink>> createPublic(Authentication auth, @RequestBody ArticleChatDirectory.Create body,
                                                               @RequestHeader("Idempotency-Key") String key) {
@@ -71,6 +71,7 @@ public class ArticleAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/conversations/window")
     public Mono<ResultContext<ConversationList.Window>> window(Authentication auth, @RequestBody ArticleChatDirectory.Window body) {
         requirePublicChat();
@@ -79,6 +80,7 @@ public class ArticleAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/conversations/page")
     public Mono<ResultContext<ConversationList.Page>> page(Authentication auth, @RequestBody ArticleChatDirectory.Page body) {
         requirePublicChat();
@@ -90,6 +92,7 @@ public class ArticleAiController {
     /**
      * 在文章中创建 AI 会话。
      */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/conversations/create")
     public Mono<ResultContext<ConversationLink>> create(Authentication auth, @RequestBody CreateConversation body,
                                                         @RequestHeader("Idempotency-Key") String key) {
@@ -101,6 +104,7 @@ public class ArticleAiController {
     /**
      * 列出与当前文章关联的会话。
      */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/conversations/list")
     public Mono<ResultContext<java.util.List<ConversationLink>>> list(Authentication auth, @RequestBody Target target) {
         return actors.resolve(auth)
@@ -109,6 +113,7 @@ public class ArticleAiController {
     }
 
     /** 查找 AI 会话关联的文章。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/conversations/origin")
     public Mono<ResultContext<Origin>> origin(Authentication auth, @RequestBody ConversationQuery body) {
         return actors.resolve(auth)
@@ -117,6 +122,7 @@ public class ArticleAiController {
     }
 
     /** 提交文章 AI 调用并返回受理状态。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/tasks")
     public Mono<ResultContext<java.util.List<TaskAvailability>>> tasks(Authentication auth, @RequestBody Target target) {
         return actors.resolve(auth)
@@ -124,26 +130,29 @@ public class ArticleAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/templateTrialSource")
     public Mono<ResultContext<ArticleAiService.TrialSourceView>> templateSource(
             Authentication auth, @RequestBody ArticleAiService.TemplateSourceRequest body,
-            jakarta.servlet.http.HttpServletResponse response) {
-        response.setHeader("Cache-Control", "no-store");
+            org.springframework.http.server.reactive.ServerHttpResponse response) {
+        response.getHeaders().setCacheControl("no-store");
         return actors.resolve(auth)
                 .flatMap(actor -> service.templateTrialSource(actor, auth, body))
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/prepareTemplateTrial")
     public Mono<ResultContext<com.arte.ainew.api.entry.ActionTemplateTrial.Comparison>> prepareTemplateTrial(
             Authentication auth, @RequestBody ArticleAiService.PrepareTemplateTrial body,
-            jakarta.servlet.http.HttpServletResponse response) {
-        response.setHeader("Cache-Control", "no-store");
+            org.springframework.http.server.reactive.ServerHttpResponse response) {
+        response.getHeaders().setCacheControl("no-store");
         return actors.resolve(auth)
                 .flatMap(actor -> service.prepareTemplateTrial(actor, auth, body))
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/prepare")
     public Mono<ResultContext<TaskPreview>> prepare(Authentication auth, @RequestBody Submit body) {
         return actors.resolve(auth)
@@ -151,6 +160,7 @@ public class ArticleAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/submit")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<ResultContext<Operation>> submit(Authentication auth, @RequestBody Submit body,
@@ -161,6 +171,7 @@ public class ArticleAiController {
     }
 
     /** 列出文章最近的 AI 操作。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/operations")
     public Mono<ResultContext<java.util.List<Operation>>> operations(Authentication auth, @RequestBody Target target) {
         return actors.resolve(auth)
@@ -169,6 +180,7 @@ public class ArticleAiController {
     }
 
     /** 按原操作键查询调用回执。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/receipt")
     public Mono<ResultContext<Operation>> receipt(Authentication auth, @RequestBody ReceiptQuery body) {
         return actors.resolve(auth)
@@ -177,6 +189,7 @@ public class ArticleAiController {
     }
 
     /** 恢复原操作并核对当前执行状态。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/resume")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<ResultContext<Operation>> resume(Authentication auth, @RequestBody ReceiptQuery body) {
@@ -186,6 +199,7 @@ public class ArticleAiController {
     }
 
     /** 基于一次已有调用发起新的生成。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/repeatPrepare")
     public Mono<ResultContext<TaskPreview>> prepareRepeat(Authentication auth, @RequestBody ProposalQuery body) {
         return actors.resolve(auth)
@@ -193,6 +207,7 @@ public class ArticleAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/repeat")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<ResultContext<Operation>> repeat(Authentication auth, @RequestBody ProposalQuery body,
@@ -203,6 +218,7 @@ public class ArticleAiController {
     }
 
     /** 读取可预览的 AI 提案。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/proposal")
     public Mono<ResultContext<ArticleAiService.Proposal>> proposal(Authentication auth, @RequestBody ProposalQuery body) {
         return actors.resolve(auth)
@@ -211,6 +227,7 @@ public class ArticleAiController {
     }
 
     /** 提交用户确认的提案和保存位置。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/adopt")
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> adopt(Authentication auth, @RequestBody Apply body,
                                                                                           @RequestHeader("Idempotency-Key") String key) {
@@ -220,6 +237,7 @@ public class ArticleAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/undoContinuation")
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> undo(Authentication auth, @RequestBody Undo body) {
         return actors.resolve(auth)
@@ -227,6 +245,7 @@ public class ArticleAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/chat-proposal/availability")
     public Mono<ResultContext<ArticleChatProposal.Availability>> chatAvailability(Authentication auth, @RequestBody ArticleChatProposal.Locate body) {
         return actors.resolve(auth)
@@ -234,6 +253,7 @@ public class ArticleAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/chat-proposal/prepare")
     public Mono<ResultContext<ArticleChatProposal.Preview>> prepareChat(Authentication auth, @RequestBody ArticleChatProposal.Prepare body) {
         return actors.resolve(auth)
@@ -241,6 +261,7 @@ public class ArticleAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/chat-proposal/adopt")
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> adoptChat(Authentication auth,
                                                                                               @RequestBody ArticleChatProposal.Confirm body, @RequestHeader("Idempotency-Key") String key) {
@@ -250,6 +271,7 @@ public class ArticleAiController {
                 .map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/chat-proposal/receipt")
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> chatReceipt(Authentication auth, @RequestBody ReceiptQuery body) {
         return actors.resolve(auth)
@@ -258,6 +280,7 @@ public class ArticleAiController {
     }
 
     /** 核对原采纳操作的回执。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/adoptionReceipt")
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<Adopted>>> adoptionReceipt(Authentication auth, @RequestBody ReceiptQuery body) {
         return actors.resolve(auth)
@@ -266,6 +289,7 @@ public class ArticleAiController {
     }
 
     /** 读取指定章节已保存的摘要。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sections/get")
     public Mono<ResultContext<SectionView>> section(Authentication auth, @RequestBody SectionQuery body) {
         return actors.resolve(auth)
@@ -274,6 +298,7 @@ public class ArticleAiController {
     }
 
     /** 保存基于固定正文版本的章节摘要。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sections/save")
     public Mono<ResultContext<com.arte.core.pojo.platform.CommandReceipt<SectionSummary>>> saveSection(Authentication auth, @RequestBody SaveSection body,
                                                                                                        @RequestHeader("Idempotency-Key") String key) {

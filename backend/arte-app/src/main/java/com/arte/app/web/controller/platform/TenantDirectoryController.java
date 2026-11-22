@@ -13,7 +13,7 @@ import com.arte.core.pojo.workspace.TenantBrowseQuery;
 import com.arte.core.pojo.workspace.TenantCommands;
 import com.arte.core.pojo.workspace.TenantDirectoryViews;
 import com.arte.core.pojo.workspace.WorkspaceViews;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -93,7 +93,7 @@ public class TenantDirectoryController {
     public Mono<ResultContext<CommandReceipt<WorkspaceViews.TenantView>>> updateTenant(Authentication authentication,
                                                                                        @Valid @RequestBody UpdateRequest request,
                                                                                        @RequestHeader("Idempotency-Key") String key,
-                                                                                       HttpServletRequest http, Locale locale) {
+                                                                                       ServerWebExchange http, Locale locale) {
         TenantCommands.UpdateTenant command = new TenantCommands.UpdateTenant(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.tenantId(), request.expectedTenantVersion(), request.name());
         return queries.updateTenant(authentication, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
@@ -103,7 +103,7 @@ public class TenantDirectoryController {
     public Mono<ResultContext<CommandReceipt<WorkspaceViews.TenantView>>> createOrganization(Authentication authentication,
                                                                                              @Valid @RequestBody CreateRequest request,
                                                                                              @RequestHeader("Idempotency-Key") String key,
-                                                                                             HttpServletRequest http, Locale locale) {
+                                                                                             ServerWebExchange http, Locale locale) {
         TenantCommands.CreateOrganization command = new TenantCommands.CreateOrganization(
                 new CommandMeta(key, PlatformHttpContext.traceId(http)), request.name());
         return queries.createOrganization(authentication, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));

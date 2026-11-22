@@ -2,6 +2,7 @@ package com.arte.core.utils.crypto;
 
 import com.arte.core.i18n.MessageUtils;
 
+import org.bouncycastle.crypto.InvalidCipherTextException;
 import org.bouncycastle.crypto.engines.SM2Engine;
 import org.bouncycastle.crypto.params.ECPrivateKeyParameters;
 import org.bouncycastle.crypto.params.ECPublicKeyParameters;
@@ -20,23 +21,6 @@ import java.util.Arrays;
  * @since 2026/3/18
  */
 public class Sm2UtilForSmCrypto extends Sm2Util {
-
-    /**
-     * 转换前端密文格式（前端->后端）
-     */
-    private static byte[] convertFromFrontendFormat(String cipherTextHex) {
-        byte[] cipherBytes = Hex.decode(cipherTextHex);
-        if (cipherBytes.length >= 96 && cipherBytes[0] != 0x04) {
-            // 前端格式：C1（64 字节）+ C3（32 字节）+ C2（变长）
-            // 转换为 BouncyCastle 格式：04 + C1（64 字节）+ C3（32 字节）+ C2（变长）
-            byte[] convertedBytes = new byte[cipherBytes.length + 1];
-            convertedBytes[0] = 0x04;
-            System.arraycopy(cipherBytes, 0, convertedBytes, 1, cipherBytes.length);
-            return convertedBytes;
-        }
-
-        return cipherBytes;
-    }
 
     /**
      * 转换为前端密文格式（后端->前端）
@@ -91,14 +75,25 @@ public class Sm2UtilForSmCrypto extends Sm2Util {
 
     public static String decryptForSmCrypto(String cipherTextHex, ECPrivateKeyParameters privateKey) {
         try {
-            SM2Engine engine = new SM2Engine(SM2Engine.Mode.C1C3C2);
-            engine.init(false, privateKey);
-            // 转换前端密文格式
-            byte[] cipherBytes = convertFromFrontendFormat(cipherTextHex.toLowerCase().trim());
-            byte[] plainBytes = engine.processBlock(cipherBytes, 0, cipherBytes.length);
-            return new String(plainBytes, StandardCharsets.UTF_8);
+            byte[] encoded = Hex.decode(cipherTextHex.trim());
+            if (encoded.length < 96) throw new IllegalArgumentException("SM2 ciphertext is too short");
+            byte[] normalized = new byte[encoded.length + 1];
+            normalized[0] = 0x04;
+            System.arraycopy(encoded, 0, normalized, 1, encoded.length);
+            try {
+                return decrypt(normalized, privateKey);
+            } catch (InvalidCipherTextException | IllegalArgumentException unprefixedFailure) {
+                // 未带标记的 C1 也可能以 04 开头，由 SM2 完整性校验区分两种格式。
+                if (encoded[0] != 0x04) throw unprefixedFailure;
+                return decrypt(encoded, privateKey);
+            }
         } catch (Exception e) {
             throw new RuntimeException(MessageUtils.get("error.crypto.sm2DecryptFailedWith", e.getMessage()), e);
         }
+    }
+    private static String decrypt(byte[] ciphertext, ECPrivateKeyParameters privateKey) throws InvalidCipherTextException {
+        SM2Engine engine = new SM2Engine(SM2Engine.Mode.C1C3C2);
+        engine.init(false, privateKey);
+        return new String(engine.processBlock(ciphertext, 0, ciphertext.length), StandardCharsets.UTF_8);
     }
 }

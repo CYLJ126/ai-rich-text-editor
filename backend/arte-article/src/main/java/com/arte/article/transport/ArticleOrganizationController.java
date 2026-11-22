@@ -36,7 +36,6 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
  */
 @RestController
 @RequestMapping(HTTP_PREFIX)
-@PreAuthorize("isAuthenticated()")
 public class ArticleOrganizationController {
 
     private final ArticleWritingQueries queries;
@@ -56,18 +55,21 @@ public class ArticleOrganizationController {
     /**
      * 分页读取文章首页列表。
      */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/articles/organized")
     public Mono<ResultContext<?>> feed(Authentication authentication, @RequestBody FeedInput body) {
         return feed(authentication, body, body.view() == null ? FeedView.ALL : body.view());
     }
 
     /** 分页读取最近阅读的文章。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/articles/recent")
     public Mono<ResultContext<?>> recent(Authentication authentication, @RequestBody FeedInput body) {
         return feed(authentication, body, FeedView.RECENT);
     }
 
     /** 分页读取已收藏的文章。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/articles/favorites")
     public Mono<ResultContext<?>> favorites(Authentication authentication, @RequestBody FeedInput body) {
         return feed(authentication, body, FeedView.FAVORITES);
@@ -80,18 +82,21 @@ public class ArticleOrganizationController {
     }
 
     /** 读取文章的个人阅读和收藏状态。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/reading/get")
     public Mono<ResultContext<?>> personal(Authentication authentication, @RequestBody Target target) {
         return queries.personal(authentication, target).map(ResultContext::success);
     }
 
     /** 记录当前用户阅读了文章。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/reading/update")
     public Mono<ResultContext<?>> reading(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody Target target) {
         return revisions.updatePersonal(authentication, meta(key), target, null).map(ResultContext::success);
     }
 
     /** 更新文章的收藏状态。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/favorites/set")
     public Mono<ResultContext<?>> favorite(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody FavoriteInput body) {
         if (body.favorite() == null) {
@@ -101,6 +106,7 @@ public class ArticleOrganizationController {
     }
 
     /** 读取文章标签。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/tags/get")
     public Mono<ResultContext<?>> tags(Authentication authentication, @RequestBody Target target) {
         requireLegacyTags();
@@ -108,6 +114,7 @@ public class ArticleOrganizationController {
     }
 
     /** 替换文章标签。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/tags/set")
     public Mono<ResultContext<?>> tags(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody TagsInput body) {
         requireLegacyTags();
@@ -119,12 +126,14 @@ public class ArticleOrganizationController {
     }
 
     /** 读取指定目录及其可见内容。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/folders/get")
     public Mono<ResultContext<?>> folder(Authentication authentication, @RequestBody FolderInput body) {
         return queries.folder(authentication, body.scope(), body.id()).map(ResultContext::success);
     }
 
     /** 分页列出空间根目录的内容。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/folders/list")
     public Mono<ResultContext<?>> folders(Authentication authentication, @RequestBody FolderList body) {
         return queries.folders(authentication, body.scope(), body.parentId(), page(body.page()), false).map(ResultContext::success);
@@ -133,6 +142,7 @@ public class ArticleOrganizationController {
     /**
      * 列出空间目录树之外、当前用户可以直接打开的目录和文章。
      */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/folders/detached")
     public Mono<ResultContext<?>> detachedFolders(Authentication authentication, @RequestBody DetachedCatalogInput body) {
         return queries.detachedCatalog(authentication, body.cursor(), body.limit() == null ? 30 : body.limit())
@@ -140,12 +150,14 @@ public class ArticleOrganizationController {
     }
 
     /** 列出可作为目标的目录。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/folders/destinations")
     public Mono<ResultContext<?>> destinations(Authentication authentication, @RequestBody FolderDestination body) {
         return queries.folderOptions(authentication, body.scope(), body.cursor(), false).map(ResultContext::success);
     }
 
     /** 在指定空间或上级目录下创建目录。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/folders/create")
     public Mono<ResultContext<?>> createFolder(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                                @RequestBody FolderCreate body) {
@@ -154,12 +166,14 @@ public class ArticleOrganizationController {
     }
 
     /** 列出回收站中的目录。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/folders/trashed")
     public Mono<ResultContext<?>> trashedFolders(Authentication authentication, @RequestBody CollectionList body) {
         return queries.folders(authentication, body.scope(), null, page(body.page()), true).map(ResultContext::success);
     }
 
     /** 复制目录及明确选中的文章。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/folders/copy")
     public Mono<ResultContext<?>> copyFolder(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                               @RequestBody FolderCopy body) {
@@ -168,6 +182,7 @@ public class ArticleOrganizationController {
     }
 
     /** 重命名、移动、回收或恢复目录。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/folders/{operation:rename|move|reorder|trash|restore}")
     public Mono<ResultContext<?>> changeFolder(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                                @PathVariable("operation") String operation, @RequestBody FolderChange body) {
@@ -176,12 +191,14 @@ public class ArticleOrganizationController {
     }
 
     /** 读取文章的当前目录位置。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/articles/position")
     public Mono<ResultContext<?>> position(Authentication authentication, @RequestBody Target target) {
         return queries.position(authentication, target).map(ResultContext::success);
     }
 
     /** 移动文章或变更目录排序。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/articles/{operation:move|reorder}")
     public Mono<ResultContext<?>> move(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                        @PathVariable("operation") String operation, @RequestBody MoveInput body) {
@@ -191,6 +208,7 @@ public class ArticleOrganizationController {
     }
 
     /** 复制指定文章修订。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/articles/copy")
     public Mono<ResultContext<?>> copy(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                         @RequestBody CopyInput body) {
@@ -199,6 +217,7 @@ public class ArticleOrganizationController {
     }
 
     /** 批量调整文章的目录位置。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/articles/batchMove")
     public Mono<ResultContext<?>> moveBatch(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody BatchMove body) {
         return revisions.moveArticles(authentication, meta(key), body.scope(), list(body.items()), body.folderId(), body.sharingConfirmation())
@@ -206,18 +225,21 @@ public class ArticleOrganizationController {
     }
 
     /** 读取指定集合。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/collections/get")
     public Mono<ResultContext<?>> collection(Authentication authentication, @RequestBody Container target) {
         return queries.collection(authentication, target).map(ResultContext::success);
     }
 
     /** 分页列出空间中的集合。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/collections/list")
     public Mono<ResultContext<?>> collections(Authentication authentication, @RequestBody CollectionList body) {
         return queries.collections(authentication, body.scope(), page(body.page()), false).map(ResultContext::success);
     }
 
     /** 创建空的文章集合。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/collections/create")
     public Mono<ResultContext<?>> createCollection(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                                    @RequestBody CollectionCreate body) {
@@ -226,12 +248,14 @@ public class ArticleOrganizationController {
     }
 
     /** 列出回收站中的集合。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/collections/trashed")
     public Mono<ResultContext<?>> trashedCollections(Authentication authentication, @RequestBody CollectionList body) {
         return queries.collections(authentication, body.scope(), page(body.page()), true).map(ResultContext::success);
     }
 
     /** 复制文章集合。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/collections/copy")
     public Mono<ResultContext<?>> copyCollection(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                                  @RequestBody CollectionCopy body) {
@@ -241,6 +265,7 @@ public class ArticleOrganizationController {
     }
 
     /** 重命名、回收或恢复集合。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/collections/{operation:update|trash|restore}")
     public Mono<ResultContext<?>> updateCollection(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                                    @PathVariable("operation") String operation, @RequestBody CollectionChange body) {
@@ -249,18 +274,21 @@ public class ArticleOrganizationController {
     }
 
     /** 分页读取集合中的可见成员。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/collections/items")
     public Mono<ResultContext<?>> collectionItems(Authentication authentication, @RequestBody CollectionItems body) {
         return queries.collectionMembers(authentication, body.target(), page(body.page())).map(ResultContext::success);
     }
 
     /** 读取指定集合成员的文章标题。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/collections/memberTitles")
     public Mono<ResultContext<?>> memberTitles(Authentication authentication, @RequestBody CollectionItems body) {
         return queries.collectionMemberTitles(authentication, body.target(), page(body.page())).map(ResultContext::success);
     }
 
     /** 添加、删除或重排集合成员。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/collections/{operation:addItems|removeItems|reorder}")
     public Mono<ResultContext<?>> changeItems(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                                @PathVariable("operation") String operation, @RequestBody CollectionItemsChange body) {
@@ -281,30 +309,35 @@ public class ArticleOrganizationController {
     }
 
     /** 读取文章当前的访问范围。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/access")
     public Mono<ResultContext<?>> access(Authentication authentication, @RequestBody Container target) {
         return queries.shareAccess(authentication, checked(target)).map(ResultContext::success);
     }
 
     /** 分页读取可管理的文章授权。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/list")
     public Mono<ResultContext<?>> grants(Authentication authentication, @RequestBody GrantList body) {
         return queries.shareGrants(authentication, checked(body.target()), page(body.page()), false).map(ResultContext::success);
     }
 
     /** 查看当前用户自己的文章授权。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/mine")
     public Mono<ResultContext<?>> ownGrants(Authentication authentication, @RequestBody Container target) {
         return queries.ownShareGrants(authentication, checked(target)).map(ResultContext::success);
     }
 
     /** 列出当前用户签发的授权。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/issued")
     public Mono<ResultContext<?>> issued(Authentication authentication, @RequestBody GrantList body) {
         return queries.shareGrants(authentication, checked(body.target()), page(body.page()), true).map(ResultContext::success);
     }
 
     /** 给选定接收对象授予文章权限。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/grant")
     public Mono<ResultContext<?>> grant(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                          @RequestBody DirectGrant body) {
@@ -315,6 +348,7 @@ public class ArticleOrganizationController {
     }
 
     /** 撤销指定文章授权。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/{operation:revoke|leave}")
     public Mono<ResultContext<?>> revoke(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                           @PathVariable("operation") String operation, @RequestBody DirectRevoke body) {
@@ -325,6 +359,7 @@ public class ArticleOrganizationController {
     }
 
     /** 批量调整文章可见范围。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/visibility")
     public Mono<ResultContext<?>> visibility(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                               @RequestBody VisibilityInput body) {
@@ -338,12 +373,14 @@ public class ArticleOrganizationController {
     }
 
     /** 读取文章当前的访问限制。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/restrictions/preview")
     public Mono<ResultContext<?>> restriction(Authentication authentication, @RequestBody Target target) {
         return queries.restriction(authentication, target).map(ResultContext::success);
     }
 
     /** 设置或取消文章访问限制。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/restrictions/update")
     public Mono<ResultContext<?>> restrict(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                             @RequestBody RestrictionInput body) {
@@ -352,6 +389,7 @@ public class ArticleOrganizationController {
     }
 
     /** 预览共享规则会影响的文章和接收对象。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping({"/sharing/preview", "/sharing/rules/preview"})
     public Mono<ResultContext<?>> preview(Authentication authentication, @RequestBody RulePreview body) {
         long page = body.page() == null ? 1 : body.page();
@@ -360,6 +398,7 @@ public class ArticleOrganizationController {
     }
 
     /** 为目录或集合建立共享规则。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping({"/sharing/batch", "/sharing/rules/create"})
     public Mono<ResultContext<?>> share(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody RuleCreate body) {
         return revisions.createSharingRule(authentication, meta(key), body.container(), body.recipient(), body.mode(), body.expiresAt(),
@@ -367,24 +406,28 @@ public class ArticleOrganizationController {
     }
 
     /** 列出目录或集合上的共享规则。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/rules/list")
     public Mono<ResultContext<?>> rules(Authentication authentication, @RequestBody Container container) {
         return queries.sharingRules(authentication, container).map(ResultContext::success);
     }
 
     /** 预览加入共享容器后新增的阅读权限。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/rules/joinPreview")
     public Mono<ResultContext<?>> joinPreview(Authentication authentication, @RequestBody Container container) {
         return queries.joinPreview(authentication, container).map(ResultContext::success);
     }
 
     /** 查询共享规则及后台处理状态。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/rules/status")
     public Mono<ResultContext<?>> rule(Authentication authentication, @RequestBody RuleStatus body) {
         return queries.sharingRuleStatus(authentication, body.scope(), body.id()).map(ResultContext::success);
     }
 
     /** 更新或撤回共享规则。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/rules/update")
     public Mono<ResultContext<?>> updateRule(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody RuleUpdate body) {
         return revisions.updateSharingRule(authentication, meta(key), body.container(), body.id(), required(body.expectedVersion()),
@@ -392,6 +435,7 @@ public class ArticleOrganizationController {
     }
 
     /** 重新提交失败的共享规则任务。 */
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/sharing/rules/retry")
     public Mono<ResultContext<?>> retryRule(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody RuleRetry body) {
         return revisions.retrySharingRule(authentication, meta(key), body.container(), body.id(), required(body.expectedVersion()),

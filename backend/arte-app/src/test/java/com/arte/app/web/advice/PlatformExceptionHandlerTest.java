@@ -7,7 +7,8 @@ import com.arte.core.pojo.ResultContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.server.MockServerWebExchange;
 
 import java.util.Locale;
 
@@ -16,8 +17,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class PlatformExceptionHandlerTest {
     private final PlatformExceptionHandler handler = new PlatformExceptionHandler();
 
-    private MockHttpServletRequest request(String operation) {
-        return new MockHttpServletRequest("POST", "/arte/workspace/" + operation);
+    private MockServerWebExchange request(String operation) {
+        return MockServerWebExchange.from(MockServerHttpRequest.post("/arte/workspace/" + operation));
     }
 
     @ParameterizedTest
@@ -65,9 +66,8 @@ class PlatformExceptionHandlerTest {
         logger.addAppender(appender);
         logger.setLevel(org.apache.logging.log4j.Level.WARN);
         try {
-            var request = request("ai/publishCatalog");
-            request.addHeader("Authorization", "Bearer private-header");
-            request.setContent("private-request-body".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var request = MockServerWebExchange.from(MockServerHttpRequest.post("/arte/workspace/ai/publishCatalog")
+                    .header("Authorization", "Bearer private-header").body("private-request-body"));
             var failure = new org.springframework.http.converter.HttpMessageConversionException("private-model-value",
                     new IllegalStateException("private-SQL-and-secret"));
             var response = handler.handle(failure, request, Locale.US);

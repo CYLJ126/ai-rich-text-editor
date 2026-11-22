@@ -7801,7 +7801,8 @@ class R2dbcMySqlIT {
                 com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind.PERSONAL);
         var tenant = new com.arte.app.web.platform.ModelResourcePayload.CreateRequest(scope, "租户模型",
                 com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind.TENANT);
-        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
+                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
         var locale = java.util.Locale.CHINA;
         String personalKey = RUN + "-personal-model-create";
         String tenantKey = RUN + "-tenant-model-create";
@@ -7812,8 +7813,8 @@ class R2dbcMySqlIT {
                     .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
                             .bind("rules", allowed).then()).block(FIXTURE_DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
-                    http.createModelResource(auth, tenant, tenantKey, servlet, locale).block(DEADLINE)).getCode());
-            var personalReceipt = http.createModelResource(auth, personal, personalKey, servlet, locale).block(DEADLINE).getData();
+                    http.createModelResource(auth, tenant, tenantKey, exchange, locale).block(DEADLINE)).getCode());
+            var personalReceipt = http.createModelResource(auth, personal, personalKey, exchange, locale).block(DEADLINE).getData();
             assertEquals("WORKSPACE", personalReceipt.value().ownershipType());
             assertEquals("DRAFT", personalReceipt.value().state());
             assertTrue(personalReceipt.value().allowedActions().contains("model:read"));
@@ -7823,11 +7824,11 @@ class R2dbcMySqlIT {
                     personalReceipt.value().resourceId(), 0L, legacyBinding, "FIXED", null);
             var migration = new com.arte.app.web.platform.ModelResourcePayload.UpdateScopeRequest(scope, 0L, "FIXED", List.of(legacyBinding));
             assertEquals(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED, assertThrows(PlatformException.class, () ->
-                    http.associateModelResourceVersion(auth, association, RUN + "-bare-associate", servlet, locale).block(DEADLINE)).getCode());
+                    http.associateModelResourceVersion(auth, association, RUN + "-bare-associate", exchange, locale).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED, assertThrows(PlatformException.class, () ->
-                    http.updateModelAclScope(auth, migration, RUN + "-bare-acl-update", servlet, locale).block(DEADLINE)).getCode());
+                    http.updateModelAclScope(auth, migration, RUN + "-bare-acl-update", exchange, locale).block(DEADLINE)).getCode());
             assertEquals(PlatformErrorCodeEnum.UNAUTHENTICATED, assertThrows(PlatformException.class, () ->
-                    http.updateModelAclScope(null, migration, RUN + "-anonymous-acl-update", servlet, locale).block(DEADLINE)).getCode());
+                    http.updateModelAclScope(null, migration, RUN + "-anonymous-acl-update", exchange, locale).block(DEADLINE)).getCode());
             assertEquals(0L, countOrganizationRows("arte_ai_model_acl_scope", "tenant_id", scope.tenantId()));
             assertEquals(0L, countOrganizationRows("arte_ai_model_version", "tenant_id", scope.tenantId()));
             db.sql("""
@@ -7835,12 +7836,12 @@ class R2dbcMySqlIT {
                     VALUES (:account, 'user_to_operation', 'tenantModel:create', NOW())
                     """).bind("account", ACTOR).then().block(DEADLINE);
             assertEquals("model creation rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    http.createModelResource(auth, tenant, tenantKey, servlet, locale).then(Mono.error(new IllegalStateException("model creation rollback"))))
+                    http.createModelResource(auth, tenant, tenantKey, exchange, locale).then(Mono.error(new IllegalStateException("model creation rollback"))))
                     .block(DEADLINE)).getMessage());
             assertEquals(1L, countOrganizationRows("arte_ai_model_resource", "tenant_id", scope.tenantId()));
             assertEquals(0L, countOrganizationRows("arte_ai_model_sharing", "tenant_id", scope.tenantId()));
             assertEquals(0L, countOrganizationRows("arte_ai_model_use_scope", "tenant_id", scope.tenantId()));
-            var tenantReceipt = http.createModelResource(auth, tenant, tenantKey, servlet, locale).block(DEADLINE).getData();
+            var tenantReceipt = http.createModelResource(auth, tenant, tenantKey, exchange, locale).block(DEADLINE).getData();
             assertEquals("TENANT", tenantReceipt.value().ownershipType());
             var tenantRef = new ResourceRef(scope.tenantId(), type, tenantReceipt.value().resourceId());
             String modelKey = PlatformJson.resourceKey(tenantRef);
@@ -7870,20 +7871,20 @@ class R2dbcMySqlIT {
             var missing = new com.arte.app.web.controller.platform.ModelSharingController.UpdateScopes(scope, tenantRef.resourceId(), 0L, List.of("missing-space"));
             String scopesKey = RUN + "-model-update-scopes";
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class, () ->
-                    sharingHttp.scopes(auth, missing, scopesKey, servlet, locale).block(DEADLINE)).getCode());
+                    sharingHttp.scopes(auth, missing, scopesKey, exchange, locale).block(DEADLINE)).getCode());
             assertEquals("sharing scopes rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    sharingHttp.scopes(auth, newScopes, scopesKey, servlet, locale).then(Mono.error(new IllegalStateException("sharing scopes rollback"))))
+                    sharingHttp.scopes(auth, newScopes, scopesKey, exchange, locale).then(Mono.error(new IllegalStateException("sharing scopes rollback"))))
                     .block(DEADLINE)).getMessage());
             assertEquals(1L, countOrganizationRows("arte_ai_model_use_scope", "resource_key", modelKey));
-            var replaced = sharingHttp.scopes(auth, newScopes, scopesKey, servlet, locale).block(DEADLINE).getData();
+            var replaced = sharingHttp.scopes(auth, newScopes, scopesKey, exchange, locale).block(DEADLINE).getData();
             assertEquals(List.of(), replaced.value().workspaceIds());
             assertEquals(1L, replaced.resultVersion());
             assertEquals(0L, countOrganizationRows("arte_ai_model_use_scope", "resource_key", modelKey));
-            assertEquals(CommandDeliveryEnum.REPLAYED, sharingHttp.scopes(auth, newScopes, scopesKey, servlet, locale).block(DEADLINE).getData().delivery());
+            assertEquals(CommandDeliveryEnum.REPLAYED, sharingHttp.scopes(auth, newScopes, scopesKey, exchange, locale).block(DEADLINE).getData().delivery());
             var sameKeyChanged = new com.arte.app.web.controller.platform.ModelSharingController.UpdateScopes(scope, tenantRef.resourceId(), 0L, List.of(scope.workspaceId()));
             assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
-                    sharingHttp.scopes(auth, sameKeyChanged, scopesKey, servlet, locale).block(DEADLINE)).getCode());
-            var replayed = http.createModelResource(auth, tenant, tenantKey, servlet, locale).block(DEADLINE).getData();
+                    sharingHttp.scopes(auth, sameKeyChanged, scopesKey, exchange, locale).block(DEADLINE)).getCode());
+            var replayed = http.createModelResource(auth, tenant, tenantKey, exchange, locale).block(DEADLINE).getData();
             assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
             assertEquals(tenantReceipt.operationId(), replayed.operationId());
             assertEquals(2L, countOrganizationRows("arte_ai_model_resource", "tenant_id", scope.tenantId()));
@@ -8036,7 +8037,8 @@ class R2dbcMySqlIT {
                 workspaceAiGovernance(json, clock, identities));
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
-        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
+                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-rule-write-tenant", RUN + "-rule-write-space");
         var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), subject);
@@ -8059,7 +8061,7 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         String accountKey = DatabaseAiControlService.hash(before.budgetRef());
         String ownerKey = DatabaseAiControlService.hash(scope.tenantId(), scope.workspaceId(), subject);
-        var command = http.updateBudgetRules(auth, request, key, servlet, locale).map(result -> result.getData());
+        var command = http.updateBudgetRules(auth, request, key, exchange, locale).map(result -> result.getData());
         try {
             seedRenameWorkspace(scope, subject, json).block(FIXTURE_DEADLINE);
             var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
@@ -8120,7 +8122,7 @@ class R2dbcMySqlIT {
                                     .bind("tenant", scope.tenantId()).bind("workspace", scope.workspaceId()).mapValue(Long.class).one()
                                     .switchIfEmpty(Mono.error(new AssertionError("Missing updated workspace")))
                                     .doOnNext(epoch -> assertEquals(5L, epoch)))
-                            .then(http.updateBudgetRules(auth, request, key + "-stale", servlet, locale)
+                            .then(http.updateBudgetRules(auth, request, key + "-stale", exchange, locale)
                                     .flatMap(stale -> Mono.error(new AssertionError("Expected workspace and rule CAS rejection")))
                                     .onErrorResume(PlatformException.class, failure -> {
                                         assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, failure.getCode());
@@ -8169,7 +8171,8 @@ class R2dbcMySqlIT {
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
-        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
+                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-ai-view-tenant", RUN + "-ai-view-space");
         var scopes = Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE);
@@ -8216,7 +8219,7 @@ class R2dbcMySqlIT {
                 new AiControlData.Preset(false, List.of(), List.of(cap)), Set.of(), List.of(plan));
         var selection = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelSelectionFields(ref.resourceId(), binding.definition());
         var updateRequest = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.UpdateRequest(scope, 1L, 0L, true, List.of(selection));
-        var update = http.update(auth, updateRequest, RUN + "-ai-view-update", servlet, locale).map(result -> result.getData());
+        var update = http.update(auth, updateRequest, RUN + "-ai-view-update", exchange, locale).map(result -> result.getData());
         var gateway = org.mockito.Mockito.mock(ModelGateway.class);
         org.mockito.Mockito.when(gateway.supportsTextChat(binding, connection)).thenReturn(true);
         var gatewayBeans = new StaticListableBeanFactory(Map.of("gateway", gateway));
@@ -8234,7 +8237,7 @@ class R2dbcMySqlIT {
         var usageRequest = new com.arte.app.web.platform.ModelUsagePreparationPayload.Request(scope, ref.resourceId(), binding.definition());
         var status = usageHttp.status(auth, usageRequest, locale).map(result -> result.getData());
         var checks = usageHttp.checks(auth, usageRequest, locale).map(result -> result.getData());
-        var prepareBudget = usageHttp.prepare(auth, usageRequest, RUN + "-ai-view-prepare-budget", servlet, locale).map(result -> result.getData());
+        var prepareBudget = usageHttp.prepare(auth, usageRequest, RUN + "-ai-view-prepare-budget", exchange, locale).map(result -> result.getData());
         var base = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
         var allowModel = new PolicyRules(base.allowedCreationTypes(), base.extraCreationRoles(), base.guestAiAllowed(), true,
                 Set.of(template.protocol().id()), Set.of(template.providerId()), Set.of(template.endpoint().getHost()),
@@ -8296,7 +8299,7 @@ class R2dbcMySqlIT {
                         .then(db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one())
                         .flatMap(templateVersion -> {
                             var request = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.PrepareRequest(scope, 0L, templateVersion);
-                            var prepare = http.prepare(auth, request, RUN + "-ai-view-prepare", servlet, locale).map(result -> result.getData());
+                            var prepare = http.prepare(auth, request, RUN + "-ai-view-prepare", exchange, locale).map(result -> result.getData());
                             return prepare.flatMap(prepared -> {
                                 assertEquals(CommandDeliveryEnum.APPLIED, prepared.delivery());
                                 assertEquals(0L, prepared.resultVersion());
@@ -8422,7 +8425,7 @@ class R2dbcMySqlIT {
                         .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", read.id()).then())
                         .then(http.modelOptions(auth, optionsRequest, locale).doOnNext(result -> assertTrue(result.getData().items().isEmpty())))
                         .then(http.update(auth, new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.UpdateRequest(
-                                        scope, 2L, 1L, true, List.of(selection)), RUN + "-ai-view-revoked", servlet, locale)
+                                        scope, 2L, 1L, true, List.of(selection)), RUN + "-ai-view-revoked", exchange, locale)
                                 .flatMap(unexpected -> Mono.error(new AssertionError("Expected model selection to require current read permission")))
                                 .onErrorResume(PlatformException.class, failure -> {
                                     assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());
@@ -8750,7 +8753,8 @@ class R2dbcMySqlIT {
                 new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class));
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
         var auth = authentication(actorCreatedAt, "user:list");
-        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
+                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
         var locale = java.util.Locale.CHINA;
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         String id = RUN + "-published-connection";
@@ -8760,7 +8764,7 @@ class R2dbcMySqlIT {
             grant(ACTOR, "user_to_operation", "aiConfiguration:manage").block(DEADLINE);
             var initial = http.catalog(auth, locale).block(DEADLINE).getData();
             var initialized = initial.version() == 0
-                    ? http.initializeCatalog(auth, RUN + "-initialize-catalog", servlet, locale).map(result -> {
+                    ? http.initializeCatalog(auth, RUN + "-initialize-catalog", exchange, locale).map(result -> {
                         var prepared = result.getData();
                         assertEquals(1L, prepared.resultVersion());
                         assertTrue(prepared.value().catalog().connections().isEmpty());
@@ -8771,7 +8775,7 @@ class R2dbcMySqlIT {
                             .bind("payload", json.write(List.of("https://example.com"))).then().then(initialized)
                             .flatMap(version -> {
                                 var request = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionRequest(version, settings);
-                                var publish = http.publishConnection(auth, request, RUN + "-publish-connection", servlet, locale)
+                                var publish = http.publishConnection(auth, request, RUN + "-publish-connection", exchange, locale)
                                         .map(com.arte.core.pojo.ResultContext::getData);
                                 return publish.flatMap(first -> {
                                     assertEquals(version + 1, first.resultVersion());
@@ -8782,13 +8786,13 @@ class R2dbcMySqlIT {
                                             RUN + "-reviewed-connection", connection.reference(), "fixture-model", 4096L, "CNY", "0.01234", "0.03", true, false);
                                     var revision = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanRequest(
                                             first.resultVersion(), planSettings);
-                                    return http.publishModelPlan(auth, revision, RUN + "-review-plan", servlet, locale).flatMap(updated -> {
+                                    return http.publishModelPlan(auth, revision, RUN + "-review-plan", exchange, locale).flatMap(updated -> {
                                         var firstPlan = updated.getData().value().plans().getLast();
                                         assertEquals("v1", firstPlan.planRef().version());
                                         assertEquals("0.01234", firstPlan.inputPerMillion());
                                         var revise = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanRequest(
                                                 updated.getData().resultVersion(), planSettings);
-                                        return http.publishModelPlan(auth, revise, RUN + "-revise-plan", servlet, locale).flatMap(changed -> {
+                                        return http.publishModelPlan(auth, revise, RUN + "-revise-plan", exchange, locale).flatMap(changed -> {
                                             var nextPlan = changed.getData().value().plans().getLast();
                                             assertEquals("v2", nextPlan.planRef().version());
                                             assertEquals(firstPlan.rate(), nextPlan.rate());
@@ -8796,7 +8800,7 @@ class R2dbcMySqlIT {
                                                     new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.DefaultBudgetLimit("100", "CNY"));
                                             var defaults = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.DefaultPolicyRequest(
                                                     changed.getData().resultVersion(), true, List.of(cap));
-                                            return http.updateDefaultAiPolicy(auth, defaults, RUN + "-default-ai-policy", servlet, locale);
+                                            return http.updateDefaultAiPolicy(auth, defaults, RUN + "-default-ai-policy", exchange, locale);
                                         });
                                     }).flatMap(defaults -> {
                                         assertEquals(version + 4, defaults.getData().resultVersion());
@@ -8804,7 +8808,7 @@ class R2dbcMySqlIT {
                                         assertEquals(1, defaults.getData().value().catalog().defaults().rateCaps().size());
                                         var disable = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionStateRequest(
                                                 defaults.getData().resultVersion(), id, false);
-                                        return http.connectionState(auth, disable, RUN + "-disable-connection", servlet, locale);
+                                        return http.connectionState(auth, disable, RUN + "-disable-connection", exchange, locale);
                                     }).flatMap(disabled -> {
                                         assertEquals(version + 5, disabled.getData().resultVersion());
                                         assertEquals("DISABLED", disabled.getData().value().connections().stream()
@@ -8928,7 +8932,8 @@ class R2dbcMySqlIT {
             var initial = policy.block(DEADLINE);
             var update = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.UpdateEgressPolicyRequest(
                     initial.version(), List.of("https://Z.EXAMPLE:443/", "https://a.example"));
-            var command = controller.updateEgressPolicy(auth, update, RUN + "-model-egress", new org.springframework.mock.web.MockHttpServletRequest(), locale)
+            var command = controller.updateEgressPolicy(auth, update, RUN + "-model-egress", org.springframework.mock.web.server.MockServerWebExchange.from(
+                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify")), locale)
                     .map(com.arte.core.pojo.ResultContext::getData).switchIfEmpty(Mono.error(new AssertionError("Missing model egress receipt")));
             var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> command.flatMap(applied -> {
                 var expected = new AiControlData.EgressPolicyView(initial.version() + 1, List.of("https://a.example", "https://z.example"));
@@ -9043,7 +9048,8 @@ class R2dbcMySqlIT {
         var writer = new com.arte.app.web.controller.platform.ModelDraftController(null, models, credentialCipher, gateways, null, false);
         var draftSettings = new com.arte.app.web.platform.ModelDraftPayload.DraftSettings(plans.get(1).planRef(), 4096L, 128);
         var saveRequest = new com.arte.app.web.platform.ModelDraftPayload.SaveRequest(scope, ref.resourceId(), 0L, "Reviewed draft", draftSettings);
-        var save = writer.save(auth, saveRequest, RUN + "-reviewed-draft", new org.springframework.mock.web.MockHttpServletRequest(), java.util.Locale.CHINA)
+        var save = writer.save(auth, saveRequest, RUN + "-reviewed-draft", org.springframework.mock.web.server.MockServerWebExchange.from(
+                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify")), java.util.Locale.CHINA)
                 .map(com.arte.core.pojo.ResultContext::getData)
                 .switchIfEmpty(Mono.error(new AssertionError("Missing model draft receipt")));
         var validationClock = Clock.fixed(clock.instant(), java.time.ZoneOffset.UTC);
@@ -9058,14 +9064,15 @@ class R2dbcMySqlIT {
                 .switchIfEmpty(Mono.error(new AssertionError("Missing validation acceptance receipt")));
         var firstPlans = new com.arte.app.web.platform.ModelPublicationPayload.OptionsRequest(scope, ref.resourceId(), null, 1);
         var locale = java.util.Locale.CHINA;
-        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
+                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
         String firstToken = "initial-provider-fixture";
         String secondToken = "rotated-provider-fixture";
         var firstCredential = new com.arte.app.web.platform.ModelDraftPayload.CredentialRequest(scope, ref.resourceId(), 0L, firstToken, null);
         var secondCredential = new com.arte.app.web.platform.ModelDraftPayload.CredentialRequest(scope, ref.resourceId(), 1L, secondToken, "PERSONAL");
-        var createCredential = writer.replace(auth, firstCredential, RUN + "-create-credential", servlet, locale)
+        var createCredential = writer.replace(auth, firstCredential, RUN + "-create-credential", exchange, locale)
                 .map(com.arte.core.pojo.ResultContext::getData).switchIfEmpty(Mono.error(new AssertionError("Missing initial credential receipt")));
-        var rotateCredential = writer.replace(auth, secondCredential, RUN + "-rotate-credential", servlet, locale)
+        var rotateCredential = writer.replace(auth, secondCredential, RUN + "-rotate-credential", exchange, locale)
                 .map(com.arte.core.pojo.ResultContext::getData).switchIfEmpty(Mono.error(new AssertionError("Missing rotated credential receipt")));
         var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
         String allowed = json.write(new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(), true,
@@ -9187,7 +9194,7 @@ class R2dbcMySqlIT {
                                                 .flatMap(revision -> {
                                                     var command = new com.arte.app.web.platform.ModelPublicationPayload.PublishRequest(
                                                             scope, ref.resourceId(), 0L, 1L, 2L, request.id(), plans.get(1).planRef(), revision);
-                                                    var publish = publicationHttp.publish(auth, command, RUN + "-publish-model", servlet, locale)
+                                                    var publish = publicationHttp.publish(auth, command, RUN + "-publish-model", exchange, locale)
                                                             .map(com.arte.core.pojo.ResultContext::getData)
                                                             .switchIfEmpty(Mono.error(new AssertionError("Missing model publication receipt")));
                                                     var republish = new com.arte.app.web.platform.ModelPublicationPayload.PublishRequest(
@@ -9212,7 +9219,7 @@ class R2dbcMySqlIT {
                                                                 }))
                                                                 .then(db.sql("UPDATE arte_ai_model_definition_source SET content_digest = :digest WHERE definition_key = :key")
                                                                         .bind("digest", "0".repeat(64)).bind("key", rateAuthority).then())
-                                                                .then(publicationHttp.publish(auth, republish, RUN + "-conflicting-publication", servlet, locale)
+                                                                .then(publicationHttp.publish(auth, republish, RUN + "-conflicting-publication", exchange, locale)
                                                                         .switchIfEmpty(Mono.error(new AssertionError("Missing definition conflict")))
                                                                         .doOnNext(ignored -> fail("Conflicting definition authority must prevent publication"))
                                                                         .onErrorResume(PlatformException.class, failure -> {
@@ -9299,8 +9306,9 @@ class R2dbcMySqlIT {
         String key = PlatformJson.resourceKey(ref);
         var locale = java.util.Locale.CHINA;
         var request = new com.arte.app.web.platform.ModelDraftPayload.RevokeRequest(scope, ref.resourceId(), 1L);
-        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
-        var response = http.revoke(auth, request, RUN + "-revoke-model", servlet, locale).map(com.arte.core.pojo.ResultContext::getData);
+        var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
+                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
+        var response = http.revoke(auth, request, RUN + "-revoke-model", exchange, locale).map(com.arte.core.pojo.ResultContext::getData);
         var stored = db.sql("SELECT payload FROM arte_ai_model_credential WHERE resource_key = :key").bind("key", key)
                 .mapValue(String.class).one().map(payload -> json.read(payload, ModelDrafts.Credential.class));
         try {
@@ -9315,7 +9323,7 @@ class R2dbcMySqlIT {
                     .then(db.sql("INSERT INTO arte_ai_model_credential (resource_key, payload, version) VALUES (:key, :payload, 1)")
                             .bind("key", key).bind("payload", json.write(credential)).then()).block(FIXTURE_DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
-                    http.revoke(outsider, request, RUN + "-outsider-revoke", servlet, locale).block(DEADLINE)).getCode());
+                    http.revoke(outsider, request, RUN + "-outsider-revoke", exchange, locale).block(DEADLINE)).getCode());
             assertEquals("credential rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     response.then(Mono.error(new IllegalStateException("credential rollback")))).block(DEADLINE)).getMessage());
             assertEquals(credential, stored.block(DEADLINE));
@@ -9624,7 +9632,8 @@ class R2dbcMySqlIT {
         var http = new com.arte.app.web.controller.platform.ModelSharingController(queries);
         var accepted = new com.arte.app.web.controller.platform.ModelSharingController.UpdateConsumers(scope, ref.resourceId(), 0L, 1L, List.of(consumer));
         var stale = new com.arte.app.web.controller.platform.ModelSharingController.UpdateConsumers(scope, ref.resourceId(), 0L, 2L, List.of(consumer));
-        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
+                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
         var locale = java.util.Locale.CHINA;
         var operation = RUN + "-credential-consumers";
         var saved = db.sql("SELECT payload FROM arte_ai_model_sharing WHERE resource_key = :key").bind("key", key).mapValue(String.class).one()
@@ -9661,21 +9670,21 @@ class R2dbcMySqlIT {
             assertEquals("Stored tenant models require enabled sharing gates",
                     assertThrows(IllegalStateException.class, disabledSharing::afterSingletonsInstantiated).getMessage());
             assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () ->
-                    http.consumers(auth, stale, operation, servlet, locale).block(DEADLINE)).getCode());
+                    http.consumers(auth, stale, operation, exchange, locale).block(DEADLINE)).getCode());
             assertEquals("consumer rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    http.consumers(auth, accepted, operation, servlet, locale).then(Mono.error(new IllegalStateException("consumer rollback"))))
+                    http.consumers(auth, accepted, operation, exchange, locale).then(Mono.error(new IllegalStateException("consumer rollback"))))
                     .block(DEADLINE)).getMessage());
             assertEquals(ModelSharingPolicy.initial(model), saved.block(DEADLINE));
-            var notice = http.consumers(auth, accepted, operation, servlet, locale).block(DEADLINE).getData();
+            var notice = http.consumers(auth, accepted, operation, exchange, locale).block(DEADLINE).getData();
             assertEquals(List.of(consumer), notice.value().subjectIds());
             assertEquals(1L, notice.resultVersion());
             assertEquals(Map.of(consumer, 7L), saved.block(DEADLINE).consumers());
-            assertEquals(CommandDeliveryEnum.REPLAYED, http.consumers(auth, accepted, operation, servlet, locale).block(DEADLINE).getData().delivery());
+            assertEquals(CommandDeliveryEnum.REPLAYED, http.consumers(auth, accepted, operation, exchange, locale).block(DEADLINE).getData().delivery());
             var revoked = new ModelDrafts.Credential(ref, scope, secret, subject, "fixture-cipher-key", null, true, 2, at, ModelDrafts.CredentialKind.TENANT);
             db.sql("UPDATE arte_ai_model_credential SET payload = :payload, version = 2 WHERE resource_key = :key")
                     .bind("payload", json.write(revoked)).bind("key", key).then().block(DEADLINE);
             assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, assertThrows(PlatformException.class, () ->
-                    http.consumers(auth, accepted, operation, servlet, locale).block(DEADLINE)).getCode());
+                    http.consumers(auth, accepted, operation, exchange, locale).block(DEADLINE)).getCode());
         } finally {
             Flux.fromIterable(List.of("arte_platform_resource_grant", "arte_platform_resource_access", "arte_ai_model_use_scope", "arte_ai_model_sharing",
                             "arte_ai_model_credential", "arte_ai_model_resource"))
@@ -9708,7 +9717,8 @@ class R2dbcMySqlIT {
         var http = new com.arte.app.web.controller.platform.ModelResourceController(null, null, null, queries);
         var disable = new com.arte.app.web.platform.ModelResourcePayload.DisableRequest(scope, ref.resourceId(), 1L);
         var stale = new com.arte.app.web.platform.ModelResourcePayload.DisableRequest(scope, ref.resourceId(), 0L);
-        var servlet = new org.springframework.mock.web.MockHttpServletRequest();
+        var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
+                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
         String operationKey = RUN + "-model-disable-command";
         try {
             seedRenameWorkspace(scope, subject, json)
@@ -9726,22 +9736,22 @@ class R2dbcMySqlIT {
                             """).bind("id", grant.id()).bind("key", key).bind("source", PlatformJson.resourceGrantSourceKey(grant))
                             .bind("payload", json.write(grant)).then()).block(FIXTURE_DEADLINE);
             assertEquals(PlatformErrorCodeEnum.VERSION_CONFLICT, assertThrows(PlatformException.class, () ->
-                    http.disableModelResource(auth, stale, operationKey, servlet, java.util.Locale.CHINA).block(DEADLINE)).getCode());
+                    http.disableModelResource(auth, stale, operationKey, exchange, java.util.Locale.CHINA).block(DEADLINE)).getCode());
             assertEquals("disable rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    http.disableModelResource(auth, disable, operationKey, servlet, java.util.Locale.CHINA)
+                    http.disableModelResource(auth, disable, operationKey, exchange, java.util.Locale.CHINA)
                             .then(Mono.error(new IllegalStateException("disable rollback")))).block(DEADLINE)).getMessage());
             assertEquals(1L, ver.block(DEADLINE));
-            var applied = http.disableModelResource(auth, disable, operationKey, servlet, java.util.Locale.CHINA).block(DEADLINE).getData();
+            var applied = http.disableModelResource(auth, disable, operationKey, exchange, java.util.Locale.CHINA).block(DEADLINE).getData();
             assertEquals("DISABLED", applied.value().state());
             assertEquals(2L, applied.resultVersion());
             assertEquals(2L, ver.block(DEADLINE));
-            var replay = http.disableModelResource(auth, disable, operationKey, servlet, java.util.Locale.CHINA).block(DEADLINE).getData();
+            var replay = http.disableModelResource(auth, disable, operationKey, exchange, java.util.Locale.CHINA).block(DEADLINE).getData();
             assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
             assertEquals(applied.operationId(), replay.operationId());
             assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_platform_audit WHERE operation_id = :op AND action = 'model:disabled'")
                     .bind("op", applied.operationId()).mapValue(Long.class).one().block(DEADLINE));
             assertEquals(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, assertThrows(PlatformException.class, () ->
-                    http.disableModelResource(auth, stale, operationKey, servlet, java.util.Locale.CHINA).block(DEADLINE)).getCode());
+                    http.disableModelResource(auth, stale, operationKey, exchange, java.util.Locale.CHINA).block(DEADLINE)).getCode());
         } finally {
             db.sql("DELETE FROM arte_platform_resource_grant WHERE resource_key = :key").bind("key", key).then()
                     .then(db.sql("DELETE FROM arte_platform_resource_access WHERE resource_key = :key").bind("key", key).then())

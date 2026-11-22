@@ -1,7 +1,5 @@
 package com.arte.core.utils;
 
-import cn.hutool.core.text.CharSequenceUtil;
-import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 
 import java.net.*;
@@ -13,8 +11,6 @@ import java.util.Enumeration;
  */
 @Slf4j
 public class IpUtil {
-
-    private static final String UNKNOWN_IP = "unknown";
 
     private IpUtil() {
     }
@@ -46,28 +42,6 @@ public class IpUtil {
         return null;
     }
 
-    /**
-     * 获取请求调用方实际 IP
-     *
-     * @param request http请求
-     * @return 请求调用方实际 IP
-     */
-    public static String getClientIpAddr(HttpServletRequest request) {
-        String ip = request.getHeader("x-real-ip");
-        if (CharSequenceUtil.isBlank(ip) || UNKNOWN_IP.equalsIgnoreCase(ip)) {
-            ip = request.getHeader("x-forwarded-for");
-        }
-        if (CharSequenceUtil.isBlank(ip) || UNKNOWN_IP.equalsIgnoreCase(ip)) {
-            ip = request.getHeader("Proxy-Client-IP");
-        }
-        if (CharSequenceUtil.isBlank(ip) || UNKNOWN_IP.equalsIgnoreCase(ip)) {
-            ip = request.getHeader("WL-Proxy-Client-IP");
-        }
-        if (CharSequenceUtil.isBlank(ip) || UNKNOWN_IP.equalsIgnoreCase(ip)) {
-            ip = request.getRemoteAddr();
-        }
-        return ip;
-    }
 
     /**
      * ipv4 转 long，数据库用 INT UNSIGNED 存，占 4 字节，省空间，查询的时候用{@link #ipV4ToString(long)}转回字符串展示

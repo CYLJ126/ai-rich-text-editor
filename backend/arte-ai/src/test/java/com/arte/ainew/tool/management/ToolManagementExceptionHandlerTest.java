@@ -13,7 +13,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.MethodParameter;
-import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -61,9 +60,9 @@ public class ToolManagementExceptionHandlerTest {
         logger.addAppender(appender);
         logger.setLevel(Level.WARN);
         try {
-            var request = new MockHttpServletRequest("POST", "/arte/ai-new/tool/refreshLocalCatalog");
-            request.addHeader("Authorization", "Bearer private-header-token");
-            request.setContent("{\"reason\":\"private-review-reason\"}".getBytes(StandardCharsets.UTF_8));
+            var request = org.springframework.mock.web.server.MockServerWebExchange.from(
+                    org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/arte/ai-new/tool/refreshLocalCatalog")
+                            .header("Authorization", "Bearer private-header-token").body("{\"reason\":\"private-review-reason\"}"));
             var result = handler.handle(missing(false), request, Locale.SIMPLIFIED_CHINESE);
             assertEquals(400, result.getStatusCode().value());
             assertNotNull(result.getBody());
@@ -111,7 +110,7 @@ public class ToolManagementExceptionHandlerTest {
                 binding.addError(new FieldError("request", "field" + i, "private-value", false,
                         new String[]{"Size"}, null, "private-validation-message"));
             var parameter = new MethodParameter(ToolManagementExceptionHandlerTest.class.getDeclaredMethod("endpoint", String.class), 0);
-            var request = new MockHttpServletRequest("POST", "/ai-new/tool/publishTool");
+            var request = org.springframework.mock.web.server.MockServerWebExchange.from(org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/ai-new/tool/publishTool"));
             var result = handler.handle(new MethodArgumentNotValidException(parameter, binding), request, Locale.US);
             assertEquals(400, result.getStatusCode().value());
             assertNotNull(result.getBody());
@@ -140,8 +139,9 @@ public class ToolManagementExceptionHandlerTest {
 
     @Test
     public void headerPresentButNullAfterConversionIsReportedAsInvalid() throws Exception {
-        var request = new MockHttpServletRequest("POST", "/ai-new/tool/refreshLocalCatalog");
-        request.addHeader("Idempotency-Key", "private-invalid-value");
+        var request = org.springframework.mock.web.server.MockServerWebExchange.from(
+                org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/ai-new/tool/refreshLocalCatalog")
+                        .header("Idempotency-Key", "private-invalid-value"));
         var result = handler.handle(missing(true), request, Locale.US);
         assertEquals(400, result.getStatusCode().value());
         assertNotNull(result.getBody());

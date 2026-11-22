@@ -12,7 +12,7 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.IResult;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.Ordered;
@@ -23,7 +23,6 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
-import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
@@ -45,11 +44,11 @@ import java.util.Locale;
 public class ConversationExceptionHandler {
 
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<IResult> handle(Exception exception, HttpServletRequest request, Locale locale) {
+    public ResponseEntity<IResult> handle(Exception exception, ServerWebExchange request, Locale locale) {
         return handleNewAiFailure(exception, request, locale);
     }
 
-    public static ResponseEntity<IResult> handleNewAiFailure(Exception exception, HttpServletRequest request, Locale locale) {
+    public static ResponseEntity<IResult> handleNewAiFailure(Exception exception, ServerWebExchange request, Locale locale) {
         if (exception instanceof InvalidTemplate invalid) {
             return ResponseEntity.status(422).body(ResultContext.<Validation>fail(invalid.getResultCode(), locale)
                     .setData(new Validation(invalid.issues())));
@@ -60,7 +59,7 @@ public class ConversationExceptionHandler {
             var response = ResponseEntity.status(full ? HttpStatus.TOO_MANY_REQUESTS : HttpStatus.SERVICE_UNAVAILABLE);
             if (full) response.header("Retry-After", "5");
             log.warn("New AI HTTP rejected, method={}, path={}, status={}, code={}, reason={}",
-                    request.getMethod(), request.getRequestURI(), full ? 429 : 503, code.getCode(), scheduling.reason());
+                    request.getRequest().getMethod(), request.getRequest().getPath().value(), full ? 429 : 503, code.getCode(), scheduling.reason());
             return response.body(ResultContext.fail(code, locale));
         }
         var status = HttpStatus.INTERNAL_SERVER_ERROR;
@@ -83,7 +82,7 @@ public class ConversationExceptionHandler {
             };
             var body = ResultContext.fail(code, locale);
             log.warn("New AI HTTP rejected, method={}, path={}, status={}, code={}, reason={}",
-                    request.getMethod(), request.getRequestURI(), status.value(), code.getCode(), search.code());
+                    request.getRequest().getMethod(), request.getRequest().getPath().value(), status.value(), code.getCode(), search.code());
             return ResponseEntity.status(status).body(body);
         }
         if (exception instanceof java.util.concurrent.TimeoutException
@@ -97,7 +96,7 @@ public class ConversationExceptionHandler {
             status = HttpStatus.FORBIDDEN;
             code = ResultCodeEnum.FAIL;
         } else if (exception instanceof MethodArgumentNotValidException || exception instanceof HttpMessageNotReadableException
-                || exception instanceof ServletRequestBindingException || exception instanceof IllegalArgumentException) {
+                || exception instanceof org.springframework.web.server.ServerWebInputException || exception instanceof IllegalArgumentException) {
             status = HttpStatus.BAD_REQUEST;
             code = ResultCodeEnum.FAIL;
         } else if (exception instanceof PlatformException platform) {
@@ -118,7 +117,7 @@ public class ConversationExceptionHandler {
                 default -> HttpStatus.BAD_REQUEST;
             };
         }
-        String path = request.getRequestURI();
+        String path = request.getRequest().getPath().value();
         boolean paged = path.endsWith("/listConversations") || path.endsWith("/queryTurnsOfConversation");
         IResult body = paged ? (code == null ? PageView.exception(exception, locale) : PageView.fail(code, locale))
                 : (code == null ? ResultContext.exception(exception, locale) : ResultContext.fail(code, locale));
@@ -127,13 +126,13 @@ public class ConversationExceptionHandler {
             var sql = root instanceof SQLException failure ? failure : null;
             // 保留类型与 cause/堆栈；异常消息可能含 SQL 参数或正文，不直接交给日志框架。
             log.error("New AI HTTP failure, method={}, path={}, status={}, context={}, type={}, rootType={}, sqlState={}, vendorCode={}",
-                    request.getMethod(), path, status.value(), request.getAttribute(ConversationRequestDiagnostics.ATTRIBUTE),
+                    request.getRequest().getMethod(), path, status.value(), request.getAttribute(ConversationRequestDiagnostics.ATTRIBUTE),
                     exception.getClass().getName(), root.getClass().getName(), sql == null ? null : sql.getSQLState(),
                     sql == null ? null : sql.getErrorCode(), SafeExceptionDiagnostics.forLogging(exception));
         } else {
             // 可预期拒绝保留标识／分页诊断，不写请求正文、异常原文或认证头。
             log.warn("New AI HTTP rejected, method={}, path={}, status={}, code={}, context={}, type={}",
-                    request.getMethod(), path, status.value(), code.getCode(), request.getAttribute(ConversationRequestDiagnostics.ATTRIBUTE), exception.getClass().getName());
+                    request.getRequest().getMethod(), path, status.value(), code.getCode(), request.getAttribute(ConversationRequestDiagnostics.ATTRIBUTE), exception.getClass().getName());
         }
         return ResponseEntity.status(status).body(body);
     }

@@ -10,7 +10,7 @@ import com.arte.app.web.platform.StrictPlatformRequest;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.*;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -81,7 +81,7 @@ public class ModelSharingController {
         return ResultContext.success(value, ResultCodeEnum.SUCCESS, locale);
     }
 
-    private CommandMeta meta(String key, HttpServletRequest http) {
+    private CommandMeta meta(String key, ServerWebExchange http) {
         return new CommandMeta(key, PlatformHttpContext.traceId(http));
     }
 
@@ -108,7 +108,7 @@ public class ModelSharingController {
 
     @PostMapping("/updateModelUseScopes")
     public Mono<ResultContext<CommandReceipt<Policy>>> scopes(Authentication auth, @Valid @RequestBody UpdateScopes request,
-                                                              @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                              @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         Set<String> targets = unique(request.workspaceIds());
         var meta = meta(key, http);
         var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
@@ -118,7 +118,7 @@ public class ModelSharingController {
 
     @PostMapping("/updateModelCredentialConsumers")
     public Mono<ResultContext<CommandReceipt<Policy>>> consumers(Authentication auth, @Valid @RequestBody UpdateConsumers request,
-                                                                 @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                 @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         Set<String> targets = unique(request.subjectIds());
         var meta = meta(key, http);
         var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());

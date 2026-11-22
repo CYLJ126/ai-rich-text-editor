@@ -34,7 +34,7 @@ import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
 import com.arte.core.pojo.platform.Scope;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.ObjectProvider;
@@ -181,7 +181,7 @@ public class ResourceAccessController {
      */
     @PostMapping("/grantResourceAccess")
     public Mono<ResultContext<CommandReceipt<GrantResult>>> grantResourceAccess(Authentication auth, @Valid @RequestBody GrantRequest request,
-                                                                                @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         ResourceAccessCommands.GrantResource command = new ResourceAccessCommands.GrantResource(meta(key, http), request.target().scope(), request.target().ref(),
                 request.expectedAclVersion(), request.recipient().recipient(request.target().scope()), ResourceAccessPayload.actionSet(request.actions()), request.expiresAt());
         var article = articleCommands(command.resource());
@@ -208,7 +208,7 @@ public class ResourceAccessController {
      */
     @PostMapping("/revokeResourceGrant")
     public Mono<ResultContext<CommandReceipt<Void>>> revokeResourceGrant(Authentication auth, @Valid @RequestBody RevokeRequest request,
-                                                                         @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                         @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         ResourceAccessCommands.RevokeGrant command = new ResourceAccessCommands.RevokeGrant(meta(key, http), request.target().scope(), request.target().ref(),
                 request.grantId(), request.expectedAclVersion(), request.expectedGrantVersion());
         var article = articleCommands(command.resource());
@@ -237,7 +237,7 @@ public class ResourceAccessController {
      */
     @PostMapping("/changeResourceVisibility")
     public Mono<ResultContext<CommandReceipt<Access>>> changeResourceVisibility(Authentication auth, @Valid @RequestBody VisibilityRequest request,
-                                                                                @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         ResourceAccessCommands.ChangeVisibility command = new ResourceAccessCommands.ChangeVisibility(meta(key, http), request.target().scope(), request.target().ref(),
                 request.expectedAclVersion(), ResourceVisibilityEnum.valueOf(request.visibility()), request.sharedGrants().stream().map(value -> value.toGrant(request.target().scope())).toList());
         if (BUDGET_ACCOUNT.equals(command.resource().type())) {
@@ -327,7 +327,7 @@ public class ResourceAccessController {
         return List.copyOf(results);
     }
 
-    private static CommandMeta meta(String key, HttpServletRequest request) {
+    private static CommandMeta meta(String key, ServerWebExchange request) {
         return new CommandMeta(key, PlatformHttpContext.traceId(request));
     }
 

@@ -18,7 +18,7 @@ import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.TenantCommands;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
 import com.arte.core.pojo.workspace.WorkspaceViews.*;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -222,7 +222,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/inviteTenantMember")
     public Mono<ResultContext<CommandReceipt<TenantInvitationView>>> inviteTenantMember(Authentication auth,
-                                                                                        @Valid @RequestBody TenantInvite request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                        @Valid @RequestBody TenantInvite request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         TenantCommands.InviteTenantMember command = new TenantCommands.InviteTenantMember(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.tenantId(), request.expectedTenantVersion(), request.targetSubjectId(), request.expiresAt());
         return workspaceWrites.inviteTenantMember(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
@@ -230,7 +230,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/inviteWorkspaceMember")
     public Mono<ResultContext<CommandReceipt<InvitationView>>> inviteWorkspaceMember(Authentication auth,
-                                                                                     @Valid @RequestBody SpaceInvite request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                     @Valid @RequestBody SpaceInvite request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         WorkspaceCommands.InviteMember command = new WorkspaceCommands.InviteMember(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.scope(), request.expectedWorkspaceVersion(), request.targetSubjectId(),
                 WorkspaceRoleEnum.values()[request.role()], request.expiresAt());
@@ -239,7 +239,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/revokeTenantInvitation")
     public Mono<ResultContext<CommandReceipt<TenantInvitationView>>> revokeTenantInvitation(Authentication auth,
-                                                                                            @Valid @RequestBody TenantRevoke request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                            @Valid @RequestBody TenantRevoke request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         TenantCommands.RevokeTenantInvitation command = new TenantCommands.RevokeTenantInvitation(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.tenantId(), request.expectedTenantVersion(), request.invitationId(),
                 request.expectedInvitationVersion());
@@ -248,7 +248,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/revokeWorkspaceInvitation")
     public Mono<ResultContext<CommandReceipt<InvitationView>>> revokeWorkspaceInvitation(Authentication auth,
-                                                                                         @Valid @RequestBody SpaceRevoke request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                         @Valid @RequestBody SpaceRevoke request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         WorkspaceCommands.RevokeInvitation command = new WorkspaceCommands.RevokeInvitation(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.scope(), request.invitationId(), request.expectedInvitationVersion(),
                 request.expectedWorkspaceVersion());
@@ -257,7 +257,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/acceptTenantInvitation")
     public Mono<ResultContext<CommandReceipt<TenantJoinResult>>> acceptTenantInvitation(Authentication auth,
-                                                                                        @Valid @RequestBody Accept request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                        @Valid @RequestBody Accept request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         TenantCommands.AcceptTenantInvitation command = new TenantCommands.AcceptTenantInvitation(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.invitationId(), request.expectedInvitationVersion());
         return membershipAcceptance.acceptTenant(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
@@ -265,7 +265,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/acceptWorkspaceInvitation")
     public Mono<ResultContext<CommandReceipt<JoinResult>>> acceptWorkspaceInvitation(Authentication auth,
-                                                                                     @Valid @RequestBody Accept request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                     @Valid @RequestBody Accept request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         WorkspaceCommands.AcceptInvitation command = new WorkspaceCommands.AcceptInvitation(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.invitationId(), request.expectedInvitationVersion());
         return membershipAcceptance.acceptWorkspace(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
@@ -273,7 +273,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/declineTenantInvitation")
     public Mono<ResultContext<CommandReceipt<TenantInvitationView>>> declineTenantInvitation(Authentication auth,
-                                                                                             @Valid @RequestBody Accept request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                             @Valid @RequestBody Accept request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         return workspaceWrites.declineTenantInvitation(auth, new TenantCommands.DeclineTenantInvitation(
                         new CommandMeta(key, PlatformHttpContext.traceId(http)), request.invitationId(), request.expectedInvitationVersion()))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
@@ -281,7 +281,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/declineWorkspaceInvitation")
     public Mono<ResultContext<CommandReceipt<InvitationView>>> declineWorkspaceInvitation(Authentication auth,
-                                                                                          @Valid @RequestBody Accept request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                          @Valid @RequestBody Accept request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         return workspaceWrites.declineInvitation(auth, new WorkspaceCommands.DeclineInvitation(
                         new CommandMeta(key, PlatformHttpContext.traceId(http)), request.invitationId(), request.expectedInvitationVersion()))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
@@ -289,7 +289,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/changeTenantMemberRole")
     public Mono<ResultContext<CommandReceipt<TenantMemberView>>> changeTenantMemberRole(Authentication auth,
-                                                                                        @Valid @RequestBody TenantRole request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                        @Valid @RequestBody TenantRole request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         TenantCommands.ChangeTenantMemberRole command = new TenantCommands.ChangeTenantMemberRole(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.tenantId(), request.memberId(), request.expectedMemberVersion(),
                 request.expectedTenantVersion(), TenantRoleEnum.values()[request.role()]);
@@ -298,7 +298,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/changeWorkspaceMemberRole")
     public Mono<ResultContext<CommandReceipt<MemberView>>> changeWorkspaceMemberRole(Authentication auth,
-                                                                                     @Valid @RequestBody SpaceRole request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                     @Valid @RequestBody SpaceRole request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         WorkspaceCommands.ChangeMemberRole command = new WorkspaceCommands.ChangeMemberRole(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.scope(), request.memberId(), request.expectedMemberVersion(),
                 request.expectedWorkspaceVersion(), WorkspaceRoleEnum.values()[request.role()]);
@@ -307,7 +307,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/removeTenantMember")
     public Mono<ResultContext<CommandReceipt<Void>>> removeTenantMember(Authentication auth,
-                                                                        @Valid @RequestBody TenantRemove request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                        @Valid @RequestBody TenantRemove request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         TenantCommands.RemoveTenantMember command = new TenantCommands.RemoveTenantMember(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.tenantId(), request.memberId(), request.expectedMemberVersion(),
                 request.expectedTenantVersion());
@@ -316,7 +316,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/removeWorkspaceMember")
     public Mono<ResultContext<CommandReceipt<Void>>> removeWorkspaceMember(Authentication auth,
-                                                                           @Valid @RequestBody SpaceRemove request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                           @Valid @RequestBody SpaceRemove request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         WorkspaceCommands.RemoveMember command = new WorkspaceCommands.RemoveMember(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.scope(), request.memberId(), request.expectedMemberVersion(),
                 request.expectedWorkspaceVersion());
@@ -325,7 +325,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/leaveWorkspace")
     public Mono<ResultContext<CommandReceipt<Void>>> leaveWorkspace(Authentication auth,
-                                                                    @Valid @RequestBody Leave request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                    @Valid @RequestBody Leave request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         WorkspaceCommands.LeaveWorkspace command = new WorkspaceCommands.LeaveWorkspace(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.scope(), request.expectedMemberVersion(), request.expectedWorkspaceVersion());
         return workspaceWrites.leave(auth, command).map(receipt -> ResultContext.success(receipt, ResultCodeEnum.SUCCESS, locale));
@@ -333,7 +333,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/transferTenantOwner")
     public Mono<ResultContext<CommandReceipt<TenantView>>> transferTenantOwner(Authentication auth,
-                                                                               @Valid @RequestBody TenantTransfer request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                               @Valid @RequestBody TenantTransfer request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         TenantCommands.TransferTenantOwner command = new TenantCommands.TransferTenantOwner(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.tenantId(), request.targetMemberId(), request.expectedOwnerMemberVersion(),
                 request.expectedTargetMemberVersion(), request.expectedTenantVersion());
@@ -342,7 +342,7 @@ public class MembershipGovernanceController {
 
     @PostMapping("/transferWorkspaceOwner")
     public Mono<ResultContext<CommandReceipt<WorkspaceView>>> transferWorkspaceOwner(Authentication auth,
-                                                                                     @Valid @RequestBody SpaceTransfer request, @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                     @Valid @RequestBody SpaceTransfer request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         WorkspaceCommands.TransferOwner command = new WorkspaceCommands.TransferOwner(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                 request.scope(), request.targetMemberId(), request.expectedOwnerMemberVersion(),
                 request.expectedTargetMemberVersion(), request.expectedWorkspaceVersion());

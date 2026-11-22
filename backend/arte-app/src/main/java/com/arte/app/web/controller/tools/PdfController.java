@@ -6,9 +6,16 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
+import org.springframework.http.codec.multipart.FilePart;
+import org.springframework.http.codec.multipart.FormFieldPart;
+import org.springframework.http.codec.multipart.Part;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.server.ServerWebExchange;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.web.bind.annotation.RequestPart;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -35,12 +42,14 @@ public class PdfController {
      */
     @PreAuthorize("hasAnyAuthority('admin','pdf:handle')")
     @PostMapping("/metadata")
-    public ResultContext<PdfMetadataResponse> metadata(@RequestParam("file") MultipartFile file) {
-        return withPdf(file, pdf -> {
-            PdfUtil.PdfInfo info = PdfUtil.readInfo(pdf);
-            return new PdfMetadataResponse(info.pageCount(), info.title(), info.outlines(),
-                    defaultOutputDir().toString());
-        });
+    public Mono<ResultContext<PdfMetadataResponse>> metadata(@RequestPart("file") FilePart file) {
+        return Mono.fromCallable(() -> {
+            return withPdf(file, pdf -> {
+                PdfUtil.PdfInfo info = PdfUtil.readInfo(pdf);
+                return new PdfMetadataResponse(info.pageCount(), info.title(), info.outlines(),
+                        defaultOutputDir().toString());
+            });
+        }).subscribeOn(Schedulers.boundedElastic());
     }
 
     /**
@@ -48,105 +57,96 @@ public class PdfController {
      */
     @PostMapping("/to-pic")
     @PreAuthorize("hasAnyAuthority('admin','pdf:handle')")
-    public ResultContext<PdfOperationResponse> toPic(
-            @RequestParam("file") MultipartFile file,
-            @RequestParam(value = "pages", defaultValue = "") String pages,
-            @RequestParam(value = "exportAll", defaultValue = "false") boolean exportAll,
-            @RequestParam(value = "format", defaultValue = "PNG") String format,
-            @RequestParam(value = "quality", defaultValue = "92") int quality,
-            @RequestParam(value = "dpi", defaultValue = "300") float dpi,
-            @RequestParam(value = "stitch", defaultValue = "false") boolean stitch,
-            @RequestParam(value = "colorMode", defaultValue = "COLOR") String colorMode,
-            @RequestParam(value = "outputDir", defaultValue = "") String outputDir) {
-        return withPdf(file, pdf -> {
+    public Mono<ResultContext<PdfOperationResponse>> toPic(@RequestPart("file") FilePart file, ServerWebExchange exchange) {
+        return exchange.getMultipartData().flatMap(fields -> Mono.fromCallable(() -> withPdf(file, pdf -> {
             PdfUtil.PdfInfo info = PdfUtil.readInfo(pdf);
-            List<Integer> selectedPages = resolvePages(pages, exportAll, info.pageCount());
-            Path targetDir = resolveOutputDir(outputDir);
+            List<Integer> selectedPages = resolvePages(value(exchange, fields, "pages", ""),
+                    enabled(exchange, fields, "exportAll", "false"), info.pageCount());
+            Path targetDir = resolveOutputDir(value(exchange, fields, "outputDir", ""));
             PdfUtil.ImageOptions options = new PdfUtil.ImageOptions(
-                    PdfUtil.ImageFormat.from(format), quality / 100F, dpi, stitch,
-                    PdfUtil.ColorMode.from(colorMode));
-            List<Path> outputs = PdfUtil.convertPagesToImages(pdf, targetDir,
-                    sourceBaseName(file), selectedPages, options);
+                    PdfUtil.ImageFormat.from(value(exchange, fields, "format", "PNG")),
+                    Integer.parseInt(value(exchange, fields, "quality", "92")) / 100F,
+                    Float.parseFloat(value(exchange, fields, "dpi", "300")), enabled(exchange, fields, "stitch", "false"),
+                    PdfUtil.ColorMode.from(value(exchange, fields, "colorMode", "COLOR")));
+            List<Path> outputs = PdfUtil.convertPagesToImages(pdf, targetDir, sourceBaseName(file), selectedPages, options);
             return response(targetDir, outputs, selectedPages);
-        });
+        })).subscribeOn(Schedulers.boundedElastic()));
     }
 
-    /**
-     * 抽取选定页面组成一个新 PDF。split 是当前页面功能名称，extract 为语义化别名。
-     */
+    /** 抽取选定页面组成一个新 PDF。 */
     @PostMapping({"/split", "/extract"})
     @PreAuthorize("hasAnyAuthority('admin','pdf:handle')")
-    public ResultContext<PdfOperationResponse> extract(
-            @RequestParam("file") MultipartFile file,
-            @RequestParam("pages") String pages,
-            @RequestParam(value = "outputDir", defaultValue = "") String outputDir,
-            @RequestParam(value = "outputName", defaultValue = "") String outputName) {
-        return withPdf(file, pdf -> {
+    public Mono<ResultContext<PdfOperationResponse>> extract(@RequestPart("file") FilePart file, ServerWebExchange exchange) {
+        return exchange.getMultipartData().flatMap(fields -> Mono.fromCallable(() -> withPdf(file, pdf -> {
             PdfUtil.PdfInfo info = PdfUtil.readInfo(pdf);
-            List<Integer> selectedPages = resolvePages(pages, false, info.pageCount());
-            Path targetDir = resolveOutputDir(outputDir);
-            Path output = targetDir.resolve(pdfFileName(outputName, sourceBaseName(file) + "-extract"));
+            List<Integer> selectedPages = resolvePages(value(exchange, fields, "pages", ""), false, info.pageCount());
+            Path targetDir = resolveOutputDir(value(exchange, fields, "outputDir", ""));
+            Path output = targetDir.resolve(pdfFileName(value(exchange, fields, "outputName", ""), sourceBaseName(file) + "-extract"));
             PdfUtil.extractPages(pdf, output, selectedPages);
             return response(targetDir, List.of(output), selectedPages);
-        });
+        })).subscribeOn(Schedulers.boundedElastic()));
     }
 
-    /**
-     * 将选定页面各自拆成单页 PDF，供后续页面功能直接复用。
-     */
+    /** 将选定页面各自拆成单页 PDF。 */
     @PostMapping("/split-pages")
     @PreAuthorize("hasAnyAuthority('admin','pdf:handle')")
-    public ResultContext<PdfOperationResponse> splitPages(
-            @RequestParam("file") MultipartFile file,
-            @RequestParam(value = "pages", defaultValue = "") String pages,
-            @RequestParam(value = "exportAll", defaultValue = "true") boolean exportAll,
-            @RequestParam(value = "outputDir", defaultValue = "") String outputDir) {
-        return withPdf(file, pdf -> {
+    public Mono<ResultContext<PdfOperationResponse>> splitPages(@RequestPart("file") FilePart file, ServerWebExchange exchange) {
+        return exchange.getMultipartData().flatMap(fields -> Mono.fromCallable(() -> withPdf(file, pdf -> {
             PdfUtil.PdfInfo info = PdfUtil.readInfo(pdf);
-            List<Integer> selectedPages = resolvePages(pages, exportAll, info.pageCount());
-            Path targetDir = resolveOutputDir(outputDir);
-            List<Path> outputs = PdfUtil.splitToSinglePageDocuments(pdf, targetDir,
-                    sourceBaseName(file), selectedPages);
+            List<Integer> selectedPages = resolvePages(value(exchange, fields, "pages", ""),
+                    enabled(exchange, fields, "exportAll", "true"), info.pageCount());
+            Path targetDir = resolveOutputDir(value(exchange, fields, "outputDir", ""));
+            List<Path> outputs = PdfUtil.splitToSinglePageDocuments(pdf, targetDir, sourceBaseName(file), selectedPages);
             return response(targetDir, outputs, selectedPages);
-        });
+        })).subscribeOn(Schedulers.boundedElastic()));
     }
 
-    /**
-     * 按上传顺序合并 PDF。
-     */
+    /** 按上传顺序合并 PDF。 */
     @PostMapping("/merge")
     @PreAuthorize("hasAnyAuthority('admin','pdf:handle')")
-    public ResultContext<PdfOperationResponse> merge(
-            @RequestParam("files") List<MultipartFile> files,
-            @RequestParam(value = "outputDir", defaultValue = "") String outputDir,
-            @RequestParam(value = "outputName", defaultValue = "merged") String outputName) {
-        if (files == null || files.isEmpty()) {
-            return ResultContext.fail("至少上传一个 PDF 文件");
-        }
-
-        List<Path> temporaryFiles = new ArrayList<>();
-        try {
-            for (MultipartFile file : files) {
-                validatePdf(file);
-                temporaryFiles.add(saveTemporary(file));
+    public Mono<ResultContext<PdfOperationResponse>> merge(@RequestPart("files") List<FilePart> files, ServerWebExchange exchange) {
+        return exchange.getMultipartData().flatMap(fields -> Mono.<ResultContext<PdfOperationResponse>>fromCallable(() -> {
+            if (files == null || files.isEmpty()) return ResultContext.fail("至少上传一个 PDF 文件");
+            List<Path> temporaryFiles = new ArrayList<>();
+            try {
+                long remaining = MAX_UPLOAD_BYTES;
+                for (FilePart file : files) {
+                    validatePdf(file);
+                    Path path = saveTemporary(file, remaining);
+                    temporaryFiles.add(path);
+                    remaining -= Files.size(path);
+                }
+                Path targetDir = resolveOutputDir(value(exchange, fields, "outputDir", ""));
+                Path output = targetDir.resolve(pdfFileName(value(exchange, fields, "outputName", "merged"), "merged"));
+                PdfUtil.mergeDocuments(temporaryFiles, output);
+                return ResultContext.success(response(targetDir, List.of(output), List.of()));
+            } catch (Exception e) {
+                log.error("PDF 合并失败", e);
+                return ResultContext.exception(e);
+            } finally {
+                temporaryFiles.forEach(PdfController::deleteQuietly);
             }
-            Path targetDir = resolveOutputDir(outputDir);
-            Path output = targetDir.resolve(pdfFileName(outputName, "merged"));
-            PdfUtil.mergeDocuments(temporaryFiles, output);
-            return ResultContext.success(response(targetDir, List.of(output), List.of()));
-        } catch (Exception e) {
-            log.error("PDF 合并失败", e);
-            return ResultContext.fail("PDF 合并失败: " + safeMessage(e));
-        } finally {
-            temporaryFiles.forEach(PdfController::deleteQuietly);
-        }
+        }).subscribeOn(Schedulers.boundedElastic()));
     }
 
-    private <T> ResultContext<T> withPdf(MultipartFile file, PdfTask<T> task) {
+    private static String value(ServerWebExchange exchange, MultiValueMap<String, Part> fields, String name, String fallback) {
+        String value = exchange.getRequest().getQueryParams().getFirst(name);
+        if (value == null && fields.getFirst(name) instanceof FormFieldPart field) value = field.value();
+        return value == null || value.isEmpty() ? fallback : value;
+    }
+
+    private static boolean enabled(ServerWebExchange exchange, MultiValueMap<String, Part> fields, String name, String fallback) {
+        return Boolean.TRUE.equals(org.springframework.core.convert.support.DefaultConversionService.getSharedInstance()
+                .convert(value(exchange, fields, name, fallback), Boolean.class));
+    }
+
+    private static final long MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+    private <T> ResultContext<T> withPdf(FilePart file, PdfTask<T> task) {
         Path temporaryFile = null;
         try {
             validatePdf(file);
-            temporaryFile = saveTemporary(file);
+            temporaryFile = saveTemporary(file, MAX_UPLOAD_BYTES);
             return ResultContext.success(task.apply(temporaryFile));
         } catch (Exception e) {
             log.error("PDF 处理失败", e);
@@ -156,19 +156,32 @@ public class PdfController {
         }
     }
 
-    private static void validatePdf(MultipartFile file) {
-        if (file == null || file.isEmpty()) {
+    private static void validatePdf(FilePart file) {
+        if (file == null) {
             throw new IllegalArgumentException("请选择 PDF 文件");
         }
-        String fileName = file.getOriginalFilename();
+        String fileName = file.filename();
         if (fileName == null || !fileName.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
             throw new IllegalArgumentException("仅支持 PDF 文件");
         }
     }
 
-    private static Path saveTemporary(MultipartFile file) throws IOException {
+    private static Path saveTemporary(FilePart file, long remaining) throws IOException {
         Path temporaryFile = Files.createTempFile("arte-pdf-", ".pdf");
-        file.transferTo(temporaryFile);
+        try (var input = DataBufferUtils.subscriberInputStream(file.content(), 1);
+             var output = Files.newOutputStream(temporaryFile)) {
+            byte[] buffer = new byte[8192];
+            long total = 0;
+            for (int count; (count = input.read(buffer)) != -1; ) {
+                total += count;
+                if (total > remaining) throw new IllegalArgumentException("PDF upload exceeds 10 MiB");
+                output.write(buffer, 0, count);
+            }
+            if (total == 0) throw new IllegalArgumentException("PDF file is empty");
+        } catch (IOException | RuntimeException failure) {
+            Files.deleteIfExists(temporaryFile);
+            throw failure;
+        }
         return temporaryFile;
     }
 
@@ -199,8 +212,8 @@ public class PdfController {
                 .toAbsolutePath().normalize();
     }
 
-    private static String sourceBaseName(MultipartFile file) {
-        String fileName = file.getOriginalFilename();
+    private static String sourceBaseName(FilePart file) {
+        String fileName = file.filename();
         if (fileName == null || fileName.isBlank()) {
             return "document";
         }

@@ -2,7 +2,17 @@ package com.arte.core.utils.crypto;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 class Sm2UtilForSmCryptoTest {
+
+    @Test
+    void acceptsFrontendCiphertextWhoseFirstCoordinateByteIs04() {
+        String ciphertext = "04c09d84fa9f9d60bba4ac1bf48e61995912b4469a6d5c98bc4a2730a899110d7b"
+                + "a7cf983d3985143630c84c0a8512db35a3f65081634d15e6ebae11f447299e65c9cbbbebd252713a445395923e36b5bd3f0015fb44fbf2f77c0dde19016bdcc714623ae5cf50ce69";
+        assertEquals("arte-test", Sm2UtilForSmCrypto.decryptForSmCrypto(ciphertext, "1"));
+        assertEquals("arte-test", Sm2UtilForSmCrypto.decryptForSmCrypto("04" + ciphertext, "1"));
+    }
 
     @Test
     public void testEncrypt() {

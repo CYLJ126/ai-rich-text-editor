@@ -17,7 +17,7 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -82,7 +82,7 @@ public class ModelResourceController {
      */
     @PostMapping("/createModelResource")
     public Mono<ResultContext<CommandReceipt<Resource>>> createModelResource(Authentication auth, @Valid @RequestBody CreateRequest request,
-                                                                             @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                             @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         ModelResourceCommands.Create command = new ModelResourceCommands.Create(meta(key, http), request.scope(), request.name(), request.modelKind());
         var result = queries == null ? executor.call(auth, actor -> PlatformHttpViews.receipt(models.create(actor, command),
                 value -> Resource.from(value).withActions(models.actions(actor, value.managementScope(), value.resource()))))
@@ -117,7 +117,7 @@ public class ModelResourceController {
      */
     @PostMapping("/associateModelResourceVersion")
     public Mono<ResultContext<CommandReceipt<Version>>> associateModelResourceVersion(Authentication auth, @Valid @RequestBody AssociateRequest request,
-                                                                                      @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                      @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         ModelResourceCommands.Associate command = new ModelResourceCommands.Associate(meta(key, http), request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()),
                 request.expectedVersion(), request.binding(), ModelPublication.Source.valueOf(request.source()), request.catalogRevision());
         var result = queries == null ? executor.call(auth, actor -> models.associate(actor, command)) : queries.associateLegacyModel(auth, command);
@@ -129,7 +129,7 @@ public class ModelResourceController {
      */
     @PostMapping("/disableModelResource")
     public Mono<ResultContext<CommandReceipt<Resource>>> disableModelResource(Authentication auth, @Valid @RequestBody DisableRequest request,
-                                                                              @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                              @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         ModelResourceCommands.Disable command = new ModelResourceCommands.Disable(meta(key, http), request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()), request.expectedVersion());
         var result = queries == null ? executor.call(auth, actor -> models.disable(actor, command)) : queries.disableModel(auth, command);
         return result.map(value -> ResultContext.success(PlatformHttpViews.receipt(value, Resource::from), ResultCodeEnum.SUCCESS, locale));
@@ -150,13 +150,13 @@ public class ModelResourceController {
      */
     @PostMapping("/updateModelAclScope")
     public Mono<ResultContext<CommandReceipt<AclScope>>> updateModelAclScope(Authentication auth, @Valid @RequestBody UpdateScopeRequest request,
-                                                                             @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                             @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         ModelAclMigrationService.Migrate command = new ModelAclMigrationService.Migrate(meta(key, http), request.scope(), AiEntitlement.Source.valueOf(request.source()), request.bindingSet(), request.expectedVersion());
         var result = queries == null ? executor.call(auth, actor -> migration.migrate(actor, command)) : queries.rejectLegacyAclUpdate(auth);
         return result.map(value -> ResultContext.success(PlatformHttpViews.receipt(value, AclScope::from), ResultCodeEnum.SUCCESS, locale));
     }
 
-    private static CommandMeta meta(String key, HttpServletRequest request) {
+    private static CommandMeta meta(String key, ServerWebExchange request) {
         return new CommandMeta(key, PlatformHttpContext.traceId(request));
     }
 }

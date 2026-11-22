@@ -19,7 +19,7 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -137,7 +137,7 @@ public class ModelDraftController {
      */
     @PostMapping("/saveModelDraft")
     public Mono<ResultContext<CommandReceipt<Draft>>> save(Authentication auth, @Valid @RequestBody SaveRequest request,
-                                                           @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                           @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         var scope = request.scope();
         var ref = ModelResourcePayload.ref(scope, request.resourceId());
         var command = meta(key, http);
@@ -153,7 +153,7 @@ public class ModelDraftController {
      */
     @PostMapping("/replaceModelCredential")
     public Mono<ResultContext<CommandReceipt<CredentialView>>> replace(Authentication auth, @Valid @RequestBody CredentialRequest request,
-                                                                       @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                       @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         var scope = request.scope();
         var ref = ModelResourcePayload.ref(scope, request.resourceId());
         var command = meta(key, http);
@@ -173,7 +173,7 @@ public class ModelDraftController {
      */
     @PostMapping("/revokeModelCredential")
     public Mono<ResultContext<CommandReceipt<CredentialView>>> revoke(Authentication auth, @Valid @RequestBody RevokeRequest request,
-                                                                      @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                      @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         var scope = request.scope();
         var ref = ModelResourcePayload.ref(scope, request.resourceId());
         var command = meta(key, http);
@@ -189,7 +189,7 @@ public class ModelDraftController {
      */
     @PostMapping("/validateModelDraft")
     public Mono<ResultContext<ValidationResponse>> validate(Authentication auth, @Valid @RequestBody ValidateRequest request,
-                                                            @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                            @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         var scope = request.scope();
         var ref = ModelResourcePayload.ref(scope, request.resourceId());
         var command = meta(key, http);
@@ -229,7 +229,7 @@ public class ModelDraftController {
                 : reactiveValidation.status(auth, scope, id, gateway);
     }
 
-    private static CommandMeta meta(String key, HttpServletRequest http) {
+    private static CommandMeta meta(String key, ServerWebExchange http) {
         return new CommandMeta(key, PlatformHttpContext.traceId(http));
     }
 

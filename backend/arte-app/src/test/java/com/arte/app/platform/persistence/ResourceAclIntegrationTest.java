@@ -2044,7 +2044,7 @@ class ResourceAclIntegrationTest {
             var organization = context.getBean(ArticleOrganizationService.class);
             var search = context.getBean(ArticleSearchService.class);
             var projection = context.getBean(ArticleProjectionService.class);
-            assertTrue(context.getBean(ArticleCapabilitiesController.class).capabilities().getData().capabilities().get("publicTags"));
+            assertTrue(context.getBean(ArticleCapabilitiesController.class).capabilities().block(java.time.Duration.ofSeconds(5)).getData().capabilities().get("publicTags"));
             String articleId = writing.create(alice, new ArticleContracts.Create(meta("public-tag-create-article"),
                     scope, null, "测试公共标签", articleDocument("公共标签检索正文"))).value().articleId();
             resource = new ResourceRef(scope.tenantId(), ARTICLE, articleId);

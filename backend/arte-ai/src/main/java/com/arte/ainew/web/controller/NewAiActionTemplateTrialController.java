@@ -14,7 +14,7 @@ import com.arte.core.pojo.platform.Scope;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -88,8 +88,8 @@ public class NewAiActionTemplateTrialController {
 
     @PostMapping("/prepareTemplateTrial")
     public Mono<ResultContext<ActionTemplateTrial.Comparison>> prepare(Authentication authentication, @Valid @RequestBody Prepare body,
-                                                                       HttpServletResponse response) {
-        response.setHeader("Cache-Control", "no-store");
+                                                                       ServerHttpResponse response) {
+        response.getHeaders().setCacheControl("no-store");
         var sample = samples.get(body.entryId(), body.sampleId());
         var intent = new PreparedActionService.Intent(body.entryId(), samples.reference(sample, "target"),
                 samples.reference(sample, "before"), samples.reference(sample, "after"), List.of(), Map.of(), body.instruction(),
@@ -116,8 +116,8 @@ public class NewAiActionTemplateTrialController {
     }
 
     @PostMapping("/templateTrialResult")
-    public Mono<ResultContext<ActionTemplateTrial.Result>> result(Authentication authentication, @Valid @RequestBody ResultQuery body, HttpServletResponse response) {
-        response.setHeader("Cache-Control", "no-store");
+    public Mono<ResultContext<ActionTemplateTrial.Result>> result(Authentication authentication, @Valid @RequestBody ResultQuery body, ServerHttpResponse response) {
+        response.getHeaders().setCacheControl("no-store");
         return contexts.read(authentication, scope(body.scope()), Set.of(AdmissionAuthorization.READ), READ_TIMEOUT, false,
                 current -> actions.templateTrialResult(body.invocationId(), current)).map(ResultContext::success);
     }

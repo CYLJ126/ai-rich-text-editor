@@ -515,7 +515,7 @@ public class ChatHttpIntegrationTest {
         assertEquals(0, count("arte_ai_invocation"));
         assertEquals(0, count("arte_ai_turn"));
         var handler = new ConversationExceptionHandler();
-        var servlet = new org.springframework.mock.web.MockHttpServletRequest("POST", SUBMIT);
+        var servlet = org.springframework.mock.web.server.MockServerWebExchange.from(org.springframework.mock.http.server.reactive.MockServerHttpRequest.post(SUBMIT));
         assertEquals(504, handler.handle(new org.springframework.web.context.request.async.AsyncRequestTimeoutException(),
                 servlet, Locale.ENGLISH).getStatusCode().value());
     }

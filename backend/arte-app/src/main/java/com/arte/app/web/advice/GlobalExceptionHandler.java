@@ -6,7 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.reactive.resource.NoResourceFoundException;
 
 import java.util.Locale;
 
@@ -44,7 +44,9 @@ public class GlobalExceptionHandler {
      * 兜底异常：未预期的系统错误，error 级别记录
      */
     @ExceptionHandler(Exception.class)
-    public ResultContext<Void> handleException(Exception e, Locale locale) {
+    public ResultContext<Void> handleException(Exception e, Locale locale) throws Exception {
+        if (e instanceof org.springframework.security.core.AuthenticationException
+                || e instanceof org.springframework.security.access.AccessDeniedException) throw e;
         log.error("系统异常: {}", e.getMessage(), e);
         return ResultContext.exception(e, locale);
     }

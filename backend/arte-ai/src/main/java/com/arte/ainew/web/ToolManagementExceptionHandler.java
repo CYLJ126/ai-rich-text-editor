@@ -9,7 +9,7 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.i18n.MessageUtils;
 import com.arte.core.pojo.ResultContext;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -19,9 +19,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
-import org.springframework.web.bind.MethodArgumentNotValidException;
-import org.springframework.web.bind.MissingRequestHeaderException;
-import org.springframework.web.bind.ServletRequestBindingException;
+import org.springframework.web.bind.support.WebExchangeBindException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -44,12 +42,18 @@ public class ToolManagementExceptionHandler {
     private static final Pattern FIELD_PATH = Pattern.compile("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*|\\[[0-9]{0,6}\\])*");
 
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<ResultContext<Void>> handle(Exception error, HttpServletRequest request, Locale locale) {
-        if (error instanceof MissingRequestHeaderException missing) {
-            return missingHeader(missing, request, locale);
+    public ResponseEntity<ResultContext<Void>> handle(Exception error, ServerWebExchange request, Locale locale) {
+        if (error instanceof org.springframework.web.bind.MissingRequestHeaderException missing) {
+            return missingHeader(missing.getHeaderName(), missing.isMissingAfterConversion(), error.getClass().getSimpleName(), request, locale);
         }
-        if (error instanceof MethodArgumentNotValidException invalid) {
-            return invalidFields(invalid, request, locale);
+        if (error instanceof org.springframework.web.server.MissingRequestValueException missing && "header".equals(missing.getLabel())) {
+            return missingHeader(missing.getName(), false, error.getClass().getSimpleName(), request, locale);
+        }
+        if (error instanceof WebExchangeBindException invalid) {
+            return invalidFields(invalid.getBindingResult(), invalid.getClass().getSimpleName(), request, locale);
+        }
+        if (error instanceof org.springframework.web.bind.MethodArgumentNotValidException invalid) {
+            return invalidFields(invalid.getBindingResult(), invalid.getClass().getSimpleName(), request, locale);
         }
         if (error instanceof DispatchSchedulingException scheduling) {
             boolean full = scheduling.reason() == DispatchSchedulingException.Reason.QUEUE_FULL;
@@ -73,7 +77,7 @@ public class ToolManagementExceptionHandler {
             code = admission.getResultCode();
             status = code == ResultCodeEnum.AI_NOT_FOUND ? HttpStatus.NOT_FOUND : code == ResultCodeEnum.AI_DEADLINE_EXCEEDED ? HttpStatus.GATEWAY_TIMEOUT : HttpStatus.CONFLICT;
         } else if (error instanceof HttpMessageNotReadableException
-                || error instanceof ServletRequestBindingException || error instanceof IllegalArgumentException) {
+                || error instanceof org.springframework.web.server.ServerWebInputException || error instanceof IllegalArgumentException) {
             code = ResultCodeEnum.AI_TOOL_INVALID_REQUEST;
             status = HttpStatus.BAD_REQUEST;
         } else if (error instanceof java.util.concurrent.TimeoutException) {
@@ -83,35 +87,34 @@ public class ToolManagementExceptionHandler {
             code = ResultCodeEnum.AI_TOOL_MANAGEMENT_UNAVAILABLE;
             status = HttpStatus.SERVICE_UNAVAILABLE;
         }
-        log.warn("AI_TOOL_HTTP rejected method={} path={} status={} code={} type={}", request.getMethod(), request.getRequestURI(), status.value(), code.getCode(), error.getClass().getSimpleName());
+        log.warn("AI_TOOL_HTTP rejected method={} path={} status={} code={} type={}", request.getRequest().getMethod(), request.getRequest().getPath().value(), status.value(), code.getCode(), error.getClass().getSimpleName());
         return ResponseEntity.status(status).body(ResultContext.fail(code, locale));
     }
 
     /**
      * Spring 在进入 Controller 前校验必填请求头；仅输出服务端声明的头名称，不记录请求值或异常原文。
      */
-    private ResponseEntity<ResultContext<Void>> missingHeader(MissingRequestHeaderException error, HttpServletRequest request, Locale locale) {
+    private ResponseEntity<ResultContext<Void>> missingHeader(String header, boolean converted, String type, ServerWebExchange request, Locale locale) {
         var code = ResultCodeEnum.AI_TOOL_INVALID_REQUEST;
-        boolean converted = error.isMissingAfterConversion();
         String reason = converted ? "INVALID_REQUEST_HEADER" : "MISSING_REQUEST_HEADER";
         String message = converted ? "result.ai.tool.invalidHeader" : "result.ai.tool.missingHeader";
         log.warn("AI_TOOL_HTTP rejected method={} path={} status=400 code={} type={} reason={} header={}",
-                request.getMethod(), request.getRequestURI(), code.getCode(), error.getClass().getSimpleName(), reason, error.getHeaderName());
-        var body = ResultContext.<Void>fail(code, locale).setDesc(MessageUtils.get(locale, message, error.getHeaderName()));
-        return ResponseEntity.badRequest().body(body);
+                request.getRequest().getMethod(), request.getRequest().getPath().value(), code.getCode(), type, reason, header);
+        return ResponseEntity.badRequest().body(ResultContext.<Void>fail(code, locale)
+                .setDesc(MessageUtils.get(locale, message, header)));
     }
 
     /**
      * 仅投影有界字段路径和固定约束原因；不读取 rejectedValue 或可能带业务原文的校验消息。
      */
-    private ResponseEntity<ResultContext<Void>> invalidFields(MethodArgumentNotValidException error, HttpServletRequest request, Locale locale) {
+    private ResponseEntity<ResultContext<Void>> invalidFields(org.springframework.validation.BindingResult binding, String type, ServerWebExchange request, Locale locale) {
         var code = ResultCodeEnum.AI_TOOL_INVALID_REQUEST;
-        var fields = error.getBindingResult().getFieldErrors().stream().map(this::invalidField).distinct()
+        var fields = binding.getFieldErrors().stream().map(this::invalidField).distinct()
                 .sorted(Comparator.comparing(InvalidField::field).thenComparing(InvalidField::rule)).limit(16).toList();
         if (fields.isEmpty()) fields = List.of(new InvalidField("$request", "INVALID"));
         String diagnostics = fields.stream().map(field -> field.field() + ":" + field.rule()).collect(Collectors.joining(", "));
         log.warn("AI_TOOL_HTTP rejected method={} path={} status=400 code={} type={} reason=INVALID_REQUEST_FIELDS fields=[{}]",
-                request.getMethod(), request.getRequestURI(), code.getCode(), error.getClass().getSimpleName(), diagnostics);
+                request.getRequest().getMethod(), request.getRequest().getPath().value(), code.getCode(), type, diagnostics);
         String details = fields.stream().map(field -> field.field() + " (" + MessageUtils.get(locale,
                 "result.ai.tool.field." + field.rule().toLowerCase(Locale.ROOT)) + ")").collect(Collectors.joining(", "));
         return ResponseEntity.badRequest().body(ResultContext.<Void>fail(code, locale)

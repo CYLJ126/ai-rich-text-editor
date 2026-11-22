@@ -9,20 +9,18 @@ import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.Scope;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
 import org.springframework.web.bind.annotation.*;
 
-import java.io.IOException;
 import java.util.Set;
 import java.util.UUID;
 
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
 import static com.arte.article.contract.ArticleErrorCode.CANVAS_PREVIEW_FAILED;
-import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 
 /**
  * 文章画布控制器
@@ -32,7 +30,6 @@ import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
  */
 @RestController
 @RequestMapping(HTTP_PREFIX + "/canvases")
-@PreAuthorize("isAuthenticated()")
 public class ArticleCanvasController {
 
     private static final int MAX_PREVIEW_BYTES = 8 * 1024 * 1024;
@@ -57,11 +54,13 @@ public class ArticleCanvasController {
         return handwritingEnabled;
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/get")
     public Mono<ResultContext<Detail>> get(Authentication authentication, @RequestBody Location location) {
         return queries.canvasDetail(authentication, location).map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/drafts/save")
     public Mono<ResultContext<?>> saveDraft(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody SaveDraft input) {
         return revisions.saveCanvasDraft(authentication, meta(key), input).map(ResultContext::success);
@@ -70,17 +69,20 @@ public class ArticleCanvasController {
     public record SourceValidation(Scope scope, String articleId, Branch branch, Source data) {
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/source/validate")
     public Mono<ResultContext<?>> validateSource(Authentication authentication, @RequestBody SourceValidation input) {
         return revisions.validateCanvasSource(authentication, new Target(input.scope(), input.articleId()), input.branch(), input.data())
                 .then(Mono.fromSupplier(ResultContext::success));
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/commit")
     public Mono<ResultContext<?>> commit(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody Commit input) {
         return revisions.commitCanvas(authentication, meta(key), input).map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/copy")
     public Mono<ResultContext<?>> copy(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestBody Copy input) {
         return revisions.copyCanvas(authentication, meta(key), input).map(ResultContext::success);
@@ -89,11 +91,13 @@ public class ArticleCanvasController {
     public record ReceiptRequest(Scope scope, String type, String key) {
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/receipts/get")
     public Mono<ResultContext<?>> receipt(Authentication authentication, @RequestBody ReceiptRequest input) {
         return queries.canvasReceipt(authentication, input.scope(), input.type(), input.key()).map(ResultContext::success);
     }
 
+    @PreAuthorize("isAuthenticated()")
     @GetMapping("/source")
     public Mono<ResponseEntity<byte[]>> source(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId,
                                          @RequestParam String articleId, @RequestParam long revisionNo,
@@ -108,6 +112,7 @@ public class ArticleCanvasController {
                 .map(file -> ArticleBinaryResponse.file(file, null, true));
     }
 
+    @PreAuthorize("isAuthenticated()")
     @GetMapping("/asset")
     public Mono<ResponseEntity<byte[]>> asset(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId,
                                         @RequestParam String articleId, @RequestParam long revisionNo,
@@ -120,6 +125,7 @@ public class ArticleCanvasController {
                 .map(file -> ArticleBinaryResponse.file(file, null, false));
     }
 
+    @PreAuthorize("isAuthenticated()")
     @GetMapping("/preview")
     public Mono<ResponseEntity<byte[]>> preview(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId,
                                           @RequestParam String articleId, @RequestParam long revisionNo,
@@ -135,16 +141,17 @@ public class ArticleCanvasController {
         });
     }
 
+    @PreAuthorize("isAuthenticated()")
     @PostMapping(path = "/previews/retry", consumes = "application/octet-stream")
     public Mono<ResultContext<?>> preview(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId,
                                     @RequestParam String articleId, @RequestParam long revisionNo,
                                     @RequestParam(required = false) String draftId, @RequestParam String nodeId,
                                     @RequestParam String canvasId, @RequestParam String canvasVersionId,
-                                    @RequestParam int page, @RequestParam String size, HttpServletRequest request) throws IOException {
-        byte[] png = request.getInputStream().readNBytes(MAX_PREVIEW_BYTES + 1);
-        if (png.length > MAX_PREVIEW_BYTES) throw new ArticleFailure(LIMIT_EXCEEDED);
-        return revisions.putCanvasPreview(authentication, location(tenantId, workspaceId, articleId, revisionNo, draftId, nodeId),
-                canvasId, canvasVersionId, page, size, png).then(Mono.fromSupplier(ResultContext::success));
+                                    @RequestParam int page, @RequestParam String size, ServerHttpRequest request) {
+        return ArticleBinaryResponse.read(request, MAX_PREVIEW_BYTES).flatMap(png ->
+                        revisions.putCanvasPreview(authentication, location(tenantId, workspaceId, articleId, revisionNo, draftId, nodeId),
+                                canvasId, canvasVersionId, page, size, png))
+                .then(Mono.fromSupplier(ResultContext::success));
     }
 
     private static Location location(String tenant, String workspace, String article, long revision, String draft, String node) {

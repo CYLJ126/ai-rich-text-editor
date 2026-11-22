@@ -8,9 +8,6 @@ import com.arte.core.exception.CommonException;
 import com.arte.core.pojo.IResult;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.ResultContext;
-import jakarta.servlet.ServletRequest;
-import jakarta.servlet.ServletResponse;
-import jakarta.servlet.http.Part;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
@@ -22,9 +19,11 @@ import org.slf4j.MDC;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import org.springframework.http.codec.multipart.FilePart;
+import org.springframework.http.codec.multipart.Part;
+import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.web.server.ServerWebExchange;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -157,11 +156,8 @@ public class WebAspect {
             return CharSequenceUtil.EMPTY;
         }
         try {
-            if (value instanceof MultipartFile file) {
-                return "MultipartFile{name=" + file.getName()
-                        + ", originalFilename=" + file.getOriginalFilename()
-                        + ", contentType=" + file.getContentType()
-                        + ", size=" + file.getSize() + "}";
+            if (value instanceof FilePart file) {
+                return "FilePart{name=" + file.name() + "}";
             }
             if (shouldIgnore(value)) {
                 return CharSequenceUtil.EMPTY;
@@ -192,11 +188,11 @@ public class WebAspect {
                 || value instanceof Reader
                 || value instanceof Writer
                 || value instanceof Resource
-                || value instanceof ServletRequest
-                || value instanceof ServletResponse
+                || value instanceof ServerHttpRequest
+                || value instanceof ServerHttpResponse
                 || value instanceof Part
-                || value instanceof ResponseBodyEmitter
-                || value instanceof StreamingResponseBody;
+                || value instanceof ServerWebExchange
+                || value instanceof org.reactivestreams.Publisher<?>;
     }
 
     private String className(Object value) {

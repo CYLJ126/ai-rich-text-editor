@@ -22,7 +22,7 @@ import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -161,7 +161,7 @@ public class WorkspaceAiConfigurationController {
     @PostMapping("/updateEgressPolicy")
     public Mono<ResultContext<CommandReceipt<EgressPolicyView>>> updateEgressPolicy(
             Authentication auth, @Valid @RequestBody UpdateEgressPolicyRequest request,
-            @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+            @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         return reactiveConfig == null ? call(auth, locale, actor -> service.updateEgressPolicy(actor, meta, request.expectedVersion(), request.origins()))
                 : reactiveConfig.updateEgress(auth, meta, request.expectedVersion(), request.origins())
@@ -184,7 +184,7 @@ public class WorkspaceAiConfigurationController {
 
     @PostMapping("/prepareConfiguration")
     public Mono<ResultContext<CommandReceipt<WorkspaceView>>> prepare(Authentication auth, @Valid @RequestBody PrepareRequest request,
-                                                                      @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                      @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         return reactiveGovernance == null ? call(auth, locale, actor -> governance.prepare(actor, meta,
                 request.scope(), request.expectedWorkspaceVersion(), request.expectedTemplateVersion()))
@@ -194,7 +194,7 @@ public class WorkspaceAiConfigurationController {
 
     @PostMapping("/updateConfiguration")
     public Mono<ResultContext<CommandReceipt<WorkspaceView>>> update(Authentication auth, @Valid @RequestBody UpdateRequest request,
-                                                                     @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                     @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         var selections = request.models().stream().map(model -> new ModelSelection(model.resourceId(), model.binding())).toList();
         return reactiveGovernance == null ? call(auth, locale, actor -> governance.update(actor, meta, request.scope(),
@@ -225,7 +225,7 @@ public class WorkspaceAiConfigurationController {
 
     @PostMapping("/updateBudgetRules")
     public Mono<ResultContext<CommandReceipt<BudgetRulesView>>> updateBudgetRules(Authentication auth, @Valid @RequestBody RulesRequest request,
-                                                                                  @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                  @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         var rules = request.rules().stream().map(DefaultRateCap::preset).toList();
         return reactiveGovernance == null ? call(auth, locale, actor -> governance.updateRules(actor, meta, request.scope(),
@@ -246,7 +246,7 @@ public class WorkspaceAiConfigurationController {
     @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
     public Mono<ResultContext<CommandReceipt<AiCatalogPayload.View>>> initializeCatalog(Authentication auth,
                                                                                         @RequestHeader("Idempotency-Key") String key,
-                                                                                        HttpServletRequest http, Locale locale) {
+                                                                                        ServerWebExchange http, Locale locale) {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         return reactiveConfig == null ? call(auth, locale, actor -> AiCatalogPayload.View.receipt(service.initializeCatalog(actor, meta)))
                 : reactiveConfig.initializeCatalog(auth, meta).map(AiCatalogPayload.View::receipt)
@@ -287,7 +287,7 @@ public class WorkspaceAiConfigurationController {
     public Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> publishConnection(Authentication auth,
                                                                                            @Valid @RequestBody ConnectionRequest request,
                                                                                            @RequestHeader("Idempotency-Key") String key,
-                                                                                           HttpServletRequest http, Locale locale) {
+                                                                                           ServerWebExchange http, Locale locale) {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         var settings = request.settings().settings();
         return reactiveConfig == null ? call(auth, locale, actor -> AiConnectionPayload.View.receipt(service.publishConnection(actor, meta,
@@ -299,7 +299,7 @@ public class WorkspaceAiConfigurationController {
     @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
     public Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> connectionState(Authentication auth,
                                                                                          @Valid @RequestBody ConnectionStateRequest request,
-                                                                                         @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                         @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         return reactiveConfig == null ? call(auth, locale, actor -> AiConnectionPayload.View.receipt(service.setConnectionEnabled(actor, meta,
                 request.expectedVersion(), request.id(), request.enabled()), service.allowedConnectionOrigins()))
@@ -332,7 +332,7 @@ public class WorkspaceAiConfigurationController {
     public Mono<ResultContext<CommandReceipt<AiCatalogPayload.View>>> updateDefaultAiPolicy(Authentication auth,
                                                                                             @Valid @RequestBody DefaultPolicyRequest request,
                                                                                             @RequestHeader("Idempotency-Key") String key,
-                                                                                            HttpServletRequest http,
+                                                                                            ServerWebExchange http,
                                                                                             Locale locale) {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         var caps = request.rateCaps().stream().map(DefaultRateCap::preset).toList();
@@ -374,7 +374,7 @@ public class WorkspaceAiConfigurationController {
     public Mono<ResultContext<CommandReceipt<AiModelPlanPayload.View>>> publishModelPlan(Authentication auth,
                                                                                          @Valid @RequestBody ModelPlanRequest request,
                                                                                          @RequestHeader("Idempotency-Key") String key,
-                                                                                         HttpServletRequest http,
+                                                                                         ServerWebExchange http,
                                                                                          Locale locale) {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         var settings = request.settings().settings();

@@ -17,7 +17,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.reactive.resource.NoResourceFoundException;
 
 import java.util.Locale;
 
@@ -39,9 +39,12 @@ class GlobalExceptionHandlerTest {
         messages.setDefaultEncoding("UTF-8");
         messages.setFallbackToSystemLocale(false);
         MessageUtils.setMessageSource(messages);
+        var locales = new org.springframework.web.servlet.i18n.AcceptHeaderLocaleResolver();
+        locales.setDefaultLocale(I18nConfig.DEFAULT_LOCALE);
+        locales.setSupportedLocales(java.util.List.of(Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.US));
         mvc = MockMvcBuilders.standaloneSetup(new FailingController())
                 .setControllerAdvice(new GlobalExceptionHandler())
-                .setLocaleResolver(new I18nConfig().localeResolver())
+                .setLocaleResolver(locales)
                 .setMessageConverters(new JacksonJsonHttpMessageConverter(
                         SerializerFactory.buildJsonMapperWithoutTypeProperty()))
                 .build();
@@ -103,7 +106,7 @@ class GlobalExceptionHandlerTest {
 
         @PostMapping("/missing")
         public void missing() throws NoResourceFoundException {
-            throw new NoResourceFoundException(HttpMethod.POST, "/missing", "missing");
+            throw new NoResourceFoundException(java.net.URI.create("/missing"), "missing");
         }
     }
 }

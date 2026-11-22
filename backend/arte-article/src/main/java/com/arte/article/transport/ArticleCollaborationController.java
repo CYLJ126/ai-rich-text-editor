@@ -13,8 +13,10 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.Scope;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import reactor.core.publisher.Flux;
+
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -30,8 +32,6 @@ import java.util.UUID;
 
 import static com.arte.article.contract.ArticleCollaboration.*;
 import static com.arte.article.contract.ArticleContracts.HTTP_PREFIX;
-import static com.arte.article.contract.ArticleErrorCode.INVALID_DOCUMENT;
-import static com.arte.article.contract.ArticleErrorCode.LIMIT_EXCEEDED;
 
 /**
  * 提供文章批注、附件、回收站和发布管理接口。
@@ -290,9 +290,17 @@ public class ArticleCollaborationController {
     /** 上传字节并确认附件元数据。 */
     @PostMapping(path = "/attachments/completeUpload", consumes = "application/octet-stream")
     public Mono<ResultContext<?>> completeUpload(Authentication authentication, @RequestHeader("Idempotency-Key") String key, @RequestParam String tenantId,
-                                                 @RequestParam String workspaceId, @RequestParam String id, HttpServletRequest request) throws IOException {
-        return revisions.completeAttachment(authentication, meta(key), new Scope(tenantId, workspaceId), id,
-                request.getInputStream(), request.getContentLengthLong()).map(ResultContext::success);
+                                                 @RequestParam String workspaceId, @RequestParam String id, ServerHttpRequest request) {
+        return Mono.using(() -> DataBufferUtils.subscriberInputStream(request.getBody(), 1),
+                input -> revisions.completeAttachment(authentication, meta(key), new Scope(tenantId, workspaceId), id, input,
+                        request.getHeaders().getContentLength()).map(ResultContext::success),
+                input -> {
+                    try {
+                        input.close();
+                    } catch (IOException failure) {
+                        throw new java.io.UncheckedIOException(failure);
+                    }
+                });
     }
 
     /** 从经校验的远程地址导入图片。 */
@@ -324,32 +332,21 @@ public class ArticleCollaborationController {
 
     /** 按正文引用读取授权附件。 */
     @GetMapping("/attachments/read")
-    public void attachment(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId, @RequestParam String id,
-                           @RequestParam(required = false) String articleId, @RequestParam(required = false) Long revision,
-                           @RequestParam(required = false) String draftId, @RequestHeader(name = "Range", required = false) String range,
-                           HttpServletResponse response) throws IOException {
-        Scope scope = new Scope(tenantId, workspaceId);
-        var authorized = java.util.Objects.requireNonNull(
-                queries.attachmentDownload(authentication, scope, id, articleId, revision, draftId).block());
-        // 现有 Servlet 写出由连接线程消费数据库数据流，关闭流会取消未读分片。
-        var file = new ArticleAttachmentService.Download(authorized.name(), authorized.mediaType(), authorized.size(), (offset, length, output) -> {
-            try (var chunks = authorized.bytes().apply(offset, length).toStream(1)) {
-                var iterator = chunks.iterator();
-                while (iterator.hasNext()) {
-                    output.write(iterator.next());
-                    output.flush();
-                }
-            }
-        });
-        ArticleBinaryResponse.write(file, range, ArticleAttachmentService.DOWNLOAD_MEDIA_TYPE.equals(file.mediaType()), response);
+    public Mono<ResponseEntity<Flux<byte[]>>> attachment(Authentication authentication, @RequestParam String tenantId,
+                           @RequestParam String workspaceId, @RequestParam String id, @RequestParam(required = false) String articleId,
+                           @RequestParam(required = false) Long revision, @RequestParam(required = false) String draftId,
+                           @RequestHeader(name = "Range", required = false) String range) {
+        return queries.attachmentDownload(authentication, new Scope(tenantId, workspaceId), id, articleId, revision, draftId)
+                .map(file -> ArticleBinaryResponse.download(file, range, ArticleAttachmentService.DOWNLOAD_MEDIA_TYPE.equals(file.mediaType())));
     }
 
     /** 预览导入内容及格式提示。 */
     @PostMapping(path = "/imports/preview", consumes = "application/octet-stream")
     public Mono<ResultContext<?>> importPreview(Authentication authentication, @RequestParam String tenantId, @RequestParam String workspaceId,
-                                                @RequestParam ExportFormat format, HttpServletRequest request) {
-        return revisions.previewImport(authentication, new Scope(tenantId, workspaceId), format,
-                read(request, ArticleFileExchangeService.MAX_BYTES)).map(ResultContext::success);
+                                                @RequestParam ExportFormat format, ServerHttpRequest request) {
+        return ArticleBinaryResponse.read(request, ArticleFileExchangeService.MAX_BYTES)
+                .flatMap(bytes -> revisions.previewImport(authentication, new Scope(tenantId, workspaceId), format, bytes))
+                .map(ResultContext::success);
     }
 
     /** 核对预览摘要并将导入内容保存为文章。 */
@@ -358,26 +355,27 @@ public class ArticleCollaborationController {
                                          @RequestParam String tenantId,
                                          @RequestParam String workspaceId, @RequestParam ExportFormat format, @RequestParam String digest,
                                          @RequestHeader("Article-Title") String encodedTitle, @RequestParam(required = false) String folderId,
-                                         @RequestParam(required = false) String sharingConfirmation, HttpServletRequest request) {
-        byte[] bytes = read(request, ArticleFileExchangeService.MAX_BYTES);
+                                         @RequestParam(required = false) String sharingConfirmation, ServerHttpRequest request) {
         String title = java.net.URLDecoder.decode(encodedTitle, java.nio.charset.StandardCharsets.UTF_8);
-        return revisions.importArticle(authentication, meta(key), new Scope(tenantId, workspaceId), format, bytes,
-                digest, title, folderId, sharingConfirmation).map(ResultContext::success);
+        return ArticleBinaryResponse.read(request, ArticleFileExchangeService.MAX_BYTES)
+                .flatMap(bytes -> revisions.importArticle(authentication, meta(key), new Scope(tenantId, workspaceId), format, bytes,
+                        digest, title, folderId, sharingConfirmation)).map(ResultContext::success);
     }
 
     @PostMapping(path = "/imports/markdown-archive/preview", consumes = "application/octet-stream")
     public Mono<ResultContext<?>> previewMarkdownArchive(Authentication authentication, @RequestParam String tenantId,
-                                                          @RequestParam String workspaceId, HttpServletRequest request) {
-        return revisions.previewMarkdownArchive(authentication, new Scope(tenantId, workspaceId),
-                read(request, ArticleFileExchangeService.MAX_BYTES)).map(ResultContext::success);
+                                                          @RequestParam String workspaceId, ServerHttpRequest request) {
+        return ArticleBinaryResponse.read(request, ArticleFileExchangeService.MAX_BYTES)
+                .flatMap(bytes -> revisions.previewMarkdownArchive(authentication, new Scope(tenantId, workspaceId), bytes))
+                .map(ResultContext::success);
     }
 
     @PostMapping(path = "/imports/markdown-archive/commit", consumes = "application/octet-stream")
     public Mono<ResultContext<?>> importMarkdownArchive(Authentication authentication, @RequestHeader("Idempotency-Key") String key,
                                                          @RequestParam String tenantId, @RequestParam String workspaceId,
-                                                         @RequestParam String digest, HttpServletRequest request) {
-        byte[] bytes = read(request, ArticleFileExchangeService.MAX_BYTES);
-        return revisions.importMarkdownArchive(authentication, meta(key), new Scope(tenantId, workspaceId), bytes, digest)
+                                                         @RequestParam String digest, ServerHttpRequest request) {
+        return ArticleBinaryResponse.read(request, ArticleFileExchangeService.MAX_BYTES)
+                .flatMap(bytes -> revisions.importMarkdownArchive(authentication, meta(key), new Scope(tenantId, workspaceId), bytes, digest))
                 .map(ResultContext::success);
     }
 
@@ -508,20 +506,5 @@ public class ArticleCollaborationController {
 
     private static <T> List<T> list(List<T> items) {
         return items == null ? List.of() : items;
-    }
-
-    private static byte[] read(HttpServletRequest request, int limit) {
-        if (request.getContentLengthLong() > limit) {
-            throw new ArticleFailure(LIMIT_EXCEEDED);
-        }
-        try {
-            byte[] bytes = request.getInputStream().readNBytes(limit + 1);
-            if (bytes.length > limit) {
-                throw new ArticleFailure(LIMIT_EXCEEDED);
-            }
-            return bytes;
-        } catch (IOException exception) {
-            throw new ArticleFailure(INVALID_DOCUMENT);
-        }
     }
 }

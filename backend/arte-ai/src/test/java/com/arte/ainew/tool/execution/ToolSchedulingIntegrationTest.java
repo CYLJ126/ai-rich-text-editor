@@ -503,7 +503,7 @@ public class ToolSchedulingIntegrationTest {
     @Test
     public void fullQueueMapsTo429WithRetryAfterAndUnavailableMapsTo503() throws Exception {
         var handler = new com.arte.ainew.web.ConversationExceptionHandler();
-        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        var request = org.springframework.mock.web.server.MockServerWebExchange.from(org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/ai-new/tool/schedule"));
         var full = handler.handle(new DispatchSchedulingException(DispatchSchedulingException.Reason.QUEUE_FULL), request, Locale.SIMPLIFIED_CHINESE);
         assertEquals(429, full.getStatusCode().value());
         assertEquals("5", full.getHeaders().getFirst("Retry-After"));

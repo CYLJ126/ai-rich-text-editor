@@ -12,7 +12,7 @@ import com.arte.core.pojo.workspace.ClosurePreview;
 import com.arte.core.pojo.workspace.ClosureView;
 import com.arte.core.pojo.workspace.WorkspaceCommands;
 import com.arte.core.pojo.workspace.WorkspaceViews;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -64,7 +64,7 @@ public class WorkspaceLifecycleController {
 
     @PostMapping("/archiveWorkspace")
     public Mono<ResultContext<CommandReceipt<WorkspaceViews.WorkspaceView>>> archive(Authentication auth, @Valid @RequestBody Change request,
-                                                                                     @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                     @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         return writes.archive(auth, new WorkspaceCommands.ChangeWorkspaceState(
                         new CommandMeta(key, PlatformHttpContext.traceId(http)), request.scope(), request.expectedWorkspaceVersion(), request.reason()))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
@@ -72,7 +72,7 @@ public class WorkspaceLifecycleController {
 
     @PostMapping("/unarchiveWorkspace")
     public Mono<ResultContext<CommandReceipt<WorkspaceViews.WorkspaceView>>> unarchive(Authentication auth, @Valid @RequestBody Change request,
-                                                                                       @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                       @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         return writes.unarchive(auth, new WorkspaceCommands.ChangeWorkspaceState(
                         new CommandMeta(key, PlatformHttpContext.traceId(http)), request.scope(), request.expectedWorkspaceVersion(), request.reason()))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
@@ -85,7 +85,7 @@ public class WorkspaceLifecycleController {
 
     @PostMapping("/closeWorkspace")
     public Mono<org.springframework.http.ResponseEntity<ResultContext<CommandReceipt<ClosureView>>>> close(Authentication auth, @Valid @RequestBody Change request,
-                                                                                                           @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                                                           @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         return closures.close(auth, new WorkspaceCommands.CloseWorkspace(new CommandMeta(key, PlatformHttpContext.traceId(http)),
                         request.scope(), request.expectedWorkspaceVersion(), request.reason()))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale))

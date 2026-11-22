@@ -11,7 +11,7 @@ import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.tag.ResourceTags.*;
 import com.arte.core.utils.platform.PlatformChecks;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -68,21 +68,21 @@ public class ResourceTagController {
 
     @PostMapping("/tree/create")
     public Mono<ResultContext<CommandReceipt<Node>>> create(Authentication auth, @Valid @RequestBody Create request,
-                                                            @RequestHeader("Idempotency-Key") String key, HttpServletRequest http) {
+                                                            @RequestHeader("Idempotency-Key") String key, ServerWebExchange http) {
         var meta = meta(key, http);
         return commands.create(auth, request.scope(), request.parentId(), request.name(), meta).map(ResultContext::success);
     }
 
     @PostMapping("/tree/rename")
     public Mono<ResultContext<CommandReceipt<Node>>> rename(Authentication auth, @Valid @RequestBody Rename request,
-                                                            @RequestHeader("Idempotency-Key") String key, HttpServletRequest http) {
+                                                            @RequestHeader("Idempotency-Key") String key, ServerWebExchange http) {
         var meta = meta(key, http);
         return commands.rename(auth, request.scope(), request.tagId(), request.name(), request.expectedVersion(), meta).map(ResultContext::success);
     }
 
     @PostMapping("/tree/move")
     public Mono<ResultContext<CommandReceipt<Node>>> move(Authentication auth, @Valid @RequestBody MoveRequest request,
-                                                          @RequestHeader("Idempotency-Key") String key, HttpServletRequest http) {
+                                                          @RequestHeader("Idempotency-Key") String key, ServerWebExchange http) {
         var meta = meta(key, http);
         var command = new Move(request.tagId(), request.expectedVersion(), request.targetParentId(),
                 request.placement(), request.siblingId(), request.expectedSiblingVersion());
@@ -91,14 +91,14 @@ public class ResourceTagController {
 
     @PostMapping("/tree/archive")
     public Mono<ResultContext<CommandReceipt<Node>>> archive(Authentication auth, @Valid @RequestBody Archive request,
-                                                             @RequestHeader("Idempotency-Key") String key, HttpServletRequest http) {
+                                                             @RequestHeader("Idempotency-Key") String key, ServerWebExchange http) {
         var meta = meta(key, http);
         return commands.archive(auth, request.scope(), request.tagId(), request.expectedVersion(), meta).map(ResultContext::success);
     }
 
     @PostMapping("/tree/restore")
     public Mono<ResultContext<CommandReceipt<Node>>> restore(Authentication auth, @Valid @RequestBody Restore request,
-                                                             @RequestHeader("Idempotency-Key") String key, HttpServletRequest http) {
+                                                             @RequestHeader("Idempotency-Key") String key, ServerWebExchange http) {
         var meta = meta(key, http);
         return commands.restore(auth, request.scope(), request.tagId(), request.targetParentId(), request.expectedVersion(), meta)
                 .map(ResultContext::success);
@@ -111,7 +111,7 @@ public class ResourceTagController {
 
     @PostMapping("/bindings/set")
     public Mono<ResultContext<CommandReceipt<Bindings>>> bind(Authentication auth, @Valid @RequestBody Bind request,
-                                                              @RequestHeader("Idempotency-Key") String key, HttpServletRequest http) {
+                                                              @RequestHeader("Idempotency-Key") String key, ServerWebExchange http) {
         var meta = meta(key, http);
         var target = new Target(request.scope(), request.resource());
         return articleTags.set(auth, target, request.tagIds(), request.expectedResourceVersion(), meta).map(ResultContext::success);
@@ -126,7 +126,7 @@ public class ResourceTagController {
         return value == null ? new PageQuery(1, 20) : value;
     }
 
-    private static CommandMeta meta(String key, HttpServletRequest http) {
+    private static CommandMeta meta(String key, ServerWebExchange http) {
         PlatformChecks.id(key, "Idempotency-Key");
         return new CommandMeta(key, PlatformHttpContext.traceId(http));
     }

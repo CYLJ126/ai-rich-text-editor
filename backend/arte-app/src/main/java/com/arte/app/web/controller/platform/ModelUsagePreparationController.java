@@ -10,7 +10,7 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -56,7 +56,7 @@ public class ModelUsagePreparationController {
 
     @PostMapping("/prepareModelUsage")
     public Mono<ResultContext<CommandReceipt<ModelUsagePreparation>>> prepare(Authentication auth, @Valid @RequestBody Request request,
-                                                                              @RequestHeader("Idempotency-Key") String key, HttpServletRequest http, Locale locale) {
+                                                                              @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         CommandMeta meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
         return reactive.prepare(auth, meta, request.scope(), ref, request.binding())
