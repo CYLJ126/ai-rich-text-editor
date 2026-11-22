@@ -73,8 +73,10 @@ MISSING／CONFIGURED／REVOKED、版本和本人维护标记；撤销清除当�
 arte.ai-new-model-management.enabled=true
 ```
 
-同时需要公共身份、持久化、空间及 AI enabled。通过环境变量／密钥管理系统注入 ARTE_MODEL_CREDENTIAL_KEY，值是 Base64 编码的 16
-字节随机 SM4 密钥，默认 keyId=primary。 密钥不要写入仓库、命令行参数或普通日志。显式开启但密钥环无效时启动失败；默认关闭不需要密钥或新表。
+同时需要公共身份、持久化、空间及 AI enabled。部署时通过环境变量／密钥管理系统注入 `ARTE_MODEL_CREDENTIAL_KEY`，值是 Base64
+编码的 16 字节 SM4 密钥，默认 keyId=primary。 本地开发也可在 Git 忽略的 `backend/profile/app.properties` 中设置
+`arte.ai-new-model-management.encryption-keys.primary`，然后重新构建。Maven 会把该值打包进本地制品，运行环境的
+`ARTE_MODEL_CREDENTIAL_KEY` 优先。显式开启但密钥环无效时启动失败；默认关闭不需要密钥或新表。
 
 可通过外部 Spring 配置设置 `arte.ai-new-model-management.encryption-keys.<id>`、`active-key-id`、`fingerprint-key-id`。
 默认环境映射 ARTE_MODEL_ACTIVE_KEY_ID／ARTE_MODEL_FINGERPRINT_KEY_ID 均为 primary。轮换加密密钥时保留旧解密密钥及原

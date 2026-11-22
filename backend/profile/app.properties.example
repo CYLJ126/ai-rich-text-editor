@@ -5,8 +5,10 @@ spring.webflux.base-path=/arte
 redis.singleServerConfig.address=redis://127.0.0.1:6379
 redis.singleServerConfig.password=
 # ======================== 应用数据库连接池配置 ========================
-# 启动进程环境必须提供 ARTE_DB_R2DBC_URL、ARTE_DB_USERNAME 和 ARTE_DB_PASSWORD。
-# ARTE_DB_R2DBC_URL=r2dbc:mysql://host:3306/arte?sslMode=VERIFY_IDENTITY&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true
+# Maven dev 构建时载入。启动时 ARTE_DB_R2DBC_URL、ARTE_DB_USERNAME 和 ARTE_DB_PASSWORD 可覆盖。
+spring.r2dbc.url=r2dbc:mysql://127.0.0.1:3306/arte?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true
+spring.r2dbc.username=
+spring.r2dbc.password=
 # ======================== Elasticsearch 配置 ========================
 elasticsearch.uris=your-elasticsearch-uris-here
 elasticsearch.username=your-elasticsearch-username-here
@@ -218,7 +220,8 @@ arte.ai-new-model-management.enabled=true
 arte.ai-new-model-publication.enabled=true
 # 安装 arte-ai-model-sharing-ddl-mysql.sql 并升级全部节点后，才可开启租户模型。
 arte.ai-new-model-sharing.enabled=true
-# 环境变量中还要添加（用 Sm4Util.generateKeyBase64 生成 KEY）：ARTE_MODEL_CREDENTIAL_KEY=bxxedw/TnSnR9422ANDwlw==
+# 本地填入已有的 16 字节 SM4 密钥（Base64），或由启动环境的 ARTE_MODEL_CREDENTIAL_KEY 提供。
+arte.ai-new-model-management.encryption-keys.primary=
 
 
 # AC11 第二批：先执行 arte-article-ac11-b2-canvas-ddl-mysql.sql，再分别开放白板和画布 AI。
