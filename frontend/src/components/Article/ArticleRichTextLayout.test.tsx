@@ -1506,6 +1506,50 @@ describe('原版文章内容页', () => {
     expect(targetBlock?.querySelector('.language-bash .hljs-built_in')).toHaveTextContent('return');
   });
 
+  it.each([
+    {label: '默认设置', preference: null, expectedColors: ['#dd2233', '#0066cc']},
+    {label: '关闭包含颜色', preference: '[]', expectedColors: []},
+  ])('富文本粘贴按$label处理字体颜色', async ({preference, expectedColors}) => {
+    const key = 'paste-style-on-paste';
+    const previous = localStorage.getItem(key);
+    if (preference === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, preference);
+
+    const source = new Editor({
+      extensions: articleV1Extensions(true),
+      content: {
+        type: 'doc', content: [{
+          type: 'paragraph', content: [
+            {type: 'text', text: '红色文字', marks: [{type: 'textStyle', attrs: {color: '#dd2233', fontSize: '24px'}}]},
+            {type: 'text', text: '蓝色文字', marks: [{type: 'textStyle', attrs: {color: '#0066cc'}}]},
+          ]
+        }]
+      },
+    });
+    try {
+      source.commands.selectAll();
+      const {dom, text} = source.view.serializeForClipboard(source.state.selection.content());
+      const clipboard: Record<string, string> = {'text/html': dom.innerHTML, 'text/plain': text};
+      openArticle();
+      const area = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement;
+      fireEvent.paste(area, {
+        clipboardData: {
+          files: [],
+          getData: (format: string) => clipboard[format] ?? '',
+        }
+      });
+      expect(area).toHaveTextContent('红色文字蓝色文字');
+      const colors = [...area.querySelectorAll<HTMLElement>('span[style]')]
+        .map(span => span.style.color).filter(Boolean);
+      expect(colors).toEqual(expectedColors);
+      expect(area.querySelector('span[style*="font-size"]')).toBeNull();
+    } finally {
+      source.destroy();
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  });
+
   it.each(['同工作空间', '跨工作空间', '跨工作空间被拒绝'] as const)('%s时复制粘贴私有媒体和附件', async outcome => {
     const source = {tenantId: 'team', workspaceId: outcome === '同工作空间' ? 'writing' : 'source-space'};
     const from = new Editor({

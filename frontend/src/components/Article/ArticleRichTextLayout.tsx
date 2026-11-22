@@ -151,7 +151,7 @@ export function ArticleRichTextLayout({
     return Number.isFinite(saved) && saved >= 0 ? Math.min(saved, maxArticleWidth) : defaultArticleWidth;
   });
   const [background, setBackground] = useState(() => readPreference('richText-editor-style', {backgroundColor: ''}));
-  const [pasteStyles, setPasteStyles] = useState<string[]>(() => readPreference('paste-style-on-paste', []));
+  const [pasteStyles, setPasteStyles] = useState<string[]>(() => readPreference('paste-style-on-paste', ['color']));
   const [splitSizes, setSplitSizes] = useState<(number | string)[]>(['50%', '50%']);
   const {insertTableModal, handleOpenInsertModal} = useInsertTable(editorRef);
   const aiTools: ToolbarButtonItem | undefined = quickTasks?.length && onQuickTask ? {
