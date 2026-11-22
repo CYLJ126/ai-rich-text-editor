@@ -23,11 +23,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.security.core.Authentication;
+import org.springframework.test.web.reactive.server.EntityExchangeResult;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Mono;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
@@ -41,11 +41,9 @@ import java.util.Locale;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * 真实 MVC 参数绑定、响应序列化、认证上下文与隔离数据库分页；不调用外部模型。
+ * 真实 WebFlux 参数绑定、响应序列化、认证上下文与隔离数据库分页；不调用外部模型。
  */
 public class ConversationHttpIntegrationTest {
     private static final String ROOT = "/ai-new/conversation/";
@@ -54,7 +52,10 @@ public class ConversationHttpIntegrationTest {
     private JdbcTemplate jdbc;
     private Scheduler scheduler;
     private AdmissionFixture fixture;
-    private MockMvc mvc;
+    private WebTestClient http;
+    private volatile Authentication authentication;
+    private volatile ServerWebExchange lastExchange;
+    private boolean clearAfterRequestCapture;
     private LocalValidatorFactoryBean validator;
 
     @BeforeEach
@@ -68,41 +69,38 @@ public class ConversationHttpIntegrationTest {
         var controller = new NewAiConversationController(fixture.conversations, new ConversationHttpContext(new NewAiHttpContext(fixture.factory, fixture.properties.deployment()), fixture.properties.deployment()));
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
-        mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ConversationExceptionHandler())
-                .setValidator(validator).setAsyncRequestTimeout(10000)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
+        http = WebTestClient.bindToController(controller).controllerAdvice(new ConversationExceptionHandler())
+                .validator(validator).webFilter((exchange, chain) -> {
+                    Authentication captured = authentication;
+                    if (clearAfterRequestCapture) authentication = null;
+                    lastExchange = exchange;
+                    return chain.filter(exchange.mutate().principal(Mono.justOrEmpty(captured)).build());
+                }).configureClient().responseTimeout(java.time.Duration.ofSeconds(10)).build();
         login("alice");
     }
 
     @AfterEach
     public void cleanup() {
-        SecurityContextHolder.clearContext();
+        authentication = null;
         validator.close();
         jdbc.execute("DROP ALL OBJECTS");
         scheduler.dispose();
     }
 
     private void login(String name) {
-        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of()));
+        authentication = UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of());
     }
 
-    private MvcResult send(MockHttpServletRequestBuilder request, int status) throws Exception {
-        var result = mvc.perform(request.contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en")).andReturn();
-        if (result.getRequest().isAsyncStarted()) {
-            result.getAsyncResult(5000);
-            result = mvc.perform(asyncDispatch(result)).andReturn();
-        }
-        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        return result;
+    private WebTestClient.RequestBodySpec post(String path) {
+        return http.post().uri(path).contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en");
     }
 
-    private JsonNode body(MvcResult result) throws Exception {
-        return json.readTree(result.getResponse().getContentAsString());
+    private EntityExchangeResult<byte[]> send(WebTestClient.RequestHeadersSpec<?> request, int status) {
+        return request.exchange().expectStatus().isEqualTo(status).expectBody().returnResult();
+    }
+
+    private JsonNode body(EntityExchangeResult<byte[]> result) {
+        return json.readTree(result.getResponseBody());
     }
 
     @Test
@@ -134,7 +132,7 @@ public class ConversationHttpIntegrationTest {
         login("bob");
         sidebar("getConversationExecutionState", fields, null, 404);
         sidebar("getConversationExecutionState", "\"conversationId\":\"missing\"", null, 404);
-        SecurityContextHolder.clearContext();
+        authentication = null;
         sidebar("getConversationExecutionState", fields, null, 401);
     }
 
@@ -151,7 +149,7 @@ public class ConversationHttpIntegrationTest {
     @Test
     public void diagnosticsPreserveSuccessfulEmptyListPagination() throws Exception {
         var response = body(send(post(ROOT + "listConversations")
-                .content("{" + SCOPE + ",\"page\":{\"current\":2,\"size\":5}}"), 200));
+                .bodyValue("{" + SCOPE + ",\"page\":{\"current\":2,\"size\":5}}"), 200));
         assertEquals(2, response.path("current").asLong());
         assertEquals(5, response.path("size").asLong());
         assertEquals(0, response.path("total").asLong());
@@ -199,8 +197,8 @@ public class ConversationHttpIntegrationTest {
             jdbc.execute(faultSql);
             var result = send(post(ROOT + "listConversations")
                     .header("Authorization", "Bearer debug-test-secret").header("Idempotency-Key", "private-debug-key")
-                    .content("{" + SCOPE + ",\"page\":{\"current\":1,\"size\":5}}"), 500);
-            var context = (ConversationRequestDiagnostics) result.getRequest().getAttribute(ConversationRequestDiagnostics.ATTRIBUTE);
+                    .bodyValue("{" + SCOPE + ",\"page\":{\"current\":1,\"size\":5}}"), 500);
+            ConversationRequestDiagnostics context = lastExchange.getAttribute(ConversationRequestDiagnostics.ATTRIBUTE);
             assertNotNull(context);
             assertEquals("listConversations", context.operation());
             assertEquals("tenant", context.tenantId());
@@ -236,7 +234,7 @@ public class ConversationHttpIntegrationTest {
 
     private JsonNode create(String title, String key, int status) throws Exception {
         return body(send(post(ROOT + "createConversation").header("Idempotency-Key", key)
-                .content("{" + SCOPE + ",\"title\":\"" + title + "\"}"), status));
+                .bodyValue("{" + SCOPE + ",\"title\":\"" + title + "\"}"), status));
     }
 
     private String createId(String title, String key) throws Exception {
@@ -244,12 +242,12 @@ public class ConversationHttpIntegrationTest {
     }
 
     private JsonNode turns(String id, long version, long current, long size, int status) throws Exception {
-        return body(send(post(ROOT + "queryTurnsOfConversation").content("{" + SCOPE + ",\"conversationId\":\"" + id
+        return body(send(post(ROOT + "queryTurnsOfConversation").bodyValue("{" + SCOPE + ",\"conversationId\":\"" + id
                 + "\",\"expectedVersion\":" + version + ",\"page\":{\"current\":" + current + ",\"size\":" + size + "}}"), status));
     }
 
     private JsonNode sidebar(String path, String fields, String key, int status) throws Exception {
-        var request = post(ROOT + path).content("{" + SCOPE + (fields.isEmpty() ? "" : "," + fields) + "}");
+        var request = post(ROOT + path).bodyValue("{" + SCOPE + (fields.isEmpty() ? "" : "," + fields) + "}");
         if (key != null) request.header("Idempotency-Key", key);
         return body(send(request, status));
     }
@@ -382,29 +380,29 @@ public class ConversationHttpIntegrationTest {
         login("bob");
         createId("bob", "create-bob");
         login("alice");
-        var first = body(send(post(ROOT + "listConversations").content("{" + SCOPE + ",\"page\":{\"size\":2}}"), 200));
-        var second = body(send(post(ROOT + "listConversations").content("{" + SCOPE + ",\"page\":{\"current\":2,\"size\":2}}"), 200));
+        var first = body(send(post(ROOT + "listConversations").bodyValue("{" + SCOPE + ",\"page\":{\"size\":2}}"), 200));
+        var second = body(send(post(ROOT + "listConversations").bodyValue("{" + SCOPE + ",\"page\":{\"current\":2,\"size\":2}}"), 200));
         assertEquals(3, first.path("total").asLong());
         assertEquals(2, first.path("records").size());
         assertEquals(1, second.path("records").size());
         assertNotEquals(first.path("records").get(0).path("conversationId"), second.path("records").get(0).path("conversationId"));
-        var empty = body(send(post(ROOT + "listConversations").content("{" + SCOPE + ",\"page\":{\"current\":4,\"size\":2}}"), 200));
+        var empty = body(send(post(ROOT + "listConversations").bodyValue("{" + SCOPE + ",\"page\":{\"current\":4,\"size\":2}}"), 200));
         assertEquals(4, empty.path("current").asLong());
         assertEquals(2, empty.path("size").asLong());
         assertEquals(3, empty.path("total").asLong());
         assertEquals(0, empty.path("records").size());
-        var defaults = body(send(post(ROOT + "listConversations").content("{" + SCOPE + "}"), 200));
+        var defaults = body(send(post(ROOT + "listConversations").bodyValue("{" + SCOPE + "}"), 200));
         assertEquals(20, defaults.path("size").asLong());
     }
 
     @Test
     public void detailAndTurnsHideForeignAndMissingConversationsIdentically() throws Exception {
         var id = createId("private", "create");
-        var detail = body(send(post(ROOT + "getConversation").content("{" + SCOPE + ",\"conversationId\":\"" + id + "\"}"), 200));
+        var detail = body(send(post(ROOT + "getConversation").bodyValue("{" + SCOPE + ",\"conversationId\":\"" + id + "\"}"), 200));
         assertEquals(id, detail.path("data").path("conversationId").asString());
         login("bob");
-        var foreign = body(send(post(ROOT + "getConversation").content("{" + SCOPE + ",\"conversationId\":\"" + id + "\"}"), 404));
-        var missing = body(send(post(ROOT + "getConversation").content("{" + SCOPE + ",\"conversationId\":\"missing\"}"), 404));
+        var foreign = body(send(post(ROOT + "getConversation").bodyValue("{" + SCOPE + ",\"conversationId\":\"" + id + "\"}"), 404));
+        var missing = body(send(post(ROOT + "getConversation").bodyValue("{" + SCOPE + ",\"conversationId\":\"missing\"}"), 404));
         assertEquals(missing, foreign);
         assertEquals(ResultCodeEnum.AI_CONVERSATION_NOT_FOUND.getCode(), turns(id, 0, 1, 20, 404).path("code").asString());
     }
@@ -430,32 +428,30 @@ public class ConversationHttpIntegrationTest {
 
     @Test
     public void validationRejectsMissingHeadersBlankTitleNullAndInvalidPagination() throws Exception {
-        send(post(ROOT + "createConversation").content("{" + SCOPE + ",\"title\":\"test\"}"), 400);
+        send(post(ROOT + "createConversation").bodyValue("{" + SCOPE + ",\"title\":\"test\"}"), 400);
         create(" ", "create", 400);
         create("a".repeat(257), "create", 400);
         create("valid", "a".repeat(257), 400);
         for (var pagination : List.of("null", "{\"current\":0}", "{\"size\":101}", "{\"size\":null}",
                 "{\"current\":9223372036854775807,\"size\":2}")) {
-            var failed = body(send(post(ROOT + "listConversations").content("{" + SCOPE + ",\"page\":" + pagination + "}"), 400));
+            var failed = body(send(post(ROOT + "listConversations").bodyValue("{" + SCOPE + ",\"page\":" + pagination + "}"), 400));
             assertFalse(failed.path("success").asBoolean());
             assertTrue(failed.has("records"));
         }
-        send(post(ROOT + "queryTurnsOfConversation").content("{" + SCOPE + ",\"conversationId\":\"test\"}"), 400);
+        send(post(ROOT + "queryTurnsOfConversation").bodyValue("{" + SCOPE + ",\"conversationId\":\"test\"}"), 400);
         assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_conversation", Long.class).longValue());
     }
 
     @Test
     public void authenticationAndScopeAreCheckedAndCapturedBeforeAsyncExecution() throws Exception {
-        SecurityContextHolder.clearContext();
+        authentication = null;
         create("test", "anonymous", 401);
         login("alice");
-        send(post(ROOT + "listConversations").content("{\"scope\":{\"tenantId\":\"other\",\"workspaceId\":\"workspace\"}}"), 403);
-        var result = mvc.perform(post(ROOT + "createConversation").contentType(MediaType.APPLICATION_JSON)
-                .header("Idempotency-Key", "capture").content("{" + SCOPE + ",\"title\":\"captured\"}")).andReturn();
-        SecurityContextHolder.clearContext();
-        result.getAsyncResult(5000);
-        result = mvc.perform(asyncDispatch(result)).andReturn();
-        assertEquals(200, result.getResponse().getStatus());
+        send(post(ROOT + "listConversations").bodyValue("{\"scope\":{\"tenantId\":\"other\",\"workspaceId\":\"workspace\"}}"), 403);
+        clearAfterRequestCapture = true;
+        var result = send(post(ROOT + "createConversation").header("Idempotency-Key", "capture")
+                .bodyValue("{" + SCOPE + ",\"title\":\"captured\"}"), 200);
+        assertNull(authentication);
         assertEquals("captured", body(result).path("data").path("title").asString());
     }
 

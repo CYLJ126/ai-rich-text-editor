@@ -31,10 +31,8 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.test.web.reactive.server.EntityExchangeResult;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import reactor.core.publisher.Mono;
@@ -52,11 +50,9 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * HTTP + 实际旧 Web 切面 + 真实身份／MyBatis／core 服务；默认使用隔离 H2。
+ * WebFlux HTTP + 实际 Web 切面 + 真实身份／MyBatis／core 服务；默认使用隔离 H2。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 18:42 ✾
@@ -67,7 +63,8 @@ class WorkspaceHttpIntegrationTest {
     private Scheduler scheduler;
     private LocalValidatorFactoryBean validator;
     private ReactiveWorkspaceOperations operations;
-    private MockMvc mvc;
+    private WebTestClient http;
+    private volatile Authentication requestAuthentication;
     private Authentication alice;
 
     @BeforeEach
@@ -107,10 +104,11 @@ class WorkspaceHttpIntegrationTest {
         tenantProxy.addAspect(new WebAspect());
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
-        mvc = MockMvcBuilders.standaloneSetup((WorkspaceController) proxyFactory.getProxy(),
+        http = WebTestClient.bindToController((WorkspaceController) proxyFactory.getProxy(),
                         (WorkspaceAccessController) accessProxy.getProxy(), (TenantDirectoryController) tenantProxy.getProxy())
-                .setControllerAdvice(new PlatformExceptionHandler(), new GlobalExceptionHandler())
-                .setValidator(validator).setAsyncRequestTimeout(10000).build();
+                .controllerAdvice(new PlatformExceptionHandler(), new GlobalExceptionHandler()).validator(validator)
+                .webFilter((exchange, chain) -> chain.filter(exchange.mutate().principal(Mono.justOrEmpty(requestAuthentication)).build()))
+                .configureClient().responseTimeout(java.time.Duration.ofSeconds(10)).build();
         alice = login(1, "alice");
     }
 
@@ -127,38 +125,36 @@ class WorkspaceHttpIntegrationTest {
         return UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(online), null, List.of());
     }
 
-    private MvcResult execute(String operation, String body, String key, Authentication authentication) throws Exception {
+    private EntityExchangeResult<byte[]> execute(String operation, String content, String key, Authentication authentication) {
         String prefix = switch (operation) {
             case "checkWorkspaceAccess", "batchCheckWorkspaceAccess" -> "/workspace/access/";
             default -> "/workspace/";
         };
-        MockHttpServletRequestBuilder request = post(prefix + operation).contentType(MediaType.APPLICATION_JSON);
-        if (body != null) request.content(body);
+        requestAuthentication = authentication;
+        var request = http.post().uri(prefix + operation).contentType(MediaType.APPLICATION_JSON);
         if (key != null) request.header("Idempotency-Key", key);
-        if (authentication != null) request.principal(authentication);
-        MvcResult result = mvc.perform(request).andReturn();
-        if (result.getRequest().isAsyncStarted()) {
-            result.getAsyncResult(10000);
-            result = mvc.perform(asyncDispatch(result)).andReturn();
-        }
-        return result;
+        return (content == null ? request : request.bodyValue(content)).exchange().expectBody().returnResult();
+    }
+
+    private static String body(EntityExchangeResult<byte[]> result) {
+        return new String(result.getResponseBody(), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     private JSONObject ok(String operation, String body, String key) throws Exception {
         var result = execute(operation, body, key, alice);
-        assertEquals(200, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        var json = JSONUtil.parseObj(result.getResponse().getContentAsString());
+        assertEquals(200, result.getStatus().value(), body(result));
+        var json = JSONUtil.parseObj(body(result));
         assertTrue(json.getBool("success"));
         return json;
     }
 
     private void rejected(String operation, String body, String key, Authentication auth, int status, String code) throws Exception {
         var result = execute(operation, body, key, auth);
-        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        var json = JSONUtil.parseObj(result.getResponse().getContentAsString());
+        assertEquals(status, result.getStatus().value(), body(result));
+        var json = JSONUtil.parseObj(body(result));
         assertFalse(json.getBool("success"));
         assertEquals("PLATFORM_" + code, json.getStr("code"));
-        assertNotNull(result.getResponse().getHeader("X-Trace-Id"));
+        assertNotNull(result.getResponseHeaders().getFirst("X-Trace-Id"));
     }
 
     private JSONObject initialize() throws Exception {
@@ -586,8 +582,8 @@ class WorkspaceHttpIntegrationTest {
         }
         for (String body : List.of("{\"current\":0}", "{\"size\":101}", "{\"current\":9223372036854775807,\"size\":100}")) {
             var result = execute("listAccessibleWorkspaces", body, null, alice);
-            assertEquals(400, result.getResponse().getStatus());
-            var page = JSONUtil.parseObj(result.getResponse().getContentAsString());
+            assertEquals(400, result.getStatus().value());
+            var page = JSONUtil.parseObj(body(result));
             assertFalse(page.getBool("success"));
             assertEquals("PLATFORM_INVALID_ARGUMENT", page.getStr("code"));
             assertTrue(page.containsKey("records"));
@@ -619,8 +615,8 @@ class WorkspaceHttpIntegrationTest {
         rejected("getWorkspace", JSONUtil.createObj().set("scope", scope).toString(), null, bob, 404, "NOT_FOUND");
         rejected("getWorkspace", "{\"scope\":{\"tenantId\":\"missing\",\"workspaceId\":\"missing\"}}", null, bob, 404, "NOT_FOUND");
         var result = execute("listAccessibleWorkspaces", "{}", null, bob);
-        assertEquals(200, result.getResponse().getStatus());
-        assertEquals(0L, JSONUtil.parseObj(result.getResponse().getContentAsString()).getLong("total"));
+        assertEquals(200, result.getStatus().value());
+        assertEquals(0L, JSONUtil.parseObj(body(result)).getLong("total"));
         rejected("renameWorkspace", renameBody(scope, 0, "Not mine"), "rename", bob, 404, "NOT_FOUND");
     }
 
@@ -628,11 +624,11 @@ class WorkspaceHttpIntegrationTest {
     void unavailableSchedulerIs503WithSafeRetryMetadata() throws Exception {
         scheduler.dispose();
         var result = execute("initializePersonalWorkspace", null, "initialize", alice);
-        assertEquals(503, result.getResponse().getStatus());
-        var body = JSONUtil.parseObj(result.getResponse().getContentAsString());
+        assertEquals(503, result.getStatus().value());
+        var body = JSONUtil.parseObj(body(result));
         assertEquals("PLATFORM_AUTHORITY_UNAVAILABLE", body.getStr("code"));
         assertTrue(body.getJSONObject("data").getBool("retryableWithSameKey"));
-        assertEquals(result.getResponse().getHeader("X-Trace-Id"), body.getJSONObject("data").getStr("traceId"));
+        assertEquals(result.getResponseHeaders().getFirst("X-Trace-Id"), body.getJSONObject("data").getStr("traceId"));
         assertEquals(0, fixture.count("tenant"));
     }
 
@@ -670,8 +666,8 @@ class WorkspaceHttpIntegrationTest {
         var bob = login(2, "bob");
         var request = checkRequest(scope, "workspace", "workspace:read").set("allowed", true).set("role", "OWNER");
         var foreign = execute("checkWorkspaceAccess", request.toString(), null, bob);
-        assertEquals(200, foreign.getResponse().getStatus());
-        var decision = JSONUtil.parseObj(foreign.getResponse().getContentAsString()).getJSONObject("data");
+        assertEquals(200, foreign.getStatus().value());
+        var decision = JSONUtil.parseObj(body(foreign)).getJSONObject("data");
         assertFalse(decision.getBool("allowed"));
         assertEquals("NOT_FOUND", decision.getStr("reason"));
         var missingScope = JSONUtil.createObj().set("tenantId", "missing").set("workspaceId", "missing");

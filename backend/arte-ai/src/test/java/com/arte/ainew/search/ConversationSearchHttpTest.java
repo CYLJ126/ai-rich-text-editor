@@ -11,9 +11,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.security.core.Authentication;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.core.publisher.Mono;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -21,13 +21,12 @@ import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 public class ConversationSearchHttpTest {
 
     SearchQueryFixture q;
-    MockMvc mvc;
+    WebTestClient http;
+    Authentication authentication;
     LocalValidatorFactoryBean validator;
     final JsonMapper json = JsonMapper.builder().build();
     static final String SCOPE = "\"scope\":{\"tenantId\":\"search-tenant\",\"workspaceId\":\"search-space\"}";
@@ -39,28 +38,24 @@ public class ConversationSearchHttpTest {
         var controller = new NewAiConversationSearchController(q.service, new NewAiHttpContext(new ExecutionContextFactory(q.resolver, q.clock), properties.deployment()), properties.deployment());
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
-        mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
-        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("alice", "unused", List.of()));
+        authentication = UsernamePasswordAuthenticationToken.authenticated("alice", "unused", List.of());
+        http = WebTestClient.bindToController(controller).controllerAdvice(new ConversationExceptionHandler())
+                .validator(validator)
+                .webFilter((exchange, chain) -> chain.filter(exchange.mutate()
+                        .principal(Mono.justOrEmpty(authentication)).build()))
+                .configureClient().responseTimeout(Duration.ofSeconds(10)).build();
     }
 
     @AfterEach
     public void cleanup() {
-        SecurityContextHolder.clearContext();
         if (validator != null) validator.close();
         if (q != null) q.close();
     }
 
-    private String send(String endpoint, String body, int status) throws Exception {
-        var result = mvc.perform(post("/ai-new/conversation/" + endpoint).contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en-US").content(body)).andReturn();
-        if (result.getRequest().isAsyncStarted()) result = mvc.perform(asyncDispatch(result)).andReturn();
-        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        return result.getResponse().getContentAsString();
+    private String send(String endpoint, String body, int status) {
+        return http.post().uri("/ai-new/conversation/" + endpoint).contentType(MediaType.APPLICATION_JSON)
+                .header("Accept-Language", "en-US").bodyValue(body).exchange()
+                .expectStatus().isEqualTo(status).expectBody(String.class).returnResult().getResponseBody();
     }
 
     private String search() {
@@ -97,9 +92,9 @@ public class ConversationSearchHttpTest {
 
     @Test
     public void authenticationAndCurrentAuthorizationAreRequired() throws Exception {
-        SecurityContextHolder.clearContext();
+        authentication = null;
         send("searchConversations", search(), 401);
-        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("alice", "unused", List.of()));
+        authentication = UsernamePasswordAuthenticationToken.authenticated("alice", "unused", List.of());
         q.denied.set(true);
         send("searchConversations", search(), 403);
     }
