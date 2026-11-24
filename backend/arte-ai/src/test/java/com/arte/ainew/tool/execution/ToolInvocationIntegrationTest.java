@@ -23,12 +23,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.security.core.Authentication;
+import org.springframework.test.web.reactive.server.EntityExchangeResult;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import reactor.core.publisher.Mono;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -43,9 +42,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.object;
 import static com.arte.ainew.tool.discovery.LocalToolFixtures.text;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 /**
  * TOOL 查询、耐久停止与崩溃恢复；仅临时 H2 和受控适配，不连接业务数据库或外部服务。
@@ -103,21 +99,21 @@ public class ToolInvocationIntegrationTest {
                     ControlReceipt.Command.CANCEL), context()).block(WAIT);
         }
 
-        MockMvc mvc() {
-            var http = new NewAiHttpContext(new ExecutionContextFactory(resolver, f.clock), properties.deployment());
-            return standaloneSetup(new NewAiInvocationController(control, events, http, properties.deployment(), budget, new com.arte.ainew.application.conversation.ConversationExecutionPolicy(f.executions)),
-                    new NewAiToolInvocationController(control, http, properties.deployment())).setControllerAdvice(new ConversationExceptionHandler())
-                    .setAsyncRequestTimeout(15000)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
+        WebTestClient client() {
+            NewAiHttpContext http = new NewAiHttpContext(new ExecutionContextFactory(resolver, f.clock), properties.deployment());
+            Authentication authentication = UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of());
+            return WebTestClient.bindToController(
+                            new NewAiInvocationController(control, events, http, properties.deployment(), budget,
+                                    new com.arte.ainew.application.conversation.ConversationExecutionPolicy(f.executions)),
+                            new NewAiToolInvocationController(control, http, properties.deployment()))
+                    .controllerAdvice(new ConversationExceptionHandler())
+                    .webFilter((exchange, chain) -> chain.filter(exchange.mutate().principal(Mono.just(authentication)).build()))
+                    .configureClient()
+                    .responseTimeout(WAIT)
+                    .build();
         }
 
         public void close() throws Exception {
-            SecurityContextHolder.clearContext();
             f.close();
         }
     }
@@ -440,15 +436,14 @@ public class ToolInvocationIntegrationTest {
     public void httpQueriesAndToolCancelUseGenericEnvelopeAndDurableReceipt() throws Exception {
         try (var r = new Rig()) {
             r.f.submit("one");
-            login();
-            var mvc = r.mvc();
-            var status = perform(mvc, ROOT + "getInvocationStatus", query(), null);
-            assertEquals(200, status.getResponse().getStatus());
-            assertTrue(status.getResponse().getContentAsString().contains("TOOL"));
-            var cancelled = perform(mvc, "/ai-new/tool/cancelToolInvocation", query(), "stop");
-            assertEquals(202, cancelled.getResponse().getStatus());
-            assertTrue(cancelled.getResponse().getContentAsString().contains("ACCEPTED"));
-            assertEquals(202, perform(mvc, "/ai-new/tool/cancelToolInvocation", query(), "stop").getResponse().getStatus());
+            WebTestClient client = r.client();
+            var status = perform(client, ROOT + "getInvocationStatus", query(), null);
+            assertEquals(200, status.getStatus().value());
+            assertTrue(status.getResponseBody().contains("TOOL"));
+            var cancelled = perform(client, "/ai-new/tool/cancelToolInvocation", query(), "stop");
+            assertEquals(202, cancelled.getStatus().value());
+            assertTrue(cancelled.getResponseBody().contains("ACCEPTED"));
+            assertEquals(202, perform(client, "/ai-new/tool/cancelToolInvocation", query(), "stop").getStatus().value());
             assertEquals(Invocation.State.CANCELLED, r.f.invocation("one").state());
             assertEquals(0, r.f.invocations.get());
         }
@@ -458,14 +453,13 @@ public class ToolInvocationIntegrationTest {
     public void httpRevocationAndMissingKeyDoNotCancelOrReturnToolDetails() throws Exception {
         try (var r = new Rig()) {
             r.f.submit("one");
-            login();
-            var mvc = r.mvc();
+            WebTestClient client = r.client();
             r.read.set(false);
-            assertEquals(403, perform(mvc, ROOT + "getInvocationStatus", query(), null).getResponse().getStatus());
+            assertEquals(403, perform(client, ROOT + "getInvocationStatus", query(), null).getStatus().value());
             r.read.set(true);
             r.cancel.set(false);
-            assertEquals(403, perform(mvc, "/ai-new/tool/cancelToolInvocation", query(), "stop").getResponse().getStatus());
-            assertEquals(400, perform(mvc, "/ai-new/tool/cancelToolInvocation", query(), null).getResponse().getStatus());
+            assertEquals(403, perform(client, "/ai-new/tool/cancelToolInvocation", query(), "stop").getStatus().value());
+            assertEquals(400, perform(client, "/ai-new/tool/cancelToolInvocation", query(), null).getStatus().value());
             assertEquals(Invocation.State.ACCEPTED, r.f.invocation("one").state());
         }
     }
@@ -605,14 +599,13 @@ public class ToolInvocationIntegrationTest {
     public void toolCancelRejectsForgedIdentityAndUnknownScopeFields() throws Exception {
         try (var r = new Rig()) {
             r.f.submit("one");
-            login();
-            var mvc = r.mvc();
+            WebTestClient client = r.client();
             var forged = new java.util.HashMap<String, Object>(query());
             forged.put("owner", "other");
-            assertEquals(400, perform(mvc, "/ai-new/tool/cancelToolInvocation", forged, "stop").getResponse().getStatus());
+            assertEquals(400, perform(client, "/ai-new/tool/cancelToolInvocation", forged, "stop").getStatus().value());
             var scope = new java.util.HashMap<String, Object>(Map.of("tenantId", "tenant", "workspaceId", "workspace"));
             scope.put("subjectId", "other");
-            assertEquals(400, perform(mvc, "/ai-new/tool/cancelToolInvocation", Map.of("scope", scope, "invocationId", "one"), "stop").getResponse().getStatus());
+            assertEquals(400, perform(client, "/ai-new/tool/cancelToolInvocation", Map.of("scope", scope, "invocationId", "one"), "stop").getStatus().value());
             assertEquals(Invocation.State.ACCEPTED, r.f.invocation("one").state());
         }
     }
@@ -660,18 +653,15 @@ public class ToolInvocationIntegrationTest {
                 .filter(e -> e.kind() == ExecutionEvent.Kind.TERMINAL).count();
     }
 
-    private static void login() {
-        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of()));
-    }
-
     private static Map<String, Object> query() {
         return Map.of("scope", Map.of("tenantId", "tenant", "workspaceId", "workspace"), "invocationId", "one");
     }
 
-    private static MvcResult perform(MockMvc mvc, String path, Object body, String key) throws Exception {
-        var builder = post(path).contentType(MediaType.APPLICATION_JSON).content(JsonMapper.builder().build().writeValueAsString(body));
-        if (key != null) builder.header("Idempotency-Key", key);
-        var result = mvc.perform(builder).andReturn();
-        return result.getRequest().isAsyncStarted() ? mvc.perform(asyncDispatch(result)).andReturn() : result;
+    private static EntityExchangeResult<String> perform(WebTestClient client, String path, Object body, String key) {
+        WebTestClient.RequestBodySpec request = client.post().uri(path).contentType(MediaType.APPLICATION_JSON);
+        if (key != null) {
+            request.header("Idempotency-Key", key);
+        }
+        return request.bodyValue(body).exchange().expectBody(String.class).returnResult();
     }
 }

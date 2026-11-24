@@ -23,12 +23,19 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -47,6 +54,7 @@ public class RegenerationReconciliationIntegrationTest {
     private JdbcTemplate jdbc;
     private Scheduler scheduler;
     private AdmissionFixture first, second;
+    private Authentication authentication;
 
     @BeforeEach
     public void setup() {
@@ -711,11 +719,11 @@ public class RegenerationReconciliationIntegrationTest {
         assertEquals(13, first.executions.findTurn(owner, conversation.conversationId(), find(next).conversation().turnId()).block().sequence());
     }
 
-    private org.springframework.test.web.servlet.MockMvc mvc(com.arte.ainew.testing.TestAiConfiguration properties) {
-        return mvc(properties, null);
+    private WebTestClient client(com.arte.ainew.testing.TestAiConfiguration properties) {
+        return client(properties, null);
     }
 
-    private org.springframework.test.web.servlet.MockMvc mvc(com.arte.ainew.testing.TestAiConfiguration properties, ManagedAccess managed) {
+    private WebTestClient client(com.arte.ainew.testing.TestAiConfiguration properties, ManagedAccess managed) {
         var clock = Clock.systemUTC();
         var reviewGrants = properties.grants().stream().map(grant -> {
             var scopes = new HashSet<>(grant.scopes());
@@ -734,35 +742,30 @@ public class RegenerationReconciliationIntegrationTest {
         validator.afterPropertiesSet();
         var manual = new ManualReconciliationService(auth, accounts, first.executions);
         manual.accountAccess(managed);
-        return org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+        return WebTestClient.bindToController(
                         new com.arte.ainew.web.controller.NewAiReconciliationController(manual, http, properties.deployment()),
                         new com.arte.ainew.web.controller.NewAiChatController(first.chat, first.catalog, http, properties.deployment()))
-                .setControllerAdvice(new com.arte.ainew.web.ConversationExceptionHandler()).setValidator(validator)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
+                .controllerAdvice(new com.arte.ainew.web.ConversationExceptionHandler())
+                .validator(validator)
+                .webFilter((exchange, chain) -> chain.filter(exchange.mutate().principal(Mono.justOrEmpty(authentication)).build()))
+                .configureClient()
+                .responseTimeout(Duration.ofSeconds(15))
+                .build();
     }
 
-    private tools.jackson.databind.JsonNode http(org.springframework.test.web.servlet.MockMvc mvc, String path, Map<String, ?> body, String key, int status) throws Exception {
-        var json = tools.jackson.databind.json.JsonMapper.builder().build();
-        var request = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path)
-                .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(json.writeValueAsString(body));
-        if (key != null) request.header("Idempotency-Key", key);
-        var response = mvc.perform(request).andReturn();
-        if (response.getRequest().isAsyncStarted()) {
-            response.getAsyncResult(5000);
-            response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(response)).andReturn();
+    private JsonNode http(WebTestClient client, String path, Map<String, ?> body, String key, int status) {
+        WebTestClient.RequestBodySpec request = client.post().uri(path).contentType(MediaType.APPLICATION_JSON);
+        if (key != null) {
+            request.header("Idempotency-Key", key);
         }
-        assertEquals(status, response.getResponse().getStatus(), response.getResponse().getContentAsString());
-        return json.readTree(response.getResponse().getContentAsString());
+        byte[] response = request.bodyValue(body).exchange().expectStatus().isEqualTo(status)
+                .expectBody().returnResult().getResponseBody();
+        assertNotNull(response);
+        return JsonMapper.builder().build().readTree(response);
     }
 
     private void login(String name) {
-        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
-                org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of()));
+        authentication = UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of());
     }
 
     private Map<String, Object> billRequest(String id, BudgetReservation reservation) {
@@ -785,44 +788,44 @@ public class RegenerationReconciliationIntegrationTest {
     public void httpVerifiesAmountsEvidenceAuthorizationAndDurableReceipt() throws Exception {
         try {
             login("alice");
-            var mvc = mvc(first.properties);
+            WebTestClient client = client(first.properties);
             var id = submit(create().conversationId(), "question");
             var reservation = start(id);
             complete(id, "partial", true, true);
             reservation = pending(reservation);
             var request = billRequest(id, reservation);
             var query = Map.of("scope", request.get("scope"), "budgetRef", "alice-budget", "current", 1, "size", 10);
-            var listed = http(mvc, "/ai-new/budget/pendingReconciliations", query, null, 200).path("data");
+            var listed = http(client, "/ai-new/budget/pendingReconciliations", query, null, 200).path("data");
             assertTrue(listed.path("canReconcile").asBoolean());
             assertEquals(1, listed.path("page").path("total").asLong());
             assertTrue(listed.path("page").path("records").get(0).path("reserved").path("amount").isString());
-            http(mvc, "/ai-new/budget/confirmReconciliation", request, null, 400);
+            http(client, "/ai-new/budget/confirmReconciliation", request, null, 400);
             for (String bad : List.of("-1", "1e-9", "0.1234567890123456789", "not-money")) {
                 var invalid = new LinkedHashMap<>(request);
                 invalid.put("actualCharge", bad);
-                http(mvc, "/ai-new/budget/confirmReconciliation", invalid, "invalid", 400);
+                http(client, "/ai-new/budget/confirmReconciliation", invalid, "invalid", 400);
             }
             var notEnded = new LinkedHashMap<>(request);
             notEnded.put("executionEnded", false);
-            http(mvc, "/ai-new/budget/confirmReconciliation", notEnded, "not-ended", 400);
+            http(client, "/ai-new/budget/confirmReconciliation", notEnded, "not-ended", 400);
             assertEquals(AdmissionFixture.money("1"), account().held());
             assertEquals(Invocation.State.UNKNOWN, find(id).state());
-            var receipt = http(mvc, "/ai-new/budget/confirmReconciliation", request, "verify-http", 200).path("data");
+            var receipt = http(client, "/ai-new/budget/confirmReconciliation", request, "verify-http", 200).path("data");
             assertTrue(receipt.path("charge").path("amount").isString());
             assertEquals("0.123456789012345678", receipt.path("charge").path("amount").asString());
             assertEquals("alice-id", receipt.path("reviewer").path("subjectId").asString());
             assertFalse(receipt.path("reviewer").has("subjectName"));
-            assertEquals(receipt, http(mvc, "/ai-new/budget/confirmReconciliation", request, "verify-http", 200).path("data"));
-            assertEquals(receipt, http(mvc, "/ai-new/budget/reconciliationReceipt", Map.of("scope", request.get("scope"),
+            assertEquals(receipt, http(client, "/ai-new/budget/confirmReconciliation", request, "verify-http", 200).path("data"));
+            assertEquals(receipt, http(client, "/ai-new/budget/reconciliationReceipt", Map.of("scope", request.get("scope"),
                     "budgetRef", "alice-budget", "invocationId", id, "key", "verify-http"), null, 200).path("data"));
-            http(mvc, "/ai-new/budget/reconciliationReceipt", Map.of("scope", request.get("scope"), "budgetRef", "alice-budget", "invocationId", "missing", "key", "verify-http"), null, 404);
-            assertEquals(0, http(mvc, "/ai-new/budget/pendingReconciliations", query, null, 200).path("data").path("page").path("total").asLong());
+            http(client, "/ai-new/budget/reconciliationReceipt", Map.of("scope", request.get("scope"), "budgetRef", "alice-budget", "invocationId", "missing", "key", "verify-http"), null, 404);
+            assertEquals(0, http(client, "/ai-new/budget/pendingReconciliations", query, null, 200).path("data").path("page").path("total").asLong());
             login("bob");
-            http(mvc, "/ai-new/budget/confirmReconciliation", request, "foreign", 404);
-            org.springframework.security.core.context.SecurityContextHolder.clearContext();
-            http(mvc, "/ai-new/budget/pendingReconciliations", query, null, 401);
+            http(client, "/ai-new/budget/confirmReconciliation", request, "foreign", 404);
+            authentication = null;
+            http(client, "/ai-new/budget/pendingReconciliations", query, null, 401);
         } finally {
-            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+            authentication = null;
         }
     }
 
@@ -843,19 +846,19 @@ public class RegenerationReconciliationIntegrationTest {
             }).toList();
             var restricted = new com.arte.ainew.testing.TestAiConfiguration(original.enabled(), original.dataSourceBean(), original.releaseRef(), original.persistence(), original.limits(),
                     grants, original.capabilities(), original.bindings(), original.connections(), original.rates(), original.budgets());
-            var mvc = mvc(restricted);
+            WebTestClient client = client(restricted);
             var request = billRequest(id, reservation);
             var query = Map.of("scope", request.get("scope"), "budgetRef", "alice-budget", "current", 1, "size", 10);
-            assertFalse(http(mvc, "/ai-new/budget/pendingReconciliations", query, null, 200).path("data").path("canReconcile").asBoolean());
-            http(mvc, "/ai-new/budget/confirmReconciliation", request, "forbidden", 403);
+            assertFalse(http(client, "/ai-new/budget/pendingReconciliations", query, null, 200).path("data").path("canReconcile").asBoolean());
+            http(client, "/ai-new/budget/confirmReconciliation", request, "forbidden", 403);
             var regen = Map.of("scope", request.get("scope"), "originalInvocationId", id, "expectedConversationVersion", 1, "timeoutSeconds", 30);
-            http(mvc, "/ai-new/chat/regenerate", regen, null, 400);
-            var accepted = http(mvc, "/ai-new/chat/regenerate", regen, "regenerate-http", 202).path("data");
+            http(client, "/ai-new/chat/regenerate", regen, null, 400);
+            var accepted = http(client, "/ai-new/chat/regenerate", regen, "regenerate-http", 202).path("data");
             assertEquals("INVOCATION", accepted.path("kind").asString());
             assertNotEquals(id, accepted.path("executionId").asString());
-            assertEquals(accepted, http(mvc, "/ai-new/chat/regenerate", regen, "regenerate-http", 202).path("data"));
+            assertEquals(accepted, http(client, "/ai-new/chat/regenerate", regen, "regenerate-http", 202).path("data"));
         } finally {
-            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+            authentication = null;
         }
     }
 
@@ -869,11 +872,11 @@ public class RegenerationReconciliationIntegrationTest {
             reservation = pending(reservation);
             var request = billRequest(id, reservation);
             request.put("actualCharge", "0.000000000000000001");
-            var receipt = http(mvc(first.properties), "/ai-new/budget/confirmReconciliation", request, "tiny-bill", 200).path("data");
+            var receipt = http(client(first.properties), "/ai-new/budget/confirmReconciliation", request, "tiny-bill", 200).path("data");
             assertEquals("0.000000000000000001", receipt.path("charge").path("amount").asString());
             assertEquals(AdmissionFixture.money("0.000000000000000001"), account().charged());
         } finally {
-            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+            authentication = null;
         }
     }
 
@@ -1087,12 +1090,12 @@ public class RegenerationReconciliationIntegrationTest {
             complete(id, "private output", true, false);
             reservation = pending(reservation);
             var access = new ManagedAccess();
-            var mvc = mvc(first.properties, access);
+            WebTestClient client = client(first.properties, access);
             var ref = Map.of("tenantId", "tenant", "type", "budget-account", "resourceId", "alice-budget");
             var body = billRequest(id, reservation);
             body.put("accountRef", ref);
             var query = Map.of("scope", body.get("scope"), "accountRef", ref, "current", 1, "size", 10);
-            var page = http(mvc, "/ai-new/budget/managedPendingReconciliations", query, null, 200).path("data");
+            var page = http(client, "/ai-new/budget/managedPendingReconciliations", query, null, 200).path("data");
             assertTrue(page.path("canReconcile").asBoolean());
             var row = page.path("page").path("records").get(0);
             assertTrue(row.path("conversationId").isNull());
@@ -1102,25 +1105,25 @@ public class RegenerationReconciliationIntegrationTest {
             assertFalse(row.has("credential"));
             var bad = new LinkedHashMap<>(body);
             bad.put("executionEnded", false);
-            http(mvc, "/ai-new/budget/confirmManagedReconciliation", bad, "bad-end", 400);
+            http(client, "/ai-new/budget/confirmManagedReconciliation", bad, "bad-end", 400);
             bad = new LinkedHashMap<>(body);
             bad.put("evidenceRef", "");
-            http(mvc, "/ai-new/budget/confirmManagedReconciliation", bad, "no-evidence", 400);
+            http(client, "/ai-new/budget/confirmManagedReconciliation", bad, "no-evidence", 400);
             bad = new LinkedHashMap<>(body);
             bad.put("accountRef", Map.of("tenantId", "tenant", "type", "model", "resourceId", "alice-budget"));
-            http(mvc, "/ai-new/budget/confirmManagedReconciliation", bad, "wrong-type", 400);
-            var receipt = http(mvc, "/ai-new/budget/confirmManagedReconciliation", body, "managed-http", 200).path("data");
+            http(client, "/ai-new/budget/confirmManagedReconciliation", bad, "wrong-type", 400);
+            var receipt = http(client, "/ai-new/budget/confirmManagedReconciliation", body, "managed-http", 200).path("data");
             assertEquals("bob-id", receipt.path("reviewer").path("subjectId").asString());
-            assertEquals(receipt, http(mvc, "/ai-new/budget/confirmManagedReconciliation", body, "managed-http", 200).path("data"));
-            assertEquals(receipt, http(mvc, "/ai-new/budget/managedReconciliationReceipt", Map.of("scope", body.get("scope"), "accountRef", ref,
+            assertEquals(receipt, http(client, "/ai-new/budget/confirmManagedReconciliation", body, "managed-http", 200).path("data"));
+            assertEquals(receipt, http(client, "/ai-new/budget/managedReconciliationReceipt", Map.of("scope", body.get("scope"), "accountRef", ref,
                     "invocationId", id, "key", "managed-http"), null, 200).path("data"));
             access.allowed = false;
-            http(mvc, "/ai-new/budget/managedPendingReconciliations", query, null, 403);
-            http(mvc, "/ai-new/budget/managedReconciliationReceipt", Map.of("scope", body.get("scope"), "accountRef", ref,
+            http(client, "/ai-new/budget/managedPendingReconciliations", query, null, 403);
+            http(client, "/ai-new/budget/managedReconciliationReceipt", Map.of("scope", body.get("scope"), "accountRef", ref,
                     "invocationId", id, "key", "managed-http"), null, 403);
             assertEquals(1, access.audits.size());
         } finally {
-            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+            authentication = null;
         }
     }
 

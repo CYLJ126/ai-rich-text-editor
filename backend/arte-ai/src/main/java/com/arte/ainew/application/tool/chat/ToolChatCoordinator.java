@@ -265,7 +265,8 @@ public final class ToolChatCoordinator {
         if (!missing.isEmpty())
             return Flux.fromIterable(missing).concatMap(step -> budgets.child(run.runId(), step.childExecutionId(),
                             fixed.context().authorization().scopes(), fixed.context().deadline(), current)
-                    .flatMap(context -> tools.submitChild(fixed, step, context))).then(park(lease));
+                    .flatMap(context -> authorization.prepare(context, Set.of(AdmissionAuthorization.INVOKE), true,
+                            child -> tools.submitChild(fixed, step, child)))).then(park(lease));
         boolean waiting = children.values().stream().anyMatch(c -> c.state() == Invocation.State.WAITING_APPROVAL);
         var phase = waiting ? WAITING_APPROVAL : WAITING_TOOLS;
         if (run.checkpoint().phase() == phase) return park(lease);

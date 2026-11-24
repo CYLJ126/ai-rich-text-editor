@@ -39,9 +39,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.reactive.server.EntityExchangeResult;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
@@ -64,8 +64,6 @@ import static com.arte.ainew.search.SearchSyncFixture.AT;
 import static com.arte.ainew.search.SearchSyncFixture.OWNER;
 import static com.arte.ainew.serialization.CanonicalJson.key;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
  * S5 固定标注集与真实投影链路。只使用随机隔离资源；不依赖业务账号，不调用模型。
@@ -90,7 +88,7 @@ public class SearchQualityAcceptanceTest {
     ConversationSearchSyncWorker worker;
     ConversationSearchScanLifecycle lifecycle;
     NewAiSearchProperties config;
-    MockMvc mvc;
+    WebTestClient client;
     final Clock clock = Clock.systemUTC();
     ExecutionAuthorizationResolver resolver;
     long started;
@@ -119,23 +117,21 @@ public class SearchQualityAcceptanceTest {
         service = new DefaultConversationSearchService(new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(env.es._transport()), config), env.sessions, reads,
                 new SearchReadAuthorization(resolver, clock), config, env.app, clock);
         var store = new MybatisExecutionPersistence(f.ds, f.codec, env.app);
-        conversations = new DefaultConversationService(store, com.arte.ainew.testing.TestAuthorizations.create(resolver, null, clock), clock,
+        var props = new TestAiConfiguration(true, "appDataSource", "release", new NewAiProperties.Persistence(2, 100), new NewAiProperties.Limits(1000, 1000, 10000, Duration.ofSeconds(30), Duration.ofMinutes(5)), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+        conversations = new DefaultConversationService(store, com.arte.ainew.testing.TestAuthorizations.create(resolver, props, clock), clock,
                 (o, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet())));
-        events = new DefaultExecutionEventService(com.arte.ainew.testing.TestAuthorizations.create(resolver, null, clock), store, store,
+        events = new DefaultExecutionEventService(com.arte.ainew.testing.TestAuthorizations.create(resolver, props, clock), store, store,
                 new MybatisPayloadPersistence(f.ds, f.codec, env.app), null, clock, null, null,
                 (owner, ids) -> Mono.fromCallable(() -> reads.readableInvocations(owner, ids)).subscribeOn(env.app));
-        var props = new TestAiConfiguration(true, "appDataSource", "release", new NewAiProperties.Persistence(2, 100), new NewAiProperties.Limits(1000, 1000, 10000, Duration.ofSeconds(30), Duration.ofMinutes(5)), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var http = new NewAiHttpContext(new ExecutionContextFactory(resolver, clock), props.deployment());
-        mvc = MockMvcBuilders.standaloneSetup(new NewAiConversationSearchController(service, http, props.deployment()),
+        client = WebTestClient.bindToController(new NewAiConversationSearchController(service, http, props.deployment()),
                         new NewAiConversationController(conversations, new ConversationHttpContext(http, props.deployment())),
                         new NewAiInvocationController(null, events, http, props.deployment(), null, new com.arte.ainew.application.conversation.ConversationExecutionPolicy(store)))
-                .setControllerAdvice(new ConversationExceptionHandler())
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
+                .controllerAdvice(new ConversationExceptionHandler())
+                .webFilter((exchange, chain) -> {
+                    var auth = UsernamePasswordAuthenticationToken.authenticated("alice", "test", List.of());
+                    return chain.filter(exchange.mutate().principal(Mono.just(auth)).build());
+                }).configureClient().responseTimeout(Duration.ofSeconds(15)).build();
         corpus = json.readTree(new ClassPathResource("search-s5/corpus.json").getInputStream());
         started = System.currentTimeMillis();
         report.put("startedAt", Instant.now().toString());
@@ -319,15 +315,15 @@ public class SearchQualityAcceptanceTest {
     String send(String endpoint, Map<String, Object> values, int status) throws Exception {
         var body = new LinkedHashMap<>(values);
         body.put("scope", Map.of("tenantId", OWNER.tenantId(), "workspaceId", OWNER.workspaceId()));
-        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("alice", "test", List.of()));
-        try {
-            var r = mvc.perform(post("/ai-new/" + endpoint).contentType("application/json").content(json.writeValueAsString(body))).andReturn();
-            if (r.getRequest().isAsyncStarted()) r = mvc.perform(asyncDispatch(r)).andReturn();
-            assertEquals(status, r.getResponse().getStatus(), r.getResponse().getContentAsString());
-            return r.getResponse().getContentAsString();
-        } finally {
-            SecurityContextHolder.clearContext();
-        }
+        var response = request(endpoint, json.writeValueAsString(body));
+        var content = new String(response.getResponseBodyContent(), java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(status, response.getStatus().value(), content);
+        return content;
+    }
+
+    private EntityExchangeResult<byte[]> request(String endpoint, String body) {
+        return client.post().uri("/ai-new/" + endpoint).contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body).exchange().expectBody().returnResult();
     }
 
     void verifyHttpAndAccess() throws Exception {
@@ -482,22 +478,19 @@ public class SearchQualityAcceptanceTest {
                     exchange.sendResponseHeaders(404, -1);
                     return;
                 }
-                SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("alice", "test", List.of()));
                 byte[] body = exchange.getRequestBody().readNBytes(65537);
                 if (body.length > 65536) {
                     exchange.sendResponseHeaders(413, -1);
                     return;
                 }
-                var r = mvc.perform(post("/ai-new/" + endpoint).contentType("application/json").content(body)).andReturn();
-                if (r.getRequest().isAsyncStarted()) r = mvc.perform(asyncDispatch(r)).andReturn();
-                byte[] bytes = r.getResponse().getContentAsByteArray();
+                var response = request(endpoint, new String(body, java.nio.charset.StandardCharsets.UTF_8));
+                byte[] bytes = response.getResponseBodyContent();
                 exchange.getResponseHeaders().set("Content-Type", "application/json;charset=UTF-8");
-                exchange.sendResponseHeaders(r.getResponse().getStatus(), bytes.length);
+                exchange.sendResponseHeaders(response.getStatus().value(), bytes.length);
                 exchange.getResponseBody().write(bytes);
             } catch (Exception e) {
                 exchange.sendResponseHeaders(500, -1);
             } finally {
-                SecurityContextHolder.clearContext();
                 exchange.close();
             }
         });
@@ -511,7 +504,7 @@ public class SearchQualityAcceptanceTest {
                 assertTrue(System.currentTimeMillis() < deadline, "Browser acceptance timed out");
                 Thread.sleep(250);
             }
-            report.put("browserBridge", "Completed; fixed test identity + MVC controllers + real dependencies");
+            report.put("browserBridge", "Completed; fixed test identity + WebFlux controllers + real dependencies");
         } finally {
             server.stop(0);
             executor.shutdownNow();

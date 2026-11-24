@@ -171,7 +171,7 @@ public class ToolBillingIntegrationTest {
             r.tick();
             r.restart();
             r.until(run -> run.state().terminal());
-            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state());
+            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), () -> String.valueOf(r.run().error()));
             assertEquals(2, r.modelCalls.get());
             assertEquals(money("0.5"), account(r.f).charged());
             assertEquals(3, r.count("arte_ai_reservation"));
@@ -244,7 +244,7 @@ public class ToolBillingIntegrationTest {
             r.f.operation = c -> reactor.core.publisher.Mono.just(success(c, new ToolCharge(usd.perCall(), "usd-invoice")));
             r.service.submit(both, r.session, r.context).block(WAIT);
             r.until(run -> run.state().terminal());
-            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state());
+            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), () -> String.valueOf(r.run().error()));
             var balances = r.runs.budgets(r.f.owner, "run").block(WAIT);
             assertEquals(2, balances.size());
             assertEquals(money("0.00024"), balances.stream().filter(v -> v.limit().currency().getCurrencyCode().equals("CNY")).findFirst().orElseThrow().charged());
@@ -290,7 +290,7 @@ public class ToolBillingIntegrationTest {
                     new ToolChatRunSnapshot.Limits(input.limits().timeout(), 3, 4, 2), input.budgetLimits(), input.toolBudgetRefs());
             r.service.submit(concurrent, r.session, r.context).block(WAIT);
             r.until(run -> run.state().terminal());
-            assertEquals(1, r.f.invocations.get());
+            assertEquals(1, r.f.invocations.get(), () -> String.valueOf(r.run().error()));
             assertEquals(money("0.7"), account(r.f).charged());
             assertEquals(2, r.count("arte_ai_reservation"));
         }
