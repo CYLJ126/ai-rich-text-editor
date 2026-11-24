@@ -34,7 +34,7 @@ import java.util.stream.IntStream;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 正式宿主装配和真实文本工具，通过公开 MVC 入口验证；可在独立 MySQL 库运行。
+ * 正式宿主装配和真实文本工具，通过公开 WebFlux 入口验证；可在独立 MySQL 库运行。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/19 11:18 ✾

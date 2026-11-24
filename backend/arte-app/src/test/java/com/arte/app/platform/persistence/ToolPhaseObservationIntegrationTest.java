@@ -25,7 +25,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 正式宿主／Druid／MVC／真实工具验证阶段 SQL；可显式在独立 MySQL 采集 10 次预热＋50 次串行样本。
+ * 正式宿主／Druid／WebFlux／真实工具验证阶段 SQL；可显式在独立 MySQL 采集 10 次预热＋50 次串行样本。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/19 16:52 ✾

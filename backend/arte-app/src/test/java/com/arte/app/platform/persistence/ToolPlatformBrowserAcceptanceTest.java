@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * 显式验收桥：固定测试会话，正式工具／平台权限／MVC／MySQL；不启动 JWT 签名过滤器或访问业务库。
+ * 显式验收桥：固定测试会话，正式工具／平台权限／WebFlux／MySQL；不启动 JWT 签名过滤器或访问业务库。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/19 11:18 ✾

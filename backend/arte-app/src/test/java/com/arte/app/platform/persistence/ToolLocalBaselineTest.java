@@ -12,7 +12,7 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 显式运行的小样本串行基线；包含真实 MVC／平台授权／SQL，不替代 W1—W4 生产压力验收。
+ * 显式运行的小样本串行基线；包含真实 WebFlux／平台授权／SQL，不替代 W1—W4 生产压力验收。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/19 11:18 ✾

@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 正式宿主 RBAC／空间／AI 资格与公开 MVC 工具链路；只使用临时测试库和回环服务。
+ * 正式宿主 RBAC／空间／AI 资格与公开 WebFlux 工具链路；只使用临时测试库和回环服务。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/21 12:50 ✾

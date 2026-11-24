@@ -14,7 +14,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 正式宿主、MVC、当前平台权限、审批、领域事务与 Worker；隔离数据库，不连接业务库。
+ * 正式宿主、WebFlux、当前平台权限、审批、领域事务与 Worker；隔离数据库，不连接业务库。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 09:48 ✾

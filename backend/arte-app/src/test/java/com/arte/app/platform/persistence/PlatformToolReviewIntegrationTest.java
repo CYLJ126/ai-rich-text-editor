@@ -11,7 +11,7 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 真实双主体 RBAC、空间治理、MVC、回执重验和同库提交；只使用隔离 H2。
+ * 真实双主体 RBAC、空间治理、WebFlux、回执重验和同库提交；使用隔离测试库。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 12:28 ✾
