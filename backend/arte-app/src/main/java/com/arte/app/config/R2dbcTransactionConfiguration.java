@@ -2,14 +2,22 @@ package com.arte.app.config;
 
 import com.arte.app.platform.persistence.R2dbcPublicTransactionRunner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.asyncer.r2dbc.mysql.MySqlConnectionFactoryProvider;
+import io.netty.resolver.dns.DnsAddressResolverGroup;
 import io.r2dbc.spi.ConnectionFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.r2dbc.autoconfigure.ConnectionFactoryOptionsBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer;
 import reactor.core.publisher.Flux;
+import reactor.netty.resources.LoopResources;
+import reactor.netty.tcp.TcpResources;
+import reactor.netty.transport.NameResolverProvider;
+
+import java.time.Duration;
 
 /**
  * Boot 单连接工厂上的公共响应式事务配置。
@@ -19,6 +27,21 @@ import reactor.core.publisher.Flux;
  */
 @Configuration(proxyBeanMethods = false)
 public class R2dbcTransactionConfiguration {
+
+    @Bean(destroyMethod = "close")
+    DnsAddressResolverGroup mysqlDnsResolver() {
+        // 容器重建后服务名可能指向新地址，限制新建数据库连接使用旧地址的时间。
+        return NameResolverProvider.builder()
+                .cacheMaxTimeToLive(Duration.ofSeconds(1))
+                .cacheNegativeTimeToLive(Duration.ZERO)
+                .build()
+                .newNameResolverGroup(TcpResources.get(), LoopResources.DEFAULT_NATIVE);
+    }
+
+    @Bean
+    ConnectionFactoryOptionsBuilderCustomizer mysqlResolverCustomizer(DnsAddressResolverGroup mysqlDnsResolver) {
+        return builder -> builder.option(MySqlConnectionFactoryProvider.RESOLVER, mysqlDnsResolver);
+    }
 
     @Bean
     PublicTransactionRunner publicTransactionRunner(

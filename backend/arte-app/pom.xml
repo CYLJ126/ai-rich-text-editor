@@ -63,7 +63,6 @@
         <dependency>
             <groupId>io.asyncer</groupId>
             <artifactId>r2dbc-mysql</artifactId>
-            <scope>runtime</scope>
         </dependency>
         <!-- 旧存储保留编译入口；MyBatis 自动配置只用于对照测试。 -->
         <dependency>
