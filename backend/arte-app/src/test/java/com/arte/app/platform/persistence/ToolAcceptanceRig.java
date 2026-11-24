@@ -18,9 +18,7 @@ import com.arte.app.platform.ai.PlatformToolExecutionConfiguration;
 import com.arte.app.platform.ai.PlatformToolInvocationConfiguration;
 import com.arte.app.platform.ai.PlatformToolManagementConfiguration;
 import com.arte.app.platform.ai.tool.LocalTextTools;
-import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.i18n.MessageUtils;
-import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.platform.Scope;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -28,11 +26,8 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+import org.springframework.test.web.reactive.server.EntityExchangeResult;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -43,13 +38,12 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 /**
  * 本机验收使用正式 Spring 装配、当前平台授权与独立测试数据库；不替换 TOOL 实现或授权端口。
@@ -64,11 +58,10 @@ final class ToolAcceptanceRig implements AutoCloseable {
     final LocalDateTime accountCreatedAt;
     final Connection ddl;
     final LocalTextTools tools = new LocalTextTools(Clock.systemUTC());
-    final LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
+    private final List<ManagementHttpHarness> clients = new ArrayList<>();
 
     ToolAcceptanceRig() throws Exception {
         base.f.setup();
-        // 登录快照取数据库实际 DATETIME 值，避免测试端 Timestamp 的时区转换改变账户生命周期证据。
         accountCreatedAt = base.f.jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id=1",
                 (row, index) -> row.getObject(1, LocalDateTime.class));
         ddl = base.f.source.getConnection();
@@ -87,7 +80,6 @@ final class ToolAcceptanceRig implements AutoCloseable {
             jdbc.update("INSERT INTO arte_rbac_relation(source,binding_type,target) VALUES('alice','user_to_operation',?)", permission);
         scope = base.f.initialize().value().workspace().scope();
         setAiEnabled(true);
-        validator.afterPropertiesSet();
         var messages = new ResourceBundleMessageSource();
         messages.setBasename("i18n/messages");
         MessageUtils.setMessageSource(messages);
@@ -121,13 +113,13 @@ final class ToolAcceptanceRig implements AutoCloseable {
                     scope.tenantId(), scope.workspaceId(), base.f.json.write(value));
     }
 
-    MockMvc mvc(ApplicationContext c) {
-        return mvc(c, false);
+    ManagementHttpHarness client(ApplicationContext c) {
+        return client(c, false);
     }
 
-    MockMvc mvc(ApplicationContext c, boolean observed) {
+    ManagementHttpHarness client(ApplicationContext c, boolean observed) {
         var http = new NewAiHttpContext(c.getBean(ExecutionContextFactory.class), c.getBean(NewAiProperties.class));
-        var builder = standaloneSetup(new com.arte.ainew.web.controller.NewAiToolObservationController(c.getBean(com.arte.ainew.application.tool.observation.ToolObservationService.class), http, c.getBean(NewAiProperties.class)),
+        var builder = WebTestClient.bindToController(new com.arte.ainew.web.controller.NewAiToolObservationController(c.getBean(com.arte.ainew.application.tool.observation.ToolObservationService.class), http, c.getBean(NewAiProperties.class)),
                 new NewAiToolReconciliationController(c.getBeanProvider(com.arte.ainew.application.tool.outcome.ToolReconciliationService.class), c.getBean(ToolManagementAccess.class)), new NewAiToolApprovalController(c.getBeanProvider(ToolApprovalService.class), http, c.getBean(NewAiProperties.class)), new NewAiToolController(c.getBean(ToolManagementService.class),
                         c.getBean(ToolManagementAccess.class)),
                 new NewAiToolSubmissionController(c.getBeanProvider(ToolAdmissionService.class), http, c.getBean(NewAiProperties.class)),
@@ -135,69 +127,54 @@ final class ToolAcceptanceRig implements AutoCloseable {
                         c.getBean(ExecutionEventService.class), http, c.getBean(NewAiProperties.class),
                         c.getBean(InvocationBudgetStatusResolver.class), c.getBean(com.arte.ainew.application.conversation.ConversationExecutionPolicy.class)),
                 new NewAiToolInvocationController(c.getBean(ExecutionControl.class), http, c.getBean(NewAiProperties.class)))
-                .setControllerAdvice(new ToolManagementExceptionHandler(), new ConversationExceptionHandler()).setValidator(validator);
-        if (observed) builder.addFilters(new com.arte.app.diagnostics.NewAiHttpObservationFilter());
-        return builder.build();
-    }
-
-    JsonNode post(MockMvc mvc, String path, Map<String, ?> body, String key, int expectedStatus) throws Exception {
-        var result = request(mvc, path, json.writeValueAsString(body), key);
-        if (expectedStatus != result.getResponse().getStatus() && result.getResolvedException() != null)
-            result.getResolvedException().printStackTrace();
-        assertEquals(expectedStatus, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        return json.readTree(result.getResponse().getContentAsString()).get("data");
-    }
-
-    MvcResult request(MockMvc mvc, String path, String body, String key) throws Exception {
-        return requestAs(mvc, path, body, key, 1L, "alice");
-    }
-
-    MvcResult requestAs(MockMvc mvc, String path, String body, String key, long userId, String userName) throws Exception {
-        var created = base.f.jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id=?", (row, index) -> row.getObject(1, LocalDateTime.class), userId);
-        var online = new UserOnlineInfo().setId(userId).setUserName(userName).setAccountCreatedAt(created);
-        var login = UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(online), null, List.of());
-        SecurityContextHolder.getContext().setAuthentication(login);
-        try {
-            var builder = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/ai-new/" + path)
-                    .principal(login).contentType("application/json").content(body);
-            if (key != null) builder.header("Idempotency-Key", key);
-            var result = mvc.perform(builder).andReturn();
-            if (result.getRequest().isAsyncStarted()) {
-                result.getAsyncResult(15000);
-                result = mvc.perform(asyncDispatch(result)).andReturn();
-            }
-            return result;
-        } finally {
-            SecurityContextHolder.clearContext();
+                .controllerAdvice(new ToolManagementExceptionHandler(), new ConversationExceptionHandler());
+        if (observed) {
+            builder.webFilter(new com.arte.app.diagnostics.NewAiHttpObservationWebFilter());
         }
+        ManagementHttpHarness client = new ManagementHttpHarness(builder);
+        clients.add(client);
+        return client;
     }
 
-    void publish(MockMvc mvc) throws Exception {
-        var refresh = post(mvc, "tool/refreshLocalCatalog", Map.of("scope", scope, "reason", "本机验收发现"), UUID.randomUUID().toString(), 200);
+    JsonNode post(ManagementHttpHarness client, String path, Map<String, ?> body, String key, int expectedStatus) {
+        EntityExchangeResult<String> result = request(client, path, json.writeValueAsString(body), key);
+        assertEquals(expectedStatus, result.getStatus().value(), result.getResponseBody());
+        return json.readTree(result.getResponseBody()).get("data");
+    }
+
+    EntityExchangeResult<String> request(ManagementHttpHarness client, String path, String body, String key) {
+        return requestAs(client, path, body, key, 1L, "alice");
+    }
+
+    EntityExchangeResult<String> requestAs(ManagementHttpHarness client, String path, String body, String key, long userId, String userName) {
+        return client.execute("/ai-new/" + path, body, key, ManagementHttpHarness.login(base.f.jdbc, userId, userName));
+    }
+
+    void publish(ManagementHttpHarness client) throws Exception {
+        var refresh = post(client, "tool/refreshLocalCatalog", Map.of("scope", scope, "reason", "本机验收发现"), UUID.randomUUID().toString(), 200);
         assertTrue(refresh.get("nodeDiscoveryHealthy").asBoolean());
         assertEquals(tools.manifest(), refresh.get("nodeChecksum").asString());
         var review = Map.of("examples", List.of(Map.of("input", Map.of("text", "A😀中"), "output", Map.of("codePoints", 3))),
                 "riskEvidence", "仅处理本次文本；无文件、网络、模型或业务资源访问；固定本地免费策略", "minimumApproval", "NONE");
-        var result = post(mvc, "tool/publishTool", Map.of("scope", scope, "tool", LocalTextTools.TOOL, "expectedVersion", "0",
+        var result = post(client, "tool/publishTool", Map.of("scope", scope, "tool", LocalTextTools.TOOL, "expectedVersion", "0",
                 "reason", "本机验收显式发布", "review", review), "publish", 200);
         assertNotNull(result);
     }
 
-    String prepare(MockMvc mvc) throws Exception {
-        return post(mvc, "tool/prepareDefaultBinding", Map.of("scope", scope, "tool", LocalTextTools.TOOL, "configuration", Map.of()),
+    String prepare(ManagementHttpHarness client) throws Exception {
+        return post(client, "tool/prepareDefaultBinding", Map.of("scope", scope, "tool", LocalTextTools.TOOL, "configuration", Map.of()),
                 UUID.randomUUID().toString(), 200).get("bindingId").asString();
     }
 
-    Map<String, Object> command(MockMvc mvc, String binding, String text) throws Exception {
+    Map<String, Object> command(ManagementHttpHarness client, String binding, String text) throws Exception {
         var input = Map.of("bindingId", binding, "arguments", Map.of("text", text), "timeoutSeconds", 30);
-        var preview = post(mvc, "tool/previewInvocation", Map.of("scope", scope, "input", input), null, 200);
+        var preview = post(client, "tool/previewInvocation", Map.of("scope", scope, "input", input), null, 200);
         return Map.of("scope", scope, "input", input, "expectedPlanDigest", preview.get("planDigest").asString());
     }
 
     @Override
     public void close() throws Exception {
-        validator.close();
-        SecurityContextHolder.clearContext();
+        clients.forEach(ManagementHttpHarness::close);
         if (base.f.mysql == null) base.f.jdbc.execute("DROP ALL OBJECTS");
         ddl.close();
         base.cleanup();

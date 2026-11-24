@@ -37,21 +37,21 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
         try (var r = new ToolAcceptanceRig()) {
             context(r, Fault.NONE).run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = r.mvc(c);
-                String binding = publish(r, c, mvc);
-                var p = submit(r, mvc, binding, "0", "Updated workspace");
+                var client = r.client(c);
+                String binding = publish(r, c, client);
+                var p = submit(r, client, binding, "0", "Updated workspace");
                 run(c);
                 assertEquals(0, version(r));
                 assertEquals(0, receipts(r));
-                approve(r, mvc, p);
+                approve(r, client, p);
                 run(c);
-                assertEquals("SUCCEEDED", status(r, mvc, p.id()).get("state").asString());
+                assertEquals("SUCCEEDED", status(r, client, p.id()).get("state").asString());
                 assertEquals(1, version(r));
                 assertEquals(1, receipts(r));
-                var result = r.post(mvc, "invocation/getInvocationResult", Map.of("scope", r.scope, "invocationId", p.id()), null, 200);
+                var result = r.post(client, "invocation/getInvocationResult", Map.of("scope", r.scope, "invocationId", p.id()), null, 200);
                 assertEquals("CONFIRMED", result.get("result").get("value").get("sideEffect").asString());
                 assertEquals("Updated workspace", r.json.readTree(result.get("outputJson").asString()).get("name").asString());
-                assertEquals(p.id(), r.post(mvc, "tool/invokeTool", p.command(), p.key(), 202).get("executionId").asString());
+                assertEquals(p.id(), r.post(client, "tool/invokeTool", p.command(), p.key(), 202).get("executionId").asString());
                 run(c);
                 assertEquals(1, version(r));
                 assertEquals(1, receipts(r));
@@ -75,13 +75,13 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
         try (var r = new ToolAcceptanceRig()) {
             context(r, Fault.NONE).run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = r.mvc(c);
-                String binding = publish(r, c, mvc);
-                var p = submit(r, mvc, binding, "0", "Stale planned name");
-                approve(r, mvc, p);
+                var client = r.client(c);
+                String binding = publish(r, c, client);
+                var p = submit(r, client, binding, "0", "Stale planned name");
+                approve(r, client, p);
                 c.getBean(WorkspaceService.class).rename(r.base.f.actor, new WorkspaceCommands.RenameWorkspace(new CommandMeta("outside-edit", "test"), r.scope, 0, "Concurrent edit", "Existing"));
                 run(c);
-                var state = status(r, mvc, p.id());
+                var state = status(r, client, p.id());
                 assertEquals("FAILED", state.get("state").asString());
                 assertEquals("TOOL_RESOURCE_VERSION_CONFLICT", state.get("error").get("code").asString());
                 assertEquals("NONE", state.get("error").get("sideEffect").asString());
@@ -97,11 +97,11 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
         try (var r = new ToolAcceptanceRig()) {
             context(r, Fault.DOUBLE_CALL).run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = r.mvc(c);
-                var p = submit(r, mvc, publish(r, c, mvc), "0", "Once only");
-                approve(r, mvc, p);
+                var client = r.client(c);
+                var p = submit(r, client, publish(r, c, client), "0", "Once only");
+                approve(r, client, p);
                 run(c);
-                assertEquals("SUCCEEDED", status(r, mvc, p.id()).get("state").asString());
+                assertEquals("SUCCEEDED", status(r, client, p.id()).get("state").asString());
                 assertEquals(1, version(r));
                 assertEquals(1, receipts(r));
             });
@@ -113,11 +113,11 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
         try (var r = new ToolAcceptanceRig()) {
             context(r, Fault.ROLLBACK_AFTER_DOMAIN).run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = r.mvc(c);
-                var p = submit(r, mvc, publish(r, c, mvc), "0", "Must roll back");
-                approve(r, mvc, p);
+                var client = r.client(c);
+                var p = submit(r, client, publish(r, c, client), "0", "Must roll back");
+                approve(r, client, p);
                 run(c);
-                assertEquals("FAILED", status(r, mvc, p.id()).get("state").asString());
+                assertEquals("FAILED", status(r, client, p.id()).get("state").asString());
                 assertEquals(0, version(r));
                 assertEquals(0, receipts(r));
             });
@@ -129,15 +129,15 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
         try (var r = new ToolAcceptanceRig()) {
             context(r, Fault.LOSE_RESULT).run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = r.mvc(c);
-                var p = submit(r, mvc, publish(r, c, mvc), "0", "Committed without result");
-                approve(r, mvc, p);
+                var client = r.client(c);
+                var p = submit(r, client, publish(r, c, client), "0", "Committed without result");
+                approve(r, client, p);
                 run(c);
-                assertEquals("UNKNOWN", status(r, mvc, p.id()).get("state").asString());
+                assertEquals("UNKNOWN", status(r, client, p.id()).get("state").asString());
                 assertEquals(1, version(r));
                 assertEquals(1, receipts(r));
                 run(c);
-                assertEquals("UNKNOWN", status(r, mvc, p.id()).get("state").asString());
+                assertEquals("UNKNOWN", status(r, client, p.id()).get("state").asString());
                 assertEquals(1, version(r));
                 assertEquals(1, r.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_attempt", Integer.class));
             });
@@ -149,15 +149,15 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
         try (var r = new ToolAcceptanceRig()) {
             context(r, Fault.NONE).run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = r.mvc(c);
-                var p = submit(r, mvc, publish(r, c, mvc), "0", "Denied writer");
-                approve(r, mvc, p);
+                var client = r.client(c);
+                var p = submit(r, client, publish(r, c, client), "0", "Denied writer");
+                approve(r, client, p);
                 r.base.f.jdbc.update("UPDATE arte_platform_workspace_member SET role=2,version=version+1 WHERE workspace_id=?", r.scope.workspaceId());
                 run(c);
-                assertNotEquals("SUCCEEDED", status(r, mvc, p.id()).get("state").asString());
+                assertNotEquals("SUCCEEDED", status(r, client, p.id()).get("state").asString());
                 assertEquals(0, version(r));
                 assertEquals(0, receipts(r));
-                r.post(mvc, "tool/invokeTool", p.command(), p.key(), 403);
+                r.post(client, "tool/invokeTool", p.command(), p.key(), 403);
             });
         }
     }
@@ -167,8 +167,8 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
         try (var r = new ToolAcceptanceRig()) {
             context(r, Fault.NONE).run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = r.mvc(c);
-                var p = submit(r, mvc, publish(r, c, mvc), "0", "Forged direct call");
+                var client = r.client(c);
+                var p = submit(r, client, publish(r, c, client), "0", "Forged direct call");
                 var codec = c.getBean(com.arte.ainew.spi.persistence.ExecutionRecordCodec.class);
                 var snapshot = codec.decode(r.base.f.jdbc.queryForObject("SELECT snapshot FROM arte_ai_tool_execution_snapshot", String.class), com.arte.ainew.pojo.tool.ToolExecutionSnapshot.class);
                 var now = java.time.Instant.now();
@@ -180,7 +180,7 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
                 assertThrows(RuntimeException.class, () -> c.getBean(StaticToolRegistry.class).findAdapter(LocalWorkspaceTools.ADAPTER).orElseThrow().invoke(call).block(WAIT));
                 assertEquals(0, version(r));
                 assertEquals(0, receipts(r));
-                assertEquals("WAITING_APPROVAL", status(r, mvc, p.id()).get("state").asString());
+                assertEquals("WAITING_APPROVAL", status(r, client, p.id()).get("state").asString());
             });
         }
     }
@@ -190,11 +190,11 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
         try (var r = new ToolAcceptanceRig()) {
             context(r, Fault.EXPIRE_ATTEMPT_IN_DOMAIN).run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = r.mvc(c);
-                var p = submit(r, mvc, publish(r, c, mvc), "0", "Expired during write");
-                approve(r, mvc, p);
+                var client = r.client(c);
+                var p = submit(r, client, publish(r, c, client), "0", "Expired during write");
+                approve(r, client, p);
                 run(c);
-                assertEquals("UNKNOWN", status(r, mvc, p.id()).get("state").asString());
+                assertEquals("UNKNOWN", status(r, client, p.id()).get("state").asString());
                 assertEquals(0, version(r));
                 assertEquals(0, receipts(r));
             });
@@ -206,11 +206,11 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
         try (var r = new ToolAcceptanceRig()) {
             context(r, Fault.NONE).run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = r.mvc(c);
-                var p = submit(r, mvc, publish(r, c, mvc), "0", "Result must fit", 64);
-                approve(r, mvc, p);
+                var client = r.client(c);
+                var p = submit(r, client, publish(r, c, client), "0", "Result must fit", 64);
+                approve(r, client, p);
                 run(c);
-                assertNotEquals("SUCCEEDED", status(r, mvc, p.id()).get("state").asString());
+                assertNotEquals("SUCCEEDED", status(r, client, p.id()).get("state").asString());
                 assertEquals(0, version(r));
                 assertEquals(0, receipts(r));
             });
@@ -222,11 +222,11 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
         try (var r = new ToolAcceptanceRig()) {
             context(r, Fault.NONE).run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = r.mvc(c);
-                String binding = publish(r, c, mvc);
+                var client = r.client(c);
+                String binding = publish(r, c, client);
                 for (var args : List.of(Map.of("expectedVersion", "0", "name", "Name", "description", "", "workspaceId", "foreign"),
                         Map.of("expectedVersion", "9223372036854775808", "name", "Name", "description", ""), Map.of("expectedVersion", "0", "name", "  hidden trim  ", "description", "")))
-                    r.post(mvc, "tool/previewInvocation", Map.of("scope", r.scope, "input", Map.of("bindingId", binding, "arguments", args)), null, args.containsKey("workspaceId") ? 409 : 400);
+                    r.post(client, "tool/previewInvocation", Map.of("scope", r.scope, "input", Map.of("bindingId", binding, "arguments", args)), null, args.containsKey("workspaceId") ? 409 : 400);
                 assertEquals(0, r.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
             });
         }

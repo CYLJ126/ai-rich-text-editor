@@ -28,8 +28,8 @@ class ToolPlatformBrowserAcceptanceTest {
         try (var rig = new ToolAcceptanceRig()) {
             rig.context().run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = rig.mvc(c);
-                rig.publish(mvc);
+                var client = rig.client(c);
+                rig.publish(client);
                 var allowed = Set.of("tool/listTools", "tool/getTool", "tool/listBindings", "tool/getBinding",
                         "tool/prepareDefaultBinding", "tool/previewInvocation", "tool/invokeTool", "tool/cancelToolInvocation",
                         "invocation/getInvocationStatus", "invocation/getInvocationResult");
@@ -49,9 +49,10 @@ class ToolPlatformBrowserAcceptanceTest {
                                 exchange.sendResponseHeaders(413, -1);
                                 return;
                             }
-                            var result = rig.request(mvc, path, new String(body, StandardCharsets.UTF_8), exchange.getRequestHeaders().getFirst("Idempotency-Key"));
-                            output = result.getResponse().getContentAsByteArray();
-                            status = result.getResponse().getStatus();
+                            var result = rig.request(client, path, new String(body, StandardCharsets.UTF_8), exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+                            String responseBody = result.getResponseBody();
+                            output = responseBody == null ? new byte[0] : responseBody.getBytes(StandardCharsets.UTF_8);
+                            status = result.getStatus().value();
                         } else {
                             exchange.sendResponseHeaders(404, -1);
                             return;

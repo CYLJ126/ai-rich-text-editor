@@ -61,6 +61,7 @@ import com.arte.core.utils.ContentDigests;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockMakers;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -117,6 +118,10 @@ class ArticleAiContextIntegrationTest {
     private boolean collectionRead = true;
     private boolean canvasSourceRead = true;
 
+    private static <T> T interfaceMock(Class<T> type) {
+        return mock(type, withSettings().mockMaker(MockMakers.PROXY));
+    }
+
     @BeforeEach
     void setup() throws Exception {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
@@ -142,12 +147,12 @@ class ArticleAiContextIntegrationTest {
         articles = new ArticleJdbcStore(persistence);
         var notices = new ArticleSearchStore(persistence);
         aiStore = new ArticleAiStore(persistence);
-        identities = mock(IdentityProvider.class);
+        identities = interfaceMock(IdentityProvider.class);
         when(identities.findBySubjectId(any())).thenAnswer(call -> Optional.of(
                 new Principal(call.getArgument(0), PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE)));
         when(identities.findCurrentBySubjectId(any())).thenAnswer(call -> Optional.of(
                 new Principal(call.getArgument(0), PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE)));
-        authorization = mock(AuthorizationService.class);
+        authorization = interfaceMock(AuthorizationService.class);
         when(authorization.check(any(), any())).thenAnswer(call -> decision(call.getArgument(1)));
         when(authorization.batchCheck(any(), anyList())).thenAnswer(call -> {
             List<AccessRequest> requests = call.getArgument(1);
@@ -233,10 +238,10 @@ class ArticleAiContextIntegrationTest {
         TrustedActor actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
         CommandReceiptStore receipts = commandReceipts(new AtomicBoolean(false));
         PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
-        JdbcOutboxStore outbox = mock(JdbcOutboxStore.class);
-        AuditSink audit = mock(AuditSink.class);
+        JdbcOutboxStore outbox = interfaceMock(JdbcOutboxStore.class);
+        AuditSink audit = interfaceMock(AuditSink.class);
         ArticleOrganizationCommands commands = new ArticleOrganizationCommands(authorization, guard, transactions, identities, receipts, outbox, audit, ids, clock);
-        ArticleWritingService writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
+        ArticleWritingService writing = new ArticleWritingService(articles, codec, null, authorization, guard, interfaceMock(ResourceRegistrationService.class),
                 transactions, identities, receipts, outbox, audit, ids, clock, null, null, null, canvasStore);
         ArticleCanvasService canvases = new ArticleCanvasService(canvasStore, articles, writing, codec, commands, transactions, true);
         ArticleCanvas.Branch branch = new ArticleCanvas.Branch(privateBranch ? "DRAFT" : "FORMAL", privateBranch ? 0 : 1, privateBranch ? "draft-a" : null);
@@ -274,7 +279,7 @@ class ArticleAiContextIntegrationTest {
             }
         }
         ExecutionContextFactory factory = new ExecutionContextFactory(new SnapshotResolver(), clock);
-        PreparedActionService platform = mock(PreparedActionService.class);
+        PreparedActionService platform = interfaceMock(PreparedActionService.class);
         when(platform.prepare(any(), any())).thenAnswer(call -> {
             assertFalse(transactions.isTransactionActive(), "平台准备不能在文章 JDBC 事务中执行");
             PreparedActionService.Intent intent = call.getArgument(0);
@@ -314,7 +319,7 @@ class ArticleAiContextIntegrationTest {
                     new PreparedActionService.StructuredData(JsonMapper.builder().build().readTree(
                             "{\"status\":\"READY\",\"summary\":\"已生成\",\"data\":{\"schemaVersion\":1,\"root\":{\"id\":\"root\",\"topic\":\"新图\",\"children\":[]}}}")), null));
         });
-        ExecutionControl control = mock(ExecutionControl.class);
+        ExecutionControl control = interfaceMock(ExecutionControl.class);
         Invocation invocation = mock(Invocation.class);
         when(invocation.state()).thenReturn(Invocation.State.SUCCEEDED);
         when(control.status(anyString(), any())).thenAnswer(call -> Mono.deferContextual(values -> {
@@ -439,15 +444,15 @@ class ArticleAiContextIntegrationTest {
         var authentication = UsernamePasswordAuthenticationToken.authenticated("alice", "", List.of());
         var receipts = commandReceipts(new AtomicBoolean(false));
         var ids = (com.arte.core.spi.platform.PlatformIdGenerator) () -> UUID.randomUUID().toString();
-        var writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
-                transactions, identities, receipts, mock(JdbcOutboxStore.class), mock(AuditSink.class), ids, clock);
+        var writing = new ArticleWritingService(articles, codec, null, authorization, guard, interfaceMock(ResourceRegistrationService.class),
+                transactions, identities, receipts, interfaceMock(JdbcOutboxStore.class), interfaceMock(AuditSink.class), ids, clock);
         var factory = new ExecutionContextFactory((name, tenant, workspace, scopes) -> Mono.just(new ExecutionAuthorization(
                 new ExecutionPrincipal(name, name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "grant")), clock);
         var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
-                new ArticleAiExecutionContext(factory), mock(ConversationService.class), mock(ChatService.class), mock(AiActionService.class),
-                mock(BindingManager.class), mock(ExecutionReceiptService.class), mock(ExecutionControl.class), mock(ExecutionEventService.class),
-                mock(ContextService.class), new NewAiProperties(true, "appDataSource", "release", null, null), clock, null);
-        var resultService = mock(com.arte.ainew.api.entry.ChatResultEvidenceService.class);
+                new ArticleAiExecutionContext(factory), interfaceMock(ConversationService.class), interfaceMock(ChatService.class), interfaceMock(AiActionService.class),
+                interfaceMock(BindingManager.class), interfaceMock(ExecutionReceiptService.class), interfaceMock(ExecutionControl.class), interfaceMock(ExecutionEventService.class),
+                interfaceMock(ContextService.class), new NewAiProperties(true, "appDataSource", "release", null, null), clock, null);
+        var resultService = interfaceMock(com.arte.ainew.api.entry.ChatResultEvidenceService.class);
         var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
                 transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), receipts, ids, clock), receipts)
                 .publicChat(resultService, clock);
@@ -557,15 +562,15 @@ class ArticleAiContextIntegrationTest {
         var receiptFailure = new AtomicBoolean(true);
         CommandReceiptStore commandReceipts = commandReceipts(receiptFailure);
         var ids = (com.arte.core.spi.platform.PlatformIdGenerator) () -> UUID.randomUUID().toString();
-        var writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
-                transactions, identities, commandReceipts, mock(JdbcOutboxStore.class), mock(AuditSink.class), ids, clock);
+        var writing = new ArticleWritingService(articles, codec, null, authorization, guard, interfaceMock(ResourceRegistrationService.class),
+                transactions, identities, commandReceipts, interfaceMock(JdbcOutboxStore.class), interfaceMock(AuditSink.class), ids, clock);
         var factory = new ExecutionContextFactory((name, tenant, workspace, scopes) -> Mono.just(new ExecutionAuthorization(
                 new ExecutionPrincipal(name, name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "grant")), clock);
-        var actions = mock(AiActionService.class);
-        var aiReceipt = mock(ExecutionReceiptService.class);
-        var aiExecution = mock(ExecutionControl.class);
-        var aiEvents = mock(ExecutionEventService.class);
-        var snapshots = mock(ContextService.class);
+        var actions = interfaceMock(AiActionService.class);
+        var aiReceipt = interfaceMock(ExecutionReceiptService.class);
+        var aiExecution = interfaceMock(ExecutionControl.class);
+        var aiEvents = interfaceMock(ExecutionEventService.class);
+        var snapshots = interfaceMock(ContextService.class);
         var accepted = new AtomicReference<AcceptedExecution>();
         var actualAction = new AtomicReference<EntryRequests.Action>();
         var calls = new AtomicInteger();
@@ -583,13 +588,13 @@ class ArticleAiContextIntegrationTest {
             assertEquals(action, query.action());
             return Mono.justOrEmpty(accepted.get());
         });
-        var conversations = mock(ConversationService.class);
+        var conversations = interfaceMock(ConversationService.class);
         var governance = mock(ArticleGovernanceService.class);
         String originalGuidance = "空间术语（冲突时优先）：术语甲。\n个人写作偏好：保留数字";
         when(governance.guidance(actor, SCOPE, true)).thenReturn(originalGuidance);
         var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
-                new ArticleAiExecutionContext(factory), conversations, mock(ChatService.class), actions,
-                mock(BindingManager.class), aiReceipt, aiExecution, aiEvents, snapshots,
+                new ArticleAiExecutionContext(factory), conversations, interfaceMock(ChatService.class), actions,
+                interfaceMock(BindingManager.class), aiReceipt, aiExecution, aiEvents, snapshots,
                 new NewAiProperties(true, "appDataSource", "release", null, null), clock, null, governance);
         var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
                 transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock), commandReceipts);
@@ -709,18 +714,18 @@ class ArticleAiContextIntegrationTest {
         var auth = UsernamePasswordAuthenticationToken.authenticated("alice", "", List.of());
         var commandReceipts = commandReceipts(new AtomicBoolean(false));
         var ids = (com.arte.core.spi.platform.PlatformIdGenerator) () -> UUID.randomUUID().toString();
-        var writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
-                transactions, identities, commandReceipts, mock(JdbcOutboxStore.class), mock(AuditSink.class), ids, clock);
+        var writing = new ArticleWritingService(articles, codec, null, authorization, guard, interfaceMock(ResourceRegistrationService.class),
+                transactions, identities, commandReceipts, interfaceMock(JdbcOutboxStore.class), interfaceMock(AuditSink.class), ids, clock);
         var factory = new ExecutionContextFactory((name, tenant, workspace, scopes) -> Mono.just(new ExecutionAuthorization(
                 new ExecutionPrincipal(name, name, ExecutionPrincipal.Kind.USER), tenant, workspace, scopes, "grant")), clock);
-        var prepared = mock(PreparedActionService.class);
-        var oldActions = mock(AiActionService.class);
-        var status = mock(ExecutionControl.class);
-        var events = mock(ExecutionEventService.class);
-        var snapshots = mock(ContextService.class);
+        var prepared = interfaceMock(PreparedActionService.class);
+        var oldActions = interfaceMock(AiActionService.class);
+        var status = interfaceMock(ExecutionControl.class);
+        var events = interfaceMock(ExecutionEventService.class);
+        var snapshots = interfaceMock(ContextService.class);
         var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
-                new ArticleAiExecutionContext(factory), mock(ConversationService.class), mock(ChatService.class), oldActions,
-                mock(BindingManager.class), mock(ExecutionReceiptService.class), status, events, snapshots,
+                new ArticleAiExecutionContext(factory), interfaceMock(ConversationService.class), interfaceMock(ChatService.class), oldActions,
+                interfaceMock(BindingManager.class), interfaceMock(ExecutionReceiptService.class), status, events, snapshots,
                 new NewAiProperties(true, "appDataSource", "release", null, null), clock, null)
                 .preparedActions(prepared).templateTrials(adapter);
         when(prepared.activeTask(anyString(), any())).thenAnswer(call -> {
@@ -979,8 +984,8 @@ class ArticleAiContextIntegrationTest {
         var actor = new TrustedActor(new Principal("alice", PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE), clock.instant());
         var commandReceipts = commandReceipts(new AtomicBoolean(false));
         var ids = (com.arte.core.spi.platform.PlatformIdGenerator) () -> UUID.randomUUID().toString();
-        var writing = new ArticleWritingService(articles, codec, null, authorization, guard, mock(ResourceRegistrationService.class),
-                transactions, identities, commandReceipts, mock(JdbcOutboxStore.class), mock(AuditSink.class), ids, clock);
+        var writing = new ArticleWritingService(articles, codec, null, authorization, guard, interfaceMock(ResourceRegistrationService.class),
+                transactions, identities, commandReceipts, interfaceMock(JdbcOutboxStore.class), interfaceMock(AuditSink.class), ids, clock);
         var beans = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
         var knowledge = new ArticleKnowledgeService(articles, adapter, writing, codec, authorization, guard, transactions,
                 new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock),
@@ -1009,7 +1014,7 @@ class ArticleAiContextIntegrationTest {
     private CommandReceiptStore commandReceipts(AtomicBoolean failure) {
         jdbc.execute("CREATE TABLE ac6_receipt(id VARCHAR(64) PRIMARY KEY, payload CLOB)");
         var mapper = new PlatformJson();
-        var receipts = mock(CommandReceiptStore.class);
+        var receipts = interfaceMock(CommandReceiptStore.class);
         when(receipts.find(any())).thenAnswer(call -> findReceipt(call.getArgument(0), mapper));
         when(receipts.findCurrent(any())).thenAnswer(call -> findReceipt(call.getArgument(0), mapper));
         when(receipts.insertIfAbsent(any())).thenAnswer(call -> {

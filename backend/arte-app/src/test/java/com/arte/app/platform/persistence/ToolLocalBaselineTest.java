@@ -26,12 +26,12 @@ class ToolLocalBaselineTest {
         try (var rig = new ToolAcceptanceRig()) {
             rig.context().run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = rig.mvc(c);
-                rig.publish(mvc);
-                var command = rig.command(mvc, rig.prepare(mvc), "SQL 往返计数😀");
+                var client = rig.client(c);
+                rig.publish(client);
+                var command = rig.command(client, rig.prepare(client), "SQL 往返计数😀");
                 var before = sqlCounts(rig);
                 long started = System.nanoTime();
-                rig.post(mvc, "tool/invokeTool", command, "sql-count", 202);
+                rig.post(client, "tool/invokeTool", command, "sql-count", 202);
                 double elapsed = (System.nanoTime() - started) / 1e6;
                 var delta = new TreeMap<String, Long>();
                 sqlCounts(rig).forEach((sql, count) -> {
@@ -73,9 +73,9 @@ class ToolLocalBaselineTest {
         try (var rig = new ToolAcceptanceRig()) {
             rig.context().run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = rig.mvc(c);
-                rig.publish(mvc);
-                String binding = rig.prepare(mvc);
+                var client = rig.client(c);
+                rig.publish(client);
+                String binding = rig.prepare(client);
                 var worker = c.getBean(InvocationDispatchWorker.class);
                 var samples = new LinkedHashMap<String, List<Double>>();
                 for (var name : List.of("preview", "admission", "status", "endToEnd"))
@@ -83,14 +83,14 @@ class ToolLocalBaselineTest {
                 Map<String, Double> cold = new LinkedHashMap<>();
                 for (int i = 0; i < 61; i++) {
                     long beforePreview = System.nanoTime();
-                    var command = rig.command(mvc, binding, "验收😀文本".repeat(100));
+                    var command = rig.command(client, binding, "验收😀文本".repeat(100));
                     long beforeAdmission = System.nanoTime();
-                    String id = rig.post(mvc, "tool/invokeTool", command, UUID.randomUUID().toString(), 202).get("executionId").asString();
+                    String id = rig.post(client, "tool/invokeTool", command, UUID.randomUUID().toString(), 202).get("executionId").asString();
                     long accepted = System.nanoTime();
                     // 主动推进一次，不含生产 Worker 轮询间隔；纳入真实领取、执行、终态写入和查询。
                     worker.pollOnce().block(Duration.ofSeconds(15));
                     long beforeStatus = System.nanoTime();
-                    assertEquals("SUCCEEDED", rig.post(mvc, "invocation/getInvocationStatus",
+                    assertEquals("SUCCEEDED", rig.post(client, "invocation/getInvocationStatus",
                             Map.of("scope", rig.scope, "invocationId", id), null, 200).get("state").asString());
                     long finished = System.nanoTime();
                     double[] values = {(beforeAdmission - beforePreview) / 1e6, (accepted - beforeAdmission) / 1e6,

@@ -145,26 +145,26 @@ class PlatformMcpToolIntegrationTest {
 
                 assertNull(c.getStartupFailure());
                 assertEquals(0, requests.get());
-                var mvc = rig.mvc(c);
+                var client = rig.client(c);
                 var tool = c.getBean(McpHealthToolAdapter.class).revision().tool().definition();
                 var review = Map.of("examples", List.of(Map.of("input", Map.of(), "output", Map.of("status", "UP"))),
                         "riskEvidence", "Fixed anonymous read-only MCP health; no business data egress; explicitly free", "minimumApproval", "NONE");
-                rig.post(mvc, "tool/publishTool", Map.of("scope", rig.scope, "tool", tool, "expectedVersion", "0", "reason", "review", "review", review), "publish-http", 200);
-                var binding = rig.post(mvc, "tool/prepareDefaultBinding", Map.of("scope", rig.scope, "tool", tool, "configuration", Map.of()), UUID.randomUUID().toString(), 200).get("bindingId").asString();
+                rig.post(client, "tool/publishTool", Map.of("scope", rig.scope, "tool", tool, "expectedVersion", "0", "reason", "review", "review", review), "publish-http", 200);
+                var binding = rig.post(client, "tool/prepareDefaultBinding", Map.of("scope", rig.scope, "tool", tool, "configuration", Map.of()), UUID.randomUUID().toString(), 200).get("bindingId").asString();
                 var input = Map.of("bindingId", binding, "arguments", Map.of(), "timeoutSeconds", 30);
-                var preview = rig.post(mvc, "tool/previewInvocation", Map.of("scope", rig.scope, "input", input), null, 200);
+                var preview = rig.post(client, "tool/previewInvocation", Map.of("scope", rig.scope, "input", input), null, 200);
                 var command = Map.of("scope", rig.scope, "input", input, "expectedPlanDigest", preview.get("planDigest").asString());
-                String id = rig.post(mvc, "tool/invokeTool", command, "one", 202).get("executionId").asString();
+                String id = rig.post(client, "tool/invokeTool", command, "one", 202).get("executionId").asString();
                 c.getBean(InvocationDispatchWorker.class).pollOnce().block(Duration.ofSeconds(15));
                 assertEquals(5, requests.get());
-                var result = rig.post(mvc, "invocation/getInvocationResult", Map.of("scope", rig.scope, "invocationId", id), null, 200);
+                var result = rig.post(client, "invocation/getInvocationResult", Map.of("scope", rig.scope, "invocationId", id), null, 200);
                 assertTrue(result.toString().contains("UP"));
                 assertFalse(result.toString().contains("private"));
                 assertEquals(0, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
                 assertEquals(0, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_settlement", Integer.class));
                 // 当前撤权阻止新受理及原键重放；不因免费或旧调用成功继续外联。
                 rig.base.f.jdbc.update("DELETE FROM arte_rbac_relation WHERE target='aiTool:invoke'");
-                rig.post(mvc, "tool/invokeTool", command, "one", 403);
+                rig.post(client, "tool/invokeTool", command, "one", 403);
                 assertEquals(5, requests.get());
             });
         } finally {

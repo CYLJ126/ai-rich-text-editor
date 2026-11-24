@@ -64,9 +64,9 @@ class ToolDeadlinePolicyIntegrationTest {
         try (var rig = new ToolAcceptanceRig()) {
             rig.context().withPropertyValues("arte.ai-new.limits.maximum-timeout=2s").run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = rig.mvc(c);
-                rig.publish(mvc);
-                String binding = rig.prepare(mvc);
+                var client = rig.client(c);
+                rig.publish(client);
+                String binding = rig.prepare(client);
                 var owner = new ExecutionOwner(rig.scope.tenantId(), rig.scope.workspaceId(), rig.base.f.actor.principal().subjectId());
                 var policy = c.getBean(NewAiExecutionProperties.class).scheduling();
                 assertEquals(Duration.ofSeconds(30), rig.tools.revision().tool().defaultPolicy().timeout());
@@ -75,11 +75,11 @@ class ToolDeadlinePolicyIntegrationTest {
                 assertTrue(Duration.ofSeconds(30).compareTo(policy.shortThreshold()) > 0);
                 for (int requested : new int[]{30, 1}) {
                     var input = Map.of("bindingId", binding, "arguments", Map.of("text", "deadline"), "timeoutSeconds", requested);
-                    var preview = rig.post(mvc, "tool/previewInvocation", Map.of("scope", rig.scope, "input", input), null, 200);
+                    var preview = rig.post(client, "tool/previewInvocation", Map.of("scope", rig.scope, "input", input), null, 200);
                     long cap = Math.min(2, requested) * 1000L;
                     assertEquals(cap, preview.get("timeoutMillis").asLong());
                     var command = Map.of("scope", rig.scope, "input", input, "expectedPlanDigest", preview.get("planDigest").asString());
-                    String id = rig.post(mvc, "tool/invokeTool", command, UUID.randomUUID().toString(), 202).get("executionId").asString();
+                    String id = rig.post(client, "tool/invokeTool", command, UUID.randomUUID().toString(), 202).get("executionId").asString();
                     var snapshot = c.getBean(MybatisToolAdmissionStore.class).snapshot(owner, id).block(WAIT);
                     assertNotNull(snapshot);
                     assertEquals(Duration.ofMillis(cap), snapshot.request().options().requestedTimeout());
@@ -100,12 +100,12 @@ class ToolDeadlinePolicyIntegrationTest {
         try (var rig = new ToolAcceptanceRig()) {
             rig.context().run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = rig.mvc(c);
-                rig.publish(mvc);
-                var input = Map.of("bindingId", rig.prepare(mvc), "arguments", Map.of("text", "expired original"), "timeoutSeconds", 1);
-                var preview = rig.post(mvc, "tool/previewInvocation", Map.of("scope", rig.scope, "input", input), null, 200);
+                var client = rig.client(c);
+                rig.publish(client);
+                var input = Map.of("bindingId", rig.prepare(client), "arguments", Map.of("text", "expired original"), "timeoutSeconds", 1);
+                var preview = rig.post(client, "tool/previewInvocation", Map.of("scope", rig.scope, "input", input), null, 200);
                 var command = Map.of("scope", rig.scope, "input", input, "expectedPlanDigest", preview.get("planDigest").asString());
-                var accepted = rig.post(mvc, "tool/invokeTool", command, "original", 202);
+                var accepted = rig.post(client, "tool/invokeTool", command, "original", 202);
                 String id = accepted.get("executionId").asString();
                 var owner = new ExecutionOwner(rig.scope.tenantId(), rig.scope.workspaceId(), rig.base.f.actor.principal().subjectId());
                 var store = c.getBean(ExecutionStore.class);
@@ -119,13 +119,13 @@ class ToolDeadlinePolicyIntegrationTest {
                 }
                 // 查询与确认使用本次请求的授权／等待期限，不重新获得执行资格。
                 var query = Map.of("scope", rig.scope, "invocationId", id);
-                assertEquals("ACCEPTED", rig.post(mvc, "invocation/getInvocationStatus", query, null, 200).get("state").asString());
-                assertEquals(accepted, rig.post(mvc, "tool/invokeTool", command, "original", 202));
+                assertEquals("ACCEPTED", rig.post(client, "invocation/getInvocationStatus", query, null, 200).get("state").asString());
+                assertEquals(accepted, rig.post(client, "tool/invokeTool", command, "original", 202));
                 assertEquals(deadline, store.find(owner, id).block(WAIT).request().options().deadline());
                 assertEquals(1, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_outbox WHERE kind='DISPATCH'", Integer.class));
                 c.getBean(InvocationDispatchWorker.class).pollOnce().block(WAIT);
-                assertEquals("TIMED_OUT", rig.post(mvc, "invocation/getInvocationStatus", query, null, 200).get("state").asString());
-                assertEquals(accepted, rig.post(mvc, "tool/invokeTool", command, "original", 202));
+                assertEquals("TIMED_OUT", rig.post(client, "invocation/getInvocationStatus", query, null, 200).get("state").asString());
+                assertEquals(accepted, rig.post(client, "tool/invokeTool", command, "original", 202));
                 var after = store.find(owner, id).block(WAIT);
                 assertEquals(Invocation.State.TIMED_OUT, after.state());
                 assertEquals(deadline, after.request().options().deadline());

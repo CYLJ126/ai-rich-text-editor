@@ -44,22 +44,12 @@ final class ManagementHttpHarness implements AutoCloseable {
     final LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
 
     ManagementHttpHarness(Object... controllers) {
-        Object[] proxies = new Object[controllers.length];
-        for (int i = 0; i < controllers.length; i++) {
-            AspectJProxyFactory factory = new AspectJProxyFactory(controllers[i]);
-            factory.setProxyTargetClass(true);
-            factory.addAspect(new WebAspect());
-            proxies[i] = factory.getProxy();
-        }
+        this(platformControllers(controllers));
+    }
+
+    ManagementHttpHarness(WebTestClient.ControllerSpec specification) {
         validator.afterPropertiesSet();
-        var mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
-        client = WebTestClient.bindToController(proxies)
-                .httpMessageCodecs(codecs -> {
-                    codecs.defaultCodecs().jacksonJsonDecoder(new JacksonJsonDecoder(mapper));
-                    codecs.defaultCodecs().jacksonJsonEncoder(new JacksonJsonEncoder(mapper));
-                })
-                .controllerAdvice(new PlatformExceptionHandler(), new GlobalExceptionHandler())
-                .validator(validator)
+        client = specification.validator(validator)
                 .webFilter((exchange, chain) -> {
                     String principalKey = exchange.getRequest().getHeaders().getFirst(PRINCIPAL_KEY);
                     Authentication principal = principalKey == null ? null : principals.get(principalKey);
@@ -70,6 +60,23 @@ final class ManagementHttpHarness implements AutoCloseable {
                             .contextWrite(ReactiveSecurityContextHolder.withAuthentication(principal));
                 })
                 .configureClient().responseTimeout(Duration.ofSeconds(15)).build();
+    }
+
+    private static WebTestClient.ControllerSpec platformControllers(Object[] controllers) {
+        Object[] proxies = new Object[controllers.length];
+        for (int i = 0; i < controllers.length; i++) {
+            AspectJProxyFactory factory = new AspectJProxyFactory(controllers[i]);
+            factory.setProxyTargetClass(true);
+            factory.addAspect(new WebAspect());
+            proxies[i] = factory.getProxy();
+        }
+        var mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
+        return WebTestClient.bindToController(proxies)
+                .httpMessageCodecs(codecs -> {
+                    codecs.defaultCodecs().jacksonJsonDecoder(new JacksonJsonDecoder(mapper));
+                    codecs.defaultCodecs().jacksonJsonEncoder(new JacksonJsonEncoder(mapper));
+                })
+                .controllerAdvice(new PlatformExceptionHandler(), new GlobalExceptionHandler());
     }
 
     static Authentication login(JdbcTemplate jdbc, long id, String name) {

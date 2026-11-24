@@ -129,10 +129,10 @@ class PlatformToolBillingIntegrationTest {
         DatabaseAiTestCatalog.prepareWithAccounts(c, rig.base.f.actor, rig.scope);
     }
 
-    String publishAndBind(ToolAcceptanceRig rig, org.springframework.test.web.servlet.MockMvc mvc, Contract contract) throws Exception {
+    String publishAndBind(ToolAcceptanceRig rig, ManagementHttpHarness client, Contract contract) throws Exception {
         var review = Map.of("examples", List.of(Map.of("input", Map.of("text", "abc"), "output", Map.of("codePoints", 3))), "riskEvidence", "Reviewed per-call price and trusted invoice; no external data", "minimumApproval", "NONE");
-        rig.post(mvc, "tool/publishTool", Map.of("scope", rig.scope, "tool", contract.revision.tool().definition(), "expectedVersion", "0", "reason", "billing review", "review", review), "publish-paid", 200);
-        return rig.post(mvc, "tool/prepareDefaultBinding", Map.of("scope", rig.scope, "tool", contract.revision.tool().definition(), "configuration", Map.of()), "bind-paid", 200).get("bindingId").asString();
+        rig.post(client, "tool/publishTool", Map.of("scope", rig.scope, "tool", contract.revision.tool().definition(), "expectedVersion", "0", "reason", "billing review", "review", review), "publish-paid", 200);
+        return rig.post(client, "tool/prepareDefaultBinding", Map.of("scope", rig.scope, "tool", contract.revision.tool().definition(), "configuration", Map.of()), "bind-paid", 200).get("bindingId").asString();
     }
 
     @Test
@@ -142,30 +142,30 @@ class PlatformToolBillingIntegrationTest {
             rig.context().withUserConfiguration(Registration.class).withPropertyValues("arte.ai-new-tool-billing.enabled=true", "arte.ai-new-execution.scheduling.tool-manifest=" + metadata.manifest()).run(c -> {
                 assertNull(c.getStartupFailure());
                 prepareBudget(rig, c);
-                var mvc = rig.mvc(c);
-                var binding = publishAndBind(rig, mvc, c.getBean(Contract.class));
-                var options = rig.post(mvc, "tool/availableToolBudgets", Map.of("scope", rig.scope, "bindingId", binding), null, 200);
+                var client = rig.client(c);
+                var binding = publishAndBind(rig, client, c.getBean(Contract.class));
+                var options = rig.post(client, "tool/availableToolBudgets", Map.of("scope", rig.scope, "bindingId", binding), null, 200);
                 assertEquals("0.25", options.get("price").get("perCall").get("amount").asString());
                 assertEquals(1, options.get("accounts").size());
                 String budget = options.get("accounts").get(0).get("budgetRef").asString();
                 var input = Map.of("bindingId", binding, "arguments", Map.of("text", "abc"), "timeoutSeconds", 30, "budgetRef", budget);
-                rig.post(mvc, "tool/previewInvocation", Map.of("scope", rig.scope, "input", Map.of("bindingId", binding, "arguments", Map.of("text", "abc"))), null, 409);
-                var preview = rig.post(mvc, "tool/previewInvocation", Map.of("scope", rig.scope, "input", input), null, 200);
+                rig.post(client, "tool/previewInvocation", Map.of("scope", rig.scope, "input", Map.of("bindingId", binding, "arguments", Map.of("text", "abc"))), null, 409);
+                var preview = rig.post(client, "tool/previewInvocation", Map.of("scope", rig.scope, "input", input), null, 200);
                 assertEquals("CHARGE", preview.get("billingMode").asString());
                 assertEquals(budget, preview.get("budgetRef").asString());
                 var command = Map.of("scope", rig.scope, "input", input, "expectedPlanDigest", preview.get("planDigest").asString());
-                String id = rig.post(mvc, "tool/invokeTool", command, "paid-one", 202).get("executionId").asString();
+                String id = rig.post(client, "tool/invokeTool", command, "paid-one", 202).get("executionId").asString();
                 c.getBean(InvocationDispatchWorker.class).pollOnce().block(Duration.ofSeconds(15));
-                assertEquals("SUCCEEDED", rig.post(mvc, "invocation/getInvocationStatus", Map.of("scope", rig.scope, "invocationId", id), null, 200).get("state").asString());
+                assertEquals("SUCCEEDED", rig.post(client, "invocation/getInvocationStatus", Map.of("scope", rig.scope, "invocationId", id), null, 200).get("state").asString());
                 assertEquals(1, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_tool_bill", Integer.class));
                 assertEquals(1, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
-                assertEquals(id, rig.post(mvc, "tool/invokeTool", command, "paid-one", 202).get("executionId").asString());
-                String stopped = rig.post(mvc, "tool/invokeTool", command, "paid-two", 202).get("executionId").asString();
+                assertEquals(id, rig.post(client, "tool/invokeTool", command, "paid-one", 202).get("executionId").asString());
+                String stopped = rig.post(client, "tool/invokeTool", command, "paid-two", 202).get("executionId").asString();
                 rig.base.f.jdbc.update("DELETE FROM arte_rbac_relation WHERE target='aiTool:invoke'");
                 c.getBean(InvocationDispatchWorker.class).pollOnce().block(Duration.ofSeconds(15));
-                assertEquals("FAILED", rig.post(mvc, "invocation/getInvocationStatus", Map.of("scope", rig.scope, "invocationId", stopped), null, 200).get("state").asString());
+                assertEquals("FAILED", rig.post(client, "invocation/getInvocationStatus", Map.of("scope", rig.scope, "invocationId", stopped), null, 200).get("state").asString());
                 assertEquals(1, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
-                rig.post(mvc, "tool/invokeTool", command, "paid-one", 403);
+                rig.post(client, "tool/invokeTool", command, "paid-one", 403);
             });
         }
     }
@@ -177,9 +177,9 @@ class PlatformToolBillingIntegrationTest {
             rig.context().withUserConfiguration(Registration.class).withPropertyValues("arte.ai-new-execution.scheduling.tool-manifest=" + metadata.manifest()).run(c -> {
                 assertNull(c.getStartupFailure());
                 prepareBudget(rig, c);
-                var mvc = rig.mvc(c);
-                var binding = publishAndBind(rig, mvc, c.getBean(Contract.class));
-                rig.post(mvc, "tool/previewInvocation", Map.of("scope", rig.scope, "input", Map.of("bindingId", binding, "arguments", Map.of("text", "abc"), "budgetRef", "unapproved")), null, 403);
+                var client = rig.client(c);
+                var binding = publishAndBind(rig, client, c.getBean(Contract.class));
+                rig.post(client, "tool/previewInvocation", Map.of("scope", rig.scope, "input", Map.of("bindingId", binding, "arguments", Map.of("text", "abc"), "budgetRef", "unapproved")), null, 403);
                 assertEquals(0, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
             });
         }

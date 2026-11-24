@@ -11,7 +11,6 @@ import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationContext;
-import org.springframework.test.web.servlet.MockMvc;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
@@ -28,17 +27,17 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
 
-    private record Setup(MockMvc mvc, Pending pending, MybatisToolOutcomeStore store) {
+    private record Setup(ManagementHttpHarness client, Pending pending, MybatisToolOutcomeStore store) {
     }
 
     private Setup unknown(ToolAcceptanceRig r, ApplicationContext c) throws Exception {
-        var mvc = r.mvc(c);
-        var pending = submit(r, mvc, publish(r, c, mvc), "0", "Recovered workspace");
-        approve(r, mvc, pending);
+        var client = r.client(c);
+        var pending = submit(r, client, publish(r, c, client), "0", "Recovered workspace");
+        approve(r, client, pending);
         run(c);
-        assertEquals("UNKNOWN", status(r, mvc, pending.id()).get("state").asString());
+        assertEquals("UNKNOWN", status(r, client, pending.id()).get("state").asString());
         assertEquals(1, count(r, "arte_ai_tool_outcome_check"));
-        return new Setup(mvc, pending, c.getBean(MybatisToolOutcomeStore.class));
+        return new Setup(client, pending, c.getBean(MybatisToolOutcomeStore.class));
     }
 
     private int count(ToolAcceptanceRig r, String table) {
@@ -79,7 +78,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                 assertEquals(0, poll(c)); // 持久化的首轮五秒延迟，浏览器刷新或 Worker 轮询不能提前。
                 due(r, c);
                 assertEquals(1, poll(c));
-                assertEquals("SUCCEEDED", status(r, s.mvc, s.pending.id()).get("state").asString());
+                assertEquals("SUCCEEDED", status(r, s.client, s.pending.id()).get("state").asString());
                 assertEquals(ToolOutcomeCheck.State.RESOLVED, work(r, s).state());
                 assertEquals(1, work(r, s).checks());
                 assertEquals(1, version(r));
@@ -87,7 +86,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                 assertEquals(1, count(r, "arte_ai_attempt"));
                 assertEquals(1, count(r, "arte_ai_tool_outcome_evidence"));
                 assertEquals(0, count(r, "arte_ai_scheduling_permit"));
-                var result = r.post(s.mvc, "invocation/getInvocationResult", Map.of("scope", r.scope, "invocationId", s.pending.id()), null, 200);
+                var result = r.post(s.client, "invocation/getInvocationResult", Map.of("scope", r.scope, "invocationId", s.pending.id()), null, 200);
                 assertEquals("CONFIRMED", result.get("result").get("value").get("sideEffect").asString());
                 assertEquals("Recovered workspace", r.json.readTree(result.get("outputJson").asString()).get("name").asString());
                 assertEquals(0, poll(c));
@@ -112,7 +111,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                     assertEquals(n, job.checks());
                     assertEquals(originalWindow, job.validUntil());
                     assertEquals(n == 6 ? ToolOutcomeCheck.State.NEEDS_REVIEW : ToolOutcomeCheck.State.CHECKING, job.state());
-                    assertEquals("UNKNOWN", status(r, s.mvc, s.pending.id()).get("state").asString());
+                    assertEquals("UNKNOWN", status(r, s.client, s.pending.id()).get("state").asString());
                     assertEquals(0, version(r));
                     assertEquals(0, receipts(r));
                     assertEquals(1, count(r, "arte_ai_attempt"));
@@ -139,7 +138,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                 var evidence = c.getBean(ToolOutcomeQueryRegistry.class).find(claim.snapshot()).orElseThrow().query(claim).block(WAIT);
                 var forged = new ToolOutcomeEvidence(new ExecutionOwner(claim.owner().tenantId(), claim.owner().workspaceId(), "foreign-subject"), evidence.invocationId(), evidence.attemptId(), evidence.operationKey(), evidence.decision(), evidence.reference(), evidence.digest(), evidence.result());
                 assertThrows(RuntimeException.class, () -> s.store.finish(claim, forged, "CONFIRMED_SUCCEEDED", false).block(WAIT));
-                assertEquals("UNKNOWN", status(r, s.mvc, s.pending.id()).get("state").asString());
+                assertEquals("UNKNOWN", status(r, s.client, s.pending.id()).get("state").asString());
                 assertEquals(0, count(r, "arte_ai_tool_outcome_evidence"));
                 assertTrue(s.store.finish(claim, evidence, "CONFIRMED_SUCCEEDED", false).block(WAIT));
                 assertThrows(RuntimeException.class, () -> s.store.finish(claim, evidence, "CONFIRMED_SUCCEEDED", false).block(WAIT));
@@ -169,7 +168,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                 due(r, c);
                 assertEquals(1, poll(c));
                 assertEquals(2, work(r, s).checks());
-                assertEquals("SUCCEEDED", status(r, s.mvc, s.pending.id()).get("state").asString());
+                assertEquals("SUCCEEDED", status(r, s.client, s.pending.id()).get("state").asString());
                 assertEquals(1, version(r));
                 assertEquals(1, receipts(r));
             });
@@ -188,10 +187,10 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                 assertEquals(ToolOutcomeCheck.State.RESOLVED, work(r, s).state());
                 assertEquals(1, version(r));
                 assertEquals(1, receipts(r));
-                r.post(s.mvc, "tool/invokeTool", s.pending.command(), s.pending.key(), 403);
-                r.post(s.mvc, "invocation/getInvocationResult", Map.of("scope", r.scope, "invocationId", s.pending.id()), null, 200);
+                r.post(s.client, "tool/invokeTool", s.pending.command(), s.pending.key(), 403);
+                r.post(s.client, "invocation/getInvocationResult", Map.of("scope", r.scope, "invocationId", s.pending.id()), null, 200);
                 r.base.f.jdbc.update("DELETE FROM arte_rbac_relation WHERE target='aiTool:list'");
-                r.post(s.mvc, "invocation/getInvocationResult", Map.of("scope", r.scope, "invocationId", s.pending.id()), null, 404);
+                r.post(s.client, "invocation/getInvocationResult", Map.of("scope", r.scope, "invocationId", s.pending.id()), null, 404);
             });
         }
     }
@@ -211,7 +210,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                 assertEquals(0, poll(c));
                 assertEquals(ToolOutcomeCheck.State.NEEDS_REVIEW, work(r, s).state());
                 assertEquals(0, work(r, s).checks());
-                assertEquals("UNKNOWN", status(r, s.mvc, s.pending.id()).get("state").asString());
+                assertEquals("UNKNOWN", status(r, s.client, s.pending.id()).get("state").asString());
                 assertEquals(0, count(r, "arte_ai_tool_outcome_evidence"));
                 assertEquals(1, version(r));
             });
@@ -233,12 +232,12 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                 assertEquals(events, count(r, "arte_ai_event"));
                 assertEquals(0, count(r, "arte_ai_tool_outcome_evidence"));
                 assertEquals(ToolOutcomeCheck.State.CHECKING, work(r, s).state());
-                assertEquals("UNKNOWN", status(r, s.mvc, s.pending.id()).get("state").asString());
+                assertEquals("UNKNOWN", status(r, s.client, s.pending.id()).get("state").asString());
                 r.base.f.jdbc.execute("ALTER TABLE arte_ai_tool_outcome_evidence DROP CONSTRAINT reject_test");
                 assertTrue(s.store.finish(claim, evidence, "CONFIRMED_SUCCEEDED", false).block(WAIT));
                 assertEquals(results + 1, count(r, "arte_ai_result"));
                 assertEquals(events + 1, count(r, "arte_ai_event"));
-                assertEquals("SUCCEEDED", status(r, s.mvc, s.pending.id()).get("state").asString());
+                assertEquals("SUCCEEDED", status(r, s.client, s.pending.id()).get("state").asString());
             });
         }
     }
@@ -256,7 +255,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                     var result = new com.arte.ainew.pojo.tool.ToolResult(claim.snapshot().request().input().callId(), com.arte.ainew.pojo.tool.ToolResult.Outcome.FAILED, null, List.of(), List.of(), side, error);
                     var evidence = new ToolOutcomeEvidence(claim.owner(), claim.work().invocationId(), claim.work().attemptId(), claim.work().operationKey(), decision, "trusted-test-receipt", com.arte.ainew.serialization.CanonicalJson.sha256("verified"), result);
                     assertTrue(s.store.finish(claim, evidence, decision.name(), false).block(WAIT));
-                    var state = status(r, s.mvc, s.pending.id());
+                    var state = status(r, s.client, s.pending.id());
                     assertEquals("FAILED", state.get("state").asString());
                     assertEquals(side.name(), state.get("error").get("sideEffect").asString());
                     assertEquals(1, count(r, "arte_ai_attempt"));
@@ -277,7 +276,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                 assertEquals(1, poll(c));
                 assertEquals(ToolOutcomeCheck.State.NEEDS_REVIEW, work(r, s).state());
                 assertEquals("OUTCOME_EVIDENCE_REVIEW", work(r, s).lastCode());
-                assertEquals("UNKNOWN", status(r, s.mvc, s.pending.id()).get("state").asString());
+                assertEquals("UNKNOWN", status(r, s.client, s.pending.id()).get("state").asString());
                 assertEquals(0, count(r, "arte_ai_tool_outcome_evidence"));
                 assertEquals(1, version(r));
             });
@@ -319,7 +318,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                                 claim.work().operationKey(), ToolOutcomeEvidence.Decision.PROVEN_NOT_EXECUTED, "trusted-not-executed",
                                 com.arte.ainew.serialization.CanonicalJson.sha256("not-executed"), result);
                         assertTrue(s.store.finish(claim, evidence, "PROVEN_NOT_EXECUTED", false).block(WAIT));
-                        assertEquals("CANCELLED", status(r, s.mvc, s.pending.id()).get("state").asString());
+                        assertEquals("CANCELLED", status(r, s.client, s.pending.id()).get("state").asString());
                         assertEquals(0, version(r));
                         assertEquals(0, receipts(r));
                     });
@@ -337,11 +336,11 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
             context(r, Fault.LOSE_RESULT).run(c -> {
                 assertNull(c.getStartupFailure());
                 assertTrue(c.getBeansOfType(ToolOutcomeWorker.class).isEmpty());
-                var mvc = r.mvc(c);
-                var p = submit(r, mvc, publish(r, c, mvc), "0", "Old behavior");
-                approve(r, mvc, p);
+                var client = r.client(c);
+                var p = submit(r, client, publish(r, c, client), "0", "Old behavior");
+                approve(r, client, p);
                 run(c);
-                assertEquals("UNKNOWN", status(r, mvc, p.id()).get("state").asString());
+                assertEquals("UNKNOWN", status(r, client, p.id()).get("state").asString());
                 assertEquals(1, version(r));
             });
         }

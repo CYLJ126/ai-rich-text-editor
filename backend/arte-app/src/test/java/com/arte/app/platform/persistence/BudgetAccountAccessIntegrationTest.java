@@ -57,7 +57,7 @@ class BudgetAccountAccessIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         f.setup();
-        f.jdbc.execute("CREATE TABLE arte_ai_account(id_key VARCHAR(64) PRIMARY KEY, workspace_snapshot CLOB)");
+        f.jdbc.execute("CREATE TABLE arte_ai_account(id_key VARCHAR(64) PRIMARY KEY, workspace_snapshot LONGTEXT)");
         f.jdbc.execute("CREATE TABLE arte_rbac_relation(source VARCHAR(256),binding_type VARCHAR(64),target VARCHAR(256))");
         f.jdbc.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(64),status VARCHAR(10))");
         var owner = new ExecutionOwner(f.scope.tenantId(), f.scope.workspaceId(), "alice");

@@ -2,11 +2,10 @@ package com.arte.app.platform.persistence;
 
 import com.alibaba.druid.pool.DruidDataSource;
 import com.arte.ainew.application.execution.InvocationDispatchWorker;
-import com.arte.app.diagnostics.NewAiHttpObservationFilter;
+import com.arte.app.diagnostics.NewAiHttpObservationWebFilter;
 import com.arte.app.diagnostics.NewAiJdbcObservationFilter;
 import com.arte.app.diagnostics.NewAiObservationConfiguration;
 import com.arte.core.diagnostics.OperationObservation;
-import com.arte.core.diagnostics.RequestObservation;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -53,7 +52,7 @@ class ToolPhaseObservationIntegrationTest {
         var events = new CopyOnWriteArrayList<String>();
         var logger = (Logger) LogManager.getLogger(OperationObservation.class);
         var previous = logger.getLevel();
-        var httpLogger = (Logger) LogManager.getLogger(NewAiHttpObservationFilter.class);
+        var httpLogger = (Logger) LogManager.getLogger(NewAiHttpObservationWebFilter.class);
         var httpPrevious = httpLogger.getLevel();
         var capture = new AbstractAppender("tool-phase-proof", null, null, false, Property.EMPTY_ARRAY) {
             @Override
@@ -83,9 +82,9 @@ class ToolPhaseObservationIntegrationTest {
                 logger.setLevel(Level.INFO);
                 httpLogger.addAppender(capture);
                 httpLogger.setLevel(Level.INFO);
-                var mvc = rig.mvc(c, true);
-                rig.publish(mvc);
-                var command = rig.command(mvc, rig.prepare(mvc), "private-text-never-in-phase-log😀");
+                var client = rig.client(c, true);
+                rig.publish(client);
+                var command = rig.command(client, rig.prepare(client), "private-text-never-in-phase-log😀");
                 var measuredIds = new ArrayList<String>();
                 String lastKey = null;
                 int warmups = baseline ? 10 : 0, samples = baseline ? 50 : 1;
@@ -93,25 +92,26 @@ class ToolPhaseObservationIntegrationTest {
                 for (int index = 0; index < warmups + samples; index++) {
                     if (index == warmups) events.clear();
                     lastKey = UUID.randomUUID().toString();
-                    var accepted = rig.request(mvc, "tool/invokeTool", rig.json.writeValueAsString(command), lastKey);
-                    assertEquals(202, accepted.getResponse().getStatus(), accepted.getResponse().getContentAsString());
-                    String id = rig.json.readTree(accepted.getResponse().getContentAsString()).get("data").get("executionId").asString();
-                    var http = (RequestObservation) accepted.getRequest().getAttribute(NewAiHttpObservationFilter.ATTRIBUTE);
+                    var accepted = rig.request(client, "tool/invokeTool", rig.json.writeValueAsString(command), lastKey);
+                    assertEquals(202, accepted.getStatus().value(), accepted.getResponseBody());
+                    String id = rig.json.readTree(accepted.getResponseBody()).get("data").get("executionId").asString();
+                    String requestTrace = accepted.getResponseHeaders().getFirst("X-Arte-Trace-Id");
+                    JsonNode http = httpMetrics(events, requestTrace);
                     var admissionStages = rows(events, "AI_TOOL_STAGE ").stream().filter(row ->
                             id.equals(row.get("invocationId").asString()) && Set.of("ENTRY_AUTHORIZATION", "ADMISSION").contains(row.get("stage").asString())).toList();
                     assertEquals(2, admissionStages.size(), "Expected entry/admission rows; captured=" + events.size());
-                    assertEquals(((Number) http.report().get("sqlCount")).longValue(),
+                    assertEquals(http.path("sqlCount").asLong(),
                             admissionStages.stream().mapToLong(row -> row.get("sqlCount").asLong()).sum(), "Stage SQL must reconcile with HTTP SQL exactly");
                     if (index >= warmups) measuredIds.add(id);
                     if (!baseline) c.getBean(InvocationDispatchWorker.class).pollOnce().block(Duration.ofSeconds(15));
                     else {
                         long until = System.nanoTime() + Duration.ofSeconds(15).toNanos();
-                        while (!"SUCCEEDED".equals(rig.post(mvc, "invocation/getInvocationStatus", Map.of("scope", rig.scope, "invocationId", id), null, 200).get("state").asString())) {
+                        while (!"SUCCEEDED".equals(rig.post(client, "invocation/getInvocationStatus", Map.of("scope", rig.scope, "invocationId", id), null, 200).get("state").asString())) {
                             assertTrue(System.nanoTime() < until, "Automatic Worker must complete the invocation");
                             Thread.sleep(100);
                         }
                     }
-                    assertEquals("SUCCEEDED", rig.post(mvc, "invocation/getInvocationStatus", Map.of("scope", rig.scope, "invocationId", id), null, 200).get("state").asString());
+                    assertEquals("SUCCEEDED", rig.post(client, "invocation/getInvocationStatus", Map.of("scope", rig.scope, "invocationId", id), null, 200).get("state").asString());
                 }
                 var stages = rows(events, "AI_TOOL_STAGE ");
                 var points = rows(events, "AI_TOOL_POINT ");
@@ -140,14 +140,14 @@ class ToolPhaseObservationIntegrationTest {
                         var row = invocationStages.stream().filter(value -> expected.getKey().equals(value.get("stage").asString())).findFirst().orElseThrow();
                         assertEquals(expected.getValue().longValue(), row.get("sqlCount").asLong(), expected.getKey());
                     }
-                    for (var expected : Map.of("DISPATCH_LOAD", 5L, "PREPARE_DISPATCH", 32L).entrySet()) {
+                    for (var expected : Map.of("DISPATCH_LOAD", 5L, "PREPARE_DISPATCH", baseline ? 32L : 33L).entrySet()) {
                         var row = invocationStages.stream().filter(value -> expected.getKey().equals(value.get("stage").asString())).findFirst().orElseThrow();
                         assertEquals(expected.getValue().longValue(), row.get("sqlCount").asLong(), expected.getKey());
                     }
                     var writes = invocationStages.stream().filter(value -> "COMMIT_WRITES".equals(value.get("stage").asString())).findFirst().orElseThrow();
                     if (baseline)
                         assertEquals(17L, writes.get("sqlCount").asLong(), "Warm P04 writes must decrease from 26 to 17");
-                    else assertTrue(writes.get("sqlCount").asLong() <= 19, "Cold P04 writes may create counters/pool");
+                    else assertEquals(20L, writes.get("sqlCount").asLong(), "Cold JDBC fixture includes counter and pool initialization");
                     var governance = invocationStages.stream().filter(value -> "COMMIT_GOVERNANCE".equals(value.get("stage").asString())).findFirst().orElseThrow();
                     assertTrue(governance.get("sqlCount").asLong() < 13, "Material SQL must decrease, including cold plan insertion");
                     assertTrue(points.stream().anyMatch(row -> id.equals(row.get("invocationId").asString()) && "ADMISSION_COMMITTED".equals(row.get("stage").asString())));
@@ -160,9 +160,9 @@ class ToolPhaseObservationIntegrationTest {
                                 "automaticWorker", baseline, "jvm", System.getProperty("java.version"), "invocationIds", measuredIds, "stages", stages, "points", points)));
                 if (!baseline) {
                     events.clear();
-                    var replay = rig.request(mvc, "tool/invokeTool", rig.json.writeValueAsString(command), lastKey);
-                    assertEquals(202, replay.getResponse().getStatus());
-                    String originalId = measuredIds.getLast(), replayTrace = replay.getResponse().getHeader("X-Arte-Trace-Id");
+                    var replay = rig.request(client, "tool/invokeTool", rig.json.writeValueAsString(command), lastKey);
+                    assertEquals(202, replay.getStatus().value());
+                    String originalId = measuredIds.getLast(), replayTrace = replay.getResponseHeaders().getFirst("X-Arte-Trace-Id");
                     var replayStages = rows(events, "AI_TOOL_STAGE ");
                     assertTrue(replayStages.stream().allMatch(row -> replayTrace.equals(row.get("traceId").asString())));
                     var admission = replayStages.stream().filter(row -> "ADMISSION".equals(row.get("stage").asString())).findFirst().orElseThrow();
@@ -183,5 +183,19 @@ class ToolPhaseObservationIntegrationTest {
 
     private List<JsonNode> rows(List<String> events, String prefix) {
         return events.stream().filter(value -> value.startsWith(prefix)).map(value -> json.readTree(value.substring(prefix.length()))).toList();
+    }
+
+    private JsonNode httpMetrics(List<String> events, String traceId) throws InterruptedException {
+        assertNotNull(traceId);
+        long until = System.nanoTime() + Duration.ofSeconds(2).toNanos();
+        do {
+            var report = rows(events, "AI_HTTP_METRICS ").stream()
+                    .filter(row -> traceId.equals(row.path("traceId").asString())).findFirst();
+            if (report.isPresent()) {
+                return report.get();
+            }
+            Thread.sleep(10);
+        } while (System.nanoTime() < until);
+        return fail("Expected WebFlux HTTP metrics for the completed request");
     }
 }

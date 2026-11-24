@@ -27,22 +27,22 @@ class ToolObservationAccessIntegrationTest {
             rig.context(recorded).withPropertyValues("arte.ai-new-execution.scheduling.subject-queued=150",
                     "arte.ai-new-execution.scheduling.workspace-queued=150").run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = rig.mvc(c);
-                rig.publish(mvc);
-                var command = rig.command(mvc, rig.prepare(mvc), "observation");
+                var client = rig.client(c);
+                rig.publish(client);
+                var command = rig.command(client, rig.prepare(client), "observation");
                 var from = Instant.now().minusSeconds(60).truncatedTo(ChronoUnit.MILLIS);
-                for (int n = 0; n < 100; n++) rig.post(mvc, "tool/invokeTool", command, "observation-" + n, 202);
+                for (int n = 0; n < 100; n++) rig.post(client, "tool/invokeTool", command, "observation-" + n, 202);
                 var body = Map.of("scope", rig.scope, "from", from.toString(),
                         "until", Instant.now().plusSeconds(60).truncatedTo(ChronoUnit.MILLIS).toString());
                 recorded.sql.clear();
-                var page = rig.post(mvc, "tool/listExecutions", body, null, 200);
+                var page = rig.post(client, "tool/listExecutions", body, null, 200);
                 assertEquals(10, page.path("records").size());
                 assertEquals(50, page.path("scanned").asInt());
                 assertEquals(2, workspaceLocks(recorded));
                 int listQueries = recorded.sql.size();
                 assertTrue(listQueries <= 90, "List SQL must stay bounded: " + listQueries);
                 recorded.sql.clear();
-                var statistics = rig.post(mvc, "tool/getStatistics", body, null, 200);
+                var statistics = rig.post(client, "tool/getStatistics", body, null, 200);
                 assertEquals(100, statistics.path("invocations").asInt());
                 assertEquals(2, workspaceLocks(recorded));
                 int statisticsQueries = recorded.sql.size();
@@ -54,8 +54,8 @@ class ToolObservationAccessIntegrationTest {
                 latency.set(50);
                 long started = System.nanoTime();
                 try (var pool = Executors.newFixedThreadPool(2)) {
-                    var listRequest = pool.submit(() -> rig.post(mvc, "tool/listExecutions", body, null, 200));
-                    var statsRequest = pool.submit(() -> rig.post(mvc, "tool/getStatistics", body, null, 200));
+                    var listRequest = pool.submit(() -> rig.post(client, "tool/listExecutions", body, null, 200));
+                    var statsRequest = pool.submit(() -> rig.post(client, "tool/getStatistics", body, null, 200));
                     assertEquals(10, listRequest.get(12, TimeUnit.SECONDS).path("records").size());
                     assertEquals(100, statsRequest.get(12, TimeUnit.SECONDS).path("invocations").asInt());
                 } finally {
@@ -66,8 +66,8 @@ class ToolObservationAccessIntegrationTest {
 
                 // 批量允许不跨查询缓存；撤销当前操作后不能继续返回调用或统计事实。
                 rig.base.f.jdbc.update("DELETE FROM arte_rbac_relation WHERE source='alice' AND binding_type='user_to_operation' AND target='aiTool:list'");
-                assertEquals(0, rig.post(mvc, "tool/listExecutions", body, null, 200).path("records").size());
-                assertEquals(0, rig.post(mvc, "tool/getStatistics", body, null, 200).path("invocations").asInt());
+                assertEquals(0, rig.post(client, "tool/listExecutions", body, null, 200).path("records").size());
+                assertEquals(0, rig.post(client, "tool/getStatistics", body, null, 200).path("invocations").asInt());
                 System.out.println("TOOL_OBSERVATION_SQL list50=" + listQueries + " statistics100=" + statisticsQueries
                         + " workspaceLocksPerRequest=2 concurrentWith50msSqlMillis=" + concurrentMillis);
             });

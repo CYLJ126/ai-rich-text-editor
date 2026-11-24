@@ -55,17 +55,17 @@ class ToolTextTimeoutIntegrationTest {
             var latency = new DelayedJdbc(rig.base.f.source);
             rig.context(latency).run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = rig.mvc(c);
-                rig.publish(mvc);
-                String binding = rig.prepare(mvc);
+                var client = rig.client(c);
+                rig.publish(client);
+                String binding = rig.prepare(client);
                 var input = Map.of("bindingId", binding, "arguments", Map.of("text", "A😀中\n"), "timeoutSeconds", 30);
-                var preview = rig.post(mvc, "tool/previewInvocation", Map.of("scope", rig.scope, "input", input), null, 200);
+                var preview = rig.post(client, "tool/previewInvocation", Map.of("scope", rig.scope, "input", input), null, 200);
                 assertEquals("v1", preview.get("tool").get("version").asString());
                 assertEquals(30000, preview.get("timeoutMillis").asLong());
                 var command = Map.of("scope", rig.scope, "input", input, "expectedPlanDigest", preview.get("planDigest").asString());
                 latency.enabled.set(true);
                 long started = System.nanoTime();
-                var accepted = rig.post(mvc, "tool/invokeTool", command, "slow-v1", 202);
+                var accepted = rig.post(client, "tool/invokeTool", command, "slow-v1", 202);
                 String id = accepted.get("executionId").asString();
                 var owner = new ExecutionOwner(rig.scope.tenantId(), rig.scope.workspaceId(), rig.base.f.actor.principal().subjectId());
                 var snapshots = c.getBean(MybatisToolAdmissionStore.class);
@@ -81,11 +81,11 @@ class ToolTextTimeoutIntegrationTest {
                 assertTrue(latency.delays.get() >= 100, "Exercise real JDBC work throughout admission and dispatch");
                 assertTrue(elapsed >= 5000, "The full path must exceed the previous five-second development budget");
                 var query = Map.of("scope", rig.scope, "invocationId", id);
-                var status = rig.post(mvc, "invocation/getInvocationStatus", query, null, 200);
+                var status = rig.post(client, "invocation/getInvocationStatus", query, null, 200);
                 assertEquals("SUCCEEDED", status.get("state").asString());
                 assertEquals("NOT_RESERVED", status.get("budgetState").asString());
-                assertEquals("{\"codePoints\":4}", rig.post(mvc, "invocation/getInvocationResult", query, null, 200).get("outputJson").asString());
-                assertEquals(accepted, rig.post(mvc, "tool/invokeTool", command, "slow-v1", 202));
+                assertEquals("{\"codePoints\":4}", rig.post(client, "invocation/getInvocationResult", query, null, 200).get("outputJson").asString());
+                assertEquals(accepted, rig.post(client, "tool/invokeTool", command, "slow-v1", 202));
                 assertEquals(before.request().options().deadline(), snapshots.snapshot(owner, id).block(Duration.ofSeconds(15)).request().options().deadline());
                 assertEquals(1, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_attempt", Integer.class));
                 assertEquals(0, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));

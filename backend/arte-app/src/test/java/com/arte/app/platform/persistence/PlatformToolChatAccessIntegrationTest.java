@@ -43,9 +43,9 @@ class PlatformToolChatAccessIntegrationTest {
         try (var rig = new ToolAcceptanceRig()) {
             rig.context().withPropertyValues("arte.ai-new-tool-chat.enabled=true").run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = rig.mvc(c);
-                rig.publish(mvc);
-                var selected = rig.prepare(mvc);
+                var client = rig.client(c);
+                rig.publish(client);
+                var selected = rig.prepare(client);
                 var subject = c.getBean(RbacIdentityProvider.class).resolveAuthenticatedName("alice").orElseThrow().subjectId();
                 var now = Instant.now();
                 var principal = new ExecutionPrincipal(subject, "alice", ExecutionPrincipal.Kind.USER);

@@ -37,11 +37,11 @@ class ToolDevResetMySqlTest {
         try (var rig = new ToolAcceptanceRig()) {
             rig.context().run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = rig.mvc(c);
-                rig.publish(mvc);
-                String id = rig.post(mvc, "tool/invokeTool", rig.command(mvc, rig.prepare(mvc), "reset test"), "before-reset", 202).get("executionId").asString();
+                var client = rig.client(c);
+                rig.publish(client);
+                String id = rig.post(client, "tool/invokeTool", rig.command(client, rig.prepare(client), "reset test"), "before-reset", 202).get("executionId").asString();
                 c.getBean(InvocationDispatchWorker.class).pollOnce().block(Duration.ofSeconds(15));
-                assertEquals("SUCCEEDED", rig.post(mvc, "invocation/getInvocationStatus", Map.of("scope", rig.scope, "invocationId", id), null, 200).get("state").asString());
+                assertEquals("SUCCEEDED", rig.post(client, "invocation/getInvocationStatus", Map.of("scope", rig.scope, "invocationId", id), null, 200).get("state").asString());
                 var keep = revision(rig.tools, new DefinitionRef("tool", "text.keepThisTool", "v1"), Duration.ofSeconds(30));
                 var catalog = c.getBean(ToolCatalogStore.class);
                 assertTrue(catalog.put(new ToolCatalogStore.Batch(List.of(), List.of(), List.of(keep))).block(Duration.ofSeconds(15)).successful());
@@ -55,10 +55,10 @@ class ToolDevResetMySqlTest {
                         "arte_ai_invocation", "arte_ai_event", "arte_ai_outbox", "arte_ai_dispatch_pool"))
                     assertEquals(0, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class), table);
                 assertEquals(users, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_rbac_user", Long.class));
-                rig.publish(mvc);
-                String next = rig.post(mvc, "tool/invokeTool", rig.command(mvc, rig.prepare(mvc), "A😀中\n"), "after-reset", 202).get("executionId").asString();
+                rig.publish(client);
+                String next = rig.post(client, "tool/invokeTool", rig.command(client, rig.prepare(client), "A😀中\n"), "after-reset", 202).get("executionId").asString();
                 c.getBean(InvocationDispatchWorker.class).pollOnce().block(Duration.ofSeconds(15));
-                assertEquals("{\"codePoints\":4}", rig.post(mvc, "invocation/getInvocationResult", Map.of("scope", rig.scope, "invocationId", next), null, 200).get("outputJson").asString());
+                assertEquals("{\"codePoints\":4}", rig.post(client, "invocation/getInvocationResult", Map.of("scope", rig.scope, "invocationId", next), null, 200).get("outputJson").asString());
             });
         }
     }
@@ -68,12 +68,12 @@ class ToolDevResetMySqlTest {
         try (var rig = new ToolAcceptanceRig()) {
             rig.context().run(c -> {
                 assertNull(c.getStartupFailure());
-                var mvc = rig.mvc(c);
-                rig.publish(mvc);
-                String binding = rig.prepare(mvc);
+                var client = rig.client(c);
+                rig.publish(client);
+                String binding = rig.prepare(client);
                 assertThrows(RuntimeException.class, () -> runReset(rig));
                 assertEquals(1, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_tool_binding", Integer.class));
-                rig.post(mvc, "tool/invokeTool", rig.command(mvc, binding, "must remain accepted"), "active", 202);
+                rig.post(client, "tool/invokeTool", rig.command(client, binding, "must remain accepted"), "active", 202);
                 seedOldDefinitionAndPool(rig, c);
                 assertThrows(RuntimeException.class, () -> runReset(rig));
                 assertEquals(1, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_tool_execution_snapshot", Integer.class));

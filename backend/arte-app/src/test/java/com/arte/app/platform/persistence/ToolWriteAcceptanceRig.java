@@ -13,7 +13,6 @@ import com.arte.core.exception.platform.PlatformException;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
-import org.springframework.test.web.servlet.MockMvc;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
 
@@ -83,25 +82,25 @@ class ToolWriteAcceptanceRig {
         });
     }
 
-    String publish(ToolAcceptanceRig r, ApplicationContext c, MockMvc mvc) throws Exception {
-        var refresh = r.post(mvc, "tool/refreshLocalCatalog", Map.of("scope", r.scope, "reason", "write acceptance"), UUID.randomUUID().toString(), 200);
+    String publish(ToolAcceptanceRig r, ApplicationContext c, ManagementHttpHarness client) throws Exception {
+        var refresh = r.post(client, "tool/refreshLocalCatalog", Map.of("scope", r.scope, "reason", "write acceptance"), UUID.randomUUID().toString(), 200);
         assertTrue(refresh.get("nodeDiscoveryHealthy").asBoolean());
         var review = Map.of("examples", List.of(Map.of("input", Map.of("expectedVersion", "0", "name", "New name", "description", "New description"),
                         "output", Map.of("workspaceId", "space", "name", "New name", "version", "1", "operationId", "operation"))),
                 "riskEvidence", "Only current scope details; current WORKSPACE_UPDATE, fixed version and approval; no members or permissions changed",
                 "idempotencyEvidence", "WorkspaceService.rename and arte_platform_command commit together; stable key from original invocation; integration verified",
                 "minimumApproval", "REQUESTER_CONFIRMATION");
-        r.post(mvc, "tool/publishTool", Map.of("scope", r.scope, "tool", LocalWorkspaceTools.TOOL, "expectedVersion", "0", "reason", "reviewed write fixture", "review", review), "publish-write", 200);
-        return r.post(mvc, "tool/prepareDefaultBinding", Map.of("scope", r.scope, "tool", LocalWorkspaceTools.TOOL, "configuration", Map.of()), "write-binding", 200).get("bindingId").asString();
+        r.post(client, "tool/publishTool", Map.of("scope", r.scope, "tool", LocalWorkspaceTools.TOOL, "expectedVersion", "0", "reason", "reviewed write fixture", "review", review), "publish-write", 200);
+        return r.post(client, "tool/prepareDefaultBinding", Map.of("scope", r.scope, "tool", LocalWorkspaceTools.TOOL, "configuration", Map.of()), "write-binding", 200).get("bindingId").asString();
     }
 
-    Pending submit(ToolAcceptanceRig r, MockMvc mvc, String binding, String version, String name) throws Exception {
-        return submit(r, mvc, binding, version, name, 4096);
+    Pending submit(ToolAcceptanceRig r, ManagementHttpHarness client, String binding, String version, String name) throws Exception {
+        return submit(r, client, binding, version, name, 4096);
     }
 
-    Pending submit(ToolAcceptanceRig r, MockMvc mvc, String binding, String version, String name, long outputLimit) throws Exception {
+    Pending submit(ToolAcceptanceRig r, ManagementHttpHarness client, String binding, String version, String name, long outputLimit) throws Exception {
         var input = Map.of("bindingId", binding, "arguments", Map.of("expectedVersion", version, "name", name, "description", "Updated description"), "timeoutSeconds", 120, "maxOutputBytes", outputLimit);
-        var preview = r.post(mvc, "tool/previewInvocation", Map.of("scope", r.scope, "input", input), null, 200);
+        var preview = r.post(client, "tool/previewInvocation", Map.of("scope", r.scope, "input", input), null, 200);
         assertEquals("REQUESTER_CONFIRMATION", preview.get("approvalMode").asString());
         assertTrue(preview.get("costDescription").asString().contains("业务写"));
         var command = new HashMap<String, Object>();
@@ -109,20 +108,20 @@ class ToolWriteAcceptanceRig {
         command.put("input", input);
         command.put("expectedPlanDigest", preview.get("planDigest").asString());
         String key = UUID.randomUUID().toString();
-        String id = r.post(mvc, "tool/invokeTool", command, key, 202).get("executionId").asString();
-        assertEquals("WAITING_APPROVAL", status(r, mvc, id).get("state").asString());
+        String id = r.post(client, "tool/invokeTool", command, key, 202).get("executionId").asString();
+        assertEquals("WAITING_APPROVAL", status(r, client, id).get("state").asString());
         return new Pending(id, command, key);
     }
 
-    JsonNode approve(ToolAcceptanceRig r, MockMvc mvc, Pending p) throws Exception {
-        var d = r.post(mvc, "tool/getApproval", Map.of("scope", r.scope, "invocationId", p.id()), null, 200);
+    JsonNode approve(ToolAcceptanceRig r, ManagementHttpHarness client, Pending p) throws Exception {
+        var d = r.post(client, "tool/getApproval", Map.of("scope", r.scope, "invocationId", p.id()), null, 200);
         assertEquals("RESOURCE_WRITE", d.get("sideEffect").asString());
-        return r.post(mvc, "tool/decideApproval", Map.of("scope", r.scope, "approvalId", d.get("approvalId").asString(), "expectedVersion", d.get("version").asString(),
+        return r.post(client, "tool/decideApproval", Map.of("scope", r.scope, "approvalId", d.get("approvalId").asString(), "expectedVersion", d.get("version").asString(),
                 "subjectDigest", d.get("subjectDigest").asString(), "decision", "APPROVE"), "decision-" + p.id(), 202);
     }
 
-    JsonNode status(ToolAcceptanceRig r, MockMvc mvc, String id) throws Exception {
-        return r.post(mvc, "invocation/getInvocationStatus", Map.of("scope", r.scope, "invocationId", id), null, 200);
+    JsonNode status(ToolAcceptanceRig r, ManagementHttpHarness client, String id) throws Exception {
+        return r.post(client, "invocation/getInvocationStatus", Map.of("scope", r.scope, "invocationId", id), null, 200);
     }
 
     long version(ToolAcceptanceRig r) {

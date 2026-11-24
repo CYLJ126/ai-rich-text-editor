@@ -2654,6 +2654,13 @@ mvn -f backend/pom.xml dependency:tree -Dscope=test
 - 运行时依赖树与启动包确认无 MVC、Spring JDBC、MyBatis、JDBC 驱动、Druid 或 HikariCP。测试树使用 JUnit Jupiter 6.0.3，没有 JUnit 4 或 Vintage。
 - 修复应用集成回归发现的问题后再次执行默认 `clean verify`，共发现 1,439 项，通过 1,392 项，按条件跳过 47 项，无失败或错误。
 
+**R7 严格 profile 首轮及定向复验（2026-11-24）**
+
+- 执行 `clean verify -Pdev,arte-reactive-it`，Surefire 共 1,439 项，1,399 项通过、40 项按条件跳过。AI Failsafe 557 项全部通过。应用 Failsafe 613 项，563 项通过、1 项按外部模型条件跳过、49 项未通过。
+- 失败涉及工具 HTTP 的 Servlet 夹具、预算对照表的 H2 专用 DDL、文章 AI 的接口替身及旧 JDBC 对照的 SQL 数量。共用工具夹具改用 WebTestClient、现行 WebFlux 错误处理和观测过滤器，仍通过真实 MySQL 校验调用权限、账本、审批与结果。预算夹具改用 MySQL 与 H2 兼容的 `LONGTEXT`。文章 AI 保留实际事务，并显式使用接口代理进行校验。
+- 分组复验的 96 项 Failsafe 中有 95 项通过。剩余观测用例继续采样，在冷启动 JDBC 兼容夹具实测派发准备 33 条、受理提交写入阶段 20 条 SQL。调整对照断言后，复验 HTTP 与 SQL 观测归因、原追踪及重放通过。工具基线 4 项 Surefire 通过。隔离 MySQL 摘要表曾达到 10,000 条上限，重启同一隔离容器后重新采集，数据卷保留。
+- 严格复跑的固定语料再次通过搜索功能判据。默认扫描配置下，三类新鲜度 p95 为用户消息 59.385 秒、助手回复 3.230 秒、标题 64.292 秒。正式容量仍按 §8.8 的配置、数据量和窗口验收。
+
 已执行的分阶段结果见第 7 节及 §8.8.2。R7 集成回归、正式容量与故障以及新环境发布验收继续按阶段表记录。
 
 ## 9. 全新环境部署与发布

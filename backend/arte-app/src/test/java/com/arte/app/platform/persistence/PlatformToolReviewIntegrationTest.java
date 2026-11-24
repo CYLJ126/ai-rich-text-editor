@@ -4,7 +4,6 @@ import com.arte.ainew.persistence.mybatis.MybatisToolOutcomeStore;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationContext;
-import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 
 import java.util.*;
@@ -19,17 +18,17 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
 
-    record Case(MockMvc mvc, String id) {
+    record Case(ManagementHttpHarness client, String id) {
     }
 
     private Case prepare(ToolAcceptanceRig r, ApplicationContext c) throws Exception {
-        var mvc = r.mvc(c);
-        var p = submit(r, mvc, publish(r, c, mvc), "0", "Manual confirmed workspace");
-        approve(r, mvc, p);
+        var client = r.client(c);
+        var p = submit(r, client, publish(r, c, client), "0", "Manual confirmed workspace");
+        approve(r, client, p);
         run(c);
-        assertEquals("UNKNOWN", status(r, mvc, p.id()).get("state").asString());
+        assertEquals("UNKNOWN", status(r, client, p.id()).get("state").asString());
         addReviewer(r, c);
-        return new Case(mvc, p.id());
+        return new Case(client, p.id());
     }
 
     private void addReviewer(ToolAcceptanceRig r, ApplicationContext c) {
@@ -48,9 +47,9 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
     }
 
     private JsonNode post(ToolAcceptanceRig r, Case v, String path, Map<String, ?> body, String key, int expected) throws Exception {
-        var result = r.requestAs(v.mvc, "tool/" + path, r.json.writeValueAsString(body), key, 2L, "bob");
-        assertEquals(expected, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        return r.json.readTree(result.getResponse().getContentAsString()).get("data");
+        var result = r.requestAs(v.client, "tool/" + path, r.json.writeValueAsString(body), key, 2L, "bob");
+        assertEquals(expected, result.getStatus().value(), result.getResponseBody());
+        return r.json.readTree(result.getResponseBody()).get("data");
     }
 
     private JsonNode detail(ToolAcceptanceRig r, Case v) throws Exception {
@@ -113,11 +112,11 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
                 var proposal = command(r, detail(r, v));
                 proposal.put("evidence", Map.of("source", "DOMAIN_RECEIPT", "decision", "CONFIRMED_SUCCEEDED", "reference", "fake", "digest", "a".repeat(64), "sideEffect", "CONFIRMED", "outputJson", "{}", "verificationNote", "不能凭主观断言证明成功"));
                 post(r, v, "confirmOutcome", proposal, "forged", 400);
-                assertEquals("UNKNOWN", status(r, v.mvc, v.id).get("state").asString());
+                assertEquals("UNKNOWN", status(r, v.client, v.id).get("state").asString());
                 assertEquals(0, receipts(r));
                 post(r, v, "markOutcomeUnresolvable", command(r, detail(r, v)), "unresolvable", 200);
                 assertEquals("UNRESOLVABLE", detail(r, v).get("state").asString());
-                assertEquals("UNKNOWN", status(r, v.mvc, v.id).get("state").asString());
+                assertEquals("UNKNOWN", status(r, v.client, v.id).get("state").asString());
                 assertEquals(0, detail(r, v).get("checks").asInt());
                 assertEquals(0, version(r));
                 assertEquals(0, r.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
@@ -133,12 +132,12 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
                 r.base.f.jdbc.update("INSERT INTO arte_rbac_relation(source,binding_type,target) VALUES('alice','user_to_operation','aiTool:reconcile')");
                 var d = detail(r, v);
                 var cmd = command(r, d);
-                r.post(v.mvc, "tool/claimReconciliation", cmd, "self", 403);
+                r.post(v.client, "tool/claimReconciliation", cmd, "self", 403);
                 var before = r.base.f.jdbc.queryForMap("SELECT check_count,next_check,valid_until FROM arte_ai_tool_outcome_check");
                 post(r, v, "requestOutcomeCheck", cmd, "request-check", 200);
                 post(r, v, "requestOutcomeCheck", cmd, "request-check", 200);
                 assertEquals(before, r.base.f.jdbc.queryForMap("SELECT check_count,next_check,valid_until FROM arte_ai_tool_outcome_check"));
-                var read = r.post(v.mvc, "tool/getReconciliation", Map.of("scope", r.scope, "invocationId", v.id), null, 200);
+                var read = r.post(v.client, "tool/getReconciliation", Map.of("scope", r.scope, "invocationId", v.id), null, 200);
                 assertEquals(0, read.get("history").size());
                 r.base.f.jdbc.update("UPDATE arte_ai_tool_outcome_check SET state='NEEDS_REVIEW'");
                 assertEquals(1, c.getBean(MybatisToolOutcomeStore.class).alertReviews().block(WAIT)); // 后续改为 NEEDS_REVIEW 后告警。
@@ -169,13 +168,13 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
                 int results = r.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_result", Integer.class);
                 r.base.f.jdbc.execute("ALTER TABLE arte_ai_tool_outcome_review_command ADD CONSTRAINT reject_review CHECK(action<>'CONFIRM')");
                 post(r, v, "confirmOutcome", body, "atomic", 503);
-                assertEquals("UNKNOWN", status(r, v.mvc, v.id).get("state").asString());
+                assertEquals("UNKNOWN", status(r, v.client, v.id).get("state").asString());
                 assertEquals(before.get("version"), detail(r, v).get("version"));
                 assertEquals(results, r.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_result", Integer.class));
                 assertEquals(0, r.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_tool_outcome_evidence", Integer.class));
                 r.base.f.jdbc.execute("ALTER TABLE arte_ai_tool_outcome_review_command DROP CONSTRAINT reject_review");
                 post(r, v, "confirmOutcome", body, "atomic", 200);
-                assertEquals("SUCCEEDED", status(r, v.mvc, v.id).get("state").asString());
+                assertEquals("SUCCEEDED", status(r, v.client, v.id).get("state").asString());
                 assertEquals(1, receipts(r));
                 assertEquals(1, version(r));
             });
@@ -194,7 +193,7 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
                 assertTrue(store.finish(active, com.arte.ainew.pojo.tool.ToolOutcomeEvidence.unknown(active), "STILL_UNKNOWN", false).block(WAIT));
                 r.base.f.jdbc.update("INSERT INTO arte_rbac_relation(source,binding_type,target) VALUES('bob','user_to_operation','aiTool:list')");
                 post(r, v, "getReconciliation", Map.of("scope", r.scope, "invocationId", v.id, "managed", false), null, 404);
-                assertEquals("UNKNOWN", status(r, v.mvc, v.id).get("state").asString());
+                assertEquals("UNKNOWN", status(r, v.client, v.id).get("state").asString());
                 assertEquals(1, version(r));
             });
         }
@@ -212,12 +211,12 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
                 var proof = (Map<String, Object>) body.get("evidence");
                 var digest = proof.put("digest", "0".repeat(64));
                 post(r, v, "confirmOutcome", body, "bad-digest", 400);
-                assertEquals("UNKNOWN", status(r, v.mvc, v.id).get("state").asString());
+                assertEquals("UNKNOWN", status(r, v.client, v.id).get("state").asString());
                 proof.put("digest", digest);
                 post(r, v, "confirmOutcome", body, "valid-evidence", 200);
                 assertEquals(before.get("autoExpiresAt"), detail(r, v).get("autoExpiresAt"));
                 assertEquals(6, detail(r, v).get("checks").asInt());
-                assertEquals("SUCCEEDED", status(r, v.mvc, v.id).get("state").asString());
+                assertEquals("SUCCEEDED", status(r, v.client, v.id).get("state").asString());
                 var repeat = command(r, detail(r, v));
                 repeat.put("evidence", proof);
                 assertEquals("ALREADY_RESOLVED", post(r, v, "confirmOutcome", repeat, "same-fact", 200).get("outcome").asString());
@@ -257,17 +256,17 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
                             return bean instanceof com.arte.ainew.spi.gateway.ToolGateway ? (com.arte.ainew.spi.gateway.ToolGateway) call -> reactor.core.publisher.Mono.error(new IllegalStateException("Injected read uncertainty")) : bean;
                         }
                     }).run(c -> {
-                        var mvc = r.mvc(c);
-                        r.publish(mvc);
-                        String binding = r.prepare(mvc);
-                        String id = r.post(mvc, "tool/invokeTool", r.command(mvc, binding, "private-draft-body"), "private-text", 202).get("executionId").asString();
+                        var client = r.client(c);
+                        r.publish(client);
+                        String binding = r.prepare(client);
+                        String id = r.post(client, "tool/invokeTool", r.command(client, binding, "private-draft-body"), "private-text", 202).get("executionId").asString();
                         run(c);
                         addReviewer(r, c);
-                        var v = new Case(mvc, id);
+                        var v = new Case(client, id);
                         var managed = detail(r, v);
                         assertFalse(managed.get("evidenceSupported").asBoolean());
                         assertFalse(managed.get("argumentsJson").asString().contains("private-draft-body"));
-                        var own = r.post(mvc, "tool/getReconciliation", Map.of("scope", r.scope, "invocationId", id), null, 200);
+                        var own = r.post(client, "tool/getReconciliation", Map.of("scope", r.scope, "invocationId", id), null, 200);
                         assertTrue(own.get("argumentsJson").asString().contains("private-draft-body"));
                     });
         }
