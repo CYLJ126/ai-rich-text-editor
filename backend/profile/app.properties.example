@@ -208,9 +208,9 @@ arte.ai-new-tool-http.enabled=false
 # S5-02 工具计费。应用计费迁移并升级消费者后再启用。
 arte.ai-new-tool-billing.enabled=false
 
-# MCP 健康检查工具独立启用。保持 true 时，启动前必须填写 endpoint 和 allowed-origins。
-# 增减工具后按部署流程更新已审核清单和消费者。不使用 MCP 时可关闭该开关。
-arte.ai-new-tool-mcp.enabled=true
+# 外发 MCP 健康检查工具默认关闭。启用前填写 endpoint 和 allowed-origins。
+# 增减工具后按部署流程更新已审核清单和消费者。
+arte.ai-new-tool-mcp.enabled=false
 arte.ai-new-tool-mcp.version=v1
 arte.ai-new-tool-mcp.endpoint=
 arte.ai-new-tool-mcp.allowed-origins=

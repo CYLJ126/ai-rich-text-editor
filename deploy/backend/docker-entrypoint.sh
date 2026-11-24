@@ -6,7 +6,7 @@ java -cp '/app/bootstrap:/app/bootstrap/*' DeploymentSecrets /app/secrets /app/c
 . /app/config/security.env
 
 if [ -n "${ARTE_BACKEND_CONFIG_FILE:-}" ]; then
-  awk '/^(spring\.datasource\.druid\.app\.|spring\.r2dbc\.|elasticsearch\.)/' \
+  awk '/^(spring\.r2dbc\.|elasticsearch\.)/' \
     "${ARTE_BACKEND_CONFIG_FILE}" > /app/config/external-backend.properties
   export SPRING_CONFIG_ADDITIONAL_LOCATION="optional:file:/app/config/external-backend.properties"
 fi

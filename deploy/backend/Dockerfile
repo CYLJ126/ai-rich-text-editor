@@ -36,6 +36,7 @@ COPY --chown=arte:arte deploy/backend/docker-entrypoint.sh /app/docker-entrypoin
 RUN chmod +x /app/docker-entrypoint.sh
 
 USER arte
+ENV ARTE_LOG_PATH=/usr/local/data/log/AIRichTextEditor
 EXPOSE 12636
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]

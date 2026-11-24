@@ -32,4 +32,4 @@ COPY --from=build /workspace/frontend/dist/ /usr/share/nginx/html/
 
 EXPOSE 8080 8443
 HEALTHCHECK --interval=10s --timeout=5s --retries=10 \
-  CMD wget -q --spider http://127.0.0.1:8080/ || exit 1
+  CMD wget -Y off -q --spider http://127.0.0.1:8080/ || exit 1

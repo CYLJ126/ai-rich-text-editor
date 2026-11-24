@@ -17,7 +17,7 @@ Run from the deploy directory:
     # Linux / macOS
     ./compose-up.sh
 
-On the first run, the script copies .env.example to .env. It returns success only after all core services are healthy. Open http://localhost:8000.
+Before the first launch, copy `.env.example` to `.env` and set `ARTE_MODEL_CREDENTIAL_KEY` to the output of `openssl rand -base64 16`. Keep this key in the environment secret store and reuse it when recreating containers. The script returns success after the database, Redis, Elasticsearch, backend and frontend are healthy. Open http://localhost:8000.
 
 The example file contains local-development service passwords. Replace the MySQL, Elasticsearch and optional Kibana passwords before exposing the service publicly.
 

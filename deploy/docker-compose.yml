@@ -110,6 +110,7 @@ services:
       ARTE_AI_NEW_LOCAL_EMBEDDING_PROVIDER: bge-small
       JWT_BASE64_SECRET_KEY: ${JWT_BASE64_SECRET_KEY:-}
       JWT_DEFAULT_PASSWORD: ${JWT_DEFAULT_PASSWORD:-arte@2026}
+      ARTE_MODEL_CREDENTIAL_KEY: ${ARTE_MODEL_CREDENTIAL_KEY:-}
       SECURITY_SM2_PRIVATEKEY: ${SECURITY_SM2_PRIVATE_KEY:-}
       SECURITY_SM2_PUBLICKEY: ${SECURITY_SM2_PUBLIC_KEY:-}
       HTTP_PROXY_HOST: ${HTTP_PROXY_HOST:-}
@@ -129,6 +130,8 @@ services:
     image: ${ARTE_REGISTRY:-ghcr.io/cylj126}/${ARTE_IMAGE_NAME:-ai-rich-text-editor}-frontend:${ARTE_VERSION:-latest}
     restart: unless-stopped
     depends_on:
+      backend:
+        condition: service_healthy
       drawio:
         condition: service_started
     environment:
@@ -142,7 +145,7 @@ services:
     ports:
       - "${ARTE_BIND_ADDRESS:-0.0.0.0}:${ARTE_PORT:-8000}:8080"
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      test: ["CMD", "wget", "-Y", "off", "-q", "--spider", "http://127.0.0.1:8080/"]
       interval: 10s
       timeout: 5s
       retries: 20
