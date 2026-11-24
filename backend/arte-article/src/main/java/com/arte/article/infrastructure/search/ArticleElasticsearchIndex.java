@@ -22,6 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,6 +40,7 @@ import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final Duration MATCH_TIMEOUT = Duration.ofSeconds(2);
     private static final String METADATA_SCHEMA = "v2";
     private static final ClassPathResource METADATA_MAPPING = new ClassPathResource("es/mappings/article-metadata-v2.json");
     private static final ClassPathResource PUBLIC_MAPPING = new ClassPathResource("es/mappings/article-keyword-v1.json");
@@ -253,6 +255,7 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
                                 Map.of("term", Map.of("generation", generation)),
                                 Map.of("term", Map.of("tombstone", false))),
                         "must", textQuery))))
+                .timeout(MATCH_TIMEOUT, Mono.error(() -> new ArticleFailure(INDEX_NOT_READY)))
                 .onErrorMap(IOException.class, failure -> new ArticleFailure(INDEX_NOT_READY))
                 .map(hits -> {
                     Set<Ref> result = new HashSet<>();
@@ -265,8 +268,8 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
     }
 
     private Mono<List<Hit<JsonNode>>> search(String name, boolean allowNoIndices, Map<String, Object> body) {
-        return client.search(request -> request.index(name).allowNoIndices(allowNoIndices).allowPartialSearchResults(false)
-                        .withJson(new StringReader(JSON.writeValueAsString(body))), JsonNode.class)
+        return Mono.defer(() -> client.search(request -> request.index(name).allowNoIndices(allowNoIndices).allowPartialSearchResults(false)
+                        .withJson(new StringReader(JSON.writeValueAsString(body))), JsonNode.class))
                 .map(response -> {
                     if (response.timedOut() || response.shards().failed().intValue() > 0) {
                         throw new IllegalStateException("Article index result is partial");

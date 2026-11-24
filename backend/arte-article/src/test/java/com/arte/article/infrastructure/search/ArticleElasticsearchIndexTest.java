@@ -1,6 +1,7 @@
 package com.arte.article.infrastructure.search;
 
 import co.elastic.clients.elasticsearch.core.SearchRequest;
+import co.elastic.clients.elasticsearch.core.search.ResponseBody;
 import co.elastic.clients.json.jackson.Jackson3JsonpMapper;
 import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
@@ -26,6 +27,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,9 +36,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ArticleElasticsearchIndexTest {
+    @Test
+    void silentCandidateLookupIsDeferredAndCancelledAtTheSearchDeadline() {
+        var client = mock(ReactiveElasticsearchClient.class);
+        var cancelled = new AtomicBoolean();
+        when(client.search(org.mockito.ArgumentMatchers.<Function<SearchRequest.Builder, ObjectBuilder<SearchRequest>>>any(),
+                eq(JsonNode.class))).thenReturn(Mono.<ResponseBody<JsonNode>>never().doOnCancel(() -> cancelled.set(true)));
+        var index = new ArticleElasticsearchIndex(client, "search-deadline");
+        var lookup = index.matchReactive("initial", Kind.PRIVATE, new Scope("tenant", "space"), List.of("doc"), "标题");
+        verifyNoInteractions(client);
+        var failure = assertThrows(ArticleFailure.class, () -> lookup.block(Duration.ofSeconds(4)));
+        assertEquals(ArticleErrorCode.INDEX_NOT_READY, failure.code());
+        assertTrue(cancelled.get());
+    }
+
     @Test
     void checkedConnectionFailureUsesTheIndexUnavailableContract() {
         var client = mock(ReactiveElasticsearchClient.class);
