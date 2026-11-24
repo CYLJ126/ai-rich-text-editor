@@ -5,6 +5,8 @@ import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.UserOnlineInfo;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
@@ -16,6 +18,7 @@ import reactor.core.publisher.Mono;
 
 import java.lang.reflect.Proxy;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -30,6 +33,24 @@ class ReactiveWebSecurityConfigTest {
     private final MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/protected"));
     private Mono<JwtUserDto> lookup;
     private Mono<Boolean> renewal;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/getPubKey", "/login"})
+    void credentialEndpointsIgnoreAnExistingBearer(String endpoint) {
+        var credentials = MockServerWebExchange.from(MockServerHttpRequest.post("/arte/auth" + endpoint)
+                .contextPath("/arte").header("Authorization", "Bearer old-token"));
+        var tokens = (TokenService) Proxy.newProxyInstance(TokenService.class.getClassLoader(),
+                new Class<?>[]{TokenService.class}, (proxy, method, arguments) -> {
+                    throw new AssertionError("Unexpected token operation " + method.getName());
+                });
+        AtomicInteger calls = new AtomicInteger();
+        WebFilterChain chain = current -> Mono.fromRunnable(calls::incrementAndGet);
+
+        Mono<Void> result = ReflectionTestUtils.invokeMethod(ReactiveWebSecurityConfig.class, "authenticate",
+                credentials, chain, tokens);
+        result.block(Duration.ofSeconds(1));
+        assertEquals(1, calls.get());
+    }
 
     @Test
     void authenticationTransactionCannotOpen() {

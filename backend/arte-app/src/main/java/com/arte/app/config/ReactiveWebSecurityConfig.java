@@ -104,7 +104,13 @@ public class ReactiveWebSecurityConfig {
     }
 
     private static Mono<Void> authenticate(ServerWebExchange exchange, WebFilterChain chain, TokenService tokens) {
-        String token = tokens.getToken(exchange.getRequest().getHeaders());
+        var request = exchange.getRequest();
+        String path = request.getPath().pathWithinApplication().value();
+        if (request.getMethod() == HttpMethod.POST && ("/auth/getPubKey".equals(path) || "/auth/login".equals(path))) {
+            // 公钥和凭据登录无需读取浏览器可能附带的旧会话。
+            return chain.filter(exchange);
+        }
+        String token = tokens.getToken(request.getHeaders());
         if (token.isEmpty() || !tokens.verifyToken(token)) return chain.filter(exchange);
         return tokens.getUserDetailsByToken(token)
                 .timeout(AUTHORITY_LOOKUP_TIMEOUT)

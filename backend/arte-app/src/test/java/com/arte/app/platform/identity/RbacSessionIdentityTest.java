@@ -7,17 +7,21 @@ import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.service.rbac.OnlineServiceImpl;
 import com.arte.app.service.rbac.ReactiveOnlineSessions;
 import com.arte.app.service.rbac.TokenServiceImpl;
+import com.arte.app.web.controller.rbac.AuthorizationController;
+import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.pojo.UserOnlineInfo;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.redisson.api.RBucketReactive;
 import org.redisson.api.RedissonReactiveClient;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Mono;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -54,6 +58,19 @@ class RbacSessionIdentityTest {
         assertSame(session, online.getOnlineInfo("token").block());
         when(users.refreshSessionPermissions(session)).thenReturn(Mono.empty());
         assertNull(online.getOnlineInfo("token").block());
+    }
+
+    @Test
+    void onlineEndpointReturnsTheVerifiedSessionWithoutAnotherLookup() {
+        var controller = new AuthorizationController();
+        var authenticated = UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(session), null, List.of());
+        var result = controller.getOnlineInfo(authenticated, Locale.ROOT).block();
+        assertNotNull(result);
+        assertTrue(result.getSuccess());
+        assertSame(session, result.getData());
+        assertEquals("", result.getData().getPassword());
+        assertEquals(ResultCodeEnum.FAIL_AUTH.getCode(), controller.getOnlineInfo(null, Locale.ROOT).block().getCode());
+        verifyNoInteractions(users);
     }
 
     @Test

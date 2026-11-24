@@ -6,6 +6,7 @@ import com.arte.app.api.rbac.OnlineService;
 import com.arte.app.api.rbac.TokenService;
 import com.arte.app.api.rbac.UserService;
 import com.arte.app.config.bean.LoginProperties;
+import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.pojo.rbac.UserPo;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.app.service.rbac.ReactiveOnlineSessions;
@@ -88,14 +89,15 @@ public class AuthorizationController {
 
     @PostMapping("/onlineInfo")
     @AnonymousAccess
-    public Mono<ResultContext<UserOnlineInfo>> getOnlineInfo(@RequestHeader HttpHeaders headers, Locale locale) {
-        return onlineService.getOnlineInfo(tokenService.getToken(headers))
-                .map(info -> {
-                    info.setPassword(CharSequenceUtil.EMPTY);
-                    info.setAvatar("https://gw.alipayobjects.com/zos/antfincdn/XAosXuNZyF/BiazfanxmamNRoxxVxka.png");
-                    return ResultContext.success(info, ResultCodeEnum.SUCCESS, locale);
-                })
-                .defaultIfEmpty(ResultContext.fail(ResultCodeEnum.FAIL_AUTH, locale));
+    public Mono<ResultContext<UserOnlineInfo>> getOnlineInfo(Authentication authentication, Locale locale) {
+        if (authentication == null || !authentication.isAuthenticated()
+                || !(authentication.getPrincipal() instanceof JwtUserDto user)) {
+            return Mono.just(ResultContext.fail(ResultCodeEnum.FAIL_AUTH, locale));
+        }
+        UserOnlineInfo info = user.userOnlineInfo();
+        info.setPassword(CharSequenceUtil.EMPTY);
+        info.setAvatar("https://gw.alipayobjects.com/zos/antfincdn/XAosXuNZyF/BiazfanxmamNRoxxVxka.png");
+        return Mono.just(ResultContext.success(info, ResultCodeEnum.SUCCESS, locale));
     }
 
     @PostMapping("/changePassword")
