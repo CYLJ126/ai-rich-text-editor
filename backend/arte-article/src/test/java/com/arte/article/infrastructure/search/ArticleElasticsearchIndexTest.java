@@ -1,9 +1,13 @@
 package com.arte.article.infrastructure.search;
 
+import co.elastic.clients.elasticsearch.core.SearchRequest;
 import co.elastic.clients.json.jackson.Jackson3JsonpMapper;
 import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import co.elastic.clients.util.ObjectBuilder;
 import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
+import com.arte.article.contract.ArticleErrorCode;
+import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.spi.ArticleSearchIndex.Facets;
@@ -13,17 +17,37 @@ import com.arte.article.spi.ArticleSearchIndex.Text;
 import com.arte.core.pojo.platform.Scope;
 import org.apache.hc.core5.http.HttpHost;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Mono;
+import tools.jackson.databind.JsonNode;
 
+import java.net.ConnectException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class ArticleElasticsearchIndexTest {
+    @Test
+    void checkedConnectionFailureUsesTheIndexUnavailableContract() {
+        var client = mock(ReactiveElasticsearchClient.class);
+        when(client.search(org.mockito.ArgumentMatchers.<Function<SearchRequest.Builder, ObjectBuilder<SearchRequest>>>any(),
+                eq(JsonNode.class))).thenReturn(Mono.error(new ConnectException("fixture ES unavailable")));
+        var index = new ArticleElasticsearchIndex(client, "transport-failure");
+        var failure = assertThrows(ArticleFailure.class, () -> index.matchReactive("initial", Kind.PRIVATE,
+                new Scope("tenant", "space"), List.of("doc"), "标题").block(Duration.ofSeconds(2)));
+        assertEquals(ArticleErrorCode.INDEX_NOT_READY, failure.code());
+    }
+
     private Rest5Client client(String port) throws java.io.IOException {
         var builder = Rest5Client.builder(new HttpHost("http", "127.0.0.1", Integer.parseInt(port)));
         String profile = System.getProperty("article.search.test.es.credentials-profile");

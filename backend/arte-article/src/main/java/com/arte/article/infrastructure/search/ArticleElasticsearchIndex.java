@@ -5,6 +5,7 @@ import co.elastic.clients.elasticsearch._types.VersionType;
 import co.elastic.clients.elasticsearch.core.bulk.BulkOperation;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.json.JsonData;
+import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch.Filters;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
@@ -27,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleContracts.*;
+import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 
 /**
  * 将私有和公开关键词投影写入独立的版本化索引。
@@ -250,14 +252,16 @@ public final class ArticleElasticsearchIndex implements ArticleSearchIndex {
                                 Map.of("term", Map.of("workspace_id", scope.workspaceId())),
                                 Map.of("term", Map.of("generation", generation)),
                                 Map.of("term", Map.of("tombstone", false))),
-                        "must", textQuery)))).map(hits -> {
-            Set<Ref> result = new HashSet<>();
-            for (var hit : hits) {
-                JsonNode source = Objects.requireNonNull(hit.source());
-                result.add(new Ref(source.path("resource_id").asString(), source.path("content_version").asLong()));
-            }
-            return result;
-        });
+                        "must", textQuery))))
+                .onErrorMap(IOException.class, failure -> new ArticleFailure(INDEX_NOT_READY))
+                .map(hits -> {
+                    Set<Ref> result = new HashSet<>();
+                    for (var hit : hits) {
+                        JsonNode source = Objects.requireNonNull(hit.source());
+                        result.add(new Ref(source.path("resource_id").asString(), source.path("content_version").asLong()));
+                    }
+                    return result;
+                });
     }
 
     private Mono<List<Hit<JsonNode>>> search(String name, boolean allowNoIndices, Map<String, Object> body) {
