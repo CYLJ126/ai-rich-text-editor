@@ -1100,8 +1100,8 @@ class PlatformWorkspaceAssemblyIntegrationTest {
     private JSONObject membershipResponse(ManagementHttpHarness http, String endpoint, String key, Authentication actor, Map<String, ?> body) {
         if (endpoint.equals("closeWorkspace")) {
             var response = http.execute("/workspace/" + endpoint, fixture.json.write(body), key, actor);
-            String contents = ManagementHttpHarness.contents(response);
-            assertEquals(202, response.getResponse().getStatus(), contents);
+            String contents = response.getResponseBody();
+            assertEquals(202, response.getStatus().value(), contents);
             var value = cn.hutool.json.JSONUtil.parseObj(contents);
             assertTrue(value.getBool("success"), contents);
             return value.getJSONObject("data");

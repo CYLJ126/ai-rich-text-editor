@@ -401,10 +401,10 @@ class ModelUsagePreparationIntegrationTest {
                 for (String field : List.of("amount", "subjectId", "rate", "budgetRef", "endpoint")) {
                     var forged = new java.util.HashMap<>(request);
                     forged.put(field, "forged");
-                    assertEquals(400, http.execute(prefix + "getModelUsageChecks", f.f.f.f.json.write(forged), null, auth).getResponse().getStatus());
-                    assertEquals(400, http.execute(prefix + "prepareModelUsage", f.f.f.f.json.write(forged), "forged-" + field, auth).getResponse().getStatus());
+                    assertEquals(400, http.execute(prefix + "getModelUsageChecks", f.f.f.f.json.write(forged), null, auth).getStatus().value());
+                    assertEquals(400, http.execute(prefix + "prepareModelUsage", f.f.f.f.json.write(forged), "forged-" + field, auth).getStatus().value());
                 }
-                assertEquals(400, http.execute(prefix + "prepareModelUsage", body, null, auth).getResponse().getStatus());
+                assertEquals(400, http.execute(prefix + "prepareModelUsage", body, null, auth).getStatus().value());
                 var response = http.ok(prefix + "prepareModelUsage", body, "http-ready", auth).getJSONObject("data");
                 assertEquals("READY", response.getJSONObject("value").getStr("state"));
                 assertFalse(response.toString().contains("credential"));

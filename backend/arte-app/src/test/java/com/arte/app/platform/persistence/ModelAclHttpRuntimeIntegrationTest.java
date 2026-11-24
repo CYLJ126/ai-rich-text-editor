@@ -21,7 +21,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.config.annotation.method.configuration.EnableReactiveMethodSecurity;
 import org.springframework.security.core.Authentication;
 
 import java.time.Duration;
@@ -46,7 +46,7 @@ class ModelAclHttpRuntimeIntegrationTest {
     Authentication alice;
 
     @Configuration(proxyBeanMethods = false)
-    @EnableMethodSecurity(proxyTargetClass = true)
+    @EnableReactiveMethodSecurity(proxyTargetClass = true)
     static class MethodSecurity {
         @Bean
         R2dbcModelAclOperations modelScopeFixture(PlatformAuthenticatedExecutor executor, ModelAclMigrationService migration, ModelResourceService models) {
@@ -156,7 +156,7 @@ class ModelAclHttpRuntimeIntegrationTest {
         context().run(c -> {
             assertNull(c.getStartupFailure());
             try (ManagementHttpHarness http = http(c)) {
-                http.rejected(MODEL + "getModelAclScope", json(Map.of("scope", f.scope)), null, null, 401, "UNAUTHENTICATED");
+                http.rejected(MODEL + "getModelAclScope", json(Map.of("scope", f.scope)), null, null, 403, "ACCESS_DENIED");
                 Authentication nameOnly = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of());
                 http.rejected(MODEL + "getModelAclScope", json(Map.of("scope", f.scope)), null, nameOnly, 401, "UNAUTHENTICATED");
             }

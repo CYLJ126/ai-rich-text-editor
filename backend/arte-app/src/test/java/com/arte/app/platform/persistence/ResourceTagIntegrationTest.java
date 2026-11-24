@@ -5,15 +5,12 @@ import com.arte.app.platform.article.R2dbcArticleTagBindings;
 import com.arte.app.platform.tag.JdbcResourceTagFixtureConfiguration;
 import com.arte.app.platform.tag.R2dbcResourceTagQueries;
 import com.arte.app.platform.tag.R2dbcResourceTagCommands;
-import com.arte.app.pojo.rbac.JwtUserDto;
-import com.arte.app.web.advice.PlatformExceptionHandler;
 import com.arte.app.web.controller.platform.ResourceTagController;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.tag.ResourceTagService;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceRef;
@@ -35,14 +32,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.http.MediaType;
-import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.scheduler.Schedulers;
 
@@ -68,8 +59,6 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 class ResourceTagIntegrationTest {
 
@@ -334,37 +323,36 @@ class ResourceTagIntegrationTest {
             webContext.register(ResourceTagController.class);
             webContext.refresh();
             var mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
-            MockMvc mvc = MockMvcBuilders.standaloneSetup(webContext.getBean(ResourceTagController.class))
-                    .setControllerAdvice(new PlatformExceptionHandler())
-                    .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper)).build();
-            String rootBody = mapper.writeValueAsString(Map.of("scope", fixture.scope, "name", "HTTP 标签"));
-            var created = http(mvc, "tree/create", rootBody, "http-create", "alice", 200);
-            String id = mapper.readTree(created.getResponse().getContentAsString()).path("data").path("value").path("id").asString();
-            assertFalse(id.isBlank());
-            String tree = mapper.writeValueAsString(Map.of("scope", fixture.scope));
-            http(mvc, "tree/list", tree, null, "bob", 200);
-            http(mvc, "tree/list", tree, null, null, 401);
-            http(mvc, "tree/create", rootBody, "denied", "bob", 403);
-            http(mvc, "tree/create", rootBody, null, "alice", 400);
-            String missingVersion = mapper.writeValueAsString(Map.of("scope", fixture.scope, "tagId", id, "name", "改名"));
-            http(mvc, "tree/rename", missingVersion, "missing-version", "alice", 400);
-            String rename = mapper.writeValueAsString(Map.of("scope", fixture.scope, "tagId", id, "name", "改名", "expectedVersion", 0));
-            http(mvc, "tree/rename", rename, "rename", "alice", 200);
-            var replay = http(mvc, "tree/create", rootBody, "http-create", "alice", 200);
-            assertEquals(id, mapper.readTree(replay.getResponse().getContentAsString()).path("data").path("value").path("id").asString());
+            try (var http = new ManagementHttpHarness(webContext.getBean(ResourceTagController.class))) {
+                String rootBody = mapper.writeValueAsString(Map.of("scope", fixture.scope, "name", "HTTP 标签"));
+                var created = http(http, "tree/create", rootBody, "http-create", "alice", 200);
+                String id = mapper.readTree(created.getResponseBody()).path("data").path("value").path("id").asString();
+                assertFalse(id.isBlank());
+                String tree = mapper.writeValueAsString(Map.of("scope", fixture.scope));
+                http(http, "tree/list", tree, null, "bob", 200);
+                http(http, "tree/list", tree, null, null, 401);
+                http(http, "tree/create", rootBody, "denied", "bob", 403);
+                http(http, "tree/create", rootBody, null, "alice", 400);
+                String missingVersion = mapper.writeValueAsString(Map.of("scope", fixture.scope, "tagId", id, "name", "改名"));
+                http(http, "tree/rename", missingVersion, "missing-version", "alice", 400);
+                String rename = mapper.writeValueAsString(Map.of("scope", fixture.scope, "tagId", id, "name", "改名", "expectedVersion", 0));
+                http(http, "tree/rename", rename, "rename", "alice", 200);
+                var replay = http(http, "tree/create", rootBody, "http-create", "alice", 200);
+                assertEquals(id, mapper.readTree(replay.getResponseBody()).path("data").path("value").path("id").asString());
 
-            Target target = register(ARTICLE, "http-resource");
-            String bind = mapper.writeValueAsString(Map.of("scope", fixture.scope, "resource", target.resource(),
-                    "expectedResourceVersion", 0, "tagIds", List.of(id)));
-            http(mvc, "bindings/set", bind, "http-bind", "alice", 200);
-            http(mvc, "bindings/set", bind, "http-bind", "alice", 200);
-            http(mvc, "bindings/get", mapper.writeValueAsString(target), null, "alice", 200);
-            var archiveBody = Map.of("scope", fixture.scope, "tagId", id, "expectedVersion", 1);
-            http(mvc, "tree/archive", mapper.writeValueAsString(archiveBody), "http-archive", "alice", 200);
-            var restoreBody = new java.util.HashMap<String, Object>(Map.of("scope", fixture.scope, "tagId", id, "expectedVersion", 2));
-            http(mvc, "tree/restore", mapper.writeValueAsString(restoreBody), "http-missing-parent", "alice", 400);
-            restoreBody.put("targetParentId", null);
-            http(mvc, "tree/restore", mapper.writeValueAsString(restoreBody), "http-restore", "alice", 200);
+                Target target = register(ARTICLE, "http-resource");
+                String bind = mapper.writeValueAsString(Map.of("scope", fixture.scope, "resource", target.resource(),
+                        "expectedResourceVersion", 0, "tagIds", List.of(id)));
+                http(http, "bindings/set", bind, "http-bind", "alice", 200);
+                http(http, "bindings/set", bind, "http-bind", "alice", 200);
+                http(http, "bindings/get", mapper.writeValueAsString(target), null, "alice", 200);
+                var archiveBody = Map.of("scope", fixture.scope, "tagId", id, "expectedVersion", 1);
+                http(http, "tree/archive", mapper.writeValueAsString(archiveBody), "http-archive", "alice", 200);
+                var restoreBody = new java.util.HashMap<String, Object>(Map.of("scope", fixture.scope, "tagId", id, "expectedVersion", 2));
+                http(http, "tree/restore", mapper.writeValueAsString(restoreBody), "http-missing-parent", "alice", 400);
+                restoreBody.put("targetParentId", null);
+                http(http, "tree/restore", mapper.writeValueAsString(restoreBody), "http-restore", "alice", 200);
+            }
         }
     }
 
@@ -406,19 +394,11 @@ class ResourceTagIntegrationTest {
         return bindings;
     }
 
-    private MvcResult http(MockMvc mvc, String action, String body, String key, String user, int status) throws Exception {
-        var request = post("/arte/tags/" + action).contextPath("/arte").contentType(MediaType.APPLICATION_JSON).content(body);
-        if (key != null) request.header("Idempotency-Key", key);
-        if (user != null) {
-            long id = user.equals("alice") ? 1 : 2;
-            LocalDateTime created = fixture.jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id=?",
-                    (row, index) -> row.getObject(1, LocalDateTime.class), id);
-            var online = new UserOnlineInfo().setId(id).setUserName(user).setAccountCreatedAt(created);
-            request.principal(UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(online), null, List.of()));
-        }
-        var result = mvc.perform(request).andReturn();
-        if (result.getRequest().isAsyncStarted()) result = mvc.perform(asyncDispatch(result)).andReturn();
-        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
+    private org.springframework.test.web.reactive.server.EntityExchangeResult<String> http(
+            ManagementHttpHarness http, String action, String body, String key, String user, int status) {
+        var principal = user == null ? null : ManagementHttpHarness.login(fixture.jdbc, user.equals("alice") ? 1 : 2, user);
+        var result = http.execute("/tags/" + action, body, key, principal);
+        assertEquals(status, result.getStatus().value(), result.getResponseBody());
         return result;
     }
 

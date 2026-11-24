@@ -274,30 +274,27 @@ class DatabaseConnectionIntegrationTest {
         context().withUserConfiguration(DatabaseAiControlIntegrationTest.HttpSecurity.class)
                 .run(c -> {
                     var mapper = com.arte.core.serialize.SerializerFactory.buildJsonMapperWithoutTypeProperty();
-                    var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(c.getBean(WorkspaceAiConfigurationController.class))
-                            .setControllerAdvice(new com.arte.app.web.advice.PlatformExceptionHandler())
-                            .setMessageConverters(new org.springframework.http.converter.json.JacksonJsonHttpMessageConverter(mapper)).build();
                     var online = new com.arte.core.pojo.UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.f.jdbc.queryForObject(
                             "SELECT create_time FROM arte_rbac_user WHERE id=1", (row, index) -> row.getObject(1, java.time.LocalDateTime.class)));
                     var auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(new com.arte.app.pojo.rbac.JwtUserDto(online), null, List.of());
-                    try {
-                        assertEquals(403, f.http(mvc, "getConnections", "{}", null, auth, online, false));
-                        assertEquals(403, f.http(mvc, "getEgressPolicy", "{}", null, auth, online, true));
+                    try (var http = new ManagementHttpHarness(c.getBean(WorkspaceAiConfigurationController.class))) {
+                        assertEquals(403, f.http(http, "getConnections", "{}", null, auth, online, false));
+                        assertEquals(403, f.http(http, "getEgressPolicy", "{}", null, auth, online, true));
                         String request = mapper.writeValueAsString(java.util.Map.of("expectedVersion", 0, "settings", settings("v1")));
-                        var saved = f.httpResponse(mvc, "publishConnection", request, "http-create", auth, online, true);
-                        assertEquals(200, saved.getStatus(), saved.getContentAsString());
-                        var body = mapper.readTree(saved.getContentAsString()).get("data");
+                        var saved = f.httpResponse(http, "publishConnection", request, "http-create", auth, online, true);
+                        assertEquals(200, saved.getStatus().value(), saved.getResponseBody());
+                        var body = mapper.readTree(saved.getResponseBody()).get("data");
                         assertEquals("db-v1", body.get("value").get("connections").get(0).get("reference").get("version").asString());
                         assertFalse(body.get("value").get("connections").get(0).has("credential"));
-                        assertEquals(400, f.http(mvc, "publishConnection", request.replace("\"https://api.deepseek.com/v1\"", "null"), "no-endpoint", auth, online, true));
-                        assertEquals(400, f.http(mvc, "publishConnection", request.replace("\"providerId\"", "\"token\":\"forbidden\",\"providerId\""), "secret", auth, online, true));
-                        assertEquals(400, f.http(mvc, "publishConnection", request, null, auth, online, true));
+                        assertEquals(400, f.http(http, "publishConnection", request.replace("\"https://api.deepseek.com/v1\"", "null"), "no-endpoint", auth, online, true));
+                        assertEquals(400, f.http(http, "publishConnection", request.replace("\"providerId\"", "\"token\":\"forbidden\",\"providerId\""), "secret", auth, online, true));
+                        assertEquals(400, f.http(http, "publishConnection", request, null, auth, online, true));
                         f.f.jdbc.update("DELETE FROM arte_rbac_relation");
-                        assertEquals(403, f.http(mvc, "publishConnection", request, "http-create", auth, online, true));
+                        assertEquals(403, f.http(http, "publishConnection", request, "http-create", auth, online, true));
                         f.f.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiSecurity:manageEgress')");
-                        assertEquals(200, f.http(mvc, "getEgressPolicy", "{}", null, auth, online, false));
-                        assertEquals(200, f.http(mvc, "updateEgressPolicy", "{\"expectedVersion\":0,\"origins\":[]}", "http-egress", auth, online, false));
-                        assertEquals(403, f.http(mvc, "getConnections", "{}", null, auth, online, true));
+                        assertEquals(200, f.http(http, "getEgressPolicy", "{}", null, auth, online, false));
+                        assertEquals(200, f.http(http, "updateEgressPolicy", "{\"expectedVersion\":0,\"origins\":[]}", "http-egress", auth, online, false));
+                        assertEquals(403, f.http(http, "getConnections", "{}", null, auth, online, true));
                     } catch (Exception failure) {
                         throw new AssertionError(failure);
                     }

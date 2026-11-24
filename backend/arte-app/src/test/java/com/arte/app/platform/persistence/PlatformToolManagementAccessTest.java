@@ -129,10 +129,19 @@ class PlatformToolManagementAccessTest {
 
     @AfterEach
     void cleanup() throws Exception {
-        scheduler.dispose();
-        ddl.close();
-        f.jdbc.execute("DROP ALL OBJECTS");
-        f.cleanup();
+        try {
+            if (scheduler != null) {
+                scheduler.dispose();
+            }
+            if (ddl != null) {
+                ddl.close();
+                if (f.mysql == null) {
+                    f.jdbc.execute("DROP ALL OBJECTS");
+                }
+            }
+        } finally {
+            f.cleanup();
+        }
     }
 
     @Test

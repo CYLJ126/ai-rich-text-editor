@@ -73,7 +73,7 @@ class DatabaseAiControlIntegrationTest {
     }
 
     @Configuration(proxyBeanMethods = false)
-    @org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity(proxyTargetClass = true)
+    @org.springframework.security.config.annotation.method.configuration.EnableReactiveMethodSecurity(proxyTargetClass = true)
     static class HttpSecurity {
         @Bean
         WorkspaceAiConfigurationController workspaceAiConfigurationController(DatabaseAiControlService service, RbacIdentityProvider identities,
@@ -863,30 +863,27 @@ class DatabaseAiControlIntegrationTest {
         context().withUserConfiguration(HttpSecurity.class)
                 .run(c -> {
                     assertNull(c.getStartupFailure());
-                    try (var validator = new org.springframework.validation.beanvalidation.LocalValidatorFactoryBean()) {
-                        validator.afterPropertiesSet();
-                        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(c.getBean(com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.class))
-                                .setControllerAdvice(new com.arte.app.web.advice.PlatformExceptionHandler()).setValidator(validator).build();
+                    try (var http = new ManagementHttpHarness(c.getBean(WorkspaceAiConfigurationController.class))) {
                         var online = new com.arte.core.pojo.UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.jdbc.queryForObject(
                                 "SELECT create_time FROM arte_rbac_user WHERE id=1", (row, index) -> row.getObject(1, java.time.LocalDateTime.class)));
                         var auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(new com.arte.app.pojo.rbac.JwtUserDto(online), null, List.of());
-                        assertEquals(403, http(mvc, "initializeCatalog", "{}", "import", auth, online, false));
-                        assertEquals(403, http(mvc, "getCatalog", "{}", null, auth, online, false));
+                        assertEquals(403, http(http, "initializeCatalog", "{}", "import", auth, online, false));
+                        assertEquals(403, http(http, "getCatalog", "{}", null, auth, online, false));
                         DatabaseAiTestCatalog.publish(c.getBean(DatabaseAiControlService.class), c, f.actor, meta("http-seed"));
                         DatabaseAiTestCatalog.prepare(c, f.actor, scope);
-                        assertEquals(404, http(mvc, "ensure", f.json.write(Map.of("scope", scope)), null, auth, online, false));
+                        assertEquals(404, http(http, "ensure", f.json.write(Map.of("scope", scope)), null, auth, online, false));
                         var db = c.getBean(DatabaseAiControlService.class);
                         var view = db.get(f.actor, scope);
                         var increased = true;
                         String raise = f.json.write(Map.of("scope", scope, "expectedWorkspaceVersion", view.workspaceVersion(), "expectedVersion", 0, "enabled", increased, "models", List.of()));
 
-                        assertEquals(400, http(mvc, "updateConfiguration", raise, null, auth, online, true));
-                        assertEquals(400, http(mvc, "updateConfiguration", f.json.write(Map.of("scope", scope, "enabled", increased, "models", List.of())), "invalid", auth, online, true));
-                        assertEquals(200, http(mvc, "updateConfiguration", raise, "raise", auth, online, true));
-                        assertEquals(200, http(mvc, "updateConfiguration", raise, "raise", auth, online, true));
-                        assertEquals(409, http(mvc, "updateConfiguration", raise, "stale", auth, online, true));
+                        assertEquals(400, http(http, "updateConfiguration", raise, null, auth, online, true));
+                        assertEquals(400, http(http, "updateConfiguration", f.json.write(Map.of("scope", scope, "enabled", increased, "models", List.of())), "invalid", auth, online, true));
+                        assertEquals(200, http(http, "updateConfiguration", raise, "raise", auth, online, true));
+                        assertEquals(200, http(http, "updateConfiguration", raise, "raise", auth, online, true));
+                        assertEquals(409, http(http, "updateConfiguration", raise, "stale", auth, online, true));
                         f.jdbc.update("UPDATE arte_platform_workspace_member SET role=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
-                        assertEquals(403, http(mvc, "updateConfiguration", raise, "raise", auth, online, true));
+                        assertEquals(403, http(http, "updateConfiguration", raise, "raise", auth, online, true));
                     }
                 });
     }
@@ -896,27 +893,22 @@ class DatabaseAiControlIntegrationTest {
         f.initialize();
         context().withUserConfiguration(HttpSecurity.class)
                 .run(c -> {
-                    try {
-                        tools.jackson.databind.json.JsonMapper json = com.arte.core.serialize.SerializerFactory.buildJsonMapperWithoutTypeProperty();
-                        org.springframework.test.web.servlet.MockMvc mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
-                                .standaloneSetup(c.getBean(com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.class))
-                                .setControllerAdvice(new com.arte.app.web.advice.PlatformExceptionHandler())
-                                .setMessageConverters(new org.springframework.http.converter.json.JacksonJsonHttpMessageConverter(json)).build();
+                    try (var http = new ManagementHttpHarness(c.getBean(WorkspaceAiConfigurationController.class))) {
                         com.arte.core.pojo.UserOnlineInfo online = new com.arte.core.pojo.UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.jdbc.queryForObject(
                                 "SELECT create_time FROM arte_rbac_user WHERE id=1", (row, index) -> row.getObject(1, java.time.LocalDateTime.class)));
                         org.springframework.security.core.Authentication auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken
                                 .authenticated(new com.arte.app.pojo.rbac.JwtUserDto(online), null, List.of());
                         DatabaseAiTestCatalog.publish(c.getBean(DatabaseAiControlService.class), c, f.actor, meta("http-seed"));
-                        org.springframework.mock.web.MockHttpServletResponse response = httpResponse(mvc, "getCatalog", "{}", null, auth, online, true);
-                        assertEquals(200, response.getStatus());
-                        String body = response.getContentAsString();
+                        var response = httpResponse(http, "getCatalog", "{}", null, auth, online, true);
+                        assertEquals(200, response.getStatus().value());
+                        String body = response.getResponseBody();
                         assertTrue(body.contains("reviewedPlans"));
                         assertTrue(body.contains("rateCaps"));
                         assertFalse(body.contains("legacyGrants"));
                         assertFalse(body.contains("legacyBudgets"));
                         assertFalse(body.contains("credential"));
                         assertFalse(body.contains("bindings"));
-                        assertEquals(404, http(mvc, "publishCatalog", "{\"expectedVersion\":1,\"catalog\":{}}", "blocked", auth, online, true));
+                        assertEquals(404, http(http, "publishCatalog", "{\"expectedVersion\":1,\"catalog\":{}}", "blocked", auth, online, true));
                         assertEquals(1, c.getBean(DatabaseAiControlService.class).catalog().version());
                     } catch (Exception failure) {
                         throw new AssertionError(failure);
@@ -944,30 +936,18 @@ class DatabaseAiControlIntegrationTest {
         });
     }
 
-    int http(org.springframework.test.web.servlet.MockMvc mvc, String endpoint, String body, String key,
-             org.springframework.security.core.Authentication auth, com.arte.core.pojo.UserOnlineInfo online, boolean administrator) throws Exception {
-        return httpResponse(mvc, endpoint, body, key, auth, online, administrator).getStatus();
+    int http(ManagementHttpHarness http, String endpoint, String body, String key,
+             org.springframework.security.core.Authentication auth, com.arte.core.pojo.UserOnlineInfo online, boolean administrator) {
+        return httpResponse(http, endpoint, body, key, auth, online, administrator).getStatus().value();
     }
 
-    org.springframework.mock.web.MockHttpServletResponse httpResponse(org.springframework.test.web.servlet.MockMvc mvc, String endpoint, String body, String key,
-                                                                      org.springframework.security.core.Authentication auth, com.arte.core.pojo.UserOnlineInfo online, boolean administrator) throws Exception {
+    org.springframework.test.web.reactive.server.EntityExchangeResult<String> httpResponse(
+            ManagementHttpHarness http, String endpoint, String body, String key,
+            org.springframework.security.core.Authentication auth, com.arte.core.pojo.UserOnlineInfo online, boolean administrator) {
         online.setMenuOperations(administrator ? List.of("aiConfiguration:manage") : List.of());
-        auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+        var principal = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
                 auth.getPrincipal(), null, new com.arte.app.pojo.rbac.JwtUserDto(online).getAuthorities());
-        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(auth);
-        try {
-            var request = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/workspace/ai/" + endpoint)
-                    .principal(auth).contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body);
-            if (key != null) request.header("Idempotency-Key", key);
-            var result = mvc.perform(request).andReturn();
-            if (result.getRequest().isAsyncStarted()) {
-                result.getAsyncResult(15000);
-                result = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(result)).andReturn();
-            }
-            return result.getResponse();
-        } finally {
-            org.springframework.security.core.context.SecurityContextHolder.clearContext();
-        }
+        return http.execute("/workspace/ai/" + endpoint, body, key, principal);
     }
 
     @Test

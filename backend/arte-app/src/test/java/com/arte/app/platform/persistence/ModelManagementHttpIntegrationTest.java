@@ -321,7 +321,7 @@ class ModelManagementHttpIntegrationTest {
                 String key = "race-" + i;
                 results.add(workers.submit(() -> {
                     assertTrue(start.await(10, TimeUnit.SECONDS));
-                    return http.execute(ACL + "grantResourceAccess", json(input), key, alice).getResponse().getStatus();
+                    return http.execute(ACL + "grantResourceAccess", json(input), key, alice).getStatus().value();
                 }));
             }
             start.countDown();
@@ -347,10 +347,10 @@ class ModelManagementHttpIntegrationTest {
         f.f.f.jdbc.execute("DROP TABLE arte_platform_resource_grant");
         String request = json(Map.of("target", target(), "action", "model:use"));
         http.rejected(ACL + "checkResourceAccess", request, null, alice, 503, "AUTHORITY_UNAVAILABLE");
-        org.springframework.test.web.servlet.MvcResult response = http.execute(ACL + "batchCheckResourceAccess",
+        org.springframework.test.web.reactive.server.EntityExchangeResult<String> response = http.execute(ACL + "batchCheckResourceAccess",
                 json(Map.of("requests", List.of(Map.of("target", target(), "action", "model:read"), Map.of("target", target(), "action", "model:use")))), null, alice);
-        assertEquals(503, response.getResponse().getStatus());
-        String contents = ManagementHttpHarness.contents(response);
+        assertEquals(503, response.getStatus().value());
+        String contents = response.getResponseBody();
         assertFalse(contents.contains("arte_platform_resource_grant"));
         assertFalse(contents.contains("SELECT"));
         assertFalse(contents.contains("allowed"));

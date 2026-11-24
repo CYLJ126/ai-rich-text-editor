@@ -131,45 +131,42 @@ class DatabaseModelPlanIntegrationTest {
     }
 
     @Test
-    void mvcRequiresPermissionStrictFieldsAndOperationKeyAndReturnsOnlySafePlans() {
-        f.context().withUserConfiguration(DatabaseAiControlIntegrationTest.HttpSecurity.class, WorkspaceAiConfigurationController.class)
+    void httpRequiresPermissionStrictFieldsAndOperationKeyAndReturnsOnlySafePlans() {
+        f.context().withUserConfiguration(DatabaseAiControlIntegrationTest.HttpSecurity.class)
                 .run(c -> {
                     prepare(c);
                     tools.jackson.databind.json.JsonMapper mapper = com.arte.core.serialize.SerializerFactory.buildJsonMapperWithoutTypeProperty();
-                    org.springframework.test.web.servlet.MockMvc mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
-                            .standaloneSetup(c.getBean(WorkspaceAiConfigurationController.class)).setControllerAdvice(new com.arte.app.web.advice.PlatformExceptionHandler())
-                            .setMessageConverters(new org.springframework.http.converter.json.JacksonJsonHttpMessageConverter(mapper)).build();
                     UserOnlineInfo online = new UserOnlineInfo().setId(1L).setUserName("alice").setAccountCreatedAt(f.f.f.jdbc.queryForObject(
                             "SELECT create_time FROM arte_rbac_user WHERE id=1", (row, index) -> row.getObject(1, java.time.LocalDateTime.class)));
                     org.springframework.security.core.Authentication auth = org.springframework.security.authentication.UsernamePasswordAuthenticationToken
                             .authenticated(new com.arte.app.pojo.rbac.JwtUserDto(online), null, List.of());
-                    try {
-                        assertEquals(403, f.f.http(mvc, "getModelPlans", "{}", null, auth, online, false));
+                    try (var http = new ManagementHttpHarness(c.getBean(WorkspaceAiConfigurationController.class))) {
+                        assertEquals(403, f.f.http(http, "getModelPlans", "{}", null, auth, online, false));
                         String request = mapper.writeValueAsString(Map.of("expectedVersion", 1, "settings", settings("1")));
-                        assertEquals(400, f.f.http(mvc, "publishModelPlan", request, null, auth, online, true));
-                        assertEquals(400, f.f.http(mvc, "publishModelPlan", request.replace("\"currency\"", "\"token\":\"secret\",\"currency\""), "secret", auth, online, true));
-                        org.springframework.mock.web.MockHttpServletResponse result = f.f.httpResponse(mvc, "publishModelPlan", request, "http-plan", auth, online, true);
-                        assertEquals(200, result.getStatus(), result.getContentAsString());
-                        String body = result.getContentAsString();
+                        assertEquals(400, f.f.http(http, "publishModelPlan", request, null, auth, online, true));
+                        assertEquals(400, f.f.http(http, "publishModelPlan", request.replace("\"currency\"", "\"token\":\"secret\",\"currency\""), "secret", auth, online, true));
+                        var result = f.f.httpResponse(http, "publishModelPlan", request, "http-plan", auth, online, true);
+                        assertEquals(200, result.getStatus().value(), result.getResponseBody());
+                        String body = result.getResponseBody();
                         assertTrue(body.contains("never-seeded-model"));
                         assertFalse(body.contains("legacyGrants"));
                         assertFalse(body.contains("endpoint"));
                         assertFalse(body.contains("credential"));
-                        assertEquals(200, f.f.http(mvc, "getModelPlans", "{}", null, auth, online, true));
-                        assertEquals(404, f.f.http(mvc, "publishCatalog", "{}", "old-path", auth, online, true));
+                        assertEquals(200, f.f.http(http, "getModelPlans", "{}", null, auth, online, true));
+                        assertEquals(404, f.f.http(http, "publishCatalog", "{}", "old-path", auth, online, true));
                         String policy = "{\"expectedCatalogVersion\":2,\"enabled\":true,\"rateCaps\":[]}";
-                        assertEquals(403, f.f.http(mvc, "updateDefaultAiPolicy", policy, "policy", auth, online, false));
-                        assertEquals(400, f.f.http(mvc, "updateDefaultAiPolicy", policy, null, auth, online, true));
-                        assertEquals(400, f.f.http(mvc, "updateDefaultAiPolicy", policy.replace("\"enabled\"", "\"bindings\":[],\"enabled\""), "inject", auth, online, true));
-                        assertEquals(200, f.f.http(mvc, "updateDefaultAiPolicy", policy, "policy", auth, online, true));
+                        assertEquals(403, f.f.http(http, "updateDefaultAiPolicy", policy, "policy", auth, online, false));
+                        assertEquals(400, f.f.http(http, "updateDefaultAiPolicy", policy, null, auth, online, true));
+                        assertEquals(400, f.f.http(http, "updateDefaultAiPolicy", policy.replace("\"enabled\"", "\"bindings\":[],\"enabled\""), "inject", auth, online, true));
+                        assertEquals(200, f.f.http(http, "updateDefaultAiPolicy", policy, "policy", auth, online, true));
                         String caps = mapper.writeValueAsString(Map.of("expectedCatalogVersion", 3, "enabled", true, "rateCaps", List.of(
                                 Map.of("rate", new DefinitionRef("rate", "reviewed-brand-new", "v1"),
                                         "limit", Map.of("amount", "0.000000000000000001", "currency", "CNY")))));
-                        org.springframework.mock.web.MockHttpServletResponse capResult = f.f.httpResponse(mvc, "updateDefaultAiPolicy", caps, "exact-cap", auth, online, true);
-                        assertEquals(200, capResult.getStatus(), capResult.getContentAsString());
-                        assertEquals("0.000000000000000001", mapper.readTree(capResult.getContentAsString()).get("data").get("value")
+                        var capResult = f.f.httpResponse(http, "updateDefaultAiPolicy", caps, "exact-cap", auth, online, true);
+                        assertEquals(200, capResult.getStatus().value(), capResult.getResponseBody());
+                        assertEquals("0.000000000000000001", mapper.readTree(capResult.getResponseBody()).get("data").get("value")
                                 .get("catalog").get("defaults").get("rateCaps").get(0).get("limit").get("amount").asString());
-                        assertEquals(400, f.f.http(mvc, "updateDefaultAiPolicy", caps.replace("\"currency\"", "\"secret\":\"hidden\",\"currency\""), "nested-inject", auth, online, true));
+                        assertEquals(400, f.f.http(http, "updateDefaultAiPolicy", caps.replace("\"currency\"", "\"secret\":\"hidden\",\"currency\""), "nested-inject", auth, online, true));
                     } catch (Exception error) {
                         throw new AssertionError(error);
                     }

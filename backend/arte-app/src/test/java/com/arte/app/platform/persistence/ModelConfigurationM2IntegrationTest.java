@@ -137,8 +137,8 @@ class ModelConfigurationM2IntegrationTest {
                 http.ok("/ai-new/model-draft/saveModelDraft", body, "http-v2", auth);
                 http.rejected("/ai-new/model-draft/saveModelDraft", body.replace("\"contextWindowTokens\":8192", "\"remoteModel\":\"forged\",\"contextWindowTokens\":8192"), "http-forged", auth, 400, "INVALID_ARGUMENT");
                 long versions = f.f.count("arte_ai_model_version");
-                org.springframework.test.web.servlet.MvcResult removed = http.execute("/ai-new/model-resource/publishPersonalModel", "{" + located + "}", "old-key", auth);
-                assertFalse(cn.hutool.json.JSONUtil.parseObj(ManagementHttpHarness.contents(removed)).getBool("success"));
+                org.springframework.test.web.reactive.server.EntityExchangeResult<String> removed = http.execute("/ai-new/model-resource/publishPersonalModel", "{" + located + "}", "old-key", auth);
+                assertEquals(404, removed.getStatus().value());
                 assertEquals(versions, f.f.count("arte_ai_model_version"));
                 assertTrue(java.util.Arrays.stream(ModelPublicationController.class.getDeclaredMethods()).noneMatch(method -> {
                     org.springframework.web.bind.annotation.PostMapping mapping = method.getAnnotation(org.springframework.web.bind.annotation.PostMapping.class);

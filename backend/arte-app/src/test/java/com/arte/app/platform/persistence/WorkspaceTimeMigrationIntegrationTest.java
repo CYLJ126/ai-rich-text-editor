@@ -63,8 +63,8 @@ class WorkspaceTimeMigrationIntegrationTest {
 
     private void migrate() throws Exception {
         String sql = Files.readString(Path.of("scripts", "arte-platform-workspace-time-micros-migration-mysql.sql"))
-                .replace("DELIMITER $$", "").replace("DELIMITER ;", "")
-                .replace("SET time_zone = '+00:00';", "SET time_zone = '+00:00'$$");
+                .replaceAll("(?m)^\\h*DELIMITER\\s*(?:\\$\\$|;)\\h*$", "")
+                .replaceFirst("(?i)SET\\s+time_zone = '\\+00:00';", java.util.regex.Matcher.quoteReplacement("SET time_zone = '+00:00'$$"));
         try (var connection = f.source.getConnection()) {
             connection.createStatement().execute("SET @arte_workspace_time_migration_confirmed=1");
             ScriptUtils.executeSqlScript(connection, new org.springframework.core.io.support.EncodedResource(

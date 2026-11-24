@@ -322,7 +322,7 @@ class WorkspaceAiGovernanceIntegrationTest {
                 for (String forbidden : List.of("budgets", "bindings", "preset", "subjectId", "canRaiseBudget")) {
                     Map<String, Object> forged = new HashMap<>(request);
                     forged.put(forbidden, List.of());
-                    assertEquals(400, http.execute("/workspace/ai/updateConfiguration", f.f.f.f.json.write(forged), "forged-" + forbidden, login).getResponse().getStatus());
+                    assertEquals(400, http.execute("/workspace/ai/updateConfiguration", f.f.f.f.json.write(forged), "forged-" + forbidden, login).getStatus().value());
                 }
                 String response = http.ok("/workspace/ai/getBudgetRules", f.f.f.f.json.write(Map.of("scope", scope())), null, login).toString();
                 assertFalse(response.contains("subjectId"));

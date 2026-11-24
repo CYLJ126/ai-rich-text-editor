@@ -70,6 +70,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import reactor.core.publisher.Mono;
 
@@ -105,6 +106,7 @@ class ResourceAclIntegrationTest {
     DriverManagerDataSource source;
     String database;
     final String mysql = System.getProperty("platform.acl.test.mysql");
+    private final String mysqlPassword = System.getenv().getOrDefault("ARTE_R4_MYSQL_ADMIN_PASSWORD", "platform-test");
     JdbcPublicTransactionRunner tx;
     PlatformServiceTestFactory stores;
     ResourceGrantStoreServiceImpl grants;
@@ -178,8 +180,8 @@ class ResourceAclIntegrationTest {
             source = new DriverManagerDataSource("jdbc:h2:mem:" + database + ";MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000", "sa", "");
         } else {
             // 只能传专用隔离测试实例；随机库在用例结束删除，不连接业务库。
-            new JdbcTemplate(new DriverManagerDataSource(mysql, "root", "platform-test")).execute("CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
-            source = new DriverManagerDataSource(mysql.replace("/mysql?", "/" + database + "?"), "root", "platform-test");
+            new JdbcTemplate(new DriverManagerDataSource(mysql, "root", mysqlPassword)).execute("CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+            source = new DriverManagerDataSource(mysql.replace("/mysql?", "/" + database + "?"), "root", mysqlPassword);
         }
         jdbc = new JdbcTemplate(source);
         for (String script : List.of("identity", "workspace", "personal-policy-template", "resource-acl")) {
@@ -230,7 +232,7 @@ class ResourceAclIntegrationTest {
             }
         }
         if (mysql != null && database != null)
-            new JdbcTemplate(new DriverManagerDataSource(mysql, "root", "platform-test")).execute("DROP DATABASE " + database);
+            new JdbcTemplate(new DriverManagerDataSource(mysql, "root", mysqlPassword)).execute("DROP DATABASE " + database);
     }
 
     DefaultWorkspaceServices graph(AuditSink audit, List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions) {
@@ -390,6 +392,11 @@ class ResourceAclIntegrationTest {
                 "arte.article.governance.enabled", "true", "arte.article.collaboration.enabled", Boolean.toString(collaboration)));
     }
 
+    private static WebTestClient.BodyContentSpec articleCapabilities(ArticleCapabilitiesController controller) {
+        return WebTestClient.bindToController(controller).build().get().uri("/article/capabilities")
+                .exchange().expectStatus().isOk().expectBody();
+    }
+
     @Test
     void articleGovernancePinsTemplatesLinksAndReviewsWhileRecheckingAccess() throws Exception {
         OrganizationFixture fixture = organizationFixture();
@@ -403,10 +410,9 @@ class ResourceAclIntegrationTest {
         give("replacement-reviewer", "carol", Set.of(ARTICLE_READ, ARTICLE_COMMENT));
         try (var context = governanceContext()) {
             var governance = context.getBean(ArticleGovernanceService.class);
-            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCapabilitiesController.class)).build();
-            mvc.perform(get("/arte/article/capabilities").contextPath("/arte")).andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.implementationStage").value("AC9"))
-                    .andExpect(jsonPath("$.data.capabilities.governance").value(true));
+            articleCapabilities(context.getBean(ArticleCapabilitiesController.class))
+                    .jsonPath("$.data.implementationStage").isEqualTo("AC9")
+                    .jsonPath("$.data.capabilities.governance").isEqualTo(true);
             var template = governance.registerTemplate(alice, new ArticleGovernance.CreateTemplate(fixedSource, "写作模板"),
                     meta("create-fixed-template")).value();
             var review = governance.requestReview(alice, new ArticleGovernance.RequestReview(fixedSource, "bob", "验证内容"),
@@ -809,12 +815,12 @@ class ResourceAclIntegrationTest {
                 "arte.article.collaboration.enabled", "true", "arte.article.search.enabled", "true"))) {
             assertTrue(context.getBeansOfType(ArticleWorkspaceClosureInspector.class).isEmpty());
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleSearchController.class),
-                            context.getBean(ArticleCapabilitiesController.class), context.getBean(ArticlePublicSearchController.class))
+                            context.getBean(ArticlePublicSearchController.class))
                     .setControllerAdvice(new ArticleWritingErrors()).build();
-            mvc.perform(get("/arte/article/capabilities").contextPath("/arte")).andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.implementationStage").value("AC4"))
-                    .andExpect(jsonPath("$.data.capabilities.keywordSearch").value(true))
-                    .andExpect(jsonPath("$.data.capabilities.esProjection").value(false));
+            articleCapabilities(context.getBean(ArticleCapabilitiesController.class))
+                    .jsonPath("$.data.implementationStage").isEqualTo("AC4")
+                    .jsonPath("$.data.capabilities.keywordSearch").isEqualTo(true)
+                    .jsonPath("$.data.capabilities.esProjection").isEqualTo(false);
             mvc.perform(asyncDispatch(mvc.perform(get("/arte/article-public/recent").contextPath("/arte")).andReturn()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
             var queries = context.getBean(ArticleWritingQueries.class);
@@ -1466,34 +1472,32 @@ class ResourceAclIntegrationTest {
                     .thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() -> fixture.deliveries().change(alice,
                             call.getArgument(1), call.getArgument(2), call.getArgument(3), call.getArgument(4), call.getArgument(5),
                             call.getArgument(6), call.getArgument(7), call.getArgument(8), null, null)));
-            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCollaborationController.class),
-                            context.getBean(ArticleCapabilitiesController.class), publicArticles(fixture.deliveries()))
-                    .setControllerAdvice(new ArticleWritingErrors()).build();
-            mvc.perform(get("/arte/article/capabilities").contextPath("/arte"))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.implementationStage").value("AC3"));
+            WebTestClient client = WebTestClient.bindToController(context.getBean(ArticleCollaborationController.class),
+                            publicArticles(fixture.deliveries()))
+                    .controllerAdvice(new ArticleWritingErrors())
+                    .webFilter((exchange, chain) -> chain.filter(exchange.mutate().request(request -> request.contextPath("/arte")).build()))
+                    .build();
+            articleCapabilities(context.getBean(ArticleCapabilitiesController.class))
+                    .jsonPath("$.data.implementationStage").isEqualTo("AC3");
             String workspacePolicyJson = """
                     {"scope":%s,"tenant":false,"expectedVersion":0,"publicPublication":true,
                      "publicFollowLatest":false,"shareLinks":null,"remoteImageHosts":[]}
                     """.formatted(scopeJson);
-            var noTenantPolicy = mvc.perform(post("/arte/article/delivery/policy/update").contextPath("/arte")
-                            .header("Idempotency-Key", "http-space-before-tenant").contentType(MediaType.APPLICATION_JSON)
-                            .content(workspacePolicyJson)).andReturn();
-            mvc.perform(asyncDispatch(noTenantPolicy))
-                    .andExpect(status().isForbidden())
-                    .andExpect(jsonPath("$.code").value("TENANT_DELIVERY_POLICY_REQUIRED"))
-                    .andExpect(jsonPath("$.desc").value("先切换到租户上限，进行租户政策设置"));
+            client.post().uri("/arte/article/delivery/policy/update")
+                    .header("Idempotency-Key", "http-space-before-tenant").contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(workspacePolicyJson).exchange().expectStatus().isForbidden().expectBody()
+                    .jsonPath("$.code").isEqualTo("TENANT_DELIVERY_POLICY_REQUIRED")
+                    .jsonPath("$.desc").isEqualTo("先切换到租户上限，进行租户政策设置");
             fixture.deliveries().changePolicy(alice, scope, meta("http-tenant-disabled"), true, 0, false, false, null, Set.of());
-            var overTenantLimit = mvc.perform(post("/arte/article/delivery/policy/update").contextPath("/arte")
-                            .header("Idempotency-Key", "http-space-over-tenant-limit").contentType(MediaType.APPLICATION_JSON)
-                            .content(workspacePolicyJson)).andReturn();
-            mvc.perform(asyncDispatch(overTenantLimit))
-                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("DELIVERY_POLICY_EXCEEDS_TENANT"));
+            client.post().uri("/arte/article/delivery/policy/update")
+                    .header("Idempotency-Key", "http-space-over-tenant-limit").contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(workspacePolicyJson).exchange().expectStatus().isForbidden().expectBody()
+                    .jsonPath("$.code").isEqualTo("DELIVERY_POLICY_EXCEEDS_TENANT");
             fixture.deliveries().changePolicy(alice, scope, meta("http-tenant-delivery"), true, 1, true, true, rules, Set.of());
             fixture.deliveries().changePolicy(alice, scope, meta("http-space-delivery"), false, 0, true, true, rules, Set.of());
-            var policyRequest = mvc.perform(post("/arte/article/delivery/policy/get").contextPath("/arte")
-                    .contentType(MediaType.APPLICATION_JSON).content(scopeJson)).andReturn();
-            mvc.perform(asyncDispatch(policyRequest)).andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.effective.publicPublication").value(true));
+            client.post().uri("/arte/article/delivery/policy/get").contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(scopeJson).exchange().expectStatus().isOk().expectBody()
+                    .jsonPath("$.data.effective.publicPublication").isEqualTo(true);
             Delivery publication = fixture.deliveries().create(alice, meta("http-publication"), container,
                             DeliveryKind.PUBLICATION, DeliveryMode.FOLLOW, null, "", List.of(new ItemSelection(id, 1, null)))
                     .receipt().value();
@@ -1501,42 +1505,38 @@ class ResourceAclIntegrationTest {
             String modeChangeJson = """
                     {"source":%s,"id":"%s","expectedVersion":%d,"mode":"%s"}
                     """;
-            var fixedRequest = mvc.perform(post("/arte/article/publication/setMode").contextPath("/arte")
-                            .header("Idempotency-Key", "http-publication-set-fixed").contentType(MediaType.APPLICATION_JSON)
-                            .content(modeChangeJson.formatted(sourceJson, publication.id(), publication.version(), "FIXED"))).andReturn();
-            mvc.perform(asyncDispatch(fixedRequest)).andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.receipt.value.mode").value("FIXED"))
-                    .andExpect(jsonPath("$.data.receipt.value.id").value(publication.id()));
-            var followRequest = mvc.perform(post("/arte/article/publication/setMode").contextPath("/arte")
-                            .header("Idempotency-Key", "http-publication-set-follow").contentType(MediaType.APPLICATION_JSON)
-                            .content(modeChangeJson.formatted(sourceJson, publication.id(), publication.version() + 1, "FOLLOW"))).andReturn();
-            mvc.perform(asyncDispatch(followRequest)).andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.receipt.value.mode").value("FOLLOW"))
-                    .andExpect(jsonPath("$.data.receipt.value.id").value(publication.id()));
-            var publishedRequest = mvc.perform(get("/arte/article-public/publications/" + publication.id() + "/content").contextPath("/arte")).andReturn();
-            mvc.perform(asyncDispatch(publishedRequest))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].revisionNo").value(1));
+            client.post().uri("/arte/article/publication/setMode")
+                    .header("Idempotency-Key", "http-publication-set-fixed").contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(modeChangeJson.formatted(sourceJson, publication.id(), publication.version(), "FIXED"))
+                    .exchange().expectStatus().isOk().expectBody()
+                    .jsonPath("$.data.receipt.value.mode").isEqualTo("FIXED")
+                    .jsonPath("$.data.receipt.value.id").isEqualTo(publication.id());
+            client.post().uri("/arte/article/publication/setMode")
+                    .header("Idempotency-Key", "http-publication-set-follow").contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(modeChangeJson.formatted(sourceJson, publication.id(), publication.version() + 1, "FOLLOW"))
+                    .exchange().expectStatus().isOk().expectBody()
+                    .jsonPath("$.data.receipt.value.mode").isEqualTo("FOLLOW")
+                    .jsonPath("$.data.receipt.value.id").isEqualTo(publication.id());
+            client.get().uri("/arte/article-public/publications/{id}/content", publication.id())
+                    .exchange().expectStatus().isOk().expectBody().jsonPath("$.items[0].revisionNo").isEqualTo(1);
             var linked = fixture.deliveries().create(alice, meta("http-link"), container, DeliveryKind.LINK, DeliveryMode.FIXED,
                     now.get().plus(Duration.ofMinutes(2)), "", List.of(new ItemSelection(id, 1, null)));
             String path = "/arte/article-public/links/" + linked.receipt().value().id();
-            mvc.perform(asyncDispatch(mvc.perform(get(path + "/content").contextPath("/arte")).andReturn())).andExpect(status().isNotFound());
-            var sessionRequest = mvc.perform(post(path + "/session").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"secret\":\"" + linked.secret() + "\"}")).andReturn();
-            var session = mvc.perform(asyncDispatch(sessionRequest)).andExpect(status().isNoContent()).andReturn().getResponse();
-            String cookie = session.getHeader("Set-Cookie");
+            client.get().uri(path + "/content").exchange().expectStatus().isNotFound();
+            var session = client.post().uri(path + "/session").contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(Map.of("secret", linked.secret())).exchange().expectStatus().isNoContent().expectBody().returnResult();
+            String cookie = session.getResponseHeaders().getFirst("Set-Cookie");
             assertNotNull(cookie);
-            assertTrue(cookie.contains("Secure") && cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict")
-                    && cookie.contains("Path=" + path + "/"));
+            assertTrue(cookie.startsWith("arte_article_read=") && cookie.contains("Secure") && cookie.contains("HttpOnly")
+                    && cookie.contains("SameSite=Strict") && cookie.contains("Path=" + path + "/"));
             String token = cookie.substring(cookie.indexOf('=') + 1, cookie.indexOf(';'));
-            var readRequest = get(path + "/content").contextPath("/arte").cookie(new jakarta.servlet.http.Cookie("arte_article_read", token));
-            mvc.perform(asyncDispatch(mvc.perform(readRequest).andReturn()))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].revisionNo").value(1));
+            client.get().uri(path + "/content").cookie("arte_article_read", token)
+                    .exchange().expectStatus().isOk().expectBody().jsonPath("$.items[0].revisionNo").isEqualTo(1);
             now.set(now.get().plus(Duration.ofMinutes(3)));
-            mvc.perform(asyncDispatch(mvc.perform(readRequest).andReturn()))
-                    .andExpect(status().isNotFound());
-            var expired = mvc.perform(post(path + "/session").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"secret\":\"" + linked.secret() + "\"}")).andReturn();
-            mvc.perform(asyncDispatch(expired)).andExpect(status().isNotFound());
+            client.get().uri(path + "/content").cookie("arte_article_read", token)
+                    .exchange().expectStatus().isNotFound();
+            client.post().uri(path + "/session").contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(Map.of("secret", linked.secret())).exchange().expectStatus().isNotFound();
         }
     }
 
@@ -1912,10 +1912,9 @@ class ResourceAclIntegrationTest {
             context.register(ArticleModuleConfiguration.class);
             context.refresh();
             assertInstanceOf(ArticleCollectionService.class, context.getBean(ResourceCollectionService.class));
-            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleOrganizationController.class),
-                    context.getBean(ArticleCapabilitiesController.class)).setControllerAdvice(new ArticleWritingErrors()).build();
-            mvc.perform(get("/arte/article/capabilities").contextPath("/arte"))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.implementationStage").value("AC2"));
+            var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleOrganizationController.class)).setControllerAdvice(new ArticleWritingErrors()).build();
+            articleCapabilities(context.getBean(ArticleCapabilitiesController.class))
+                    .jsonPath("$.data.implementationStage").isEqualTo("AC2");
             var queries = context.getBean(ArticleWritingQueries.class);
             org.mockito.Mockito.when(queries.detachedCatalog(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.isNull(),
                     org.mockito.ArgumentMatchers.eq(30))).thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() ->

@@ -140,10 +140,11 @@ class PersonalModelBrowserAcceptanceTest {
                                     exchange.sendResponseHeaders(413, -1);
                                     return;
                                 }
-                                org.springframework.test.web.servlet.MvcResult result = http.execute(path.substring("/arte".length()), new String(body, StandardCharsets.UTF_8),
+                                var result = http.execute(path.substring("/arte".length()), new String(body, StandardCharsets.UTF_8),
                                         exchange.getRequestHeaders().getFirst("Idempotency-Key"), ManagementHttpHarness.login(f.f.f.f.jdbc, 1, "alice"));
-                                output = result.getResponse().getContentAsByteArray();
-                                status = result.getResponse().getStatus();
+                                String responseBody = result.getResponseBody();
+                                output = responseBody == null ? new byte[0] : responseBody.getBytes(StandardCharsets.UTF_8);
+                                status = result.getStatus().value();
                             } else {
                                 exchange.sendResponseHeaders(404, -1);
                                 return;

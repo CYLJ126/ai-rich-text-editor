@@ -3,10 +3,12 @@ package com.arte.app.web.advice;
 import com.arte.core.exception.CommonException;
 import com.arte.core.pojo.ResultContext;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.reactive.resource.NoResourceFoundException;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Locale;
 
@@ -47,6 +49,9 @@ public class GlobalExceptionHandler {
     public ResultContext<Void> handleException(Exception e, Locale locale) throws Exception {
         if (e instanceof org.springframework.security.core.AuthenticationException
                 || e instanceof org.springframework.security.access.AccessDeniedException) throw e;
+        if (e instanceof ResponseStatusException status && status.getStatusCode().equals(HttpStatus.NOT_FOUND)) {
+            throw status;
+        }
         log.error("系统异常: {}", e.getMessage(), e);
         return ResultContext.exception(e, locale);
     }

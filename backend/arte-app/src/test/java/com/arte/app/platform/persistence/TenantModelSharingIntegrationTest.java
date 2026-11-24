@@ -483,16 +483,16 @@ class TenantModelSharingIntegrationTest {
                 org.springframework.security.core.Authentication auth = ManagementHttpHarness.login(f.f.f.f.jdbc, 1, "alice");
                 Map<String, Object> request = Map.of("scope", f.f.scope, "resourceId", f.model.resource().resourceId(), "expectedVersion", 0, "workspaceIds", List.of(target.workspaceId()));
                 String json = f.f.f.f.json.write(request);
-                assertEquals(400, http.execute("/ai-new/model-sharing/updateModelUseScopes", json, null, auth).getResponse().getStatus());
-                assertEquals(400, http.execute("/ai-new/model-sharing/updateModelUseScopes", json.replace("\"expectedVersion\"", "\"actor\":\"forged\",\"expectedVersion\""), "forged", auth).getResponse().getStatus());
+                assertEquals(400, http.execute("/ai-new/model-sharing/updateModelUseScopes", json, null, auth).getStatus().value());
+                assertEquals(400, http.execute("/ai-new/model-sharing/updateModelUseScopes", json.replace("\"expectedVersion\"", "\"actor\":\"forged\",\"expectedVersion\""), "forged", auth).getStatus().value());
                 cn.hutool.json.JSONObject result = http.ok("/ai-new/model-sharing/updateModelUseScopes", json, "http-scope", auth);
                 assertEquals(1, result.getJSONObject("data").getLong("resultVersion"));
                 String policy = http.ok("/ai-new/model-sharing/getModelSharing", f.f.f.f.json.write(Map.of("scope", f.f.scope, "resourceId", f.model.resource().resourceId())), null, auth).toString();
                 assertFalse(policy.contains("ciphertext"));
                 assertFalse(policy.contains("generation"));
                 assertFalse(policy.contains(PersonalModelPublicationIntegrationTest.TOKEN));
-                assertEquals(200, http.execute("/ai-new/model-sharing/listTenantModelMembers", f.f.f.f.json.write(Map.of("scope", f.f.scope)), null, auth).getResponse().getStatus());
-                assertEquals(404, http.execute("/ai-new/model-sharing/getModelSharing", f.f.f.f.json.write(Map.of("scope", target, "resourceId", f.model.resource().resourceId())), null, auth).getResponse().getStatus());
+                assertEquals(200, http.execute("/ai-new/model-sharing/listTenantModelMembers", f.f.f.f.json.write(Map.of("scope", f.f.scope)), null, auth).getStatus().value());
+                assertEquals(404, http.execute("/ai-new/model-sharing/getModelSharing", f.f.f.f.json.write(Map.of("scope", target, "resourceId", f.model.resource().resourceId())), null, auth).getStatus().value());
             } finally {
                 scheduler.dispose();
             }

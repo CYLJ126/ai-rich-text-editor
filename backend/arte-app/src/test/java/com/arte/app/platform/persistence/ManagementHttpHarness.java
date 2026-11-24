@@ -7,33 +7,40 @@ import com.arte.app.web.advice.GlobalExceptionHandler;
 import com.arte.app.web.advice.PlatformExceptionHandler;
 import com.arte.app.web.aspect.WebAspect;
 import com.arte.core.pojo.UserOnlineInfo;
+import com.arte.core.serialize.SerializerFactory;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import org.springframework.http.MediaType;
+import org.springframework.http.codec.json.JacksonJsonDecoder;
+import org.springframework.http.codec.json.JacksonJsonEncoder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.test.web.reactive.server.EntityExchangeResult;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+import reactor.core.publisher.Mono;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * 真实 MVC 绑定、Bean Validation、旧 Web 切面与公共错误契约，供模型和 ACL 兼容验收复用。
+ * WebFlux HTTP 绑定、Bean Validation、Web 切面与公共错误契约，供模型和 ACL 验收复用。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/31 15:00 ✾
  */
 final class ManagementHttpHarness implements AutoCloseable {
 
-    final MockMvc mvc;
+    private static final String PRINCIPAL_KEY = "X-Test-Principal";
+    private final ConcurrentMap<String, Authentication> principals = new ConcurrentHashMap<>();
+    private final WebTestClient client;
     final LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
 
     ManagementHttpHarness(Object... controllers) {
@@ -45,8 +52,24 @@ final class ManagementHttpHarness implements AutoCloseable {
             proxies[i] = factory.getProxy();
         }
         validator.afterPropertiesSet();
-        mvc = MockMvcBuilders.standaloneSetup(proxies).setControllerAdvice(new PlatformExceptionHandler(), new GlobalExceptionHandler())
-                .setValidator(validator).setAsyncRequestTimeout(15000).build();
+        var mapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
+        client = WebTestClient.bindToController(proxies)
+                .httpMessageCodecs(codecs -> {
+                    codecs.defaultCodecs().jacksonJsonDecoder(new JacksonJsonDecoder(mapper));
+                    codecs.defaultCodecs().jacksonJsonEncoder(new JacksonJsonEncoder(mapper));
+                })
+                .controllerAdvice(new PlatformExceptionHandler(), new GlobalExceptionHandler())
+                .validator(validator)
+                .webFilter((exchange, chain) -> {
+                    String principalKey = exchange.getRequest().getHeaders().getFirst(PRINCIPAL_KEY);
+                    Authentication principal = principalKey == null ? null : principals.get(principalKey);
+                    if (principal == null) {
+                        return chain.filter(exchange);
+                    }
+                    return chain.filter(exchange.mutate().principal(Mono.just(principal)).build())
+                            .contextWrite(ReactiveSecurityContextHolder.withAuthentication(principal));
+                })
+                .configureClient().responseTimeout(Duration.ofSeconds(15)).build();
     }
 
     static Authentication login(JdbcTemplate jdbc, long id, String name) {
@@ -55,60 +78,43 @@ final class ManagementHttpHarness implements AutoCloseable {
         return UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(online), null, List.of());
     }
 
-    MvcResult execute(String path, String body, String key, Authentication auth) {
-        org.springframework.security.core.context.SecurityContext previous = SecurityContextHolder.getContext();
-        org.springframework.security.core.context.SecurityContext current = SecurityContextHolder.createEmptyContext();
-        current.setAuthentication(auth);
-        SecurityContextHolder.setContext(current);
+    EntityExchangeResult<String> execute(String path, String body, String key, Authentication auth) {
+        String principalKey = UUID.randomUUID().toString();
+        WebTestClient.RequestBodySpec request = client.post().uri(path).contentType(MediaType.APPLICATION_JSON);
+        if (key != null) {
+            request.header("Idempotency-Key", key);
+        }
+        if (auth != null) {
+            principals.put(principalKey, auth);
+            request.header(PRINCIPAL_KEY, principalKey);
+        }
         try {
-            org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request = post(path).contentType(MediaType.APPLICATION_JSON);
             if (body != null) {
-                request.content(body);
+                return request.bodyValue(body).exchange().expectBody(String.class).returnResult();
             }
-            if (key != null) {
-                request.header("Idempotency-Key", key);
-            }
-            if (auth != null) {
-                request.principal(auth);
-            }
-            MvcResult result = mvc.perform(request).andReturn();
-            if (result.getRequest().isAsyncStarted()) {
-                result.getAsyncResult(15000);
-                result = mvc.perform(asyncDispatch(result)).andReturn();
-            }
-            return result;
-        } catch (Exception failure) {
-            throw new IllegalStateException(failure);
+            return request.exchange().expectBody(String.class).returnResult();
         } finally {
-            SecurityContextHolder.setContext(previous);
+            principals.remove(principalKey);
         }
     }
 
     JSONObject ok(String path, String body, String key, Authentication auth) {
-        MvcResult result = execute(path, body, key, auth);
-        String contents = contents(result);
-        assertEquals(200, result.getResponse().getStatus(), contents);
+        EntityExchangeResult<String> result = execute(path, body, key, auth);
+        String contents = result.getResponseBody();
+        assertEquals(200, result.getStatus().value(), contents);
         JSONObject value = JSONUtil.parseObj(contents);
         assertTrue(value.getBool("success"), contents);
         return value;
     }
 
     void rejected(String path, String body, String key, Authentication auth, int status, String code) {
-        MvcResult result = execute(path, body, key, auth);
-        String contents = contents(result);
-        assertEquals(status, result.getResponse().getStatus(), contents);
+        EntityExchangeResult<String> result = execute(path, body, key, auth);
+        String contents = result.getResponseBody();
+        assertEquals(status, result.getStatus().value(), contents);
         JSONObject value = JSONUtil.parseObj(contents);
         assertFalse(value.getBool("success"), contents);
         assertEquals("PLATFORM_" + code, value.getStr("code"), contents);
-        assertNotNull(result.getResponse().getHeader("X-Trace-Id"));
-    }
-
-    static String contents(MvcResult result) {
-        try {
-            return result.getResponse().getContentAsString();
-        } catch (java.io.UnsupportedEncodingException failure) {
-            throw new IllegalStateException(failure);
-        }
+        assertNotNull(result.getResponseHeaders().getFirst("X-Trace-Id"));
     }
 
     @Override

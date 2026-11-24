@@ -21,11 +21,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.FileSystemResource;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.security.core.Authentication;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
@@ -38,11 +39,6 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 class ActionConfigurationIntegrationTest {
 
@@ -132,29 +128,26 @@ class ActionConfigurationIntegrationTest {
     }
 
     @Test
-    void configurationHttpUsesStringVersionsAndReturnsOriginalOwnerReceipt() throws Exception {
-        MockMvc mvc = standaloneSetup(new NewAiActionConfigurationController(service, authentication -> owner(authentication.getName())))
-                .setControllerAdvice(new ConversationExceptionHandler()).build();
-        var saved = mvc.perform(request("saveRevision", "alice", """
+    void configurationHttpUsesStringVersionsAndReturnsOriginalOwnerReceipt() {
+        WebTestClient alice = client("alice");
+        request(alice, "saveRevision").header("Idempotency-Key", "save-rest").bodyValue("""
                 {"scope":{"tenantId":"tenant","workspaceId":"space"},"entryId":"continue","expectedVersion":"0",
                  "definitionRef":{"type":"action","id":"continue","version":"2"},"overrides":{"instruction":"语气简练"}}
-                """).header("Idempotency-Key", "save-rest")).andReturn();
-        mvc.perform(asyncDispatch(saved)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.active.selection").value("SYSTEM_DEFAULT"))
-                .andExpect(jsonPath("$.data.configurationVersion").isString())
-                .andExpect(jsonPath("$.data.savedRevision.ref.presetRevision").value("1"))
-                .andExpect(jsonPath("$.data.savedRevision.overrides.instruction").value("语气简练"));
+                """).exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.data.active.selection").isEqualTo("SYSTEM_DEFAULT")
+                .jsonPath("$.data.configurationVersion").value(value -> assertInstanceOf(String.class, value))
+                .jsonPath("$.data.savedRevision.ref.presetRevision").isEqualTo("1")
+                .jsonPath("$.data.savedRevision.overrides.instruction").isEqualTo("语气简练");
         String receipt = """
                 {"scope":{"tenantId":"tenant","workspaceId":"space"},"entryId":"continue","operationKey":"save-rest"}
                 """;
-        mvc.perform(asyncDispatch(mvc.perform(request("configurationReceipt", "alice", receipt)).andReturn()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.operationKey").value("save-rest"));
-        mvc.perform(asyncDispatch(mvc.perform(request("configurationReceipt", "bob", receipt)).andReturn()))
-                .andExpect(status().isNotFound());
+        request(alice, "configurationReceipt").bodyValue(receipt).exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.data.operationKey").isEqualTo("save-rest");
+        request(client("bob"), "configurationReceipt").bodyValue(receipt).exchange().expectStatus().isNotFound();
     }
 
     @Test
-    void upgradedRowsAndCommandsRemainReadableAndTemplateErrorsLocateTheirField() throws Exception {
+    void upgradedRowsAndCommandsRemainReadableAndTemplateErrorsLocateTheirField() {
         var legacy = new Save("0", BASE, null, null, Map.of("instruction", NODES.stringNode("原写作要求")));
         var saved = service.save(ALICE, SPACE, "continue", "old-command", legacy).block(WAIT);
         new org.springframework.jdbc.core.JdbcTemplate(source).execute("ALTER TABLE arte_ai_action_revision DROP COLUMN message_template_json");
@@ -163,31 +156,34 @@ class ActionConfigurationIntegrationTest {
         assertEquals(saved, service.save(ALICE, SPACE, "continue", "old-command", legacy).block(WAIT));
         assertNull(service.detail(ALICE, SPACE, "continue", null).block(WAIT).history().records().getFirst().messageTemplate());
 
-        MockMvc mvc = standaloneSetup(new NewAiActionConfigurationController(service, authentication -> owner(authentication.getName())))
-                .setControllerAdvice(new ConversationExceptionHandler()).build();
-        var detail = mvc.perform(request("getConfiguration", "alice", """
+        WebTestClient alice = client("alice");
+        request(alice, "getConfiguration").bodyValue("""
                 {"scope":{"tenantId":"tenant","workspaceId":"space"},"entryId":"continue"}
-                """)).andReturn();
-        mvc.perform(asyncDispatch(detail)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.templateEditor.languageVersion").value("1"));
+                """).exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.data.templateEditor.languageVersion").isEqualTo("1");
         String command = """
                 {"scope":{"tenantId":"tenant","workspaceId":"space"},"entryId":"continue","expectedVersion":"1",
                  "definitionRef":{"type":"action","id":"continue","version":"2"},"overrides":{},
                  "templateMode":"OVERRIDE","messageTemplate":{"languageVersion":"1","system":"{{@article.target|json@}}"}}
                 """;
-        mvc.perform(asyncDispatch(mvc.perform(request("validateTemplate", "alice", command.replace("\"templateMode\":\"OVERRIDE\",", "")))
-                        .andReturn()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.valid").value(false));
-        mvc.perform(asyncDispatch(mvc.perform(request("saveRevision", "alice", command).header("Idempotency-Key", "bad-template"))
-                        .andReturn()))
-                .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.data.issues[0].field").value("messageTemplate.system"))
-                .andExpect(jsonPath("$.data.issues[0].code").value("WRONG_ROLE"));
+        request(alice, "validateTemplate").bodyValue(command.replace("\"templateMode\":\"OVERRIDE\",", ""))
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.data.valid").isEqualTo(false);
+        request(alice, "saveRevision").header("Idempotency-Key", "bad-template").bodyValue(command)
+                .exchange().expectStatus().isEqualTo(422).expectBody()
+                .jsonPath("$.data.issues[0].field").isEqualTo("messageTemplate.system")
+                .jsonPath("$.data.issues[0].code").isEqualTo("WRONG_ROLE");
     }
 
-    private static MockHttpServletRequestBuilder request(String path, String subject, String content) {
-        return post("/ai-new/action/" + path).contentType("application/json").content(content)
-                .principal(UsernamePasswordAuthenticationToken.authenticated(subject, null, List.of()));
+    private WebTestClient client(String subject) {
+        Authentication principal = UsernamePasswordAuthenticationToken.authenticated(subject, null, List.of());
+        return WebTestClient.bindToController(new NewAiActionConfigurationController(service, authentication -> owner(authentication.getName())))
+                .controllerAdvice(new ConversationExceptionHandler())
+                .webFilter((exchange, chain) -> chain.filter(exchange.mutate().principal(Mono.just(principal)).build()))
+                .configureClient().responseTimeout(WAIT).build();
+    }
+
+    private static WebTestClient.RequestBodySpec request(WebTestClient client, String path) {
+        return client.post().uri("/ai-new/action/" + path).contentType(MediaType.APPLICATION_JSON);
     }
 
     private ActionConfigurationService service() {
