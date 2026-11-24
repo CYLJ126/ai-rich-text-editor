@@ -6,16 +6,19 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.web.multipart.MultipartFile;
+import org.springframework.http.codec.multipart.FilePart;
 
 import java.io.ByteArrayInputStream;
-import java.io.File;
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
+import static org.mockito.MockMakers.PROXY;
 
 public class WebAspectTest {
 
@@ -23,13 +26,14 @@ public class WebAspectTest {
 
     @Test
     public void shouldSummarizeMultipartMetadataWithoutReadingContent() {
-        MultipartFile file = new MultipartFileWithUnreadableContent();
+        FilePart file = mock(FilePart.class, withSettings().mockMaker(PROXY));
+        when(file.name()).thenReturn("file");
 
         String summary = summarizeValue(file);
 
-        assertEquals(
-                "MultipartFile{name=file, originalFilename=image.png, contentType=image/png, size=1024}",
-                summary);
+        assertEquals("FilePart{name=file}", summary);
+        verify(file).name();
+        verifyNoMoreInteractions(file);
     }
 
     @Test
@@ -99,49 +103,6 @@ public class WebAspectTest {
 
         public String getName() {
             return name;
-        }
-    }
-
-    private static class MultipartFileWithUnreadableContent implements MultipartFile {
-
-        @Override
-        public String getName() {
-            return "file";
-        }
-
-        @Override
-        public String getOriginalFilename() {
-            return "image.png";
-        }
-
-        @Override
-        public String getContentType() {
-            return "image/png";
-        }
-
-        @Override
-        public boolean isEmpty() {
-            return false;
-        }
-
-        @Override
-        public long getSize() {
-            return 1024;
-        }
-
-        @Override
-        public byte[] getBytes() throws IOException {
-            throw new IOException("content must not be read");
-        }
-
-        @Override
-        public InputStream getInputStream() throws IOException {
-            throw new IOException("content must not be read");
-        }
-
-        @Override
-        public void transferTo(File dest) throws IOException, IllegalStateException {
-            throw new IOException("content must not be transferred");
         }
     }
 }

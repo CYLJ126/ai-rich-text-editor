@@ -2,6 +2,7 @@ package com.arte.ainew.admission;
 
 import com.arte.ainew.api.entry.ChatService;
 import com.arte.ainew.api.execution.InvocationCoordinator;
+import com.arte.ainew.application.entry.ChatCommandService.ReactiveChatStore;
 import com.arte.ainew.application.execution.DefaultInvocationCoordinator;
 import com.arte.ainew.application.execution.InvocationDispatchWorker;
 import com.arte.ainew.config.*;
@@ -16,6 +17,7 @@ import org.springframework.jdbc.datasource.AbstractDataSource;
 import reactor.core.publisher.Mono;
 
 import javax.sql.DataSource;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +25,7 @@ import java.sql.Connection;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -54,9 +57,25 @@ public class ProfileConfigurationTest {
             });
             context.registerBean("testCredentialResolver", ConnectionCredentialResolver.class, () -> (secret, execution) ->
                     Mono.error(new AssertionError("Configuration must not read credential values")));
+            AtomicBoolean schemaChecked = new AtomicBoolean();
+            ReactiveChatStore chatCommands = (ReactiveChatStore) Proxy.newProxyInstance(
+                    ReactiveChatStore.class.getClassLoader(), new Class<?>[]{ReactiveChatStore.class}, (proxy, method, args) -> {
+                        if (method.getDeclaringClass() == Object.class) {
+                            return switch (method.getName()) {
+                                case "equals" -> proxy == args[0];
+                                case "hashCode" -> System.identityHashCode(proxy);
+                                default -> "ReactiveChatStore fixture";
+                            };
+                        }
+                        assertEquals("verifySchema", method.getName(), "Unexpected database call during assembly");
+                        return Mono.fromRunnable(() -> schemaChecked.set(true));
+                    });
+            context.registerBean(ReactiveChatStore.class, () -> chatCommands);
             context.register(NewAiAdmissionConfiguration.class, NewAiGenerationConfiguration.class, NewAiExecutionConfiguration.class);
             com.arte.ainew.testing.TestSources.install(context);
             context.refresh();
+            assertEquals(context.getEnvironment().getProperty("arte.ai-new-chat-command.gate-enabled", Boolean.class, false),
+                    schemaChecked.get());
             assertNotNull(context.getBean(ChatService.class));
             assertTrue(context.getBean(InvocationCoordinator.class) instanceof DefaultInvocationCoordinator);
             assertNotNull(context.getBean(NewAiProperties.class).limits());

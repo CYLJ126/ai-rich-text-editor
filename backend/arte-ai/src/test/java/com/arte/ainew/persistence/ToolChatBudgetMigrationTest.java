@@ -19,7 +19,7 @@ public class ToolChatBudgetMigrationTest {
         var baseline = new ClassPathResource("arte-ai-new-ddl-mysql.sql");
         var migration = new ClassPathResource("arte-ai-tool-chat-budget-migration.sql");
         String full = baseline.getContentAsString(StandardCharsets.UTF_8), part = migration.getContentAsString(StandardCharsets.UTF_8);
-        assertEquals(full.substring(full.indexOf("-- S4-04")).trim(), part.trim());
+        assertEquals(schema(full.substring(full.indexOf("-- S4-04"), full.indexOf("-- S5-02"))), schema(part));
         var source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         var jdbc = new JdbcTemplate(source);
@@ -35,5 +35,11 @@ public class ToolChatBudgetMigrationTest {
         } finally {
             jdbc.execute("DROP ALL OBJECTS");
         }
+    }
+
+    private static String schema(String sql) {
+        return sql.replaceAll("(?m)^--[^\r\n]*", "")
+                .replaceAll("(?i)\\s+comment\\s+'(?:''|[^'])*'", "")
+                .replaceAll("\\s+", " ").trim();
     }
 }

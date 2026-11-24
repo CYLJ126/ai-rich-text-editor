@@ -25,12 +25,12 @@ import com.arte.ainew.web.controller.NewAiToolApprovalController;
 import com.arte.ainew.web.controller.NewAiToolSubmissionController;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import reactor.core.publisher.Mono;
@@ -46,8 +46,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 /**
  * 真实同库受理／审批／网关／完成及 MVC 白名单；独立审批使用明确受信测试宿主，不代表正式 RBAC。
@@ -68,7 +66,7 @@ public class ToolApprovalFlowTest {
         final NewAiToolApprovalProperties properties;
         final AtomicInteger guards = new AtomicInteger();
         final LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
-        final MockMvc mvc;
+        final WebTestClient http;
         boolean permitted = true;
 
         Rig(boolean independent) throws Exception {
@@ -127,15 +125,18 @@ public class ToolApprovalFlowTest {
                     scopes, "test-current")), f.clock);
             validator.afterPropertiesSet();
             var contexts = new NewAiHttpContext(factory, props.deployment());
-            mvc = standaloneSetup(new NewAiToolSubmissionController(beans.getBeanProvider(ToolAdmissionService.class), contexts, props.deployment()),
-                    new NewAiToolApprovalController(beans.getBeanProvider(ToolApprovalService.class), contexts, props.deployment()))
-                    .setControllerAdvice(new ToolManagementExceptionHandler()).setValidator(validator)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
+            http = WebTestClient.bindToController(
+                            new NewAiToolSubmissionController(beans.getBeanProvider(ToolAdmissionService.class), contexts, props.deployment()),
+                            new NewAiToolApprovalController(beans.getBeanProvider(ToolApprovalService.class), contexts, props.deployment()))
+                    .controllerAdvice(new ToolManagementExceptionHandler()).validator(validator)
+                    .webFilter((exchange, chain) -> {
+                        String user = exchange.getRequest().getHeaders().getFirst("X-Test-User");
+                        if (user == null) {
+                            return chain.filter(exchange);
+                        }
+                        var auth = UsernamePasswordAuthenticationToken.authenticated(user, null, List.of());
+                        return chain.filter(exchange.mutate().principal(Mono.just(auth)).build());
+                    }).configureClient().responseTimeout(Duration.ofSeconds(15)).build();
         }
 
         ExecutionContext context(String id, String key) {
@@ -162,25 +163,18 @@ public class ToolApprovalFlowTest {
             return Map.of("tenantId", "tenant", "workspaceId", "workspace");
         }
 
-        MvcResult post(String name, Map<String, ?> body, String key, String user) throws Exception {
-            SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(user, null, List.of()));
-            try {
-                var builder = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/ai-new/tool/" + name).contentType("application/json").content(JSON.writeValueAsString(body));
-                if (key != null) builder.header("Idempotency-Key", key);
-                var result = mvc.perform(builder).andReturn();
-                if (result.getRequest().isAsyncStarted()) {
-                    result.getAsyncResult(15000);
-                    result = mvc.perform(asyncDispatch(result)).andReturn();
-                }
-                return result;
-            } finally {
-                SecurityContextHolder.clearContext();
+        EntityExchangeResult<String> post(String name, Map<String, ?> body, String key, String user) {
+            var request = http.post().uri("/ai-new/tool/" + name).contentType(MediaType.APPLICATION_JSON)
+                    .header("X-Test-User", user);
+            if (key != null) {
+                request.header("Idempotency-Key", key);
             }
+            return request.bodyValue(JSON.writeValueAsString(body)).exchange().expectBody(String.class).returnResult();
         }
 
-        JsonNode data(MvcResult r, int status) throws Exception {
-            assertEquals(status, r.getResponse().getStatus(), r.getResponse().getContentAsString());
-            return JSON.readTree(r.getResponse().getContentAsString()).get("data");
+        JsonNode data(EntityExchangeResult<String> result, int status) {
+            assertEquals(status, result.getStatus().value(), result.getResponseBody());
+            return JSON.readTree(result.getResponseBody()).get("data");
         }
 
         @Override

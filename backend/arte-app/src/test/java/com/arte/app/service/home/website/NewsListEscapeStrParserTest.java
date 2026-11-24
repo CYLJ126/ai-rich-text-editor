@@ -1,35 +1,44 @@
 package com.arte.app.service.home.website;
 
-import cn.hutool.core.collection.CollUtil;
-import com.arte.app.pojo.home.website.NewsVo;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
 import com.arte.core.enums.HttpRequestTypeEnum;
-import com.arte.core.serialize.SerializerFactory;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
-import tools.jackson.databind.ObjectMapper;
 
-import java.util.List;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public class NewsListEscapeStrParserTest {
 
-    private final ObjectMapper objectMapper = SerializerFactory.buildJsonMapperWithoutTypeProperty();
-
-    // 中国社会科学院金融研究所支付清算研究中心 首页 http://www.rcps.org.cn/
     @Test
-    public void parse01() {
-        WebsiteInfoDto config = new WebsiteInfoDto();
-        config.setModuleUrl("http://www.rcps.org.cn/");
-        config.setLogoUrl("http://nwzimg.wezhan.cn/contents/sitefiles2058/10290306/images/40217370.png");
-        config.setInformationUrl("https://nwzimg.wezhan.cn/pubsf/10290/10290306/cdn-static-pages/pages/pc/1435494_zh-cn.html.Body.js?version=20250506124634");
-        config.setFormatter("http://www.rcps.org.cn/${url}");
-        config.setRequestType(HttpRequestTypeEnum.GET);
-        config.setRequestHeaders("referer||http://www.rcps.org.cn/##user-agent||Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36");
-        config.setDataPath("a[href~=/(newsinfo|filedownload)/]");
-        config.setFieldMapping("a#href||url,a(text)||title");
-        NewsListEscapeStrParser parser = new NewsListEscapeStrParser();
-        List<NewsVo> list = parser.parseNews(config);
-        assertTrue(CollUtil.isNotEmpty(list));
+    public void parsesUnicodeEscapedMarkupAndHtmlEntities() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/news", exchange -> {
+            try (exchange) {
+                byte[] body = "document.write('\\u003ca href=\"/newsinfo/42\"\\u003e研究 &amp; 技术\\u003c/a\\u003e');"
+                        .getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/javascript; charset=UTF-8");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            WebsiteInfoDto config = new WebsiteInfoDto();
+            config.setInformationUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/news");
+            config.setFormatter("https://example.test${url}");
+            config.setRequestType(HttpRequestTypeEnum.GET);
+            config.setDataPath("a[href~=/(newsinfo|filedownload)/]");
+            config.setFieldMapping("a#href||url,a(text)||title");
+            config.setProxy(false);
+            var items = new NewsListEscapeStrParser().parseNews(config);
+            assertEquals(1, items.size());
+            assertEquals("研究 & 技术", items.getFirst().getTitle());
+            assertEquals("https://example.test/newsinfo/42", items.getFirst().getUrl());
+        } finally {
+            server.stop(0);
+        }
     }
 }

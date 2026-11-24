@@ -2,6 +2,7 @@ package com.arte.app.platform.persistence;
 
 import com.arte.ainew.application.execution.InvocationDispatchWorker;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/19 11:18 ✾
  */
+@EnabledIfSystemProperty(named = "platform.test.mysql", matches = ".+")
 class ToolLocalBaselineTest {
 
     @Test

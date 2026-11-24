@@ -26,7 +26,8 @@ public class ToolDiscoveryContractTest {
         var baseline = Files.readString(Path.of("scripts/arte-ai-new-ddl-mysql.sql"));
         var incremental = Files.readString(Path.of("scripts/arte-ai-tool-management-migration.sql"));
         assertEquals(incremental.substring(incremental.indexOf("create table ")).trim(),
-                baseline.substring(baseline.indexOf("create table arte_ai_tool_discovery_command\n"), baseline.indexOf("-- AI TOOL S2-03")).trim());
+                baseline.substring(baseline.indexOf("create table arte_ai_tool_discovery_command\n"),
+                        baseline.indexOf("create table if not exists arte_ai_tool_active_binding")).trim());
     }
 
     @Test

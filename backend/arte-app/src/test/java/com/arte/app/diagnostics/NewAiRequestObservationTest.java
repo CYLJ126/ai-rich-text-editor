@@ -145,7 +145,8 @@ public class NewAiRequestObservationTest {
                 Class.forName("com.mysql.cj.jdbc.ConnectionImpl"), invocation ->
                         invocation.getMethod().getName().equals("getId") ? 42L
                                 : org.mockito.Mockito.RETURNS_DEFAULTS.answer(invocation));
-        var proxy = org.mockito.Mockito.mock(com.alibaba.druid.proxy.jdbc.ConnectionProxy.class);
+        var proxy = org.mockito.Mockito.mock(com.alibaba.druid.proxy.jdbc.ConnectionProxy.class,
+                org.mockito.Mockito.withSettings().mockMaker(org.mockito.MockMakers.PROXY));
         org.mockito.Mockito.when(proxy.getRawObject()).thenReturn(nativeConnection);
         var wrapped = new com.alibaba.druid.pool.DruidStatementConnection(proxy, null);
         assertEquals(42L, NewAiJdbcObservationFilter.mysqlId(wrapped));

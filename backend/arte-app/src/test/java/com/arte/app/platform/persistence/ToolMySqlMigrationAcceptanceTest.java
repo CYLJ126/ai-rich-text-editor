@@ -1,6 +1,7 @@
 package com.arte.app.platform.persistence;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 
@@ -16,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/19 11:18 ✾
  */
+@EnabledIfSystemProperty(named = "platform.test.mysql", matches = ".+")
 class ToolMySqlMigrationAcceptanceTest {
 
     private static final List<String> SCHEDULING_TABLES = List.of("arte_ai_scheduling_permit", "arte_ai_dispatch_cursor",

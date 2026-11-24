@@ -12,11 +12,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
@@ -26,11 +25,9 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * MVC 白名单、当前认证／授权、归档及游标契约；不启动服务监听端口。
+ * WebFlux 白名单、当前认证／授权、归档及游标契约；不启动服务监听端口。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 18:20 ✾
@@ -38,7 +35,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 public class ToolChatHttpTest {
 
     ToolChatHistoryStoreTest.Chat c;
-    MockMvc mvc;
+    WebTestClient http;
+    Authentication authentication;
     LocalValidatorFactoryBean validator;
     final AtomicBoolean denied = new AtomicBoolean();
     final JsonMapper json = JsonMapper.builder().build();
@@ -58,28 +56,25 @@ public class ToolChatHttpTest {
         var controller = new NewAiToolChatController(c.queries, new NewAiHttpContext(factory, properties.deployment()), properties.deployment());
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
-        mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
-        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("user", "unused", List.of()));
+        authentication = UsernamePasswordAuthenticationToken.authenticated("user", "unused", List.of());
+        http = WebTestClient.bindToController(controller).controllerAdvice(new ConversationExceptionHandler())
+                .validator(validator)
+                .webFilter((exchange, chain) -> chain.filter(exchange.mutate().principal(Mono.justOrEmpty(authentication)).build()))
+                .build();
     }
 
     @AfterEach
     public void cleanup() {
-        SecurityContextHolder.clearContext();
+        authentication = null;
         if (validator != null) validator.close();
         if (c != null) c.close();
     }
 
-    String send(String endpoint, String body, int status) throws Exception {
-        var result = mvc.perform(post("/ai-new/tool-chat/" + endpoint).contentType(MediaType.APPLICATION_JSON).header("Accept-Language", "en-US").content(body)).andReturn();
-        if (result.getRequest().isAsyncStarted()) result = mvc.perform(asyncDispatch(result)).andReturn();
-        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        return result.getResponse().getContentAsString();
+    String send(String endpoint, String body, int status) {
+        var result = http.post().uri("/ai-new/tool-chat/" + endpoint).contentType(MediaType.APPLICATION_JSON)
+                .header("Accept-Language", "en-US").bodyValue(body).exchange().expectBody(String.class).returnResult();
+        assertEquals(status, result.getStatus().value(), result.getResponseBody());
+        return result.getResponseBody();
     }
 
     @Test
@@ -100,9 +95,9 @@ public class ToolChatHttpTest {
 
     @Test
     public void missingAuthenticationRevokedScopeAndArchivedConversationRejectReads() throws Exception {
-        SecurityContextHolder.clearContext();
+        authentication = null;
         send("getRunStatus", QUERY, 401);
-        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("user", "unused", List.of()));
+        authentication = UsernamePasswordAuthenticationToken.authenticated("user", "unused", List.of());
         denied.set(true);
         send("getRunStatus", QUERY, 403);
         denied.set(false);

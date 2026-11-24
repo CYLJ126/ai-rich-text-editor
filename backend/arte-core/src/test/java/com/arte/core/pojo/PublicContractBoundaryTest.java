@@ -19,7 +19,10 @@ class PublicContractBoundaryTest {
                     check(path);
                     for (String line : Files.readAllLines(path)) {
                         if (line.startsWith("import ")) {
-                            assertFalse(line.contains("jackson"), path + ": " + line);
+                            // MCP keeps these fields optional in the public tool schema.
+                            boolean resourceVersionSchemaAnnotation = path.equals(root.resolve("pojo/reference/ResourceVersionRef.java"))
+                                    && line.equals("import com.fasterxml.jackson.annotation.JsonProperty;");
+                            assertFalse(line.contains("jackson") && !resourceVersionSchemaAnnotation, path + ": " + line);
                         }
                     }
                 }

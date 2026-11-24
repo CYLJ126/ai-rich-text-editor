@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -64,11 +65,10 @@ public class ToolManagementAssemblyTest {
         assertEquals("isAuthenticated()", AnnotatedElementUtils.findMergedAnnotation(NewAiToolController.class, PreAuthorize.class).value());
         var routes = Arrays.stream(NewAiToolController.class.getDeclaredMethods()).map(m -> m.getAnnotation(org.springframework.web.bind.annotation.PostMapping.class))
                 .filter(Objects::nonNull).flatMap(a -> Arrays.stream(a.value())).collect(java.util.stream.Collectors.toSet());
-        assertEquals(17, routes.size());
-        assertTrue(routes.contains("/prepareDefaultBinding"));
-        assertTrue(routes.contains("/refreshLocalCatalog"));
-        for (var future : List.of("/invokeTool", "/ensureDefaultBinding", "/resolveToolSet", "/setProviderState", "/syncProvider"))
-            assertFalse(routes.contains(future));
+        assertEquals(Set.of("/listTools", "/getTool", "/listProviders", "/refreshLocalCatalog", "/validateTool",
+                "/publishTool", "/setToolState", "/getToolHistory", "/listBindings", "/listActiveBindings", "/activateBinding",
+                "/getBinding", "/getBindingRevision", "/saveBinding", "/prepareDefaultBinding", "/setBindingState",
+                "/previewBindingUpgrade", "/upgradeBinding", "/getBindingHistory"), routes);
     }
 
     private AnnotationConfigApplicationContext context() {

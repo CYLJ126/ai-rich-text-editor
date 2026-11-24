@@ -9,9 +9,10 @@ import com.arte.core.constant.McpRequestAttributes;
 import com.arte.core.pojo.platform.Scope;
 import io.modelcontextprotocol.common.McpTransportContext;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockMakers;
 import org.springframework.ai.mcp.annotation.context.McpAsyncRequestContext;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.core.Authentication;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -25,11 +26,11 @@ class ArticleKnowledgeMcpToolsTest {
 
     @Test
     void forwardsOnlyAuthenticationFromTheCurrentTransportRequest() {
-        var queries = mock(ArticleWritingQueries.class);
-        var sources = mock(ArticleAiContextAdapter.ReactiveSources.class);
-        var revisions = mock(ArticleRevisionCommands.class);
-        var context = mock(McpAsyncRequestContext.class);
-        var auth = mock(Authentication.class);
+        var queries = mock(ArticleWritingQueries.class, withSettings().mockMaker(MockMakers.PROXY));
+        var sources = mock(ArticleAiContextAdapter.ReactiveSources.class, withSettings().mockMaker(MockMakers.PROXY));
+        var revisions = mock(ArticleRevisionCommands.class, withSettings().mockMaker(MockMakers.PROXY));
+        var context = mock(McpAsyncRequestContext.class, withSettings().mockMaker(MockMakers.PROXY));
+        var auth = UsernamePasswordAuthenticationToken.authenticated("user", null, List.of());
         var scope = new Scope("tenant", "space");
         var tools = new ArticleKnowledgeMcpTools(queries, sources, revisions, true, true);
         when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of("authorization", "untrusted")));
@@ -37,7 +38,6 @@ class ArticleKnowledgeMcpToolsTest {
         verifyNoInteractions(queries, sources, revisions);
 
         when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of(McpRequestAttributes.AUTHENTICATED_REQUEST, auth)));
-        when(auth.isAuthenticated()).thenReturn(true);
         var expected = new ArticleKnowledgeService.SearchResults(List.of(), null, false);
         when(queries.knowledgeSearch(auth, scope, "测试", null, 3)).thenReturn(Mono.just(expected));
         assertEquals(expected, tools.search(context, scope, "测试", 3, null).block());

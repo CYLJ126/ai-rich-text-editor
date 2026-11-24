@@ -53,6 +53,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
+import static org.mockito.MockMakers.PROXY;
 
 /**
  * 固定版本与运行检查点测试
@@ -107,13 +109,13 @@ class AutomationRuntimeTest {
         when(authorization.requireWrite(any(), anyString())).thenAnswer(call -> Mono.just(call.getArgument(0)));
         when(authorization.requireFreshRead(any(), anyString())).thenAnswer(call -> Mono.just(call.getArgument(0)));
         when(authorization.requireInReactiveTransaction(any(), anyString())).thenReturn(Mono.empty());
-        bindings = mock(BindingManager.class);
+        bindings = mock(BindingManager.class, withSettings().mockMaker(PROXY));
         ResolvedBinding binding = mock(ResolvedBinding.class);
         when(binding.rate()).thenReturn(RATE);
         when(bindings.resolve(eq(BINDING), eq(CAPABILITY), any())).thenReturn(Mono.just(binding));
-        catalog = mock(PublishedAiCatalog.class);
+        catalog = mock(PublishedAiCatalog.class, withSettings().mockMaker(PROXY));
         when(catalog.rate(eq(RATE), any())).thenReturn(Mono.just(new RateDefinition(RATE, money("10"), money("20"), null)));
-        actions = mock(AiActionService.class);
+        actions = mock(AiActionService.class, withSettings().mockMaker(PROXY));
         AiActionDefinition published = mock(AiActionDefinition.class);
         when(published.reference()).thenReturn(ACTION);
         when(actions.published()).thenReturn(List.of(published));
@@ -130,17 +132,17 @@ class AutomationRuntimeTest {
             accepted.put(context.idempotencyKey(), receipt);
             return loseReceipt.getAndSet(false) ? Mono.error(new IllegalStateException("lost response")) : Mono.just(receipt);
         });
-        receipts = mock(ExecutionReceiptService.class);
+        receipts = mock(ExecutionReceiptService.class, withSettings().mockMaker(PROXY));
         when(receipts.find(any(), any())).thenAnswer(call -> {
             ExecutionReceiptService.Query query = call.getArgument(0);
             return Mono.justOrEmpty(accepted.get(query.operationKey()));
         });
-        events = mock(ExecutionEventService.class);
+        events = mock(ExecutionEventService.class, withSettings().mockMaker(PROXY));
         when(events.snapshots(anyList(), any())).thenAnswer(call -> {
             List<String> ids = call.getArgument(0);
             return Mono.just(ids.stream().map(snapshots::get).toList());
         });
-        control = mock(ExecutionControl.class);
+        control = mock(ExecutionControl.class, withSettings().mockMaker(PROXY));
         when(control.request(any(), any())).thenReturn(Mono.empty());
         workflow = runtime();
         skills = new DefaultSkillRegistry(new JdbcAutomationTestStore(dataSource).reactive(Schedulers.immediate()),

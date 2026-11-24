@@ -45,7 +45,8 @@ public class NewAiWebScanningTest {
     public void applicationScanDiscoversAllEnabledNewAiControllers() {
         assertEquals(Set.of(NewAiConversationController.class.getName(), NewAiChatController.class.getName(),
                         NewAiBudgetController.class.getName(), NewAiInvocationController.class.getName(),
-                        NewAiConfigurationController.class.getName(), NewAiReconciliationController.class.getName()),
+                        NewAiConfigurationController.class.getName(), NewAiReconciliationController.class.getName(),
+                        NewAiToolInvocationController.class.getName(), NewAiToolObservationController.class.getName()),
                 discoverControllers(true, true));
     }
 

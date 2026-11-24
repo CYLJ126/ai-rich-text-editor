@@ -13,21 +13,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Clock;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * MVC 白名单、可靠 RUN 回执、停止门闩可见性及幂等；不启动监听端口。
+ * WebFlux 白名单、可靠 RUN 回执、停止门闩可见性及幂等；不启动监听端口。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 22:00 ✾
@@ -35,7 +32,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 public class ToolChatCommandHttpTest {
 
     ToolChatLoopTest.Rig r;
-    MockMvc mvc;
+    WebTestClient http;
     LocalValidatorFactoryBean validator;
     final JsonMapper json = JsonMapper.builder().build();
     final UsernamePasswordAuthenticationToken login = UsernamePasswordAuthenticationToken.authenticated("user", "unused", List.of());
@@ -53,19 +50,14 @@ public class ToolChatCommandHttpTest {
         var queries = new NewAiToolChatController(new ToolChatQueryService(r.runs, r.conversations, r.authorization, r.f.executions, r.f.payloads), contexts, r.properties.deployment());
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
-        mvc = MockMvcBuilders.standaloneSetup(commands, queries).setControllerAdvice(new ConversationExceptionHandler()).setValidator(validator)
-                .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
-                        .with(request -> {
-                            if (request.getUserPrincipal() == null)
-                                request.setUserPrincipal(SecurityContextHolder.getContext().getAuthentication());
-                            return request;
-                        })).build();
-        SecurityContextHolder.getContext().setAuthentication(login);
+        http = WebTestClient.bindToController(commands, queries).controllerAdvice(new ConversationExceptionHandler())
+                .validator(validator)
+                .webFilter((exchange, chain) -> chain.filter(exchange.mutate().principal(Mono.just(login)).build()))
+                .build();
     }
 
     @AfterEach
     public void close() throws Exception {
-        SecurityContextHolder.clearContext();
         if (validator != null) validator.close();
         if (r != null) r.close();
     }
@@ -81,12 +73,11 @@ public class ToolChatCommandHttpTest {
                 """.formatted(r.conversation).replace("\"toolBindingIds\":[\"binding\"]", "\"toolBindingIds\":[\"" + r.f.binding.bindingId() + "\"]");
     }
 
-    String send(String endpoint, String body, String key, int status) throws Exception {
-        var request = post("/ai-new/tool-chat/" + endpoint).principal(login).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(body);
-        var result = mvc.perform(request).andReturn();
-        if (result.getRequest().isAsyncStarted()) result = mvc.perform(asyncDispatch(result)).andReturn();
-        assertEquals(status, result.getResponse().getStatus(), result.getResponse().getContentAsString());
-        return result.getResponse().getContentAsString();
+    String send(String endpoint, String body, String key, int status) {
+        var result = http.post().uri("/ai-new/tool-chat/" + endpoint).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange().expectBody(String.class).returnResult();
+        assertEquals(status, result.getStatus().value(), result.getResponseBody());
+        return result.getResponseBody();
     }
 
     @Test
