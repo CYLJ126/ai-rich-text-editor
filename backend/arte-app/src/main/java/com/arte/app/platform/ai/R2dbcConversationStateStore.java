@@ -34,6 +34,7 @@ import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
@@ -138,11 +139,17 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
         String id = key(conversation.conversationId());
         return transactions.required(() -> (checkOnReplay ? Mono.defer(requireCurrent) : Mono.<Void>empty())
                         .then(locks.lockKey(key("conversation-creation", ownerKey, command)))
-                        .then(created(owner, command, digest, true))
-                        .switchIfEmpty(Mono.defer(() -> (checkOnReplay ? Mono.<Void>empty() : requireCurrent.get())
-                                .then(insertConversation(conversation, id, ownerKey, command, digest))
-                                .then(Mono.defer(() -> initialize.apply(conversation)))
-                                .thenReturn(StoreOutcome.applied(conversation)))))
+                        .then(reserveCreation(ownerKey, command, digest, id))
+                        .flatMap(reserved -> {
+                            if (!reserved) {
+                                return created(owner, command, digest, true)
+                                        .switchIfEmpty(Mono.error(() -> rejected(NOT_FOUND)));
+                            }
+                            return (checkOnReplay ? Mono.<Void>empty() : Mono.defer(requireCurrent))
+                                    .then(insertConversation(conversation, id, ownerKey))
+                                    .then(Mono.defer(() -> initialize.apply(conversation)))
+                                    .thenReturn(StoreOutcome.applied(conversation));
+                        }))
                 .onErrorResume(R2dbcBudgetSettlementService.Rejected.class, failure -> Mono.just(StoreOutcome.rejected(failure.code)));
     }
 
@@ -457,7 +464,16 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     private record ExpiringCommand(String conversation, String command) {
     }
 
-    private Mono<Void> insertConversation(Conversation conversation, String id, String owner, String command, String digest) {
+    private Mono<Boolean> reserveCreation(String owner, String command, String digest, String id) {
+        // 先插入幂等记录，重复时再锁定实存记录。查锁不存在的键会锁住相邻请求共用的主键间隙。
+        return writeOne(database.sql("""
+                        INSERT INTO arte_ai_conversation_creation (owner_key, command_key, request_digest, conversation_key)
+                        VALUES (:owner, :command, :digest, :id)
+                        """).bind("owner", owner).bind("command", command).bind("digest", digest).bind("id", id))
+                .thenReturn(true).onErrorReturn(DuplicateKeyException.class, false);
+    }
+
+    private Mono<Void> insertConversation(Conversation conversation, String id, String owner) {
         var at = conversation.createdAt();
         long micros = Math.addExact(Math.multiplyExact(at.getEpochSecond(), 1_000_000), at.getNano() / 1_000);
         return writeOne(database.sql("""
@@ -470,11 +486,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
                             user_message_count, sort_micros, created_micros, statistics_ready)
                         VALUES (:id, :owner, :conversation, :title, TRUE, 0, FALSE, FALSE, FALSE, 0, :at, :at, TRUE)
                         """).bind("id", id).bind("owner", owner).bind("conversation", conversation.conversationId())
-                        .bind("title", conversation.title()).bind("at", micros)))
-                .then(writeOne(database.sql("""
-                        INSERT INTO arte_ai_conversation_creation (owner_key, command_key, request_digest, conversation_key)
-                        VALUES (:owner, :command, :digest, :id)
-                        """).bind("owner", owner).bind("command", command).bind("digest", digest).bind("id", id)));
+                        .bind("title", conversation.title()).bind("at", micros)));
     }
 
     @Override

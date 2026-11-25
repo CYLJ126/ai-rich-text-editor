@@ -461,6 +461,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -6413,6 +6415,51 @@ class R2dbcMySqlIT {
                     .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key IN (:ids)").bind("ids", ids).then())
                     .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key IN (:ids)").bind("ids", ids).then())
                     .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key IN (:ids)").bind("ids", locks).then()).block(FIXTURE_DEADLINE);
+        }
+    }
+
+    @Test
+    void concurrentConversationCreationOnlyLocksItsOwnIdempotencyKey() {
+        var codec = new JacksonExecutionRecordCodec();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var locks = new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties());
+        var states = new R2dbcConversationStateStore(db, transactions, codec, locks, budgets);
+        var owner = new ExecutionOwner(RUN + "-create-tenant", RUN + "-create-space", RUN + "-create-subject");
+        var now = Instant.now();
+        var first = new Conversation(RUN + "-create-first", owner, "第一条会话", 0, null, List.of(),
+                Conversation.State.ACTIVE, now, now);
+        var second = new Conversation(RUN + "-create-second", owner, "第二条会话", 0, null, List.of(),
+                Conversation.State.ACTIVE, now, now);
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        var keys = List.of(first.conversationId(), second.conversationId());
+        var conversationKeys = keys.stream().map(CanonicalJson::key).toList();
+        var lockKeys = keys.stream().map(key -> CanonicalJson.key("conversation-creation", ownerKey, CanonicalJson.key(key))).toList();
+        var ready = Sinks.<Void>one();
+        var arrived = new AtomicInteger();
+        Supplier<Mono<Void>> authorize = () -> Mono.defer(() -> {
+            if (arrived.incrementAndGet() == 2) {
+                ready.tryEmitEmpty();
+            }
+            return ready.asMono();
+        });
+        String digest = CanonicalJson.sha256("conversation creation fixture");
+        try {
+            var outcomes = Flux.merge(states.createLinkedConversation(first, keys.getFirst(), digest, authorize, ignored -> Mono.empty()),
+                            states.createLinkedConversation(second, keys.getLast(), digest, authorize, ignored -> Mono.empty()))
+                    .collectList().block(FIXTURE_DEADLINE);
+            assertEquals(List.of(StoreOutcome.Code.APPLIED, StoreOutcome.Code.APPLIED),
+                    outcomes.stream().map(StoreOutcome::code).toList());
+            assertEquals(Set.of(first.conversationId(), second.conversationId()),
+                    outcomes.stream().map(result -> result.value().conversationId()).collect(Collectors.toSet()));
+            assertEquals(StoreOutcome.Code.REPLAYED, states.createConversationOnce(first, keys.getFirst(), digest).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT, states.createConversationOnce(first, keys.getFirst(),
+                    CanonicalJson.sha256("different request")).block(DEADLINE).code());
+        } finally {
+            db.sql("DELETE FROM arte_ai_conversation_creation WHERE owner_key = :owner").bind("owner", ownerKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_conversation_metadata WHERE id_key IN (:ids)").bind("ids", conversationKeys).then())
+                    .then(db.sql("DELETE FROM arte_ai_conversation WHERE id_key IN (:ids)").bind("ids", conversationKeys).then())
+                    .then(db.sql("DELETE FROM arte_ai_lock WHERE lock_key IN (:ids)").bind("ids", lockKeys).then())
+                    .block(FIXTURE_DEADLINE);
         }
     }
 
