@@ -2125,6 +2125,11 @@ class R2dbcMySqlIT {
                     throw new java.io.UncheckedIOException(failure);
                 }
             }
+            org.mockito.Mockito.doReturn(Set.of(new ArticleSearchIndex.Ref(article, 1))).when(titleIndex)
+                    .match("private-next", ArticleSearch.Kind.PRIVATE, scope, List.of(article), keyword);
+            var revoked = queries.searchIndexed(auth, indexed).block(DEADLINE);
+            assertEquals(ArticleSearch.Mode.INDEXED, revoked.mode());
+            assertTrue(revoked.items().isEmpty());
 
         } finally {
             db.sql("""

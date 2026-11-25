@@ -496,10 +496,9 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
 
     private Mono<Results> indexedPage(Principal principal, Query query, ArticleSearchIndex index, String binding,
                                       ArticleJdbcStore.Cursor after, int batch, List<Match> selected) {
-        return snapshot(principal, () -> requireSearchFilters(principal, query).then(searchCandidates(principal, query, after, SEARCH_BATCH, Set.of()))
-                .flatMap(rows -> readableFeed(principal, rows).collectList().flatMap(visible ->
-                        generations(visible.stream().map(row -> row.summary().scope()).collect(Collectors.toSet()))
-                                .map(active -> new IndexWindow(rows, visible, active)))))
+        return snapshot(principal, () -> requireSearchFilters(principal, query)
+                .then(searchCandidates(principal, query, after, SEARCH_BATCH, Set.of()))
+                .flatMap(rows -> indexWindow(principal, rows)))
                 .flatMap(window -> {
                     if (window.rows().isEmpty()) return Mono.just(new Results(List.copyOf(selected), null, false, Mode.INDEXED));
                     return matchingIndexTargets(index, window, query.keyword())
@@ -519,9 +518,25 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                 });
     }
 
+    private Mono<IndexWindow> indexWindow(Principal principal, List<FeedCandidate> rows) {
+        var scopes = rows.stream().map(row -> row.summary().scope()).collect(Collectors.toSet());
+        return articles.displayWorkspaces(principal, scopes).flatMap(snapshots ->
+                Flux.fromIterable(snapshots.entrySet()).concatMap(entry -> entry.getValue()
+                                .map(ignored -> entry.getKey()).onErrorResume(PlatformException.class, ignored -> Mono.empty()), 1)
+                        .collect(Collectors.toSet()))
+                .flatMap(visibleScopes -> {
+                    // 候选仅交给同工作区的私有索引匹配，命中后统一核对文章级权限和正文。
+                    var candidates = visibleScopes.size() > 8 ? readableFeed(principal, rows).collectList()
+                            : Mono.just(rows.stream().filter(row -> visibleScopes.contains(row.summary().scope())).toList());
+                    return candidates.flatMap(eligible -> generations(eligible.stream().map(row -> row.summary().scope())
+                                    .collect(Collectors.toSet()))
+                            .map(active -> new IndexWindow(rows, eligible, active)));
+                });
+    }
+
     private static Mono<Set<Target>> matchingIndexTargets(ArticleSearchIndex index, IndexWindow window, String keyword) {
         return Mono.defer(() -> {
-            var byScope = window.visible().stream().map(FeedCandidate::summary).collect(Collectors.groupingBy(Summary::scope));
+            var byScope = window.candidates().stream().map(FeedCandidate::summary).collect(Collectors.groupingBy(Summary::scope));
             if (byScope.size() > 8) throw new ArticleFailure(INDEX_NOT_READY);
             return Flux.fromIterable(byScope.entrySet()).concatMap(group -> {
                 var scope = group.getKey();
@@ -542,14 +557,14 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
             return visibleIndexCandidates(principal, query, targets).flatMap(current -> {
                 var scopes = targets.stream().map(Target::scope).collect(Collectors.toSet());
                 return generations(scopes).flatMap(active -> {
-                    var verified = window.visible().stream().filter(row -> {
+                    var verified = window.candidates().stream().filter(row -> {
                         var before = row.summary();
                         var scope = before.scope();
                         var now = current.get(target(before));
                         return now != null && now.revisionNo() == before.revisionNo()
                                 && generation(active, scope).equals(generation(window.generations(), scope));
                     }).map(row -> new FeedCandidate(current.get(target(row.summary())), row.time())).toList();
-                    var original = window.visible().stream().collect(Collectors.toMap(row -> target(row.summary()), Function.identity()));
+                    var original = window.candidates().stream().collect(Collectors.toMap(row -> target(row.summary()), Function.identity()));
                     return searchKeywordMatches(verified, query).flatMapMany(ids -> Flux.fromIterable(verified)
                                     .filter(row -> ids.contains(row.summary().articleId()))
                                     .concatMap(row -> renderSearchMatch(row.summary(), query, false)
@@ -603,12 +618,12 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     /**
-     * 索引查询前的候选页、已读授权和活动代次。
+     * 索引查询前的候选页、可见工作区内的候选和活动代次。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 13:22 ✾
      */
-    private record IndexWindow(List<FeedCandidate> rows, List<FeedCandidate> visible, Map<Scope, String> generations) {
+    private record IndexWindow(List<FeedCandidate> rows, List<FeedCandidate> candidates, Map<Scope, String> generations) {
     }
 
     /**
