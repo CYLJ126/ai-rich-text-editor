@@ -2249,6 +2249,39 @@ class R2dbcMySqlIT {
                     .bind("id", publication).mapValue(Long.class).one().block(DEADLINE));
             verifyArticleProjectionRebuild(scope, article, worker, index, pollTime);
             verifyArticleSemanticProjection(scope, article, pollTime);
+
+            String peer = articles.create(auth, new ArticleContracts.Create(new CommandMeta(RUN + "-projection-batch-peer", RUN),
+                    scope, null, "同批检索文章", articleWithSection("同批正文"))).block(DEADLINE).value().articleId();
+            var batchIndex = articleIndexFixture(ArticleSearchIndex.class);
+            var ids = Set.of(article, peer);
+            var submissions = new ArrayList<List<ArticleSearchIndex.Projection>>();
+            org.mockito.Mockito.doAnswer(call -> {
+                List<ArticleSearchIndex.Projection> batch = call.getArgument(1);
+                submissions.add(batch);
+                return batch.size() > 1 ? Mono.error(new IllegalStateException("partial batch failure")) : Mono.empty();
+            }).when(batchIndex).putBatch(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyList());
+            var requeueBatch = scopeSql(scope, """
+                    UPDATE arte_article_search_work SET state = 'PENDING', run_at = :time
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND kind = 'PRIVATE' AND resource_id IN (:ids)
+                    """).bind("time", pollTime).bind("ids", ids);
+            scopeSql(scope, """
+                    UPDATE arte_article_search_work SET attempts = 0
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND kind = 'PRIVATE' AND resource_id IN (:ids)
+                    """).bind("ids", ids).then().then(requeueBatch.then()).block(DEADLINE);
+            worker.poll(batchIndex, false).block(FIXTURE_DEADLINE);
+            var combined = submissions.stream().filter(batch -> batch.size() == 2).toList();
+            assertEquals(1, combined.size());
+            assertEquals(ids, combined.getFirst().stream().map(ArticleSearchIndex.Projection::id).collect(Collectors.toSet()));
+            requeueBatch.then().block(DEADLINE);
+            submissions.clear();
+            worker.poll(batchIndex, false).block(FIXTURE_DEADLINE);
+            assertFalse(submissions.isEmpty());
+            assertTrue(submissions.stream().allMatch(batch -> batch.size() == 1));
+            assertEquals(2L, scopeSql(scope, """
+                    SELECT COUNT(*) FROM arte_article_search_work
+                    WHERE tenant_id = :tenant AND workspace_id = :workspace AND kind = 'PRIVATE'
+                      AND resource_id IN (:ids) AND state = 'DONE'
+                    """).bind("ids", ids).mapValue(Long.class).one().block(DEADLINE));
         } finally {
             db.sql("""
                             DELETE FROM arte_platform_resource_grant WHERE resource_key IN

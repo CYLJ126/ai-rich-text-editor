@@ -26,13 +26,15 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
-import reactor.util.function.Tuples;
 
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
 import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
@@ -51,6 +53,8 @@ import static com.arte.article.infrastructure.ArticleSearchStore.INITIAL_GENERAT
 @ConditionalOnProperty(name = {"arte.platform.workspace.enabled", "arte.article.writing.enabled", "arte.article.organization.enabled",
         "arte.article.collaboration.enabled", "arte.article.search.enabled", "arte.article.search.elasticsearch.enabled"}, havingValue = "true")
 public final class R2dbcArticleProjectionWorker implements ArticleProjectionService.ReactiveWork {
+    private static final int INCREMENTAL_BATCH = 12;
+    private static final int PRIVATE_BATCH_CONCURRENCY = 2;
     private static final int BUILD_BATCH = 20;
     private static final String WORK_FENCE = """
             WHERE tenant_id = :tenant AND workspace_id = :space AND kind = :kind AND resource_id = :id
@@ -87,10 +91,19 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
 
     @Override
     public Mono<Void> poll(ArticleSearchIndex index, boolean includePrivateBody) {
-        return Mono.defer(() -> transactions.readOnly(() -> due(now()).collectList()))
-                .flatMapMany(Flux::fromIterable)
-                .concatMap(work -> transactions.required(() -> claim(work, now()))
-                        .flatMap(claimed -> project(index, claimed, includePrivateBody)), 1).then();
+        return transactions.readOnly(() -> {
+            Instant pollTime = now();
+            return due(Kind.PRIVATE, pollTime, INCREMENTAL_BATCH * PRIVATE_BATCH_CONCURRENCY)
+                    .concatWith(due(Kind.PUBLIC, pollTime, INCREMENTAL_BATCH)).collectList();
+        }).flatMap(rows ->
+                Flux.fromIterable(rows).filter(work -> work.kind() == Kind.PRIVATE).buffer(INCREMENTAL_BATCH)
+                    .flatMap(batch -> {
+                        // 各实例按同一主键顺序获取写锁，选取任务仍使用到期顺序。
+                        var ordered = batch.stream().sorted(Comparator.comparing((Work work) -> work.scope().tenantId())
+                                .thenComparing(work -> work.scope().workspaceId()).thenComparing(Work::id)).toList();
+                        return projectBatch(index, ordered, includePrivateBody);
+                    }, PRIVATE_BATCH_CONCURRENCY).thenMany(Flux.fromIterable(rows).filter(work -> work.kind() == Kind.PUBLIC)
+                        .concatMap(work -> projectBatch(index, List.of(work), includePrivateBody), 1)).then());
     }
 
     @Override
@@ -232,13 +245,13 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
                 row.get("fencing", Long.class), row.get("attempts", Integer.class));
     }
 
-    private Flux<Work> due(Instant now) {
+    private Flux<Work> due(Kind kind, Instant now, int limit) {
         return database.sql("""
                 SELECT tenant_id, workspace_id, kind, resource_id, source_version, fencing, attempts
                 FROM arte_article_search_work
-                WHERE (state = 'PENDING' AND run_at <= :now) OR (state = 'RUNNING' AND lease_until <= :now)
-                ORDER BY run_at, kind, resource_id LIMIT 12
-                """).bind("now", now).map((row, metadata) -> new Work(
+                WHERE kind = :kind AND ((state = 'PENDING' AND run_at <= :now) OR (state = 'RUNNING' AND lease_until <= :now))
+                ORDER BY run_at, resource_id LIMIT :limit
+                """).bind("kind", kind.name()).bind("now", now).bind("limit", limit).map((row, metadata) -> new Work(
                 new Scope(row.get("tenant_id", String.class), row.get("workspace_id", String.class)),
                 Kind.valueOf(row.get("kind", String.class)), row.get("resource_id", String.class),
                 row.get("source_version", Long.class), row.get("fencing", Long.class), row.get("attempts", Integer.class))).all();
@@ -258,20 +271,47 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
                 .map(count -> new Work(work.scope(), work.kind(), work.id(), work.sourceVersion(), work.fence() + 1, work.attempts() + 1));
     }
 
-    private Mono<Void> project(ArticleSearchIndex index, Work work, boolean includePrivateBody) {
-        return transactions.readOnly(() -> generations(work.scope()).flatMap(generations ->
-                        projection(work, includePrivateBody).map(value -> Tuples.of(generations, value))))
-                .flatMap(result -> {
-                    Generations generations = result.getT1();
-                    Projection snapshot = result.getT2();
-                    var documents = List.of(snapshot);
-                    Mono<Void> active = index.putBatch(generations.active(), documents);
-                    return (generations.building() == null ? active
-                            : active.then(Mono.defer(() -> index.putBatch(generations.building(), documents))))
-                            .thenReturn(snapshot.sourceVersion());
-                })
-                .onErrorResume(RuntimeException.class, failure -> Mono.empty()).singleOptional()
-                .flatMap(version -> transactions.required(() -> finish(work, version.orElse(null), now())));
+    private Mono<Void> projectBatch(ArticleSearchIndex index, List<Work> rows, boolean includePrivateBody) {
+        return transactions.required(() -> Flux.fromIterable(rows).concatMap(work -> claim(work, now()), 1).collectList())
+                .filter(claimed -> !claimed.isEmpty())
+                .flatMap(claimed -> transactions.readOnly(() -> prepareProjections(claimed, includePrivateBody).collectList())
+                        .onErrorReturn(RuntimeException.class, List.of())
+                        .flatMap(prepared -> writeProjections(index, prepared))
+                        .flatMap(applied -> transactions.required(() -> Flux.fromIterable(claimed)
+                                .concatMap(work -> finish(work, applied.get(work), now()), 1).then())));
+    }
+
+    private Flux<PreparedProjection> prepareProjections(List<Work> claimed, boolean includePrivateBody) {
+        var byScope = claimed.stream().collect(Collectors.groupingBy(Work::scope));
+        return Flux.fromIterable(byScope.entrySet()).concatMap(group -> {
+            Scope scope = group.getKey();
+            return generations(scope).flatMapMany(generations -> workspaceState(scope, false).flatMapMany(state ->
+                    Flux.fromIterable(group.getValue()).concatMap(work -> {
+                        var projection = work.kind() == Kind.PRIVATE
+                                ? privateProjection(work, readable(state), includePrivateBody) : publicProjection(work, readable(state));
+                        return projection.map(value -> new PreparedProjection(work, generations, value))
+                                .onErrorResume(RuntimeException.class, failure -> Mono.empty());
+                    }, 1))).onErrorResume(RuntimeException.class, failure -> Flux.empty());
+        }, 1);
+    }
+
+    private Mono<Map<Work, Long>> writeProjections(ArticleSearchIndex index, List<PreparedProjection> prepared) {
+        var firstAttempts = prepared.stream().filter(item -> item.work().attempts() == 1)
+                .collect(Collectors.groupingBy(PreparedProjection::generations));
+        // 失败后的单项重试隔离永久性索引错误，避免一条坏记录耗尽同批其他记录的重试。
+        var retries = prepared.stream().filter(item -> item.work().attempts() > 1).toList();
+        return Flux.fromIterable(firstAttempts.values()).concatMap(group -> writeProjectionsForGeneration(index, group), 1)
+                .concatWith(Flux.fromIterable(retries).concatMap(item -> writeProjectionsForGeneration(index, List.of(item)), 1))
+                .collectMap(PreparedProjection::work, item -> item.projection().sourceVersion());
+    }
+
+    private Flux<PreparedProjection> writeProjectionsForGeneration(ArticleSearchIndex index, List<PreparedProjection> group) {
+        Generations generations = group.getFirst().generations();
+        var documents = group.stream().map(PreparedProjection::projection).toList();
+        return Mono.defer(() -> index.putBatch(generations.active(), documents))
+                .then(Mono.defer(() -> generations.building() == null ? Mono.empty() : index.putBatch(generations.building(), documents)))
+                .thenMany(Flux.fromIterable(group))
+                .onErrorResume(RuntimeException.class, failure -> Flux.empty());
     }
 
     private Mono<Void> finish(Work work, Long version, Instant now) {
@@ -312,25 +352,30 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
 
     private Mono<Projection> privateProjection(Work work, boolean readable, boolean includeBody) {
         return scopeSql(work.scope(), """
-                SELECT state, title, version, current_revision, author_display, updated_at, created_at FROM arte_article_document
-                WHERE tenant_id = :tenant AND workspace_id = :space AND id = :id
-                """).bind("id", work.id()).map((row, metadata) -> new PrivateHead(row.get("state", String.class), row.get("title", String.class),
-                row.get("version", Long.class), row.get("current_revision", Long.class), row.get("author_display", String.class),
-                row.get("updated_at", Instant.class), row.get("created_at", Instant.class))).one()
+                SELECT d.state, d.title, d.version, d.current_revision, d.author_display, d.updated_at, d.created_at,
+                       r.revision_no, r.plain_text, r.metadata_snapshot
+                FROM arte_article_document d
+                LEFT JOIN arte_article_revision r ON r.tenant_id = d.tenant_id AND r.workspace_id = d.workspace_id
+                  AND r.article_id = d.id AND r.revision_no = d.current_revision AND d.state = 'ACTIVE' AND :readable
+                WHERE d.tenant_id = :tenant AND d.workspace_id = :space AND d.id = :id
+                """).bind("id", work.id()).bind("readable", readable).map((row, metadata) ->
+                        new PrivateHead(row.get("state", String.class), row.get("title", String.class),
+                                row.get("version", Long.class), row.get("current_revision", Long.class),
+                                row.get("author_display", String.class), row.get("updated_at", Instant.class), row.get("created_at", Instant.class),
+                                row.get("revision_no", Long.class) == null ? null
+                                        : new RevisionText(row.get("plain_text", String.class), row.get("metadata_snapshot", String.class)))).one()
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(head -> {
                     if (head.version() < work.sourceVersion()) return Mono.error(new ArticleFailure(VERSION_CONFLICT));
                     if (!readable || !"ACTIVE".equals(head.state())) {
                         return Mono.just(new Projection(work.scope(), work.kind(), work.id(), head.version(), head.revision(), List.of(), null, publicTags));
                     }
-                    return scopeSql(work.scope(), """
-                            SELECT plain_text, metadata_snapshot FROM arte_article_revision
-                            WHERE tenant_id = :tenant AND workspace_id = :space AND article_id = :id AND revision_no = :revision
-                            """).bind("id", work.id()).bind("revision", head.revision())
-                            .map((row, metadata) -> new RevisionText(row.get("plain_text", String.class), row.get("metadata_snapshot", String.class)))
-                            .one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)))
-                            .flatMap(text -> facets(work, head, text.body()).map(facets ->
-                                    new Projection(work.scope(), work.kind(), work.id(), head.version(), head.revision(),
-                                            List.of(text.view(head.title(), includeBody)), facets, publicTags)));
+                    var text = head.text();
+                    if (text == null) {
+                        return Mono.error(new ArticleFailure(NOT_FOUND));
+                    }
+                    return facets(work, head, text.body()).map(facets ->
+                            new Projection(work.scope(), work.kind(), work.id(), head.version(), head.revision(),
+                                    List.of(text.view(head.title(), includeBody)), facets, publicTags));
                 });
     }
 
@@ -405,12 +450,22 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
     }
 
     /**
+     * 当前读取快照中的投影内容和提交所需的任务租约。
+     *
+     * @author CYLJ126 ≧◔◡◔≦
+     * @since 2026/11/25 14:35 ✾
+     */
+    private record PreparedProjection(Work work, Generations generations, Projection projection) {
+    }
+
+    /**
      * 站内文章的当前版本和筛选元数据。
      *
      * @author CYLJ126 ≧◔◡◔≦
      * @since 2026/11/21 10:42 ✾
      */
-    private record PrivateHead(String state, String title, long version, long revision, String author, Instant updated, Instant created) {
+    private record PrivateHead(String state, String title, long version, long revision, String author, Instant updated, Instant created,
+                               RevisionText text) {
     }
 
     /**
