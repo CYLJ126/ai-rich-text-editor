@@ -2,8 +2,12 @@ package com.arte.app.web.controller.tools;
 
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.utils.PdfUtil;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -15,6 +19,7 @@ import org.springframework.web.server.ServerWebExchange;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.web.bind.annotation.RequestPart;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
@@ -23,6 +28,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * PDF 工具接口。文件处理结果写入运行后端的本机目录。
@@ -36,6 +42,21 @@ import java.util.Locale;
 public class PdfController {
 
     private static final String DEFAULT_FOLDER = "arte-pdf";
+    private static final int PDF_WORKERS = 2;
+    private static final int QUEUED_TASKS_PER_WORKER = 2;
+
+    // 同步读取磁盘 Part 时由 WebFlux 的文件调度器供给数据，PDF 工作不能占用同一个工作位。
+    private final Scheduler pdfWorkers = Schedulers.newBoundedElastic(PDF_WORKERS, QUEUED_TASKS_PER_WORKER, "pdf-work");
+
+    @ExceptionHandler(RejectedExecutionException.class)
+    public ResponseEntity<ResultContext<Void>> rejectWhenBusy() {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ResultContext.fail("PDF 处理繁忙，请稍后重试"));
+    }
+
+    @PreDestroy
+    void closePdfWorkers() {
+        pdfWorkers.dispose();
+    }
 
     /**
      * 读取页数和书签，供前端构建可多选的页面大纲。
@@ -49,7 +70,7 @@ public class PdfController {
                 return new PdfMetadataResponse(info.pageCount(), info.title(), info.outlines(),
                         defaultOutputDir().toString());
             });
-        }).subscribeOn(Schedulers.boundedElastic());
+        }).subscribeOn(pdfWorkers);
     }
 
     /**
@@ -70,7 +91,7 @@ public class PdfController {
                     PdfUtil.ColorMode.from(value(exchange, fields, "colorMode", "COLOR")));
             List<Path> outputs = PdfUtil.convertPagesToImages(pdf, targetDir, sourceBaseName(file), selectedPages, options);
             return response(targetDir, outputs, selectedPages);
-        })).subscribeOn(Schedulers.boundedElastic()));
+        })).subscribeOn(pdfWorkers));
     }
 
     /** 抽取选定页面组成一个新 PDF。 */
@@ -84,7 +105,7 @@ public class PdfController {
             Path output = targetDir.resolve(pdfFileName(value(exchange, fields, "outputName", ""), sourceBaseName(file) + "-extract"));
             PdfUtil.extractPages(pdf, output, selectedPages);
             return response(targetDir, List.of(output), selectedPages);
-        })).subscribeOn(Schedulers.boundedElastic()));
+        })).subscribeOn(pdfWorkers));
     }
 
     /** 将选定页面各自拆成单页 PDF。 */
@@ -98,7 +119,7 @@ public class PdfController {
             Path targetDir = resolveOutputDir(value(exchange, fields, "outputDir", ""));
             List<Path> outputs = PdfUtil.splitToSinglePageDocuments(pdf, targetDir, sourceBaseName(file), selectedPages);
             return response(targetDir, outputs, selectedPages);
-        })).subscribeOn(Schedulers.boundedElastic()));
+        })).subscribeOn(pdfWorkers));
     }
 
     /** 按上传顺序合并 PDF。 */
@@ -126,7 +147,7 @@ public class PdfController {
             } finally {
                 temporaryFiles.forEach(PdfController::deleteQuietly);
             }
-        }).subscribeOn(Schedulers.boundedElastic()));
+        }).subscribeOn(pdfWorkers));
     }
 
     private static String value(ServerWebExchange exchange, MultiValueMap<String, Part> fields, String name, String fallback) {
