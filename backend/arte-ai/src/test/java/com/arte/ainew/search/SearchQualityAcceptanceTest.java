@@ -36,7 +36,9 @@ import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchCl
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.SpringApplication;
 import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.support.SpringApplicationJsonEnvironmentPostProcessor;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -111,7 +113,9 @@ public class SearchQualityAcceptanceTest {
         env.f = new SearchSyncFixture(pool, false);
         f = env.f;
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-search-sync-migration.sql")).execute(f.ds);
-        Binder binder = Binder.get(new StandardEnvironment());
+        StandardEnvironment deployment = new StandardEnvironment();
+        new SpringApplicationJsonEnvironmentPostProcessor().postProcessEnvironment(deployment, new SpringApplication());
+        Binder binder = Binder.get(deployment);
         String syncPrefix = "arte.ai-new-search.sync.";
         Duration tick = binder.bind(syncPrefix + "tick", Duration.class).orElse(null);
         Duration idleMax = binder.bind(syncPrefix + "idle-max", Duration.class).orElse(null);
