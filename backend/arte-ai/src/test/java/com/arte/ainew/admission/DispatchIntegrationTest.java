@@ -31,6 +31,7 @@ import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
+import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.testing.TestAuthorizationResolver;
 import com.arte.ainew.testing.TestAuthorizations;
@@ -215,7 +216,12 @@ public class DispatchIntegrationTest {
         }
 
         DefaultInvocationCoordinator coordinator(BudgetService budgets) {
-            var dispatcher = new GenerationDispatcher(authorization, fixture.catalog, fixture.catalog, fixture.catalog.readAdapter(), fixture.catalog.policyProvider(), fixture.catalog.admissionGuard(), fixture.executions, fixture.executions, fixture.executions, fixture.payloads, fixture.payloads, budgets, gateway, fixture.properties.deployment(), settings, Clock.systemUTC(), null);
+            return coordinator(budgets, fixture.executions);
+        }
+
+        DefaultInvocationCoordinator coordinator(BudgetService budgets, ExecutionLookupStore lookups) {
+            var dispatcher = new GenerationDispatcher(authorization, fixture.catalog, fixture.catalog, fixture.catalog.readAdapter(), fixture.catalog.policyProvider(), fixture.catalog.admissionGuard(), fixture.executions, fixture.executions, fixture.executions, fixture.payloads, fixture.payloads, budgets, gateway, fixture.properties.deployment(), settings, Clock.systemUTC(), null)
+                    .executionLookups(lookups);
             return new DefaultInvocationCoordinator(fixture.coordinator, dispatcher, fixture.executions, null);
         }
 
@@ -754,6 +760,48 @@ public class DispatchIntegrationTest {
             assertEquals(1, rig.requests.get());
             assertEquals(1, rig.jdbc.queryForObject("SELECT delivered FROM arte_ai_outbox WHERE kind='DISPATCH'", Integer.class).intValue());
             assertTrue(rig.attempt(rig.invocation(accepted)).version() >= 4);
+        }
+    }
+
+    @Test
+    public void slowCancellationReadDoesNotInterruptRunningModel() throws Exception {
+        try (var rig = new Rig()) {
+            rig.body = chunk("partial", null, "null");
+            rig.tail = chunk("done", "stop", USAGE) + "data: [DONE]\n\n";
+            rig.pause = 1100;
+            AtomicInteger polls = new AtomicInteger();
+            ExecutionLookupStore lookups = new ExecutionLookupStore() {
+                @Override
+                public Mono<Invocation> find(ExecutionOwner owner, String invocationId) {
+                    return rig.fixture.executions.find(owner, invocationId);
+                }
+
+                @Override
+                public Mono<Attempt> findAttempt(ExecutionOwner owner, String invocationId, String attemptId) {
+                    return rig.fixture.executions.findAttempt(owner, invocationId, attemptId);
+                }
+
+                @Override
+                public Mono<Boolean> cancellationRequested(ExecutionOwner owner, String invocationId) {
+                    return Mono.defer(() -> {
+                        Mono<Boolean> current = rig.fixture.executions.cancellationRequested(owner, invocationId);
+                        if (polls.getAndIncrement() == 0) {
+                            return Mono.delay(Duration.ofMillis(550)).then(current);
+                        }
+                        return current;
+                    });
+                }
+            };
+            var accepted = rig.submit(rig.conversation(), "slow-cancel-read");
+            var worker = new InvocationDispatchWorker(rig.fixture.executions, rig.fixture.executions,
+                    rig.coordinator(rig.fixture.executions, lookups), rig.settings, rig.timer);
+
+            worker.pollOnce().block(WAIT);
+
+            assertTrue(polls.get() > 1);
+            assertEquals(Invocation.State.SUCCEEDED, rig.invocation(accepted).state());
+            assertEquals(1, rig.requests.get());
+            assertEquals(1, rig.jdbc.queryForObject("SELECT delivered FROM arte_ai_outbox WHERE kind='DISPATCH'", Integer.class).intValue());
         }
     }
 

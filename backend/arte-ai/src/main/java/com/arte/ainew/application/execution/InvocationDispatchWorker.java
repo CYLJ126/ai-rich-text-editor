@@ -182,7 +182,9 @@ public final class InvocationDispatchWorker implements SmartLifecycle {
                     var work = scheduling.enabled() && tool && !toolExecutionReady()
                             ? Mono.<Void>error(new DispatchDeferredException(java.time.Duration.ofSeconds(1)))
                             : invocationCoordinator.dispatch(message, runtime);
+                    // 上一次续期仍在等待时合并定时提示，续期结果继续以存储为准。
                     var heartbeat = Flux.interval(newAiExecutionProperties.outboxLease().dividedBy(3), scheduler)
+                            .onBackpressureLatest()
                             .concatMap(ignored -> executionOutboxStore.renewClaim(message, newAiExecutionProperties.outboxLease()).flatMap(value ->
                                     value.successful() ? Mono.empty() : Mono.error(AdmissionException.fromStoreRejection(value.code()))), 1)
                             .then();

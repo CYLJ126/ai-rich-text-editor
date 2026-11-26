@@ -506,17 +506,27 @@ public final class GenerationDispatcher {
                     ? finish(new GenerationSignal.Failure(new ExecutionError("SOURCE_UNAVAILABLE", ExecutionError.Phase.AUTHORIZATION,
                     false, ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN, prepared.request().context().traceId()),
                     Usage.unknown(), null)) : Mono.error(error));
-            var heartbeats = Flux.interval(newAiExecutionProperties.attemptLease().dividedBy(3)).concatMap(ignored ->
-                    completed.get() ? Mono.empty() : load(message.owner(), message.invocationId()).flatMap(value ->
-                            value.state().terminal() ? Mono.empty() : guarded(guard -> attempts.renewLease(guard, newAiExecutionProperties.attemptLease()), 3).then()), 1).then();
+            // 定时提示可合并，仍按当前租约和 fencing 判定是否允许续期。
+            var heartbeats = Flux.interval(newAiExecutionProperties.attemptLease().dividedBy(3))
+                    .onBackpressureLatest()
+                    .concatMap(ignored -> completed.get() ? Mono.empty()
+                            : load(message.owner(), message.invocationId()).flatMap(value ->
+                                    value.state().terminal() ? Mono.empty()
+                                            : guarded(guard -> attempts.renewLease(guard, newAiExecutionProperties.attemptLease()), 3).then()), 1)
+                    .then();
             // 每个执行实例直接读取同库取消事实；通知丢失、API 与 Worker 分处不同实例也可停止。
             var interval = newAiExecutionProperties.pollInterval().compareTo(Duration.ofSeconds(1)) > 0
                     ? Duration.ofSeconds(1) : newAiExecutionProperties.pollInterval();
-            var cancellations = Flux.interval(interval).concatMap(ignored ->
-                    completed.get() ? Mono.empty() : lookups.cancellationRequested(message.owner(), message.invocationId())
-                            .doOnNext(requested -> {
-                                if (requested) prepared.runtime().cancellation().cancel("USER_CANCELLED");
-                            }).then(), 1).then();
+            var cancellations = Flux.interval(interval)
+                    .onBackpressureLatest()
+                    .concatMap(ignored -> completed.get() ? Mono.empty()
+                            : lookups.cancellationRequested(message.owner(), message.invocationId())
+                                    .doOnNext(requested -> {
+                                        if (requested) {
+                                            prepared.runtime().cancellation().cancel("USER_CANCELLED");
+                                        }
+                                    }).then(), 1)
+                    .then();
             return Mono.firstWithSignal(work, heartbeats, cancellations)
                     .onErrorResume(AdmissionException.class, error -> {
                         // 仅恢复未派发取消造成的版本／fencing 竞争；结算或租约故障仍交由 Outbox 重投。
