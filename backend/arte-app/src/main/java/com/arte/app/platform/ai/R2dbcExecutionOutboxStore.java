@@ -61,6 +61,8 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 @Primary
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
 public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, DispatchLimitStore, DispatchSchedulingStore {
+    private static final String DISPATCH_LIMIT_LOCK = ContentDigests.key("dispatch-limits", "global");
+
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcBudgetSettlementService executions;
@@ -406,7 +408,7 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
     public Mono<StoreOutcome<OutboxMessage>> renewClaim(OutboxMessage message, Duration lease) {
         Objects.requireNonNull(message, "message");
         validLease(lease);
-        return withClaim(message, false, (claim, now) -> {
+        Mono<StoreOutcome<OutboxMessage>> renewal = withClaim(message, false, (claim, now) -> {
             long expiry = Math.addExact(now, lease.toMillis());
             var renewed = new OutboxMessage(message.messageId(), message.executionId(), message.owner(), message.kind(),
                     message.eventSequence(), message.workerId(), message.fencingToken(), Instant.ofEpochMilli(expiry), message.workClass());
@@ -420,6 +422,8 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
             return renewClassified(message, claim, expiry).flatMap(renewedPermit -> renewedPermit
                     ? write.thenReturn(StoreOutcome.applied(renewed)) : Mono.just(StoreOutcome.rejected(LEASE_LOST)));
         });
+        // 到期扫描和续期都会改动许可到期索引。先取固定窗口锁，再锁 Outbox 和许可行。
+        return message.kind() == DISPATCH ? transactions.required(() -> lockKey(DISPATCH_LIMIT_LOCK).then(renewal)) : renewal;
     }
 
     @Override
@@ -450,7 +454,7 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                 new Dimension("tenant", tenant, limits.tenantConcurrency(), limits.tenantRequests()),
                 new Dimension("user", user, limits.userConcurrency(), limits.userRequests()),
                 new Dimension("model", model, limits.modelConcurrency(), limits.modelRequests()));
-        return transactions.required(() -> lockKey(ContentDigests.key("dispatch-limits", "global"))
+        return transactions.required(() -> lockKey(DISPATCH_LIMIT_LOCK)
                 .then(lockClaim(message.messageId())).switchIfEmpty(Mono.error(() -> AdmissionException.fromStoreRejection(NOT_FOUND)))
                 .flatMap(claim -> databaseTime().flatMap(now -> {
                     if (!claim.matches(message) || claim.delivered() || claim.expiresAt() <= now) {
@@ -471,8 +475,10 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
 
     @Override
     public Mono<Void> releaseDispatchPermit(OutboxMessage message) {
-        return transactions.required(() -> database.sql("DELETE FROM arte_ai_dispatch_permit WHERE message_key = :key AND token = :token")
-                .bind("key", message.messageId()).bind("token", message.fencingToken()).then());
+        // 到期扫描从二级索引找行，按消息释放从主键找行，使用同一把锁避免互等。
+        return transactions.required(() -> lockKey(DISPATCH_LIMIT_LOCK).then(database.sql("""
+                        DELETE FROM arte_ai_dispatch_permit WHERE message_key = :key AND token = :token
+                        """).bind("key", message.messageId()).bind("token", message.fencingToken()).then()));
     }
 
     private Mono<Window> checkLimit(Dimension dimension, long now, long length) {

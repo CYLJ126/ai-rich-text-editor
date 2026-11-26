@@ -459,6 +459,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
@@ -15997,6 +16000,51 @@ class R2dbcMySqlIT {
         } finally {
             db.sql("DELETE FROM arte_ai_outbox WHERE message_key IN (:first, :second)")
                     .bind("first", firstKey).bind("second", secondKey).then().block(DEADLINE);
+        }
+    }
+
+    @Test
+    void dispatchPermitRenewalAndReleaseWaitForTheAcquisitionLock() {
+        R2dbcExecutionOutboxStore outbox = aiOutbox(newAiExecutionProperties());
+        ExecutionOwner owner = new ExecutionOwner(RUN + "-permit-tenant", RUN + "-permit-space", RUN + "-permit-user");
+        String execution = RUN + "-permit-lock";
+        OutboxMessage.Kind kind = OutboxMessage.Kind.DISPATCH;
+        String messageKey = CanonicalJson.key(execution, kind.name(), "0");
+        String lockKey = ContentDigests.key("dispatch-limits", "global");
+        Duration lease = Duration.ofMinutes(2);
+        seedAiOutboxNotification(owner, execution, messageKey, kind).block(DEADLINE);
+        try {
+            OutboxMessage claim = outbox.claim(kind, RUN + "-permit-worker", lease, 1).block(DEADLINE).getFirst();
+            assertEquals(messageKey, claim.messageId());
+            db.sql("""
+                    INSERT INTO arte_ai_dispatch_permit (message_key, token, tenant_key, user_key, model_key, lease_until)
+                    VALUES (:key, :token, '', '', '', :expiry)
+                    """).bind("key", messageKey).bind("token", claim.fencingToken())
+                    .bind("expiry", claim.leaseExpiresAt().toEpochMilli()).then().block(DEADLINE);
+            Sinks.One<Void> locked = Sinks.one();
+            Sinks.One<Void> unlock = Sinks.one();
+            CompletableFuture<Void> holder = transactions.required(() -> db.sql("""
+                            INSERT INTO arte_ai_lock(lock_key) VALUES (:key) ON DUPLICATE KEY UPDATE lock_key = lock_key
+                            """).bind("key", lockKey).then()
+                    .then(Mono.fromRunnable(locked::tryEmitEmpty)).then(unlock.asMono())).toFuture();
+            try {
+                locked.asMono().block(DEADLINE);
+                CompletableFuture<Void> release = outbox.releaseDispatchPermit(claim).toFuture();
+                CompletableFuture<StoreOutcome<OutboxMessage>> renew = outbox.renewClaim(claim, lease.plusSeconds(5)).toFuture();
+                assertThrows(TimeoutException.class,
+                        () -> CompletableFuture.anyOf(release, renew).get(250, TimeUnit.MILLISECONDS));
+                unlock.tryEmitEmpty();
+                assertEquals(StoreOutcome.Code.APPLIED, Mono.fromFuture(renew).block(DEADLINE).code());
+                Mono.fromFuture(release).block(DEADLINE);
+                assertEquals(0L, db.sql("SELECT COUNT(*) FROM arte_ai_dispatch_permit WHERE message_key = :key")
+                        .bind("key", messageKey).mapValue(Long.class).one().block(DEADLINE));
+            } finally {
+                unlock.tryEmitEmpty();
+                Mono.fromFuture(holder).block(DEADLINE);
+            }
+        } finally {
+            db.sql("DELETE FROM arte_ai_dispatch_permit WHERE message_key = :key").bind("key", messageKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_outbox WHERE message_key = :key").bind("key", messageKey).then()).block(DEADLINE);
         }
     }
 
