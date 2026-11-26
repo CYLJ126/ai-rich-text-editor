@@ -36,6 +36,8 @@ import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchCl
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -109,8 +111,13 @@ public class SearchQualityAcceptanceTest {
         env.f = new SearchSyncFixture(pool, false);
         f = env.f;
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-search-sync-migration.sql")).execute(f.ds);
+        Binder binder = Binder.get(new StandardEnvironment());
+        String syncPrefix = "arte.ai-new-search.sync.";
+        Duration tick = binder.bind(syncPrefix + "tick", Duration.class).orElse(null);
+        Duration idleMax = binder.bind(syncPrefix + "idle-max", Duration.class).orElse(null);
+        Integer workPerTick = binder.bind(syncPrefix + "work-per-tick", Integer.class).orElse(null);
         config = new NewAiSearchProperties(true, true, true, true, true, env.p.index(), env.p.session(), env.p.limits(),
-                new NewAiSearchProperties.Sync(env.g, null, null, null, null, null, null, null, null));
+                new NewAiSearchProperties.Sync(env.g, tick, null, workPerTick, null, null, null, null, null, null, idleMax));
         resolver = (name, t, w, scopes) -> denied.get() ? Mono.error(new org.springframework.security.access.AccessDeniedException("test revoked")) :
                 Mono.just(new ExecutionAuthorization(new ExecutionPrincipal(name.equals("alice") ? OWNER.subjectId() : name, name, ExecutionPrincipal.Kind.USER), t, w, scopes, "test-grant"));
         var reads = new MybatisConversationSearchReads(f.ds, f.codec, (o, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet())));

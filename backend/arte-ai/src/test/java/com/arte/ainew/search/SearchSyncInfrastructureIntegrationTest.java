@@ -470,7 +470,13 @@ public class SearchSyncInfrastructureIntegrationTest {
                 assertEquals(next, secondPit.generation());
                 f.archived.add("conv");
                 long rollbackEpoch = maintenance.prepareActivation(g).block();
-                ticks(g, worker, 22);
+                var rollbackStatus = f.store.status(g);
+                for (int i = 0; i < 40 && !"READY".equals(rollbackStatus.state()); i++) {
+                    f.due();
+                    worker.tick(g);
+                    rollbackStatus = f.store.status(g);
+                }
+                assertEquals("READY", rollbackStatus.state(), rollbackStatus.toString());
                 maintenance.activate(g, rollbackEpoch).block();
                 assertEquals(Set.of(g), es.indices().getAlias(b -> b.name(prefix + "-read")).aliases().keySet());
                 assertEquals(0, count(g));
