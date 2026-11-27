@@ -3,6 +3,7 @@ package com.arte.ainew.persistence.mybatis;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.config.NewAiContinuationProperties;
 import com.arte.ainew.infrastructure.http.GenerationException;
+import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands.Guard;
 import com.arte.ainew.pojo.execution.Invocation;
@@ -158,12 +159,32 @@ public final class JdbcProviderContinuationStore implements ProviderContinuation
             throw rejected("PROVIDER_CONTINUATION_SCOPE_MISMATCH");
         var position = activeModel(target, current, now);
         if (references.size() != position.round()) throw rejected("PROVIDER_CONTINUATION_MISSING");
+        if (references.stream().anyMatch(ref -> target.invocationId().equals(ref.invocationId())))
+            throw rejected("PROVIDER_CONTINUATION_SCOPE_MISMATCH");
+        return readVerified(target, references, position.expires(), null);
+    }
+
+    @Override
+    public Mono<Void> verify(ToolChatRunSnapshot run, ConnectionDefinition connection,
+                             List<ProviderContinuationRef> references, List<String> messageDigests) {
+        var fixed = List.copyOf(references);
+        var digests = List.copyOf(messageDigests);
+        return Mono.fromRunnable(() -> {
+            if (fixed.size() > ProviderContinuationMaterial.MAX_PRIOR_ROUNDS || fixed.size() != digests.size())
+                throw rejected("PROVIDER_CONTINUATION_SCOPE_MISMATCH");
+            long expires = run.context().deadline().toEpochMilli();
+            if (databaseNow().toEpochMilli() >= expires) throw rejected("PROVIDER_CONTINUATION_EXPIRED");
+            readVerified(Scope.forVerification(run, connection), fixed, expires, digests);
+        }).subscribeOn(scheduler).then();
+    }
+
+    private List<ProviderContinuationMaterial> readVerified(Scope target, List<ProviderContinuationRef> references,
+                                                            long expires, List<String> verifyDigests) {
         int bytes = 0;
         var materials = new ArrayList<ProviderContinuationMaterial>();
         for (int round = 0; round < references.size(); round++) {
             var reference = references.get(round);
-            if (!reference.equals(ProviderContinuationRef.of(target.route(), reference.invocationId(), reference.attemptId()))
-                    || target.invocationId().equals(reference.invocationId()))
+            if (!reference.equals(ProviderContinuationRef.of(target.route(), reference.invocationId(), reference.attemptId())))
                 throw rejected("PROVIDER_CONTINUATION_SCOPE_MISMATCH");
             var source = invocation(reference.invocationId(), false);
             var sourceAttempt = attempt(reference.invocationId(), reference.attemptId(), false);
@@ -176,14 +197,16 @@ public final class JdbcProviderContinuationStore implements ProviderContinuation
                 throw rejected("PROVIDER_CONTINUATION_SOURCE_UNAVAILABLE");
             var row = stored(target, reference);
             if (row == null) throw rejected("PROVIDER_CONTINUATION_MISSING");
-            if (row.round() != round || row.expires() != position.expires())
+            if (row.round() != round || row.expires() != expires
+                    || verifyDigests != null && !row.messageDigest().equals(verifyDigests.get(round)))
                 throw rejected("PROVIDER_CONTINUATION_SCOPE_MISMATCH");
             int size = row.ciphertext().length - TAG_BYTES;
             if (size <= 0 || size > ProviderContinuationMaterial.MAX_BYTES - bytes)
                 throw rejected("PROVIDER_CONTINUATION_LIMIT_EXCEEDED");
             byte[] payload = open(target, reference, row);
             try {
-                materials.add(new ProviderContinuationMaterial(row.messageDigest(), payload));
+                if (verifyDigests == null)
+                    materials.add(new ProviderContinuationMaterial(row.messageDigest(), payload));
                 bytes += size;
             } finally {
                 Arrays.fill(payload, (byte) 0);

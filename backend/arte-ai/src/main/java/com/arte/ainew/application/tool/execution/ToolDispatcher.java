@@ -4,11 +4,13 @@ import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.application.support.ToolObservation;
 import com.arte.ainew.application.tool.binding.ToolBindingService;
+import com.arte.ainew.application.tool.chat.ToolChatContinuations;
 import com.arte.ainew.application.tool.schema.ToolSchemaValidator;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.context.ExecutionRuntimeContext;
+import com.arte.ainew.infrastructure.http.GenerationException;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.tool.ToolExecutionRules;
@@ -50,6 +52,18 @@ import static com.arte.ainew.application.support.ToolObservation.Stage.*;
  */
 @Slf4j
 public final class ToolDispatcher {
+    private ToolChatContinuations continuations;
+    private ToolApprovalReadStore approvals;
+
+    public ToolDispatcher approvalDeadlines(ToolApprovalReadStore store) {
+        this.approvals = store;
+        return this;
+    }
+
+    public ToolDispatcher toolChatContinuations(ToolChatContinuations service) {
+        this.continuations = service;
+        return this;
+    }
 
     private final ExecutionOutboxStore outbox;
     private final DispatchPreparationStore preparation;
@@ -253,8 +267,18 @@ public final class ToolDispatcher {
                             throw new IllegalStateException("Tool schema is corrupt");
                         return new Prepared(snapshot, new ExecutionRuntimeContext(effective, runtime.cancellation()),
                                 new ToolSchemaValidator().compile(output.definition(), output.document(), ToolSchemaValidator.Purpose.OUTPUT));
-                    });
+                    }).flatMap(prepared -> requireApprovalFresh(invocation, prepared.runtime().execution())
+                            .then(continuations == null ? Mono.empty() : continuations.requireToolDispatch(prepared.runtime().execution()))
+                            .thenReturn(prepared));
         }).timeout(remaining(runtime)).onErrorMap(TimeoutException.class, expired -> new AdmissionException(ResultCodeEnum.AI_DEADLINE_EXCEEDED));
+    }
+
+    private Mono<Void> requireApprovalFresh(Invocation invocation, ExecutionContext current) {
+        if (approvals == null || invocation.state() != Invocation.State.QUEUED) return Mono.empty();
+        return approvals.find(ExecutionOwners.from(current), current.executionId()).doOnNext(approval -> {
+            if (!clock.instant().isBefore(approval.plan().expiresAt()))
+                throw GenerationException.beforeSend("TOOL_APPROVAL_EXPIRED");
+        }).then();
     }
 
     private Duration remaining(ExecutionRuntimeContext runtime) {
@@ -279,6 +303,7 @@ public final class ToolDispatcher {
      */
     private Mono<Void> reject(Invocation invocation, Throwable rejected) {
         var code = rejected instanceof AdmissionException business ? business.getResultCode().name()
+                : rejected instanceof GenerationException blocked ? blocked.error(invocation.request().context().traceId()).code()
                 : rejected instanceof CancellationException ? "TOOL_CANCELLED" : ResultCodeEnum.AI_TOOL_POLICY_DENIED.name();
         var state = code.equals(ResultCodeEnum.AI_DEADLINE_EXCEEDED.name()) ? Invocation.State.TIMED_OUT
                 : rejected instanceof CancellationException ? Invocation.State.CANCELLED : Invocation.State.FAILED;
@@ -448,7 +473,8 @@ public final class ToolDispatcher {
     }
 
     private static boolean predictable(Throwable error) {
-        return error instanceof AdmissionException || error instanceof AccessDeniedException || error instanceof CancellationException;
+        return error instanceof AdmissionException || error instanceof AccessDeniedException || error instanceof CancellationException
+                || error instanceof GenerationException;
     }
 
     private static void require(boolean condition, ResultCodeEnum code) {

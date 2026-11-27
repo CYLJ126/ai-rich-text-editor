@@ -59,6 +59,13 @@ public interface ModelGateway {
     }
 
     /**
+     * 内部工具 Run 需要精确路由、思考值域及续传存储均可用。
+     */
+    default boolean supportsThinkingToolChat(ResolvedBinding binding, ConnectionDefinition connection, GenerationOptions options) {
+        return false;
+    }
+
+    /**
      * 受审绑定对应的思考选项，空值表示此绑定不开放思考。
      */
     default ThinkingContracts.Capability thinking(ResolvedBinding binding, ConnectionDefinition connection) {

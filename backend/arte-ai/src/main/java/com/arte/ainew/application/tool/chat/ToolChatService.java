@@ -63,6 +63,18 @@ public final class ToolChatService {
     private final Supplier<ModelGateway> gateway;
     private final AiExecutionPolicyProvider policies;
     private final AiAdmissionAuthorizationGuard modelGuard;
+    private boolean thinkingEnabled;
+
+    public ToolChatService thinkingEnabled(boolean enabled) {
+        thinkingEnabled = enabled;
+        return this;
+    }
+
+    public boolean supportsThinking(ResolvedBinding model, com.arte.ainew.pojo.control.ConnectionDefinition connection,
+                                    com.arte.ainew.pojo.generation.GenerationOptions options) {
+        var modelGateway = gateway.get();
+        return thinkingEnabled && modelGateway != null && modelGateway.supportsThinkingToolChat(model, connection, options);
+    }
 
     public ToolChatService(ToolChatRunStore runs, ConversationService conversations, ConversationStateStore states,
                            AiResourceEntitlementService entitlements, ContextService contexts, ToolSetService sets, ToolChatBudgetSelector budgets,
@@ -121,7 +133,7 @@ public final class ToolChatService {
                                               boolean readOnly, com.arte.ainew.pojo.entry.ChatCommands.Settings settings,
                                               com.arte.ainew.pojo.execution.ExecutionOptions.SpendLimit limit,
                                               ContextRequest.HistoryMode historyMode) {
-        if (input.generation().thinkingEffort() != null)
+        if (input.generation().thinkingEffort() != null && !thinkingEnabled)
             return Mono.error(new AdmissionException(ResultCodeEnum.AI_CHAT_SELECTION_NOT_SUPPORTED));
         var received = clock.instant();
         return conversations.find(input.conversationId(), current).flatMap(conversation -> {
@@ -146,6 +158,9 @@ public final class ToolChatService {
                         : contexts.assembleForAssistant(selection, model, current, settings.assistant());
                 return policies.current(current).flatMap(policy -> initial.flatMap(snapshot -> {
                     if (historyMode != null && (snapshot.lineage() == null || snapshot.lineage().unknown() || !snapshot.sources().isEmpty()))
+                        throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED);
+                    if (input.generation().thinkingEffort() != null && snapshot.messages().stream().anyMatch(message ->
+                            message.role() == ChatMessage.Role.ASSISTANT || message.role() == ChatMessage.Role.TOOL))
                         throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED);
                     var fixedInput = ToolChatInputs.snapshot(snapshot.snapshotId(), snapshot, snapshot.messages(), set, snapshot.createdAt(),
                             ExecutionPolicies.legacy(policy.intersect(ExecutionPolicies.from(properties.limits()))));
@@ -181,6 +196,8 @@ public final class ToolChatService {
                             CapabilityDescriptor.Feature.STREAMING, CapabilityDescriptor.Feature.TOOL_CALLS))
                             || modelGateway == null || !modelGateway.supportsToolChat(model, connection))
                         throw new AdmissionException(ResultCodeEnum.AI_UNSUPPORTED_CAPABILITY);
+            if (input.generation().thinkingEffort() != null && !supportsThinking(model, connection, input.generation()))
+                throw new AdmissionException(ResultCodeEnum.AI_CHAT_SELECTION_NOT_SUPPORTED);
                     return model;
         });
     }

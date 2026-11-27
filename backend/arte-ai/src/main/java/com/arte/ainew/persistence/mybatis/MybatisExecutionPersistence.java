@@ -1440,8 +1440,7 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
             var terminal = command.terminal();
             boolean verifiedOutput = terminal.state() == Invocation.State.FAILED && terminal.result() != null
                     && terminal.result().partial() && terminal.result().resultType().equals("model-result") && terminal.error() != null
-                    && terminal.error().code().equals("MODEL_OUTPUT_INCOMPLETE")
-                    && terminal.error().phase() == ExecutionError.Phase.OUTPUT
+                    && invocation.acceptsVerifiedModelFailure(terminal.error())
                     && terminal.error().certainty() == ExecutionError.Certainty.KNOWN
                     && terminal.error().sideEffect() == ExecutionError.SideEffect.CONFIRMED
                     && ("model-result:" + terminal.result().resultId()).equals(command.evidenceRef());
@@ -1456,6 +1455,8 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
                 if (verifiedOutput) {
                     var value = codec.decode(row.workspaceSnapshot(), InvocationResult.class);
                     verifiedOutput = value instanceof InvocationResult.Generation generation && !generation.value().complete()
+                            && (terminal.error().phase() != ExecutionError.Phase.PERSISTENCE
+                            || generation.value().outputs().stream().allMatch(output -> output.toolCalls().isEmpty()))
                             && generation.value().usage().equals(command.usage());
                 }
             }

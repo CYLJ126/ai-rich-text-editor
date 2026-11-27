@@ -1,26 +1,14 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.application.tool.binding.ToolBindingConstraints;
+import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.execution.Attempt;
-import com.arte.ainew.pojo.execution.ExecutionCommands;
-import com.arte.ainew.pojo.execution.GatewayCall;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.GenerationRequest;
-import com.arte.ainew.pojo.tool.ToolApproval;
-import com.arte.ainew.pojo.tool.ToolChatBudget;
-import com.arte.ainew.pojo.tool.ToolChatBudgetPlan;
-import com.arte.ainew.pojo.tool.ToolChatCommands;
-import com.arte.ainew.pojo.tool.ToolChatRun;
-import com.arte.ainew.pojo.tool.ToolChatRunSnapshot;
-import com.arte.ainew.pojo.tool.ToolChatStep;
-import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
-import com.arte.ainew.pojo.tool.ToolInvocation;
+import com.arte.ainew.pojo.tool.*;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.serialization.ToolChatRunDigests;
 import com.arte.ainew.spi.persistence.DispatchPreparationStore;
@@ -314,9 +302,12 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
                             && approval.plan().expiresAt().toEpochMilli() == row.get("expires_at", Long.class), INVALID_STATE);
                     return approval;
                 }).one().switchIfEmpty(Mono.error(() -> rejected(INVALID_STATE)))
-                .flatMap(approval -> frozenSnapshot(owner, invocation).doOnNext(snapshot -> {
-                    require(approval.subjectDigest().equals(ToolApproval.digest(snapshot, approval.plan())), INVALID_STATE);
-                    approval.plan().requireMatches(snapshot);
+                .flatMap(approval -> budgets.databaseTime().flatMap(now -> {
+                    require(approval.plan().expiresAt().isAfter(now), INVALID_STATE);
+                    return frozenSnapshot(owner, invocation).doOnNext(snapshot -> {
+                        require(approval.subjectDigest().equals(ToolApproval.digest(snapshot, approval.plan())), INVALID_STATE);
+                        approval.plan().requireMatches(snapshot);
+                    });
                 }));
     }
 

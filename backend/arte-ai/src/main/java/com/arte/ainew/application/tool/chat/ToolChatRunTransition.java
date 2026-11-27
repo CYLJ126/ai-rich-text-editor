@@ -2,11 +2,8 @@ package com.arte.ainew.application.tool.chat;
 
 import com.arte.ainew.application.tool.schema.ToolSchemaValidator;
 import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.pojo.tool.ToolChatCommands;
-import com.arte.ainew.pojo.tool.ToolChatRun;
-import com.arte.ainew.pojo.tool.ToolChatRunSnapshot;
-import com.arte.ainew.pojo.tool.ToolChatStep;
-import com.arte.ainew.pojo.tool.ToolSetSnapshot;
+import com.arte.ainew.pojo.generation.ProviderContinuationRef;
+import com.arte.ainew.pojo.tool.*;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -85,6 +82,10 @@ public final class ToolChatRunTransition {
                 && command.plans().getFirst().input() instanceof ToolChatStep.Model
                 || phase == WAITING_MODEL && command.phase() == WAITING_TOOLS && command.plans().stream().allMatch(p -> p.input() instanceof ToolChatStep.Tool), INVALID_STATE);
         var added = new ArrayList<ToolChatStep>();
+        boolean thinking = snapshot.generation().thinkingEffort() != null;
+        var expectedContinuations = thinking && phase == READY_MODEL
+                ? continuationHistory(previous, round) : List.<ProviderContinuationRef>of();
+        ProviderContinuationRef currentContinuation = null;
         var ids = new HashSet<String>();
         var callIds = new HashSet<String>();
         previous.forEach(p -> {
@@ -97,9 +98,18 @@ public final class ToolChatRunTransition {
             require(ids.add(step.childExecutionId()), IDEMPOTENCY_CONFLICT);
             if (plan.input() instanceof ToolChatStep.Model model) {
                 require(model.context().modelBinding().equals(snapshot.model().definition()) && model.context().expiresAt().isAfter(time)
-                        && (round != 0 || model.context().equals(snapshot.initialContext())), INVALID_STATE);
+                        && (round != 0 || model.context().equals(snapshot.initialContext()))
+                        && model.continuations().equals(expectedContinuations), INVALID_STATE);
             } else if (plan.input() instanceof ToolChatStep.Tool tool) {
                 require(callIds.add(tool.call().callId()), IDEMPOTENCY_CONFLICT);
+                var ref = tool.modelContinuation();
+                require(thinking == (ref != null), INVALID_STATE);
+                if (ref != null) {
+                    require(ref.invocationId().equals(run.checkpoint().children().getFirst())
+                            && ref.equals(ProviderContinuationRef.of(ref.route(), ref.invocationId(), ref.attemptId()))
+                            && (currentContinuation == null || currentContinuation.equals(ref)), INVALID_STATE);
+                    currentContinuation = ref;
+                }
                 ToolSetSnapshot.Entry entry;
                 try {
                     entry = snapshot.tools().tool(tool.call().tool());
@@ -112,6 +122,18 @@ public final class ToolChatRunTransition {
             added.add(step);
         }
         return List.copyOf(added);
+    }
+
+    private static List<ProviderContinuationRef> continuationHistory(List<ToolChatStep> steps, int round) {
+        var result = new ArrayList<ProviderContinuationRef>();
+        for (int index = 0; index < round; index++) {
+            int expected = index;
+            var refs = steps.stream().filter(step -> step.roundIndex() == expected && step.input() instanceof ToolChatStep.Tool)
+                    .map(step -> ((ToolChatStep.Tool) step.input()).modelContinuation()).distinct().toList();
+            require(refs.size() == 1 && refs.getFirst() != null, INVALID_STATE);
+            result.add(refs.getFirst());
+        }
+        return List.copyOf(result);
     }
 
     private static void require(boolean valid, StoreOutcome.Code code) {

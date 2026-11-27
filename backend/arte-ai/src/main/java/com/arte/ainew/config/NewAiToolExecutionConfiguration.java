@@ -16,25 +16,7 @@ import com.arte.ainew.spi.auth.ToolExecutionAccess;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.gateway.ToolGateway;
-import com.arte.ainew.spi.persistence.ToolCatalogStore;
-import com.arte.ainew.spi.persistence.ToolBillingStore;
-import com.arte.ainew.spi.persistence.ToolApprovalDecisionStore;
-import com.arte.ainew.spi.persistence.ToolAdmissionStore;
-import com.arte.ainew.spi.persistence.ToolApprovalStore;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
-import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
-import com.arte.ainew.spi.persistence.ExecutionResultStore;
-import com.arte.ainew.spi.persistence.ExecutionAttemptStore;
-import com.arte.ainew.spi.persistence.ExecutionLookupStore;
-import com.arte.ainew.spi.persistence.ToolApprovalReadStore;
-import com.arte.ainew.spi.persistence.ToolApprovalExpiryStore;
-import com.arte.ainew.spi.persistence.ToolExecutionSnapshotReader;
-import com.arte.ainew.spi.persistence.ToolOutcomeRecoveryStore;
-import com.arte.ainew.spi.persistence.ReactiveToolAdmissionStore;
-import com.arte.ainew.spi.persistence.ExecutionCompletionStore;
-import com.arte.ainew.spi.persistence.DispatchPreparationStore;
-import com.arte.ainew.spi.persistence.ToolRecoveryStore;
+import com.arte.ainew.spi.persistence.*;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -186,8 +168,10 @@ public class NewAiToolExecutionConfiguration {
                                   ToolExecutionSnapshotReader snapshots,
                                   ToolBindingService bindings, ToolAdmissionAccess access, ToolGateway gateway,
                                   ExecutionResultStore results, ExecutionRecordCodec codec, NewAiExecutionProperties properties,
-                                  @Qualifier("newAiToolDiscoveryScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock, ObjectProvider<com.arte.ainew.application.tool.billing.ToolBillingService> billing) {
+                                  @Qualifier("newAiToolDiscoveryScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
+                                  ObjectProvider<com.arte.ainew.application.tool.billing.ToolBillingService> billing,
+                                  ObjectProvider<ToolApprovalReadStore> approvals) {
         return new ToolDispatcher(lookups, attempts, completions, expired, recovery, outbox, preparation, snapshots, bindings, access,
-                gateway, results, codec, scheduler, clock, properties.attemptLease()).paid(billing.getIfAvailable());
+                gateway, results, codec, scheduler, clock, properties.attemptLease()).paid(billing.getIfAvailable()).approvalDeadlines(approvals.getIfAvailable());
     }
 }

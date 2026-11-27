@@ -7,6 +7,7 @@ import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.application.support.InvocationTiming;
 import com.arte.ainew.application.support.TextInputs;
+import com.arte.ainew.application.tool.chat.ToolChatContinuations;
 import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.execution.LiveTextDelta;
@@ -24,6 +25,7 @@ import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.*;
 import com.arte.ainew.pojo.thinking.ThinkingContracts.Completeness;
+import com.arte.ainew.pojo.tool.ToolChatStep;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
@@ -85,6 +87,12 @@ public final class GenerationDispatcher {
     private ThinkingSnapshotStore thinkingSnapshots;
     private ProviderContinuationStore providerContinuations;
     private ToolChatRunStore toolChats;
+    private ToolChatContinuations toolChatContinuations;
+
+    public GenerationDispatcher toolChatContinuations(ToolChatContinuations service) {
+        this.toolChatContinuations = service;
+        return this;
+    }
     private DispatchPreparationStore runDispatch;
 
     public GenerationDispatcher thinkingSnapshots(ThinkingSnapshotStore store) {
@@ -279,14 +287,24 @@ public final class GenerationDispatcher {
                                                         com.arte.ainew.application.tool.chat.ToolChatInputs.verify(snapshot, root.tools(), ExecutionPolicies.legacy(policy.intersect(ExecutionPolicies.from(newAiProperties.limits()))));
                                                         if (!root.model().equals(binding) || !root.tools().descriptions().equals(generation.tools()))
                                                             throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
+                                                        if (!root.generation().equals(generation.options()))
+                                                            throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
                                                         return java.util.Optional.of(root.tools());
                                                     });
                                         }
+                                            Mono<List<ProviderContinuationRef>> references = current.parentExecutionId() == null
+                                                    || generation.options().thinkingEffort() == null ? Mono.just(List.of())
+                                                    : toolChats.step(message.owner(), current.parentExecutionId(), current.executionId())
+                                                    .filter(step -> step.input() instanceof ToolChatStep.Model model && model.context().equals(snapshot)
+                                                            && model.continuations().size() == step.roundIndex())
+                                                    .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT)))
+                                                    .map(step -> ((ToolChatStep.Model) step.input()).continuations());
                                             return com.arte.ainew.application.context.ChatLineageAccess.requireTools(snapshot.lineage(), current, lookups, admissionAuthorization)
                                                     .then(admissionAuthorization.resourceContexts().authorize(generation.sources(), Purpose.DISPATCH, current))
-                                                    .then(tools.flatMap(set -> publishedCatalog.rate(binding.rate(), current).flatMap(rate ->
-                                                admissionGuard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, set.orElse(null), AiAdmissionAuthorizationGuard.Boundary.DISPATCH))
-                                                        .map(permit -> new Prepared(request, binding, snapshot, new ExecutionRuntimeContext(current, runtime.cancellation()), rate, set.orElse(null), permit, permit.connection().providerId())))));
+                                                    .then(tools.zipWith(references).flatMap(pair -> publishedCatalog.rate(binding.rate(), current).flatMap(rate ->
+                                                            admissionGuard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, pair.getT1().orElse(null), AiAdmissionAuthorizationGuard.Boundary.DISPATCH))
+                                                                    .map(permit -> new Prepared(request, binding, snapshot, new ExecutionRuntimeContext(current, runtime.cancellation()), rate,
+                                                                            pair.getT1().orElse(null), permit, permit.connection().providerId(), pair.getT2())))));
                                         });
                             });
                 }))
@@ -379,7 +397,7 @@ public final class GenerationDispatcher {
     private record Prepared(InvocationRequest<GenerationRequest> request, ResolvedBinding binding,
                             ContextSnapshot snapshot, ExecutionRuntimeContext runtime, RateDefinition rate,
                             com.arte.ainew.pojo.tool.ToolSetSnapshot tools, AiAdmissionAuthorizationGuard.Permit permit,
-                            String providerId) {
+                            String providerId, List<ProviderContinuationRef> continuations) {
     }
 
     private Mono<Void> rejectBeforeAttempt(Invocation invocation, Throwable error) {
@@ -627,8 +645,15 @@ public final class GenerationDispatcher {
                                 .requireTools(prepared.snapshot().lineage(), prepared.request().context(), lookups, admissionAuthorization)
                                 .then(admissionAuthorization.resourceContexts()
                                         .authorize(prepared.snapshot().sources(), Purpose.EXTERNAL_SEND, prepared.request().context()))
-                                .thenMany(Flux.defer(() -> prepared.tools() == null
-                                        ? modelGateway.generate(call) : modelGateway.generate(call, prepared.tools())));
+                                .thenMany(Flux.defer(() -> {
+                                    if (prepared.tools() == null) return modelGateway.generate(call);
+                                    if (call.request().input().options().thinkingEffort() == null)
+                                        return modelGateway.generate(call, prepared.tools());
+                                    if (toolChatContinuations == null)
+                                        return Flux.error(GenerationException.beforeSend("PROVIDER_CONTINUATION_STORAGE_UNAVAILABLE"));
+                                    return toolChatContinuations.requireFresh(prepared.snapshot(), call.runtime().execution())
+                                            .thenMany(Flux.defer(() -> modelGateway.generate(call, prepared.tools(), prepared.continuations())));
+                                }));
                         if (prepared.snapshot().assistant() != null || !prepared.snapshot().sources().isEmpty()
                                 || prepared.request().options().spendLimit() != null) {
                             return output.contextWrite(context -> context.put(ContextSnapshot.class, prepared.snapshot()));
@@ -641,9 +666,13 @@ public final class GenerationDispatcher {
                         } else if (signal instanceof GenerationSignal.ThinkingText delta) {
                             if (thinking != null) thinking.append(delta.text());
                         } else if (signal instanceof GenerationSignal.ContinuationCaptured captured) {
-                            if (gatewayTerminal.get() || continuationMaterial != null)
+                            if (gatewayTerminal.get() || continuationMaterial != null || continuationFailure != null)
                                 throw GenerationException.output("INVALID_PROVIDER_CONTINUATION");
                             continuationMaterial = captured.material();
+                        } else if (signal instanceof GenerationSignal.ContinuationIssue issue) {
+                            if (gatewayTerminal.get() || continuationMaterial != null || continuationFailure != null)
+                                throw GenerationException.output("INVALID_PROVIDER_CONTINUATION");
+                            continuationFailure = issue.code();
                         } else if (!(signal instanceof GenerationSignal.Delta)) {
                             liveTextEnded = true;
                             gatewayTerminal.set(true);
@@ -677,7 +706,7 @@ public final class GenerationDispatcher {
                         return Flux.just(failure(call.runtime().cancellation().isCancelled() ? "INVOCATION_CANCELLED" : "PROVIDER_FLOW_INTERRUPTED"));
                     });
             var answer = GenerationOutputBatches.batch(signals.filter(signal -> !(signal instanceof GenerationSignal.ThinkingText)
-                            && !(signal instanceof GenerationSignal.ContinuationCaptured)))
+                            && !(signal instanceof GenerationSignal.ContinuationCaptured) && !(signal instanceof GenerationSignal.ContinuationIssue)))
                     .concatMap(this::saveBatch, 1)
                     .then(Mono.defer(() -> Mono.just(terminal == null ? failure("MISSING_GENERATION_TERMINAL") : terminal)))
                     .timeout(Duration.between(clock.instant(), prepared.runtime().execution().deadline()).isNegative()
@@ -699,7 +728,8 @@ public final class GenerationDispatcher {
             boolean awaitsTools = model.finishReason() == ModelResult.FinishReason.TOOL_CALLS;
             if (material == null || model.outputs().size() != 1
                     || !material.messageDigest().equals(CanonicalJson.digest(model.outputs().getFirst())))
-                return Mono.just(awaitsTools ? blockContinuation(model, "PROVIDER_CONTINUATION_MISSING") : ending);
+                return Mono.just(awaitsTools ? blockContinuation(model, continuationFailure == null
+                        ? GenerationSignal.ContinuationIssue.MISSING.code() : continuationFailure) : ending);
             var unavailable = Mono.<GenerationSignal>fromSupplier(() -> awaitsTools
                     ? blockContinuation(model, "PROVIDER_CONTINUATION_STORAGE_UNAVAILABLE") : ending);
             var remaining = Duration.between(clock.instant(), call.runtime().execution().deadline());

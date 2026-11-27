@@ -116,6 +116,15 @@ public final class DefaultModelGateway implements ModelGateway {
     }
 
     @Override
+    public boolean supportsThinkingToolChat(ResolvedBinding binding, ConnectionDefinition connection, GenerationOptions options) {
+        var route = textRoute(binding, connection);
+        return route != null && "deepseek".equals(route.key().providerId())
+                && options.thinkingEffort() != null && supportsToolChat(binding, connection)
+                && route.provider().supportsContinuation(binding) && route.provider().supportsThinking(binding, options, false)
+                && continuationStore.get() != null;
+    }
+
+    @Override
     public Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call) {
         return generate(call, null);
     }

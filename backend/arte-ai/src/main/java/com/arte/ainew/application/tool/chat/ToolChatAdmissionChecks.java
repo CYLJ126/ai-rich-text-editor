@@ -4,6 +4,7 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.pojo.execution.ExecutionOptions;
 import com.arte.ainew.pojo.execution.InvocationRequest;
+import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.tool.ToolChatRunSnapshot;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
@@ -37,7 +38,11 @@ public final class ToolChatAdmissionChecks {
             throw new AccessDeniedException("Run admission scope mismatch");
         }
         // 输入请求
-        GenerationRequest input = new GenerationRequest(fixed.initialContext().messages(), fixed.generation(),
+        var generation = fixed.generation();
+        // 根许可校验身份、预算和边界，实际思考参数由准入路由和模型子调用独立检查。
+        var policyOptions = generation.thinkingEffort() == null ? generation : new GenerationOptions(generation.maxOutputTokens(),
+                generation.temperature(), generation.topP(), generation.stopSequences());
+        GenerationRequest input = new GenerationRequest(fixed.initialContext().messages(), policyOptions,
                 fixed.tools().descriptions(), new GenerationRequest.TextOutput());
         // 截止时间
         Instant deadline = current.deadline().isBefore(clock.instant().plus(fixed.limits().timeout())) ? current.deadline()

@@ -459,7 +459,7 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
             var terminal = new GenerationSignal.Result(result);
             if (reasoning == null || !result.complete()) return List.of(terminal);
             if (reasoningExceeded || !reasoningPresent) return missingContinuation(terminal, reasoningExceeded
-                    ? "PROVIDER_CONTINUATION_LIMIT_EXCEEDED" : "PROVIDER_CONTINUATION_MISSING");
+                    ? GenerationSignal.ContinuationIssue.LIMIT_EXCEEDED : GenerationSignal.ContinuationIssue.MISSING);
             var originalCalls = proposals.isEmpty() ? null : proposals.values().stream().map(proposal ->
                     new DeepSeekWire.ToolProposal(null, proposal.id, "function",
                             new DeepSeekWire.Function(proposal.name, proposal.arguments.toString()))).toList();
@@ -468,7 +468,7 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
             byte[] payload = CONTINUATION_JSON.writeValueAsBytes(original);
             try {
                 if (payload.length > ProviderContinuationMaterial.MAX_BYTES)
-                    return missingContinuation(terminal, "PROVIDER_CONTINUATION_LIMIT_EXCEEDED");
+                    return missingContinuation(terminal, GenerationSignal.ContinuationIssue.LIMIT_EXCEEDED);
                 var material = new ProviderContinuationMaterial(CanonicalJson.digest(result.outputs().getFirst()), payload);
                 return List.of(new GenerationSignal.ContinuationCaptured(material), terminal);
             } finally {
@@ -476,9 +476,9 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
             }
         }
 
-        private List<GenerationSignal> missingContinuation(GenerationSignal.Result terminal, String code) {
+        private List<GenerationSignal> missingContinuation(GenerationSignal.Result terminal, GenerationSignal.ContinuationIssue issue) {
             if (terminal.result().finishReason() == ModelResult.FinishReason.TOOL_CALLS)
-                throw GenerationException.output(code);
+                return List.of(issue, terminal);
             return List.of(terminal);
         }
 

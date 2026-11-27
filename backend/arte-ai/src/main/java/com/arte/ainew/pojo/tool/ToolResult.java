@@ -8,6 +8,7 @@ import com.arte.core.pojo.value.StructuredValue;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.io.Serializable;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
@@ -25,12 +26,19 @@ import java.util.Objects;
  * @param sideEffect 本次实际副作用事实，不能为空，区分未发生、可能发生及已确认发生；有 error 时必须与 error.sideEffect 一致，不等同于工具定义声明的风险类别。
  * @param error      可持久化的安全错误事实，SUCCEEDED 时必须为空，FAILED 或 UNKNOWN 时必填；UNKNOWN 须对应未知结果确定性，FAILED 须对应已知结果确定性。
  * @param charge     可选的受信已确认费用及证据，缺失不能推导为已知零费用；实际接收条件由工具计费策略和执行链路校验，不表示账本已完成结算。
+ * @param reuseUntil 由工具按业务语义提供的结果复用截止时间，空值表示工具未声明时效限制。
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/4 17:20 ✾
  */
 public record ToolResult(String callId, Outcome outcome, StructuredValue output, List<SourceRef> sources,
                          List<ArtifactRef> artifacts, ExecutionError.SideEffect sideEffect, ExecutionError error,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) ToolCharge charge) implements Serializable {
+                         @JsonInclude(JsonInclude.Include.NON_NULL) ToolCharge charge,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) Instant reuseUntil) implements Serializable {
+
+    public ToolResult(String callId, Outcome outcome, StructuredValue output, List<SourceRef> sources,
+                      List<ArtifactRef> artifacts, ExecutionError.SideEffect sideEffect, ExecutionError error, ToolCharge charge) {
+        this(callId, outcome, output, sources, artifacts, sideEffect, error, charge, null);
+    }
 
     public ToolResult(String callId, Outcome outcome, StructuredValue output, List<SourceRef> sources, List<ArtifactRef> artifacts,
                       ExecutionError.SideEffect sideEffect, ExecutionError error) {
@@ -59,6 +67,7 @@ public record ToolResult(String callId, Outcome outcome, StructuredValue output,
         ContractChecks.require(outcome != Outcome.SUCCEEDED || error == null && (output != null || !artifacts.isEmpty()),
                 "Success requires output or artifacts and no error");
         ContractChecks.require(outcome == Outcome.SUCCEEDED || error != null, "Unsuccessful tool requires error facts");
+        ContractChecks.require(reuseUntil == null || outcome == Outcome.SUCCEEDED, "Only successful results can declare a reuse deadline");
         if (error != null) {
             ContractChecks.require(error.sideEffect() == sideEffect, "Tool side-effect facts disagree");
         }

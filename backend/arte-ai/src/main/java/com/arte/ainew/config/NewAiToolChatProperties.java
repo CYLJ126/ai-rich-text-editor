@@ -2,6 +2,7 @@ package com.arte.ainew.config;
 
 import com.arte.ainew.common.validation.ContractChecks;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import java.time.Duration;
 
@@ -13,8 +14,13 @@ import java.time.Duration;
  */
 @ConfigurationProperties(prefix = "arte.ai-new-tool-chat", ignoreUnknownFields = false)
 public record NewAiToolChatProperties(boolean enabled, boolean workerEnabled, Duration pollInterval,
-                                      Duration lease, int batchSize) {
+                                      Duration lease, int batchSize, boolean deepseekThinkingEnabled) {
 
+    public NewAiToolChatProperties(boolean enabled, boolean workerEnabled, Duration pollInterval, Duration lease, int batchSize) {
+        this(enabled, workerEnabled, pollInterval, lease, batchSize, false);
+    }
+
+    @ConstructorBinding
     public NewAiToolChatProperties {
         ContractChecks.require(!workerEnabled || enabled, "Run worker requires tool chat to be enabled");
         pollInterval = pollInterval == null ? Duration.ofSeconds(1) : pollInterval;

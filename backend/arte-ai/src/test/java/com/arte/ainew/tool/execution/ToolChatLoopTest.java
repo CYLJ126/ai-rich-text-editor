@@ -8,10 +8,7 @@ import com.arte.ainew.application.execution.AdmissionInvocationCoordinator;
 import com.arte.ainew.application.execution.DefaultInvocationCoordinator;
 import com.arte.ainew.application.execution.GenerationDispatcher;
 import com.arte.ainew.application.execution.InvocationDispatchWorker;
-import com.arte.ainew.application.tool.chat.ToolChatBudgetSelector;
-import com.arte.ainew.application.tool.chat.ToolChatCoordinator;
-import com.arte.ainew.application.tool.chat.ToolChatService;
-import com.arte.ainew.application.tool.chat.ToolSetService;
+import com.arte.ainew.application.tool.chat.*;
 import com.arte.ainew.common.execution.*;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.config.NewAiSchedulingProperties;
@@ -24,6 +21,7 @@ import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.control.ControlConfiguration;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.GatewayCall;
+import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.pojo.generation.*;
 import com.arte.ainew.pojo.tool.*;
@@ -93,6 +91,8 @@ public class ToolChatLoopTest {
         final com.arte.ainew.api.execution.InvocationCoordinator invocationCoordinator;
         final InvocationDispatchWorker dispatch;
         final GenerationDispatcher generation;
+        final com.arte.ainew.application.tool.execution.ToolDispatcher toolDispatcher;
+        final ConnectionDefinition connection;
         final com.arte.ainew.application.tool.admission.ToolAdmissionService toolAdmission;
         final com.arte.ainew.persistence.mybatis.MybatisToolApprovalStore approvals;
         MybatisToolChatRunStore runs;
@@ -103,6 +103,10 @@ public class ToolChatLoopTest {
         boolean finalFirst;
         boolean partialProposal;
         boolean repeatProposal;
+        com.arte.ainew.spi.persistence.ProviderContinuationStore continuationStore;
+        final List<List<ProviderContinuationRef>> sentContinuations = new ArrayList<>();
+        boolean captureContinuation = true;
+        int thinkingProposalRounds = 1;
         String reportedModel = "model";
         String reportedProvider = "provider";
         Usage providerUsage = new Usage(Usage.Basis.PROVIDER_REPORTED, 100L, 10L, 110L);
@@ -152,11 +156,12 @@ public class ToolChatLoopTest {
                     new com.arte.ainew.application.tool.approval.ToolApprovalPolicy(new NewAiToolApprovalProperties(confirmation, null, 0), approvalAccess, approvals));
             var scopes = Set.of("ai:invoke", "ai:read", "ai:conversation", "resource:read");
             var capability = new CapabilityDescriptor(ref("capability", "model"), CapabilityDescriptor.Kind.GENERATION, TestControlCatalog.INPUT_SCHEMA,
-                    TestControlCatalog.OUTPUT_SCHEMA, supportsTools ? Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING, CapabilityDescriptor.Feature.TOOL_CALLS)
+                    TestControlCatalog.OUTPUT_SCHEMA, supportsTools ? Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING,
+                    CapabilityDescriptor.Feature.TOOL_CALLS, CapabilityDescriptor.Feature.THINKING)
                     : Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
                     CapabilityDescriptor.SideEffect.READ_ONLY, CapabilityDescriptor.Availability.EXECUTABLE);
             model = new ResolvedBinding(ref("binding", "model"), capability, ref("connection", "model"), "model", 32768L, ref("rate", "model"));
-            var connection = new ConnectionDefinition(model.connection(), "provider", ref("protocol", "http"), URI.create("https://example.invalid/v1"), ref("secret", "test"),
+            connection = new ConnectionDefinition(model.connection(), "provider", ref("protocol", "http"), URI.create("https://example.invalid/v1"), ref("secret", "test"),
                     ConnectionDefinition.State.ENABLED, Duration.ofSeconds(5), Duration.ofSeconds(120), 65536);
             properties = new TestAiConfiguration(true, "test", "release", null,
                     new NewAiProperties.Limits(65536, 1024, 65536, Duration.ofSeconds(120), Duration.ofMinutes(10)),
@@ -241,6 +246,18 @@ public class ToolChatLoopTest {
                     return Flux.error(new AssertionError("Tool snapshot missing"));
                 }
 
+                public boolean supportsThinkingToolChat(ResolvedBinding binding, ConnectionDefinition connection, GenerationOptions options) {
+                    return supportsTools && continuationStore != null;
+                }
+
+                public Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools, List<ProviderContinuationRef> refs) {
+                    var scope = com.arte.ainew.spi.persistence.ProviderContinuationStore.Scope.from(call, connection);
+                    return continuationStore.load(scope, refs).flatMapMany(materials -> {
+                        sentContinuations.add(refs);
+                        return generate(call, tools);
+                    });
+                }
+
                 public Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools) {
                     return Flux.defer(() -> {
                         modelCalls.incrementAndGet();
@@ -248,15 +265,24 @@ public class ToolChatLoopTest {
                         if (unknownModel)
                             return Flux.just(new GenerationSignal.Failure(new ExecutionError("PROVIDER_FLOW_INTERRUPTED", ExecutionError.Phase.INVOCATION,
                                     false, ExecutionError.SideEffect.POSSIBLE, ExecutionError.Certainty.UNKNOWN, "trace"), Usage.unknown(), null));
-                        boolean proposal = !finalFirst && (repeatProposal || call.request().input().messages().stream().noneMatch(m -> m.role() == ChatMessage.Role.TOOL));
+                        boolean thinking = call.request().input().options().thinkingEffort() != null;
+                        boolean proposal = !finalFirst && (thinking ? modelCalls.get() <= thinkingProposalRounds
+                                : repeatProposal || call.request().input().messages().stream().noneMatch(m -> m.role() == ChatMessage.Role.TOOL));
                         var calls = new ArrayList<ToolCall>();
                         if (proposal) for (int i = 0; i < proposedCalls; i++)
-                            calls.add(new ToolCall("call-" + i, tools.entries().getFirst().binding().tool().tool().definition(), object()));
+                            calls.add(new ToolCall("call-" + (thinking ? (modelCalls.get() - 1) * proposedCalls + i : i),
+                                    tools.entries().getFirst().binding().tool().tool().definition(), object()));
                         var output = new ChatMessage("answer-" + modelCalls.get(), ChatMessage.Role.ASSISTANT,
                                 proposal ? List.of() : List.of(new ChatMessage.Text("completed")), calls, null);
                         var usage = providerUsage;
                         var result = new ModelResult("result-" + modelCalls.get(), new ModelResult.ModelIdentity(reportedProvider, reportedModel, null), List.of(output),
                                 proposal ? ModelResult.FinishReason.TOOL_CALLS : ModelResult.FinishReason.STOP, !partialProposal, null, usage, List.of());
+                        if (proposal && call.request().input().options().thinkingEffort() != null) {
+                            if (!captureContinuation) return Flux.just(new GenerationSignal.Result(result));
+                            var material = new ProviderContinuationMaterial(com.arte.ainew.serialization.CanonicalJson.digest(output),
+                                    "{\"reasoning_content\":\"fixture\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                            return Flux.just(new GenerationSignal.ContinuationCaptured(material), new GenerationSignal.Result(result));
+                        }
                         if (proposal)
                             return Flux.just(new GenerationSignal.Delta(new GenerationEvent.ToolCallDelta(0, "call-0", "tool_0", "{}")),
                                     new GenerationSignal.Result(result));
@@ -268,16 +294,36 @@ public class ToolChatLoopTest {
             var gatewayTools = new com.arte.ainew.application.gateway.DefaultToolGateway(f.bindingService, f.catalog, f.registry,
                     call -> Mono.just(call.call().runtime().execution().authorization()), new com.arte.ainew.application.tool.schema.ToolSchemaValidator(),
                     f.codec, f.toolIo, f.clock, approvals::requireApproved);
-            invocationCoordinator = new DefaultInvocationCoordinator(admission, generation, f.executions, f.dispatcher(f.executions, f.payloads, remote == null && paidPrice == null ? gatewayTools : f.gateway));
+            toolDispatcher = f.dispatcher(f.executions, f.payloads, remote == null && paidPrice == null ? gatewayTools : f.gateway).approvalDeadlines(approvals);
+            invocationCoordinator = new DefaultInvocationCoordinator(admission, generation, f.executions, toolDispatcher);
             dispatch = new InvocationDispatchWorker(f.executions, f.executions, invocationCoordinator, f.executionProperties, f.timer);
             restart();
         }
 
         void restart() {
+            restart(f.clock);
+        }
+
+        void restart(java.time.Clock continuationClock) {
             runs = new MybatisToolChatRunStore(f.source, f.codec, f.io);
             var selector = new ToolChatBudgetSelector(runs, authorization, catalog.entitlementAdapter(), catalog.readAdapter(), catalog.readAdapter(), f.executions, f.bindingService, f.clock).paid(f.billing);
             service = new ToolChatService(runs, conversations, f.executions, catalog.entitlementAdapter(), new TextContextService(authorization, catalog, f.payloads, properties.limits(), f.clock, history, catalog.policyProvider()), new ToolSetService(f.bindingService, f.catalog, f.metadata, Duration.ofSeconds(5)), selector, authorization, access, properties.deployment(), f.clock, () -> gateway, catalog.policyProvider(), catalog.admissionGuard());
             coordinator = new ToolChatCoordinator(runs, f.executions, f.payloads, invocationCoordinator, toolAdmission, selector, authorization, access, f.store, properties.deployment(), f.clock, Duration.ofMillis(100), new TestControlCatalog(properties, authorization, f.clock).policyProvider(), new TestControlCatalog(properties, authorization, f.clock).admissionGuard());
+            if (continuationStore != null) {
+                var continuations = new ToolChatContinuations(runs, f.executions, f.payloads, catalog.entitlementAdapter(), continuationStore,
+                        authorization, continuationClock);
+                generation.toolChats(runs).providerContinuations(continuationStore).toolChatContinuations(continuations);
+                toolDispatcher.toolChatContinuations(continuations);
+                coordinator.continuations(continuations);
+                service.thinkingEnabled(true);
+            }
+        }
+
+        void enableThinking() {
+            var key = java.util.Base64.getEncoder().encodeToString(new byte[16]);
+            continuationStore = new com.arte.ainew.persistence.mybatis.JdbcProviderContinuationStore(f.source, f.codec,
+                    reactor.core.scheduler.Schedulers.boundedElastic(), new com.arte.ainew.config.NewAiContinuationProperties("fixture", java.util.Map.of("fixture", key)));
+            restart();
         }
 
         ToolChatSubmission input() {
@@ -286,12 +332,23 @@ public class ToolChatLoopTest {
 
         ToolChatSubmission input(String text, int rounds, int calls, String limit) {
             return new ToolChatSubmission(conversation, 0, text, model.definition(), model.capability().definition(), "wallet", 20000,
-                    new GenerationOptions(128, null, null, List.of()), List.of(f.binding.bindingId()),
+                    new GenerationOptions(128, null, null, List.of(), continuationStore == null ? null : "high"), List.of(f.binding.bindingId()),
                     new ToolChatRunSnapshot.Limits(Duration.ofSeconds(90), rounds, calls, 1), List.of(money(limit)), f.v1.revision().tool().price() == null ? java.util.Map.of() : java.util.Map.of(f.binding.bindingId(), "tool-wallet"));
         }
 
         void submit() {
             assertEquals(AcceptedExecution.Kind.RUN, service.submit(input(), session, context).block(WAIT).kind());
+        }
+
+        String approveCurrentTool() {
+            var id = run().checkpoint().children().getFirst();
+            var approval = approvals.find(f.owner, id).block(WAIT);
+            assertEquals(ToolApproval.State.PENDING, approval.state());
+            var command = new ToolApprovalCommand(f.owner, id, approval.approvalId(), approval.version(), approval.subjectDigest(),
+                    ToolApprovalCommand.Decision.APPROVE, "approve");
+            assertTrue(approvals.decide(command, f.owner, (a, s) ->
+                    assertTrue(TransactionSynchronizationManager.isActualTransactionActive())).block(WAIT).successful());
+            return id;
         }
 
         ToolChatRun run() {
@@ -654,6 +711,161 @@ public class ToolChatLoopTest {
     }
 
     @Test
+    public void deepSeekRestoresBothToolRoundsAndChargesEachModelOnceAcrossRestartBoundaries() throws Exception {
+        try (var r = new Rig(true)) {
+            r.enableThinking();
+            r.thinkingProposalRounds = 2;
+            r.submit();
+            r.tick(); // 提交首个模型步骤。
+            r.tick(); // 耐久受理模型子调用。
+            r.dispatch(); // 落库材料并提交已完成终态，工具计划尚未提交。
+            assertEquals(1, r.count("arte_ai_provider_continuation"));
+            assertEquals(ToolChatRun.Phase.WAITING_MODEL, r.run().checkpoint().phase());
+            r.restart();
+            r.tick();
+            assertEquals(ToolChatRun.Phase.WAITING_TOOLS, r.run().checkpoint().phase());
+            var firstId = r.run().checkpoint().children().getFirst();
+            assertNull(r.f.executions.find(r.f.owner, firstId).block(WAIT));
+            r.restart();
+            for (int round = 0; round < 2; round++) {
+                int expected = round;
+                r.until(run -> run.state() == ToolChatRun.State.WAITING_APPROVAL && run.checkpoint().roundIndex() == expected);
+                r.restart();
+                var approved = r.approveCurrentTool();
+                if (round == 0) assertEquals(firstId, approved);
+                assertEquals(round, r.f.invocations.get());
+                r.restart();
+                r.dispatch();
+            }
+            r.until(run -> run.state().terminal());
+            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), r.run().toString());
+            assertEquals(2, r.f.invocations.get());
+            assertEquals(List.of(0, 1, 2), r.sentContinuations.stream().map(List::size).toList());
+            assertEquals(r.sentContinuations.get(1).getFirst(), r.sentContinuations.get(2).getFirst());
+            assertEquals(List.of("call-0", "call-1"), r.sent.getLast().messages().stream()
+                    .filter(message -> message.role() == ChatMessage.Role.TOOL).map(ChatMessage::toolCallId).toList());
+            assertEquals(5, r.count("arte_ai_invocation"));
+            assertEquals(3, r.count("arte_ai_settlement"));
+        }
+    }
+
+    @Test
+    public void deepSeekMissingMaterialPreventsAnyToolPlanAndCorruptionAfterApprovalPreventsDispatch() throws Exception {
+        try (var r = new Rig(true)) {
+            r.enableThinking();
+            r.captureContinuation = false;
+            r.submit();
+            r.until(run -> run.state().terminal());
+            assertEquals("PROVIDER_CONTINUATION_MISSING", r.run().error().code());
+            assertEquals(0, r.run().toolSteps());
+            assertEquals(1, r.count("arte_ai_settlement"));
+        }
+        try (var r = new Rig(true)) {
+            r.enableThinking();
+            r.f.jdbc.execute("ALTER TABLE arte_ai_provider_continuation ADD CONSTRAINT reject_material CHECK (round_index < 0)");
+            r.submit();
+            r.until(run -> run.state().terminal());
+            assertEquals("PROVIDER_CONTINUATION_STORAGE_UNAVAILABLE", r.run().error().code());
+            assertEquals(0, r.run().toolSteps());
+            assertEquals(1, r.count("arte_ai_settlement"));
+        }
+        try (var r = new Rig(true)) {
+            r.enableThinking();
+            r.submit();
+            r.until(run -> run.state() == ToolChatRun.State.WAITING_APPROVAL);
+            r.approveCurrentTool();
+            byte[] ciphertext = r.f.jdbc.queryForObject("SELECT ciphertext FROM arte_ai_provider_continuation", byte[].class);
+            ciphertext[0] ^= 1;
+            r.f.jdbc.update("UPDATE arte_ai_provider_continuation SET ciphertext=?", ciphertext);
+            r.restart();
+            r.dispatch();
+            r.until(run -> run.state().terminal());
+            assertEquals("INVALID_PROVIDER_CONTINUATION", r.run().error().code());
+            assertEquals(0, r.f.invocations.get());
+            assertEquals(1, r.modelCalls.get());
+            assertEquals(1, r.count("arte_ai_settlement"));
+        }
+    }
+
+    @Test
+    public void deepSeekExpiredToolResultPreservesItsOriginalSuccessAndDoesNotRepeatIt() throws Exception {
+        try (var r = new Rig()) {
+            r.enableThinking();
+            r.f.operation = call -> Mono.just(new ToolResult(call.call().request().input().callId(), ToolResult.Outcome.SUCCEEDED,
+                    object("text", com.arte.ainew.tool.discovery.LocalToolFixtures.text("expired")), List.of(), List.of(),
+                    ExecutionError.SideEffect.NONE, null, null, Instant.now().minusSeconds(1)));
+            r.submit();
+            r.until(run -> run.state().terminal());
+            assertEquals("TOOL_RESULT_EXPIRED", r.run().error().code());
+            assertEquals(1, r.f.invocations.get());
+            assertEquals(1, r.modelCalls.get());
+            var child = r.runs.steps(r.f.owner, "run").block(WAIT).stream().filter(step -> step.input() instanceof ToolChatStep.Tool).findFirst().orElseThrow();
+            assertEquals(Invocation.State.SUCCEEDED, r.f.executions.find(r.f.owner, child.childExecutionId()).block(WAIT).state());
+        }
+    }
+
+    @Test
+    public void deepSeekApprovalExpiryAndRunStopOrRevocationNeverExecuteTheApprovedTool() throws Exception {
+        for (var interrupted : List.of("expired", "stopped", "revoked")) {
+            try (var r = new Rig(true)) {
+                r.enableThinking();
+                r.submit();
+                r.until(run -> run.state() == ToolChatRun.State.WAITING_APPROVAL);
+                var id = r.approveCurrentTool();
+                if (interrupted.equals("stopped")) r.service.cancel("run", "stop", r.context).block(WAIT);
+                if (interrupted.equals("revoked")) r.allowed.set(false);
+                if (interrupted.equals("expired")) {
+                    var approved = r.approvals.find(r.f.owner, id).block(WAIT);
+                    var expires = approved.decidedAt().plusMillis(1);
+                    var plan = new ToolApproval.Plan(approved.plan().mode(), approved.plan().approverSubjectIds(), expires, approved.plan().executionMargin());
+                    var child = r.f.store.snapshot(r.f.owner, id).block(WAIT);
+                    var earlier = new ToolApproval(approved.approvalId(), id, approved.owner(), plan, ToolApproval.digest(child, plan),
+                            approved.state(), approved.version(), approved.decidedBy(), approved.createdAt(), approved.decidedAt());
+                    var json = r.f.codec.encode(earlier);
+                    r.f.jdbc.update("UPDATE arte_ai_tool_approval SET expires_at=?,payload_digest=?,snapshot=? WHERE invocation_key=?",
+                            expires.toEpochMilli(), com.arte.ainew.serialization.CanonicalJson.sha256(json), json,
+                            com.arte.ainew.serialization.CanonicalJson.key(id));
+                }
+                r.restart();
+                if (interrupted.equals("expired")) r.dispatch();
+                r.until(run -> run.state().terminal());
+                assertEquals(0, r.f.invocations.get(), interrupted);
+                assertEquals(1, r.count("arte_ai_settlement"), interrupted);
+                switch (interrupted) {
+                    case "stopped" -> assertEquals(ToolChatRun.State.CANCELLED, r.run().state());
+                    case "expired" -> assertEquals("TOOL_APPROVAL_EXPIRED", r.run().error().code());
+                    case "revoked" -> assertEquals("RUN_AUTHORIZATION_REVOKED", r.run().error().code());
+                    default -> fail(interrupted);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void deepSeekChecksEarlierToolResultsAfterApprovalWait() throws Exception {
+        try (var r = new Rig(true)) {
+            r.enableThinking();
+            r.thinkingProposalRounds = 2;
+            var expires = Instant.now().plusSeconds(30);
+            r.f.operation = call -> Mono.just(new ToolResult(call.call().request().input().callId(), ToolResult.Outcome.SUCCEEDED,
+                    object("text", com.arte.ainew.tool.discovery.LocalToolFixtures.text("time sensitive")), List.of(), List.of(),
+                    ExecutionError.SideEffect.NONE, null, null, expires));
+            r.submit();
+            r.until(run -> run.state() == ToolChatRun.State.WAITING_APPROVAL);
+            r.approveCurrentTool();
+            r.until(run -> run.state() == ToolChatRun.State.WAITING_APPROVAL && run.checkpoint().roundIndex() == 1);
+            r.approveCurrentTool();
+            r.restart(java.time.Clock.fixed(expires.plusMillis(1), java.time.ZoneOffset.UTC));
+            r.dispatch();
+            r.until(run -> run.state().terminal());
+            assertEquals("TOOL_RESULT_EXPIRED", r.run().error().code());
+            assertEquals(1, r.f.invocations.get());
+            assertEquals(2, r.modelCalls.get());
+            assertEquals(2, r.count("arte_ai_settlement"));
+        }
+    }
+
+    @Test
     public void rejectedApprovalDoesNotExecuteOrAskModelAgain() throws Exception {
         try (var r = new Rig(true)) {
             r.submit();
@@ -758,6 +970,7 @@ public class ToolChatLoopTest {
     @Test
     public void unknownToolOnlyQueriesOriginalOperationAndResumesAfterTrustedReconciliation() throws Exception {
         try (var r = new Rig()) {
+            r.enableThinking();
             var adapter = new com.arte.ainew.spi.adapter.ToolOutcomeQueryAdapter() {
                 public DefinitionRef tool() {
                     return r.f.v1.revision().tool().definition();

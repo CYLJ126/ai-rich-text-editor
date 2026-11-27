@@ -124,6 +124,7 @@ public final class MybatisToolApprovalStore implements ToolApprovalStore {
                 && invocation.state() == Invocation.State.RUNNING && call.attempt().attemptId().equals(invocation.activeAttemptId()), INVALID_STATE);
         var approval = ToolApprovalRecords.read(approvals.find(key(call.request().context().executionId()), true), codec);
         require(approval != null && approval.state() == ToolApproval.State.APPROVED, INVALID_STATE);
+        require(approval.plan().expiresAt().isAfter(executions.databaseTimeInCurrentTransaction()), INVALID_STATE);
         var fixed = snapshot(approval, invocation);
         require(fixed.binding().resolvedBinding().equals(call.binding()), INVALID_STATE);
         var attempt = codec.decode(Objects.requireNonNull(execution.attemptSnapshot(key(call.attempt().attemptId()), true)), Attempt.class);

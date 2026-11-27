@@ -5,6 +5,7 @@ import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.ainew.pojo.generation.GenerationSignal.ContinuationIssue;
 
 import java.io.Serializable;
 import java.time.Instant;
@@ -112,6 +113,17 @@ public record Invocation(InvocationRequest<? extends CapabilityInput> request, S
     public boolean thinkingEnabled() {
         return conversation != null && request.context().parentExecutionId() == null
                 && request.input() instanceof GenerationRequest generation && generation.options().thinkingEffort() != null;
+    }
+
+    /**
+     * 已落库的完整响应证据可证明生成失败，不可用于放行副作用不明的执行。
+     */
+    public boolean acceptsVerifiedModelFailure(ExecutionError fact) {
+        if (fact == null || !(request.input() instanceof GenerationRequest generation)) return false;
+        if (fact.phase() == ExecutionError.Phase.OUTPUT && "MODEL_OUTPUT_INCOMPLETE".equals(fact.code())) return true;
+        return fact.phase() == ExecutionError.Phase.PERSISTENCE && request.context().parentExecutionId() != null
+                && !generation.tools().isEmpty() && generation.options().thinkingEffort() != null
+                && java.util.Arrays.stream(ContinuationIssue.values()).anyMatch(issue -> issue.code().equals(fact.code()));
     }
 
     /**

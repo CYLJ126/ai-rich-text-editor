@@ -10,8 +10,8 @@ import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.control.ExecutionPolicies;
+import com.arte.ainew.infrastructure.http.GenerationException;
 import com.arte.ainew.pojo.context.ChatLineage;
-import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationRequest;
@@ -23,12 +23,7 @@ import com.arte.ainew.serialization.ToolCatalogDigests;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.ToolChatAccess;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
-import com.arte.ainew.spi.persistence.ExecutionLookupStore;
-import com.arte.ainew.spi.persistence.ExecutionResultStore;
-import com.arte.ainew.spi.persistence.ExecutionStore;
-import com.arte.ainew.spi.persistence.InvocationControlStore;
-import com.arte.ainew.spi.persistence.ToolChatRunStore;
-import com.arte.ainew.spi.persistence.ToolExecutionSnapshotReader;
+import com.arte.ainew.spi.persistence.*;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
@@ -38,6 +33,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import static com.arte.ainew.pojo.tool.ToolChatRun.Phase.*;
 
@@ -67,6 +63,17 @@ public final class ToolChatCoordinator {
     private final AiExecutionPolicyProvider policies;
     private final AiAdmissionAuthorizationGuard modelGuard;
     private final ToolSchemaValidator schemas = new ToolSchemaValidator();
+    private ToolChatContinuations continuations;
+
+    public ToolChatCoordinator continuations(ToolChatContinuations service) {
+        this.continuations = service;
+        return this;
+    }
+
+    private ToolChatContinuations continuationService() {
+        if (continuations == null) throw GenerationException.beforeSend("PROVIDER_CONTINUATION_STORAGE_UNAVAILABLE");
+        return continuations;
+    }
 
     public ToolChatCoordinator(ToolChatRunStore runs, ExecutionStore executions, ExecutionResultStore results,
                                InvocationCoordinator invocations, ToolAdmissionService tools, ToolChatBudgetSelector budgets,
@@ -152,6 +159,10 @@ public final class ToolChatCoordinator {
                         })
                         .onErrorResume(AccessDeniedException.class, denied -> stop(lease, run, fixed, ToolChatRun.State.FAILED,
                                 fact(fixed, "RUN_AUTHORIZATION_REVOKED", false), null))
+                        .onErrorResume(GenerationException.class, denied -> !clock.instant().isBefore(fixed.context().deadline())
+                                ? stop(lease, run, fixed, ToolChatRun.State.TIMED_OUT, fact(fixed, "RUN_DEADLINE_EXCEEDED", false), null)
+                                : stop(lease, run, fixed, ToolChatRun.State.FAILED,
+                                fact(fixed, denied.error(fixed.context().traceId()).code(), false), null))
                         .onErrorResume(AdmissionException.class, error -> {
                             if (error.getResultCode() == com.arte.core.enums.ResultCodeEnum.AI_LEASE_LOST
                                     || error.getResultCode() == com.arte.core.enums.ResultCodeEnum.AI_VERSION_CONFLICT)
@@ -189,8 +200,8 @@ public final class ToolChatCoordinator {
     private Mono<Void> drive(ToolChatCommands.Lease lease, ToolChatRun run, ToolChatRunSnapshot fixed,
                              ExecutionContext current, ToolChatAccess.Permit permit) {
         if (run.checkpoint().phase() == READY_MODEL)
-            return modelContext(run, fixed, current).flatMap(context -> advance(lease, run, fixed, ToolChatRun.State.RUNNING, WAITING_MODEL,
-                    run.checkpoint().roundIndex(), List.of(new ToolChatStep.Plan(run.checkpoint().roundIndex(), new ToolChatStep.Model(context))), null, null, permit));
+            return modelContext(run, fixed, current).flatMap(model -> advance(lease, run, fixed, ToolChatRun.State.RUNNING, WAITING_MODEL,
+                    run.checkpoint().roundIndex(), List.of(new ToolChatStep.Plan(run.checkpoint().roundIndex(), model)), null, null, permit));
         return Flux.fromIterable(run.checkpoint().children()).concatMap(id -> runs.step(run.owner(), run.runId(), id)
                         .switchIfEmpty(Mono.error(new IllegalStateException("Run checkpoint step missing"))))
                 .collectList().flatMap(steps -> Flux.fromIterable(steps).concatMap(step -> executions.find(run.owner(), step.childExecutionId())
@@ -210,8 +221,10 @@ public final class ToolChatCoordinator {
                                         steps.getFirst().input() instanceof ToolChatStep.Model ? WAITING_MODEL : WAITING_TOOLS,
                                         run.checkpoint().roundIndex(), List.of(), null, null, permit);
                             var failed = children.values().stream().filter(c -> c.state().terminal() && c.state() != Invocation.State.SUCCEEDED).findFirst();
-                            if (failed.isPresent()) return stop(lease, run, fixed, ToolChatRun.State.FAILED,
-                                    fact(fixed, "CHILD_" + failed.get().state().name(), false), permit);
+                            if (failed.isPresent()) {
+                                var child = failed.get();
+                                return stop(lease, run, fixed, ToolChatRun.State.FAILED, fact(fixed, childFailure(fixed, child), false), permit);
+                            }
                             if (steps.getFirst().input() instanceof ToolChatStep.Model)
                                 return model(lease, run, fixed, current, permit, steps.getFirst(), children.get(steps.getFirst().childExecutionId()));
                             return toolGroup(lease, run, fixed, current, permit, steps, children);
@@ -243,8 +256,18 @@ public final class ToolChatCoordinator {
                 for (var call : calls)
                     if (!used.add(call.callId()))
                         return stop(lease, run, fixed, ToolChatRun.State.FAILED, fact(fixed, "DUPLICATE_TOOL_CALL_ID", false), permit);
-                return advance(lease, run, fixed, ToolChatRun.State.WAITING_TOOL, WAITING_TOOLS, run.checkpoint().roundIndex(),
-                        calls.stream().map(c -> new ToolChatStep.Plan(run.checkpoint().roundIndex(), new ToolChatStep.Tool(c))).toList(), null, null, permit);
+                int round = run.checkpoint().roundIndex();
+                if (fixed.generation().thinkingEffort() == null)
+                    return advance(lease, run, fixed, ToolChatRun.State.WAITING_TOOL, WAITING_TOOLS, round,
+                            calls.stream().map(c -> new ToolChatStep.Plan(round, new ToolChatStep.Tool(c))).toList(), null, null, permit);
+                var model = (ToolChatStep.Model) step.input();
+                var assistant = result.outputs().getFirst();
+                var service = continuationService();
+                return service.verifyProposal(fixed, model, child, assistant, current).flatMap(reference ->
+                        advance(lease, run, fixed, ToolChatRun.State.WAITING_TOOL, WAITING_TOOLS, round,
+                                calls.stream().map(c -> new ToolChatStep.Plan(round, new ToolChatStep.Tool(c, reference))).toList(), null, null, permit,
+                                () -> service.verifyProposal(fixed, model, child, assistant, current).flatMap(verified -> verified.equals(reference)
+                                        ? Mono.empty() : Mono.error(GenerationException.beforeSend("PROVIDER_CONTINUATION_MISMATCH")))));
             });
         });
     }
@@ -265,8 +288,11 @@ public final class ToolChatCoordinator {
         if (!missing.isEmpty())
             return Flux.fromIterable(missing).concatMap(step -> budgets.child(run.runId(), step.childExecutionId(),
                             fixed.context().authorization().scopes(), fixed.context().deadline(), current)
-                    .flatMap(context -> authorization.prepare(context, Set.of(AdmissionAuthorization.INVOKE), true,
-                            child -> tools.submitChild(fixed, step, child)))).then(park(lease));
+                    .flatMap(context -> authorization.prepare(context, Set.of(AdmissionAuthorization.INVOKE), true, child -> {
+                        var verified = fixed.generation().thinkingEffort() == null ? Mono.<Void>empty()
+                                : continuationService().requireToolDispatch(child);
+                        return verified.then(Mono.defer(() -> tools.submitChild(fixed, step, child)));
+                    }))).then(park(lease));
         boolean waiting = children.values().stream().anyMatch(c -> c.state() == Invocation.State.WAITING_APPROVAL);
         var phase = waiting ? WAITING_APPROVAL : WAITING_TOOLS;
         if (run.checkpoint().phase() == phase) return park(lease);
@@ -277,19 +303,27 @@ public final class ToolChatCoordinator {
     private record ToolMessage(ChatMessage message, ChatLineage.ToolOutcome evidence) {
     }
 
-    private Mono<ContextSnapshot> modelContext(ToolChatRun run, ToolChatRunSnapshot fixed, ExecutionContext current) {
-        if (run.checkpoint().roundIndex() == 0) return Mono.just(fixed.initialContext());
+    private Mono<ToolChatStep.Model> modelContext(ToolChatRun run, ToolChatRunSnapshot fixed, ExecutionContext current) {
+        if (run.checkpoint().roundIndex() == 0) return Mono.just(new ToolChatStep.Model(fixed.initialContext()));
         int previousRound = run.checkpoint().roundIndex() - 1;
         return runs.steps(run.owner(), run.runId()).flatMap(steps -> {
             var previous = steps.stream().filter(s -> s.roundIndex() == previousRound && s.input() instanceof ToolChatStep.Model).findFirst().orElseThrow();
             return executions.find(run.owner(), previous.childExecutionId()).switchIfEmpty(Mono.error(new IllegalStateException("Model child missing")))
                     .flatMap(child -> modelResult(run, fixed, previous, child)).flatMap(result -> {
-                        var previousContext = ((ToolChatStep.Model) previous.input()).context();
+                        var model = (ToolChatStep.Model) previous.input();
+                        var previousContext = model.context();
                         var messages = new ArrayList<>(previousContext.messages());
                         messages.addAll(result.outputs());
                         var byCall = new HashMap<String, ToolChatStep>();
                         steps.stream().filter(s -> s.roundIndex() == previousRound && s.input() instanceof ToolChatStep.Tool)
                                 .forEach(s -> byCall.put(((ToolChatStep.Tool) s.input()).call().callId(), s));
+                        var refs = new ArrayList<>(model.continuations());
+                        if (fixed.generation().thinkingEffort() != null) {
+                            var group = byCall.values().stream().map(step -> ((ToolChatStep.Tool) step.input()).modelContinuation()).distinct().toList();
+                            if (group.size() != 1 || group.getFirst() == null || !group.getFirst().invocationId().equals(previous.childExecutionId()))
+                                return Mono.error(GenerationException.beforeSend("PROVIDER_CONTINUATION_MISSING"));
+                            refs.add(group.getFirst());
+                        }
                         return Flux.fromIterable(result.outputs().stream().flatMap(m -> m.toolCalls().stream()).toList())
                                 .concatMap(call -> {
                                     var step = byCall.get(call.callId());
@@ -319,6 +353,8 @@ public final class ToolChatCoordinator {
                                 }).collectList().flatMap(outputs -> policies.current(current).map(policy -> {
                                     messages.addAll(outputs.stream().map(ToolMessage::message).toList());
                                     var prior = previousContext.lineage();
+                                    if (prior == null && fixed.generation().thinkingEffort() != null)
+                                        prior = new ChatLineage(List.of(), 0, false, List.of());
                                     ChatLineage lineage = null;
                                     if (prior != null) {
                                         var all = java.util.stream.Stream.concat(prior.tools().stream(), outputs.stream().map(ToolMessage::evidence))
@@ -327,8 +363,9 @@ public final class ToolChatCoordinator {
                                                 all.stream().limit(256).toList(), prior.truncated(), null,
                                                 prior.toolRestricted() || !outputs.isEmpty());
                                     }
-                                    return ToolChatInputs.snapshot(CanonicalJson.key(run.runId(), "model-context", Integer.toString(run.checkpoint().roundIndex())),
+                                    var context = ToolChatInputs.snapshot(CanonicalJson.key(run.runId(), "model-context", Integer.toString(run.checkpoint().roundIndex())),
                                             fixed.initialContext(), messages, fixed.tools(), run.updatedAt(), ExecutionPolicies.legacy(policy.intersect(ExecutionPolicies.from(properties.limits()))), lineage);
+                                    return new ToolChatStep.Model(context, refs);
                                 }));
                     });
         });
@@ -341,8 +378,10 @@ public final class ToolChatCoordinator {
             throw new ProtocolFailure("INVALID_TOOL_RESULT");
         }
         if (tool.value().output() == null) throw new ProtocolFailure("TOOL_RESULT_NOT_MODEL_READABLE");
-        if (fixed.initialContext().lineage() != null && (!tool.value().sources().isEmpty() || !tool.value().artifacts().isEmpty()))
+        if ((fixed.initialContext().lineage() != null || fixed.generation().thinkingEffort() != null)
+                && (!tool.value().sources().isEmpty() || !tool.value().artifacts().isEmpty()))
             throw new ProtocolFailure("TOOL_RESULT_MANAGED_SOURCE_NOT_SUPPORTED");
+        if (fixed.generation().thinkingEffort() != null) continuationService().requireFresh(tool.value());
         // Only validated business output enters the model context.
         String data = CanonicalJson.encode(CanonicalJson.fields("outcome", "SUCCEEDED", "output",
                 ToolCatalogDigests.jsonValue(tool.value().output())));
@@ -426,6 +465,12 @@ public final class ToolChatCoordinator {
 
     private Mono<Void> advance(ToolChatCommands.Lease lease, ToolChatRun run, ToolChatRunSnapshot fixed, ToolChatRun.State state, ToolChatRun.Phase phase,
                                int round, List<ToolChatStep.Plan> plans, ResultRef result, ExecutionError error, ToolChatAccess.Permit permit) {
+        return advance(lease, run, fixed, state, phase, round, plans, result, error, permit, null);
+    }
+
+    private Mono<Void> advance(ToolChatCommands.Lease lease, ToolChatRun run, ToolChatRunSnapshot fixed, ToolChatRun.State state, ToolChatRun.Phase phase,
+                               int round, List<ToolChatStep.Plan> plans, ResultRef result, ExecutionError error, ToolChatAccess.Permit permit,
+                               Supplier<Mono<Void>> verifyContinuation) {
         String command = CanonicalJson.key("tool-chat-drive-v1", run.runId(), Long.toString(run.version()), state.name(), phase.name());
         Consumer<ToolChatCommands.Guard> guard = actual -> {
             if (!actual.run().owner().equals(lease.owner()) || !actual.run().runId().equals(lease.runId()))
@@ -439,11 +484,13 @@ public final class ToolChatCoordinator {
         var write = runs.supportsReactiveAdvancement() && (permit == null || permit.supportsReactiveTransaction())
                 ? runs.advanceReactive(change, actual -> Mono.defer(() -> {
                     guard.accept(actual);
-                    return permit == null ? Mono.empty() : permit.requireInReactiveTransaction(actual.snapshot());
+            return (permit == null ? Mono.<Void>empty() : permit.requireInReactiveTransaction(actual.snapshot()))
+                    .then(verifyContinuation == null ? Mono.empty() : Mono.defer(verifyContinuation));
                 }))
                 : runs.advance(change, actual -> {
                     guard.accept(actual);
                     if (permit != null) permit.requireInCurrentTransaction(actual.snapshot());
+            if (verifyContinuation != null) verifyContinuation.get().block(Duration.ofSeconds(8));
                 });
         return write.flatMap(ToolChatCoordinator::applied)
                 .doOnNext(receipt -> {
@@ -473,6 +520,16 @@ public final class ToolChatCoordinator {
         return new ExecutionError(code, ExecutionError.Phase.INVOCATION, false,
                 unknown ? ExecutionError.SideEffect.POSSIBLE : ExecutionError.SideEffect.NONE,
                 unknown ? ExecutionError.Certainty.UNKNOWN : ExecutionError.Certainty.KNOWN, fixed.context().traceId());
+    }
+
+    private static String childFailure(ToolChatRunSnapshot fixed, Invocation child) {
+        if (fixed.generation().thinkingEffort() != null && child.error() != null) {
+            String code = child.error().code();
+            if (code.startsWith("PROVIDER_CONTINUATION_") || code.equals("INVALID_PROVIDER_CONTINUATION")
+                    || code.startsWith("TOOL_RESULT_") || code.startsWith("TOOL_APPROVAL_") || code.equals("RUN_CHECKPOINT_UNAVAILABLE"))
+                return code;
+        }
+        return "CHILD_" + child.state().name();
     }
 
     /**

@@ -13,7 +13,7 @@ import java.util.Objects;
  * @since 2026/10/5 13:09 ✾
  */
 public sealed interface GenerationSignal permits GenerationSignal.Delta, GenerationSignal.ThinkingText,
-        GenerationSignal.ContinuationCaptured, GenerationSignal.Result, GenerationSignal.Failure {
+        GenerationSignal.ContinuationCaptured, GenerationSignal.ContinuationIssue, GenerationSignal.Result, GenerationSignal.Failure {
 
     record Delta(GenerationEvent event) implements GenerationSignal {
         public Delta {
@@ -38,6 +38,17 @@ public sealed interface GenerationSignal permits GenerationSignal.Delta, Generat
     record ContinuationCaptured(ProviderContinuationMaterial material) implements GenerationSignal {
         public ContinuationCaptured {
             Objects.requireNonNull(material, "material");
+        }
+    }
+
+    /**
+     * 完整响应已收到，但原始材料不能用于计划工具。
+     */
+    enum ContinuationIssue implements GenerationSignal {
+        MISSING, LIMIT_EXCEEDED, STORAGE_UNAVAILABLE;
+
+        public String code() {
+            return "PROVIDER_CONTINUATION_" + name();
         }
     }
 

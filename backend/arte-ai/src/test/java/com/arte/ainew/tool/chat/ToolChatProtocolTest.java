@@ -360,7 +360,7 @@ public class ToolChatProtocolTest {
         }
         var toolFrame = new SseFrame.Data(full("{}").json().replace("deepseek-chat", "deepseek-flash"));
         var signals = adapter.mapStream(Flux.just(toolFrame, new SseFrame.Done()), thinkingCall(List.of(user())), snapshot).collectList().block();
-        assertEquals("PROVIDER_CONTINUATION_MISSING", assertInstanceOf(GenerationSignal.Failure.class, signals.getLast()).error().code());
+        assertEquals(GenerationSignal.ContinuationIssue.MISSING, signals.get(signals.size() - 2));
     }
 
     @Test
