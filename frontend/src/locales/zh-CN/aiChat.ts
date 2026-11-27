@@ -202,6 +202,7 @@ export default {
   'app.aiChat.recovery.canContinue': "可以继续提问。",
   'app.aiChat.recovery.turnSkipped': "此轮未纳入后续上下文",
   'app.aiChat.recovery.candidateSkipped': "本次候选未纳入后续上下文",
+  'app.aiChat.recovery.qwenThinkingOutputLimit': '思考已用满本轮输出额度，正文尚未生成。关闭思考或在聊天高级参数中调高「最大输出 Token」，再复制问题重新发送。',
   'app.aiChat.recovery.damaged': "原提交恢复信息不完整，原会话暂不能写入。",
   'app.aiChat.recovery.confirmOriginal': "原提交结果待确认，请确认原提交",
   'app.aiChat.recovery.occupancyUnknown': "会话占用尚未核实，请刷新状态。",

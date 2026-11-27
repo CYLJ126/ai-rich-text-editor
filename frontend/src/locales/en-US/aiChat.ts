@@ -215,6 +215,7 @@ export default {
   'app.aiChat.recovery.canContinue': "You can ask a new question.",
   'app.aiChat.recovery.turnSkipped': "This turn is excluded from subsequent context",
   'app.aiChat.recovery.candidateSkipped': "This candidate is excluded from subsequent context",
+  'app.aiChat.recovery.qwenThinkingOutputLimit': 'Thinking reached the output limit before an answer was generated. Turn off thinking or raise Max output tokens in Advanced settings, then copy and resend the question.',
   'app.aiChat.recovery.damaged': "The original submission recovery data is incomplete. This conversation is temporarily read-only.",
   'app.aiChat.recovery.confirmOriginal': "The original submission is unconfirmed. Confirm the original submission.",
   'app.aiChat.recovery.occupancyUnknown': "Conversation occupancy is unconfirmed. Refresh its state.",

@@ -1069,6 +1069,52 @@ it('regenerates from the original source without requiring a current model or bu
   expect(api.turnsForChat).not.toHaveBeenCalled();
 });
 
+it.each(['', '已经生成的部分正文'])('explains a Qwen4-Max thinking limit only when the answer is empty (%s)', async answer => {
+  const invocationId = 'qwen-truncated';
+  vi.mocked(api.queryTurnsOfConversation).mockResolvedValue(page([{
+    turnId: 'turn', conversationId: 'conversation', sequence: 1, parentTurnId: null, supersedesTurnId: null,
+    selectedInvocationId: invocationId, invocationIds: [invocationId], version: 1,
+    userMessage: {
+      messageId: 'question',
+      role: 'USER',
+      content: [{text: '齐白石的一生'}],
+      toolCalls: [],
+      toolCallId: null
+    },
+    createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+  }]));
+  vi.mocked(api.getInvocationSnapshot).mockResolvedValue({
+    invocationId, missing: false,
+    status: {
+      invocationId, kind: 'GENERATION', state: 'FAILED', blocksConversation: false, thinkingEnabled: true,
+      conversation: {conversationId: 'conversation', conversationVersion: 3, turnId: 'turn'},
+      version: 3, activeAttemptId: null, budgetState: 'SETTLED', resultAvailable: true, partial: null, error: null,
+      acceptedAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+    },
+    result: {
+      invocationId, kind: 'GENERATION', result: {
+        value: {
+          resultId: 'answer', model: {providerId: 'qwen', modelId: 'qwen4-max', revision: null},
+          outputs: answer ? [{
+            messageId: 'partial-answer', role: 'ASSISTANT', content: [{text: answer}], toolCalls: [], toolCallId: null,
+          }] : [],
+          finishReason: 'LENGTH', complete: false, structuredOutput: null,
+          usage: {basis: 'PROVIDER_REPORTED', inputTokens: 5964, outputTokens: 512, totalTokens: 6476}, sources: [],
+        }
+      }
+    },
+  });
+  render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
+                            onUpdated={vi.fn()} onChooseModel={vi.fn()} onConfigurationRejected={vi.fn()}
+                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/>);
+  if (answer) {
+    await screen.findByText(answer);
+    expect(screen.queryByText('recovery.qwenThinkingOutputLimit')).not.toBeInTheDocument();
+  } else {
+    expect(await screen.findByText('recovery.qwenThinkingOutputLimit')).toHaveAttribute('role', 'status');
+  }
+});
+
 it('marks only a failed viewed candidate when a complete successful answer remains selected for context', async () => {
   const messages = (await import('@/locales/zh-CN/aiChat')).default;
   const uiT = (key: string) => messages[`app.aiChat.${key}` as keyof typeof messages] ?? key;

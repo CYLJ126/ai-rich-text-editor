@@ -698,6 +698,8 @@ export default function BusinessChatPanel({
         const invocation = id ? visibleViews[id] : undefined;
         const result = invocation?.result?.kind === 'GENERATION' ? invocation.result.result.value : null;
         const text = result ? result.outputs.map(messageText).join('\n\n') : invocation?.streamText ?? '';
+        const thinkingUsedOutputLimit = invocation?.status?.thinkingEnabled === true && result?.finishReason === 'LENGTH'
+          && result.model.providerId === 'qwen' && result.model.modelId === 'qwen4-max' && !text.trim();
         const answeredAt = invocation?.status?.acceptedAt;
         const detailsExpanded = !!expandedDetails[turn.turnId];
         const detailsLabel = detailsExpanded ? '收起执行详情' : '展开执行详情';
@@ -779,6 +781,9 @@ export default function BusinessChatPanel({
                 {waitingForReply && <Spin size="small"/>}
                 <Typography.Text>{!invocation?.status && chat.historyLoading ? '正在读取回复…' : waitingForReply ? '等待模型回复…' : '暂无可用回复'}</Typography.Text>
               </Flex>}
+              {thinkingUsedOutputLimit && <Typography.Paragraph type="warning" role="status">
+                {t('recovery.qwenThinkingOutputLimit')}
+              </Typography.Paragraph>}
             {!result && text && <Typography.Paragraph type="secondary"
                                                       className="ainew-muted">流式预览；最终结果以服务器记录为准。</Typography.Paragraph>}
               {invocation?.status?.state === 'UNKNOWN' && invocation.status.blocksConversation === false &&
