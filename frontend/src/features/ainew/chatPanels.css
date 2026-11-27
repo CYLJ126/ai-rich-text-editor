@@ -700,6 +700,52 @@
   box-shadow: -3px 4px 10px rgb(0 0 0 / 7%);
 }
 
+.ainew-composer.ant-flex[hidden] {
+  display: none;
+}
+
+.ainew-composer-collapsed {
+  position: absolute;
+  inset-block-end: 16px;
+  /* Match the right-side gap after accounting for the 6px message scrollbar. */
+  inset-inline-start: 18px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 96px);
+}
+
+.ainew-composer-collapse.ant-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.ainew-composer-expand.ainew-scroll-button.ant-btn {
+  position: relative;
+  inset: auto;
+  flex: none;
+}
+
+.ainew-composer-collapse.ant-btn {
+  position: absolute;
+  left: var(--ainew-composer-padding);
+  bottom: calc(var(--ainew-composer-padding) - 1.5px);
+}
+
+.ainew-composer-collapsed-indicator {
+  position: absolute;
+  top: 0;
+  left: 29px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #d48806;
+  pointer-events: none;
+}
+
 .ainew-composer-status {
   position: absolute;
   left: 0;
@@ -796,6 +842,7 @@
 .ainew-compose-actions {
   min-width: 0;
   flex-wrap: nowrap;
+  padding-left: 38px;
 }
 
 .ainew-history-control {
@@ -822,12 +869,12 @@
 }
 
 .ainew-composer:has(.ainew-material-add) .ainew-compose-actions {
-  padding-left: 38px;
+  padding-left: 70px;
 }
 
 .ainew-material-add.ant-btn {
   position: absolute;
-  left: var(--ainew-composer-padding);
+  left: calc(var(--ainew-composer-padding) + 32px);
   bottom: var(--ainew-composer-padding);
 }
 

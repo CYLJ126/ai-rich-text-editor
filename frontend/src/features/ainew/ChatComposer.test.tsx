@@ -9,6 +9,41 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it.each([false, true])('collapses and restores the composer with draft, controls and stop action in compact=%s', async compact => {
+  const stop = vi.fn();
+
+  function Example() {
+    const [value, setValue] = React.useState('保留的草稿');
+    return <div className="ainew-chat"><ChatComposer inputRef={null} value={value} onChange={setValue}
+                                                     blocked={false} busy={false} reason="需要处理的状态"
+                                                     onSend={vi.fn()} scrollActions={compact}
+                                                     beforeInput={<button>已引用文章</button>}
+                                                     controls={<button>助手配置</button>}
+                                                     stop={<button onClick={stop}>停止生成</button>}/></div>;
+  }
+
+  const view = render(<Example/>);
+  const input = screen.getByRole('textbox', {name: '输入问题'});
+  fireEvent.change(input, {target: {value: '更新后的草稿'}});
+  const collapse = screen.getByRole('button', {name: '收起输入区'});
+  expect(collapse.querySelector('.anticon-down')).toBeInTheDocument();
+  fireEvent.click(collapse);
+  expect(input).not.toBeVisible();
+  expect(screen.queryByRole('button', {name: '已引用文章'})).not.toBeInTheDocument();
+  const expand = screen.getByRole('button', {name: '展开输入区'});
+  expect(expand).toHaveClass('ainew-scroll-button');
+  expect(expand.querySelector('.anticon-up')).toBeInTheDocument();
+  expect(expand).toHaveAttribute('aria-description', '有待查看的提示：需要处理的状态');
+  expect(view.container.querySelector('.ainew-composer-collapsed-indicator')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '停止生成'}));
+  expect(stop).toHaveBeenCalledOnce();
+  fireEvent.click(expand);
+  expect(input).toBeVisible();
+  expect(input).toHaveValue('更新后的草稿');
+  expect(screen.getByRole('button', {name: '已引用文章'})).toBeVisible();
+  await waitFor(() => expect(input).toHaveFocus());
+});
+
 it('keeps the input height for one and two lines, then grows for a third', async () => {
   vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
     if (!(this instanceof HTMLTextAreaElement)) return 0;

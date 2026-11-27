@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Alert, Button, Checkbox, Flex, Input, Modal, Popover, Select, Typography} from 'antd';
-import {EllipsisOutlined, ExclamationCircleOutlined} from '@ant-design/icons';
+import {DownOutlined, EllipsisOutlined, ExclamationCircleOutlined, UpOutlined} from '@ant-design/icons';
 import {
   type ChatDefaultSettings,
   type ChatPreview,
@@ -164,11 +164,17 @@ export function ChatComposer({
   const container = useRef<HTMLDivElement>(null);
   const textAreaContainer = useRef<HTMLDivElement>(null);
   const statusContainer = useRef<HTMLDivElement>(null);
+  const expandButton = useRef<HTMLButtonElement>(null);
+  const [collapsed, setCollapsed] = useState(false);
   const [compact, setCompact] = useState(scrollActions);
   const [composerWidth, setComposerWidth] = useState<number>();
   const [maxInputHeight, setMaxInputHeight] = useState<number>();
   const [statusOpen, setStatusOpen] = useState(false);
   const statusDetailsId = React.useId();
+  const composerId = React.useId();
+  useEffect(() => {
+    if (collapsed) expandButton.current?.focus();
+  }, [collapsed]);
   useEffect(() => {
     const node = container.current;
     if (!node || typeof ResizeObserver === 'undefined') return;
@@ -213,7 +219,21 @@ export function ChatComposer({
     document.addEventListener('click', closeOutside, true);
     return () => document.removeEventListener('click', closeOutside, true);
   }, [statusOpen]);
-  return <Flex ref={container} vertical gap={8} className="ainew-composer">
+  return <>
+    {collapsed && <div className="ainew-composer-collapsed">
+      <Button ref={expandButton} shape="circle" className="ainew-scroll-button ainew-composer-expand"
+              aria-label="展开输入区"
+              title={messages.length ? `展开输入区 · ${messages[0]}` : '展开输入区'}
+              aria-description={messages.length ? `有待查看的提示：${messages[0]}` : undefined}
+              aria-expanded={false} aria-controls={composerId} icon={<UpOutlined style={{fontSize: 14}}/>}
+              onClick={() => {
+                setCollapsed(false);
+                requestAnimationFrame(() => textAreaContainer.current?.querySelector('textarea')?.focus());
+              }}/>
+      {messages.length > 0 && <span className="ainew-composer-collapsed-indicator" aria-hidden="true"/>}
+      {stop && <div className="ainew-composer-collapsed-stop">{stop}</div>}
+    </div>}
+    <Flex ref={container} id={composerId} hidden={collapsed} vertical gap={8} className="ainew-composer">
     {messages.length > 0 && <div ref={statusContainer} className="ainew-composer-status" onKeyDown={event => {
       if (event.key === 'Escape') setStatusOpen(false);
     }}>
@@ -256,6 +276,11 @@ export function ChatComposer({
                 disabled={blocked || !value.trim()} onClick={onSend}>Enter ↵</Button>}</div>}
     </div>
     <Flex align="center" gap={8} className="ainew-compose-actions">
+      <Button type="text" className="ainew-composer-collapse" aria-label="收起输入区" title="收起输入区"
+              aria-expanded aria-controls={composerId} icon={<DownOutlined/>} onClick={() => {
+        setStatusOpen(false);
+        setCollapsed(true);
+      }}/>
       {!hideExample && exampleAction}
       {historyControl}
       {compact ? <>
@@ -275,7 +300,7 @@ export function ChatComposer({
                 </svg>} loading={busy}
                 disabled={blocked || !value.trim()} onClick={onSend}/>}</div>}
     </Flex>
-  </Flex>;
+    </Flex></>;
 }
 
 export function TurnSelectors({state, defaults, disabled, directory, onToolsSettings, part = 'all'}: {
