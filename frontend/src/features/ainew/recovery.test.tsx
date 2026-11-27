@@ -136,6 +136,43 @@ afterEach(() => {
   Modal.destroyAll();
 });
 
+it.each([11, 20, 21])('loads the latest ten turns first and can load all earlier turns (%i total)', async total => {
+  const turns: api.ConversationTurnResponse[] = Array.from({length: total}, (_, index) => ({
+    turnId: `turn-${index + 1}`, conversationId: conversation.conversationId, sequence: index + 1,
+    parentTurnId: null, supersedesTurnId: null, selectedInvocationId: null, invocationIds: [], version: 1,
+    userMessage: {
+      messageId: `message-${index + 1}`,
+      role: 'USER',
+      content: [{text: `问题 ${index + 1}`}],
+      toolCalls: [],
+      toolCallId: null
+    },
+    createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+  }));
+  vi.mocked(api.queryTurnsOfConversation).mockImplementation(async query => ({
+    ...page(turns.slice((query.page.current - 1) * 10, query.page.current * 10)),
+    body: {
+      ...page().body,
+      records: turns.slice((query.page.current - 1) * 10, query.page.current * 10),
+      current: query.page.current,
+      total
+    },
+  }));
+  render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
+                            t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
+                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
+  expect(await screen.findByText(`问题 ${total - 9}`)).toBeInTheDocument();
+  expect(screen.getByText(`问题 ${total}`)).toBeInTheDocument();
+  expect(screen.queryByText(`问题 ${total - 10}`)).not.toBeInTheDocument();
+  while (screen.queryByRole('button', {name: '加载较早消息'})) {
+    const previousCalls = vi.mocked(api.queryTurnsOfConversation).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', {name: '加载较早消息'}));
+    await waitFor(() => expect(vi.mocked(api.queryTurnsOfConversation).mock.calls.length).toBeGreaterThan(previousCalls));
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+  }
+  for (let n = 1; n <= total; n++) expect(screen.getAllByText(`问题 ${n}`)).toHaveLength(1);
+});
+
 it.each([false, true])('shows examples only for a confirmed empty conversation, compact=%s', async compact => {
   let resolveFirst!: (value: ReturnType<typeof page<api.ConversationTurnResponse>>) => void;
   let resolveRefresh!: (value: ReturnType<typeof page<api.ConversationTurnResponse>>) => void;

@@ -813,13 +813,22 @@ export function useChatSession(
                 {signal},
               ), controller.signal)
             ).body;
-          let history = await query(requestedPage ?? 1);
+          const first = await query(requestedPage ?? 1);
+          let history = first;
           const lastPage = Math.max(
             1,
             Math.ceil(history.total / HISTORY_PAGE_SIZE),
           );
-          if (requestedPage === undefined && lastPage > 1)
+          if (requestedPage === undefined && lastPage > 1) {
             history = await query(lastPage);
+            if (history.records.length < HISTORY_PAGE_SIZE) {
+              const previous = lastPage === 2 ? first : await query(lastPage - 1);
+              history = {
+                ...history,
+                records: [...previous.records, ...history.records].slice(-HISTORY_PAGE_SIZE),
+              };
+            }
+          }
           if (controller.signal.aborted || !alive.current) return;
           if (revision !== historyRevision.current) continue;
           const ids = [...new Set([...history.records.flatMap((turn) => {
