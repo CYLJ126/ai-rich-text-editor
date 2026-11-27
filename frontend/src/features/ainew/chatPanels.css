@@ -147,6 +147,7 @@
   flex-direction: column;
   min-height: 0;
   flex: 1;
+  background: var(--ant-color-bg-layout, #f5f5f5);
 }
 
 .ainew-history-panel.ant-flex {
@@ -688,16 +689,18 @@
 .ainew-composer.ant-flex {
   position: relative;
   container-type: inline-size;
+  --ainew-composer-padding: 12px;
   margin: 8px 16px 12px;
-  padding: 12px;
+  padding: var(--ainew-composer-padding);
   border: 1px solid var(--ant-color-border);
   border-radius: 18px;
   background: var(--ant-color-bg-container);
-  box-shadow: 0 3px 12px rgb(0 0 0 / 4%);
+  box-shadow: -3px 4px 10px rgb(0 0 0 / 7%);
 }
 
 .ainew-composer:focus-within {
   border-color: #64bd89;
+  box-shadow: -2px 3px 7px rgb(100 189 137 / 30%);
 }
 
 .ainew-composer-text {
@@ -712,6 +715,7 @@
   background: transparent;
   resize: none;
   padding: 8px 12px 30px;
+  overflow-y: auto;
 }
 
 .ainew-composer-enter {
@@ -735,8 +739,17 @@
 
 .ainew-material-add.ant-btn {
   position: absolute;
-  left: 12px;
-  bottom: 12px;
+  left: var(--ainew-composer-padding);
+  bottom: var(--ainew-composer-padding);
+}
+
+.ainew-material-add .anticon {
+  font-size: 18px;
+}
+
+.ainew-material-add .anticon svg {
+  stroke: currentColor;
+  stroke-width: 32;
 }
 
 .ainew-compact-model {
@@ -757,16 +770,8 @@
   width: 100%;
 }
 
-.ainew-compact-primary .ant-select-selector {
-  background: #edf8f1 !important;
-}
-
 .ainew-compact-model .ant-select {
   width: 100%;
-}
-
-.ainew-compact-model .ant-select-selector {
-  background: #edf8f1 !important;
 }
 
 .ainew-compose-controls {
@@ -783,8 +788,16 @@
   max-width: 210px;
 }
 
-.ainew-compose-controls .ant-select-selector,
-.ainew-compose-overflow .ant-select-selector,
+.ainew-composer-choice.ant-select:not(.ant-select-disabled) {
+  --ant-select-background-color: #edf8f1 !important;
+}
+
+.ainew-composer-select.ant-select-focused:not(.ant-select-disabled) {
+  --ant-select-border-color: #64bd89 !important;
+  box-shadow: 0 0 0 2px rgb(100 189 137 / 15%);
+}
+
+.ainew-thinking-control.is-enabled:not(:disabled),
 .ainew-material-chip.ant-btn {
   background: #edf8f1 !important;
 }
@@ -799,8 +812,15 @@
 }
 
 .ainew-compose-send .ant-btn-primary:disabled {
-  background: var(--ant-color-fill);
+  background: #edf8f1;
   border-color: transparent;
+  color: #fff;
+}
+
+.ainew-send-icon {
+  display: block;
+  width: 19px;
+  height: 19px;
 }
 
 .ainew-compose-overflow {

@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Alert, Button, Flex, Input, Modal, Popover, Select, Typography} from 'antd';
-import {ArrowUpOutlined, EllipsisOutlined} from '@ant-design/icons';
+import {EllipsisOutlined} from '@ant-design/icons';
 import {
   type ChatDefaultSettings,
   type ChatPreview,
@@ -155,7 +155,9 @@ export function ChatComposer({
 }) {
   const composing = useRef(false);
   const container = useRef<HTMLDivElement>(null);
+  const textAreaContainer = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(scrollActions);
+  const [maxInputHeight, setMaxInputHeight] = useState<number>();
   useEffect(() => {
     const node = container.current;
     if (!node || typeof ResizeObserver === 'undefined') return;
@@ -163,13 +165,32 @@ export function ChatComposer({
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+  useEffect(() => {
+    const node = container.current;
+    const chat = node?.closest<HTMLElement>('.ainew-chat');
+    const textArea = textAreaContainer.current;
+    if (!node || !chat || !textArea || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      if (!chat.clientHeight) return;
+      const styles = getComputedStyle(node);
+      const margins = (parseFloat(styles.marginTop) || 0) + (parseFloat(styles.marginBottom) || 0);
+      const otherHeight = node.offsetHeight - textArea.offsetHeight + margins;
+      setMaxInputHeight(Math.max(48, Math.floor(chat.clientHeight * 0.4 - otherHeight)));
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(chat);
+    observer.observe(node);
+    update();
+    return () => observer.disconnect();
+  }, []);
   const feedback = (reason || !scrollActions)
     ? <Typography.Text type="secondary" className="ainew-muted" role="status">{reason}</Typography.Text> : null;
   return <Flex ref={container} vertical gap={8} className="ainew-composer">
     {beforeInput}
-    <div className="ainew-composer-text">
+    <div ref={textAreaContainer} className="ainew-composer-text">
     <Input.TextArea ref={inputRef} aria-label="输入问题" placeholder="输入问题，Enter 发送，Shift+Enter 换行"
-                    className="ainew-composer-input" autoSize={{minRows: 2, maxRows: 8}} maxLength={1_000_000}
+                    className="ainew-composer-input tiny-scrollbar" autoSize={{minRows: 1}}
+                    style={{maxHeight: maxInputHeight}} maxLength={1_000_000}
                     value={value} onChange={event => onChange(event.target.value)}
                     onCompositionStart={() => {
                       composing.current = true;
@@ -197,7 +218,10 @@ export function ChatComposer({
                   className={overflowActive ? 'ainew-overflow-active' : undefined} icon={<EllipsisOutlined/>}/>
         </Popover></> : <div className="ainew-compose-controls">{controls}{modelControl}{modelActions}</div>}
       {!scrollActions && <div className="ainew-compose-send">{stop || recovery ||
-        <Button aria-label="发送" type="primary" shape="circle" icon={<ArrowUpOutlined/>} loading={busy}
+        <Button aria-label="发送" type="primary" shape="circle"
+                icon={<svg className="ainew-send-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="currentColor" d="M3 3.6 21 12 3 20.4l2.3-7 9.1-1.4-9.1-1.4L3 3.6Z"/>
+                </svg>} loading={busy}
                 disabled={blocked || !value.trim()} onClick={onSend}/>}</div>}
     </Flex>
   </Flex>;
@@ -221,13 +245,17 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
   const tools = [...new Map([...draft.tools.values, ...directory.tools.map(toolBindingReference)]
     .map(ref => [referenceKey(ref), ref])).values()];
   return <>
-    {part !== 'tools' && <Select aria-label="助手使用方式" value={draft.assistant.mode} options={modes}
+    {part !== 'tools' && <Select
+      className={`ainew-composer-select${draft.assistant.mode !== 'NONE' && assistantRefs.length ? ' ainew-composer-choice' : ''}`}
+      aria-label="助手使用方式" value={draft.assistant.mode} options={modes}
             labelRender={() => <span title={selected(draft.assistant.mode, assistantRefs, directory.assistantName)}>助手 · {selected(draft.assistant.mode, assistantRefs, directory.assistantName)}</span>}
             onOpenChange={open => {
               if (open) directory.open();
             }} disabled={disabled}
                                  onChange={mode => patch({assistant: {mode, values: []}})}/>}
-    {part !== 'tools' && draft.assistant.mode === 'OVERRIDE' && <Select aria-label="本轮助手" placeholder="选择本轮助手"
+    {part !== 'tools' && draft.assistant.mode === 'OVERRIDE' &&
+      <Select className={`ainew-composer-select${draft.assistant.values.length ? ' ainew-composer-choice' : ''}`}
+              aria-label="本轮助手" placeholder="选择本轮助手"
                                                     value={draft.assistant.values[0] ? referenceKey(draft.assistant.values[0]) : undefined}
                                                     loading={directory.loading} disabled={disabled}
                                                     options={assistants.map(ref => ({
@@ -240,7 +268,9 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
                                                         values: assistants.filter(ref => referenceKey(ref) === value)
                                                       }
                                                     })}/>}
-    {part !== 'assistant' && <Select aria-label="工具使用方式" value={draft.tools.mode} options={modes}
+    {part !== 'assistant' && <Select
+      className={`ainew-composer-select${draft.tools.mode !== 'NONE' && toolRefs.length ? ' ainew-composer-choice' : ''}`}
+      aria-label="工具使用方式" value={draft.tools.mode} options={modes}
             labelRender={() => <span
               title={selected(draft.tools.mode, toolRefs, directory.toolName)}>工具 · {selected(draft.tools.mode, toolRefs, directory.toolName)}</span>}
             onOpenChange={open => {
@@ -248,7 +278,8 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
             }} disabled={disabled}
                                      onChange={mode => patch({tools: {mode, values: []}, toolSettings: undefined})}/>}
     {part !== 'assistant' && draft.tools.mode === 'OVERRIDE' &&
-      <Select mode="multiple" aria-label="本轮工具" placeholder="选择本轮工具"
+      <Select className={`ainew-composer-select${draft.tools.values.length ? ' ainew-composer-choice' : ''}`}
+              mode="multiple" aria-label="本轮工具" placeholder="选择本轮工具"
                                                 maxTagCount="responsive" value={draft.tools.values.map(referenceKey)}
                                                 loading={directory.loading} disabled={disabled}
                                                 options={tools.map(ref => ({

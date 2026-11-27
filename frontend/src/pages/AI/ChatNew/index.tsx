@@ -53,6 +53,7 @@ import {type ArticleAiLink, articleConversationOrigin} from '@/services/arte-art
 import ChatConfigurationForm, {type ConfigurationDraft} from '@/features/ainew/ChatConfigurationForm';
 import ChatConversationDefaults from '@/features/ainew/ChatConversationDefaults';
 import BusinessChatPanel, {type ChatInteractionState} from '@/features/ainew/BusinessChatPanel';
+import ChatArticlePicker from '@/features/ainew/ChatArticlePicker';
 import AssistantWorkspace from '@/features/ainew/AssistantWorkspace';
 import {useAssistantRead} from '@/features/ainew/assistantState';
 import {type AssistantSummary, getConversationAssistant} from '@/services/arte-ai/assistant';
@@ -806,7 +807,10 @@ function WorkspaceChat({
             onClick={() => conversations.selectedId && void conversations.select(conversations.selectedId)}>重试</Button>}/> : conversations.selected ?
             <BusinessChatPanel
               key={conversations.selected.conversationId} context={context} config={config}
-              presentation={{workArea: 'chat', publicSend, modelPlacement: 'composer'}}
+              presentation={{
+                workArea: 'chat', publicSend, modelPlacement: 'composer',
+                renderMaterialPicker: controls => <ChatArticlePicker {...controls} scope={context.scope}/>,
+              }}
               toolbarEnd={articleOrigin?.conversationId === selectedId &&
                 <Button type="link" title={articleOrigin.title} onClick={() => returnToArticle(articleOrigin)}>
                   <span className="truncate">返回文章 · {articleOrigin.title}</span>

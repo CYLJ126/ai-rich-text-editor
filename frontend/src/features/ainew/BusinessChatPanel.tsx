@@ -1016,7 +1016,8 @@ export default function BusinessChatPanel({
                                    disabled={!writable || !!currentChoices.rewriteSource}
                                    onToolsSettings={showToolSettings}/> : undefined}
                   overflowActive={effectiveTools.length > 0 || !!thinkingEffort}
-                  modelControl={<Select aria-label="当前发送模型" placeholder="选择模型"
+                  modelControl={<Select className={`ainew-composer-select${config ? ' ainew-composer-choice' : ''}`}
+                                        aria-label="当前发送模型" placeholder="选择模型"
                                         value={config ? modelOptionKey({
           binding: {
             type: 'binding',

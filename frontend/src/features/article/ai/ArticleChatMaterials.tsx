@@ -142,7 +142,7 @@ export default function ArticleChatMaterials({
         <Button size="small" disabled={disabled} onClick={() => onChange([])}>清除本轮资料</Button>}
                {error && <Alert type="warning" title={error}/>}
              </Flex>}>
-      <Button className="ainew-material-add" size="small" aria-label="添加资料" disabled={disabled}
+      <Button className="ainew-material-add" shape="circle" type="text" aria-label="添加资料" disabled={disabled}
               icon={<PlusOutlined/>}/>
     </Popover>
   </>;

@@ -129,6 +129,10 @@
   .article-ai-fill .ainew-composer {
     padding: 8px;
   }
+
+  .article-ai-fill .ainew-composer {
+    --ainew-composer-padding: 8px;
+  }
 }
 
 .article-ai-desktop-drawer.ant-drawer,
