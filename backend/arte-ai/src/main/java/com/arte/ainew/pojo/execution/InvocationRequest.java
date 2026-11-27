@@ -49,6 +49,8 @@ public record InvocationRequest<I extends CapabilityInput>(
         if (input instanceof GenerationRequest generation) {
             ContractChecks.require(generation.tools().isEmpty() || options.maxToolSteps() > 0,
                     "Tools are described but tool execution is disabled");
+            ContractChecks.require(generation.options().thinkingEffort() == null || generation.tools().isEmpty()
+                    || context.parentExecutionId() != null, "Thinking with tools requires a model step in a tool Run");
         }
         if (input instanceof RemoteApplicationRequest remote && remote.session() != null) {
             ContractChecks.require(remote.session().owner().equals(ExecutionOwners.from(context)),

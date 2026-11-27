@@ -30,9 +30,15 @@ public final class DeepSeekWire {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Message(String role, String content, @JsonProperty("tool_calls") List<ToolProposal> toolCalls,
-                          @JsonProperty("tool_call_id") String toolCallId) {
+                          @JsonProperty("tool_call_id") String toolCallId,
+                          @JsonProperty("reasoning_content") String reasoningContent) {
         public Message(String role, String content) {
-            this(role, content, null, null);
+            this(role, content, null, null, null);
+        }
+
+        @Override
+        public String toString() {
+            return "DeepSeekWire.Message[role=" + role + "]";
         }
     }
 

@@ -8,14 +8,12 @@ import com.arte.ainew.infrastructure.http.GenerationException;
 import com.arte.ainew.pojo.control.*;
 import com.arte.ainew.pojo.execution.GatewayCall;
 import com.arte.ainew.pojo.execution.Usage;
-import com.arte.ainew.pojo.generation.GenerationOptions;
-import com.arte.ainew.pojo.generation.GenerationRequest;
-import com.arte.ainew.pojo.generation.GenerationSignal;
-import com.arte.ainew.pojo.generation.ProviderContinuationRef;
+import com.arte.ainew.pojo.generation.*;
 import com.arte.ainew.pojo.thinking.ThinkingContracts;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
 import com.arte.ainew.spi.adapter.GenerationRoute;
 import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ainew.spi.persistence.ProviderContinuationStore;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -29,6 +27,7 @@ import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
  * 单次模型网关，复用控制面及适配端口；不重试、不推进 Invocation、Run 或预算，不执行业务工具。
@@ -43,9 +42,16 @@ public final class DefaultModelGateway implements ModelGateway {
     private final ConnectionManager connections;
     private final Map<ModelRouteKey, GenerationRoute<?, ?, ?>> routes;
     private final Clock clock;
+    private final Supplier<ProviderContinuationStore> continuationStore;
 
     public DefaultModelGateway(CapabilityCatalog capabilities, BindingManager bindings, ConnectionManager connections,
                                List<GenerationRoute<?, ?, ?>> registrations, Clock clock) {
+        this(capabilities, bindings, connections, registrations, clock, () -> null);
+    }
+
+    public DefaultModelGateway(CapabilityCatalog capabilities, BindingManager bindings, ConnectionManager connections,
+                               List<GenerationRoute<?, ?, ?>> registrations, Clock clock,
+                               Supplier<ProviderContinuationStore> continuationStore) {
         this.capabilities = capabilities;
         this.bindings = bindings;
         this.connections = connections;
@@ -58,6 +64,7 @@ public final class DefaultModelGateway implements ModelGateway {
         }
         this.routes = Map.copyOf(entries);
         this.clock = clock;
+        this.continuationStore = continuationStore;
     }
 
     @Override
@@ -134,18 +141,28 @@ public final class DefaultModelGateway implements ModelGateway {
                         return Flux.just(failure(call, GenerationException.beforeSend("UNSUPPORTED_GENERATION_FEATURE")));
                     }
                     var options = call.request().input().options();
+                    boolean combined = options.thinkingEffort() != null && tools != null;
                     if (options.thinkingEffort() != null && !supportsThinking(call.binding(), connection, options,
-                            tools != null || !call.request().input().tools().isEmpty())) {
+                            !combined && !call.request().input().tools().isEmpty())) {
                         return Flux.just(failure(call, GenerationException.beforeSend("UNSUPPORTED_THINKING_CONFIGURATION")));
                     }
-                    if (!fixedContinuations.isEmpty() && (tools == null || call.runtime().execution().parentExecutionId() == null
+                    if (!fixedContinuations.isEmpty() && (!combined
                             || fixedContinuations.stream().anyMatch(ref -> !ref.route().equals(route.key())))) {
                         return Flux.just(failure(call, GenerationException.beforeSend("PROVIDER_CONTINUATION_MISMATCH")));
                     }
-                    if (!fixedContinuations.isEmpty() && !route.provider().supportsContinuation(call.binding())) {
+                    if (!combined) return exchange(call, tools, Mono.just(List.of()), connection, route);
+                    if (call.runtime().execution().parentExecutionId() == null || call.request().input().action() != null
+                            || !route.provider().supportsContinuation(call.binding())) {
                         return Flux.just(failure(call, GenerationException.beforeSend("PROVIDER_CONTINUATION_NOT_SUPPORTED")));
                     }
-                    return exchange(call, tools, fixedContinuations, connection, route);
+                    var store = continuationStore.get();
+                    if (store == null)
+                        return Flux.just(failure(call, GenerationException.beforeSend("PROVIDER_CONTINUATION_STORAGE_UNAVAILABLE")));
+                    var materials = store.load(ProviderContinuationStore.Scope.from(call, connection), fixedContinuations)
+                            .switchIfEmpty(Mono.error(GenerationException.beforeSend("PROVIDER_CONTINUATION_MISSING")))
+                            .onErrorMap(error -> error instanceof GenerationException ? error
+                                    : GenerationException.beforeSend("PROVIDER_CONTINUATION_STORAGE_UNAVAILABLE"));
+                    return exchange(call, tools, materials, connection, route);
                 }));
     }
 
@@ -173,7 +190,7 @@ public final class DefaultModelGateway implements ModelGateway {
     }
 
     private <Q, S, H> Flux<GenerationSignal> exchange(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools,
-                                                      List<ProviderContinuationRef> continuations, ConnectionDefinition connection,
+                                                      Mono<List<ProviderContinuationMaterial>> continuations, ConnectionDefinition connection,
                                                       GenerationRoute<Q, S, H> route) {
         return Flux.defer(() -> {
             var interruption = new AtomicReference<Throwable>();
@@ -184,14 +201,15 @@ public final class DefaultModelGateway implements ModelGateway {
                 return Mono.just(Boolean.TRUE);
             });
             var runtime = route.runtime();
-            var frames = Flux.defer(() -> {
-                var request = route.provider().mapRequest(call, tools, continuations);
-                        return Flux.usingWhen(runtime.acquire(connection, call.runtime()),
-                                        lease -> route.protocol().exchange(request, lease, call), runtime::release,
-                                        (lease, error) -> runtime.release(lease), runtime::release)
-                                .contextWrite(values -> tools == null ? values.put(GatewayCall.class, call) : values.put(GatewayCall.class, call).put(ToolSetSnapshot.class, tools));
-                    }).takeUntilOther(stop).concatWith(Flux.defer(() -> interruption.get() == null
-                            ? Flux.empty() : Flux.error(interruption.get())));
+            var frames = continuations.flatMapMany(materials -> {
+                var request = route.provider().mapRequest(call, tools, materials);
+                return Flux.usingWhen(runtime.acquire(connection, call.runtime()),
+                                lease -> route.protocol().exchange(request, lease, call), runtime::release,
+                                (lease, error) -> runtime.release(lease), runtime::release)
+                        .contextWrite(values -> tools == null ? values.put(GatewayCall.class, call)
+                                : values.put(GatewayCall.class, call).put(ToolSetSnapshot.class, tools));
+            }).takeUntilOther(stop).concatWith(Flux.defer(() -> interruption.get() == null
+                    ? Flux.empty() : Flux.error(interruption.get())));
             return route.provider().mapStream(frames, call, tools);
         });
     }

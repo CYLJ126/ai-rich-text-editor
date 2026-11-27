@@ -3,6 +3,7 @@ package com.arte.ainew.pojo.generation;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ModelRouteKey;
+import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.core.pojo.reference.DefinitionRef;
 
 import java.io.Serializable;
@@ -23,5 +24,10 @@ public record ProviderContinuationRef(ModelRouteKey route, String invocationId, 
         ContractChecks.id(invocationId, "invocationId");
         ContractChecks.id(attemptId, "attemptId");
         Objects.requireNonNull(material, "material").requireType("provider-continuation");
+    }
+
+    public static ProviderContinuationRef of(ModelRouteKey route, String invocationId, String attemptId) {
+        return new ProviderContinuationRef(route, invocationId, attemptId, new DefinitionRef("provider-continuation",
+                CanonicalJson.key("provider-continuation-v1", invocationId, attemptId), "v1"));
     }
 }

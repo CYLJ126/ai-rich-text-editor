@@ -11,6 +11,7 @@ import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekWire;
 import com.arte.ainew.spi.adapter.GenerationRoute;
 import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
 import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ainew.spi.persistence.ProviderContinuationStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -119,12 +120,13 @@ public class NewAiGenerationConfiguration {
      * @param connections 当前连接定义的解析入口
      * @param routes 固定供应商、协议及运行时组合
      * @param clock 新 AI 层时钟，用于绝对期限控制
+     * @param continuations 内部续传存储，未装配时组合路径拒绝发送
      * @return 内部单次模型交互网关
      */
     @Bean("newAiModelGateway")
     ModelGateway modelGateway(CapabilityCatalog capabilities, BindingManager bindings, ConnectionManager connections,
                               List<GenerationRoute<?, ?, ?>> routes,
-                              @Qualifier("newAiClock") Clock clock) {
-        return new DefaultModelGateway(capabilities, bindings, connections, routes, clock);
+                              @Qualifier("newAiClock") Clock clock, ObjectProvider<ProviderContinuationStore> continuations) {
+        return new DefaultModelGateway(capabilities, bindings, connections, routes, clock, continuations::getIfAvailable);
     }
 }

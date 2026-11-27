@@ -860,3 +860,20 @@ create table arte_ai_thinking_snapshot
     workspace_snapshot longtext not null comment '有界思考展示快照，不含供应商续传材料',
     primary key (invocation_key, attempt_key)
 ) engine = InnoDB comment '思考内容独立展示快照表';
+
+create table arte_ai_provider_continuation
+(
+    material_key   char(64)    not null primary key comment '内部续传材料固定引用',
+    owner_key      char(64)    not null comment '租户、空间及执行主体归属哈希',
+    run_key        char(64)    not null comment '来源工具 Run ID 哈希',
+    invocation_key char(64)    not null comment '来源模型调用 ID 哈希',
+    attempt_key    char(64)    not null comment '来源模型执行 Attempt ID 哈希',
+    round_index    int         not null comment '来源模型轮次，从 0 开始',
+    expires_at     bigint      not null comment '原 Run 截止时间，UTC 毫秒',
+    message_digest char(64)    not null comment '与原助手消息配对的摘要',
+    key_id         varchar(64) not null comment 'SM4-GCM 密钥版本标识',
+    nonce          varbinary(12) not null comment 'SM4-GCM 随机 nonce',
+    ciphertext     mediumblob  not null comment '原始供应商续传材料密文及认证标签',
+    index          ix_ai_provider_continuation_expiry(expires_at,material_key),
+    index          ix_ai_provider_continuation_run(run_key,round_index)
+) engine = InnoDB comment '供应商原始续传材料，仅供同一受信工具 Run';

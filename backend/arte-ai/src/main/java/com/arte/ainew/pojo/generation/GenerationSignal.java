@@ -6,13 +6,14 @@ import com.arte.ainew.pojo.execution.Usage;
 import java.util.Objects;
 
 /**
- * 同一次订阅的增量与结束事实，不是平台耐久事件。零或多个 Delta 后必须有且仅有一个 Result 或 Failure。
+ * 同一次订阅的增量与结束事实，不是平台耐久事件。增量和内部附属信号之后必须有且仅有一个 Result 或 Failure。
  * 结束信号之后不得再发信号；普通 onComplete 缺少结束信号时视为中断。协议约束由适配实现验证。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/5 13:09 ✾
  */
-public sealed interface GenerationSignal permits GenerationSignal.Delta, GenerationSignal.ThinkingText, GenerationSignal.Result, GenerationSignal.Failure {
+public sealed interface GenerationSignal permits GenerationSignal.Delta, GenerationSignal.ThinkingText,
+        GenerationSignal.ContinuationCaptured, GenerationSignal.Result, GenerationSignal.Failure {
 
     record Delta(GenerationEvent event) implements GenerationSignal {
         public Delta {
@@ -28,6 +29,15 @@ public sealed interface GenerationSignal permits GenerationSignal.Delta, Generat
             if (Objects.requireNonNull(text, "text").isEmpty()) {
                 throw new IllegalArgumentException("Empty thinking fragment");
             }
+        }
+    }
+
+    /**
+     * 已完成模型轮次的内部续传材料，执行器在提交该轮终态前另行保存。
+     */
+    record ContinuationCaptured(ProviderContinuationMaterial material) implements GenerationSignal {
+        public ContinuationCaptured {
+            Objects.requireNonNull(material, "material");
         }
     }
 

@@ -35,7 +35,7 @@ public interface GenerationProviderAdapter<Q, S> extends ProviderAdapter<Generat
     }
 
     /**
-     * 该协议组合能否接收受信 Run 的续传引用。
+     * 该固定协议及模型组合能否回放由网关验证的原始材料。
      */
     default boolean supportsContinuation(ResolvedBinding binding) {
         return false;
@@ -56,7 +56,7 @@ public interface GenerationProviderAdapter<Q, S> extends ProviderAdapter<Generat
         return mapRequest(call);
     }
 
-    default Q mapRequest(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools, List<ProviderContinuationRef> continuations) {
+    default Q mapRequest(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools, List<ProviderContinuationMaterial> continuations) {
         if (!continuations.isEmpty()) throw new UnsupportedOperationException("Provider continuation is not supported");
         return mapRequest(call, tools);
     }

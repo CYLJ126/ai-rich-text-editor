@@ -83,11 +83,17 @@ public final class GenerationDispatcher {
     private final Clock clock;
     private final LiveTextNotifier liveTextNotifier;
     private ThinkingSnapshotStore thinkingSnapshots;
+    private ProviderContinuationStore providerContinuations;
     private ToolChatRunStore toolChats;
     private DispatchPreparationStore runDispatch;
 
     public GenerationDispatcher thinkingSnapshots(ThinkingSnapshotStore store) {
         this.thinkingSnapshots = Objects.requireNonNull(store);
+        return this;
+    }
+
+    public GenerationDispatcher providerContinuations(ProviderContinuationStore store) {
+        this.providerContinuations = Objects.requireNonNull(store);
         return this;
     }
 
@@ -477,6 +483,8 @@ public final class GenerationDispatcher {
         final AtomicBoolean completed = new AtomicBoolean();
         final StringBuilder text = new StringBuilder();
         ThinkingCapture thinking;
+        ProviderContinuationMaterial continuationMaterial;
+        String continuationFailure;
         Usage usage = Usage.unknown();
         GenerationSignal terminal;
         long batchNumber;
@@ -632,6 +640,10 @@ public final class GenerationDispatcher {
                             preview(delta.text());
                         } else if (signal instanceof GenerationSignal.ThinkingText delta) {
                             if (thinking != null) thinking.append(delta.text());
+                        } else if (signal instanceof GenerationSignal.ContinuationCaptured captured) {
+                            if (gatewayTerminal.get() || continuationMaterial != null)
+                                throw GenerationException.output("INVALID_PROVIDER_CONTINUATION");
+                            continuationMaterial = captured.material();
                         } else if (!(signal instanceof GenerationSignal.Delta)) {
                             liveTextEnded = true;
                             gatewayTerminal.set(true);
@@ -664,15 +676,49 @@ public final class GenerationDispatcher {
                         }
                         return Flux.just(failure(call.runtime().cancellation().isCancelled() ? "INVOCATION_CANCELLED" : "PROVIDER_FLOW_INTERRUPTED"));
                     });
-            var answer = GenerationOutputBatches.batch(signals.filter(signal -> !(signal instanceof GenerationSignal.ThinkingText)))
+            var answer = GenerationOutputBatches.batch(signals.filter(signal -> !(signal instanceof GenerationSignal.ThinkingText)
+                            && !(signal instanceof GenerationSignal.ContinuationCaptured)))
                     .concatMap(this::saveBatch, 1)
                     .then(Mono.defer(() -> Mono.just(terminal == null ? failure("MISSING_GENERATION_TERMINAL") : terminal)))
                     .timeout(Duration.between(clock.instant(), prepared.runtime().execution().deadline()).isNegative()
                             ? Duration.ofMillis(1) : Duration.between(clock.instant(), prepared.runtime().execution().deadline()).plusMillis(1))
                     .onErrorResume(TimeoutException.class, error -> Mono.just(failure("INVOCATION_TIMED_OUT")))
                     .onErrorResume(GenerationException.class, error -> Mono.just(new GenerationSignal.Failure(
-                            error.error(prepared.request().context().traceId()), usage, null)));
+                            error.error(prepared.request().context().traceId()), usage, null)))
+                    .flatMap(ending -> saveProviderContinuation(call, ending));
             return thinking == null ? answer : captureThinking(answer);
+        }
+
+        Mono<GenerationSignal> saveProviderContinuation(GatewayCall<GenerationRequest> call, GenerationSignal ending) {
+            var material = continuationMaterial;
+            continuationMaterial = null;
+            if (prepared.tools() == null || call.request().input().options().thinkingEffort() == null
+                    || !(ending instanceof GenerationSignal.Result result) || !result.result().complete())
+                return Mono.just(ending);
+            var model = result.result();
+            boolean awaitsTools = model.finishReason() == ModelResult.FinishReason.TOOL_CALLS;
+            if (material == null || model.outputs().size() != 1
+                    || !material.messageDigest().equals(CanonicalJson.digest(model.outputs().getFirst())))
+                return Mono.just(awaitsTools ? blockContinuation(model, "PROVIDER_CONTINUATION_MISSING") : ending);
+            var unavailable = Mono.<GenerationSignal>fromSupplier(() -> awaitsTools
+                    ? blockContinuation(model, "PROVIDER_CONTINUATION_STORAGE_UNAVAILABLE") : ending);
+            var remaining = Duration.between(clock.instant(), call.runtime().execution().deadline());
+            if (providerContinuations == null || remaining.isNegative() || remaining.isZero()) return unavailable;
+            var scope = ProviderContinuationStore.Scope.from(call, prepared.permit().connection());
+            return guarded(guard -> providerContinuations.save(guard, scope, material), 1).map(reference -> ending)
+                    .timeout(remaining, unavailable)
+                    .switchIfEmpty(unavailable)
+                    .onErrorResume(error -> awaitsTools && error instanceof GenerationException
+                            && "PROVIDER_CONTINUATION_LIMIT_EXCEEDED".equals(error.getMessage())
+                            ? Mono.fromSupplier(() -> blockContinuation(model, error.getMessage())) : unavailable);
+        }
+
+        private GenerationSignal blockContinuation(ModelResult model, String code) {
+            continuationFailure = code;
+            var outputs = model.outputs().stream().filter(message -> !message.content().isEmpty())
+                    .map(message -> new ChatMessage(message.messageId(), message.role(), message.content(), List.of(), null)).toList();
+            return new GenerationSignal.Result(new ModelResult(model.resultId(), model.model(), outputs, ModelResult.FinishReason.OTHER,
+                    false, model.structuredOutput(), model.usage(), model.sources()));
         }
 
         Mono<GenerationSignal> captureThinking(Mono<GenerationSignal> answer) {
@@ -836,7 +882,8 @@ public final class GenerationDispatcher {
                         error = null;
                     } else if (ending instanceof GenerationSignal.Result) {
                         state = Invocation.State.FAILED;
-                        error = new ExecutionError("MODEL_OUTPUT_INCOMPLETE", ExecutionError.Phase.OUTPUT, false,
+                        error = new ExecutionError(continuationFailure == null ? "MODEL_OUTPUT_INCOMPLETE" : continuationFailure,
+                                continuationFailure == null ? ExecutionError.Phase.OUTPUT : ExecutionError.Phase.PERSISTENCE, false,
                                 ExecutionError.SideEffect.CONFIRMED, ExecutionError.Certainty.KNOWN, prepared.request().context().traceId());
                         assert ref != null;
                         evidence = "model-result:" + ref.resultId();

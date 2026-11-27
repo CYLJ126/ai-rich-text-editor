@@ -1,6 +1,7 @@
 package com.arte.ainew.admission;
 
 import com.arte.ainew.application.gateway.DefaultModelGateway;
+import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.context.ExecutionContextFactory;
 import com.arte.ainew.context.ExecutionContextRequest;
@@ -15,12 +16,15 @@ import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.*;
 import com.arte.ainew.pojo.tool.ToolBindingResolution;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
+import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ConnectionRuntime;
 import com.arte.ainew.spi.adapter.GenerationRoute;
 import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
+import com.arte.ainew.spi.persistence.ProviderContinuationStore;
 import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.testing.TestAuthorizationResolver;
 import com.arte.ainew.testing.TestControlCatalog;
+import com.arte.core.pojo.value.StructuredValue;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -83,17 +87,74 @@ public class GenerationGatewayTest {
     }
 
     @Test
+    public void continuationIsValidatedBeforeBorrowingConnectionAndThenReplayedOverHttp() throws Exception {
+        try (var rig = new Rig(65536, 65536, true, false, 65536, false, true)) {
+            var base = rig.call();
+            var tools = toolSet(base);
+            var toolCall = new ToolCall("original-tool-call", tools.entries().getFirst().binding().tool().tool().definition(),
+                    new StructuredValue.ObjectValue(Map.of()));
+            var assistant = new ChatMessage("prior-assistant", ChatMessage.Role.ASSISTANT,
+                    List.of(new ChatMessage.Text("previous")), List.of(toolCall), null);
+            var toolResult = new ChatMessage("tool-result", ChatMessage.Role.TOOL,
+                    List.of(new ChatMessage.Text("tool response")), List.of(), toolCall.callId());
+            var requestInput = new GenerationRequest(List.of(base.request().input().messages().getFirst(), assistant, toolResult),
+                    new GenerationOptions(128, null, null, List.of(), "high"), tools.descriptions(), new GenerationRequest.TextOutput());
+            var original = base.request().context();
+            var child = new ExecutionContext(original.executionId(), original.traceId(), original.authorization(), original.deadline(),
+                    "fixed-run", original.budgetRef(), original.releaseRef(), original.idempotencyKey());
+            var request = new InvocationRequest<>(base.request().capability(), base.request().binding(), base.request().kind(), requestInput,
+                    new ExecutionOptions(child.deadline(), 1, 4096, 1, 1, Duration.ofSeconds(8)), child);
+            var call = new GatewayCall<>(request, base.binding(), base.attempt(), ExecutionRuntimeContext.start(child));
+            var reference = ProviderContinuationRef.of(rig.route.key(), "earlier-invocation", "earlier-attempt");
+            var scope = ProviderContinuationStore.Scope.from(call, rig.connection);
+            var raw = """
+                    {"role":"assistant","content":"previous","reasoning_content":"exact  reasoning",
+                     "tool_calls":[{"id":"original-tool-call","type":"function","function":{"name":"tool_0","arguments":"{ }"}}]}
+                    """;
+            var material = new ProviderContinuationMaterial(CanonicalJson.digest(assistant), raw.getBytes(StandardCharsets.UTF_8));
+            var loads = new AtomicInteger();
+            var store = new ProviderContinuationStore() {
+                public Mono<StoreOutcome<ProviderContinuationRef>> save(ExecutionCommands.Guard guard, Scope source, ProviderContinuationMaterial value) {
+                    return Mono.error(new AssertionError("Gateway must not write continuation material"));
+                }
+
+                public Mono<List<ProviderContinuationMaterial>> load(Scope target, List<ProviderContinuationRef> references) {
+                    assertEquals(scope, target);
+                    assertEquals(List.of(reference), references);
+                    return loads.getAndIncrement() == 0 ? Mono.error(GenerationException.beforeSend("PROVIDER_CONTINUATION_MISSING"))
+                            : Mono.just(List.of(material));
+                }
+            };
+            var gateway = new DefaultModelGateway(rig.catalog, rig.catalog, rig.catalog::resolveConnection,
+                    List.of(rig.route), Clock.systemUTC(), () -> store);
+            assertEquals(ExecutionError.SideEffect.NONE, failed(gateway.generate(call, tools, List.of(reference)).collectList().block(WAIT),
+                    "PROVIDER_CONTINUATION_MISSING").error().sideEffect());
+            assertEquals(0, rig.credentialReads.get());
+            assertEquals(0, rig.requests.get());
+            assertTrue(result(gateway.generate(call, tools, List.of(reference)).collectList().block(WAIT)).complete());
+            assertTrue(rig.requestBody.get().contains("\"reasoning_content\":\"exact  reasoning\""));
+            assertTrue(rig.requestBody.get().contains("\"arguments\":\"{ }\""));
+            assertEquals(2, loads.get());
+            assertEquals(1, rig.requests.get());
+        }
+    }
+
+    private static ToolSetSnapshot toolSet(GatewayCall<GenerationRequest> call) {
+        var fixture = com.arte.ainew.tool.discovery.LocalToolFixtures.fixture("text", "v1");
+        var owner = com.arte.ainew.common.execution.ExecutionOwners.from(call.request().context());
+        var empty = com.arte.ainew.tool.discovery.LocalToolFixtures.object();
+        var binding = new ToolBindingResolution(new com.arte.core.pojo.reference.DefinitionRef("binding", "selected", "p1-" + "1".repeat(64)),
+                new com.arte.core.pojo.reference.DefinitionRef("binding", "selected", "r1"), owner, fixture.revision(),
+                fixture.revision().tool().checksum(), empty, com.arte.ainew.serialization.ToolCatalogDigests.configuration(empty),
+                fixture.revision().tool().defaultPolicy(), Set.of(), Map.of());
+        return new ToolSetSnapshot(owner, List.of(new ToolSetSnapshot.Entry("tool_0", binding, binding.effectivePolicy(), fixture.schema())));
+    }
+
+    @Test
     public void explicitToolRoundUsesTheSameBoundedGatewayAndNeverFallsBackWithoutItsSnapshot() throws Exception {
         try (var rig = new Rig(65536, 65536, true)) {
             var base = rig.call();
-            var fixture = com.arte.ainew.tool.discovery.LocalToolFixtures.fixture("text", "v1");
-            var owner = com.arte.ainew.common.execution.ExecutionOwners.from(base.request().context());
-            var empty = com.arte.ainew.tool.discovery.LocalToolFixtures.object();
-            var binding = new ToolBindingResolution(new com.arte.core.pojo.reference.DefinitionRef("binding", "selected", "p1-" + "1".repeat(64)),
-                    new com.arte.core.pojo.reference.DefinitionRef("binding", "selected", "r1"), owner, fixture.revision(),
-                    fixture.revision().tool().checksum(), empty, com.arte.ainew.serialization.ToolCatalogDigests.configuration(empty),
-                    fixture.revision().tool().defaultPolicy(), Set.of(), Map.of());
-            var snapshot = new ToolSetSnapshot(owner, List.of(new ToolSetSnapshot.Entry("tool_0", binding, binding.effectivePolicy(), fixture.schema())));
+            var snapshot = toolSet(base);
             var input = new GenerationRequest(base.request().input().messages(), base.request().input().options(), snapshot.descriptions(), new GenerationRequest.TextOutput());
             var options = base.request().options();
             var request = new InvocationRequest<>(base.request().capability(), base.request().binding(), base.request().kind(), input,
@@ -104,7 +165,7 @@ public class GenerationGatewayTest {
             rig.reply.set(Reply.sse("data: {\"id\":\"chat-1\",\"model\":\"deepseek-actual\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"tool_0\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" + DONE));
             var result = result(rig.gateway.generate(call, snapshot).collectList().block(WAIT));
             assertTrue(result.complete());
-            assertEquals(fixture.revision().tool().definition(), result.outputs().getFirst().toolCalls().getFirst().tool());
+            assertEquals(snapshot.entries().getFirst().binding().tool().tool().definition(), result.outputs().getFirst().toolCalls().getFirst().tool());
             assertTrue(rig.requestBody.get().contains("\"tools\":[{\"type\":\"function\""));
             assertEquals(1, rig.requests.get());
             rig.reply.set(Reply.sse(success()));

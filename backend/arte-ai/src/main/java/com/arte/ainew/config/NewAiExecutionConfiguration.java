@@ -13,10 +13,7 @@ import com.arte.ainew.application.tool.discovery.StaticToolDiscovery;
 import com.arte.ainew.application.tool.execution.ToolDispatcher;
 import com.arte.ainew.application.tool.observation.ToolObservationService;
 import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.persistence.mybatis.JdbcThinkingSnapshotStore;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
-import com.arte.ainew.persistence.mybatis.MybatisToolObservationStore;
+import com.arte.ainew.persistence.mybatis.*;
 import com.arte.ainew.spi.assistant.AssistantContextAccess;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
@@ -52,7 +49,7 @@ import java.time.Clock;
  */
 @AutoConfiguration(after = {NewAiAdmissionConfiguration.class, NewAiGenerationConfiguration.class, NewAiToolExecutionConfiguration.class})
 @ConditionalOnProperty(prefix = "arte.ai-new-execution", name = "enabled", havingValue = "true")
-@EnableConfigurationProperties({NewAiExecutionProperties.class, NewAiEventProperties.class})
+@EnableConfigurationProperties({NewAiExecutionProperties.class, NewAiEventProperties.class, NewAiContinuationProperties.class})
 public class NewAiExecutionConfiguration {
 
     @Bean
@@ -82,6 +79,15 @@ public class NewAiExecutionConfiguration {
                 beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler);
     }
 
+    @Bean
+    @ConditionalOnProperty(prefix = "arte.ai-new-continuation", name = "enabled", havingValue = "true")
+    @ConditionalOnMissingBean(ProviderContinuationStore.class)
+    ProviderContinuationStore providerContinuationStore(NewAiProperties properties, ListableBeanFactory beans,
+                                                        ExecutionRecordCodec codec, NewAiContinuationProperties keys,
+                                                        @Qualifier("newAiThinkingScheduler") Scheduler scheduler) {
+        return new JdbcProviderContinuationStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler, keys);
+    }
+
     @Bean("newAiLiveTextNotifier")
     LiveTextNotifier liveTextNotifier() {
         return new LiveTextNotifier();
@@ -98,11 +104,13 @@ public class NewAiExecutionConfiguration {
                                     NewAiProperties admission, NewAiExecutionProperties execution, @Qualifier("newAiClock") Clock clock,
                                     LiveTextNotifier liveText, ObjectProvider<ToolChatRunStore> runs,
                                     ObjectProvider<DispatchPreparationStore> preparations, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
-                                    ThinkingSnapshotStore thinking) {
+                                    ThinkingSnapshotStore thinking, ObjectProvider<ProviderContinuationStore> continuations) {
         var legacy = attempts instanceof ExecutionAttemptStore.ReactiveDispatch ? null : executions.getObject();
         var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, legacy, events, outbox, snapshots, results,
                 budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups)
                 .executionAttempts(attempts).executionCompletions(completions).thinkingSnapshots(thinking);
+        var continuationStore = continuations.getIfAvailable();
+        if (continuationStore != null) dispatcher.providerContinuations(continuationStore);
         var store = runs.getIfAvailable();
         if (store != null) {
             dispatcher.toolChats(store);

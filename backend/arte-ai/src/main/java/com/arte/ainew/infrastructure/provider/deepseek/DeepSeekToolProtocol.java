@@ -104,7 +104,7 @@ final class DeepSeekToolProtocol {
                 }
             }
             result.add(new DeepSeekWire.Message(message.role().name().toLowerCase(Locale.ROOT),
-                    content.isEmpty() && !proposals.isEmpty() ? null : content, proposals.isEmpty() ? null : List.copyOf(proposals), message.toolCallId()));
+                    content.isEmpty() && !proposals.isEmpty() ? null : content, proposals.isEmpty() ? null : List.copyOf(proposals), message.toolCallId(), null));
         }
         if (!pending.isEmpty()) throw GenerationException.beforeSend("INVALID_TOOL_MESSAGE_PAIRING");
         return List.copyOf(result);

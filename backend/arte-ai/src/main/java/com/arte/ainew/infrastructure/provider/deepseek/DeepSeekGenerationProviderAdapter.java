@@ -3,6 +3,7 @@ package com.arte.ainew.infrastructure.provider.deepseek;
 import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.infrastructure.http.GenerationException;
+import com.arte.ainew.infrastructure.http.GenerationJson;
 import com.arte.ainew.infrastructure.http.SseFrame;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ResolvedBinding;
@@ -37,6 +38,7 @@ import java.util.concurrent.TimeoutException;
 @Slf4j
 public final class DeepSeekGenerationProviderAdapter implements GenerationProviderAdapter<DeepSeekWire.Request, SseFrame> {
 
+    private static final JsonMapper CONTINUATION_JSON = GenerationJson.mapper(ProviderContinuationMaterial.MAX_BYTES);
     private final List<CapabilityDescriptor> capabilities;
     private final boolean useBuiltInSchemas;
     private final JsonMapper json;
@@ -113,12 +115,23 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
     }
 
     @Override
+    public boolean supportsContinuation(ResolvedBinding binding) {
+        return thinking(binding) != null && supportsToolChat(binding.capability());
+    }
+
+    @Override
     public DeepSeekWire.Request mapRequest(GatewayCall<GenerationRequest> call) {
         return mapRequest(call, null);
     }
 
     @Override
     public DeepSeekWire.Request mapRequest(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools) {
+        return mapRequest(call, tools, List.of());
+    }
+
+    @Override
+    public DeepSeekWire.Request mapRequest(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools,
+                                           List<ProviderContinuationMaterial> continuations) {
         var input = call.request().input();
         if (!supports(call.binding().capability())
                 || !call.binding().capability().features().contains(CapabilityDescriptor.Feature.STREAMING)
@@ -129,14 +142,57 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
         var messages = toolProtocol.messages(input.messages());
         var options = input.options();
         String effort = options.thinkingEffort();
-        if (effort != null && (!supportsThinking(call.binding(), options, tools != null || !input.tools().isEmpty())
-                || input.action() != null || call.runtime().execution().parentExecutionId() != null)) {
+        boolean continuation = continuationCall(call, tools);
+        if (effort != null && (!supportsThinking(call.binding(), options, false) || input.action() != null
+                || (tools != null || call.runtime().execution().parentExecutionId() != null)
+                && (!continuation || !supportsContinuation(call.binding())))) {
             throw GenerationException.beforeSend("UNSUPPORTED_THINKING_CONFIGURATION");
         }
+        if (continuation) messages = replay(input.messages(), messages, continuations);
+        else if (!continuations.isEmpty()) throw GenerationException.beforeSend("PROVIDER_CONTINUATION_MISMATCH");
         return new DeepSeekWire.Request(messages, call.binding().remoteOperation(), options.maxOutputTokens(),
                 options.temperature(), options.topP(), options.stopSequences().isEmpty() ? null : options.stopSequences(),
                 true, new DeepSeekWire.StreamOptions(true), new DeepSeekWire.Thinking(effort == null ? "disabled" : "enabled"),
                 effort, toolProtocol.declarations());
+    }
+
+    private static boolean continuationCall(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools) {
+        return tools != null && call.runtime().execution().parentExecutionId() != null
+                && call.request().input().options().thinkingEffort() != null;
+    }
+
+    private List<DeepSeekWire.Message> replay(List<ChatMessage> history, List<DeepSeekWire.Message> mapped,
+                                              List<ProviderContinuationMaterial> materials) {
+        var ordered = materials.iterator();
+        var messages = new ArrayList<>(mapped);
+        for (int index = 0; index < history.size(); index++) {
+            var message = history.get(index);
+            if (message.role() != ChatMessage.Role.ASSISTANT) continue;
+            if (!ordered.hasNext()) throw GenerationException.beforeSend("PROVIDER_CONTINUATION_MISSING");
+            var material = ordered.next();
+            if (!material.messageDigest().equals(CanonicalJson.digest(message)))
+                throw GenerationException.beforeSend("PROVIDER_CONTINUATION_MISMATCH");
+            DeepSeekWire.Message original;
+            byte[] payload = material.payload();
+            try {
+                original = CONTINUATION_JSON.readValue(payload, DeepSeekWire.Message.class);
+            } catch (RuntimeException invalid) {
+                throw GenerationException.beforeSend("INVALID_PROVIDER_CONTINUATION");
+            } finally {
+                Arrays.fill(payload, (byte) 0);
+            }
+            if (original == null || !"assistant".equals(original.role()) || original.reasoningContent() == null
+                    || original.toolCallId() != null || original.toolCalls() != null && original.toolCalls().stream().anyMatch(Objects::isNull)) {
+                throw GenerationException.beforeSend("INVALID_PROVIDER_CONTINUATION");
+            }
+            var ids = original.toolCalls() == null ? List.of() : original.toolCalls().stream().map(DeepSeekWire.ToolProposal::id).toList();
+            if (!ids.equals(message.toolCalls().stream().map(ToolCall::callId).toList())) {
+                throw GenerationException.beforeSend("INVALID_PROVIDER_CONTINUATION");
+            }
+            messages.set(index, original);
+        }
+        if (ordered.hasNext()) throw GenerationException.beforeSend("PROVIDER_CONTINUATION_MISMATCH");
+        return List.copyOf(messages);
     }
 
     /**
@@ -148,6 +204,8 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
     }
 
     public ModelResult mapResult(SseFrame frame, GatewayCall<GenerationRequest> call, ToolSetSnapshot tools) {
+        if (continuationCall(call, tools))
+            throw GenerationException.beforeSend("PROVIDER_CONTINUATION_REQUIRES_STREAM");
         if (!(frame instanceof SseFrame.Data data)) {
             throw GenerationException.output("INVALID_PROVIDER_RESPONSE");
         }
@@ -168,7 +226,7 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
             return responses.takeUntil(frame -> frame instanceof SseFrame.Done).concatMap(frame -> {
                         if (frame instanceof SseFrame.Done) {
                             state.done = true;
-                            return Flux.just((GenerationSignal) new GenerationSignal.Result(state.result(true)));
+                            return Flux.fromIterable(state.end());
                         }
                         return Flux.fromIterable(state.accept(parse((SseFrame.Data) frame), true));
                     }, 1)
@@ -208,6 +266,7 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
     private final class State {
         private final GatewayCall<GenerationRequest> call;
         private final StringBuilder text = new StringBuilder();
+        private final StringBuilder reasoning;
         private final DeepSeekToolProtocol tools;
         private final TreeMap<Integer, Proposal> proposals = new TreeMap<>();
         private final Set<String> callIds = new HashSet<>();
@@ -218,9 +277,13 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
         private ModelResult.FinishReason finish;
         private Usage usage = Usage.unknown();
         private boolean done;
+        private boolean reasoningPresent;
+        private boolean reasoningExceeded;
+        private boolean contentPresent;
 
         State(GatewayCall<GenerationRequest> call, ToolSetSnapshot snapshot) {
             this.call = call;
+            reasoning = continuationCall(call, snapshot) ? new StringBuilder() : null;
             tools = new DeepSeekToolProtocol(call, snapshot);
             tools.messages(call.request().input().messages());
         }
@@ -255,12 +318,23 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
                     if (delta.role() != null && !delta.role().equals("assistant")) {
                         throw GenerationException.output("UNSUPPORTED_PROVIDER_OUTPUT");
                     }
-                    if (delta.reasoningContent() != null && !delta.reasoningContent().isEmpty()) {
+                    if (delta.reasoningContent() != null && (reasoning != null || !delta.reasoningContent().isEmpty())) {
                         if (call.request().input().options().thinkingEffort() == null || finish != null)
                             throw GenerationException.output("UNSUPPORTED_PROVIDER_OUTPUT");
                         consume(delta.reasoningContent());
-                        signals.add(new GenerationSignal.ThinkingText(delta.reasoningContent()));
+                        if (reasoning != null && !reasoningExceeded) {
+                            reasoningPresent = true;
+                            if ((long) reasoning.length() + delta.reasoningContent().length() > ProviderContinuationMaterial.MAX_BYTES) {
+                                reasoningExceeded = true;
+                                reasoning.setLength(0);
+                            } else {
+                                reasoning.append(delta.reasoningContent());
+                            }
+                        }
+                        if (!delta.reasoningContent().isEmpty())
+                            signals.add(new GenerationSignal.ThinkingText(delta.reasoningContent()));
                     }
+                    if (delta.content() != null) contentPresent = true;
                     if (delta.content() != null && !delta.content().isEmpty()) {
                         if (finish != null) {
                             throw GenerationException.output("OUTPUT_AFTER_FINISH");
@@ -278,7 +352,8 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
                             if (proposal == null) throw GenerationException.output("INVALID_TOOL_CALL");
                             int index = streaming && proposal.index() != null ? proposal.index() : streaming ? -1 : i;
                             if (!indices.add(index)) throw GenerationException.output("INVALID_TOOL_CALL_INDEX");
-                            signals.add(acceptProposal(index, proposal));
+                            var signal = acceptProposal(index, proposal);
+                            if (reasoning == null) signals.add(signal);
                         }
                     }
                 }
@@ -377,6 +452,34 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
             boolean function;
             long argumentBytes;
             final StringBuilder arguments = new StringBuilder();
+        }
+
+        List<GenerationSignal> end() {
+            var result = result(true);
+            var terminal = new GenerationSignal.Result(result);
+            if (reasoning == null || !result.complete()) return List.of(terminal);
+            if (reasoningExceeded || !reasoningPresent) return missingContinuation(terminal, reasoningExceeded
+                    ? "PROVIDER_CONTINUATION_LIMIT_EXCEEDED" : "PROVIDER_CONTINUATION_MISSING");
+            var originalCalls = proposals.isEmpty() ? null : proposals.values().stream().map(proposal ->
+                    new DeepSeekWire.ToolProposal(null, proposal.id, "function",
+                            new DeepSeekWire.Function(proposal.name, proposal.arguments.toString()))).toList();
+            var original = new DeepSeekWire.Message("assistant", contentPresent ? text.toString() : null, originalCalls, null,
+                    reasoning.toString());
+            byte[] payload = CONTINUATION_JSON.writeValueAsBytes(original);
+            try {
+                if (payload.length > ProviderContinuationMaterial.MAX_BYTES)
+                    return missingContinuation(terminal, "PROVIDER_CONTINUATION_LIMIT_EXCEEDED");
+                var material = new ProviderContinuationMaterial(CanonicalJson.digest(result.outputs().getFirst()), payload);
+                return List.of(new GenerationSignal.ContinuationCaptured(material), terminal);
+            } finally {
+                Arrays.fill(payload, (byte) 0);
+            }
+        }
+
+        private List<GenerationSignal> missingContinuation(GenerationSignal.Result terminal, String code) {
+            if (terminal.result().finishReason() == ModelResult.FinishReason.TOOL_CALLS)
+                throw GenerationException.output(code);
+            return List.of(terminal);
         }
 
         ModelResult result(boolean terminal) {
