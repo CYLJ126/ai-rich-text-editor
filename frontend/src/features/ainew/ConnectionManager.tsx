@@ -5,6 +5,7 @@ import {AiApiError} from '@/services/arte-ai/request';
 import {
   type ConnectionCommand,
   type ConnectionSettings,
+  connectionRouteKey,
   connectionSettingsSchema,
   type ConnectionView,
   executeConnectionCommand,
@@ -16,9 +17,10 @@ import MasterDetailLayout from '@/components/MasterDetailLayout';
 
 type Saved = { scope: { tenantId: string; workspaceId: string }; command: ConnectionCommand };
 type Props = { userId: string; onUnsafeChange?: (unsafe: boolean) => void; egressRevision?: number };
-const defaults: ConnectionSettings = {
+type ConnectionForm = Omit<ConnectionSettings, 'providerId' | 'protocol'> & { route: string };
+
+const defaults: Partial<ConnectionForm> = {
   id: '',
-  providerId: 'deepseek',
   endpoint: '',
   connectTimeoutSeconds: 5,
   responseTimeoutSeconds: 120,
@@ -45,7 +47,7 @@ function Manager({userId, onUnsafeChange, egressRevision}: Props) {
   const [selected, setSelected] = useState<string>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [form] = Form.useForm<ConnectionSettings>();
+  const [form] = Form.useForm<ConnectionForm>();
   const live = useRef(true);
   const reader = useRef<AbortController | null>(null);
   const unsafe = dirty || !!pending || blocked || saving;
@@ -112,7 +114,10 @@ function Manager({userId, onUnsafeChange, egressRevision}: Props) {
   useEffect(() => {
     live.current = true;
     const command = pendingRef.current?.request.command;
-    if (command?.kind === 'publish') form.setFieldsValue(command.request.settings);
+    if (command?.kind === 'publish') {
+      const {providerId, protocol, ...fields} = command.request.settings;
+      form.setFieldsValue({...fields, route: connectionRouteKey({providerId, protocol})});
+    }
     return () => {
       live.current = false;
       reader.current?.abort();
@@ -174,7 +179,7 @@ function Manager({userId, onUnsafeChange, egressRevision}: Props) {
     setSelected(JSON.stringify(connection.reference));
     form.setFieldsValue({
       id: connection.reference.id,
-      providerId: connection.providerId,
+      route: connectionRouteKey(connection),
       endpoint: connection.endpoint,
       connectTimeoutSeconds: connection.connectTimeoutSeconds,
       responseTimeoutSeconds: connection.responseTimeoutSeconds,
@@ -199,11 +204,12 @@ function Manager({userId, onUnsafeChange, egressRevision}: Props) {
         key: 'add',
         label: '创建连接新版本',
         icon: 'PlusOutlined',
-        disabled: disabled || dirty,
+        disabled: disabled || dirty || !view?.routes.length,
         onClick: () => {
           setSelected(undefined);
           setEditing(true);
           form.resetFields();
+          if (view?.routes.length === 1) form.setFieldValue('route', connectionRouteKey(view.routes[0]));
           setDirty(false);
           setNotice('');
         }
@@ -232,11 +238,8 @@ function Manager({userId, onUnsafeChange, egressRevision}: Props) {
           响应 {connection.responseTimeoutSeconds}s</Typography.Text>
       </Flex>
     }))}>
-    <Typography.Paragraph>
-      审核连接由平台配置管理员发布：<br/>
-      1. 第一批支持 DeepSeek 的 Chat Completions SSE 协议；<br/>
-      2. 连接不保存 API Key，模型草稿另行配置本人凭据并验证。
-    </Typography.Paragraph>
+    <Typography.Paragraph>审核连接由平台配置管理员发布。可选供应商和协议由服务端提供，模型草稿单独配置并验证凭据。</Typography.Paragraph>
+    {view && !view.routes.length && <Alert type="info" title="当前没有已登记的模型协议。"/>}
     {blocked &&
       <Alert type="warning" showIcon title="恢复记录无法可靠保存或读取，已阻止新操作；请保留本页并检查浏览器存储。"/>}
     {error && <Alert type="warning" showIcon title={error}/>}
@@ -252,9 +255,19 @@ function Manager({userId, onUnsafeChange, egressRevision}: Props) {
         <Typography.Paragraph
           type="secondary">相同连接标识保存为新版本；旧版本保留。此步骤只登记连接，不会向供应商发送请求。</Typography.Paragraph>
         <Form form={form} name="ai-connection-management" initialValues={defaults} layout="vertical"
-              disabled={disabled || (selected !== undefined && view.connections.find(c => JSON.stringify(c.reference) === selected)?.providerId !== 'deepseek')}
+              disabled={disabled || !view.routes.length}
               onValuesChange={() => setDirty(true)} onFinish={values => {
-          const result = connectionSettingsSchema.safeParse(values);
+          const {route: key, ...fields} = values;
+          const route = view.routes.find(candidate => connectionRouteKey(candidate) === key);
+          if (!route) {
+            setError('所选供应商与协议当前不可用，请重新选择。');
+            return;
+          }
+          const result = connectionSettingsSchema.safeParse({
+            ...fields,
+            providerId: route.providerId,
+            protocol: route.protocol
+          });
           if (!result.success) {
             setError('请填写有效的连接标识、基础地址和范围内的连接参数。');
             return;
@@ -263,12 +276,13 @@ function Manager({userId, onUnsafeChange, egressRevision}: Props) {
         }}>
           <Form.Item name="id" label="连接标识" rules={[{required: true, whitespace: true, max: 256}]}><Input
             aria-label="连接标识"/></Form.Item>
-          <Form.Item name="providerId" label="供应商"><Select aria-label="供应商" options={[{
-            value: 'deepseek',
-            label: 'DeepSeek'
-          }]}/></Form.Item>
+          <Form.Item name="route" label="供应商与协议" rules={[{required: true}]}><Select aria-label="供应商与协议"
+                                                                                          options={view.routes.map(route => ({
+                                                                                            value: connectionRouteKey(route),
+                                                                                            label: `${route.providerId} · ${route.protocol.id}@${route.protocol.version}`
+                                                                                          }))}/></Form.Item>
           <Form.Item name="endpoint" label="API 基础地址" rules={[{required: true, type: 'url'}]}><Input
-            aria-label="API 基础地址" placeholder="https://api.deepseek.com/v1" maxLength={2048}/></Form.Item>
+            aria-label="API 基础地址" placeholder="https://api.example.com/v1" maxLength={2048}/></Form.Item>
           <Flex gap={12} wrap>
             <Form.Item name="connectTimeoutSeconds" label="连接超时（秒）" rules={[{required: true}]}><InputNumber
               aria-label="连接超时（秒）" min={1} max={60} precision={0}/></Form.Item>

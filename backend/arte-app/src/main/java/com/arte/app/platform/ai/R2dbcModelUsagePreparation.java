@@ -5,18 +5,12 @@ import com.arte.ainew.pojo.budget.BudgetCommands.Account;
 import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.control.ControlConfiguration.Budget;
-import com.arte.ainew.pojo.model.ModelDrafts;
-import com.arte.ainew.pojo.model.ModelPublication;
-import com.arte.ainew.pojo.model.ModelPublications;
-import com.arte.ainew.pojo.model.ModelResource;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
-import com.arte.ainew.pojo.model.ModelUsageChecks;
-import com.arte.ainew.pojo.model.ModelUsagePreparation;
+import com.arte.ainew.pojo.model.*;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
-import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.core.application.access.DefaultRolePermissions;
@@ -29,12 +23,7 @@ import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceRef;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.ExecutionOwner;
-import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
@@ -50,19 +39,12 @@ import reactor.core.publisher.Mono;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Clock;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 
 import static com.arte.ainew.pojo.model.ModelUsageChecks.Check.evaluated;
 import static com.arte.ainew.pojo.model.ModelUsageChecks.Check.unavailable;
 import static com.arte.ainew.pojo.model.ModelUsageChecks.Condition.*;
-import static com.arte.core.constant.platform.PlatformActions.MODEL_READ;
-import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
+import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**
  * 在同一 R2DBC 事务中核验模型使用资格并读取或准备当前主体的兼容预算。
@@ -341,7 +323,7 @@ public final class R2dbcModelUsagePreparation {
 
     private String adapterBlocker(ModelPublication publication) {
         var gateway = gateways.getIfAvailable();
-        return gateway == null || !gateway.supportsTextChat(publication.binding(), publication.connection()) ? "ADAPTER_UNAVAILABLE" : null;
+        return gateway == null || !gateway.supportsModel(publication.binding(), publication.connection()) ? "ADAPTER_UNAVAILABLE" : null;
     }
 
     private Mono<String> executionPolicyBlocker(WorkspaceSnapshot snapshot, ConnectionDefinition template) {

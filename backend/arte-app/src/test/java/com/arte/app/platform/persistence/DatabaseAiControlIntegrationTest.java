@@ -164,6 +164,11 @@ class DatabaseAiControlIntegrationTest {
                 .withBean(ControlConfiguration.class, this::seed)
                 .withBean(RedissonClient.class, () -> mock(RedissonClient.class))
                 .withBean(ModelGateway.class, () -> new ModelGateway() {
+                    public List<com.arte.ainew.pojo.control.ModelRouteKey> routes() {
+                        return List.of(com.arte.ainew.pojo.control.ModelRouteKey.forConnection(seed().connections().getFirst(),
+                                CapabilityDescriptor.Kind.GENERATION));
+                    }
+
                     public boolean supportsTextChat(ResolvedBinding b, ConnectionDefinition c) {
                         return true;
                     }

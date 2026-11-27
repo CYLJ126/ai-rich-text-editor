@@ -384,7 +384,7 @@ public final class DefaultModelPublicationService implements ModelPublicationSer
         ModelPublication publication = models.findCurrentBinding(release.scope().tenantId(), release.binding())
                 .orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE)).publication();
         ModelGateway adapter = gateway.get();
-        return adapter == null || !adapter.supportsTextChat(publication.binding(), publication.connection())
+        return adapter == null || !adapter.supportsModel(publication.binding(), publication.connection())
                 ? "ADAPTER_UNAVAILABLE" : null;
     }
 

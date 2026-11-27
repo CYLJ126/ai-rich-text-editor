@@ -254,10 +254,16 @@ public class WorkspaceAiConfigurationController {
             @NotBlank String providerId, @NotNull java.net.URI endpoint,
             @Min(1) @Max(60) long connectTimeoutSeconds,
             @Min(1) @Max(900) long responseTimeoutSeconds,
-            @Min(1) @Max(33554432) int maxResponseBytes) implements StrictPlatformRequest {
+            @Min(1) @Max(33554432) int maxResponseBytes,
+            DefinitionRef protocol) implements StrictPlatformRequest {
+        public ConnectionFields(String id, String providerId, java.net.URI endpoint, long connectTimeoutSeconds,
+                                long responseTimeoutSeconds, int maxResponseBytes) {
+            this(id, providerId, endpoint, connectTimeoutSeconds, responseTimeoutSeconds, maxResponseBytes, null);
+        }
+
         DatabaseAiControlService.ConnectionSettings settings() {
             return new DatabaseAiControlService.ConnectionSettings(id, providerId, endpoint, connectTimeoutSeconds,
-                    responseTimeoutSeconds, maxResponseBytes);
+                    responseTimeoutSeconds, maxResponseBytes, protocol);
         }
     }
 
@@ -274,7 +280,8 @@ public class WorkspaceAiConfigurationController {
     @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
     public Mono<ResultContext<AiConnectionPayload.View>> connections(Authentication auth, Locale locale) {
         return reactiveConfig == null ? call(auth, locale, actor -> AiConnectionPayload.View.from(service.connectionCatalog(actor),
-                service.allowedConnectionOrigins())) : reactiveConfig.connections(auth).map(value -> AiConnectionPayload.View.from(value.getT1(), value.getT2()))
+                service.allowedConnectionOrigins(), service.generationRoutes())) : reactiveConfig.connections(auth)
+                .map(value -> AiConnectionPayload.View.from(value.getT1(), value.getT2(), reactiveConfig.generationRoutes()))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
@@ -287,7 +294,7 @@ public class WorkspaceAiConfigurationController {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         var settings = request.settings().settings();
         return reactiveConfig == null ? call(auth, locale, actor -> AiConnectionPayload.View.receipt(service.publishConnection(actor, meta,
-                request.expectedVersion(), settings), service.allowedConnectionOrigins()))
+                request.expectedVersion(), settings), service.allowedConnectionOrigins(), service.generationRoutes()))
                 : connectionReceipt(reactiveConfig.publishConnection(auth, meta, request.expectedVersion(), settings), locale);
     }
 
@@ -298,12 +305,13 @@ public class WorkspaceAiConfigurationController {
                                                                                          @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         return reactiveConfig == null ? call(auth, locale, actor -> AiConnectionPayload.View.receipt(service.setConnectionEnabled(actor, meta,
-                request.expectedVersion(), request.id(), request.enabled()), service.allowedConnectionOrigins()))
+                request.expectedVersion(), request.id(), request.enabled()), service.allowedConnectionOrigins(), service.generationRoutes()))
                 : connectionReceipt(reactiveConfig.setConnectionEnabled(auth, meta, request.expectedVersion(), request.id(), request.enabled()), locale);
     }
 
     private Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> connectionReceipt(Mono<CommandReceipt<CatalogView>> pending, Locale locale) {
-        return pending.flatMap(receipt -> reactiveConfig.connectionOrigins().map(origins -> AiConnectionPayload.View.receipt(receipt, origins)))
+        return pending.flatMap(receipt -> reactiveConfig.connectionOrigins()
+                        .map(origins -> AiConnectionPayload.View.receipt(receipt, origins, reactiveConfig.generationRoutes())))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 

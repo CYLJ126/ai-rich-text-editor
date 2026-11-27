@@ -14,6 +14,7 @@ import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.control.ExecutionTarget;
 import com.arte.ainew.pojo.control.ResolvedBinding;
+import com.arte.ainew.spi.adapter.GenerationRoute;
 import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.testing.TestAiConfiguration;
@@ -26,7 +27,6 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.datasource.AbstractDataSource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Mono;
 
 import javax.sql.DataSource;
@@ -156,8 +156,9 @@ public class GenerationAssemblyTest {
                 com.arte.ainew.testing.TestSources.install(context);
                 context.refresh();
                 assertEquals(names.size() + 1, context.getBeansOfType(HttpConnectionRuntime.class).size());
-                assertSame(context.getBean("newAiHttpConnectionRuntime"),
-                        ReflectionTestUtils.getField(context.getBean(ModelGateway.class), "runtime"));
+                var route = context.getBean("newAiDeepSeekGenerationRoute", GenerationRoute.class);
+                assertSame(context.getBean("newAiHttpConnectionRuntime"), route.runtime());
+                assertEquals(List.of(route.key()), context.getBean(ModelGateway.class).routes());
             }
         }
     }

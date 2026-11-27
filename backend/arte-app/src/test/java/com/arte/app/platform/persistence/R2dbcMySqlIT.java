@@ -59,6 +59,7 @@ import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.pojo.search.SearchSync;
 import com.arte.ainew.pojo.tool.*;
 import com.arte.ainew.serialization.*;
+import com.arte.ainew.spi.adapter.GenerationRoute;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.adapter.ToolOutcomeQueryAdapter;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
@@ -7309,7 +7310,7 @@ class R2dbcMySqlIT {
         var identities = new R2dbcRbacIdentityService(db, transactions, provider);
         var json = new PlatformJson();
         var control = new R2dbcModelDispatchControl(db, transactions, identities, json, Clock.systemUTC());
-        var gateway = org.mockito.Mockito.mock(ModelGateway.class);
+        var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         var store = new R2dbcModelDispatchEligibility(db, transactions, control, json, Clock.systemUTC(), true,
                 new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class));
         var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
@@ -8042,7 +8043,7 @@ class R2dbcMySqlIT {
         var selection = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelSelectionFields(ref.resourceId(), binding.definition());
         var updateRequest = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.UpdateRequest(scope, 1L, 0L, true, List.of(selection));
         var update = http.update(auth, updateRequest, RUN + "-ai-view-update", exchange, locale).map(result -> result.getData());
-        var gateway = org.mockito.Mockito.mock(ModelGateway.class);
+        var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         org.mockito.Mockito.when(gateway.supportsTextChat(binding, connection)).thenReturn(true);
         var gatewayBeans = new StaticListableBeanFactory(Map.of("gateway", gateway));
         var modelEligibility = new R2dbcModelDispatchEligibility(db, transactions,
@@ -8567,8 +8568,10 @@ class R2dbcMySqlIT {
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
-        var gateway = org.mockito.Mockito.mock(ModelGateway.class);
+        var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        org.mockito.Mockito.when(gateway.routes()).thenReturn(List.of(new com.arte.ainew.pojo.control.ModelRouteKey("deepseek",
+                ChatCompletionsSseProtocolAdapter.DEFINITION, CapabilityDescriptor.Kind.GENERATION)));
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null),
@@ -8581,7 +8584,7 @@ class R2dbcMySqlIT {
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         String id = RUN + "-published-connection";
         var settings = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionFields(id, "deepseek",
-                java.net.URI.create("https://example.com/v1"), 2, 20, 4096);
+                java.net.URI.create("https://example.com/v1"), 2, 20, 4096, ChatCompletionsSseProtocolAdapter.DEFINITION);
         try {
             grant(ACTOR, "user_to_operation", "aiConfiguration:manage").block(DEADLINE);
             var initial = http.catalog(auth, locale).block(DEADLINE).getData();
@@ -8604,6 +8607,8 @@ class R2dbcMySqlIT {
                                     var connection = first.value().connections().stream().filter(value -> value.reference().id().equals(id)).findFirst().orElseThrow();
                                     assertEquals(new DefinitionRef("connection", id, "db-v" + (version + 1)), connection.reference());
                                     assertEquals("ENABLED", connection.state());
+                                    assertEquals(ChatCompletionsSseProtocolAdapter.DEFINITION, connection.protocol());
+                                    assertEquals(gateway.routes(), first.value().routes());
                                     var planSettings = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanFields(
                                             RUN + "-reviewed-connection", connection.reference(), "fixture-model", 4096L, "CNY", "0.01234", "0.03", true, false, false);
                                     var revision = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanRequest(
@@ -8857,7 +8862,7 @@ class R2dbcMySqlIT {
         var visiblePlans = Set.of(plans.get(1), plans.get(2));
         var catalog = new AiControlData.Catalog(List.of(), List.of(), connections, List.of(configuredRate), List.of(), List.of(),
                 new AiControlData.Preset(false, List.of(), List.of()), Set.of(disabledRef.id()), plans);
-        var gateway = interfaceFixture(ModelGateway.class);
+        var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         var cipher = interfaceFixture(ModelCredentialCipher.class);
         org.mockito.Mockito.when(cipher.fingerprint(org.mockito.ArgumentMatchers.anyString()))
@@ -14428,9 +14433,9 @@ class R2dbcMySqlIT {
                 new com.arte.ainew.config.HttpRuntimeOptions(2, 4, 4, Duration.ofSeconds(10), 65536), clock,
                 new HttpEgressPolicy(() -> List.of(origin)))) {
             var json = com.arte.ainew.infrastructure.http.GenerationJson.mapper(65536);
-            var gateway = new DefaultModelGateway<>(capabilities, bindings, connectionCatalog, http,
+            var gateway = new DefaultModelGateway(capabilities, bindings, connectionCatalog, List.of(new GenerationRoute<>(
                     new DeepSeekGenerationProviderAdapter(List.of(call.binding().capability()), json),
-                    new ChatCompletionsSseProtocolAdapter<>(json, new com.arte.ainew.config.ChatCompletionsSseOptions(65536, 65536, null)), clock);
+                    new ChatCompletionsSseProtocolAdapter<>(json, new com.arte.ainew.config.ChatCompletionsSseOptions(65536, 65536, null)), http)), clock);
             var terminal = gateway.generate(call, tools).filter(signal -> !(signal instanceof GenerationSignal.Delta)).single()
                     .block(Duration.ofSeconds(40));
             if (terminal instanceof GenerationSignal.Failure failure) fail("DeepSeek gateway code " + failure.error().code());

@@ -3,12 +3,12 @@ package com.arte.ainew.spi.adapter;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.GatewayCall;
-import com.arte.ainew.pojo.generation.GenerationRequest;
-import com.arte.ainew.pojo.generation.GenerationSignal;
-import com.arte.ainew.pojo.generation.ModelResult;
+import com.arte.ainew.pojo.generation.*;
 import com.arte.ainew.pojo.thinking.ThinkingContracts;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
 import reactor.core.publisher.Flux;
+
+import java.util.List;
 
 /**
  * 生成供应商的流映射扩展
@@ -29,6 +29,18 @@ public interface GenerationProviderAdapter<Q, S> extends ProviderAdapter<Generat
         return null;
     }
 
+    default boolean supportsThinking(ResolvedBinding binding, GenerationOptions options, boolean usesTools) {
+        var capability = thinking(binding);
+        return capability != null && capability.allows(options, usesTools);
+    }
+
+    /**
+     * 该协议组合能否接收受信 Run 的续传引用。
+     */
+    default boolean supportsContinuation(ResolvedBinding binding) {
+        return false;
+    }
+
     /**
      * 工具协议须显式实现，纯文本适配器不因能力声明带有 TOOL_CALLS 而自动开放。
      */
@@ -42,6 +54,11 @@ public interface GenerationProviderAdapter<Q, S> extends ProviderAdapter<Generat
     default Q mapRequest(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools) {
         if (tools != null) throw new UnsupportedOperationException("Tool protocol is not supported");
         return mapRequest(call);
+    }
+
+    default Q mapRequest(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools, List<ProviderContinuationRef> continuations) {
+        if (!continuations.isEmpty()) throw new UnsupportedOperationException("Provider continuation is not supported");
+        return mapRequest(call, tools);
     }
 
     default Flux<GenerationSignal> mapStream(Flux<S> responses, GatewayCall<GenerationRequest> call,

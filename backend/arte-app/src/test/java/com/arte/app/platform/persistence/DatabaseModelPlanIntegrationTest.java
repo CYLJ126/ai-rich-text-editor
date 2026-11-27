@@ -218,7 +218,8 @@ class DatabaseModelPlanIntegrationTest {
             CatalogView approved = service.publishModelPlan(f.f.f.actor, f.f.meta("tools"), 1, tools).value();
             assertTrue(approved.catalog().reviewedPlans().getFirst().features().contains(com.arte.ainew.pojo.control.CapabilityDescriptor.Feature.TOOL_CALLS));
             assertTrue(AiModelPlanPayload.View.from(approved).plans().getFirst().toolCalls());
-            com.arte.ainew.spi.gateway.ModelGateway unsupported = org.mockito.Mockito.mock(com.arte.ainew.spi.gateway.ModelGateway.class);
+            com.arte.ainew.spi.gateway.ModelGateway unsupported = org.mockito.Mockito.mock(
+                    com.arte.ainew.spi.gateway.ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
             org.mockito.Mockito.when(unsupported.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
             org.springframework.beans.factory.support.StaticListableBeanFactory factory = new org.springframework.beans.factory.support.StaticListableBeanFactory(Map.of("gateway", unsupported));
             ReflectionTestUtils.setField(service, "modelGateways", factory.getBeanProvider(com.arte.ainew.spi.gateway.ModelGateway.class));
@@ -234,7 +235,7 @@ class DatabaseModelPlanIntegrationTest {
             var service = prepare(c);
             var provider = new com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter(
                     com.arte.ainew.infrastructure.http.GenerationJson.mapper(65536));
-            var gateway = org.mockito.Mockito.mock(com.arte.ainew.spi.gateway.ModelGateway.class);
+            var gateway = org.mockito.Mockito.mock(com.arte.ainew.spi.gateway.ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
             org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                     .thenAnswer(call -> provider.supports(((com.arte.ainew.pojo.control.ResolvedBinding) call.getArgument(0)).capability()));
             org.mockito.Mockito.when(gateway.thinking(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))

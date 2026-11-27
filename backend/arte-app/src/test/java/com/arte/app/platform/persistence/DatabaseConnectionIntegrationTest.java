@@ -286,6 +286,10 @@ class DatabaseConnectionIntegrationTest {
                         var body = mapper.readTree(saved.getResponseBody()).get("data");
                         assertEquals("db-v1", body.get("value").get("connections").get(0).get("reference").get("version").asString());
                         assertFalse(body.get("value").get("connections").get(0).has("credential"));
+                        var route = body.path("value").path("routes").get(0);
+                        assertEquals("deepseek", route.path("providerId").asString());
+                        assertEquals("v1", route.path("protocol").path("version").asString());
+                        assertEquals("GENERATION", route.path("kind").asString());
                         assertEquals(400, f.http(http, "publishConnection", request.replace("\"https://api.deepseek.com/v1\"", "null"), "no-endpoint", auth, online, true));
                         assertEquals(400, f.http(http, "publishConnection", request.replace("\"providerId\"", "\"token\":\"forbidden\",\"providerId\""), "secret", auth, online, true));
                         assertEquals(400, f.http(http, "publishConnection", request, null, auth, online, true));

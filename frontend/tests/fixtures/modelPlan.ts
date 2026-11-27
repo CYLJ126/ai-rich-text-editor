@@ -19,7 +19,13 @@ export const managedPlan: ManagedModelPlan = {
   rate: {type: 'rate', id: 'reviewed-new-model', version: 'v1'}, ...planCommand.settings
 };
 export const planConnections: ConnectionView = {
-  version: 1, initialized: true, allowedOrigins: ['https://api.deepseek.com'], connections: [{
+  version: 1, initialized: true, allowedOrigins: ['https://api.deepseek.com'],
+  routes: [{
+    providerId: 'deepseek',
+    protocol: {type: 'protocol', id: 'chat-completions-sse', version: 'v1'},
+    kind: 'GENERATION'
+  }],
+  connections: [{
     reference: planCommand.settings.connection,
     providerId: 'deepseek',
     protocol: {type: 'protocol', id: 'chat-completions-sse', version: 'v1'},

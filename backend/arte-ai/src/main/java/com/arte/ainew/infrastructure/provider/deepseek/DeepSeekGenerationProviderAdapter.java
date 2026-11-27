@@ -129,9 +129,8 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
         var messages = toolProtocol.messages(input.messages());
         var options = input.options();
         String effort = options.thinkingEffort();
-        if (effort != null && (thinking(call.binding()) == null || !THINKING.accepts(effort)
-                || options.maxOutputTokens() > THINKING.maxOutputTokens() || options.temperature() != null || options.topP() != null || tools != null
-                || !input.tools().isEmpty() || input.action() != null || call.runtime().execution().parentExecutionId() != null)) {
+        if (effort != null && (!supportsThinking(call.binding(), options, tools != null || !input.tools().isEmpty())
+                || input.action() != null || call.runtime().execution().parentExecutionId() != null)) {
             throw GenerationException.beforeSend("UNSUPPORTED_THINKING_CONFIGURATION");
         }
         return new DeepSeekWire.Request(messages, call.binding().remoteOperation(), options.maxOutputTokens(),

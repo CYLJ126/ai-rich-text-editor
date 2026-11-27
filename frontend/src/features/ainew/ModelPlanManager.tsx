@@ -2,7 +2,7 @@ import {useConfigurationDraft} from '@/features/configuration/ConfigurationBound
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Alert, Button, Card, Flex, Form, Input, InputNumber, Popconfirm, Select, Switch, Typography} from 'antd';
 import {AiApiError} from '@/services/arte-ai/request';
-import {type ConnectionView, getConnections} from '@/services/platform/connection';
+import {connectionRouteKey, type ConnectionView, getConnections} from '@/services/platform/connection';
 import {
   getModelPlans,
   type ManagedModelPlan,
@@ -60,8 +60,8 @@ function Manager({userId, onUnsafeChange, onOpenTemplate}: Props) {
     }
   });
 
-  const enabled = connections?.connections.filter(c => c.state === 'ENABLED' && c.providerId === 'deepseek'
-    && c.protocol.id === 'chat-completions-sse' && c.protocol.version === 'v1') ?? [];
+  const routeKeys = new Set(connections?.routes.map(connectionRouteKey));
+  const enabled = connections?.connections.filter(c => c.state === 'ENABLED' && routeKeys.has(connectionRouteKey(c))) ?? [];
   useEffect(() => {
     onUnsafeChange?.(unsafe);
   }, [unsafe, onUnsafeChange]);

@@ -4,9 +4,17 @@ import {AiApiError, type AiRequestOptions, postResult, requireIdempotencyKey} fr
 const id = z.string().min(1).max(256);
 const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const reference = (type: string) => z.object({type: z.literal(type), id, version: id});
+const protocolRef = reference('protocol').refine(value => value.version.toLowerCase() !== 'latest');
+const routeSchema = z.object({providerId: id, protocol: protocolRef, kind: z.literal('GENERATION')});
+
+export function connectionRouteKey(route: { providerId: string; protocol: { id: string; version: string } }): string {
+  return JSON.stringify([route.providerId, route.protocol.id, route.protocol.version]);
+}
+
 export const connectionSettingsSchema = z.object({
   id: id.trim().min(1).refine(value => !/[\x00-\x1f\x7f]/.test(value)),
-  providerId: z.literal('deepseek'),
+  providerId: id,
+  protocol: protocolRef,
   endpoint: z.string().trim().max(2048).refine(value => {
     try {
       const url = new URL(value);
@@ -20,7 +28,7 @@ export const connectionSettingsSchema = z.object({
   maxResponseBytes: z.number().int().min(1).max(32 * 1024 * 1024),
 }).strict();
 const connectionSchema = z.object({
-  reference: reference('connection'), providerId: id, protocol: reference('protocol'), endpoint: z.string(),
+  reference: reference('connection'), providerId: id, protocol: protocolRef, endpoint: z.string(),
   state: z.enum(['ENABLED', 'DISABLED']), connectTimeoutSeconds: z.number().positive(),
   responseTimeoutSeconds: z.number().positive(), maxResponseBytes: z.number().int().positive(),
 });
@@ -29,8 +37,10 @@ const viewSchema = z.object({
   initialized: z.boolean(),
   connections: z.array(connectionSchema).max(256),
   allowedOrigins: z.array(z.string()),
+  routes: z.array(routeSchema),
 }).refine(value => value.initialized === (value.version > 0))
-  .refine(value => new Set(value.connections.map(c => JSON.stringify(c.reference))).size === value.connections.length);
+  .refine(value => new Set(value.connections.map(c => JSON.stringify(c.reference))).size === value.connections.length)
+  .refine(value => new Set(value.routes.map(connectionRouteKey)).size === value.routes.length);
 
 export const connectionCommandSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -66,5 +76,12 @@ export async function executeConnectionCommand(command: ConnectionCommand, key: 
   }).safeParse(result.body.data);
   if (!parsed.success || parsed.data.value.version !== validated.request.expectedVersion + 1)
     throw new AiApiError(result.httpStatus, {code: 'INVALID_CONNECTION_RESPONSE'});
+  if (validated.kind === 'publish') {
+    const settings = validated.request.settings;
+    const published = parsed.data.value.connections.find(connection => connection.reference.id === settings.id
+      && connection.reference.version === `db-v${parsed.data.value.version}`);
+    if (!published || connectionRouteKey(published) !== connectionRouteKey(settings))
+      throw new AiApiError(result.httpStatus, {code: 'INVALID_CONNECTION_RESPONSE'});
+  }
   return parsed.data.value;
 }

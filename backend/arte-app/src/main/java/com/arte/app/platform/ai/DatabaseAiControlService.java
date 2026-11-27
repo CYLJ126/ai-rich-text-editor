@@ -7,7 +7,6 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionPrincipal;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.control.ControlDefinitionChecks;
-import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ainew.pojo.budget.BudgetCommands;
@@ -909,17 +908,41 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         return changeCatalog(actor, meta, 0, "ai:catalog:initialize", "empty-v1", old -> Catalog.empty());
     }
 
+    public List<ModelRouteKey> generationRoutes() {
+        return generationRoutes(modelGateways == null ? null : modelGateways.getIfAvailable());
+    }
+
+    static List<ModelRouteKey> generationRoutes(ModelGateway gateway) {
+        return gateway == null ? List.of() : gateway.routes().stream()
+                .filter(route -> route.kind() == CapabilityDescriptor.Kind.GENERATION).toList();
+    }
+
     public record ConnectionSettings(String id, String providerId, java.net.URI endpoint,
-                                     long connectTimeoutSeconds, long responseTimeoutSeconds, int maxResponseBytes) {
+                                     long connectTimeoutSeconds, long responseTimeoutSeconds, int maxResponseBytes,
+                                     DefinitionRef protocol) {
+        public ConnectionSettings(String id, String providerId, java.net.URI endpoint,
+                                  long connectTimeoutSeconds, long responseTimeoutSeconds, int maxResponseBytes) {
+            this(id, providerId, endpoint, connectTimeoutSeconds, responseTimeoutSeconds, maxResponseBytes, null);
+        }
+
         public ConnectionSettings {
             com.arte.core.utils.platform.PlatformChecks.id(id, "connectionId");
+            com.arte.ainew.common.validation.ContractChecks.id(providerId, "providerId");
+            if (protocol != null) protocol.requireType("protocol");
             if (endpoint == null || endpoint.toASCIIString().length() > 2048
-                    || !"deepseek".equals(providerId) || connectTimeoutSeconds < 1 || connectTimeoutSeconds > 60
-                    || responseTimeoutSeconds < 1 || responseTimeoutSeconds > 900)
-                throw new IllegalArgumentException("Unsupported provider or connection timeout");
-            // 第一批只开放程序已支持的供应商；不接收平台 SecretRef 或 API Key。
-            new ConnectionDefinition(new DefinitionRef("connection", id, "v1"), providerId,
-                    ChatCompletionsSseProtocolAdapter.DEFINITION, endpoint, null, ConnectionDefinition.State.ENABLED,
+                    || connectTimeoutSeconds < 1 || connectTimeoutSeconds > 60
+                    || responseTimeoutSeconds < 1 || responseTimeoutSeconds > 900
+                    || maxResponseBytes < 1 || maxResponseBytes > 32 * 1024 * 1024)
+                throw new IllegalArgumentException("Unsupported connection limits");
+        }
+
+        ConnectionDefinition define(long expected, List<ModelRouteKey> routes) {
+            var matches = routes.stream().filter(route -> route.providerId().equals(providerId)
+                    && (protocol == null || route.protocol().equals(protocol))).toList();
+            if (matches.size() != 1)
+                throw new IllegalArgumentException("Connection requires one registered generation protocol");
+            return new ConnectionDefinition(new DefinitionRef("connection", id, "db-v" + Math.incrementExact(expected)),
+                    providerId, matches.getFirst().protocol(), endpoint, null, ConnectionDefinition.State.ENABLED,
                     java.time.Duration.ofSeconds(connectTimeoutSeconds), java.time.Duration.ofSeconds(responseTimeoutSeconds), maxResponseBytes);
         }
     }
@@ -929,10 +952,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
             requireConnectionOrigin(settings.endpoint());
             var connections = new ArrayList<>(old.connections());
             // 全局目录修订号保证版本唯一；相同原键重放保留原引用，不再创建新版本。
-            connections.add(new ConnectionDefinition(new DefinitionRef("connection", settings.id(), "db-v" + Math.incrementExact(expected)),
-                    settings.providerId(), ChatCompletionsSseProtocolAdapter.DEFINITION, settings.endpoint(), null,
-                    ConnectionDefinition.State.ENABLED, java.time.Duration.ofSeconds(settings.connectTimeoutSeconds()),
-                    java.time.Duration.ofSeconds(settings.responseTimeoutSeconds()), settings.maxResponseBytes()));
+            connections.add(settings.define(expected, generationRoutes()));
             return new Catalog(old.capabilities(), old.bindings(), connections, old.rates(), old.legacyGrants(), old.legacyBudgets(),
                     old.defaults(), old.disabledConnections(), old.reviewedPlans());
         });
@@ -1055,9 +1075,8 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     static ConnectionDefinition reviewedConnection(Catalog catalog, ReviewedModelSettings settings) {
         ConnectionDefinition connection = catalog.connections().stream().filter(c -> c.definition().equals(settings.connection()))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown reviewed connection"));
-        if (catalog.disabledConnections().contains(connection.definition().id()) || connection.state() != ConnectionDefinition.State.ENABLED
-                || !"deepseek".equals(connection.providerId()) || !ChatCompletionsSseProtocolAdapter.DEFINITION.equals(connection.protocol())) {
-            throw new IllegalArgumentException("Reviewed connection is disabled or unsupported");
+        if (catalog.disabledConnections().contains(connection.definition().id()) || connection.state() != ConnectionDefinition.State.ENABLED) {
+            throw new IllegalArgumentException("Reviewed connection is disabled");
         }
         return connection;
     }
@@ -1096,9 +1115,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
                 settings.remoteModel(), settings.connection(), settings.remoteModel(), features, settings.contextWindowTokens(), rateRef,
                 publishedAt, subject, Math.incrementExact(expected));
         ResolvedBinding metadata = ReviewedModelPlanChecks.metadata(plan);
-        if (gateway == null || !gateway.supportsTextChat(metadata, connection)
-                || settings.toolCalls() && !gateway.supportsToolChat(metadata, connection)
-                || settings.thinking() && gateway.thinking(metadata, connection) == null) {
+        if (gateway == null || !gateway.supportsModel(metadata, connection)) {
             throw new IllegalArgumentException("Reviewed capabilities are not supported by the model adapter");
         }
         List<ReviewedModelPlan> plans = new ArrayList<>(old.reviewedPlans());

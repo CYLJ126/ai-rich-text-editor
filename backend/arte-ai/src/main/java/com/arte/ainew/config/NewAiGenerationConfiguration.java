@@ -8,6 +8,7 @@ import com.arte.ainew.application.gateway.DefaultModelGateway;
 import com.arte.ainew.infrastructure.http.*;
 import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
 import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekWire;
+import com.arte.ainew.spi.adapter.GenerationRoute;
 import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import org.springframework.beans.factory.ObjectProvider;
@@ -100,6 +101,13 @@ public class NewAiGenerationConfiguration {
         return new ChatCompletionsSseProtocolAdapter<>(GenerationJson.mapper(properties.protocolOptions().maxFrameBytes()), properties.protocolOptions());
     }
 
+    @Bean("newAiDeepSeekGenerationRoute")
+    GenerationRoute<DeepSeekWire.Request, SseFrame, HttpConnectionRuntime.Handle> deepSeekRoute(
+            @Qualifier("newAiHttpConnectionRuntime") HttpConnectionRuntime runtime,
+            DeepSeekGenerationProviderAdapter provider, ChatCompletionsSseProtocolAdapter<DeepSeekWire.Request> protocol) {
+        return new GenerationRoute<>(provider, protocol, runtime);
+    }
+
     /**
      * 单次文本模型网关，串联控制面校验、供应商映射、协议交换和连接资源管理。
      * <p>
@@ -109,17 +117,14 @@ public class NewAiGenerationConfiguration {
      * @param capabilities 固定能力与绑定目录，负责当前授权下的解析及请求校验
      * @param bindings 模型绑定解析入口
      * @param connections 当前连接定义的解析入口
-     * @param runtime 模型专用的受控 HTTP 连接运行时，与 HTTP／MCP 工具运行时隔离
-     * @param provider DeepSeek 请求及响应语义适配器
-     * @param protocol Chat Completions SSE 协议适配器
+     * @param routes 固定供应商、协议及运行时组合
      * @param clock 新 AI 层时钟，用于绝对期限控制
      * @return 内部单次模型交互网关
      */
     @Bean("newAiModelGateway")
     ModelGateway modelGateway(CapabilityCatalog capabilities, BindingManager bindings, ConnectionManager connections,
-                              @Qualifier("newAiHttpConnectionRuntime") HttpConnectionRuntime runtime,
-                              DeepSeekGenerationProviderAdapter provider, ChatCompletionsSseProtocolAdapter<DeepSeekWire.Request> protocol,
+                              List<GenerationRoute<?, ?, ?>> routes,
                               @Qualifier("newAiClock") Clock clock) {
-        return new DefaultModelGateway<>(capabilities, bindings, connections, runtime, provider, protocol, clock);
+        return new DefaultModelGateway(capabilities, bindings, connections, routes, clock);
     }
 }

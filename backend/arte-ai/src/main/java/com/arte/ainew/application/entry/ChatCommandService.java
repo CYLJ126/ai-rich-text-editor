@@ -430,13 +430,9 @@ public final class ChatCommandService {
                                     "toolLimits", settings.tools().isEmpty() ? null : intent.toolLimits(),
                                     "toolBudgets", settings.tools().isEmpty() ? java.util.Map.of() : intent.toolBudgetRefs(),
                                     "thinkingEffort", intent.generation().thinkingEffort(), "historyPolicy", "recent-v1"));
-                            if (intent.generation().thinkingEffort() != null) {
-                                var thinking = configured(gateways).thinking(entitlement.binding(), entitlement.connection());
-                                require(settings.tools().isEmpty() && thinking != null && thinking.accepts(intent.generation().thinkingEffort())
-                                                && intent.generation().maxOutputTokens() <= thinking.maxOutputTokens()
-                                                && intent.generation().temperature() == null && intent.generation().topP() == null,
-                                        AI_CHAT_SELECTION_NOT_SUPPORTED);
-                            }
+                            if (intent.generation().thinkingEffort() != null)
+                                require(settings.tools().isEmpty() && configured(gateways).supportsThinking(entitlement.binding(), entitlement.connection(),
+                                        intent.generation(), false), AI_CHAT_SELECTION_NOT_SUPPORTED);
                             if (settings.tools().isEmpty()) {
                                 require(!Boolean.TRUE.equals(intent.readOnlyTools()), AI_CHAT_SELECTION_NOT_SUPPORTED);
                                 require(configured(gateways).supportsTextChat(entitlement.binding(), entitlement.connection()), AI_UNSUPPORTED_CAPABILITY);

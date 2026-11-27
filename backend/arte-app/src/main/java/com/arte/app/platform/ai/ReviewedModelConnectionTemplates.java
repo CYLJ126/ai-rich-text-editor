@@ -1,6 +1,5 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.control.ControlConfiguration;
@@ -22,7 +21,7 @@ import java.util.function.Supplier;
 /**
  * 从当前数据库受信配置来源筛选个人模型可选择的连接模板。
  * <p>
- * 模板须已启用，采用受支持的 Chat Completions 协议及地址形式，并同时满足租户、空间的个人凭据、协议、供应商和目的地主机白名单。
+ * 模板须已启用，并同时满足租户、空间的个人凭据、协议、供应商和目的地主机白名单；模型方案另核对本地适配能力。
  * 另外复核部署级 HTTP origin 白名单；空政策名单不放行，必要政策缺失按权威不可用处理。
  * <p>
  * 模板沿用审核后的协议、目标地址和连接限制，但移除平台 SecretRef，防止用户借选择模板使用平台密钥。
@@ -59,7 +58,6 @@ public final class ReviewedModelConnectionTemplates implements ModelConnectionTe
     static List<ConnectionDefinition> available(List<ConnectionDefinition> connections, PolicyRules tenant, PolicyRules workspace, List<URI> origins) {
         return connections.stream()
                 .filter(c -> c.state() == ConnectionDefinition.State.ENABLED
-                        && c.protocol().equals(ChatCompletionsSseProtocolAdapter.DEFINITION)
                         && allowed(tenant, c) && allowed(workspace, c))
                 .filter(connection -> HttpEgressPolicy.allows(origins, connection.endpoint()))
                 .map(connectionDefinition -> new ConnectionDefinition(connectionDefinition.definition(),

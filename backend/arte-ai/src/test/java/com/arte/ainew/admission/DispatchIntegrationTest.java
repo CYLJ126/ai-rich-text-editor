@@ -30,6 +30,7 @@ import com.arte.ainew.pojo.entry.EntryRequests;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ainew.spi.adapter.GenerationRoute;
 import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
 import com.arte.ainew.testing.TestAiConfiguration;
@@ -112,7 +113,7 @@ public class DispatchIntegrationTest {
         final JdbcTemplate jdbc;
         final AdmissionFixture fixture;
         final HttpConnectionRuntime transport;
-        final DefaultModelGateway<?, ?, ?> gateway;
+        final DefaultModelGateway gateway;
         final AdmissionAuthorization authorization;
         final NewAiExecutionProperties settings;
         final DefaultInvocationCoordinator coordinator;
@@ -204,9 +205,9 @@ public class DispatchIntegrationTest {
             var generation = new com.arte.ainew.config.ChatCompletionsSseOptions(65536, 65536, null);
             ConnectionCredentialResolver credentials = (secret, context) -> Mono.just(new ConnectionCredentialResolver.BearerCredential("local-test-token"));
             transport = new HttpConnectionRuntime(fixture.catalog::resolveConnection, authorization, credentials, new com.arte.ainew.config.HttpRuntimeOptions(2, 4, 4, Duration.ofSeconds(2), 65536), clock, new com.arte.ainew.infrastructure.http.HttpEgressPolicy(() -> List.of(origin)));
-            gateway = new DefaultModelGateway<>(fixture.catalog, fixture.catalog, fixture.catalog::resolveConnection, transport,
+            gateway = new DefaultModelGateway(fixture.catalog, fixture.catalog, fixture.catalog::resolveConnection, List.of(new GenerationRoute<>(
                     new DeepSeekGenerationProviderAdapter(properties.capabilities(), GenerationJson.mapper(65536)),
-                    new ChatCompletionsSseProtocolAdapter<>(GenerationJson.mapper(65536), generation), clock);
+                    new ChatCompletionsSseProtocolAdapter<>(GenerationJson.mapper(65536), generation), transport)), clock);
             coordinator = coordinator(budgetFault());
             chat = new DefaultChatService(authorization, fixture.conversations, fixture.catalog, fixture.contexts, coordinator, clock, fixture.executions, fixture.executions, fixture.properties.deployment());
             control = new DefaultExecutionControl(authorization, fixture.executions, coordinator);

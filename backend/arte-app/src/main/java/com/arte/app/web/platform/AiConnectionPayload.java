@@ -1,6 +1,7 @@
 package com.arte.app.web.platform;
 
 import com.arte.ainew.pojo.control.ConnectionDefinition;
+import com.arte.ainew.pojo.control.ModelRouteKey;
 import com.arte.app.platform.ai.AiControlData.CatalogView;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -23,17 +24,22 @@ public final class AiConnectionPayload {
                              int maxResponseBytes) {
     }
 
-    public record View(long version, boolean initialized, List<Connection> connections, List<String> allowedOrigins) {
+    public record View(long version, boolean initialized, List<Connection> connections, List<String> allowedOrigins,
+                       List<ModelRouteKey> routes) {
         public static View from(CatalogView view, List<String> origins) {
+            return from(view, origins, List.of());
+        }
+
+        public static View from(CatalogView view, List<String> origins, List<ModelRouteKey> routes) {
             var catalog = view.catalog();
             return new View(view.version(), catalog != null, catalog == null ? List.of() : catalog.connections().stream()
                     .map(c -> new Connection(c.definition(), c.providerId(), c.protocol(), c.endpoint().toASCIIString(),
                             catalog.disabledConnections().contains(c.definition().id()) ? ConnectionDefinition.State.DISABLED.name() : c.state().name(),
-                            c.connectTimeout().toSeconds(), c.responseTimeout().toSeconds(), c.maxResponseBytes())).toList(), origins);
+                            c.connectTimeout().toSeconds(), c.responseTimeout().toSeconds(), c.maxResponseBytes())).toList(), origins, routes);
         }
 
-        public static CommandReceipt<View> receipt(CommandReceipt<CatalogView> value, List<String> origins) {
-            return new CommandReceipt<>(value.operationId(), value.status(), value.delivery(), from(value.value(), origins),
+        public static CommandReceipt<View> receipt(CommandReceipt<CatalogView> value, List<String> origins, List<ModelRouteKey> routes) {
+            return new CommandReceipt<>(value.operationId(), value.status(), value.delivery(), from(value.value(), origins, routes),
                     value.resultVersion(), value.acceptedAt(), value.completedAt());
         }
     }

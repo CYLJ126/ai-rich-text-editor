@@ -16,6 +16,7 @@ import com.arte.ainew.pojo.generation.*;
 import com.arte.ainew.pojo.tool.ToolBindingResolution;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
 import com.arte.ainew.spi.adapter.ConnectionRuntime;
+import com.arte.ainew.spi.adapter.GenerationRoute;
 import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
 import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.testing.TestAuthorizationResolver;
@@ -49,6 +50,37 @@ import static org.junit.jupiter.api.Assertions.*;
 public class GenerationGatewayTest {
 
     private static final Duration WAIT = Duration.ofSeconds(10);
+
+    @Test
+    public void registeredRouteRequiresExactProviderAndProtocolBeforeNetwork() throws Exception {
+        try (var rig = new Rig()) {
+            var call = rig.call();
+            assertEquals(List.of(rig.route.key()), rig.gateway.routes());
+            assertTrue(rig.gateway.supportsModel(call.binding(), rig.connection));
+            var protocolV2 = new com.arte.core.pojo.reference.DefinitionRef("protocol", rig.connection.protocol().id(), "v2");
+            var wrongProvider = changedRoute(rig.connection, "different-provider", rig.connection.protocol());
+            var wrongProtocol = changedRoute(rig.connection, rig.connection.providerId(), protocolV2);
+            for (var rejected : List.of(wrongProvider, wrongProtocol)) {
+                var gateway = new DefaultModelGateway(rig.catalog, rig.catalog, (ref, context) -> Mono.just(rejected),
+                        List.of(rig.route), Clock.systemUTC());
+                assertFalse(gateway.supportsModel(call.binding(), rejected));
+                var failure = failed(gateway.generate(call).collectList().block(WAIT), "PROVIDER_PROTOCOL_NOT_SUPPORTED");
+                assertEquals(ExecutionError.SideEffect.NONE, failure.error().sideEffect());
+            }
+            assertEquals(0, rig.requests.get());
+            assertEquals(0, rig.credentialReads.get());
+            assertEquals(0, rig.releases.get());
+            assertThrows(IllegalArgumentException.class, () -> new DefaultModelGateway(rig.catalog, rig.catalog,
+                    rig.catalog::resolveConnection, List.of(rig.route, rig.route), Clock.systemUTC()));
+        }
+    }
+
+    private static ConnectionDefinition changedRoute(ConnectionDefinition connection, String providerId,
+                                                     com.arte.core.pojo.reference.DefinitionRef protocol) {
+        return new ConnectionDefinition(connection.definition(), providerId, protocol, connection.endpoint(),
+                connection.credential(), connection.state(), connection.connectTimeout(), connection.responseTimeout(),
+                connection.maxResponseBytes());
+    }
 
     @Test
     public void explicitToolRoundUsesTheSameBoundedGatewayAndNeverFallsBackWithoutItsSnapshot() throws Exception {
@@ -156,7 +188,8 @@ public class GenerationGatewayTest {
         final ExecutionContextFactory factory;
         final HttpConnectionRuntime runtime;
         final ConnectionDefinition connection;
-        final DefaultModelGateway<DeepSeekWire.Request, SseFrame, HttpConnectionRuntime.Handle> gateway;
+        final GenerationRoute<DeepSeekWire.Request, SseFrame, HttpConnectionRuntime.Handle> route;
+        final DefaultModelGateway gateway;
 
         Rig() throws Exception {
             this(65536, 65536);
@@ -283,9 +316,10 @@ public class GenerationGatewayTest {
                     return runtime.invalidate(ref, context);
                 }
             };
-            gateway = new DefaultModelGateway<>(catalog, catalog, catalog::resolveConnection, tracking,
+            route = new GenerationRoute<>(
                     new DeepSeekGenerationProviderAdapter(properties.capabilities(), GenerationJson.mapper(frameLimit)),
-                    new ChatCompletionsSseProtocolAdapter<>(GenerationJson.mapper(frameLimit), generation), clock);
+                    new ChatCompletionsSseProtocolAdapter<>(GenerationJson.mapper(frameLimit), generation), tracking);
+            gateway = new DefaultModelGateway(catalog, catalog, catalog::resolveConnection, List.of(route), clock);
         }
 
         GatewayCall<GenerationRequest> call() {

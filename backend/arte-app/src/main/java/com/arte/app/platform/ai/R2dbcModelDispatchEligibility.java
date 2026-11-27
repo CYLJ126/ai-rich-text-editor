@@ -3,18 +3,10 @@ package com.arte.app.platform.ai;
 import com.arte.ainew.application.model.ReviewedModelPlanChecks;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.control.ResolvedBinding;
-import com.arte.ainew.pojo.model.ModelAccessCandidate;
-import com.arte.ainew.pojo.model.ModelAccessProof;
-import com.arte.ainew.pojo.model.ModelDrafts;
-import com.arte.ainew.pojo.model.ModelPublication;
-import com.arte.ainew.pojo.model.ModelPublications;
-import com.arte.ainew.pojo.model.ModelResource;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
-import com.arte.ainew.pojo.model.ModelSharingPolicy;
+import com.arte.ainew.pojo.model.*;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelAclAccess;
 import com.arte.app.platform.ai.R2dbcModelDispatchControl.LockedControl;
@@ -257,10 +249,11 @@ public final class R2dbcModelDispatchEligibility {
                 || model.ownership().workspaceId() == null && (sharing == null || !sharing.workspaceIds().contains(scope.workspaceId()))
                 || template.state() != ConnectionDefinition.State.ENABLED || control.catalog().disabledConnections().contains(template.definition().id())
                 || !ReviewedModelConnectionTemplates.templateDigest(template).equals(release.templateDigest())
-                || !ChatCompletionsSseProtocolAdapter.DEFINITION.equals(template.protocol())
+                || !template.protocol().equals(publication.connection().protocol())
+                || !template.providerId().equals(publication.connection().providerId())
                 || !snapshot.tenant().policy().rules().connectionRestrictions(template.protocol().id(), template.providerId(), template.endpoint().getHost()).isEmpty()
                 || !snapshot.policy().rules().connectionRestrictions(template.protocol().id(), template.providerId(), template.endpoint().getHost()).isEmpty()
-                || gateway == null || !gateway.supportsTextChat(publication.binding(), publication.connection())) {
+                || gateway == null || !gateway.supportsModel(publication.binding(), publication.connection())) {
             return Mono.error(rejected());
         }
         return acl.allows(model.descriptor(), snapshot, List.of(MODEL_USE))

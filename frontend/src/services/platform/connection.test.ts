@@ -6,14 +6,20 @@ vi.mock('@/services/arte-ai/request', async original => ({
   ...(await original<typeof import('@/services/arte-ai/request')>()), postResult: vi.fn(),
 }));
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
-const view = {version: 1, initialized: true, connections: [], allowedOrigins: ['https://api.deepseek.com']};
+const protocol = {type: 'protocol' as const, id: 'chat-completions-sse', version: 'v1'};
 const command: ConnectionCommand = {
   kind: 'publish', request: {
     expectedVersion: 0, settings: {
-      id: 'deepseek', providerId: 'deepseek', endpoint: 'https://api.deepseek.com/v1',
+      id: 'deepseek', providerId: 'deepseek', protocol, endpoint: 'https://api.deepseek.com/v1',
       connectTimeoutSeconds: 5, responseTimeoutSeconds: 120, maxResponseBytes: 1024,
     }
   }
+};
+const {id: connectionId, ...settings} = command.request.settings;
+const view = {
+  version: 1, initialized: true, allowedOrigins: ['https://api.deepseek.com'],
+  routes: [{providerId: 'deepseek', protocol, kind: 'GENERATION'}],
+  connections: [{...settings, reference: {type: 'connection', id: connectionId, version: 'db-v1'}, state: 'ENABLED'}]
 };
 const reply = (data: unknown) => ({httpStatus: 200, body: {success: true as const, code: '200', desc: 'OK', data}});
 beforeEach(() => vi.resetAllMocks());

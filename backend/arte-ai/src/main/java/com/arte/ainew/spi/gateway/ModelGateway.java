@@ -1,13 +1,19 @@
 package com.arte.ainew.spi.gateway;
 
+import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
+import com.arte.ainew.pojo.control.ModelRouteKey;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.GatewayCall;
+import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.GenerationSignal;
+import com.arte.ainew.pojo.generation.ProviderContinuationRef;
 import com.arte.ainew.pojo.thinking.ThinkingContracts;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
 import reactor.core.publisher.Flux;
+
+import java.util.List;
 
 /**
  * 模型网关服务
@@ -19,6 +25,23 @@ import reactor.core.publisher.Flux;
  * @since 2026/10/4 16:58 ✾
  **/
 public interface ModelGateway {
+
+    /**
+     * 本地装配目录仅公开路由元数据。
+     */
+    default List<ModelRouteKey> routes() {
+        return List.of();
+    }
+
+    /**
+     * 审核连接及计划使用同一套文本与已声明特性的能力判定。
+     */
+    default boolean supportsModel(ResolvedBinding binding, ConnectionDefinition connection) {
+        var features = binding.capability().features();
+        return supportsTextChat(binding, connection)
+                && (!features.contains(CapabilityDescriptor.Feature.TOOL_CALLS) || supportsToolChat(binding, connection))
+                && (!features.contains(CapabilityDescriptor.Feature.THINKING) || thinking(binding, connection) != null);
+    }
 
     /**
      * 本地元数据判断：该网关是否支持此绑定／连接的纯文本流式聊天。
@@ -43,6 +66,15 @@ public interface ModelGateway {
     }
 
     /**
+     * 预检与发送共享具体适配器的思考参数判定。
+     */
+    default boolean supportsThinking(ResolvedBinding binding, ConnectionDefinition connection, GenerationOptions options,
+                                     boolean usesTools) {
+        var capability = thinking(binding, connection);
+        return capability != null && capability.allows(options, usesTools);
+    }
+
+    /**
      * 每次订阅至多发送一次模型请求；同一流返回增量及最终 Result／Failure，不拆成两次远端调用。
      * 冷 Publisher，仅 Coordinator 订阅；不内部 subscribe、retry 或推进 Invocation 状态。
      * 遵守期限、取消与输出上限；无结束信号的流结束不能当成成功。
@@ -56,5 +88,15 @@ public interface ModelGateway {
     default Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools) {
         if (tools != null) return Flux.error(new UnsupportedOperationException("Tool protocol is not supported"));
         return generate(call);
+    }
+
+    /**
+     * 续传引用仅限可信 Run；未实现续传的适配器拒绝非空引用。
+     */
+    default Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools,
+                                            List<ProviderContinuationRef> continuations) {
+        if (!continuations.isEmpty())
+            return Flux.error(new UnsupportedOperationException("Provider continuation is not supported"));
+        return generate(call, tools);
     }
 }

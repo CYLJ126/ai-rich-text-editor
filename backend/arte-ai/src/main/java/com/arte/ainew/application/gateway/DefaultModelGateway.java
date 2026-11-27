@@ -3,25 +3,29 @@ package com.arte.ainew.application.gateway;
 import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.api.control.CapabilityCatalog;
 import com.arte.ainew.api.control.ConnectionManager;
+import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.infrastructure.http.GenerationException;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.control.ExecutionTarget;
-import com.arte.ainew.pojo.control.ResolvedBinding;
+import com.arte.ainew.pojo.control.*;
 import com.arte.ainew.pojo.execution.GatewayCall;
+import com.arte.ainew.pojo.execution.Usage;
+import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.GenerationSignal;
+import com.arte.ainew.pojo.generation.ProviderContinuationRef;
 import com.arte.ainew.pojo.thinking.ThinkingContracts;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
-import com.arte.ainew.spi.adapter.ConnectionRuntime;
-import com.arte.ainew.spi.adapter.GenerationProviderAdapter;
-import com.arte.ainew.spi.adapter.ProtocolAdapter;
+import com.arte.ainew.spi.adapter.GenerationRoute;
 import com.arte.ainew.spi.gateway.ModelGateway;
+import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -32,49 +36,76 @@ import java.util.concurrent.atomic.AtomicReference;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/6 14:01 ✾
  */
-public final class DefaultModelGateway<Q, S, H> implements ModelGateway {
+public final class DefaultModelGateway implements ModelGateway {
 
     private final CapabilityCatalog capabilities;
     private final BindingManager bindings;
     private final ConnectionManager connections;
-    private final ConnectionRuntime<H> runtime;
-    private final GenerationProviderAdapter<Q, S> provider;
-    private final ProtocolAdapter<Q, S, H> protocol;
+    private final Map<ModelRouteKey, GenerationRoute<?, ?, ?>> routes;
     private final Clock clock;
 
     public DefaultModelGateway(CapabilityCatalog capabilities, BindingManager bindings, ConnectionManager connections,
-                               ConnectionRuntime<H> runtime,
-                               GenerationProviderAdapter<Q, S> provider,
-                               ProtocolAdapter<Q, S, H> protocol, Clock clock) {
+                               List<GenerationRoute<?, ?, ?>> registrations, Clock clock) {
         this.capabilities = capabilities;
         this.bindings = bindings;
         this.connections = connections;
-        this.runtime = runtime;
-        this.provider = provider;
-        this.protocol = protocol;
+        var entries = new LinkedHashMap<ModelRouteKey, GenerationRoute<?, ?, ?>>();
+        for (var registration : registrations) {
+            var key = registration.key();
+            if (entries.putIfAbsent(key, registration) != null) {
+                throw new IllegalArgumentException("Duplicate model route: " + key);
+            }
+        }
+        this.routes = Map.copyOf(entries);
         this.clock = clock;
     }
 
     @Override
+    public List<ModelRouteKey> routes() {
+        return routes.keySet().stream().sorted(Comparator.comparing(ModelRouteKey::providerId)
+                .thenComparing(key -> key.protocol().id()).thenComparing(key -> key.protocol().version())).toList();
+    }
+
+    private GenerationRoute<?, ?, ?> route(ResolvedBinding binding, ConnectionDefinition connection) {
+        if (!(binding.target() instanceof ExecutionTarget.Remote remote) || !remote.connection().equals(connection.definition())
+                || connection.state() != ConnectionDefinition.State.ENABLED) return null;
+        return routes.get(ModelRouteKey.forConnection(connection, binding.capability().kind()));
+    }
+
+    private GenerationRoute<?, ?, ?> textRoute(ResolvedBinding binding, ConnectionDefinition connection) {
+        var route = route(binding, connection);
+        var capability = binding.capability();
+        return route != null && route.provider().supports(capability)
+                && capability.availability() == CapabilityDescriptor.Availability.EXECUTABLE
+                && capability.features().contains(CapabilityDescriptor.Feature.TEXT_INPUT)
+                && capability.features().contains(CapabilityDescriptor.Feature.STREAMING) ? route : null;
+    }
+
+    @Override
     public boolean supportsTextChat(ResolvedBinding binding, ConnectionDefinition connection) {
-        return binding.target() instanceof ExecutionTarget.Remote remote
-                && remote.connection().equals(connection.definition())
-                && provider.providerId().equals(connection.providerId()) && protocol.definition().equals(connection.protocol())
-                && provider.kind() == CapabilityDescriptor.Kind.GENERATION && provider.supports(binding.capability())
-                && binding.capability().features().contains(CapabilityDescriptor.Feature.TEXT_INPUT)
-                && binding.capability().features().contains(CapabilityDescriptor.Feature.STREAMING);
+        return textRoute(binding, connection) != null;
     }
 
     @Override
     public ThinkingContracts.Capability thinking(ResolvedBinding binding, ConnectionDefinition connection) {
-        return supportsTextChat(binding, connection) ? provider.thinking(binding) : null;
+        var route = textRoute(binding, connection);
+        return route != null && binding.capability().features().contains(CapabilityDescriptor.Feature.THINKING)
+                ? route.provider().thinking(binding) : null;
+    }
+
+    @Override
+    public boolean supportsThinking(ResolvedBinding binding, ConnectionDefinition connection, GenerationOptions options, boolean usesTools) {
+        var route = textRoute(binding, connection);
+        return route != null && binding.capability().features().contains(CapabilityDescriptor.Feature.THINKING)
+                && route.provider().supportsThinking(binding, options, usesTools);
     }
 
     @Override
     public boolean supportsToolChat(ResolvedBinding binding, ConnectionDefinition connection) {
-        return supportsTextChat(binding, connection)
+        var route = textRoute(binding, connection);
+        return route != null
                 && binding.capability().features().contains(CapabilityDescriptor.Feature.TOOL_CALLS)
-                && provider.supportsToolChat(binding.capability());
+                && route.provider().supportsToolChat(binding.capability());
     }
 
     @Override
@@ -84,6 +115,66 @@ public final class DefaultModelGateway<Q, S, H> implements ModelGateway {
 
     @Override
     public Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools) {
+        return generate(call, tools, List.of());
+    }
+
+    @Override
+    public Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools,
+                                           List<ProviderContinuationRef> continuations) {
+        var fixedContinuations = List.copyOf(continuations);
+        return Flux.defer(() -> Mono.firstWithSignal(stopSignal(call).cast(ConnectionDefinition.class), resolve(call))
+                .materialize().flatMapMany(resolution -> {
+                    if (!resolution.isOnNext()) return Flux.just(failure(call, resolution.getThrowable()));
+                    var connection = resolution.get();
+                    var route = route(call.binding(), connection);
+                    if (route == null)
+                        return Flux.just(failure(call, GenerationException.beforeSend("PROVIDER_PROTOCOL_NOT_SUPPORTED")));
+                    if (!supportsTextChat(call.binding(), connection)
+                            || tools != null && !supportsToolChat(call.binding(), connection)) {
+                        return Flux.just(failure(call, GenerationException.beforeSend("UNSUPPORTED_GENERATION_FEATURE")));
+                    }
+                    var options = call.request().input().options();
+                    if (options.thinkingEffort() != null && !supportsThinking(call.binding(), connection, options,
+                            tools != null || !call.request().input().tools().isEmpty())) {
+                        return Flux.just(failure(call, GenerationException.beforeSend("UNSUPPORTED_THINKING_CONFIGURATION")));
+                    }
+                    if (!fixedContinuations.isEmpty() && (tools == null || call.runtime().execution().parentExecutionId() == null
+                            || fixedContinuations.stream().anyMatch(ref -> !ref.route().equals(route.key())))) {
+                        return Flux.just(failure(call, GenerationException.beforeSend("PROVIDER_CONTINUATION_MISMATCH")));
+                    }
+                    if (!fixedContinuations.isEmpty() && !route.provider().supportsContinuation(call.binding())) {
+                        return Flux.just(failure(call, GenerationException.beforeSend("PROVIDER_CONTINUATION_NOT_SUPPORTED")));
+                    }
+                    return exchange(call, tools, fixedContinuations, connection, route);
+                }));
+    }
+
+    private Mono<ConnectionDefinition> resolve(GatewayCall<GenerationRequest> call) {
+        return Mono.defer(() -> capabilities.validate(call.request())
+                        .then(bindings.resolve(call.request().binding(), call.request().capability(), call.runtime().execution()))
+                        .flatMap(binding -> binding.equals(call.binding())
+                                ? connections.resolve(binding.connection(), call.runtime().execution())
+                                : Mono.error(GenerationException.beforeSend("BINDING_CONFIGURATION_CHANGED"))))
+                .switchIfEmpty(Mono.error(GenerationException.beforeSend("GENERATION_PREFLIGHT_REJECTED")));
+    }
+
+    private static GenerationSignal.Failure failure(GatewayCall<GenerationRequest> call, Throwable cause) {
+        String trace = call.request().context().traceId();
+        var error = switch (cause) {
+            case GenerationException known -> known.error(trace);
+            case AccessDeniedException denied ->
+                    new ExecutionError("AUTHORIZATION_DENIED", ExecutionError.Phase.AUTHORIZATION,
+                            false, ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN, trace);
+            case TimeoutException timeout -> GenerationException.beforeSend("INVOCATION_TIMED_OUT").error(trace);
+            case CancellationException cancelled -> GenerationException.beforeSend("INVOCATION_CANCELLED").error(trace);
+            case null, default -> GenerationException.beforeSend("GENERATION_PREFLIGHT_REJECTED").error(trace);
+        };
+        return new GenerationSignal.Failure(error, Usage.unknown(), null);
+    }
+
+    private <Q, S, H> Flux<GenerationSignal> exchange(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools,
+                                                      List<ProviderContinuationRef> continuations, ConnectionDefinition connection,
+                                                      GenerationRoute<Q, S, H> route) {
         return Flux.defer(() -> {
             var interruption = new AtomicReference<Throwable>();
             // takeUntilOther 的 other.onError 不保证取消主流。将停止原因转换为值，
@@ -92,29 +183,16 @@ public final class DefaultModelGateway<Q, S, H> implements ModelGateway {
                 interruption.set(error);
                 return Mono.just(Boolean.TRUE);
             });
-            var frames = capabilities.validate(call.request())
-                    .then(bindings.resolve(call.request().binding(), call.request().capability(), call.runtime().execution()))
-                    .flatMap(binding -> {
-                        if (!binding.equals(call.binding())) {
-                            return Mono.error(GenerationException.beforeSend("BINDING_CONFIGURATION_CHANGED"));
-                        }
-                        return connections.resolve(binding.connection(), call.runtime().execution());
-                    })
-                    .onErrorMap(error -> error instanceof GenerationException
-                            || error instanceof org.springframework.security.access.AccessDeniedException ? error
-                            : GenerationException.beforeSend("GENERATION_PREFLIGHT_REJECTED"))
-                    .flatMapMany(connection -> {
-                        if (!provider.providerId().equals(connection.providerId()) || !protocol.definition().equals(connection.protocol())) {
-                            return Flux.error(GenerationException.beforeSend("PROVIDER_PROTOCOL_NOT_SUPPORTED"));
-                        }
-                        var request = provider.mapRequest(call, tools);
+            var runtime = route.runtime();
+            var frames = Flux.defer(() -> {
+                var request = route.provider().mapRequest(call, tools, continuations);
                         return Flux.usingWhen(runtime.acquire(connection, call.runtime()),
-                                lease -> protocol.exchange(request, lease, call), runtime::release,
+                                        lease -> route.protocol().exchange(request, lease, call), runtime::release,
                                         (lease, error) -> runtime.release(lease), runtime::release)
                                 .contextWrite(values -> tools == null ? values.put(GatewayCall.class, call) : values.put(GatewayCall.class, call).put(ToolSetSnapshot.class, tools));
                     }).takeUntilOther(stop).concatWith(Flux.defer(() -> interruption.get() == null
                             ? Flux.empty() : Flux.error(interruption.get())));
-            return provider.mapStream(frames, call, tools);
+            return route.provider().mapStream(frames, call, tools);
         });
     }
 

@@ -3,11 +3,13 @@ package com.arte.ainew.admission;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.control.ChatConfigurationQueryService;
 import com.arte.ainew.application.gateway.DefaultModelGateway;
+import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.context.ExecutionContextFactory;
 import com.arte.ainew.context.ExecutionContextRequest;
 import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
 import com.arte.ainew.infrastructure.http.GenerationJson;
+import com.arte.ainew.infrastructure.http.HttpConnectionRuntime;
 import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
 import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekWire;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
@@ -17,6 +19,8 @@ import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.GatewayCall;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.GenerationSignal;
+import com.arte.ainew.spi.adapter.ConnectionRuntime;
+import com.arte.ainew.spi.adapter.GenerationRoute;
 import com.arte.ainew.spi.auth.ExecutionAuthorizationResolver;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.testing.TestAiConfiguration;
@@ -103,8 +107,22 @@ public class ConfigurationHttpIntegrationTest {
         var generation = com.arte.ainew.config.ChatCompletionsSseOptions.defaults(null);
         var provider = new DeepSeekGenerationProviderAdapter(configuration.capabilities(), GenerationJson.mapper(generation.maxFrameBytes()));
         var protocol = new ChatCompletionsSseProtocolAdapter<DeepSeekWire.Request>(GenerationJson.mapper(generation.maxFrameBytes()), generation);
-        // supportsTextChat 只查看适配器元数据；不需要连接运行时。
-        var delegate = new DefaultModelGateway<>(catalog, catalog, catalog::resolveConnection, null, provider, protocol, clock);
+        ConnectionRuntime<HttpConnectionRuntime.Handle> runtime = new ConnectionRuntime<>() {
+            public Mono<Lease<HttpConnectionRuntime.Handle>> acquire(ConnectionDefinition definition,
+                                                                     com.arte.ainew.context.ExecutionRuntimeContext context) {
+                throw new AssertionError("Discovery cannot borrow a connection");
+            }
+
+            public Mono<Void> release(Lease<HttpConnectionRuntime.Handle> lease) {
+                throw new AssertionError("Discovery cannot release a connection");
+            }
+
+            public Mono<Void> invalidate(DefinitionRef ref, ExecutionContext context) {
+                throw new AssertionError("Discovery cannot invalidate a connection");
+            }
+        };
+        var delegate = new DefaultModelGateway(catalog, catalog, catalog::resolveConnection,
+                List.of(new GenerationRoute<>(provider, protocol, runtime)), clock);
         ModelGateway gateway = new ModelGateway() {
             @Override
             public boolean supportsTextChat(ResolvedBinding binding, ConnectionDefinition connection) {

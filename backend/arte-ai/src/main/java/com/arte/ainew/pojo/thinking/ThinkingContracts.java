@@ -1,6 +1,7 @@
 package com.arte.ainew.pojo.thinking;
 
 import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.pojo.generation.GenerationOptions;
 
 import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
@@ -10,7 +11,6 @@ import java.util.Objects;
 /**
  * 思考能力与可展示内容的内部契约
  * <p>
- * 首期尚未接入发送、读取或供应商调用。
  * 供应商续传材料不属于此契约，也不能通过这些类型进入公开事件。
  *
  * @author CYLJ126 ≧◔◡◔≦
@@ -94,6 +94,14 @@ public final class ThinkingContracts {
                              int maxOutputTokens) implements Serializable {
         public boolean accepts(String value) {
             return options.stream().anyMatch(option -> option.value().equals(value));
+        }
+
+        /**
+         * 默认组合约束，适配器可按具体模型提供更精确的判定。
+         */
+        public boolean allows(GenerationOptions options, boolean usesTools) {
+            return streaming && (!usesTools || tools) && accepts(options.thinkingEffort())
+                    && options.maxOutputTokens() <= maxOutputTokens && options.temperature() == null && options.topP() == null;
         }
 
         public Capability {

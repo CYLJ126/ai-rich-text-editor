@@ -1,15 +1,10 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
+import com.arte.ainew.pojo.control.ModelRouteKey;
 import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.app.platform.ai.AiControlData.BudgetPreset;
-import com.arte.app.platform.ai.AiControlData.Catalog;
-import com.arte.app.platform.ai.AiControlData.CatalogView;
-import com.arte.app.platform.ai.AiControlData.EgressPolicyView;
-import com.arte.app.platform.ai.AiControlData.Preset;
+import com.arte.app.platform.ai.AiControlData.*;
 import com.arte.app.platform.ai.DatabaseAiControlService.ConfigurationCapabilities;
 import com.arte.app.platform.ai.DatabaseAiControlService.ConnectionSettings;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
@@ -23,12 +18,7 @@ import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
-import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -46,7 +36,6 @@ import reactor.util.function.Tuples;
 
 import java.net.URI;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -117,6 +106,10 @@ public final class R2dbcAiConfigurationService {
                         connectionOrigins().map(origins -> Tuples.of(catalog, origins)))));
     }
 
+    public List<ModelRouteKey> generationRoutes() {
+        return DatabaseAiControlService.generationRoutes(gateways.getIfAvailable());
+    }
+
     public Mono<CommandReceipt<CatalogView>> initializeCatalog(Authentication auth, CommandMeta meta) {
         return changeCatalog(auth, meta, 0, "ai:catalog:initialize", "empty-v1", (old, subject) -> Mono.just(Catalog.empty()));
     }
@@ -125,9 +118,7 @@ public final class R2dbcAiConfigurationService {
         return changeCatalog(auth, meta, expected, "ai:connection:publish", settings.toString(), (old, subject) ->
                 requireConnectionOrigin(settings.endpoint()).then(Mono.fromSupplier(() -> {
                     var connections = new ArrayList<>(old.connections());
-                    connections.add(new ConnectionDefinition(new DefinitionRef("connection", settings.id(), "db-v" + Math.incrementExact(expected)),
-                            settings.providerId(), ChatCompletionsSseProtocolAdapter.DEFINITION, settings.endpoint(), null, ConnectionDefinition.State.ENABLED,
-                            Duration.ofSeconds(settings.connectTimeoutSeconds()), Duration.ofSeconds(settings.responseTimeoutSeconds()), settings.maxResponseBytes()));
+                    connections.add(settings.define(expected, generationRoutes()));
                     return new Catalog(old.capabilities(), old.bindings(), connections, old.rates(), old.legacyGrants(), old.legacyBudgets(),
                             old.defaults(), old.disabledConnections(), old.reviewedPlans());
                 })));

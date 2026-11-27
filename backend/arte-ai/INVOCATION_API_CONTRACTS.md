@@ -141,10 +141,10 @@ Delta* → Failure(ExecutionError, Usage, 可选部分结果) → onComplete
 供应商业务失败保留用量和可能的副作用；部分结果的用量必须与 Failure 一致。订阅前校验及基础设施异常可 onError；Coordinator 结合已提交的发送事实分类，不能默认认为未执行、零费用或允许重试。
 
 ProviderAdapter 的 Q／S 为内部协议／SDK 类型，R 为已登记的平台结果 DTO。纯映射保持无阻塞 I/O；生成流由
-GenerationProviderAdapter 映射。 多供应商生成的目标装配键为 providerId＋精确 protocol 引用＋kind，当前已装配 DeepSeek 与
-Chat Completions SSE。装配、能力和 Spring AI 采用条件见[模型配置设计 §6.4–6.5](../../ARTE%20AI%20模型配置需求及设计.md)。
-适配器声明能力，应用层分别核验阶段授权并明确拒绝不支持的组合。受保护的供应商续传材料通过内部引用交给 Run
-协调器，公开结果和展示事件只承载各自获准的数据。
+GenerationProviderAdapter 映射。生成装配键为 providerId＋精确 protocol 引用＋kind，注册表拒绝重复键。当前已登记 DeepSeek 与
+`chat-completions-sse@v1`，实际交换前按已解析的固定连接选择路由。装配、能力和 Spring AI
+采用条件见[模型配置设计 §6.4–6.5](../../ARTE%20AI%20模型配置需求及设计.md)。 适配器声明能力，应用层分别核验阶段授权并明确拒绝不支持的组合。内部
+`ProviderContinuationRef` 绑定原路由、模型调用及 Attempt，材料由后续受保护存储核验。 当前适配器默认拒绝续传引用，公开结果和展示事件继续只承载各自获准的数据。
 
 ConnectionDefinition 首批覆盖 HTTP(S) 配置，使用 SecretRef。结构合法不等于出口安全，发送时仍检查目标、重定向、停用及凭据权限。ResolvedBinding.rate 缺失表示费率尚未解析，不能据此宣称免费；当前固定受理实现要求绑定能解析已登记费率。受管进程、MCP 会话及协议恢复矩阵后续扩展专用契约。
 

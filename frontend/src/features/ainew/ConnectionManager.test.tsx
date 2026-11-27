@@ -14,10 +14,15 @@ const empty: api.ConnectionView = {
   version: 0,
   initialized: false,
   connections: [],
-  allowedOrigins: ['https://api.deepseek.com']
+  allowedOrigins: ['https://api.deepseek.com'],
+  routes: [{
+    providerId: 'deepseek',
+    protocol: {type: 'protocol', id: 'chat-completions-sse', version: 'v1'},
+    kind: 'GENERATION'
+  }]
 };
 const saved: api.ConnectionView = {
-  version: 1, initialized: true, allowedOrigins: empty.allowedOrigins, connections: [{
+  version: 1, initialized: true, allowedOrigins: empty.allowedOrigins, routes: empty.routes, connections: [{
     reference: {type: 'connection', id: 'personal-deepseek', version: 'db-v1'}, providerId: 'deepseek',
     protocol: {type: 'protocol', id: 'chat-completions-sse', version: 'v1'}, endpoint: 'https://api.deepseek.com/v1',
     state: 'ENABLED', connectTimeoutSeconds: 5, responseTimeoutSeconds: 120, maxResponseBytes: 1048576,
@@ -47,6 +52,7 @@ it('creates the first connection with explicit CAS fields and no credentials', a
     kind: 'publish', request: {
       expectedVersion: 0, settings: {
         id: 'personal-deepseek', providerId: 'deepseek', endpoint: 'https://api.deepseek.com/v1',
+        protocol: empty.routes[0].protocol,
         connectTimeoutSeconds: 5, responseTimeoutSeconds: 120, maxResponseBytes: 1048576,
       }
     }
