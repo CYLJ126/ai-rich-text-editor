@@ -7,6 +7,7 @@ import com.arte.app.platform.ai.AiControlData.CatalogView;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.reference.DefinitionRef;
 
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -21,11 +22,9 @@ public final class AiModelPlanPayload {
     }
 
     public record Plan(DefinitionRef planRef, String displayName, DefinitionRef connection, DefinitionRef rate,
-                       String remoteModel,
-                       long contextWindowTokens, String currency, String inputPerMillion, String outputPerMillion,
-                       boolean usageReporting, boolean toolCalls, boolean thinking, java.time.Instant publishedAt,
-                       String publishedBy,
-                       long catalogRevision) {
+                       String remoteModel, long contextWindowTokens, String currency, String inputPerMillion,
+                       String outputPerMillion, boolean usageReporting, boolean toolCalls, boolean thinking,
+                       Instant publishedAt, String publishedBy, long catalogRevision, boolean enabled) {
     }
 
     public record View(long version, boolean initialized, List<Plan> plans) {
@@ -35,16 +34,16 @@ public final class AiModelPlanPayload {
             }
             List<Plan> plans = view.catalog().reviewedPlans().stream()
                     .map(plan -> plan(plan, view.catalog().rates().stream().filter(rate -> rate.definition().equals(plan.rate()))
-                            .findFirst().orElseThrow())).toList();
+                            .findFirst().orElseThrow(), !view.catalog().disabledModelPlans().contains(plan.planRef()))).toList();
             return new View(view.version(), true, plans);
         }
 
-        private static Plan plan(ReviewedModelPlan plan, ControlConfiguration.Rate rate) {
+        private static Plan plan(ReviewedModelPlan plan, ControlConfiguration.Rate rate, boolean enabled) {
             return new Plan(plan.planRef(), plan.displayName(), plan.connection(), plan.rate(), plan.remoteModel(),
                     plan.contextWindowTokens(), rate.currency().getCurrencyCode(), rate.inputPerMillion().amount().toPlainString(),
                     rate.outputPerMillion().amount().toPlainString(), plan.features().contains(CapabilityDescriptor.Feature.USAGE_REPORTING),
                     plan.features().contains(CapabilityDescriptor.Feature.TOOL_CALLS), plan.features().contains(CapabilityDescriptor.Feature.THINKING),
-                    plan.publishedAt(), plan.publishedBy(), plan.catalogRevision());
+                    plan.publishedAt(), plan.publishedBy(), plan.catalogRevision(), enabled);
         }
 
         public static CommandReceipt<View> receipt(CommandReceipt<CatalogView> receipt) {

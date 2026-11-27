@@ -10,6 +10,7 @@ export interface MasterDetailAction {
   onClick?: () => void;
   disabled?: boolean;
   loading?: boolean;
+  pressed?: boolean;
 }
 
 export interface MasterDetailItem {
@@ -67,7 +68,8 @@ export default function MasterDetailLayout({
               {/* 左侧上方操作图标 */}
               {actions.map(action =>
                 <Tooltip key={action.key} title={action.label}>
-                  <Button aria-label={action.label} disabled={action.disabled || !action.onClick}
+                  <Button aria-label={action.label} aria-pressed={action.pressed}
+                          disabled={action.disabled || !action.onClick}
                           loading={action.loading}
                           icon={<DynamicIcon iconName={action.icon}/>} onClick={action.onClick}/>
                 </Tooltip>)}

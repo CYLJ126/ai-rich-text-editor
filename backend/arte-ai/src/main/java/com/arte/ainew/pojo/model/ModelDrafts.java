@@ -145,8 +145,13 @@ public final class ModelDrafts {
      * @param draft      当前配置草稿；模型身份已存在但尚未保存配置时为空
      * @param credential 脱敏凭据状态，未提供凭据时返回 MISSING 状态而不是密钥内容
      * @param currentPublicationMatchesDraft 当前发布是否采用此草稿及密钥代次；非资源发布时为空
+     * @param planDisabled 当前草稿引用的精确审核方案已停用
      */
-    public record DraftView(Draft draft, CredentialView credential, Boolean currentPublicationMatchesDraft) {
+    public record DraftView(Draft draft, CredentialView credential, Boolean currentPublicationMatchesDraft,
+                            boolean planDisabled) {
+        public DraftView(Draft draft, CredentialView credential, Boolean currentPublicationMatchesDraft) {
+            this(draft, credential, currentPublicationMatchesDraft, false);
+        }
     }
 
     /**

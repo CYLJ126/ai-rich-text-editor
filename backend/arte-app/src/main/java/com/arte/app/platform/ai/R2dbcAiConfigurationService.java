@@ -19,6 +19,7 @@ import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -120,7 +121,7 @@ public final class R2dbcAiConfigurationService {
                     var connections = new ArrayList<>(old.connections());
                     connections.add(settings.define(expected, generationRoutes()));
                     return new Catalog(old.capabilities(), old.bindings(), connections, old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                            old.defaults(), old.disabledConnections(), old.reviewedPlans());
+                            old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans());
                 })));
     }
 
@@ -134,7 +135,7 @@ public final class R2dbcAiConfigurationService {
             if (enabled) disabled.remove(id);
             else disabled.add(id);
             return Mono.just(new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                    old.defaults(), disabled, old.reviewedPlans()));
+                    old.defaults(), disabled, old.reviewedPlans(), old.disabledModelPlans()));
         });
     }
 
@@ -147,12 +148,19 @@ public final class R2dbcAiConfigurationService {
         });
     }
 
+    public Mono<CommandReceipt<CatalogView>> setModelPlanEnabled(Authentication auth, CommandMeta meta, long expected,
+                                                                 DefinitionRef planRef, boolean enabled) {
+        planRef.requireType("model-plan");
+        return changeCatalog(auth, meta, expected, "ai:model-plan:state", DatabaseAiControlService.modelPlanStateIntent(planRef, enabled),
+                (old, subject) -> Mono.fromSupplier(() -> DatabaseAiControlService.changeModelPlanState(old, planRef, enabled)));
+    }
+
     public Mono<CommandReceipt<CatalogView>> updateDefaultAiPolicy(Authentication auth, CommandMeta meta, long expected,
                                                                   boolean enabled, List<BudgetPreset> rateCaps) {
         var defaults = new Preset(enabled, List.of(), rateCaps);
         return changeCatalog(auth, meta, expected, "ai:default-policy:update", DatabaseAiControlService.canonical(defaults), (old, subject) ->
                 Mono.just(new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                        defaults, old.disabledConnections(), old.reviewedPlans())));
+                        defaults, old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans())));
     }
 
     private Mono<Void> requireConnectionOrigin(URI endpoint) {

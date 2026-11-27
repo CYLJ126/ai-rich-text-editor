@@ -387,4 +387,21 @@ public class WorkspaceAiConfigurationController {
                 request.expectedVersion(), settings))) : reactiveConfig.publishModelPlan(auth, meta, request.expectedVersion(), settings)
                 .map(AiModelPlanPayload.View::receipt).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
+
+    public record ModelPlanStateRequest(@NotNull @Min(0) Long expectedVersion,
+                                        @NotNull @Valid DefinitionRef planRef,
+                                        @NotNull Boolean enabled) implements StrictPlatformRequest {
+    }
+
+    @PostMapping("/setModelPlanEnabled")
+    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
+    public Mono<ResultContext<CommandReceipt<AiModelPlanPayload.View>>> setModelPlanEnabled(Authentication auth,
+                                                                                            @Valid @RequestBody ModelPlanStateRequest request, @RequestHeader("Idempotency-Key") String key,
+                                                                                            ServerWebExchange http, Locale locale) {
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        return reactiveConfig == null ? call(auth, locale, actor -> AiModelPlanPayload.View.receipt(service.setModelPlanEnabled(actor, meta,
+                request.expectedVersion(), request.planRef(), request.enabled())))
+                : reactiveConfig.setModelPlanEnabled(auth, meta, request.expectedVersion(), request.planRef(), request.enabled())
+                .map(AiModelPlanPayload.View::receipt).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+    }
 }

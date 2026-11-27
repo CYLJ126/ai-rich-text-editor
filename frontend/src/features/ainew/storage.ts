@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {assistantCommandSchema} from '@/services/arte-ai/assistant';
 import {connectionCommandSchema} from '@/services/platform/connection';
-import {modelPlanCommandSchema} from '@/services/platform/modelPlan';
+import {modelPlanCommandSchema, modelPlanStateCommandSchema} from '@/services/platform/modelPlan';
 import {egressPolicyUpdate} from '@/services/platform/modelEgress';
 import {defaultAiPolicySchema} from '@/services/platform/defaultAiPolicyContract';
 import type {AiScope} from '@/services/arte-ai';
@@ -45,7 +45,9 @@ const baseSchemas = {
       }).strict()
     }).strict()
   ]),
-  'model-plan-configuration': z.object({scope: scopeSchema, command: modelPlanCommandSchema}).strict(),
+  'model-plan-configuration': z.object({
+    scope: scopeSchema, command: z.union([modelPlanCommandSchema, modelPlanStateCommandSchema])
+  }).strict(),
   'connection-configuration': z.object({scope: scopeSchema, command: connectionCommandSchema}).strict(),
   'ai-configuration': z.discriminatedUnion('kind', [
     z.object({scope: scopeSchema, kind: z.literal('initialize'), request: z.null()}),

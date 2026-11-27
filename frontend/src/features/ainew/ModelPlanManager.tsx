@@ -1,6 +1,6 @@
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Alert, Button, Card, Flex, Form, Input, InputNumber, Popconfirm, Select, Switch, Typography} from 'antd';
+import {Alert, Button, Card, Flex, Form, Input, InputNumber, Popconfirm, Select, Switch, Tag, Typography} from 'antd';
 import {AiApiError} from '@/services/arte-ai/request';
 import {connectionRouteKey, type ConnectionView, getConnections} from '@/services/platform/connection';
 import {
@@ -9,18 +9,23 @@ import {
   type ModelPlanCommand,
   type ModelPlanSettings,
   modelPlanSettingsSchema,
+  type ModelPlanStateCommand,
   type ModelPlanView,
-  publishModelPlan
+  publishModelPlan,
+  setModelPlanEnabled
 } from '@/services/platform/modelPlan';
 import {refKey} from '@/services/platform/ai';
 import {type Operation, readOperation, saveOperation} from './storage';
 import MasterDetailLayout from '@/components/MasterDetailLayout';
 
 type Fields = Omit<ModelPlanSettings, 'connection'> & { connectionKey: string };
-type Saved = { scope: { tenantId: string; workspaceId: string }; command: ModelPlanCommand };
+type CatalogCommand = ModelPlanCommand | ModelPlanStateCommand;
+type Saved = { scope: { tenantId: string; workspaceId: string }; command: CatalogCommand };
+const planVersionLabel = (plan: ManagedModelPlan) => `${plan.planRef.id}@${plan.planRef.version}`;
 type Props = {
   userId: string; onUnsafeChange?: (value: boolean) => void; onOpenTemplate?: () => void;
   connectionRevision?: number;
+  onCatalogChanged?: () => void;
 };
 const defaults = {currency: 'CNY', contextWindowTokens: 8192, usageReporting: false, toolCalls: false};
 
@@ -29,7 +34,7 @@ export default function ModelPlanManager(props: Props) {
   return <Manager key={props.userId} {...props}/>;
 }
 
-function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: Props) {
+function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, onCatalogChanged}: Props) {
   const context = useMemo(() => ({userId, scope: {tenantId: 'control-admin', workspaceId: 'model-plans'}}), [userId]);
   const [restored] = useState(() => readOperation<Saved>(context, 'model-plan-configuration', ''));
   const operation = useRef<Operation<Saved> | null>(restored.value);
@@ -40,7 +45,8 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: P
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [editing, setEditing] = useState(!!restored.value);
+  const [editing, setEditing] = useState(() => !!restored.value && 'settings' in restored.value.request.command);
+  const [showDisabled, setShowDisabled] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [stale, setStale] = useState(false);
   const [error, setError] = useState('');
@@ -80,14 +86,14 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: P
     return () => window.removeEventListener('beforeunload', protect);
   }, [unsafe]);
 
-  function failure(value: unknown) {
+  function failure(value: unknown, stateChange = false) {
     if (value instanceof AiApiError) {
       if (value.httpStatus === 401) return '登录已失效，请重新登录后确认原模型方案操作。';
       if (value.httpStatus === 403) return '只有平台配置管理员可以审核模型与费率；租户和空间角色不代替此资格。';
-      if (value.httpStatus === 400) return '方案未发布，请检查连接状态、容量、币种和十进制价格。';
-      if (value.httpStatus === 404) return '当前部署尚未开放模型与费率管理，请同步更新后端并使用 DATABASE 模式。';
+      if (value.httpStatus === 400) return stateChange ? '方案状态未更新，请核对方案版本。' : '方案未发布，请检查连接状态、容量、币种和十进制价格。';
+      if (value.httpStatus === 404) return stateChange ? '找不到指定方案版本，请重新读取目录。' : '当前部署尚未开放模型与费率管理，请同步更新后端并使用 DATABASE 模式。';
       if (value.code === 'PLATFORM_IDEMPOTENCY_CONFLICT') return '原操作参数不一致，请保留原记录并核对，不能换键创建竞争操作。';
-      if (value.httpStatus === 409) return '目录已变化，草稿已保留。请重新读取并核对，再明确发布。';
+      if (value.httpStatus === 409) return stateChange ? '目录已变化，请重新读取后再切换方案状态。' : '目录已变化，草稿已保留。请重新读取并核对，再明确发布。';
     }
     return '请求结果暂时无法确认，请保留原方案并使用原操作键重试确认。';
   }
@@ -120,8 +126,10 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: P
 
   useEffect(() => {
     live.current = true;
-    const original = operation.current?.request.command.settings;
-    if (original) form.setFieldsValue({...original, connectionKey: refKey(original.connection)});
+    const original = operation.current?.request.command;
+    if (original && 'settings' in original) {
+      form.setFieldsValue({...original.settings, connectionKey: refKey(original.settings.connection)});
+    }
     return () => {
       live.current = false;
       reader.current?.abort();
@@ -131,7 +139,7 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: P
     void load();
   }, [connectionRevision]);
 
-  async function run(command?: ModelPlanCommand) {
+  async function run(command?: CatalogCommand) {
     if (!live.current || writing.current || blocked || (command && operation.current)) return;
     const original = operation.current ?? (command ? {
       key: crypto.randomUUID(),
@@ -148,19 +156,31 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: P
     setSaving(true);
     setError('');
     setNotice('');
+    const request = original.request.command;
+    const stateChange = !('settings' in request);
     try {
-      await publishModelPlan(original.request.command, original.key);
+      if (stateChange) await setModelPlanEnabled(request, original.key);
+      else await publishModelPlan(request, original.key);
       if (!live.current) return;
       operation.current = null;
       setPending(null);
       setBlocked(!saveOperation(context, 'model-plan-configuration', '', null));
-      form.resetFields();
-      setEditing(false);
-      setSelected(undefined);
-      setDirty(false);
+      if (!stateChange) {
+        form.resetFields();
+        setEditing(false);
+        setSelected(undefined);
+        setDirty(false);
+      }
+      onCatalogChanged?.();
       const refreshed = await load();
-      if (live.current) setNotice(refreshed ? '模型与费率已发布到数据库，旧版本和预算保持原值。'
-        : '模型与费率已确认发布，目录重读失败；请重新读取，不要重复发布。');
+      if (live.current) {
+        if (stateChange) {
+          setNotice(`${request.enabled ? '方案版本已恢复采用' : '方案版本已停用'}。${refreshed ? '' : '目录重读失败，请重新读取。'}`);
+        } else {
+          setNotice(refreshed ? '模型与费率已发布到数据库，旧版本和预算保持原值。'
+            : '模型与费率已确认发布，目录重读失败；请重新读取，不要重复发布。');
+        }
+      }
     } catch (value) {
       if (!live.current) return;
       const uncertain = !(value instanceof AiApiError) || value.httpStatus < 300 || value.httpStatus >= 500
@@ -168,7 +188,7 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: P
       if (!uncertain) {
         operation.current = null;
         setPending(null);
-        setDirty(true);
+        if (!stateChange) setDirty(true);
         setBlocked(!saveOperation(context, 'model-plan-configuration', '', null));
       }
       if (value instanceof AiApiError && value.httpStatus === 409) setStale(true);
@@ -176,7 +196,7 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: P
         setView(undefined);
         setConnections(undefined);
       }
-      setError(failure(value));
+      setError(failure(value, stateChange));
     } finally {
       writing.current = false;
       if (live.current) setSaving(false);
@@ -211,6 +231,13 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: P
                                  disabled: saving || !!pending || blocked,
                                  onClick: () => void load()
                                },
+                               {
+                                 key: 'show-disabled',
+                                 label: showDisabled ? '隐藏已停用版本' : '显示已停用版本',
+                                 icon: showDisabled ? 'EyeOutlined' : 'EyeInvisibleOutlined',
+                                 pressed: showDisabled,
+                                 onClick: () => setShowDisabled(value => !value)
+                               },
                                ...(onOpenTemplate ? [{
                                  key: 'settings',
                                  label: '平台默认 AI 模板',
@@ -235,13 +262,42 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: P
     const plan = view?.plans.find(p => refKey(p.planRef) === key);
     if (plan) edit(plan);
   }}
-                             emptyText="尚无审核模型方案，可以从已有审核连接独立创建。"
+                             emptyText={view?.plans.length ? '暂无可采用版本，可显示已停用版本。'
+                               : '尚无审核模型方案，可以从已有审核连接独立创建。'}
                              listHeader={view && <Typography.Paragraph type="secondary">目录版本 {view.version} ·
                                文本／流式模型；能力声明须由审核者核实。</Typography.Paragraph>}
-                             items={[...(view?.plans ?? [])].reverse().map(plan => ({
+                             items={view?.plans.filter(plan => showDisabled || plan.enabled).reverse().map(plan => ({
                                key: refKey(plan.planRef),
                                label: `参考此版本编辑方案 ${plan.planRef.id}@${plan.planRef.version}`,
                                disabled: locked || dirty,
+                               actions: <>
+                                 <Tag color={plan.enabled ? 'green' : 'default'}
+                                      style={{alignSelf: 'center', marginInlineEnd: 0}}>
+                                   {plan.enabled ? '可采用' : '已停用'}
+                                 </Tag>
+                                 {plan.enabled ? <Popconfirm
+                                   title={`停用 ${planVersionLabel(plan)}？`}
+                                   description="此版本将退出审核方案下拉，现有已发布模型可继续使用。"
+                                   okText="确认停用" cancelText="取消" disabled={locked || stale}
+                                   onConfirm={() => void run({
+                                     expectedVersion: view.version,
+                                     planRef: plan.planRef,
+                                     enabled: false
+                                   })}>
+                                   <Button size="small" aria-label={`停用 ${planVersionLabel(plan)}`}
+                                           disabled={locked || stale}>
+                                     停用
+                                   </Button>
+                                 </Popconfirm> : <Button size="small" aria-label={`恢复采用 ${planVersionLabel(plan)}`}
+                                                         disabled={locked || stale}
+                                                         onClick={() => void run({
+                                                           expectedVersion: view.version,
+                                                           planRef: plan.planRef,
+                                                           enabled: true
+                                                         })}>
+                                   恢复采用
+                                 </Button>}
+                               </>,
                                content: <Flex vertical gap={8}>
                                  <Typography.Text
                                    strong>{plan.remoteModel} · {plan.planRef.id}@{plan.planRef.version}</Typography.Text>
@@ -251,7 +307,7 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: P
                                    输出 {plan.outputPerMillion} {plan.currency}／百万 Token ·
                                    费率 {plan.rate.id}@{plan.rate.version}</Typography.Text>
                                </Flex>
-                             }))}>
+                             })) ?? []}>
     <Typography.Paragraph>
       平台管理员审核远端模型、容量与费率后发布方案。<br/>1. 个人模型继续使用本人密钥验证并发布；<br/>2.登记方案不探测供应商、不分配预算，也不会直接成为聊天候选。
     </Typography.Paragraph>
@@ -262,7 +318,9 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: P
 
     {pending && <Card size="small" title="待确认模型方案">
       <Typography.Paragraph>
-        {pending.request.command.settings.remoteModel} ·保留完整请求和原操作键，刷新后不自动提交。
+        {'settings' in pending.request.command ? pending.request.command.settings.remoteModel
+          : `${pending.request.command.planRef.id}@${pending.request.command.planRef.version} · ${pending.request.command.enabled ? '恢复采用' : '停用'}`}
+        {' · 保留完整请求和原操作键，刷新后不自动提交。'}
       </Typography.Paragraph>
       <Button aria-label="重试确认原方案"
               loading={saving} disabled={blocked}

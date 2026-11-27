@@ -7383,6 +7383,9 @@ class R2dbcMySqlIT {
         var catalog = new AiControlData.Catalog(List.of(), List.of(), List.of(template),
                 List.of(new ControlConfiguration.Rate(rateRef, rate.inputPerMillion(), rate.outputPerMillion(), null)), List.of(), List.of(),
                 new AiControlData.Preset(false, List.of(), List.of()), Set.of(), List.of(plan));
+        var retiredCatalog = new AiControlData.Catalog(catalog.capabilities(), catalog.bindings(), catalog.connections(), catalog.rates(),
+                catalog.legacyGrants(), catalog.legacyBudgets(), catalog.defaults(), catalog.disabledConnections(), catalog.reviewedPlans(),
+                Set.of(plan.planRef()));
         org.mockito.Mockito.when(gateway.supportsTextChat(binding, connection)).thenReturn(true);
         String resourceKey = PlatformJson.resourceKey(ref);
         String scopeKey = DefaultCommandExecutor.digest(List.of(scope.tenantId(), scope.workspaceId()));
@@ -7518,6 +7521,9 @@ class R2dbcMySqlIT {
                                 .bind("source", PlatformJson.resourceGrantSourceKey(tenantManage)).bind("payload", json.write(tenantManage)).then())
                         .then(managedQueries.get(authentication, scope, tenantRef).doOnNext(result -> assertEquals(tenantOwnership, result.ownership())))
                         .then(check.switchIfEmpty(Mono.error(new AssertionError("No qualified publication"))).doOnNext(value -> assertEquals(publication, value)))
+                        .then(seedDispatchCatalog(retiredCatalog, subject, json))
+                        .then(check.switchIfEmpty(Mono.error(new AssertionError("Retired plan must keep its published model usable")))
+                                .doOnNext(value -> assertEquals(publication, value)))
                         .then(db.sql("UPDATE arte_ai_model_credential SET payload = :payload, version = 2 WHERE resource_key = :key")
                                 .bind("payload", json.write(revoked)).bind("key", resourceKey).then())
                         .then(assertModelDispatchDenied(check))
@@ -8642,17 +8648,39 @@ class R2dbcMySqlIT {
                                                     new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.DefaultBudgetLimit("100", "CNY"));
                                             var defaults = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.DefaultPolicyRequest(
                                                     changed.getData().resultVersion(), true, List.of(cap));
-                                            return http.updateDefaultAiPolicy(auth, defaults, RUN + "-default-ai-policy", exchange, locale);
+                                            return http.updateDefaultAiPolicy(auth, defaults, RUN + "-default-ai-policy", exchange, locale)
+                                                    .flatMap(saved -> {
+                                                        var stop = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanStateRequest(
+                                                                saved.getData().resultVersion(), firstPlan.planRef(), false);
+                                                        var retire = http.setModelPlanEnabled(auth, stop, RUN + "-retire-plan", exchange, locale)
+                                                                .map(com.arte.core.pojo.ResultContext::getData);
+                                                        return retire.flatMap(retired -> {
+                                                            var versions = retired.value().plans().stream()
+                                                                    .filter(item -> item.planRef().id().equals(firstPlan.planRef().id())).toList();
+                                                            assertFalse(versions.getFirst().enabled());
+                                                            assertEquals(nextPlan, versions.getLast());
+                                                            var resume = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanStateRequest(
+                                                                    retired.resultVersion(), firstPlan.planRef(), true);
+                                                            return http.setModelPlanEnabled(auth, resume, RUN + "-restore-plan", exchange, locale)
+                                                                    .doOnNext(restored -> assertEquals(firstPlan, restored.getData().value().plans().stream()
+                                                                            .filter(item -> item.planRef().equals(firstPlan.planRef())).findFirst().orElseThrow()))
+                                                                    .then(retire.doOnNext(replayed -> {
+                                                                        assertEquals(retired.operationId(), replayed.operationId());
+                                                                        assertEquals(CommandDeliveryEnum.REPLAYED, replayed.delivery());
+                                                                        assertEquals(retired.value(), replayed.value());
+                                                                    })).then(http.catalog(auth, locale));
+                                                        });
+                                                    });
                                         });
                                     }).flatMap(defaults -> {
-                                        assertEquals(version + 4, defaults.getData().resultVersion());
-                                        assertTrue(defaults.getData().value().catalog().defaults().enabled());
-                                        assertEquals(1, defaults.getData().value().catalog().defaults().rateCaps().size());
+                                        assertEquals(version + 6, defaults.getData().version());
+                                        assertTrue(defaults.getData().catalog().defaults().enabled());
+                                        assertEquals(1, defaults.getData().catalog().defaults().rateCaps().size());
                                         var disable = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionStateRequest(
-                                                defaults.getData().resultVersion(), id, false);
+                                                defaults.getData().version(), id, false);
                                         return http.connectionState(auth, disable, RUN + "-disable-connection", exchange, locale);
                                     }).flatMap(disabled -> {
-                                        assertEquals(version + 5, disabled.getData().resultVersion());
+                                        assertEquals(version + 7, disabled.getData().resultVersion());
                                         assertEquals("DISABLED", disabled.getData().value().connections().stream()
                                                 .filter(value -> value.reference().equals(connection.reference())).findFirst().orElseThrow().state());
                                         return publish.doOnNext(replayed -> {
@@ -8882,6 +8910,8 @@ class R2dbcMySqlIT {
         var visiblePlans = Set.of(plans.get(1), plans.get(2));
         var catalog = new AiControlData.Catalog(List.of(), List.of(), connections, List.of(configuredRate), List.of(), List.of(),
                 new AiControlData.Preset(false, List.of(), List.of()), Set.of(disabledRef.id()), plans);
+        var retiredCatalog = new AiControlData.Catalog(List.of(), List.of(), connections, List.of(configuredRate), List.of(), List.of(),
+                catalog.defaults(), catalog.disabledConnections(), plans, Set.of(plans.get(1).planRef()));
         var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         var cipher = interfaceFixture(ModelCredentialCipher.class);
@@ -9037,6 +9067,21 @@ class R2dbcMySqlIT {
                                                 }))
                                         .then(validations.status(auth, scope, request.id(), gateway)
                                                 .doOnNext(current -> assertEquals(ModelDrafts.ValidationState.SUCCEEDED, current.state())))
+                                        .then(seedDispatchCatalog(retiredCatalog, subject, json))
+                                        .then(plansHttp.options(auth, firstPlans, locale).doOnNext(available ->
+                                                assertEquals(List.of(plans.get(2)), available.getData().records())))
+                                        .then(expectRetiredPlanRejection(models.saveDraft(auth, new CommandMeta(RUN + "-save-retired", RUN),
+                                                scope, ref, 1L, "Retired model", new ModelDrafts.Settings(plans.get(1).planRef(), 4096, 128), gateway)))
+                                        .then(expectRetiredPlanRejection(validations.request(auth, new CommandMeta(RUN + "-validate-retired", RUN),
+                                                scope, ref, 1L, 2L, gateway)))
+                                        .then(db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one()
+                                                .flatMap(revision -> expectRetiredPlanRejection(publicationHttp.publish(auth,
+                                                        new com.arte.app.web.platform.ModelPublicationPayload.PublishRequest(scope, ref.resourceId(),
+                                                                0L, 1L, 2L, request.id(), plans.get(1).planRef(), revision),
+                                                        RUN + "-publish-retired", exchange, locale))))
+                                        .then(validations.status(auth, scope, request.id(), gateway)
+                                                .doOnNext(current -> assertEquals(ModelDrafts.ValidationState.SUCCEEDED, current.state())))
+                                        .then(seedDispatchCatalog(catalog, subject, json))
                                         .then(db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one()
                                                 .flatMap(revision -> {
                                                     var command = new com.arte.app.web.platform.ModelPublicationPayload.PublishRequest(
@@ -9345,6 +9390,16 @@ class R2dbcMySqlIT {
             assertNull(queries.managedDraft(auth, scope, ref, false).block(DEADLINE).currentPublicationMatchesDraft());
             var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     seedDispatchCatalog(allowedCatalog, subject, json)
+                            .then(status.doOnNext(active -> assertEquals(new ModelPublications.Status(bindingRef, true, "VALID", 128), active)))
+                            .then(seedDispatchCatalog(new AiControlData.Catalog(allowedCatalog.capabilities(), allowedCatalog.bindings(),
+                                    allowedCatalog.connections(), allowedCatalog.rates(), allowedCatalog.legacyGrants(), allowedCatalog.legacyBudgets(),
+                                    allowedCatalog.defaults(), allowedCatalog.disabledConnections(), allowedCatalog.reviewedPlans(),
+                                    Set.of(draft.settings().planRef())), subject, json))
+                            .then(view.doOnNext(retired -> {
+                                assertTrue(retired.planDisabled());
+                                assertEquals(draft, retired.draft());
+                                assertTrue(retired.currentPublicationMatchesDraft());
+                            }))
                             .then(status.doOnNext(active -> assertEquals(new ModelPublications.Status(bindingRef, true, "VALID", 128), active)))
                             .then(seedDispatchCatalog(disabledCatalog, subject, json))
                             .then(status.doOnNext(disabled -> assertEquals(new ModelPublications.Status(
@@ -9710,6 +9765,13 @@ class R2dbcMySqlIT {
                     assertEquals(com.arte.core.enums.ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE, denied.getResultCode());
                     return Mono.empty();
                 });
+    }
+
+    private static Mono<Void> expectRetiredPlanRejection(Mono<?> command) {
+        return command.materialize().doOnNext(result -> {
+            var rejected = assertInstanceOf(PlatformException.class, result.getThrowable());
+            assertEquals(PlatformErrorCodeEnum.INVALID_ARGUMENT, rejected.getCode());
+        }).then();
     }
 
     private static Mono<Void> seedDispatchCatalog(AiControlData.Catalog catalog, String subject, PlatformJson json) {

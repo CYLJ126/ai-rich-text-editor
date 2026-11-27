@@ -48,7 +48,8 @@ const credentialSchema = z.object({
   mayMaintain: z.boolean(), kind: z.enum(['PERSONAL', 'TENANT']).optional(),
 });
 export const modelDraftSchema = z.object({
-  draft: draftSchema.nullable(), credential: credentialSchema, currentPublicationMatchesDraft: z.boolean().nullish()
+  draft: draftSchema.nullable(), credential: credentialSchema, currentPublicationMatchesDraft: z.boolean().nullish(),
+  planDisabled: z.boolean().optional()
 });
 export const modelValidationSchema = z.object({
   validationId: id, resourceId: id, draftVersion: positive, credentialVersion: positive,

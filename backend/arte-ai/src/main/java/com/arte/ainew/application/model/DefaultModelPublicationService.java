@@ -143,7 +143,7 @@ public final class DefaultModelPublicationService implements ModelPublicationSer
     private List<ModelPublications.Option> options(Draft draft, ReviewedModelPlanSource.Snapshot reviewed) {
         ConnectionDefinition connection = templates.require(draft.scope(), draft.plan().connection());
         ModelGateway currentGateway = gateway.get();
-        return reviewed.plans().stream().filter(plan -> matches(draft, plan))
+        return reviewed.adoptablePlans().stream().filter(plan -> matches(draft, plan))
                 .filter(plan -> ModelDraftChecks.supportsPlan(currentGateway, plan, connection))
                 .filter(plan -> reviewed.rates().stream().anyMatch(rate -> rate.definition().equals(plan.rate()) && rate.toolPerCall() == null))
                 .map(plan -> new ModelPublications.Option(plan.planRef(), plan.rate(), reviewed.catalogRevision(), plan.contextWindowTokens())).toList();
@@ -210,7 +210,7 @@ public final class DefaultModelPublicationService implements ModelPublicationSer
                     check(Objects.equals(reviewed.catalogRevision(), catalogRevision));
                     ModelPublications.Option option = options(draft, reviewed).stream().filter(value -> value.planRef().equals(planRef))
                             .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
-                    ReviewedModelPlan base = reviewed.plans().stream().filter(value -> value.planRef().equals(planRef)).findFirst().orElseThrow();
+                    ReviewedModelPlan base = reviewed.adoptablePlans().stream().filter(value -> value.planRef().equals(planRef)).findFirst().orElseThrow();
                     RateDefinition rate = reviewed.rates().stream().filter(value -> value.definition().equals(option.rate())).findFirst().orElseThrow();
                     long nextVersion = Math.incrementExact(old.version());
                     String version = "v" + nextVersion;

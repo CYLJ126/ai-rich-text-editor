@@ -272,6 +272,33 @@ it('同名审核方案显示方案与连接版本，选择后按精确方案版�
   }), undefined));
   expect(vi.mocked(api.executeModelCommand).mock.calls.some(([command]) => command.kind === 'publish')).toBe(false);
 });
+it('停用后保留草稿引用和本地编辑，仅在下拉提供可采用版本', async () => {
+  const page = render(<ModelManager context={context} onUpdated={updated} reviewedPlansRevision={0}/>);
+  await open();
+  const other = {
+    ...draft.draft!.plan, displayName: 'Reviewed v2',
+    planRef: {...draft.draft!.plan.planRef, version: 'v2'}, catalogRevision: 8
+  };
+  const name = screen.getByRole('textbox', {name: '模型展示名称'});
+  fireEvent.change(name, {target: {value: '未保存的本地修改'}});
+  vi.mocked(api.getModelDraft).mockResolvedValue(response({...draft, planDisabled: true}));
+  vi.mocked(api.listPublicationOptions).mockResolvedValue(response([other]));
+  page.rerender(<ModelManager context={context} onUpdated={updated} reviewedPlansRevision={1}/>);
+  await screen.findByText('草稿所用的审核方案版本已停用，请选择可采用的方案并保存草稿。');
+  expect(screen.getAllByText(/Reviewed · 方案 v1.*已停用/).length).toBeGreaterThan(0);
+  const select = screen.getByRole('combobox', {name: '审核模型方案'});
+  fireEvent.mouseDown(select);
+  expect(screen.queryByText(/Reviewed · 方案 v1/, {selector: '.ant-select-item-option-content'})).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByText(/Reviewed v2 · 方案 v2/, {selector: '.ant-select-item-option-content'}));
+  expect(name).toHaveValue('未保存的本地修改');
+  fireEvent.click(screen.getByRole('button', {name: '保存模型草稿'}));
+  await waitFor(() => expect(api.executeModelCommand).toHaveBeenCalledWith(expect.objectContaining({
+    kind: 'save', key: expect.any(String), request: expect.objectContaining({
+      name: '未保存的本地修改', settings: expect.objectContaining({planRef: other.planRef})
+    })
+  }), undefined));
+});
+
 it('重新打开审核方案下拉时发现新发布的方案并保留正在输入的草稿', async () => {
   manager();
   await open();
@@ -283,7 +310,10 @@ it('重新打开审核方案下拉时发现新发布的方案并保留正在输�
   };
   const name = screen.getByRole('textbox', {name: '模型展示名称'});
   fireEvent.change(name, {target: {value: '我的千问草稿'}});
-  vi.mocked(api.listPublicationOptions).mockResolvedValue(response([qwen]));
+  vi.mocked(api.listPublicationOptions).mockResolvedValue(response([{
+    ...draft.draft!.plan,
+    catalogRevision: 10
+  }, qwen]));
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '审核模型方案'}));
   fireEvent.click(await screen.findByText('qwen4-max · 方案 v1（reviewed-Qwen） · 连接 qwen@db-v7',
     {selector: '.ant-select-item-option-content'}));

@@ -1,7 +1,6 @@
 package com.arte.ainew.application.model;
 
 import com.arte.ainew.api.model.ModelDraftService;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.model.ModelDrafts.*;
 import com.arte.ainew.pojo.model.ModelListFilter;
@@ -32,13 +31,7 @@ import java.time.Clock;
 import java.util.*;
 import java.util.function.Supplier;
 
-import static com.arte.ainew.application.model.ModelDraftChecks.associatedData;
-import static com.arte.ainew.application.model.ModelDraftChecks.cursorKey;
-import static com.arte.ainew.application.model.ModelDraftChecks.listCursorNamespace;
-import static com.arte.ainew.application.model.ModelDraftChecks.reviewedPlanPage;
-import static com.arte.ainew.application.model.ModelDraftChecks.signedCursor;
-import static com.arte.ainew.application.model.ModelDraftChecks.supportsPlan;
-
+import static com.arte.ainew.application.model.ModelDraftChecks.*;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 
@@ -206,7 +199,8 @@ public final class DefaultModelDraftService implements ModelDraftService {
                             .orElse(null);
                 }
             }
-            return new DraftView(draft, credential, matchesPublication);
+            return new DraftView(draft, credential, matchesPublication,
+                    draft != null && plans.read().disabledModelPlans().contains(draft.settings().planRef()));
         });
     }
 
@@ -237,8 +231,13 @@ public final class DefaultModelDraftService implements ModelDraftService {
      * 在原管理事务内核验完整方案、容量、连接政策和适配能力，不访问供应商。
      */
     private ReviewedModelPlan plan(Scope scope, Settings settings) {
+        return plan(scope, settings, true);
+    }
+
+    private ReviewedModelPlan plan(Scope scope, Settings settings, boolean requireAdoptable) {
         ReviewedModelPlanSource.Snapshot snapshot = plans.read();
-        ReviewedModelPlan plan = snapshot.plans().stream().filter(item -> item.planRef().equals(settings.planRef()))
+        var candidates = requireAdoptable ? snapshot.adoptablePlans() : snapshot.plans();
+        ReviewedModelPlan plan = candidates.stream().filter(item -> item.planRef().equals(settings.planRef()))
                 .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
         check(settings.contextWindowTokens() <= plan.contextWindowTokens());
         compatible(scope, plan);
@@ -260,7 +259,7 @@ public final class DefaultModelDraftService implements ModelDraftService {
         return read(actor, scope, () -> {
             require(actor, scope, resource, MODEL_EDIT);
             ReviewedModelPlanSource.Snapshot snapshot = plans.read();
-            return reviewedPlanPage(snapshot.plans(), snapshot.catalogRevision(), cipher, actor.principal().subjectId(), scope, resource, cursor, size, plan -> {
+            return reviewedPlanPage(snapshot.adoptablePlans(), snapshot.catalogRevision(), cipher, actor.principal().subjectId(), scope, resource, cursor, size, plan -> {
                 try {
                     compatible(scope, plan);
                     return true;
@@ -385,7 +384,7 @@ public final class DefaultModelDraftService implements ModelDraftService {
             return false;
         }
         try {
-            ReviewedModelPlan plan = plan(v.scope(), d.settings());
+            ReviewedModelPlan plan = plan(v.scope(), d.settings(), v.state() != ValidationState.SUCCEEDED);
             return plan.planRef().equals(v.planRef()) && ReviewedModelPlanChecks.digest(plan).equals(v.planDigest())
                     && templates.digest(templates.require(v.scope(), plan.connection())).equals(v.templateDigest());
         } catch (PlatformException denied) {

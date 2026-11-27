@@ -153,7 +153,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         Published value = publishedCurrent();
         return new ReviewedModelPlanSource.Snapshot(value.catalog().reviewedPlans(), value.catalog().properties(infrastructure, List.of(), List.of()).connections(),
                 value.catalog().rates().stream().map(rate -> new RateDefinition(rate.definition(), rate.inputPerMillion(), rate.outputPerMillion(), rate.toolPerCall())).toList(),
-                value.version(), infrastructure.releaseRef());
+                value.version(), infrastructure.releaseRef(), value.catalog().disabledModelPlans());
     }
 
     public DatabaseAiControlService(PlatformAiControlMapper mapper, PlatformJson json, RbacIdentityProvider identities,
@@ -249,7 +249,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     static ControlConfiguration nonGenerationDefinitions(Catalog data, NewAiProperties infrastructure) {
         Catalog safe = new Catalog(data.capabilities(), data.bindings().stream()
                 .filter(binding -> binding.capability().kind() != CapabilityDescriptor.Kind.GENERATION).toList(),
-                data.connections(), data.rates(), List.of(), List.of(), data.defaults(), data.disabledConnections(), data.reviewedPlans());
+                data.connections(), data.rates(), List.of(), List.of(), data.defaults(), data.disabledConnections(), data.reviewedPlans(), data.disabledModelPlans());
         return safe.properties(infrastructure, List.of(), List.of());
     }
 
@@ -954,7 +954,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
             // 全局目录修订号保证版本唯一；相同原键重放保留原引用，不再创建新版本。
             connections.add(settings.define(expected, generationRoutes()));
             return new Catalog(old.capabilities(), old.bindings(), connections, old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                    old.defaults(), old.disabledConnections(), old.reviewedPlans());
+                    old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans());
         });
     }
 
@@ -970,8 +970,29 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
             if (enabled) disabled.remove(id);
             else disabled.add(id);
             return new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                    old.defaults(), disabled, old.reviewedPlans());
+                    old.defaults(), disabled, old.reviewedPlans(), old.disabledModelPlans());
         });
+    }
+
+    public CommandReceipt<CatalogView> setModelPlanEnabled(TrustedActor actor, CommandMeta meta, long expected, DefinitionRef planRef, boolean enabled) {
+        planRef.requireType("model-plan");
+        return changeCatalog(actor, meta, expected, "ai:model-plan:state", modelPlanStateIntent(planRef, enabled),
+                old -> changeModelPlanState(old, planRef, enabled));
+    }
+
+    static String modelPlanStateIntent(DefinitionRef planRef, boolean enabled) {
+        return com.arte.ainew.serialization.CanonicalJson.encode(List.of(planRef.type(), planRef.id(), planRef.version(), enabled));
+    }
+
+    static Catalog changeModelPlanState(Catalog old, DefinitionRef planRef, boolean enabled) {
+        if (old.reviewedPlans().stream().noneMatch(plan -> plan.planRef().equals(planRef))) {
+            throw new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "model-plan");
+        }
+        var disabled = new HashSet<>(old.disabledModelPlans());
+        if (enabled) disabled.remove(planRef);
+        else disabled.add(planRef);
+        return new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
+                old.defaults(), old.disabledConnections(), old.reviewedPlans(), disabled);
     }
 
     public CatalogView connectionCatalog(TrustedActor actor) {
@@ -1121,7 +1142,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         List<ReviewedModelPlan> plans = new ArrayList<>(old.reviewedPlans());
         plans.add(plan);
         return new Catalog(old.capabilities(), old.bindings(), old.connections(), rates, old.legacyGrants(), old.legacyBudgets(),
-                old.defaults(), old.disabledConnections(), plans);
+                old.defaults(), old.disabledConnections(), plans, old.disabledModelPlans());
     }
 
     /**
@@ -1139,7 +1160,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         Preset defaults = new Preset(enabled, List.of(), rateCaps);
         return changeCatalog(actor, meta, expected, "ai:default-policy:update", canonical(defaults), old ->
                 new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                        defaults, old.disabledConnections(), old.reviewedPlans()));
+                        defaults, old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans()));
     }
 
     private CommandReceipt<CatalogView> changeCatalog(TrustedActor actor, CommandMeta meta, long expected, String action,
@@ -1183,6 +1204,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
                         if (!old.legacyGrants().equals(data.legacyGrants()) || !old.legacyBudgets().equals(data.legacyBudgets())
                                 || !data.bindings().containsAll(old.bindings()) || !old.connections().equals(data.connections())
                                 || !old.disabledConnections().equals(data.disabledConnections())
+                                || !old.disabledModelPlans().equals(data.disabledModelPlans())
                                 || !data.capabilities().containsAll(old.capabilities()) || !data.rates().containsAll(old.rates())
                                 || !data.reviewedPlans().containsAll(old.reviewedPlans()))
                             throw new IllegalArgumentException("Published resource versions and legacy ownership are immutable");
@@ -1206,7 +1228,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
             var result = new TreeMap<String, Object>();
             map.forEach((key, child) -> {
                 Object normalized = sortedSets(child);
-                if (Set.of("features", "scopes", "bindingIds", "budgetRefs", "disabledConnections").contains(key.toString()) && normalized instanceof List<?> list) {
+                if (Set.of("features", "scopes", "bindingIds", "budgetRefs", "disabledConnections", "disabledModelPlans").contains(key.toString()) && normalized instanceof List<?> list) {
                     normalized = list.stream().sorted(Comparator.comparing(com.arte.ainew.serialization.CanonicalJson::encode)).toList();
                 }
                 result.put(key.toString(), normalized);

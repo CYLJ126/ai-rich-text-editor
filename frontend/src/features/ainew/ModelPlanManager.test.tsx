@@ -12,7 +12,8 @@ vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/platform/modelPlan', async original => ({
   ...(await original<typeof import('@/services/platform/modelPlan')>()),
   getModelPlans: vi.fn(),
-  publishModelPlan: vi.fn()
+  publishModelPlan: vi.fn(),
+  setModelPlanEnabled: vi.fn()
 }));
 vi.mock('@/services/platform/connection', async original => ({
   ...(await original<typeof import('@/services/platform/connection')>()),
@@ -28,6 +29,14 @@ beforeEach(() => {
   connections = structuredClone(planConnections);
   vi.mocked(api.getModelPlans).mockImplementation(async () => structuredClone(view));
   vi.mocked(links.getConnections).mockImplementation(async () => structuredClone(connections));
+  vi.mocked(api.setModelPlanEnabled).mockImplementation(async command => {
+    view = {
+      ...view, version: command.expectedVersion + 1, plans: view.plans.map(plan =>
+        plan.planRef.id === command.planRef.id && plan.planRef.version === command.planRef.version
+          ? {...plan, enabled: command.enabled} : plan)
+    };
+    connections.version = view.version;
+  });
   vi.mocked(api.publishModelPlan).mockImplementation(async command => {
     view = {...view, version: command.expectedVersion + 1, plans: [structuredClone(managedPlan)]};
     connections.version = view.version;
@@ -201,4 +210,53 @@ it('edits a historical plan into a fresh revision without modifying its connecti
     expectedVersion: 2,
     settings: {...planCommand.settings, inputPerMillion: '3.2'}
   }, expect.any(String));
+});
+
+it('停用一个精确版本，眼睛按钮显示隐藏版本并支持恢复采用', async () => {
+  const v2 = {...managedPlan, planRef: {...managedPlan.planRef, version: 'v2'}, catalogRevision: 3};
+  view = {version: 3, initialized: true, plans: [managedPlan, v2]};
+  connections.version = view.version;
+  const changed = vi.fn();
+  render(<ModelPlanManager userId="alice" onCatalogChanged={changed}/>);
+  fireEvent.click(await screen.findByRole('button', {name: '停用 reviewed-new-model@v1'}));
+  expect(api.setModelPlanEnabled).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', {name: '确认停用'}));
+  await screen.findByText('方案版本已停用。');
+  expect(api.setModelPlanEnabled).toHaveBeenCalledWith({
+    expectedVersion: 3, planRef: managedPlan.planRef, enabled: false
+  }, expect.any(String));
+  expect(screen.queryByText('new-remote-model · reviewed-new-model@v1')).not.toBeInTheDocument();
+  expect(screen.getByText('new-remote-model · reviewed-new-model@v2')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', {name: '显示已停用版本'}));
+  expect(screen.getByRole('button', {name: '隐藏已停用版本'})).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('已停用', {exact: true})).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '恢复采用 reviewed-new-model@v1'}));
+  await screen.findByText('方案版本已恢复采用。');
+  expect(api.setModelPlanEnabled).toHaveBeenLastCalledWith({
+    expectedVersion: 4, planRef: managedPlan.planRef, enabled: true
+  }, expect.any(String));
+  fireEvent.click(screen.getByRole('button', {name: '隐藏已停用版本'}));
+  expect(screen.getByText('new-remote-model · reviewed-new-model@v1')).toBeInTheDocument();
+  expect(changed).toHaveBeenCalledTimes(2);
+});
+
+it('刷新后只用原方案状态请求和原操作键确认结果', async () => {
+  const original = {
+    key: 'retry-state', request: {
+      scope: context('alice').scope, command: {
+        expectedVersion: 2, planRef: managedPlan.planRef, enabled: false
+      }
+    }
+  };
+  saveOperation(context('alice'), 'model-plan-configuration', '', original);
+  view = {version: 2, initialized: true, plans: [managedPlan]};
+  connections.version = view.version;
+  render(<ModelPlanManager userId="alice"/>);
+  await screen.findByText(/reviewed-new-model@v1 · 停用 · 保留完整请求/);
+  expect(api.setModelPlanEnabled).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name: '重试确认原方案'}));
+  await screen.findByText('方案版本已停用。');
+  expect(api.setModelPlanEnabled).toHaveBeenCalledWith(original.request.command, original.key);
+  expect(api.publishModelPlan).not.toHaveBeenCalled();
 });

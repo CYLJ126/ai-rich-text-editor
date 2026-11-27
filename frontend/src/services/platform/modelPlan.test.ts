@@ -1,6 +1,6 @@
 import {beforeEach, expect, it, vi} from 'vitest';
 import {AiApiError, postResult} from '@/services/arte-ai/request';
-import {getModelPlans, publishModelPlan} from './modelPlan';
+import {getModelPlans, publishModelPlan, setModelPlanEnabled} from './modelPlan';
 import {managedPlan, planCommand} from '@root/tests/fixtures/modelPlan';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
@@ -97,4 +97,30 @@ it('does not accept an undeclared or missing tool capability in a successful res
   vi.mocked(postResult).mockResolvedValue(response(receipt()));
   await expect(publishModelPlan({...planCommand, settings: {...planCommand.settings, toolCalls: true}}, 'tool-key'))
     .rejects.toMatchObject({code: 'INVALID_MODEL_PLAN_RESPONSE'});
+});
+
+it('requires the exact plan version and requested state in the command receipt', async () => {
+  const command = {expectedVersion: 2, planRef: managedPlan.planRef, enabled: false};
+  const value = {
+    ...receipt(), resultVersion: 3,
+    value: {version: 3, initialized: true, plans: [{...managedPlan, enabled: false}]}
+  };
+  vi.mocked(postResult).mockResolvedValueOnce(response(value));
+  await setModelPlanEnabled(command, 'retire-v1');
+  expect(postResult).toHaveBeenCalledWith('setModelPlanEnabled', command, undefined, 'retire-v1', '/arte/workspace/ai');
+  vi.mocked(postResult).mockResolvedValueOnce(response({...value, value: {...value.value, plans: [managedPlan]}}));
+  await expect(setModelPlanEnabled(command, 'retire-v1')).rejects.toMatchObject({code: 'INVALID_MODEL_PLAN_RESPONSE'});
+  vi.mocked(postResult).mockResolvedValueOnce(response({
+    ...value, value: {
+      ...value.value, plans: [
+        managedPlan, {
+          ...managedPlan,
+          enabled: false,
+          catalogRevision: 3,
+          planRef: {...managedPlan.planRef, version: 'v2'}
+        }
+      ]
+    }
+  }));
+  await expect(setModelPlanEnabled(command, 'retire-v1')).rejects.toMatchObject({code: 'INVALID_MODEL_PLAN_RESPONSE'});
 });

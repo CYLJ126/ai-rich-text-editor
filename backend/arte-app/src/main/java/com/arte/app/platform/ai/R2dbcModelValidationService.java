@@ -3,12 +3,7 @@ package com.arte.app.platform.ai;
 import com.arte.ainew.application.model.ModelDraftChecks;
 import com.arte.ainew.application.model.ReviewedModelPlanChecks;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.model.ModelDrafts.Credential;
-import com.arte.ainew.pojo.model.ModelDrafts.Draft;
-import com.arte.ainew.pojo.model.ModelDrafts.Probe;
-import com.arte.ainew.pojo.model.ModelDrafts.ProbeResult;
-import com.arte.ainew.pojo.model.ModelDrafts.Validation;
-import com.arte.ainew.pojo.model.ModelDrafts.ValidationState;
+import com.arte.ainew.pojo.model.ModelDrafts.*;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
@@ -24,13 +19,7 @@ import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceRef;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
@@ -176,7 +165,7 @@ public final class R2dbcModelValidationService {
         return forRequester(auth, scope, id, (state, workspace) -> {
             if (state.state() != ValidationState.PENDING) return Mono.empty();
             if (expired(state)) return change(state, ValidationState.STALE, "STALE").then(Mono.empty());
-            return currentProbeInputs(state, workspace, gateway).flatMap(input -> {
+            return currentProbeInputs(state, workspace, gateway, true).flatMap(input -> {
                 var credential = input.getT2();
                 if (!state.requestedBy().equals(credential.responsibleSubjectId())) {
                     return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
@@ -193,7 +182,7 @@ public final class R2dbcModelValidationService {
             if (state.state() != ValidationState.RUNNING) {
                 return effective(state, workspace, gateway);
             }
-            Mono<Boolean> unchanged = expired(state) ? Mono.just(false) : currentProbeInputs(state, workspace, gateway).hasElement();
+            Mono<Boolean> unchanged = expired(state) ? Mono.just(false) : currentProbeInputs(state, workspace, gateway, true).hasElement();
             return unchanged.flatMap(matches -> matches
                             ? change(state, result.valid() ? ValidationState.SUCCEEDED : ValidationState.FAILED, result.code())
                             : change(state, ValidationState.STALE, "STALE"))
@@ -232,17 +221,19 @@ public final class R2dbcModelValidationService {
         if ((state.state() == ValidationState.PENDING || state.state() == ValidationState.RUNNING) && expired(state)) {
             return change(state, ValidationState.STALE, "STALE");
         }
-        return currentProbeInputs(state, workspace, gateway).hasElement().flatMap(matches ->
+        // 已完成的成功验证仍按原有效期和依赖核验，方案状态由发布命令单独校验。
+        return currentProbeInputs(state, workspace, gateway, state.state() != ValidationState.SUCCEEDED).hasElement().flatMap(matches ->
                 matches ? Mono.just(state) : change(state, ValidationState.STALE, "STALE"));
     }
 
-    private Mono<Tuple3<Draft, Credential, ConnectionDefinition>> currentProbeInputs(Validation state, WorkspaceSnapshot workspace, ModelGateway gateway) {
+    private Mono<Tuple3<Draft, Credential, ConnectionDefinition>> currentProbeInputs(Validation state, WorkspaceSnapshot workspace,
+                                                                                     ModelGateway gateway, boolean requireAdoptable) {
         var scope = state.scope();
         var ref = state.resource();
         return models.currentDraft(scope, ref).filter(draft -> draft.version() == state.draftVersion())
                 .flatMap(draft -> models.currentCredential(scope, ref)
                         .filter(credential -> !credential.revoked() && credential.version() == state.credentialVersion())
-                        .flatMap(credential -> models.requireReviewedPlan(workspace, draft.settings(), gateway)
+                        .flatMap(credential -> models.requireReviewedPlan(workspace, draft.settings(), gateway, requireAdoptable)
                                 .filter(approved -> state.planRef().equals(approved.getT1().planRef())
                                         && state.planDigest().equals(ReviewedModelPlanChecks.digest(approved.getT1()))
                                         && state.templateDigest().equals(ReviewedModelConnectionTemplates.templateDigest(approved.getT2())))

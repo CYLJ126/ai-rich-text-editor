@@ -50,7 +50,7 @@ export function useModelManagement(context: BrowserContext, onUpdated: (change: 
   const live = useRef(true);
   const listRead = useRef<AbortController | null>(null);
   const detailRead = useRef<AbortController | null>(null);
-  const refreshingOptions = useRef<AbortController | null>(null);
+  const refreshingOptions = useRef<{ controller: AbortController } | null>(null);
   const statusRead = useRef<AbortController | null>(null);
   const secret = useRef<string | null>(null);
   const [hasTemporarySecret, setHasTemporarySecret] = useState(false);
@@ -212,31 +212,48 @@ export function useModelManagement(context: BrowserContext, onUpdated: (change: 
     }
   }
 
-  async function refreshPublicationOptions() {
+  async function refreshPublicationOptions(force = false) {
     const controller = detailRead.current;
-    if (!live.current || closed || !controller || controller.signal.aborted || refreshingOptions.current === controller
-      || !detail?.actions.has('model:edit')) return;
+    if (!live.current || closed || !controller || controller.signal.aborted
+      || (!force && refreshingOptions.current?.controller === controller) || !detail?.actions.has('model:edit')) return;
     const resourceId = detail.model.resourceId;
-    refreshingOptions.current = controller;
+    const savedDraft = detail.draft.draft;
+    const read = {controller};
+    refreshingOptions.current = read;
     setOptionsLoading(true);
     setOptionsError('');
-    const isCurrent = () => live.current && detailRead.current === controller && !controller.signal.aborted;
-
-    function applyOptions(options: api.PublicationOption[]) {
-      setDetail(current => current?.model.resourceId === resourceId ? {...current, options} : current);
-    }
+    const isCurrent = () => live.current && detailRead.current === controller
+      && !controller.signal.aborted && refreshingOptions.current === read;
 
     try {
-      const result = await api.listPublicationOptions(context.scope, resourceId, {signal: controller.signal});
-      if (isCurrent()) applyOptions(result.body.data);
+      const request = {signal: controller.signal};
+      const options = (await api.listPublicationOptions(context.scope, resourceId, request)).body.data;
+      if (!isCurrent()) return;
+      let planDisabled: boolean | undefined;
+      if (savedDraft) {
+        const ref = savedDraft.settings.planRef;
+        const offered = options.some(option => option.planRef.id === ref.id && option.planRef.version === ref.version);
+        if (offered) {
+          planDisabled = false;
+        } else {
+          const saved = (await api.getModelDraft(context.scope, resourceId, request)).body.data;
+          if (saved.draft?.version === savedDraft.version) planDisabled = saved.planDisabled;
+        }
+      }
+      if (isCurrent()) setDetail(current => {
+        if (!current || current.model.resourceId !== resourceId) return current;
+        const draft = planDisabled !== undefined && current.draft.draft?.version === savedDraft?.version
+          ? {...current.draft, planDisabled} : current.draft;
+        return {...current, options, draft};
+      });
     } catch {
       if (isCurrent()) {
-        applyOptions([]);
+        setDetail(current => current?.model.resourceId === resourceId ? {...current, options: []} : current);
         setOptionsError(optionsReadError);
       }
     } finally {
-      if (refreshingOptions.current === controller) refreshingOptions.current = null;
       if (isCurrent()) setOptionsLoading(false);
+      if (refreshingOptions.current === read) refreshingOptions.current = null;
     }
   }
 

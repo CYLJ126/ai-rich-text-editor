@@ -90,6 +90,7 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
   const [modelUnsafe, setModelUnsafe] = useState(false);
   const [connectionUnsafe, setConnectionUnsafe] = useState(false);
   const [connectionRevision, setConnectionRevision] = useState(0);
+  const [planRevision, setPlanRevision] = useState(0);
   const [egressRevision, setEgressRevision] = useState(0);
   const [planUnsafe, setPlanUnsafe] = useState(false);
   const [templateUnsafe, setTemplateUnsafe] = useState(false);
@@ -247,6 +248,7 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
           activeKey={active} onChange={value => setTab(value as ModelConfigurationTab)} destroyOnHidden={false} items={[
       {
         key: 'models', label: '模型管理', children: context ? <ModelManager context={context} onUpdated={modelUpdated}
+                                                                            reviewedPlansRevision={planRevision}
                                                                             scopeFilter={managementFilter}
                                                                             managementName={workspace?.name}
                                                                             initialModel={exact}
@@ -284,6 +286,7 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
         key: 'plans', label: '模型方案与费率', children: <ModelPlanManager userId={userId}
                                                                            onUnsafeChange={setPlanUnsafe}
                                                                            connectionRevision={connectionRevision}
+                                                                           onCatalogChanged={() => setPlanRevision(value => value + 1)}
                                                                            onOpenTemplate={canTemplate ? () => setTemplateOpen(true) : undefined}/>,
       }] : []),
       ...(canEgress ? [{

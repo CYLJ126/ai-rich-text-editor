@@ -20,6 +20,9 @@ export const modelPlanSettingsSchema = z.object({
   thinking: z.boolean().optional(),
 }).strict();
 export const modelPlanCommandSchema = z.object({expectedVersion: version, settings: modelPlanSettingsSchema}).strict();
+export const modelPlanStateCommandSchema = z.object({
+  expectedVersion: version, planRef: reference('model-plan'), enabled: z.boolean()
+}).strict();
 const planSchema = z.object({
   planRef: reference('model-plan'),
   displayName: id,
@@ -31,7 +34,7 @@ const planSchema = z.object({
   inputPerMillion: publishedPrice,
   outputPerMillion: publishedPrice,
   usageReporting: z.boolean(), toolCalls: z.boolean(), thinking: z.boolean().optional(),
-  publishedAt: id, publishedBy: id, catalogRevision: version.refine(value => value > 0)
+  enabled: z.boolean(), publishedAt: id, publishedBy: id, catalogRevision: version.refine(value => value > 0)
 });
 const viewSchema = z.object({version, initialized: z.boolean(), plans: z.array(planSchema).max(256)})
   .refine(view => view.initialized === (view.version > 0))
@@ -42,6 +45,7 @@ const viewSchema = z.object({version, initialized: z.boolean(), plans: z.array(p
     && plan.catalogRevision <= view.version));
 export type ModelPlanSettings = z.infer<typeof modelPlanSettingsSchema>;
 export type ModelPlanCommand = z.infer<typeof modelPlanCommandSchema>;
+export type ModelPlanStateCommand = z.infer<typeof modelPlanStateCommandSchema>;
 export type ModelPlanView = z.infer<typeof viewSchema>;
 export type ManagedModelPlan = z.infer<typeof planSchema>;
 const base = '/arte/workspace/ai';
@@ -56,26 +60,38 @@ export async function getModelPlans(options?: AiRequestOptions): Promise<ModelPl
 
 /** 发布回执必须包含本次请求的完整固定版本；错误成功响应保留为待确认操作。 */
 export async function publishModelPlan(command: ModelPlanCommand, key: string): Promise<void> {
-  requireIdempotencyKey(key);
   const request = modelPlanCommandSchema.parse(command);
-  const response = await postResult<unknown>('publishModelPlan', request, undefined, key, base);
+  const {view, httpStatus} = await changeCatalog('publishModelPlan', request, key);
+  const settings = request.settings;
+  const plan = view.plans.find(p => p.planRef.id === `reviewed-${settings.id}` && p.catalogRevision === view.version);
+  const familyCount = view.plans.filter(p => p.planRef.id === `reviewed-${settings.id}`).length;
+  if (!plan || !plan.enabled || plan.planRef.version !== `v${familyCount}` || plan.remoteModel !== settings.remoteModel
+    || plan.contextWindowTokens !== settings.contextWindowTokens || plan.rate.id !== `reviewed-${settings.id}`
+    || plan.connection.id !== settings.connection.id || plan.connection.version !== settings.connection.version
+    || plan.currency !== settings.currency || plan.usageReporting !== settings.usageReporting || plan.toolCalls !== settings.toolCalls
+    || (plan.thinking ?? false) !== (settings.thinking ?? false)
+    || decimal(plan.inputPerMillion) !== decimal(settings.inputPerMillion) || decimal(plan.outputPerMillion) !== decimal(settings.outputPerMillion))
+    throw invalid(httpStatus);
+}
+
+export async function setModelPlanEnabled(command: ModelPlanStateCommand, key: string): Promise<void> {
+  const request = modelPlanStateCommandSchema.parse(command);
+  const {view, httpStatus} = await changeCatalog('setModelPlanEnabled', request, key);
+  const plan = view.plans.find(item => item.planRef.id === request.planRef.id && item.planRef.version === request.planRef.version);
+  if (!plan || plan.enabled !== request.enabled) throw invalid(httpStatus);
+}
+
+async function changeCatalog(action: 'publishModelPlan' | 'setModelPlanEnabled',
+                             request: ModelPlanCommand | ModelPlanStateCommand, key: string) {
+  requireIdempotencyKey(key);
+  const response = await postResult<unknown>(action, request, undefined, key, base);
   const receipt = z.object({
     operationId: id, status: z.literal(1), delivery: z.union([z.literal(0), z.literal(1)]),
     resultVersion: version, value: viewSchema, acceptedAt: z.string(), completedAt: z.string().nullable()
   }).safeParse(response.body.data);
   if (!receipt.success || receipt.data.resultVersion !== request.expectedVersion + 1 || receipt.data.value.version !== receipt.data.resultVersion)
     throw invalid(response.httpStatus);
-  const settings = request.settings;
-  const plan = receipt.data.value.plans.find(p => p.planRef.id === `reviewed-${settings.id}`
-    && p.catalogRevision === receipt.data.resultVersion);
-  const familyCount = receipt.data.value.plans.filter(p => p.planRef.id === `reviewed-${settings.id}`).length;
-  if (!plan || plan.planRef.version !== `v${familyCount}` || plan.remoteModel !== settings.remoteModel
-    || plan.contextWindowTokens !== settings.contextWindowTokens || plan.rate.id !== `reviewed-${settings.id}`
-    || plan.connection.id !== settings.connection.id || plan.connection.version !== settings.connection.version
-    || plan.currency !== settings.currency || plan.usageReporting !== settings.usageReporting || plan.toolCalls !== settings.toolCalls
-    || (plan.thinking ?? false) !== (settings.thinking ?? false)
-    || decimal(plan.inputPerMillion) !== decimal(settings.inputPerMillion) || decimal(plan.outputPerMillion) !== decimal(settings.outputPerMillion))
-    throw invalid(response.httpStatus);
+  return {view: receipt.data.value, httpStatus: response.httpStatus};
 }
 
 function decimal(value: string) {

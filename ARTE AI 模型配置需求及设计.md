@@ -64,6 +64,11 @@ latest；ID 由服务端分配／核验，名称不是身份。
 审核方案纳入现有目录不可变修订的独立 `reviewedPlans` 集合；不放进可执行 `bindings`
 集合。方案查询接口返回方案，不通过运行时绑定反推方案。实际生成绑定只在模型发布阶段创建。
 
+当前目录用独立的 `disabledModelPlans` 集合记录已停用的精确 `planRef`。目录缺少该字段时视为空集。停用和恢复采用追加目录修订，采用同一管理资格、目录
+CAS、审计和原操作键重放契约。恢复采用原版本。发布方案新版本时，同族其他版本保持各自状态，已有模型发布、调用、历史和费率继续解析原固定引用。
+
+管理列表默认显示可采用版本，工具栏眼睛图标切换是否包含已停用版本。版本卡片显示采用状态，并提供停用确认或恢复操作。新采用选项过滤停用版本。已有草稿保留原精确引用并显示停用状态，可改选可采用的方案后保存并验证。服务端在保存草稿、受理或执行验证以及发布实际模型时读取锁定的当前目录。已经成功的验证仍按原有效期、草稿、凭据、连接和政策检查，停用期间禁止发布。
+
 方案族使用稳定标识，版本由该族单调分配；全局目录修订仅做目录 CAS
 和证据。方案每次变更形成新版本；单价／币种变化形成新费率版本。同一方案族的远端模型和计费字段未变时必须复用原精确费率，不能因为修改展示名称或容量就隐式分配新预算身份；更换远端模型必须新建费率。不同方案族不因名称或价格相同自动合并费率。费率不是任意用户可选配到其他远端模型的低价标签。
 
@@ -346,6 +351,7 @@ createdBy、responsibleSubjectId、ExecutionOwner、SecretRef、密文或内部�
 | getConnections／publishConnection／setConnectionEnabled | 管理视图返回 `routes`（`providerId`、精确 `protocol` 和 `kind`）。发布传入所选协议并固定到连接版本。只有该供应商存在唯一登记的生成协议时才可省略。结果不提供实际模型凭据。 |
 | getModelPlans                                           | 返回 reviewedPlans 安全投影、精确 rate、目录修订和允许动作；不返回可执行绑定充当方案。                                                                                     |
 | publishModelPlan                                        | expectedVersion 为目录修订；settings 保留连接、远端模型、容量和单价等表单字段，增加方案固定标识语义；服务端分配 planRef／需要的新 rate，只写审核定义。                     |
+| setModelPlanEnabled                                     | `{expectedVersion,planRef,enabled}`，需要平台配置管理权限及 `Idempotency-Key`。管理查询和状态命令回执均返回全部版本及 `enabled`。                                          |
 | getCatalog／initializeCatalog                           | 仅平台配置管理使用；初始化空审核目录，不导入执行模型或账户。getCatalog 改为安全结构化视图。                                                                                |
 | updateDefaultAiPolicy（新增）                           | expectedCatalogVersion、enabled、rateCaps 完整集合；独立模板发布，不能注入模型绑定、Grant、SecretRef 或预算账户。                                                          |
 

@@ -58,7 +58,15 @@ public final class AiControlData {
                           List<ConnectionDefinition> connections, List<ControlConfiguration.Rate> rates,
                           List<ControlConfiguration.Grant> legacyGrants,
                           List<ControlConfiguration.Budget> legacyBudgets,
-                          Preset defaults, Set<String> disabledConnections, List<ReviewedModelPlan> reviewedPlans) {
+                          Preset defaults, Set<String> disabledConnections, List<ReviewedModelPlan> reviewedPlans,
+                          Set<DefinitionRef> disabledModelPlans) {
+
+        public Catalog(List<CapabilityDescriptor> capabilities, List<ResolvedBinding> bindings,
+                       List<ConnectionDefinition> connections, List<ControlConfiguration.Rate> rates,
+                       List<ControlConfiguration.Grant> legacyGrants, List<ControlConfiguration.Budget> legacyBudgets,
+                       Preset defaults, Set<String> disabledConnections, List<ReviewedModelPlan> reviewedPlans) {
+            this(capabilities, bindings, connections, rates, legacyGrants, legacyBudgets, defaults, disabledConnections, reviewedPlans, Set.of());
+        }
 
         /**
          * 受信内部定义装配入口；审核方案必须显式传入，不能从运行绑定推导。
@@ -84,6 +92,10 @@ public final class AiControlData {
             if (reviewedPlans.size() > 256 || reviewedPlans.stream().map(ReviewedModelPlan::planRef).distinct().count() != reviewedPlans.size()) {
                 throw new IllegalArgumentException("Invalid reviewed plan directory");
             }
+            disabledModelPlans = disabledModelPlans == null ? Set.of() : Set.copyOf(disabledModelPlans);
+            if (!reviewedPlans.stream().map(ReviewedModelPlan::planRef).collect(java.util.stream.Collectors.toSet()).containsAll(disabledModelPlans)) {
+                throw new IllegalArgumentException("Unknown disabled model plan");
+            }
             capabilities = List.copyOf(capabilities);
             bindings = List.copyOf(bindings);
             connections = List.copyOf(connections);
@@ -94,6 +106,10 @@ public final class AiControlData {
             disabledConnections = disabledConnections == null ? Set.of() : Set.copyOf(disabledConnections);
             if (!connections.stream().map(c -> c.definition().id()).collect(java.util.stream.Collectors.toSet()).containsAll(disabledConnections))
                 throw new IllegalArgumentException("Unknown disabled connection");
+        }
+
+        public List<ReviewedModelPlan> adoptableModelPlans() {
+            return reviewedPlans.stream().filter(plan -> !disabledModelPlans.contains(plan.planRef())).toList();
         }
 
         public static Catalog empty() {

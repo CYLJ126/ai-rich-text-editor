@@ -5,11 +5,7 @@ import com.arte.ainew.application.model.ModelDraftChecks;
 import com.arte.ainew.application.model.ReviewedModelPlanChecks;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.control.ControlDefinitionChecks;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.control.ControlConfiguration;
-import com.arte.ainew.pojo.control.RateDefinition;
-import com.arte.ainew.pojo.control.ResolvedBinding;
+import com.arte.ainew.pojo.control.*;
 import com.arte.ainew.pojo.model.ModelDrafts.Credential;
 import com.arte.ainew.pojo.model.ModelDrafts.CredentialKind;
 import com.arte.ainew.pojo.model.ModelDrafts.Draft;
@@ -33,12 +29,7 @@ import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceRef;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.serialize.CanonicalJson;
 import com.arte.core.spi.platform.PlatformIdGenerator;
@@ -193,7 +184,7 @@ public final class R2dbcModelPublicationCommands {
                 }
                 var gateway = gateways.getIfAvailable();
                 String draftPlanDigest = ReviewedModelPlanChecks.digest(draft.plan());
-                var plan = catalog.reviewedPlans().stream().filter(item -> item.planRef().equals(command.plan()))
+                var plan = catalog.adoptableModelPlans().stream().filter(item -> item.planRef().equals(command.plan()))
                         .filter(item -> ReviewedModelPlanChecks.digest(item).equals(draftPlanDigest)
                                 && draft.settings().contextWindowTokens() <= item.contextWindowTokens()
                                 && ModelDraftChecks.supportsPlan(gateway, item, template))

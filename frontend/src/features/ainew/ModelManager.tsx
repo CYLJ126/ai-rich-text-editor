@@ -53,10 +53,11 @@ interface Props {
   useInChatDisabled?: boolean;
   scopeFilter?: React.ReactNode;
   managementName?: string;
+  reviewedPlansRevision?: number;
 }
 
 type Fields = Omit<ModelFields, 'planRef'> & { template: string };
-const planOptionLabel = (option: PublicationOption) =>
+const planOptionLabel = (option: Pick<PublicationOption, 'displayName' | 'planRef' | 'connection'>) =>
   `${option.displayName} · 方案 ${option.planRef.version}（${option.planRef.id}） · 连接 ${option.connection.id}@${option.connection.version}`;
 export const modelAddAction = {key: 'add', label: '添加模型', icon: 'PlusOutlined'};
 const stateName = {DRAFT: '草稿', PUBLISHED: '已发布', DISABLED: '已停用'};
@@ -110,7 +111,7 @@ function ModelManager({
                         authorization,
                         onConfigureWorkspace,
                         disabled: blockedByOther = false,
-                        executionScope, scopeFilter, managementName
+                        executionScope, scopeFilter, managementName, reviewedPlansRevision
                       }: Props) {
   const usageContext = useMemo(() => ({
     userId: context.userId,
@@ -140,6 +141,14 @@ function ModelManager({
   const checkingRef = useRef(false);
   const sectionId = useId();
   const detail = vm.detail;
+  const lastPlansRevision = useRef(reviewedPlansRevision);
+
+  useEffect(() => {
+    if (lastPlansRevision.current !== reviewedPlansRevision && !vm.detailLoading) {
+      lastPlansRevision.current = reviewedPlansRevision;
+      if (detail) void vm.refreshPublicationOptions(true);
+    }
+  }, [reviewedPlansRevision, detail?.model.resourceId, vm.detailLoading]);
   const unsafe = sharingUnsafe || usageUnsafe || dirty || !!name || !!token || vm.hasTemporarySecret || !!vm.pending || vm.saving || checkingPublication || vm.blocked;
 
   useEffect(() => subscribeAiConfiguration(usageContext.userId, usageContext.scope, () => {
@@ -203,10 +212,24 @@ function ModelManager({
   }, [deadline]);
   const validationExpired = deadline !== undefined && (expiredDeadline === deadline || !(Date.now() < deadline));
   const validationPassed = validationMatches && validation?.state === 'SUCCEEDED' && !validationExpired && credential?.state === 'CONFIGURED';
-  const canValidate = !!draft && !!credential?.mayMaintain && credential.state === 'CONFIGURED' && !!detail?.actions.has('model:validate');
-  const publicationOption = detail?.options.find(item => refKey(item.planRef) === plan);
+  const planDisabled = detail?.draft.planDisabled === true;
+  const savedPlanLabel = draft && planOptionLabel(draft.plan);
+  const canValidate = !planDisabled && !!draft && !!credential?.mayMaintain && credential.state === 'CONFIGURED' && !!detail?.actions.has('model:validate');
+  const planOptions = detail?.options.filter(item => !planDisabled || refKey(item.planRef) !== plan) ?? [];
+  const publicationOption = planOptions.find(item => refKey(item.planRef) === plan);
+  const selectPlanOptions = planOptions.map(item => ({
+    value: refKey(item.planRef), label: planOptionLabel(item), title: planOptionLabel(item)
+  }));
+
+  function selectedPlanLabel(value: string | number, label: React.ReactNode) {
+    if (selectPlanOptions.some(option => option.value === value)) return label;
+    if (value === plan && savedPlanLabel) {
+      return `${savedPlanLabel} · ${planDisabled ? '已停用' : '当前不可采用'}`;
+    }
+    return label ? <>{label} · 当前不可采用</> : '当前不可采用';
+  }
   const validationPending = validationMatches && (validation?.state === 'PENDING' || validation?.state === 'RUNNING');
-  const canPublish = validationPassed && !dirty && !vm.optionsLoading && !!publicationOption && !!detail?.actions.has('model:publish');
+  const canPublish = !planDisabled && validationPassed && !dirty && !vm.optionsLoading && !!publicationOption && !!detail?.actions.has('model:publish');
   const version = vm.selectedVersion;
   const currentChecks = version && usageChecks?.resource.resourceId === version.resourceId
   && refKey(usageChecks.binding) === refKey(version.binding)
@@ -219,7 +242,7 @@ function ModelManager({
   const next = dirty || (!draft && !sameDraftPublished) ? 'config' : credential?.state !== 'CONFIGURED' && (!sameDraftPublished || !!draft) ? 'key'
     : !sameDraftPublished ? 'release' : 'usage';
   const nextAction = next === 'config'
-    ? detail?.actions.has('model:edit') && !!detail.options.length ? '前往填写或保存配置' : null
+    ? detail?.actions.has('model:edit') && !!planOptions.length ? '前往填写或保存配置' : null
     : next === 'key' ? canCredential ? '前往维护密钥' : null
       : next === 'release' ? canPublish ? '前往发布版本' : !validationPassed && canValidate
           ? validationPending ? '前往查看原验证' : '前往连接验证' : null
@@ -300,7 +323,7 @@ function ModelManager({
 
   async function save(values: Fields) {
     if (vm.optionsLoading) return false;
-    const template = detail?.options.find(item => refKey(item.planRef) === values.template);
+    const template = planOptions.find(item => refKey(item.planRef) === values.template);
     const parsed = modelFieldsSchema.safeParse({...values, planRef: template?.planRef});
     if (!parsed.success) {
       setFormError('请填写名称、有效审核方案和正确的容量；输出上限须小于上下文窗口。');
@@ -487,7 +510,9 @@ function ModelManager({
               {!detail.actions.has('model:edit') &&
                 <Typography.Paragraph>当前只有读取资格，不能编辑此草稿。</Typography.Paragraph>}
               {vm.optionsError && <Alert type="warning" title={vm.optionsError}/>}
-              {!vm.optionsLoading && !vm.optionsError && !detail.options.length &&
+              {planDisabled &&
+                <Alert type="warning" title="草稿所用的审核方案版本已停用，请选择可采用的方案并保存草稿。"/>}
+              {!vm.optionsLoading && !vm.optionsError && !planOptions.length &&
                 <Alert type="info" title="当前没有可采用审核方案，请核对租户与空间的连接政策、平台出口和审核方案。"/>}
               <Form<Fields> form={form} layout="vertical" className="ai-management-form" onFinish={save}
                             onValuesChange={() => setDirty(true)}
@@ -499,11 +524,8 @@ function ModelManager({
                   onOpenChange={open => {
                     if (open) void vm.refreshPublicationOptions();
                   }}
-                  options={detail.options.map(item => ({
-                  value: refKey(item.planRef),
-                  label: planOptionLabel(item),
-                  title: planOptionLabel(item)
-                }))}/></Form.Item>
+                  labelRender={({value, label}) => selectedPlanLabel(value, label)}
+                  options={selectPlanOptions}/></Form.Item>
                 {draft && <details>
                   <summary>审核方案技术详情</summary>
                   <Typography.Text type="secondary">{draft.plan.planRef.id}@{draft.plan.planRef.version} ·
@@ -517,8 +539,8 @@ function ModelManager({
 
                 <Flex gap={8} wrap>
                   <Button htmlType="submit"
-                          type={detail.actions.has('model:edit') && detail.options.length ? 'primary' : 'default'}
-                          disabled={disabled || vm.optionsLoading || !detail.actions.has('model:edit') || !detail.options.length}>
+                          type={detail.actions.has('model:edit') && planOptions.length ? 'primary' : 'default'}
+                          disabled={disabled || vm.optionsLoading || !detail.actions.has('model:edit') || !planOptions.length}>
                     保存模型草稿
                   </Button>
                   <Button disabled={usageUnsafe || checkingPublication || vm.saving || !!vm.pending}
@@ -618,13 +640,10 @@ function ModelManager({
 
                 <Select aria-label="审核发布方案" value={plan}
                         disabled
-                        options={detail.options.map(item => ({
-                          value: refKey(item.planRef),
-                          label: planOptionLabel(item),
-                          title: planOptionLabel(item)
-                        }))}/>
+                        labelRender={({value, label}) => selectedPlanLabel(value, label)}
+                        options={selectPlanOptions}/>
 
-                {!detail.options.length && <Typography.Text
+                {!planOptions.length && <Typography.Text
                   type="secondary">暂无可采用方案，请联系平台配置管理员发布审核方案后重新读取。</Typography.Text>}
 
                 {detail.actions.has('model:publish') &&

@@ -15,7 +15,11 @@ export const planCommand: ModelPlanCommand = {
 };
 export const managedPlan: ManagedModelPlan = {
   planRef: {type: 'model-plan', id: 'reviewed-new-model', version: 'v1'},
-  displayName: 'new-remote-model', publishedAt: '2026-11-03T00:00:00Z', publishedBy: 'admin', catalogRevision: 2,
+  displayName: 'new-remote-model',
+  publishedAt: '2026-11-03T00:00:00Z',
+  publishedBy: 'admin',
+  catalogRevision: 2,
+  enabled: true,
   rate: {type: 'rate', id: 'reviewed-new-model', version: 'v1'}, ...planCommand.settings
 };
 export const planConnections: ConnectionView = {

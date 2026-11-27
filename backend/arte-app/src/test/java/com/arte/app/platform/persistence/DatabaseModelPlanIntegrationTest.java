@@ -97,6 +97,44 @@ class DatabaseModelPlanIntegrationTest {
     }
 
     @Test
+    void persistsExactPlanStateAcrossRevisionsAndRestoresTheOriginalReference() {
+        f.context().run(c -> {
+            var service = prepare(c);
+            var actor = f.f.f.actor;
+            var first = service.publishModelPlan(actor, f.f.meta("plan-v1"), 1, settings("1")).value();
+            var original = first.catalog().reviewedPlans().getFirst();
+            var next = service.publishModelPlan(actor, f.f.meta("plan-v2"), 2, settings("1")).value();
+            var sibling = next.catalog().reviewedPlans().getLast();
+            assertEquals(original.rate(), sibling.rate());
+
+            var disable = f.f.meta("disable-plan-v1");
+            var retired = service.setModelPlanEnabled(actor, disable, 3, original.planRef(), false);
+            var view = AiModelPlanPayload.View.from(retired.value());
+            assertFalse(view.plans().getFirst().enabled());
+            assertTrue(view.plans().getLast().enabled());
+            assertEquals(List.of(sibling), retired.value().catalog().adoptableModelPlans());
+            assertEquals(next.catalog().reviewedPlans(), retired.value().catalog().reviewedPlans());
+            assertEquals(next.catalog().rates(), retired.value().catalog().rates());
+            assertEquals(retired.operationId(), service.setModelPlanEnabled(actor, disable, 3, original.planRef(), false).operationId());
+            assertThrows(PlatformException.class, () -> service.setModelPlanEnabled(actor, disable, 3, sibling.planRef(), false));
+            assertThrows(PlatformException.class, () -> service.setModelPlanEnabled(actor, f.f.meta("stale-restore"), 3, original.planRef(), true));
+
+            var published = service.publishModelPlan(actor, f.f.meta("plan-v3"), 4, settings("2")).value();
+            assertEquals(java.util.Set.of(original.planRef()), published.catalog().disabledModelPlans());
+            assertEquals(2, published.catalog().adoptableModelPlans().size());
+        });
+        f.context().run(c -> {
+            var service = c.getBean(DatabaseAiControlService.class);
+            var catalog = service.catalog().catalog();
+            var original = catalog.reviewedPlans().getFirst();
+            assertEquals(java.util.Set.of(original.planRef()), catalog.disabledModelPlans());
+            var restored = service.setModelPlanEnabled(f.f.f.actor, f.f.meta("restore-plan-v1"), 5, original.planRef(), true).value();
+            assertEquals(catalog.reviewedPlans(), restored.catalog().adoptableModelPlans());
+            assertTrue(AiModelPlanPayload.View.from(restored).plans().getFirst().enabled());
+        });
+    }
+
+    @Test
     void rejectsInvalidPricesAndUnresolvedOrDisabledConnectionsWithoutPartialDefinitions() {
         assertThrows(IllegalArgumentException.class, () -> settings("-1"));
         assertThrows(IllegalArgumentException.class, () -> settings("1e-8"));
@@ -151,15 +189,24 @@ class DatabaseModelPlanIntegrationTest {
                         assertTrue(body.contains("never-seeded-model"));
                         assertFalse(body.contains("legacyGrants"));
                         assertFalse(body.contains("endpoint"));
+                        String state = mapper.writeValueAsString(Map.of("expectedVersion", 2, "planRef",
+                                new DefinitionRef("model-plan", "reviewed-brand-new", "v1"), "enabled", false));
+                        assertEquals(403, f.f.http(http, "setModelPlanEnabled", state, "state-denied", auth, online, false));
+                        assertEquals(400, f.f.http(http, "setModelPlanEnabled", state, null, auth, online, true));
+                        var retired = f.f.httpResponse(http, "setModelPlanEnabled", state, "state-allowed", auth, online, true);
+                        assertEquals(200, retired.getStatus().value(), retired.getResponseBody());
+                        var planState = mapper.readTree(retired.getResponseBody()).path("data").path("value").path("plans").path(0).path("enabled");
+                        assertTrue(planState.isBoolean(), retired.getResponseBody());
+                        assertFalse(planState.asBoolean());
                         assertFalse(body.contains("credential"));
                         assertEquals(200, f.f.http(http, "getModelPlans", "{}", null, auth, online, true));
                         assertEquals(404, f.f.http(http, "publishCatalog", "{}", "old-path", auth, online, true));
-                        String policy = "{\"expectedCatalogVersion\":2,\"enabled\":true,\"rateCaps\":[]}";
+                        String policy = "{\"expectedCatalogVersion\":3,\"enabled\":true,\"rateCaps\":[]}";
                         assertEquals(403, f.f.http(http, "updateDefaultAiPolicy", policy, "policy", auth, online, false));
                         assertEquals(400, f.f.http(http, "updateDefaultAiPolicy", policy, null, auth, online, true));
                         assertEquals(400, f.f.http(http, "updateDefaultAiPolicy", policy.replace("\"enabled\"", "\"bindings\":[],\"enabled\""), "inject", auth, online, true));
                         assertEquals(200, f.f.http(http, "updateDefaultAiPolicy", policy, "policy", auth, online, true));
-                        String caps = mapper.writeValueAsString(Map.of("expectedCatalogVersion", 3, "enabled", true, "rateCaps", List.of(
+                        String caps = mapper.writeValueAsString(Map.of("expectedCatalogVersion", 4, "enabled", true, "rateCaps", List.of(
                                 Map.of("rate", new DefinitionRef("rate", "reviewed-brand-new", "v1"),
                                         "limit", Map.of("amount", "0.000000000000000001", "currency", "CNY")))));
                         var capResult = f.f.httpResponse(http, "updateDefaultAiPolicy", caps, "exact-cap", auth, online, true);

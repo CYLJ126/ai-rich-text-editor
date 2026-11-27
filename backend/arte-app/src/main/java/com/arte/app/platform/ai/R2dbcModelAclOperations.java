@@ -1,21 +1,14 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.ModelDraftChecks;
 import com.arte.ainew.application.model.DefaultModelPublicationService;
+import com.arte.ainew.application.model.ModelDraftChecks;
 import com.arte.ainew.application.model.ReviewedModelPlanChecks;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.model.ModelAclScope;
-import com.arte.ainew.pojo.model.ModelDrafts;
-import com.arte.ainew.pojo.model.ModelListFilter;
-import com.arte.ainew.pojo.model.ModelPublications;
-import com.arte.ainew.pojo.model.ModelResource;
+import com.arte.ainew.pojo.model.*;
 import com.arte.ainew.pojo.model.ModelResourceCommands.Associate;
 import com.arte.ainew.pojo.model.ModelResourceCommands.Create;
 import com.arte.ainew.pojo.model.ModelResourceCommands.Disable;
 import com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
-import com.arte.ainew.pojo.model.ModelSharingPolicy;
-import com.arte.ainew.pojo.model.ReviewedModelPlan;
 import com.arte.ainew.spi.credential.ConnectionCredentialResolver.BearerCredential;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelCredentialCipher;
@@ -25,49 +18,28 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
-import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.access.DefaultActionRegistry;
 import com.arte.core.application.access.DefaultResourceAccessService;
+import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.application.access.ResourceAclSupport;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
-import com.arte.core.enums.access.AccessReasonEnum;
-import com.arte.core.enums.access.GrantSourceEnum;
-import com.arte.core.enums.access.GrantStateEnum;
-import com.arte.core.enums.access.ResourceVisibilityEnum;
-import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
+import com.arte.core.enums.access.*;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.access.Action;
-import com.arte.core.pojo.access.AccessDecision;
-import com.arte.core.pojo.access.AccessRequest;
-import com.arte.core.pojo.access.GrantRecipient;
-import com.arte.core.pojo.access.GrantTarget;
-import com.arte.core.pojo.access.ResourceAccess;
-import com.arte.core.pojo.access.ResourceOwnership;
+import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.access.ResourceAccessCommands.ChangeVisibility;
-import com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant;
 import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
+import com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant;
 import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
-import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
-import com.arte.core.pojo.access.ResourceGrant;
-import com.arte.core.pojo.access.ResourceRef;
-import com.arte.core.pojo.platform.PageQuery;
-import com.arte.core.pojo.platform.PageResult;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
-import com.arte.core.pojo.platform.AuthorizationVersions;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.workspace.TenantMembership;
 import com.arte.core.spi.platform.PlatformIdGenerator;
@@ -75,10 +47,10 @@ import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import io.r2dbc.spi.Row;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -90,33 +62,13 @@ import reactor.util.function.Tuples;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
-import static com.arte.core.constant.platform.PlatformActions.MODEL_CREATE;
-import static com.arte.core.constant.platform.PlatformActions.MODEL_DISABLE;
-import static com.arte.core.constant.platform.PlatformActions.MODEL_EDIT;
-import static com.arte.core.constant.platform.PlatformActions.MODEL_PUBLISH;
-import static com.arte.core.constant.platform.PlatformActions.MODEL_READ;
-import static com.arte.core.constant.platform.PlatformActions.MODEL_SHARE;
-import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
-import static com.arte.core.constant.platform.PlatformActions.MODEL_VALIDATE;
-import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
-import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
-import static com.arte.core.constant.platform.PlatformActions.TENANT_MEMBER_MANAGE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RESOURCE_GOVERN;
+import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 
 /**
@@ -247,7 +199,7 @@ public final class R2dbcModelAclOperations {
         return transactions.required(() -> lockManagementModel(auth, scope, ref).flatMap(locked ->
                 requireModelAction(locked, MODEL_EDIT).then(reviewedCatalog())
                         .flatMap(current -> availableTemplates(locked.snapshot(), current.getT2()).map(templates ->
-                                ModelDraftChecks.reviewedPlanPage(current.getT2().reviewedPlans(), current.getT1(), cipher,
+                                ModelDraftChecks.reviewedPlanPage(current.getT2().adoptableModelPlans(), current.getT1(), cipher,
                                         locked.snapshot().tenant().principal().subjectId(), scope, ref, cursor, size, plan ->
                                                 templates.stream().filter(template -> template.definition().equals(plan.connection())).findFirst()
                                                         .filter(template -> ModelDraftChecks.supportsPlan(gateway, plan, template)).isPresent())))));
@@ -267,9 +219,15 @@ public final class R2dbcModelAclOperations {
     }
 
     Mono<Tuple2<ReviewedModelPlan, ConnectionDefinition>> requireReviewedPlan(WorkspaceSnapshot workspace, ModelDrafts.Settings settings, ModelGateway gateway) {
+        return requireReviewedPlan(workspace, settings, gateway, true);
+    }
+
+    Mono<Tuple2<ReviewedModelPlan, ConnectionDefinition>> requireReviewedPlan(WorkspaceSnapshot workspace, ModelDrafts.Settings settings,
+                                                                              ModelGateway gateway, boolean requireAdoptable) {
         return reviewedCatalog().flatMap(current -> {
             var catalog = current.getT2();
-            var plan = catalog.reviewedPlans().stream().filter(candidate -> candidate.planRef().equals(settings.planRef())).findFirst()
+            var plans = requireAdoptable ? catalog.adoptableModelPlans() : catalog.reviewedPlans();
+            var plan = plans.stream().filter(candidate -> candidate.planRef().equals(settings.planRef())).findFirst()
                     .orElseThrow(() -> error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
             if (settings.contextWindowTokens() > plan.contextWindowTokens()) {
                 return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
@@ -291,11 +249,16 @@ public final class R2dbcModelAclOperations {
             String missingKind = tenantModel(locked) ? "TENANT" : "PERSONAL";
             return requireModelAction(locked, MODEL_READ).then(Mono.defer(() -> currentDraft(scope, ref).singleOptional()))
                     .flatMap(draft -> credentialView(scope, ref, subject, missingKind).flatMap(credential ->
-                            currentDraftRelease(locked, scope, publicationEnabled).singleOptional().map(release -> {
+                            currentDraftRelease(locked, scope, publicationEnabled).singleOptional().flatMap(release -> {
                                 Boolean matches = release.map(value -> "CONFIGURED".equals(credential.state())
                                         && value.credentialVersion() == credential.version()
                                         && draft.filter(current -> value.draftVersion() == current.version()).isPresent()).orElse(null);
-                                return new ModelDrafts.DraftView(draft.orElse(null), credential, matches);
+                                if (draft.isEmpty())
+                                    return Mono.just(new ModelDrafts.DraftView(null, credential, matches));
+                                var current = draft.get();
+                                return R2dbcModelDispatchControl.currentCatalog(database, json).map(catalog ->
+                                        new ModelDrafts.DraftView(current, credential, matches,
+                                                catalog.getT2().disabledModelPlans().contains(current.settings().planRef())));
                             })));
         }));
     }
