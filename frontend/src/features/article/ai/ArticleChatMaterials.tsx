@@ -1,4 +1,5 @@
-import {Alert, Button, Flex, Select} from 'antd';
+import {Alert, Button, Flex, Popover, Select} from 'antd';
+import {PlusOutlined} from '@ant-design/icons';
 import {type ReactNode, useEffect, useState} from 'react';
 import type {ComposerMaterial} from '@/features/ainew/chatComposerDraft';
 import type {ArticleAiBase} from '@/services/arte-article/ai';
@@ -37,6 +38,7 @@ export default function ArticleChatMaterials({
   const [nextCursor, setNextCursor] = useState<string | null>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     if (kind !== 'reference' || !active) return;
     const controller = new AbortController();
@@ -93,13 +95,16 @@ export default function ArticleChatMaterials({
       onChange([...materials, item]);
       setKind(undefined);
       setChosen(undefined);
+      setOpen(false);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '当前资料无法选取。');
     }
   }
 
   return <>
-    <Flex align="center" gap={8} className="ainew-compose-row tiny-scrollbar">
+    {children}
+    <Popover open={open} onOpenChange={setOpen} trigger="click" placement="topLeft"
+             content={<Flex vertical gap={8} className="ainew-material-picker">
       <Select size="small" aria-label="添加本次资料" placeholder="添加本次资料" allowClear value={kind}
               disabled={disabled || materials.length >= 16}
               options={[
@@ -135,8 +140,10 @@ export default function ArticleChatMaterials({
                        onMouseDown={event => event.preventDefault()} onClick={add}>添加</Button>}
       {!!materials.length &&
         <Button size="small" disabled={disabled} onClick={() => onChange([])}>清除本轮资料</Button>}
-      {children}
-    </Flex>
-    {error && <Alert type="warning" title={error}/>}
+               {error && <Alert type="warning" title={error}/>}
+             </Flex>}>
+      <Button className="ainew-material-add" size="small" aria-label="添加资料" disabled={disabled}
+              icon={<PlusOutlined/>}/>
+    </Popover>
   </>;
 }

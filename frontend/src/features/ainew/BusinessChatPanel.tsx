@@ -151,8 +151,7 @@ export default function BusinessChatPanel({
   const option = options.find(item => config && matchesModel(config, item));
   const chat = useChatSession(readingConfig, conversation, onUpdated, option?.limits.maxInputBytes, onConfigurationRejected, context,
     !!config && writable && (publicSend || !assistantUnavailable), writable, onTitleUpdated, undefined, !publicSend);
-  const draftState = useChatComposerDraft(context, conversationId, workArea, presentation?.initialMaterials ?? [],
-    workArea === 'chat' && publicSend ? chat.draft : '');
+  const draftState = useChatComposerDraft(context, conversationId, workArea, presentation?.initialMaterials ?? []);
   const draft = publicSend ? draftState.draft.text : chat.draft;
   const changeDraft = publicSend ? (text: string) => draftState.patch({text}) : chat.setDraft;
   const [acceptedRun, setAcceptedRun] = useState<string | null>(null);
@@ -183,7 +182,7 @@ export default function BusinessChatPanel({
         : (thinkingCapability || thinkingChoice) && !thinkingCapability?.options.some(item => item.value === thinkingValue)
           ? '当前思考设置不可用，请重新选择。'
           : thinkingEffort && effectiveTools.length && !thinkingCapability?.tools
-            ? '当前模型的思考模式不支持工具，请关闭思考或将工具设为仅本轮不使用。'
+            ? '当前模型的思考模式不支持工具，请切换支持该能力的模型。'
             : thinkingEffort && (config.temperature != null || config.topP != null)
               ? '开启思考时，请将温度和 Top P 恢复为模型默认，或关闭思考。'
               : thinkingEffort && thinkingCapability && config.maxOutputTokens > thinkingCapability.maxOutputTokens
@@ -1008,8 +1007,17 @@ export default function BusinessChatPanel({
                                    onToolsSettings={showToolSettings}/> :
         !assistantChat && <Button disabled={toolBlocked || pending || chat.activeIds.length > 0 || !writable}
                                   onClick={onOpenToolSettings}>{toolChoice ? `工具已开启 · ${toolChoice.toolBindingIds.length} 项` : '工具设置'}</Button>}
-      {presentation?.modelPlacement !== 'host' &&
-        <Select aria-label="当前发送模型" placeholder="选择模型" value={config ? modelOptionKey({
+    </>} compactPrimary={publicSend && currentChoices.assistant.mode !== 'OVERRIDE' &&
+      <TurnSelectors part="assistant" state={draftState} defaults={command.defaults?.settings} directory={directory}
+                     disabled={!writable || !!currentChoices.rewriteSource} onToolsSettings={showToolSettings}/>}
+                  compactControls={publicSend ?
+                    <TurnSelectors part={currentChoices.assistant.mode === 'OVERRIDE' ? 'all' : 'tools'}
+                                   state={draftState} defaults={command.defaults?.settings} directory={directory}
+                                   disabled={!writable || !!currentChoices.rewriteSource}
+                                   onToolsSettings={showToolSettings}/> : undefined}
+                  overflowActive={effectiveTools.length > 0 || !!thinkingEffort}
+                  modelControl={<Select aria-label="当前发送模型" placeholder="选择模型"
+                                        value={config ? modelOptionKey({
           binding: {
             type: 'binding',
             id: config.bindingId,
@@ -1018,8 +1026,8 @@ export default function BusinessChatPanel({
         }) : undefined} options={options.map(item => ({
           value: modelOptionKey(item),
           label: `${item.displayName} · ${item.binding.id}@${item.binding.version}${item.toolCallsSupported ? ' · 支持工具调用' : ''}`
-        }))} onChange={onChooseModel}/>}
-    </>} modelActions={thinkingCapability && <ThinkingControl key={thinkingModel} capability={thinkingCapability}
+                  }))} onChange={onChooseModel}/>} modelActions={thinkingCapability &&
+      <ThinkingControl key={thinkingModel} capability={thinkingCapability}
                                                               value={thinkingValue ?? thinkingCapability.defaultValue}
                                                               disabled={!writable || dirty}
                                                               onChange={value => {

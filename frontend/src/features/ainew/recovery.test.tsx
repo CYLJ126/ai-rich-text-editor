@@ -346,7 +346,7 @@ it.each([
                             }}
                             t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
                             onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
-  expect(!!screen.queryByRole('combobox', {name: '当前发送模型'})).toBe(modelPlacement === 'composer');
+  expect(screen.getByRole('combobox', {name: '当前发送模型'})).toBeInTheDocument();
   expect(screen.getByRole('combobox', {name: '助手使用方式'})).toBeInTheDocument();
   expect(screen.getByRole('combobox', {name: '工具使用方式'})).toBeInTheDocument();
   const input = screen.getByLabelText('输入问题');

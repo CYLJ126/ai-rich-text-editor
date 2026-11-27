@@ -135,7 +135,7 @@ describe('public chat commands', () => {
     expect(vi.mocked(api.sendChatCommand).mock.calls[0][0].mode).toBe('ONCE');
   });
 
-  it('recovers a lost response in the other entry and never clears subsequent edits or its draft', async () => {
+  it('recovers a lost response in the other entry without restoring a draft', async () => {
     const chat = await mount('chat');
     vi.mocked(api.sendChatCommand).mockRejectedValueOnce(new Error('connection lost'));
     await start(chat);
@@ -157,8 +157,8 @@ describe('public chat commands', () => {
     expect(article.onAccepted).toHaveBeenCalledWith(accepted(operationKey, 'RUN'), undefined, true);
     expect(article.result.current.command.previews).toEqual({});
     expect(article.result.current.draft.draft.text).toBe('article draft');
-    const restored = await mount('chat');
-    expect(restored.result.current.draft.draft.text).toBe('next chat draft');
+    const restored = await mount('chat', vi.fn(), '');
+    expect(restored.result.current.draft.draft.text).toBe('');
   });
 
   it('clears only the original work area when another entry observes a matching accepted receipt', async () => {
@@ -172,7 +172,7 @@ describe('public chat commands', () => {
     const article = await mount('article:1', vi.fn(), 'article draft');
     expect(article.result.current.draft.draft.text).toBe('article draft');
     expect(article.onAccepted).toHaveBeenCalledWith(accepted(operationKey), undefined, true);
-    const restored = await mount('chat');
+    const restored = await mount('chat', vi.fn(), '');
     expect(restored.result.current.draft.draft.text).toBe('');
   });
 

@@ -684,6 +684,179 @@
   white-space: nowrap;
 }
 
+/* Composer: one surface, with compact controls available through the overflow. */
+.ainew-composer.ant-flex {
+  position: relative;
+  container-type: inline-size;
+  margin: 8px 16px 12px;
+  padding: 12px;
+  border: 1px solid var(--ant-color-border);
+  border-radius: 18px;
+  background: var(--ant-color-bg-container);
+  box-shadow: 0 3px 12px rgb(0 0 0 / 4%);
+}
+
+.ainew-composer:focus-within {
+  border-color: #64bd89;
+}
+
+.ainew-composer-text {
+  position: relative;
+  min-width: 0;
+}
+
+.ainew-composer-input.ant-input,
+.ainew-composer-input.ant-input:focus {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  resize: none;
+  padding: 8px 12px 30px;
+}
+
+.ainew-composer-enter {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+}
+
+.ainew-composer-enter .ant-btn:not(:disabled) {
+  color: #348455;
+}
+
+.ainew-compose-actions {
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.ainew-composer:has(.ainew-material-add) .ainew-compose-actions {
+  padding-left: 38px;
+}
+
+.ainew-material-add.ant-btn {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+}
+
+.ainew-compact-model {
+  flex: 1;
+  min-width: 0;
+}
+
+.ainew-compact-primary {
+  flex: 1;
+  min-width: 0;
+}
+
+.ainew-compact-primary:empty {
+  display: none;
+}
+
+.ainew-compact-primary .ant-select {
+  width: 100%;
+}
+
+.ainew-compact-primary .ant-select-selector {
+  background: #edf8f1 !important;
+}
+
+.ainew-compact-model .ant-select {
+  width: 100%;
+}
+
+.ainew-compact-model .ant-select-selector {
+  background: #edf8f1 !important;
+}
+
+.ainew-compose-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ainew-compose-controls > .ant-select {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 210px;
+}
+
+.ainew-compose-controls .ant-select-selector,
+.ainew-compose-overflow .ant-select-selector,
+.ainew-material-chip.ant-btn {
+  background: #edf8f1 !important;
+}
+
+.ainew-compose-send {
+  margin-left: auto;
+}
+
+.ainew-compose-send .ant-btn-primary {
+  background: #64bd89;
+  border-color: #64bd89;
+}
+
+.ainew-compose-send .ant-btn-primary:disabled {
+  background: var(--ant-color-fill);
+  border-color: transparent;
+}
+
+.ainew-compose-overflow {
+  min-width: 220px;
+  max-width: min(320px, 80vw);
+}
+
+.ainew-overflow-active::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #64bd89;
+}
+
+.ainew-compose-overflow .ant-select {
+  width: 100%;
+}
+
+.ainew-materials {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ainew-materials > .ant-select {
+  flex: 0 0 auto;
+  max-width: 180px;
+}
+
+.ainew-materials > .ant-btn {
+  flex: 0 0 auto;
+}
+
+.ainew-material-chip.ant-btn {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ainew-material-picker {
+  min-width: 220px;
+  max-width: 300px;
+}
+
+@container (max-width: 699px) {
+  .ainew-materials {
+    flex-wrap: wrap;
+    max-height: 64px;
+  }
+}
+
 /* 目录仅保留最多 100 条真实行；关闭原生锚定，由窗口提交统一恢复滚动锚点。 */
 .ainew-directory.ant-flex {
   box-sizing: border-box;

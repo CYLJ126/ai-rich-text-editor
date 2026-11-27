@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Button, Flex, Input, Modal, Select, Typography} from 'antd';
+import {Alert, Button, Flex, Input, Modal, Popover, Select, Typography} from 'antd';
+import {ArrowUpOutlined, EllipsisOutlined} from '@ant-design/icons';
 import {
   type ChatDefaultSettings,
   type ChatPreview,
@@ -38,8 +39,8 @@ export interface ChatPanelOptions {
 
 const modes: { value: SelectionMode; label: string }[] = [
   {value: 'INHERIT', label: '沿用会话配置'},
-  {value: 'NONE', label: '仅本轮不使用'},
-  {value: 'OVERRIDE', label: '仅本轮指定'},
+  {value: 'NONE', label: '不使用'},
+  {value: 'OVERRIDE', label: '指定'},
 ];
 const historyOptions: { value: HistoryMode; label: string }[] = [
   {value: 'DEFAULT', label: '使用会话历史'},
@@ -125,6 +126,10 @@ export function ChatComposer({
                                onSend,
                                beforeInput,
                                controls,
+                               compactControls,
+                               compactPrimary,
+                               overflowActive,
+                               modelControl,
                                modelActions,
                                stop,
                                recovery,
@@ -139,18 +144,32 @@ export function ChatComposer({
   onSend: () => void;
   beforeInput?: React.ReactNode;
   controls?: React.ReactNode;
+  compactControls?: React.ReactNode;
+  compactPrimary?: React.ReactNode;
+  overflowActive?: boolean;
+  modelControl?: React.ReactNode;
   modelActions?: React.ReactNode;
   stop?: React.ReactNode;
   recovery?: React.ReactNode;
   scrollActions?: boolean;
 }) {
   const composing = useRef(false);
+  const container = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(scrollActions);
+  useEffect(() => {
+    const node = container.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(entries => setCompact(entries[0].contentRect.width < 700));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const feedback = (reason || !scrollActions)
     ? <Typography.Text type="secondary" className="ainew-muted" role="status">{reason}</Typography.Text> : null;
-  return <Flex vertical gap={8} className="ainew-composer">
+  return <Flex ref={container} vertical gap={8} className="ainew-composer">
     {beforeInput}
+    <div className="ainew-composer-text">
     <Input.TextArea ref={inputRef} aria-label="输入问题" placeholder="输入问题，Enter 发送，Shift+Enter 换行"
-                    className="ainew-composer-input" autoSize={{minRows: 3, maxRows: 10}} maxLength={1_000_000}
+                    className="ainew-composer-input" autoSize={{minRows: 2, maxRows: 8}} maxLength={1_000_000}
                     value={value} onChange={event => onChange(event.target.value)}
                     onCompositionStart={() => {
                       composing.current = true;
@@ -163,44 +182,52 @@ export function ChatComposer({
                       event.preventDefault();
                       if (!blocked && value.trim()) onSend();
                     }}/>
-    <Flex align={scrollActions ? 'start' : 'center'} gap={8} wrap={!scrollActions} className="ainew-compose-actions">
-      {scrollActions ? <Flex align="center" gap={8} className="ainew-compose-row ainew-compose-scroll tiny-scrollbar">
-        {controls}
-      </Flex> : controls}
-      {modelActions}
-      {!scrollActions && feedback}
-      {stop}
-      {recovery ?? <Button aria-label="发送" type="primary" loading={busy} disabled={blocked || !value.trim()}
-                           onClick={onSend}>发送</Button>}
+      {scrollActions && <div className="ainew-composer-enter">{stop || recovery ||
+        <Button type="text" aria-label="发送" title="Enter 发送，Shift + Enter 换行" loading={busy}
+                disabled={blocked || !value.trim()} onClick={onSend}>Enter ↵</Button>}</div>}
+    </div>
+    {feedback}
+    <Flex align="center" gap={8} className="ainew-compose-actions">
+      {compact ? <>
+        <div className="ainew-compact-primary">{compactPrimary}</div>
+        <div className="ainew-compact-model">{modelControl}</div>
+        <Popover trigger="click" placement="topLeft" content={<Flex vertical gap={8}
+                                                                    className="ainew-compose-overflow">{compactControls ?? controls}{modelActions}</Flex>}>
+          <Button aria-label={overflowActive ? '更多配置，有已启用的配置' : '更多配置'}
+                  className={overflowActive ? 'ainew-overflow-active' : undefined} icon={<EllipsisOutlined/>}/>
+        </Popover></> : <div className="ainew-compose-controls">{controls}{modelControl}{modelActions}</div>}
+      {!scrollActions && <div className="ainew-compose-send">{stop || recovery ||
+        <Button aria-label="发送" type="primary" shape="circle" icon={<ArrowUpOutlined/>} loading={busy}
+                disabled={blocked || !value.trim()} onClick={onSend}/>}</div>}
     </Flex>
-    {scrollActions && feedback}
   </Flex>;
 }
 
-export function TurnSelectors({state, defaults, disabled, directory, onToolsSettings}: {
+export function TurnSelectors({state, defaults, disabled, directory, onToolsSettings, part = 'all'}: {
   state: ReturnType<typeof useChatComposerDraft>;
   defaults: ChatDefaultSettings | undefined;
   disabled: boolean;
   directory: ReturnType<typeof useChatSelectionDirectory>;
   onToolsSettings: () => void;
+  part?: 'all' | 'assistant' | 'tools';
 }) {
   const {draft, patch} = state;
   const assistantRefs = draft.assistant.mode === 'INHERIT' ? [defaults?.assistant].filter(ref => ref != null) : draft.assistant.values;
   const toolRefs = draft.tools.mode === 'INHERIT' ? defaults?.tools ?? [] : draft.tools.values;
   const selected = (mode: SelectionMode, values: DefinitionRef[], label: (ref: DefinitionRef) => string) =>
-    mode === 'NONE' ? '本轮不用' : `${mode === 'INHERIT' ? '沿用' : '本轮'} · ${values.map(label).join('、') || '无'}`;
+    mode === 'NONE' ? '不使用' : `${mode === 'INHERIT' ? '沿用' : '指定'} · ${values.map(label).join('、') || '无'}`;
   const assistants = [...new Map([...draft.assistant.values, ...directory.assistants.map(item => item.chatProfile)]
     .map(ref => [referenceKey(ref), ref])).values()];
   const tools = [...new Map([...draft.tools.values, ...directory.tools.map(toolBindingReference)]
     .map(ref => [referenceKey(ref), ref])).values()];
   return <>
-    <Select aria-label="助手使用方式" value={draft.assistant.mode} options={modes}
+    {part !== 'tools' && <Select aria-label="助手使用方式" value={draft.assistant.mode} options={modes}
             labelRender={() => <span title={selected(draft.assistant.mode, assistantRefs, directory.assistantName)}>助手 · {selected(draft.assistant.mode, assistantRefs, directory.assistantName)}</span>}
             onOpenChange={open => {
               if (open) directory.open();
             }} disabled={disabled}
-            onChange={mode => patch({assistant: {mode, values: []}})}/>
-    {draft.assistant.mode === 'OVERRIDE' && <Select aria-label="本轮助手" placeholder="选择本轮助手"
+                                 onChange={mode => patch({assistant: {mode, values: []}})}/>}
+    {part !== 'tools' && draft.assistant.mode === 'OVERRIDE' && <Select aria-label="本轮助手" placeholder="选择本轮助手"
                                                     value={draft.assistant.values[0] ? referenceKey(draft.assistant.values[0]) : undefined}
                                                     loading={directory.loading} disabled={disabled}
                                                     options={assistants.map(ref => ({
@@ -213,14 +240,15 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
                                                         values: assistants.filter(ref => referenceKey(ref) === value)
                                                       }
                                                     })}/>}
-    <Select aria-label="工具使用方式" value={draft.tools.mode} options={modes}
+    {part !== 'assistant' && <Select aria-label="工具使用方式" value={draft.tools.mode} options={modes}
             labelRender={() => <span
               title={selected(draft.tools.mode, toolRefs, directory.toolName)}>工具 · {selected(draft.tools.mode, toolRefs, directory.toolName)}</span>}
             onOpenChange={open => {
               if (open) directory.open();
             }} disabled={disabled}
-            onChange={mode => patch({tools: {mode, values: []}, toolSettings: undefined})}/>
-    {draft.tools.mode === 'OVERRIDE' && <Select mode="multiple" aria-label="本轮工具" placeholder="选择本轮工具"
+                                     onChange={mode => patch({tools: {mode, values: []}, toolSettings: undefined})}/>}
+    {part !== 'assistant' && draft.tools.mode === 'OVERRIDE' &&
+      <Select mode="multiple" aria-label="本轮工具" placeholder="选择本轮工具"
                                                 maxTagCount="responsive" value={draft.tools.values.map(referenceKey)}
                                                 loading={directory.loading} disabled={disabled}
                                                 options={tools.map(ref => ({
@@ -233,8 +261,9 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
                                                     values: values.flatMap(key => tools.filter(ref => referenceKey(ref) === key))
                                                   }, toolSettings: undefined
                                                 })}/>}
-    {toolRefs.length > 0 && <Button disabled={disabled} onClick={onToolsSettings}>工具费用与限制</Button>}
-    {directory.issue && <Button onClick={directory.retry}>重读助手及工具目录</Button>}
+    {part !== 'assistant' && toolRefs.length > 0 &&
+      <Button disabled={disabled} onClick={onToolsSettings}>工具费用与限制</Button>}
+    {part !== 'assistant' && directory.issue && <Button onClick={directory.retry}>重读助手及工具目录</Button>}
   </>;
 }
 
@@ -244,28 +273,43 @@ export function ChatMaterials({state, picker, disabled}: {
   disabled: boolean;
 }) {
   const {draft, patch} = state;
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [capacity, setCapacity] = useState(1);
+  useEffect(() => {
+    if (!rowRef.current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setCapacity(entry.contentRect.width < 500 ? 1 : Math.max(0, Math.floor((entry.contentRect.width - 270) / 180))));
+    observer.observe(rowRef.current);
+    return () => observer.disconnect();
+  }, []);
+  const materialButton = (material: ComposerMaterial, index: number) => <Button key={JSON.stringify(material.selection)}
+                                                                                size="small"
+                                                                                className="ainew-material-chip"
+                                                                                disabled={disabled}
+                                                                                title={`${material.label} · ${material.selection.version}`}
+                                                                                aria-label={`移除资料：${material.label}`}
+                                                                                onClick={() => patch({materials: draft.materials.filter((_, i) => i !== index)})}>{material.label} ×</Button>;
   const controls = <>
-    {draft.materials.map((material, index) => <Button key={JSON.stringify(material.selection)} size="small"
-                                                      disabled={disabled}
-                                                      title={`${material.label} · ${material.selection.version}`}
-                                                      aria-label={`移除资料：${material.label}`}
-                                                      onClick={() => patch({materials: draft.materials.filter((_, i) => i !== index)})}>{material.label} ×</Button>)}
+    <Select size="small" aria-label="历史资料使用方式" value={draft.historyMode} options={historyOptions}
+            popupMatchSelectWidth={220}
+            disabled={disabled || !!draft.rewriteSource} onChange={historyMode => patch({historyMode})}/>
+    {draft.materials.slice(0, capacity).map(materialButton)}
+    {draft.materials.length > capacity &&
+      <Popover trigger="click" content={<Flex vertical gap={6}>{draft.materials.map(materialButton)}</Flex>}>
+        <Button size="small">+{draft.materials.length - capacity} 项</Button>
+      </Popover>}
     {draft.rewriteSource && <Button size="small" disabled={disabled} onClick={() => patch({
       rewriteSource: undefined,
       historyMode: 'DEFAULT',
       tools: {mode: 'INHERIT', values: []},
       assistant: {mode: 'INHERIT', values: []},
     })}>移除历史回答来源</Button>}
-    <Select size="small" aria-label="历史资料使用方式" value={draft.historyMode} options={historyOptions}
-            popupMatchSelectWidth={220}
-            disabled={disabled || !!draft.rewriteSource} onChange={historyMode => patch({historyMode})}/>
   </>;
-  return picker ? picker({
+  return <div ref={rowRef} className="ainew-materials">{picker ? picker({
     materials: draft.materials,
     onChange: materials => patch({materials, rewriteSource: undefined}),
     disabled,
     children: controls,
-  }) : <Flex align="center" wrap gap={8}>{controls}</Flex>;
+  }) : controls}</div>;
 }
 
 export function ChatCommandFeedback({

@@ -34,11 +34,26 @@ function empty(revision: string, text = '', materials: ComposerMaterial[] = []):
   };
 }
 
+// Keep only the revision and settings needed to reconcile an accepted send.
+// The recoverable send request is stored separately by useChatCommands.
+function reconciliationDraft(value: ComposerDraft): ComposerDraft {
+  return {...value, text: '', materials: [], rewriteSource: undefined};
+}
+
 export function clearAcceptedDraft(context: BrowserContext, conversationId: string, workArea: string, revision: string) {
   const key = draftKey(context, conversationId, workArea);
   const saved = readValue<ComposerDraft>(key);
   if (saved.warning) return false;
-  return saved.value?.revision !== revision || writeValue(key, empty(crypto.randomUUID()));
+  if (saved.value?.revision !== revision) return true;
+  const previous = saved.value;
+  return writeValue(key, {
+    ...empty(crypto.randomUUID()),
+    historyMode: previous.historyMode,
+    assistant: previous.assistant,
+    tools: previous.tools,
+    toolSettings: previous.toolSettings,
+    thinking: previous.thinking,
+  });
 }
 
 export function useChatComposerDraft(
@@ -55,7 +70,8 @@ export function useChatComposerDraft(
     const valid = !value || (typeof value.revision === 'string' && typeof value.text === 'string' &&
       Array.isArray(value.materials) && Array.isArray(value.tools?.values) && Array.isArray(value.assistant?.values));
     return {
-      draft: value && valid ? value : empty(crypto.randomUUID(), legacyDraft, initialMaterials),
+      // Drafts are deliberately not restored; the separately stored send receipt remains recoverable.
+      draft: empty(crypto.randomUUID(), legacyDraft, initialMaterials),
       error: !!stored.warning || !valid
     };
   });
@@ -74,11 +90,11 @@ export function useChatComposerDraft(
     const value = {...latest.current, ...change, revision: crypto.randomUUID()};
     latest.current = value;
     setDraft(value);
-    setStorageError(!writeValue(key, value));
+    setStorageError(!writeValue(key, reconciliationDraft(value)));
   }
 
   function persist() {
-    const ok = writeValue(key, latest.current);
+    const ok = writeValue(key, reconciliationDraft(latest.current));
     setStorageError(!ok);
     return ok;
   }
