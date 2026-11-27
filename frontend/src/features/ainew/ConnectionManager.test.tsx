@@ -45,7 +45,8 @@ async function create() {
 }
 
 it('creates the first connection with explicit CAS fields and no credentials', async () => {
-  render(<ConnectionManager userId="alice"/>);
+  const onCatalogChanged = vi.fn();
+  render(<ConnectionManager userId="alice" onCatalogChanged={onCatalogChanged}/>);
   await create();
   await screen.findByText('连接操作已确认并保存到数据库；后续读取与启动使用数据库目录。');
   expect(api.executeConnectionCommand).toHaveBeenCalledWith({
@@ -58,6 +59,7 @@ it('creates the first connection with explicit CAS fields and no credentials', a
     }
   }, expect.any(String));
   expect(screen.getByText('deepseek · personal-deepseek@db-v1')).toBeInTheDocument();
+  expect(onCatalogChanged).toHaveBeenCalledTimes(1);
 });
 
 it('restores an uncertain original operation without resubmitting and retries the same key', async () => {

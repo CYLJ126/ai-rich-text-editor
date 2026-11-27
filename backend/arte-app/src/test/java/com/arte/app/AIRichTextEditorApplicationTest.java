@@ -3,15 +3,35 @@ package com.arte.app;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import com.arte.ainew.api.control.BindingManager;
+import com.arte.ainew.api.control.CapabilityCatalog;
+import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.execution.GenerationDispatcher;
+import com.arte.ainew.application.execution.LocalDispatchNotifier;
+import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
+import com.arte.ainew.config.NewAiExecutionConfiguration;
+import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
+import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
+import com.arte.ainew.spi.control.BudgetDefinitionProvider;
+import com.arte.ainew.spi.control.PublishedAiCatalog;
+import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ainew.spi.persistence.*;
 import com.arte.app.config.ElasticsearchConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
+import com.arte.app.platform.ai.R2dbcProviderContinuationStore;
+import com.arte.app.platform.ai.R2dbcThinkingSnapshotStore;
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.spi.ConnectionFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.data.elasticsearch.autoconfigure.DataElasticsearchAutoConfiguration;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration;
 import org.springframework.boot.r2dbc.autoconfigure.R2dbcTransactionManagerAutoConfiguration;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
@@ -19,15 +39,65 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.transaction.TransactionManager;
 
 import javax.sql.DataSource;
+import java.time.Clock;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 class AIRichTextEditorApplicationTest {
+
+    @Test
+    void aiDispatcherStartsWithOnlyR2dbcIncludingWhenContinuationIsEnabled() {
+        var runner = new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(R2dbcAutoConfiguration.class, R2dbcTransactionManagerAutoConfiguration.class,
+                        NewAiExecutionConfiguration.class))
+                .withUserConfiguration(AiTestProperties.class, R2dbcTransactionConfiguration.class, R2dbcBudgetSettlementService.class,
+                        R2dbcThinkingSnapshotStore.class, R2dbcProviderContinuationStore.class)
+                .withPropertyValues("spring.r2dbc.url=r2dbc:mysql://127.0.0.1:1/single_app_source",
+                        "spring.r2dbc.username=pool-test", "spring.r2dbc.pool.initial-size=0",
+                        "arte.ai-new.enabled=true", "arte.ai-new.release-ref=fixture",
+                        "arte.ai-new-execution.enabled=true", "arte.ai-new-execution.worker-enabled=false",
+                        "arte.ai-new-continuation.active-key-id=fixture", "arte.ai-new-continuation.keys.fixture=AAAAAAAAAAAAAAAAAAAAAA==")
+                .withBean("newAiClock", Clock.class, Clock::systemUTC)
+                .withBean(ExecutionRecordCodec.class, JacksonExecutionRecordCodec::new)
+                .withBean(LocalDispatchNotifier.class, LocalDispatchNotifier::new)
+                .withBean(LocalExecutionEventNotifier.class, LocalExecutionEventNotifier::new)
+                .withBean(ExecutionAttemptStore.class, () -> mock(ExecutionAttemptStore.class,
+                        withSettings().extraInterfaces(ExecutionAttemptStore.ReactiveDispatch.class)));
+        for (var dependency : List.of(AdmissionAuthorization.class, CapabilityCatalog.class, BindingManager.class,
+                PublishedAiCatalog.class, ExecutionLookupStore.class, ExecutionCompletionStore.class, ExecutionEventStore.class,
+                ExecutionOutboxStore.class, ExecutionRecoveryStore.class, ContextSnapshotReader.class, ExecutionResultStore.class,
+                ModelGateway.class, AiExecutionPolicyProvider.class, AiAdmissionAuthorizationGuard.class, BudgetDefinitionProvider.class,
+                GenerationAdmissionStore.class, InvocationControlStore.class, ConversationStateStore.class, ExecutionReadStore.class,
+                ToolObservationStore.class)) {
+            runner = withMock(runner, dependency);
+        }
+        for (boolean continuation : List.of(false, true)) {
+            runner.withPropertyValues("arte.ai-new-continuation.enabled=" + continuation).run(context -> {
+                if (context.getStartupFailure() != null)
+                    throw new AssertionError("AI dispatcher context failed to start", context.getStartupFailure());
+                assertTrue(context.getBeansOfType(DataSource.class).isEmpty());
+                assertEquals(1, context.getBeansOfType(GenerationDispatcher.class).size());
+                assertEquals(1, context.getBeansOfType(ThinkingSnapshotStore.class).size());
+                assertInstanceOf(R2dbcThinkingSnapshotStore.class, context.getBean(ThinkingSnapshotStore.class));
+                assertEquals(continuation ? 1 : 0, context.getBeansOfType(ProviderContinuationStore.class).size());
+                if (continuation)
+                    assertInstanceOf(R2dbcProviderContinuationStore.class, context.getBean(ProviderContinuationStore.class));
+            });
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @EnableConfigurationProperties(NewAiProperties.class)
+    static class AiTestProperties {
+    }
+
+    private static <T> ApplicationContextRunner withMock(ApplicationContextRunner runner, Class<T> type) {
+        return runner.withBean(type, () -> mock(type));
+    }
 
     @Test
     void configuresAndClosesOnlyTheReactiveDatabasePool() {

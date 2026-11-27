@@ -58,6 +58,32 @@ it('publishes a new remote model and exact prices independently of existing mode
   expect(api.publishModelPlan).toHaveBeenCalledWith(planCommand, expect.any(String));
   expect(screen.getByText('new-remote-model · reviewed-new-model@v1')).toBeInTheDocument();
 });
+it('refreshes published connections and the expected catalog version without discarding the plan draft', async () => {
+  const page = render(<ModelPlanManager userId="alice" connectionRevision={0}/>);
+  await fill();
+  const connectionRef = {type: 'connection', id: 'qwen', version: 'db-v2'} as const;
+  const route = {...connections.routes[0], providerId: 'qwen'};
+  view = {...view, version: 2};
+  connections = {
+    ...connections, version: 2, routes: [...connections.routes, route],
+    connections: [...connections.connections, {
+      ...connections.connections[0], reference: connectionRef, providerId: route.providerId,
+      endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    }],
+  };
+  page.rerender(<ModelPlanManager userId="alice" connectionRevision={1}/>);
+  await screen.findByText(/目录版本 2/);
+  expect(screen.getByRole('textbox', {name: '方案标识'})).toHaveValue(planCommand.settings.id);
+  expect(screen.getByRole('textbox', {name: '方案远端模型名'})).toHaveValue(planCommand.settings.remoteModel);
+  expect(screen.getByRole('spinbutton', {name: '输入单价'})).toHaveValue(planCommand.settings.inputPerMillion);
+  expect(api.publishModelPlan).not.toHaveBeenCalled();
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '精确审核连接'}));
+  fireEvent.click(await screen.findByText('qwen · qwen@db-v2'));
+  fireEvent.click(screen.getByRole('button', {name: '发布模型与费率版本'}));
+  await waitFor(() => expect(api.publishModelPlan).toHaveBeenCalledWith({
+    expectedVersion: 2, settings: {...planCommand.settings, connection: connectionRef},
+  }, expect.any(String)));
+});
 it('restores and retries only the original command and key without automatic submission', async () => {
   vi.mocked(api.publishModelPlan).mockRejectedValueOnce(new TypeError('network'));
   render(<ModelPlanManager userId="alice"/>);

@@ -272,6 +272,44 @@ it('同名审核方案显示方案与连接版本，选择后按精确方案版�
   }), undefined));
   expect(vi.mocked(api.executeModelCommand).mock.calls.some(([command]) => command.kind === 'publish')).toBe(false);
 });
+it('重新打开审核方案下拉时发现新发布的方案并保留正在输入的草稿', async () => {
+  manager();
+  await open();
+  const qwen: api.PublicationOption = {
+    planRef: ref('model-plan', 'reviewed-Qwen'), displayName: 'qwen4-max',
+    connection: ref('connection', 'qwen', 'db-v7'), remoteModel: 'qwen4-max',
+    features: ['TEXT_INPUT', 'STREAMING', 'THINKING'], rate: ref('rate', 'reviewed-Qwen'),
+    contextWindowTokens: 1_000_000, catalogRevision: 10
+  };
+  const name = screen.getByRole('textbox', {name: '模型展示名称'});
+  fireEvent.change(name, {target: {value: '我的千问草稿'}});
+  vi.mocked(api.listPublicationOptions).mockResolvedValue(response([qwen]));
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '审核模型方案'}));
+  fireEvent.click(await screen.findByText('qwen4-max · 方案 v1（reviewed-Qwen） · 连接 qwen@db-v7',
+    {selector: '.ant-select-item-option-content'}));
+  expect(name).toHaveValue('我的千问草稿');
+  expect(api.getModelDraft).toHaveBeenCalledTimes(1);
+  expect(api.listPublicationOptions).toHaveBeenCalledTimes(2);
+  expect(api.executeModelCommand).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', {name: '保存模型草稿'}));
+  await waitFor(() => expect(api.executeModelCommand).toHaveBeenCalledWith(expect.objectContaining({
+    kind: 'save', request: expect.objectContaining({
+      name: '我的千问草稿', settings: expect.objectContaining({planRef: qwen.planRef})
+    }),
+  }), undefined));
+});
+
+it('服务端撤销可用方案后按新列表阻止保存草稿', async () => {
+  manager();
+  await open();
+  vi.mocked(api.listPublicationOptions).mockResolvedValue(response([]));
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '审核模型方案'}));
+  await screen.findByText('当前没有可采用审核方案，请核对租户与空间的连接政策、平台出口和审核方案。');
+  expect(screen.getByRole('button', {name: '保存模型草稿'})).toBeDisabled();
+  expect(api.executeModelCommand).not.toHaveBeenCalled();
+});
+
 it('does not overwrite after a draft CAS conflict and requires an explicit reread', async () => {
   vi.mocked(api.executeModelCommand).mockRejectedValueOnce(new AiApiError(409, {code: 'PLATFORM_VERSION_CONFLICT'}));
   manager();

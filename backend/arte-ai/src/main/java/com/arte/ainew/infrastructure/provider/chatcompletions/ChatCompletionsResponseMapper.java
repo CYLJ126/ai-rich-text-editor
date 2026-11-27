@@ -35,13 +35,13 @@ public final class ChatCompletionsResponseMapper {
     private final JsonMapper json;
     private final String providerId;
     private final String expectedModel;
-    private final boolean emptyToolIdIsOmitted;
+    private final boolean allowsToolPlaceholders;
 
-    public ChatCompletionsResponseMapper(JsonMapper json, String providerId, String expectedModel, boolean emptyToolIdIsOmitted) {
+    public ChatCompletionsResponseMapper(JsonMapper json, String providerId, String expectedModel, boolean allowsToolPlaceholders) {
         this.json = json;
         this.providerId = providerId;
         this.expectedModel = expectedModel;
-        this.emptyToolIdIsOmitted = emptyToolIdIsOmitted;
+        this.allowsToolPlaceholders = allowsToolPlaceholders;
     }
 
     public ModelResult mapResult(SseFrame frame, GatewayCall<GenerationRequest> call, ToolSetSnapshot tools) {
@@ -189,7 +189,7 @@ public final class ChatCompletionsResponseMapper {
                             int index = streaming && proposal.index() != null ? proposal.index() : streaming ? -1 : i;
                             if (!indices.add(index)) throw GenerationException.output("INVALID_TOOL_CALL_INDEX");
                             var signal = acceptProposal(index, proposal);
-                            if (reasoning == null) signals.add(signal);
+                            if (signal != null && reasoning == null) signals.add(signal);
                         }
                     }
                 }
@@ -247,8 +247,19 @@ public final class ChatCompletionsResponseMapper {
                 throw GenerationException.output("TOOL_CALL_LIMIT_EXCEEDED");
             if (delta.type() != null && !delta.type().equals("function"))
                 throw GenerationException.output("INVALID_TOOL_CALL");
+            String id = "".equals(delta.id()) && allowsToolPlaceholders ? null : delta.id();
+            var function = delta.function();
+            String fragment = function == null || function.arguments() == null ? "" : function.arguments();
+            String name = function == null ? null : function.name();
+            if (id == null && name == null && fragment.isEmpty()) {
+                // 千问偶尔为已确认的工具调用发送空参数帧，仅忽略该已知占位形式。
+                var existing = proposals.get(index);
+                if (allowsToolPlaceholders && "function".equals(delta.type()) && function != null
+                        && "".equals(function.arguments()) && existing != null && existing.id != null && existing.name != null)
+                    return null;
+                throw GenerationException.output("INVALID_TOOL_CALL");
+            }
             var proposal = proposals.computeIfAbsent(index, ignored -> new Proposal());
-            String id = "".equals(delta.id()) && emptyToolIdIsOmitted ? null : delta.id();
             if (id != null) {
                 if (id.isBlank() || id.length() > 256)
                     throw GenerationException.output("INVALID_TOOL_CALL");
@@ -262,9 +273,6 @@ public final class ChatCompletionsResponseMapper {
                 consume(id);
             }
             if (delta.type() != null) proposal.function = true;
-            var function = delta.function();
-            String fragment = function == null || function.arguments() == null ? "" : function.arguments();
-            String name = function == null ? null : function.name();
             if (name != null) {
                 tools.named(name);
                 if (proposal.name != null && !proposal.name.equals(name))
@@ -272,8 +280,6 @@ public final class ChatCompletionsResponseMapper {
                 proposal.name = name;
                 consume(name);
             }
-            if (id == null && name == null && fragment.isEmpty())
-                throw GenerationException.output("INVALID_TOOL_CALL");
             consume(fragment);
             proposal.argumentBytes += fragment.getBytes(StandardCharsets.UTF_8).length;
             long limit = proposal.name == null ? ToolExecutionPolicy.MAX_INPUT_BYTES

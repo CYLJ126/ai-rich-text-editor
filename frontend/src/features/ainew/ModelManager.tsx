@@ -134,7 +134,6 @@ function ModelManager({
   const [name, setName] = useState('');
   const [token, setToken] = useState('');
   const [formError, setFormError] = useState('');
-  const [plan, setPlan] = useState('');
   const [usageUnsafe, setUsageUnsafe] = useState(false);
   const [usageChecks, setUsageChecks] = useState<ModelUsageChecks | null>(null);
   const [checkingPublication, setCheckingPublication] = useState(false);
@@ -178,10 +177,6 @@ function ModelManager({
   }, [detail?.model.resourceId, detail?.draft.draft, form]);
 
   useEffect(() => {
-    setPlan(detail?.draft.draft ? refKey(detail.draft.draft.settings.planRef) : '');
-  }, [detail?.options]);
-
-  useEffect(() => {
     if (vm.closed) {
       setToken('');
       setName('');
@@ -194,6 +189,7 @@ function ModelManager({
   const navigation = useConfigurationNavigation();
   const located = {scope: context.scope, resourceId: detail?.model.resourceId ?? ''};
   const draft = detail?.draft.draft;
+  const plan = draft ? refKey(draft.settings.planRef) : undefined;
   const credential = detail?.draft.credential;
   const validation = detail?.validation;
   const canCredential = !!credential && !!detail?.actions.has('model:edit') && (credential.state === 'MISSING' || credential.mayMaintain);
@@ -210,7 +206,7 @@ function ModelManager({
   const canValidate = !!draft && !!credential?.mayMaintain && credential.state === 'CONFIGURED' && !!detail?.actions.has('model:validate');
   const publicationOption = detail?.options.find(item => refKey(item.planRef) === plan);
   const validationPending = validationMatches && (validation?.state === 'PENDING' || validation?.state === 'RUNNING');
-  const canPublish = validationPassed && !dirty && !!publicationOption && !!detail?.actions.has('model:publish');
+  const canPublish = validationPassed && !dirty && !vm.optionsLoading && !!publicationOption && !!detail?.actions.has('model:publish');
   const version = vm.selectedVersion;
   const currentChecks = version && usageChecks?.resource.resourceId === version.resourceId
   && refKey(usageChecks.binding) === refKey(version.binding)
@@ -303,6 +299,7 @@ function ModelManager({
   }
 
   async function save(values: Fields) {
+    if (vm.optionsLoading) return false;
     const template = detail?.options.find(item => refKey(item.planRef) === values.template);
     const parsed = modelFieldsSchema.safeParse({...values, planRef: template?.planRef});
     if (!parsed.success) {
@@ -489,15 +486,20 @@ function ModelManager({
                   size="small" title="配置草稿">
               {!detail.actions.has('model:edit') &&
                 <Typography.Paragraph>当前只有读取资格，不能编辑此草稿。</Typography.Paragraph>}
-              {!detail.options.length &&
-                <Alert type="info" title="当前没有可采用审核方案，请确认当前模型政策与平台审核配置。"/>}
+              {vm.optionsError && <Alert type="warning" title={vm.optionsError}/>}
+              {!vm.optionsLoading && !vm.optionsError && !detail.options.length &&
+                <Alert type="info" title="当前没有可采用审核方案，请核对租户与空间的连接政策、平台出口和审核方案。"/>}
               <Form<Fields> form={form} layout="vertical" className="ai-management-form" onFinish={save}
                             onValuesChange={() => setDirty(true)}
                             disabled={disabled || !detail.actions.has('model:edit')} autoComplete="off">
                 <Form.Item name="name" label="展示名称" rules={[{required: true, whitespace: true, max: 100}]}><Input
                   aria-label="模型展示名称" maxLength={100}/></Form.Item>
                 <Form.Item name="template" label="审核模型方案" rules={[{required: true}]}><Select
-                  aria-label="审核模型方案" options={detail.options.map(item => ({
+                  aria-label="审核模型方案" loading={vm.optionsLoading}
+                  onOpenChange={open => {
+                    if (open) void vm.refreshPublicationOptions();
+                  }}
+                  options={detail.options.map(item => ({
                   value: refKey(item.planRef),
                   label: planOptionLabel(item),
                   title: planOptionLabel(item)
@@ -516,7 +518,7 @@ function ModelManager({
                 <Flex gap={8} wrap>
                   <Button htmlType="submit"
                           type={detail.actions.has('model:edit') && detail.options.length ? 'primary' : 'default'}
-                          disabled={disabled || !detail.actions.has('model:edit') || !detail.options.length}>
+                          disabled={disabled || vm.optionsLoading || !detail.actions.has('model:edit') || !detail.options.length}>
                     保存模型草稿
                   </Button>
                   <Button disabled={usageUnsafe || checkingPublication || vm.saving || !!vm.pending}
@@ -614,7 +616,7 @@ function ModelManager({
 
                 <Typography.Text>审核发布方案</Typography.Text>
 
-                <Select aria-label="审核发布方案" value={plan || undefined} onChange={setPlan}
+                <Select aria-label="审核发布方案" value={plan}
                         disabled
                         options={detail.options.map(item => ({
                           value: refKey(item.planRef),

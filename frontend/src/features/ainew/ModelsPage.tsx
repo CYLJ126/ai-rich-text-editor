@@ -89,6 +89,7 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
   const [capabilityRevision, setCapabilityRevision] = useState(0);
   const [modelUnsafe, setModelUnsafe] = useState(false);
   const [connectionUnsafe, setConnectionUnsafe] = useState(false);
+  const [connectionRevision, setConnectionRevision] = useState(0);
   const [egressRevision, setEgressRevision] = useState(0);
   const [planUnsafe, setPlanUnsafe] = useState(false);
   const [templateUnsafe, setTemplateUnsafe] = useState(false);
@@ -276,11 +277,13 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
         key: 'connections',
         label: '供应商连接',
         children: <ConnectionManager userId={userId} onUnsafeChange={setConnectionUnsafe}
-                                     egressRevision={egressRevision}/>,
+                                     egressRevision={egressRevision}
+                                     onCatalogChanged={() => setConnectionRevision(value => value + 1)}/>,
       }] : []),
       ...(canPlans ? [{
         key: 'plans', label: '模型方案与费率', children: <ModelPlanManager userId={userId}
                                                                            onUnsafeChange={setPlanUnsafe}
+                                                                           connectionRevision={connectionRevision}
                                                                            onOpenTemplate={canTemplate ? () => setTemplateOpen(true) : undefined}/>,
       }] : []),
       ...(canEgress ? [{

@@ -177,10 +177,12 @@ public class ToolChatLoopTest {
                     : Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
                     CapabilityDescriptor.SideEffect.READ_ONLY, CapabilityDescriptor.Availability.EXECUTABLE);
             model = new ResolvedBinding(ref("binding", "model"), capability, ref("connection", "model"), liveModel == null ? "model" : liveModel, 32768L, ref("rate", "model"));
-            boolean qwen = QwenGenerationProviderAdapter.MODEL.equals(liveModel);
+            boolean qwen4Max = QwenGenerationProviderAdapter.QWEN4_MAX.equals(liveModel);
+            boolean qwen = qwen4Max || QwenGenerationProviderAdapter.MODEL.equals(liveModel);
             connection = new ConnectionDefinition(model.connection(), liveModel == null ? "provider" : qwen ? "qwen" : "deepseek",
                     liveModel == null ? ref("protocol", "http") : ChatCompletionsSseProtocolAdapter.DEFINITION,
-                    qwen ? QwenGenerationProviderAdapter.ENDPOINT : URI.create(liveModel == null ? "https://example.invalid/v1" : "https://api.deepseek.com/v1"),
+                    qwen4Max ? QwenGenerationProviderAdapter.QWEN4_MAX_ENDPOINT : qwen ? QwenGenerationProviderAdapter.ENDPOINT
+                            : URI.create(liveModel == null ? "https://example.invalid/v1" : "https://api.deepseek.com/v1"),
                     ref("secret", "test"),
                     ConnectionDefinition.State.ENABLED, Duration.ofSeconds(5), Duration.ofSeconds(120), liveModel == null ? 65536 : 1_048_576);
             properties = new TestAiConfiguration(true, "test", "release", null,
@@ -834,10 +836,11 @@ public class ToolChatLoopTest {
         }
     }
 
-    @Test
+    @ParameterizedTest
     @EnabledIfEnvironmentVariable(named = "ARTE_QWEN_TEST_KEY", matches = ".+")
-    public void liveQwenOrdinaryToolRunSurvivesApprovalAndWorkerRestart() throws Exception {
-        try (var r = new Rig(true, CapabilityDescriptor.SideEffect.READ_ONLY, true, null, null, QwenGenerationProviderAdapter.MODEL)) {
+    @ValueSource(strings = {QwenGenerationProviderAdapter.MODEL, QwenGenerationProviderAdapter.QWEN4_MAX})
+    public void liveQwenOrdinaryToolRunSurvivesApprovalAndWorkerRestart(String model) throws Exception {
+        try (var r = new Rig(true, CapabilityDescriptor.SideEffect.READ_ONLY, true, null, null, model)) {
             r.f.operation = call -> Mono.just(new ToolResult(call.call().request().input().callId(), ToolResult.Outcome.SUCCEEDED,
                     object("text", com.arte.ainew.tool.discovery.LocalToolFixtures.text("VERIFIED_TOOL_RESULT")),
                     List.of(), List.of(), ExecutionError.SideEffect.NONE, null));
@@ -859,7 +862,7 @@ public class ToolChatLoopTest {
             assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), r.run().toString());
             var query = new ToolChatQueryService(r.runs, r.conversations, r.authorization, r.f.executions, r.f.payloads);
             var answer = query.result("run", r.context).block(WAIT).result().value();
-            assertEquals(QwenGenerationProviderAdapter.MODEL, answer.model().modelId());
+            assertEquals(model, answer.model().modelId());
             assertTrue(answer.outputs().stream().flatMap(message -> message.content().stream()).anyMatch(part ->
                     part instanceof ChatMessage.Text text && text.text().contains("VERIFIED_TOOL_RESULT")));
             assertEquals(1, r.f.invocations.get());

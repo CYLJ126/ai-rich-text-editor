@@ -760,6 +760,102 @@ public class GenerationGatewayTest {
     }
 
     @Test
+    public void qwen4MaxUsesNativeEffortAndOneOutputBudgetOnItsReviewedEndpoint() throws Exception {
+        try (var rig = new Rig(65536, 65536, true, false, 65536, false, true)) {
+            var base = rig.call();
+            var source = rig.connection;
+            var connection = new ConnectionDefinition(source.definition(), "qwen", source.protocol(),
+                    QwenGenerationProviderAdapter.QWEN4_MAX_ENDPOINT, source.credential(), source.state(),
+                    source.connectTimeout(), source.responseTimeout(), source.maxResponseBytes());
+            var binding = new ResolvedBinding(base.binding().definition(), base.binding().capability(), connection.definition(),
+                    QwenGenerationProviderAdapter.QWEN4_MAX, 1_000_000L, base.binding().rate());
+            var json = GenerationJson.mapper(65536);
+            var provider = new QwenGenerationProviderAdapter(json);
+            var route = new GenerationRoute<>(provider, new ChatCompletionsSseProtocolAdapter<>(json, rig.generation), rig.route.runtime());
+            var gateway = new DefaultModelGateway(rig.catalog, rig.catalog, (ref, context) -> Mono.just(connection), List.of(route), Clock.systemUTC());
+
+            assertTrue(gateway.supportsModel(binding, connection));
+            var wrongHost = new ConnectionDefinition(source.definition(), "qwen", source.protocol(), QwenGenerationProviderAdapter.ENDPOINT,
+                    source.credential(), source.state(), source.connectTimeout(), source.responseTimeout(), source.maxResponseBytes());
+            assertFalse(gateway.supportsModel(binding, wrongHost));
+            var alias = new ResolvedBinding(binding.definition(), binding.capability(), binding.connection(), "qwen4-max-preview",
+                    binding.contextWindowTokens(), binding.rate());
+            assertFalse(gateway.supportsModel(alias, connection));
+            assertEquals(List.of("off", "low", "high", "xhigh"),
+                    gateway.thinking(binding, connection).options().stream().map(option -> option.value()).toList());
+
+            for (String effort : List.of("off", "low", "high", "xhigh")) {
+                boolean enabled = !effort.equals("off");
+                int max = enabled ? 262_144 : 131_072;
+                var options = new GenerationOptions(max, null, null, List.of(), effort);
+                var call = withQwen4Options(base, binding, options);
+                var request = json.valueToTree(provider.mapRequest(call));
+                assertEquals(enabled, request.path("enable_thinking").asBoolean());
+                assertEquals(enabled, request.has("reasoning_effort"));
+                if (enabled) assertEquals(effort, request.path("reasoning_effort").asString());
+                assertTrue(request.has("preserve_thinking"));
+                assertFalse(request.path("preserve_thinking").asBoolean());
+                assertEquals(max, request.path("max_completion_tokens").asInt());
+                assertFalse(request.has("max_tokens") || request.has("thinking_budget"));
+                assertEquals("UNSUPPORTED_GENERATION_FEATURE", assertThrows(GenerationException.class, () ->
+                        provider.mapRequest(withQwen4Options(base, binding, new GenerationOptions(max + 1, null, null, List.of(), effort)))).getMessage());
+            }
+            var options = new GenerationOptions(256, null, null, List.of(), "low");
+            assertFalse(gateway.supportsThinkingToolChat(binding, connection, options));
+            assertFalse(gateway.supportsThinking(binding, connection, new GenerationOptions(256, null, null, List.of(), "on"), false));
+            assertEquals(0, rig.requests.get());
+        }
+    }
+
+    private static GatewayCall<GenerationRequest> withQwen4Options(GatewayCall<GenerationRequest> base, ResolvedBinding binding,
+                                                                   GenerationOptions generation) {
+        var request = base.request();
+        var input = request.input();
+        return new GatewayCall<>(new InvocationRequest<>(request.capability(), request.binding(), request.kind(),
+                new GenerationRequest(input.messages(), generation, input.tools(), input.outputFormat()),
+                request.options(), request.context()), binding, base.attempt(), base.runtime());
+    }
+
+    @Test
+    public void qwen4MaxAllowsAnEmptyArgumentFrameOnlyForAnExistingToolProposal() throws Exception {
+        try (var rig = new Rig(65536, 65536, true)) {
+            var base = rig.call();
+            var binding = new ResolvedBinding(base.binding().definition(), base.binding().capability(), base.binding().connection(),
+                    QwenGenerationProviderAdapter.QWEN4_MAX, base.binding().contextWindowTokens(), base.binding().rate());
+            var tools = toolSet(base);
+            var input = new GenerationRequest(base.request().input().messages(), base.request().input().options(),
+                    tools.descriptions(), new GenerationRequest.TextOutput());
+            var options = base.request().options();
+            var call = new GatewayCall<>(new InvocationRequest<>(base.request().capability(), base.request().binding(), base.request().kind(),
+                    input, new ExecutionOptions(options.deadline(), 1, options.maxOutputBytes(), 1, 1, options.requestedTimeout()),
+                    base.request().context()), binding, base.attempt(), base.runtime());
+            var provider = new QwenGenerationProviderAdapter(GenerationJson.mapper(65536));
+            var first = toolFrame("""
+                    {"index":0,"id":"call-1","type":"function","function":{"name":"tool_0","arguments":""}}
+                    """, "null");
+            var placeholder = toolFrame("""
+                    {"index":0,"type":"function","function":{"arguments":""}}
+                    """, "null");
+            var last = toolFrame("""
+                    {"index":0,"id":"","type":"function","function":{"arguments":"{}"}}
+                    """, "\"tool_calls\"");
+            var signals = provider.mapStream(Flux.just(first, placeholder, last, new SseFrame.Done()), call, tools).collectList().block(WAIT);
+            var output = result(signals);
+            assertEquals("call-1", output.outputs().getFirst().toolCalls().getFirst().callId());
+            assertEquals(2, signals.stream().filter(s -> s instanceof GenerationSignal.Delta delta &&
+                    delta.event() instanceof GenerationEvent.ToolCallDelta).count());
+            failed(provider.mapStream(Flux.just(placeholder, first, last, new SseFrame.Done()), call, tools).collectList().block(WAIT),
+                    "INVALID_TOOL_CALL");
+        }
+    }
+
+    private static SseFrame.Data toolFrame(String proposal, String finish) {
+        return new SseFrame.Data("""
+                {"id":"response","model":"qwen4-max","choices":[{"index":0,"delta":{"tool_calls":[%s]},"finish_reason":%s}]}
+                """.formatted(proposal, finish));
+    }
+
+    @Test
     public void invalidUsageAndUnexpectedThinkingAreRejectedRatherThanSilentlyOmitted() throws Exception {
         try (var rig = new Rig()) {
             rig.reply.set(Reply.sse(chunk("partial", "stop", "{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":6}") + DONE));

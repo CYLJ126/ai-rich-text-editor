@@ -4,8 +4,8 @@ import {Alert, Button, Card, Flex, Form, Input, InputNumber, Popconfirm, Select,
 import {AiApiError} from '@/services/arte-ai/request';
 import {
   type ConnectionCommand,
-  type ConnectionSettings,
   connectionRouteKey,
+  type ConnectionSettings,
   connectionSettingsSchema,
   type ConnectionView,
   executeConnectionCommand,
@@ -16,7 +16,10 @@ import {type Operation, readOperation, saveOperation} from './storage';
 import MasterDetailLayout from '@/components/MasterDetailLayout';
 
 type Saved = { scope: { tenantId: string; workspaceId: string }; command: ConnectionCommand };
-type Props = { userId: string; onUnsafeChange?: (unsafe: boolean) => void; egressRevision?: number };
+type Props = {
+  userId: string; onUnsafeChange?: (unsafe: boolean) => void; egressRevision?: number;
+  onCatalogChanged?: () => void;
+};
 type ConnectionForm = Omit<ConnectionSettings, 'providerId' | 'protocol'> & { route: string };
 
 const defaults: Partial<ConnectionForm> = {
@@ -32,7 +35,7 @@ export default function ConnectionManager(props: Props) {
   return <Manager key={props.userId} {...props}/>;
 }
 
-function Manager({userId, onUnsafeChange, egressRevision}: Props) {
+function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Props) {
   const context = useMemo(() => ({userId, scope: {tenantId: 'control-admin', workspaceId: 'connections'}}), [userId]);
   const [restored] = useState(() => readOperation<Saved>(context, 'connection-configuration', ''));
   const pendingRef = useRef<Operation<Saved> | null>(restored.value);
@@ -157,6 +160,7 @@ function Manager({userId, onUnsafeChange, egressRevision}: Props) {
       setEditing(false);
       setSelected(undefined);
       setNotice('连接操作已确认并保存到数据库；后续读取与启动使用数据库目录。');
+      onCatalogChanged?.();
     } catch (error) {
       if (!live.current) return;
       const uncertain = !(error instanceof AiApiError) || error.httpStatus >= 500 || error.httpStatus < 300

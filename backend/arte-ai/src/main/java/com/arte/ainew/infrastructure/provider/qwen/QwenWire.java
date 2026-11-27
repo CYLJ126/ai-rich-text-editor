@@ -21,10 +21,13 @@ public final class QwenWire {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Request(List<Message> messages, String model, @JsonProperty("max_tokens") int maxTokens,
+    public record Request(List<Message> messages, String model, @JsonProperty("max_tokens") Integer maxTokens,
+                          @JsonProperty("max_completion_tokens") Integer maxCompletionTokens,
                           BigDecimal temperature, @JsonProperty("top_p") BigDecimal topP, List<String> stop,
                           boolean stream, @JsonProperty("stream_options") StreamOptions streamOptions,
                           @JsonProperty("enable_thinking") boolean enableThinking,
-                          @JsonProperty("thinking_budget") Integer thinkingBudget, List<Tool> tools) {
+                          @JsonProperty("thinking_budget") Integer thinkingBudget,
+                          @JsonProperty("reasoning_effort") String reasoningEffort,
+                          @JsonProperty("preserve_thinking") Boolean preserveThinking, List<Tool> tools) {
     }
 }

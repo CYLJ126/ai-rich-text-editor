@@ -307,6 +307,20 @@ arte.ai-new-tool-chat.deepseek-thinking-enabled=true
 的审批、Worker 重建、工具结果回传和最终回答。真联调使用隔离 H2 保存执行记录，凭据通过测试进程环境注入。 ChatNew 和文章 AI
 侧栏另以浏览器夹具回归共用展示。
 
+### 8.7 千问 AI 平台 Qwen4-Max
+
+- 审核绑定限定 `qwen4-max` 与千问 AI 平台按量付费 Chat Completions 端点。菜单为「关闭／低／高／极高」，默认关闭。 开启时将原生
+  `reasoning_effort=low/high/xhigh` 随请求发送。无论是否思考，均由 `max_completion_tokens` 限制正文和思考的总用量，
+  结算保留供应商实际报告的 `completion_tokens`。
+- 此接入显式关闭 `preserve_thinking`。普通聊天的思考只保存为 Arte 展示快照，沿用授权读取和断线补读。工具可在关闭思考时走审批和
+  Run 恢复。
+  思考与工具同时启用的路径需要单独核验原始材料续传和输入预算。配置见[模型配置设计 §6.4.2](ARTE%20AI%20模型配置需求及设计.md#642-千问-ai-平台-qwen4-max)。
+
+真实接口验收覆盖 `/models`、三档原生思考、普通答案、思考快照授权读取与重连补读，以及关闭思考时审批工具、重启 Worker 并回传工具结果。
+开发环境使用隔离数据库验证审核连接和模型方案发布。
+
+[Qwen4-Max 思考与工具说明](https://platform.qianwenai.com/docs/developer-guides/getting-started/latest-model)
+
 ## 9. 验收矩阵
 
 每项按“触发 → 权威状态与页面表现 → 用户操作及费用／恢复”验收；下面是最低覆盖，开放供应商时再按模型、协议和部署环境补充。

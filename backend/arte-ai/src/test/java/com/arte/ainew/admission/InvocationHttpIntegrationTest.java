@@ -124,7 +124,7 @@ public class InvocationHttpIntegrationTest {
 
     private HttpConnectionRuntime qwenRuntime;
 
-    private static TestAiConfiguration qwenProperties() {
+    private static TestAiConfiguration qwenProperties(boolean max) {
         var base = AdmissionFixture.properties();
         var original = base.capabilities().getFirst();
         var features = EnumSet.copyOf(original.features());
@@ -133,17 +133,19 @@ public class InvocationHttpIntegrationTest {
         var capability = new CapabilityDescriptor(original.definition(), original.kind(), original.inputSchema(), original.outputSchema(),
                 features, original.sideEffect(), original.availability());
         var binding = new ResolvedBinding(AdmissionFixture.BINDING, capability, AdmissionFixture.CONNECTION,
-                QwenGenerationProviderAdapter.MODEL, 1024L, AdmissionFixture.RATE);
+                max ? QwenGenerationProviderAdapter.QWEN4_MAX : QwenGenerationProviderAdapter.MODEL, 1024L, AdmissionFixture.RATE);
         var old = base.connections().getFirst();
         var connection = new ConnectionDefinition(old.definition(), "qwen", ChatCompletionsSseProtocolAdapter.DEFINITION,
-                QwenGenerationProviderAdapter.ENDPOINT, old.credential(), old.state(), old.connectTimeout(), old.responseTimeout(), 1_048_576);
+                max ? QwenGenerationProviderAdapter.QWEN4_MAX_ENDPOINT : QwenGenerationProviderAdapter.ENDPOINT,
+                old.credential(), old.state(), old.connectTimeout(), old.responseTimeout(), 1_048_576);
         return new TestAiConfiguration(base.enabled(), base.dataSourceBean(), base.releaseRef(), base.persistence(), base.limits(),
                 base.grants(), List.of(capability), List.of(binding), List.of(connection), base.rates(), base.budgets());
     }
 
     @BeforeEach
     public void setup(TestInfo testInfo) {
-        boolean qwenLive = testInfo.getTags().contains("qwen-live");
+        boolean max = testInfo.getTags().contains("qwen4-max-live");
+        boolean qwenLive = max || testInfo.getTags().contains("qwen-live");
         var dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(dataSource);
@@ -154,7 +156,7 @@ public class InvocationHttpIntegrationTest {
                 dataSource, new JacksonExecutionRecordCodec(), database);
         notifier = new LocalExecutionEventNotifier();
         fixture = new AdmissionFixture(dataSource, database, new JacksonExecutionRecordCodec(),
-                qwenLive ? qwenProperties() : AdmissionFixture.properties(), () -> {
+                qwenLive ? qwenProperties(max) : AdmissionFixture.properties(), () -> {
                     wakeups.incrementAndGet();
                     notifier.wakePublisher();
                 });
@@ -164,9 +166,9 @@ public class InvocationHttpIntegrationTest {
         if (qwenLive) {
             String key = System.getenv("ARTE_QWEN_TEST_KEY");
             var connection = fixture.properties.connections().getFirst();
-            var egress = new HttpEgressPolicy(() -> List.of(URI.create("https://dashscope.aliyuncs.com")));
+            var egress = new HttpEgressPolicy(() -> List.of(URI.create("https://" + connection.endpoint().getHost())));
             var probe = new HttpModelConnectionValidator(1, egress).validate(new ModelDrafts.Probe(connection,
-                    QwenGenerationProviderAdapter.MODEL, key)).block(Duration.ofSeconds(20));
+                    fixture.properties.bindings().getFirst().remoteOperation(), key)).block(Duration.ofSeconds(20));
             assertEquals(new ModelDrafts.ProbeResult(true, "MODEL_FOUND"), probe);
             qwenRuntime = new HttpConnectionRuntime(fixture.catalog::resolveConnection, authorization,
                     (reference, current) -> Mono.just(new ConnectionCredentialResolver.BearerCredential(key)),
@@ -356,8 +358,19 @@ public class InvocationHttpIntegrationTest {
     @Tag("qwen-live")
     @EnabledIfEnvironmentVariable(named = "ARTE_QWEN_TEST_KEY", matches = ".+")
     public void liveQwenPersistsTextAndThinkingAndReplaysOnlyToAuthorizedReaders() throws Exception {
+        verifyLiveQwen(QwenGenerationProviderAdapter.MODEL, "on");
+    }
+
+    @Test
+    @Tag("qwen4-max-live")
+    @EnabledIfEnvironmentVariable(named = "ARTE_QWEN_TEST_KEY", matches = ".+")
+    public void liveQwen4MaxPersistsTextAndThinkingAndReplaysOnlyToAuthorizedReaders() throws Exception {
+        verifyLiveQwen(QwenGenerationProviderAdapter.QWEN4_MAX, "low");
+    }
+
+    private void verifyLiveQwen(String model, String effort) throws Exception {
         var plain = submit("Reply with the number 42. Output only the number.");
-        var thought = submitThinking("Compute 6 times 7. Give only the final number.", "on", 256);
+        var thought = submitThinking("Compute 6 times 7. Give only the final number.", effort, 256);
         assertEquals(2, worker.pollOnce().block(Duration.ofSeconds(90)));
 
         for (var id : List.of(plain, thought)) {
@@ -365,7 +378,7 @@ public class InvocationHttpIntegrationTest {
             assertEquals("SUCCEEDED", status.path("state").asString(), status.toString());
             assertEquals("SETTLED", status.path("budgetState").asString());
             var answer = send(RESULT, query(id), 200).path("data").path("result").path("value");
-            assertEquals(QwenGenerationProviderAdapter.MODEL, answer.path("model").path("modelId").asString());
+            assertEquals(model, answer.path("model").path("modelId").asString());
             assertTrue(answer.path("outputs").get(0).path("content").get(0).path("text").asString().contains("42"));
             int tokens = answer.path("usage").path("outputTokens").asInt();
             assertTrue(tokens > 0 && tokens <= (id.equals(plain) ? 128 : 256));

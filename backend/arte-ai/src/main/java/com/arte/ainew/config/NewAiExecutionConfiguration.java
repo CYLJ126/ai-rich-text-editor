@@ -67,11 +67,13 @@ public class NewAiExecutionConfiguration {
     }
 
     @Bean(name = "newAiThinkingScheduler", destroyMethod = "dispose")
+    @ConditionalOnBean(DataSource.class)
     Scheduler thinkingScheduler() {
         return Schedulers.newBoundedElastic(4, 128, "arte-ainew-thinking");
     }
 
     @Bean
+    @ConditionalOnMissingBean(ThinkingSnapshotStore.class)
     ThinkingSnapshotStore thinkingSnapshotStore(NewAiProperties properties, ListableBeanFactory beans,
                                                 ExecutionRecordCodec codec,
                                                 @Qualifier("newAiThinkingScheduler") Scheduler scheduler) {

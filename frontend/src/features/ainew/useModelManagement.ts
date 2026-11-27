@@ -4,6 +4,8 @@ import {AiApiError} from '@/services/arte-ai/request';
 import {type BrowserContext, readValue, storageKey, writeValue} from './storage';
 import {modelFailure, readModelCommand, saveModelCommand, uncertainModelFailure} from './modelManagementState';
 
+const optionsReadError = '当前无法取得审核方案，请重新打开下拉列表再试。';
+
 export interface ModelDetail {
   model: api.ManagedModel;
   draft: api.ModelDraft;
@@ -39,6 +41,8 @@ export function useModelManagement(context: BrowserContext, onUpdated: (change: 
   const [selected, setSelected] = useState(restored.command && 'resourceId' in restored.command.request ? restored.command.request.resourceId : initialResourceId ?? null);
   const [detail, setDetail] = useState<ModelDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [optionsLoading, setOptionsLoading] = useState(false);
+  const [optionsError, setOptionsError] = useState('');
   const [status, setStatus] = useState<api.PublicationStatus | null>(null);
   const [statusError, setStatusError] = useState('');
   const [selectedVersion, setSelectedVersion] = useState<api.ModelVersion | null>(null);
@@ -46,6 +50,7 @@ export function useModelManagement(context: BrowserContext, onUpdated: (change: 
   const live = useRef(true);
   const listRead = useRef<AbortController | null>(null);
   const detailRead = useRef<AbortController | null>(null);
+  const refreshingOptions = useRef<AbortController | null>(null);
   const statusRead = useRef<AbortController | null>(null);
   const secret = useRef<string | null>(null);
   const [hasTemporarySecret, setHasTemporarySecret] = useState(false);
@@ -141,6 +146,8 @@ export function useModelManagement(context: BrowserContext, onUpdated: (change: 
     detailRead.current = controller;
     setSelected(resourceId);
     setDetail(null);
+    setOptionsLoading(false);
+    setOptionsError('');
     setStatus(null);
     setSelectedVersion(null);
     setStatusError('');
@@ -178,7 +185,7 @@ export function useModelManagement(context: BrowserContext, onUpdated: (change: 
       if (!live.current || controller.signal.aborted) return;
       if (reads[0].status === 'fulfilled' && reads[0].value) value.options = reads[0].value.body.data;
       if (reads[1].status === 'fulfilled' && reads[1].value && reads[1].value.body.data.resourceId === resourceId) value.validation = reads[1].value.body.data;
-      if (reads[0].status === 'rejected') setError('当前无法取得发布方案；发布功能可能未开放或资格已变化。可以继续读取草稿与历史。');
+      if (reads[0].status === 'rejected') setOptionsError(optionsReadError);
       if (locating.current && initialModel?.resourceId === resourceId) {
         let exact = value.versions.find(item => item.binding.id === initialModel.binding.id && item.binding.version === initialModel.binding.version);
         for (let current = 2; !exact && (current - 1) * 10 < value.totalVersions; current++) {
@@ -202,6 +209,34 @@ export function useModelManagement(context: BrowserContext, onUpdated: (change: 
       }
     } finally {
       if (live.current && !controller.signal.aborted) setDetailLoading(false);
+    }
+  }
+
+  async function refreshPublicationOptions() {
+    const controller = detailRead.current;
+    if (!live.current || closed || !controller || controller.signal.aborted || refreshingOptions.current === controller
+      || !detail?.actions.has('model:edit')) return;
+    const resourceId = detail.model.resourceId;
+    refreshingOptions.current = controller;
+    setOptionsLoading(true);
+    setOptionsError('');
+    const isCurrent = () => live.current && detailRead.current === controller && !controller.signal.aborted;
+
+    function applyOptions(options: api.PublicationOption[]) {
+      setDetail(current => current?.model.resourceId === resourceId ? {...current, options} : current);
+    }
+
+    try {
+      const result = await api.listPublicationOptions(context.scope, resourceId, {signal: controller.signal});
+      if (isCurrent()) applyOptions(result.body.data);
+    } catch {
+      if (isCurrent()) {
+        applyOptions([]);
+        setOptionsError(optionsReadError);
+      }
+    } finally {
+      if (refreshingOptions.current === controller) refreshingOptions.current = null;
+      if (isCurrent()) setOptionsLoading(false);
     }
   }
 
@@ -335,6 +370,9 @@ export function useModelManagement(context: BrowserContext, onUpdated: (change: 
     selected,
     detail,
     detailLoading,
+    optionsLoading,
+    optionsError,
+    refreshPublicationOptions,
     selectedVersion,
     status,
     statusError,

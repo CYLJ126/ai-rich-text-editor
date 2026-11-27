@@ -30,11 +30,10 @@ import com.arte.ainew.common.execution.*;
 import com.arte.ainew.config.*;
 import com.arte.ainew.context.ExecutionRuntimeContext;
 import com.arte.ainew.infrastructure.control.ConfigurationAiResourceEntitlementService;
-import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
-import com.arte.ainew.infrastructure.http.GenerationException;
-import com.arte.ainew.infrastructure.http.HttpConnectionRuntime;
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
+import com.arte.ainew.infrastructure.http.*;
 import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
+import com.arte.ainew.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
+import com.arte.ainew.infrastructure.provider.qwen.QwenWire;
 import com.arte.ainew.infrastructure.search.ConversationSearchBootstrap;
 import com.arte.ainew.infrastructure.search.ElasticsearchConversationSearchIndex;
 import com.arte.ainew.infrastructure.search.ElasticsearchConversationSearchWriter;
@@ -57,6 +56,7 @@ import com.arte.ainew.pojo.model.*;
 import com.arte.ainew.pojo.search.ConversationSearch;
 import com.arte.ainew.pojo.search.SearchIndexRecord;
 import com.arte.ainew.pojo.search.SearchSync;
+import com.arte.ainew.pojo.thinking.ThinkingContracts;
 import com.arte.ainew.pojo.tool.*;
 import com.arte.ainew.serialization.*;
 import com.arte.ainew.spi.adapter.GenerationRoute;
@@ -72,10 +72,7 @@ import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelAclAccess;
 import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.ainew.spi.model.ModelPublicationRuntime;
-import com.arte.ainew.spi.persistence.DispatchPreparationStore;
-import com.arte.ainew.spi.persistence.ExecutionReadStore;
-import com.arte.ainew.spi.persistence.ToolCatalogStore;
-import com.arte.ainew.spi.persistence.ToolRecoveryStore;
+import com.arte.ainew.spi.persistence.*;
 import com.arte.ainew.spi.search.ConversationSearchIndex;
 import com.arte.ainew.spi.search.ConversationSearchReads;
 import com.arte.ainew.spi.search.ConversationSearchWriter;
@@ -8562,16 +8559,26 @@ class R2dbcMySqlIT {
         assertEquals("model transport egress fixture rollback", rollback.getMessage());
     }
 
-    @Test
-    void aiCatalogCommandsPublishImmutableRevisionsAndReplay() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aiCatalogCommandsPublishImmutableRevisionsAndReplay(boolean qwen4Max) {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
-        var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
-        org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
-        org.mockito.Mockito.when(gateway.routes()).thenReturn(List.of(new com.arte.ainew.pojo.control.ModelRouteKey("deepseek",
-                ChatCompletionsSseProtocolAdapter.DEFINITION, CapabilityDescriptor.Kind.GENERATION)));
+        ModelGateway gateway;
+        if (qwen4Max) {
+            var mapper = GenerationJson.mapper(65_536);
+            var provider = new QwenGenerationProviderAdapter(mapper);
+            var protocol = new ChatCompletionsSseProtocolAdapter<QwenWire.Request>(mapper, new ChatCompletionsSseOptions(65_536, 65_536, null));
+            var route = new GenerationRoute<>(provider, protocol, org.mockito.Mockito.mock(HttpConnectionRuntime.class));
+            gateway = new DefaultModelGateway(null, null, null, List.of(route), clock);
+        } else {
+            gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+            org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
+            org.mockito.Mockito.when(gateway.routes()).thenReturn(List.of(new com.arte.ainew.pojo.control.ModelRouteKey("deepseek",
+                    ChatCompletionsSseProtocolAdapter.DEFINITION, CapabilityDescriptor.Kind.GENERATION)));
+        }
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null),
@@ -8583,8 +8590,9 @@ class R2dbcMySqlIT {
         var locale = java.util.Locale.CHINA;
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         String id = RUN + "-published-connection";
-        var settings = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionFields(id, "deepseek",
-                java.net.URI.create("https://example.com/v1"), 2, 20, 4096, ChatCompletionsSseProtocolAdapter.DEFINITION);
+        var endpoint = qwen4Max ? QwenGenerationProviderAdapter.QWEN4_MAX_ENDPOINT : java.net.URI.create("https://example.com/v1");
+        var settings = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionFields(
+                id, qwen4Max ? "qwen" : "deepseek", endpoint, 5, 60, 1_048_576, ChatCompletionsSseProtocolAdapter.DEFINITION);
         try {
             grant(ACTOR, "user_to_operation", "aiConfiguration:manage").block(DEADLINE);
             var initial = http.catalog(auth, locale).block(DEADLINE).getData();
@@ -8597,7 +8605,7 @@ class R2dbcMySqlIT {
                     }) : Mono.just(initial.version());
             var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     db.sql("UPDATE arte_ai_model_egress_policy SET payload = :payload WHERE id = 1")
-                            .bind("payload", json.write(List.of("https://example.com"))).then().then(initialized)
+                            .bind("payload", json.write(List.of("https://" + endpoint.getHost()))).then().then(initialized)
                             .flatMap(version -> {
                                 var request = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionRequest(version, settings);
                                 var publish = http.publishConnection(auth, request, RUN + "-publish-connection", exchange, locale)
@@ -8610,13 +8618,20 @@ class R2dbcMySqlIT {
                                     assertEquals(ChatCompletionsSseProtocolAdapter.DEFINITION, connection.protocol());
                                     assertEquals(gateway.routes(), first.value().routes());
                                     var planSettings = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanFields(
-                                            RUN + "-reviewed-connection", connection.reference(), "fixture-model", 4096L, "CNY", "0.01234", "0.03", true, false, false);
+                                            RUN + "-reviewed-connection", connection.reference(),
+                                            qwen4Max ? QwenGenerationProviderAdapter.QWEN4_MAX : "fixture-model",
+                                            qwen4Max ? 1_000_000L : 4096L, "CNY", qwen4Max ? "10" : "0.01234",
+                                            qwen4Max ? "30" : "0.03", true, qwen4Max, qwen4Max);
                                     var revision = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanRequest(
                                             first.resultVersion(), planSettings);
                                     return http.publishModelPlan(auth, revision, RUN + "-review-plan", exchange, locale).flatMap(updated -> {
                                         var firstPlan = updated.getData().value().plans().getLast();
                                         assertEquals("v1", firstPlan.planRef().version());
-                                        assertEquals("0.01234", firstPlan.inputPerMillion());
+                                        assertEquals(planSettings.inputPerMillion(), firstPlan.inputPerMillion());
+                                        assertEquals(planSettings.remoteModel(), firstPlan.remoteModel());
+                                        assertEquals(planSettings.contextWindowTokens(), firstPlan.contextWindowTokens());
+                                        assertEquals(qwen4Max, firstPlan.toolCalls());
+                                        assertEquals(qwen4Max, firstPlan.thinking());
                                         var revise = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanRequest(
                                                 updated.getData().resultVersion(), planSettings);
                                         return http.publishModelPlan(auth, revise, RUN + "-revise-plan", exchange, locale).flatMap(changed -> {
@@ -8656,7 +8671,12 @@ class R2dbcMySqlIT {
             assertEquals("catalog connection fixture rollback", rollback.getMessage());
             assertEquals(initial, http.catalog(auth, locale).block(DEADLINE).getData());
         } finally {
-            db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then().block(FIXTURE_DEADLINE);
+            db.sql("""
+                            DELETE FROM arte_rbac_relation WHERE source = :account AND binding_type = 'user_to_operation'
+                              AND target = 'aiConfiguration:manage'
+                            """).bind("account", ACTOR).then()
+                    .then(db.sql("DELETE FROM arte_platform_principal_identity WHERE subject_id = :subject").bind("subject", subject).then())
+                    .block(FIXTURE_DEADLINE);
         }
     }
 
@@ -14868,6 +14888,162 @@ class R2dbcMySqlIT {
         var input = new InvocationRequest<>(request.capability(), request.binding(), request.kind(), request.input(), request.options(), actor);
         return new Invocation(input, source.requestDigest(), link, source.contextSnapshotId(), null, source.state(), source.version(),
                 source.activeAttemptId(), source.result(), null, source.acceptedAt(), source.updatedAt());
+    }
+
+    @Test
+    void thinkingAndProviderContinuationUseNativeR2dbcStorage() {
+        var codec = new JacksonExecutionRecordCodec();
+        var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
+        var thinking = new R2dbcThinkingSnapshotStore(db, manager, codec, budgets);
+        var keys = new NewAiContinuationProperties("fixture",
+                Map.of("fixture", Base64.getEncoder().encodeToString(new byte[16])));
+        var continuation = new R2dbcProviderContinuationStore(db, manager, budgets, codec, keys);
+        var now = Instant.ofEpochMilli(System.currentTimeMillis());
+        var owner = new ExecutionOwner(RUN + "-think-tenant", RUN + "-think-space", RUN + "-think-subject");
+        String id = RUN + "-thinking";
+        var base = newToolRunInput(id, owner, now);
+        var generation = new GenerationOptions(128, null, null, List.of(), "high");
+        var fixed = new ToolChatRunSnapshot(base.context(), base.initialContext(), base.model(), generation, base.tools(),
+                base.limits(), now, base.budgetPlan());
+        var connection = new ConnectionDefinition(fixed.model().connection(), "deepseek", ChatCompletionsSseProtocolAdapter.DEFINITION,
+                java.net.URI.create("https://api.deepseek.com/v1"), null, ConnectionDefinition.State.ENABLED,
+                Duration.ofSeconds(5), Duration.ofSeconds(30), 65536);
+        var first = seedThinkingModel(fixed, owner, 0, List.of(), now, codec);
+        String runKey = CanonicalJson.key(id);
+        String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
+        var run = new ToolChatRun(id, owner, ToolChatRun.State.RUNNING, 1,
+                new ToolChatRun.Checkpoint(0, ToolChatRun.Phase.WAITING_MODEL, List.of(first.step().childExecutionId())),
+                1, 0, null, null, now, now);
+        String input = codec.encode(fixed);
+        String runPayload = codec.encode(run);
+        try {
+            db.sql("""
+                            INSERT INTO arte_ai_tool_chat_run (run_key, owner_key, idempotency_key, submission_digest,
+                                input_digest, input_snapshot, state_digest, state_snapshot, version, deadline)
+                            VALUES (:id, :owner, :id, :submission, :inputDigest, :input, :stateDigest, :state, :version, :deadline)
+                            """).bind("id", runKey).bind("owner", ownerKey).bind("submission", ToolChatRunDigests.submission(fixed))
+                    .bind("inputDigest", CanonicalJson.sha256(input)).bind("input", input)
+                    .bind("stateDigest", CanonicalJson.sha256(runPayload)).bind("state", runPayload)
+                    .bind("version", run.version()).bind("deadline", fixed.context().deadline().toEpochMilli()).then().block(DEADLINE);
+            insertThinkingStep(first.step(), codec);
+
+            var guard = ExecutionCommands.Guard.from(owner, first.invocation(), first.attempt());
+            var snapshot = new ThinkingContracts.Snapshot(first.step().childExecutionId(),
+                    first.attempt().attemptId(), List.of(), ThinkingContracts.Completeness.COMPLETE);
+            assertEquals(StoreOutcome.applied(2L), thinking.save(guard, 2, snapshot).block(DEADLINE));
+            assertEquals(StoreOutcome.applied(3L), thinking.save(guard, 3, snapshot).block(DEADLINE));
+            assertEquals(StoreOutcome.replayed(3L), thinking.save(guard, 1, snapshot).block(DEADLINE));
+            assertEquals(snapshot, thinking.find(owner, snapshot.executionId(), snapshot.attemptId()).block(DEADLINE));
+            assertNull(thinking.find(new ExecutionOwner(owner.tenantId(), owner.workspaceId(), "someone-else"),
+                    snapshot.executionId(), snapshot.attemptId()).block(DEADLINE));
+            var stale = new ExecutionCommands.Guard(guard.invocation(), guard.attemptId(), guard.expectedAttemptVersion(),
+                    guard.workerId(), guard.fencingToken() + 1);
+            assertEquals(StoreOutcome.Code.LEASE_LOST, thinking.save(stale, 4, snapshot).block(DEADLINE).code());
+
+            var material = new ProviderContinuationMaterial("a".repeat(64),
+                    "{\"reasoning_content\":\"private supplier material\"}".getBytes(StandardCharsets.UTF_8));
+            var source = continuationScope(first, fixed, connection);
+            var saved = continuation.save(guard, source, material).block(DEADLINE);
+            assertEquals(StoreOutcome.Code.APPLIED, saved.code());
+            var reference = saved.value();
+            assertEquals(StoreOutcome.replayed(reference), continuation.save(guard, source, material).block(DEADLINE));
+            assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT, continuation.save(guard, source,
+                            new ProviderContinuationMaterial(material.messageDigest(), new byte[]{1}))
+                    .block(DEADLINE).code());
+
+            var invocation = first.invocation();
+            var attempt = first.attempt();
+            var succeeded = new Invocation(invocation.request(), invocation.requestDigest(), null, invocation.contextSnapshotId(),
+                    null, Invocation.State.SUCCEEDED, 2, attempt.attemptId(),
+                    new ResultRef(id + "-result", "model-result", 1, "b".repeat(64), false), null, now, now);
+            var finished = new Attempt(attempt.attemptId(), attempt.invocationId(), 1, attempt.workerId(), attempt.fencingToken(),
+                    attempt.leaseExpiresAt(), 2, Attempt.State.SUCCEEDED, Attempt.Dispatch.CONFIRMED, null, null, Usage.unknown(), null, now, now);
+            db.sql("UPDATE arte_ai_invocation SET workspace_snapshot = :payload WHERE id_key = :id")
+                    .bind("payload", codec.encode(succeeded)).bind("id", CanonicalJson.key(attempt.invocationId())).then()
+                    .then(db.sql("UPDATE arte_ai_attempt SET workspace_snapshot = :payload WHERE id_key = :id")
+                            .bind("payload", codec.encode(finished)).bind("id", CanonicalJson.key(attempt.attemptId())).then()).block(DEADLINE);
+
+            continuation.verify(fixed, connection, List.of(reference), List.of(material.messageDigest())).block(DEADLINE);
+            // 审批持有 Run 写事务期间，独立只读事务仍能核验已提交的续传材料。
+            transactions.required(() -> continuation.verify(fixed, connection, List.of(reference), List.of(material.messageDigest()))
+                    .thenReturn(true)).block(DEADLINE);
+
+            var resumed = seedThinkingModel(fixed, owner, 1, List.of(reference), now, codec);
+            insertThinkingStep(resumed.step(), codec);
+            var next = new ToolChatRun(id, owner, ToolChatRun.State.RUNNING, 2,
+                    new ToolChatRun.Checkpoint(1, ToolChatRun.Phase.WAITING_MODEL, List.of(resumed.step().childExecutionId())),
+                    2, 1, null, null, now, now);
+            String payload = codec.encode(next);
+            db.sql("UPDATE arte_ai_tool_chat_run SET version = 2, state_snapshot = :payload, state_digest = :digest WHERE run_key = :id")
+                    .bind("payload", payload).bind("digest", CanonicalJson.sha256(payload)).bind("id", runKey).then().block(DEADLINE);
+            var target = continuationScope(resumed, fixed, connection);
+            var loaded = continuation.load(target, List.of(reference)).block(DEADLINE);
+            assertEquals(material.messageDigest(), loaded.getFirst().messageDigest());
+            assertArrayEquals(material.payload(), loaded.getFirst().payload());
+
+            db.sql("UPDATE arte_ai_provider_continuation SET nonce = :nonce WHERE material_key = :id")
+                    .bind("nonce", new byte[12]).bind("id", reference.material().id()).then().block(DEADLINE);
+            assertEquals("INVALID_PROVIDER_CONTINUATION",
+                    assertThrows(GenerationException.class, () -> continuation.load(target, List.of(reference)).block(DEADLINE)).getMessage());
+        } finally {
+            var children = List.of(first.step().childExecutionId(), ToolChatStep.modelChildId(id, 1)).stream().map(CanonicalJson::key).toList();
+            db.sql("DELETE FROM arte_ai_provider_continuation WHERE run_key = :id").bind("id", runKey).then()
+                    .then(db.sql("DELETE FROM arte_ai_thinking_snapshot WHERE invocation_key IN (:children)").bind("children", children).then())
+                    .then(db.sql("DELETE FROM arte_ai_attempt WHERE invocation_key IN (:children)").bind("children", children).then())
+                    .then(db.sql("DELETE FROM arte_ai_invocation WHERE id_key IN (:children)").bind("children", children).then())
+                    .then(clearToolRun(id)).block(DEADLINE);
+        }
+    }
+
+    private ThinkingModel seedThinkingModel(ToolChatRunSnapshot run, ExecutionOwner owner, int round,
+                                            List<ProviderContinuationRef> references,
+                                            Instant now, JacksonExecutionRecordCodec codec) {
+        var step = ToolChatStep.planned(run.context().executionId(), new ToolChatStep.Plan(round,
+                new ToolChatStep.Model(run.initialContext(), references)), now);
+        var id = step.childExecutionId();
+        var parent = run.context();
+        var child = new ExecutionContext(id, parent.traceId(), parent.authorization(), parent.deadline(),
+                parent.executionId(), null, parent.releaseRef(), step.operationKey());
+        var generation = new GenerationRequest(run.initialContext().messages(), run.generation(), run.tools().descriptions(), new GenerationRequest.TextOutput());
+        var request = new InvocationRequest<>(run.model().capability().definition(), run.model().definition(), CapabilityDescriptor.Kind.GENERATION,
+                generation, new ExecutionOptions(parent.deadline(), 1, 4096, 3, 1), child);
+        var attempt = new Attempt(id + "-attempt", id, 1, RUN, 1, parent.deadline(), 1,
+                Attempt.State.RUNNING, Attempt.Dispatch.MAY_HAVE_EXECUTED, id + "-remote", null, Usage.unknown(), null, now, now);
+        var invocation = new Invocation(request, CanonicalJson.key(id, "request"), null, run.initialContext().snapshotId(),
+                null, Invocation.State.RUNNING, 1, attempt.attemptId(), null, null, now, now);
+        String key = CanonicalJson.key(id);
+        db.sql("""
+                        INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
+                            next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :payload, 1, 1, 0, 0, 0)
+                        """).bind("id", key).bind("owner", CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId()))
+                .bind("payload", codec.encode(invocation)).then().then(db.sql("""
+                                INSERT INTO arte_ai_attempt (id_key, invocation_key, attempt_number, purpose, workspace_snapshot)
+                                VALUES (:id, :invocation, 1, 'EXECUTE', :payload)
+                                """).bind("id", CanonicalJson.key(attempt.attemptId())).bind("invocation", key)
+                        .bind("payload", codec.encode(attempt)).then()).block(DEADLINE);
+        return new ThinkingModel(step, invocation, attempt);
+    }
+
+    private void insertThinkingStep(ToolChatStep step, JacksonExecutionRecordCodec codec) {
+        String payload = codec.encode(step);
+        db.sql("""
+                        INSERT INTO arte_ai_tool_chat_run_step (child_key, run_key, payload_digest, snapshot)
+                        VALUES (:child, :run, :digest, :payload)
+                        """).bind("child", CanonicalJson.key(step.childExecutionId())).bind("run", CanonicalJson.key(step.runId()))
+                .bind("digest", CanonicalJson.sha256(payload)).bind("payload", payload).then().block(DEADLINE);
+    }
+
+    private static ProviderContinuationStore.Scope continuationScope(
+            ThinkingModel child, ToolChatRunSnapshot run, ConnectionDefinition connection) {
+        var input = child.invocation().request();
+        var request = new InvocationRequest<>(input.capability(), input.binding(), input.kind(), (GenerationRequest) input.input(),
+                input.options(), input.context());
+        return ProviderContinuationStore.Scope.from(
+                new GatewayCall<>(request, run.model(), child.attempt(),
+                        ExecutionRuntimeContext.start(input.context())), connection);
+    }
+
+    private record ThinkingModel(ToolChatStep step, Invocation invocation, Attempt attempt) {
     }
 
     private static ToolChatRunSnapshot newToolRunInput(String id, ExecutionOwner owner, Instant now) {

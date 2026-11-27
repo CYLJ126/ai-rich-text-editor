@@ -18,7 +18,10 @@ import MasterDetailLayout from '@/components/MasterDetailLayout';
 
 type Fields = Omit<ModelPlanSettings, 'connection'> & { connectionKey: string };
 type Saved = { scope: { tenantId: string; workspaceId: string }; command: ModelPlanCommand };
-type Props = { userId: string; onUnsafeChange?: (value: boolean) => void; onOpenTemplate?: () => void };
+type Props = {
+  userId: string; onUnsafeChange?: (value: boolean) => void; onOpenTemplate?: () => void;
+  connectionRevision?: number;
+};
 const defaults = {currency: 'CNY', contextWindowTokens: 8192, usageReporting: false, toolCalls: false};
 
 /** 平台登记价格不代替个人模型验证，也不授予执行资格。 */
@@ -26,7 +29,7 @@ export default function ModelPlanManager(props: Props) {
   return <Manager key={props.userId} {...props}/>;
 }
 
-function Manager({userId, onUnsafeChange, onOpenTemplate}: Props) {
+function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision}: Props) {
   const context = useMemo(() => ({userId, scope: {tenantId: 'control-admin', workspaceId: 'model-plans'}}), [userId]);
   const [restored] = useState(() => readOperation<Saved>(context, 'model-plan-configuration', ''));
   const operation = useRef<Operation<Saved> | null>(restored.value);
@@ -119,12 +122,14 @@ function Manager({userId, onUnsafeChange, onOpenTemplate}: Props) {
     live.current = true;
     const original = operation.current?.request.command.settings;
     if (original) form.setFieldsValue({...original, connectionKey: refKey(original.connection)});
-    void load();
     return () => {
       live.current = false;
       reader.current?.abort();
     };
   }, []);
+  useEffect(() => {
+    void load();
+  }, [connectionRevision]);
 
   async function run(command?: ModelPlanCommand) {
     if (!live.current || writing.current || blocked || (command && operation.current)) return;

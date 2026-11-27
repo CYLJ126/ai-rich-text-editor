@@ -293,7 +293,7 @@ UI 缓存替代授权。
 1. 在模型出口白名单加入 `https://dashscope.aliyuncs.com`。发布审核连接时，供应商选 `qwen`，协议选
    `chat-completions-sse@v1`，地址填 `https://dashscope.aliyuncs.com/compatible-mode/v1`。
    开发验收可将连接响应体上限设为 1 MiB，以容纳 SSE 事件开销。
-2. 发布审核方案，远端模型填 `qwen-plus-2025-12-01`。按需勾选用量报告、思考和工具调用。只有此快照及上述百炼北京连接通过适配能力检查。
+2. 发布 Plus 审核方案，远端模型填 `qwen-plus-2025-12-01`。按需勾选用量报告、思考和工具调用。该快照使用上述百炼北京连接。
    开发验收可设上下文 32,768 Token、模型输出上限 512 Token。适配器输出硬上限为 32,768 Token，开启思考要求至少预留 64 Token。
 3. 在目标空间的模型资源中选择审核方案，按现有凭据入口保存百炼密钥，完成连接验证、实际模型发布及空间启用，再准备对应费率的账户。
    连接验证使用官方 `/models`，并要求列表包含固定快照。上述流程复用现有表和命令。
@@ -302,6 +302,17 @@ Arte 预检和结算使用审核方案的固定每百万 Token 费率。百炼�
 须根据准入流量的最高适用档和开启思考的输出价格审核费率，并明确该费率的适用范围。 本次接入沿用 Arte 费率结算，不引入供应商分档账单对账。
 
 [百炼固定模型与价格说明](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/qwen-plus) · [Chat Completions 参数](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions)
+
+#### 6.4.2 千问 AI 平台 Qwen4-Max
+
+- 出口白名单加入 `https://maas.qianwenaiapi.com`。审核连接选 `qwen` 和 `chat-completions-sse@v1`，
+  基础地址为 `https://maas.qianwenaiapi.com/compatible-mode/v1`。可选用已登记该地址且启用的审核连接版本。
+- 审核方案远端模型填 `qwen4-max`，上下文容量可填 `1000000` Token，可同时声明用量、思考和工具能力。工具 Run 使用关闭思考的模式。
+  按量费率按当前审核单价填入 Arte，模型草稿和发布仍绑定当前空间的凭据及固定方案版本。
+- 关闭思考的模型输出上限是 131,072 Token，开启时思考与正文合计上限是 262,144 Token。Arte 单次请求还取模型发布、空间策略和执行限制的有效值，
+  连接响应字节上限按实际 SSE 流量配置。开发验收使用数百 Token 和 1 MiB 连接响应上限。
+
+[千问 AI 平台模型规格](https://platform.qianwenai.com/docs/developer-guides/getting-started/latest-model) · [Qwen4-Max 价格与上下文](https://www.qianwenai.com/models/qwen4-max#context)
 
 ### 6.5 Spring AI 的采用条件
 
