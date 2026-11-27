@@ -112,6 +112,8 @@ public record GenerationRequest(List<ChatMessage> messages, GenerationOptions op
                         + tools.stream().mapToLong(tool -> tool.description().length()).sum() <= ContractChecks.MAX_TEXT_CHARS,
                 "Messages and tool descriptions exceed input character limit");
         Objects.requireNonNull(outputFormat, "outputFormat");
+        ContractChecks.require(options.thinkingEffort() == null || tools.isEmpty() && action == null && outputFormat instanceof TextOutput,
+                "Thinking currently requires plain text generation without tools");
     }
 
     @Override

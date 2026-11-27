@@ -5,6 +5,7 @@ import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.GatewayCall;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.GenerationSignal;
+import com.arte.ainew.pojo.thinking.ThinkingContracts;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
 import reactor.core.publisher.Flux;
 
@@ -32,6 +33,13 @@ public interface ModelGateway {
      */
     default boolean supportsToolChat(ResolvedBinding binding, ConnectionDefinition connection) {
         return false;
+    }
+
+    /**
+     * 受审绑定对应的思考选项，空值表示此绑定不开放思考。
+     */
+    default ThinkingContracts.Capability thinking(ResolvedBinding binding, ConnectionDefinition connection) {
+        return null;
     }
 
     /**

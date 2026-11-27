@@ -58,6 +58,7 @@ public record CapabilityDescriptor(DefinitionRef definition, Kind kind, Definiti
         STREAMING,
         // 支持模型提出工具调用请求，实际工具执行仍由运行时校验和调度。
         TOOL_CALLS,
+        THINKING,
         // 支持结构化输出，返回内容仍须通过相应 Schema 及领域校验。
         STRUCTURED_OUTPUT,
         // 支持返回执行用量信息，具体用量是否完整、可信仍由实际报告确定。

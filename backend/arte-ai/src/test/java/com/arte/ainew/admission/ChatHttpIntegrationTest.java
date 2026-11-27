@@ -186,6 +186,11 @@ public class ChatHttpIntegrationTest {
 
     private com.arte.ainew.persistence.mybatis.JdbcChatCommandStore configurePublicCommands(
             com.arte.ainew.infrastructure.http.HttpEgressPolicy egress) {
+        return configurePublicCommands(egress, false);
+    }
+
+    private com.arte.ainew.persistence.mybatis.JdbcChatCommandStore configurePublicCommands(
+            com.arte.ainew.infrastructure.http.HttpEgressPolicy egress, boolean thinking) {
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-chat-command-migration.sql")).execute(dataSource);
         var store = new com.arte.ainew.persistence.mybatis.JdbcChatCommandStore(dataSource, fixture.codec, scheduler);
         store.verifySchema();
@@ -195,6 +200,14 @@ public class ChatHttpIntegrationTest {
             @Override
             public boolean supportsTextChat(ResolvedBinding binding, ConnectionDefinition connection) {
                 return true;
+            }
+
+            @Override
+            public com.arte.ainew.pojo.thinking.ThinkingContracts.Capability thinking(ResolvedBinding binding, ConnectionDefinition connection) {
+                return thinking ? new com.arte.ainew.pojo.thinking.ThinkingContracts.Capability(true,
+                        List.of(new com.arte.ainew.pojo.thinking.ThinkingContracts.Option("off", "Off"),
+                                new com.arte.ainew.pojo.thinking.ThinkingContracts.Option("high", "High")),
+                        "off", com.arte.ainew.pojo.thinking.ThinkingContracts.Visibility.TEXT, true, false, 128) : null;
             }
 
             @Override
@@ -269,6 +282,28 @@ public class ChatHttpIntegrationTest {
         command("send", changed, "send-once", 409);
         login("bob");
         command("status", query, null, 404);
+    }
+
+    @Test
+    public void preflightBindsThinkingToTheOriginalRequestAndRejectsUnsupportedValues() throws Exception {
+        configurePublicCommands(null, true);
+        String id = create();
+        var intent = publicIntent(id, "thinking parameters");
+        intent.put("generation", Map.of("maxOutputTokens", 128, "stopSequences", List.of(), "thinkingEffort", "high"));
+        String ticket = command("preflight", Map.of("scope", SCOPE, "intent", intent), null, 200)
+                .path("confirmation").asString();
+        var changed = new LinkedHashMap<>(intent);
+        changed.put("generation", Map.of("maxOutputTokens", 128, "stopSequences", List.of(), "thinkingEffort", "low"));
+        command("preflight", Map.of("scope", SCOPE, "intent", changed), null, 400);
+        var tooLong = new LinkedHashMap<>(intent);
+        tooLong.put("generation", Map.of("maxOutputTokens", 129, "stopSequences", List.of(), "thinkingEffort", "high"));
+        command("preflight", Map.of("scope", SCOPE, "intent", tooLong), null, 400);
+        command("send", Map.of("scope", SCOPE, "intent", changed, "confirmation", ticket), "changed", 409);
+        var accepted = command("send", Map.of("scope", SCOPE, "intent", intent, "confirmation", ticket), "thinking-send", 200);
+        String invocationId = accepted.path("executionId").asString();
+        var invocation = fixture.executions.find(AdmissionFixture.owner("alice-id"), invocationId).block(AdmissionFixture.TIMEOUT);
+        assertNotNull(invocation);
+        assertEquals("high", ((GenerationRequest) invocation.request().input()).options().thinkingEffort());
     }
 
     @Test

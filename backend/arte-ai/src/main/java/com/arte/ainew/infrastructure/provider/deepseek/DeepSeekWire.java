@@ -24,7 +24,8 @@ public final class DeepSeekWire {
     public record Request(List<Message> messages, String model, @JsonProperty("max_tokens") int maxTokens,
                           BigDecimal temperature, @JsonProperty("top_p") BigDecimal topP, List<String> stop,
                           boolean stream, @JsonProperty("stream_options") StreamOptions streamOptions,
-                          Thinking thinking, List<Tool> tools) {
+                          Thinking thinking, @JsonProperty("reasoning_effort") String reasoningEffort,
+                          List<Tool> tools) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

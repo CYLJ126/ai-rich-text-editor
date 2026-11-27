@@ -81,7 +81,8 @@ public final class ChatConfigurationQueryService {
                                 binding.capability().features().contains(CapabilityDescriptor.Feature.TOOL_CALLS)
                                         && modelGateway.supportsToolChat(binding, value.connection()),
                                         value.modelAccess() == null ? null : value.modelAccess().resource().resourceId(),
-                                        value.modelAccess() == null ? null : value.modelAccess().definitionSource().name());
+                                        value.modelAccess() == null ? null : value.modelAccess().definitionSource().name(),
+                                        modelGateway.thinking(binding, value.connection()));
                     })
                             .filter(option -> includeUnpreparedModels || !option.budgetRefs().isEmpty())
                             .collectList().map(ChatConfigurationOptions::new));

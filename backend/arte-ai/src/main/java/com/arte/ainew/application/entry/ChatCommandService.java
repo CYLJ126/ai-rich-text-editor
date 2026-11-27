@@ -50,8 +50,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Supplier;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static com.arte.core.enums.ResultCodeEnum.*;
 
@@ -429,7 +429,14 @@ public final class ChatCommandService {
                                     "policy", policy, "egressRevision", quote.getT2(), "modelBudget", intent.modelBudgetRef(), "settings", settings,
                                     "toolLimits", settings.tools().isEmpty() ? null : intent.toolLimits(),
                                     "toolBudgets", settings.tools().isEmpty() ? java.util.Map.of() : intent.toolBudgetRefs(),
-                                    "historyPolicy", "recent-v1"));
+                                    "thinkingEffort", intent.generation().thinkingEffort(), "historyPolicy", "recent-v1"));
+                            if (intent.generation().thinkingEffort() != null) {
+                                var thinking = configured(gateways).thinking(entitlement.binding(), entitlement.connection());
+                                require(settings.tools().isEmpty() && thinking != null && thinking.accepts(intent.generation().thinkingEffort())
+                                                && intent.generation().maxOutputTokens() <= thinking.maxOutputTokens()
+                                                && intent.generation().temperature() == null && intent.generation().topP() == null,
+                                        AI_CHAT_SELECTION_NOT_SUPPORTED);
+                            }
                             if (settings.tools().isEmpty()) {
                                 require(!Boolean.TRUE.equals(intent.readOnlyTools()), AI_CHAT_SELECTION_NOT_SUPPORTED);
                                 require(configured(gateways).supportsTextChat(entitlement.binding(), entitlement.connection()), AI_UNSUPPORTED_CAPABILITY);
@@ -469,6 +476,9 @@ public final class ChatCommandService {
                                 var request = new EntryRequests.Chat(intent.conversationId(), intent.conversationVersion(), null, null,
                                         selection, intent.capability(), intent.binding(), intent.generation(), options);
                                 return chat.prepareCommand(request, trusted, turnId, settings.assistant()).flatMap(submission -> {
+                                    var lineage = submission.snapshot().lineage();
+                                    require(intent.generation().thinkingEffort() == null || lineage != null && !lineage.unknown(),
+                                            AI_CHAT_SELECTION_NOT_SUPPORTED);
                                     var check = new AiAdmissionAuthorizationGuard.Check(submission.request(), model, submission.snapshot(),
                                             null, AiAdmissionAuthorizationGuard.Boundary.ADMISSION);
                                     String configuration = CanonicalJson.digest(CanonicalJson.fields("limit", limit, "scope", scope));

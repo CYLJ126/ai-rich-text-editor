@@ -19,16 +19,12 @@ import com.arte.ainew.pojo.execution.ExecutionControlRequest;
 import com.arte.ainew.pojo.execution.GatewayCall;
 import com.arte.ainew.web.NewAiHttpContext;
 import com.arte.ainew.web.request.InvocationRequests;
-import com.arte.ainew.web.response.InvocationEventsResponse;
-import com.arte.ainew.web.response.InvocationNotification;
-import com.arte.ainew.web.response.InvocationResultResponse;
-import com.arte.ainew.web.response.InvocationStatusResponse;
+import com.arte.ainew.web.response.*;
 import com.arte.core.diagnostics.RequestObservation;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import jakarta.validation.Valid;
-import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -37,6 +33,7 @@ import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.http.server.reactive.ServerHttpResponseDecorator;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ServerWebExchange;
@@ -230,6 +227,43 @@ public class NewAiInvocationController {
                     // 返回流式响应，禁止缓存，并请求代理关闭响应缓冲。
                     return ResponseEntity.ok().contentType(new MediaType("text", "event-stream", java.nio.charset.StandardCharsets.UTF_8))
                             .header("Cache-Control", "no-cache, no-transform").header("X-Accel-Buffering", "no")
+                            .body(RequestObservation.observe(stream));
+                }));
+    }
+
+    @PostMapping("/getInvocationThinking")
+    public Mono<ResponseEntity<ResultContext<ExecutionEventService.ThinkingView>>> getInvocationThinking(Authentication authentication,
+                                                                                                         @Valid @RequestBody InvocationRequests.Query request, Locale locale) {
+        return httpContext.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
+                        context -> executionEventService.thinking(request.invocationId(), context))
+                .map(value -> ResponseEntity.ok().header("Cache-Control", "no-store")
+                        .body(ResultContext.success(value, ResultCodeEnum.SUCCESS, locale)));
+    }
+
+    @PostMapping(value = "/watchInvocationThinking", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Mono<ResponseEntity<Flux<ServerSentEvent<Object>>>> watchInvocationThinking(Authentication authentication,
+                                                                                       @Valid @RequestBody InvocationRequests.Query request, ServerWebExchange exchange) {
+        long started = System.nanoTime();
+        return httpContext.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ), watchTimeout, false,
+                context -> executionEventService.thinking(request.invocationId(), context).map(initial -> {
+                    var projection = new ThinkingNotification();
+                    var updates = Flux.interval(Duration.ofMillis(500)).onBackpressureLatest()
+                            .concatMap(tick -> executionEventService.thinking(request.invocationId(), context), 1);
+                    var done = Sinks.<Void>one();
+                    var frames = Flux.concat(Mono.just(initial), updates)
+                            .takeUntil(value -> value.terminal() || value.state() == ExecutionEventService.ThinkingState.DISABLED)
+                            .concatMapIterable(projection::frames, 1)
+                            .map(frame -> ServerSentEvent.<Object>builder(SSE_JSON.writeValueAsString(frame.data())).event(frame.event()).build())
+                            .onErrorResume(error -> Flux.just(streamError(error)))
+                            .doOnComplete(done::tryEmitEmpty);
+                    var heartbeat = Flux.interval(Duration.ofSeconds(15)).onBackpressureDrop()
+                            .map(tick -> ServerSentEvent.<Object>builder().comment("heartbeat").build())
+                            .takeUntilOther(done.asMono());
+                    var stream = Flux.merge(1, frames, heartbeat)
+                            .take(Duration.ofNanos(Math.max(0, watchTimeout.toNanos() - (System.nanoTime() - started))));
+                    closeSlowWatchAtDeadline(exchange.getResponse(), started);
+                    return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM)
+                            .header("Cache-Control", "no-store, no-transform").header("X-Accel-Buffering", "no")
                             .body(RequestObservation.observe(stream));
                 }));
     }

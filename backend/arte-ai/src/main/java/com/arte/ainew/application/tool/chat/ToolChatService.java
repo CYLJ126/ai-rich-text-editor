@@ -121,6 +121,8 @@ public final class ToolChatService {
                                               boolean readOnly, com.arte.ainew.pojo.entry.ChatCommands.Settings settings,
                                               com.arte.ainew.pojo.execution.ExecutionOptions.SpendLimit limit,
                                               ContextRequest.HistoryMode historyMode) {
+        if (input.generation().thinkingEffort() != null)
+            return Mono.error(new AdmissionException(ResultCodeEnum.AI_CHAT_SELECTION_NOT_SUPPORTED));
         var received = clock.instant();
         return conversations.find(input.conversationId(), current).flatMap(conversation -> {
             if (conversation.state() != Conversation.State.ACTIVE || settings == null && conversation.chatProfile() != null

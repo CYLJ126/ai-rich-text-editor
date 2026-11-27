@@ -144,9 +144,7 @@ public final class DefaultModelPublicationService implements ModelPublicationSer
         ConnectionDefinition connection = templates.require(draft.scope(), draft.plan().connection());
         ModelGateway currentGateway = gateway.get();
         return reviewed.plans().stream().filter(plan -> matches(draft, plan))
-                .filter(plan -> currentGateway != null && currentGateway.supportsTextChat(ReviewedModelPlanChecks.metadata(plan), connection)
-                        && (!plan.features().contains(CapabilityDescriptor.Feature.TOOL_CALLS)
-                        || currentGateway.supportsToolChat(ReviewedModelPlanChecks.metadata(plan), connection)))
+                .filter(plan -> ModelDraftChecks.supportsPlan(currentGateway, plan, connection))
                 .filter(plan -> reviewed.rates().stream().anyMatch(rate -> rate.definition().equals(plan.rate()) && rate.toolPerCall() == null))
                 .map(plan -> new ModelPublications.Option(plan.planRef(), plan.rate(), reviewed.catalogRevision(), plan.contextWindowTokens())).toList();
     }

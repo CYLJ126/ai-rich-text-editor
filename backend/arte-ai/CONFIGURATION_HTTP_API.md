@@ -43,6 +43,12 @@ scope，必须由当前已登录身份的授权解析器验证。不能通过请
 
 ## 响应契约
 
+当精确发布的模型具备受审 `THINKING` 能力，且当前连接和网关支持该模型的思考协议时，模型条目返回 `thinking`。其中 `options`
+是带 `value` 与 `label` 的选择项，`defaultValue` 是默认选择，`configurable`、`visibility`、`streaming`、`tools` 描述该绑定的能力，
+`maxOutputTokens` 是思考模式的供应商输出上限，还需与现有调用限额取较小值。首期仅开放经过审核的 `deepseek-flash` 和
+`deepseek-v4-pro` 文本绑定，默认 `off`，工具组合未开放。审核模型方案的请求可显式传入 `settings.thinking: true`
+，并通过模型发布使用该方案版本。模型没有思考能力时该字段省略。
+
 HTTP 200，沿用 `ResultContext` 包装，读取 `body.data.modelOptions`。以下为单个选项的数据示例， 数值对应 65536 Token 窗口、4096
 最大输出和两分钟最大超时的服务器配置：
 

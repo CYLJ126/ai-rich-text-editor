@@ -23,7 +23,8 @@ public final class AiModelPlanPayload {
     public record Plan(DefinitionRef planRef, String displayName, DefinitionRef connection, DefinitionRef rate,
                        String remoteModel,
                        long contextWindowTokens, String currency, String inputPerMillion, String outputPerMillion,
-                       boolean usageReporting, boolean toolCalls, java.time.Instant publishedAt, String publishedBy,
+                       boolean usageReporting, boolean toolCalls, boolean thinking, java.time.Instant publishedAt,
+                       String publishedBy,
                        long catalogRevision) {
     }
 
@@ -42,7 +43,8 @@ public final class AiModelPlanPayload {
             return new Plan(plan.planRef(), plan.displayName(), plan.connection(), plan.rate(), plan.remoteModel(),
                     plan.contextWindowTokens(), rate.currency().getCurrencyCode(), rate.inputPerMillion().amount().toPlainString(),
                     rate.outputPerMillion().amount().toPlainString(), plan.features().contains(CapabilityDescriptor.Feature.USAGE_REPORTING),
-                    plan.features().contains(CapabilityDescriptor.Feature.TOOL_CALLS), plan.publishedAt(), plan.publishedBy(), plan.catalogRevision());
+                    plan.features().contains(CapabilityDescriptor.Feature.TOOL_CALLS), plan.features().contains(CapabilityDescriptor.Feature.THINKING),
+                    plan.publishedAt(), plan.publishedBy(), plan.catalogRevision());
         }
 
         public static CommandReceipt<View> receipt(CommandReceipt<CatalogView> receipt) {

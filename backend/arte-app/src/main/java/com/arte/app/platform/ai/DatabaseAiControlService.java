@@ -1074,6 +1074,9 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         if (settings.toolCalls()) {
             features.add(CapabilityDescriptor.Feature.TOOL_CALLS);
         }
+        if (settings.thinking()) {
+            features.add(CapabilityDescriptor.Feature.THINKING);
+        }
         List<ControlConfiguration.Rate> rates = new ArrayList<>(old.rates());
         Currency currency = Currency.getInstance(settings.currency());
         Money input = new Money(new BigDecimal(settings.inputPerMillion()), currency);
@@ -1094,7 +1097,8 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
                 publishedAt, subject, Math.incrementExact(expected));
         ResolvedBinding metadata = ReviewedModelPlanChecks.metadata(plan);
         if (gateway == null || !gateway.supportsTextChat(metadata, connection)
-                || settings.toolCalls() && !gateway.supportsToolChat(metadata, connection)) {
+                || settings.toolCalls() && !gateway.supportsToolChat(metadata, connection)
+                || settings.thinking() && gateway.thinking(metadata, connection) == null) {
             throw new IllegalArgumentException("Reviewed capabilities are not supported by the model adapter");
         }
         List<ReviewedModelPlan> plans = new ArrayList<>(old.reviewedPlans());

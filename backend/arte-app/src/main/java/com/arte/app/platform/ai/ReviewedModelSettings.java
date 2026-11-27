@@ -20,6 +20,7 @@ import java.util.Objects;
  * @param currency            ISO 币种，输入输出价格使用同一币种。
  * @param inputPerMillion     每百万输入 Token 价格，使用十进制字符串。
  * @param outputPerMillion    每百万输出 Token 价格，使用十进制字符串。
+ * @param thinking            是否审核开放无工具调用的思考模式。
  * @param toolCalls           是否明确声明支持工具调用，仍须网关适配支持
  * @param usageReporting      是否声明供应商支持返回用量，登记不构成探测证据。
  * @author CYLJ126 ≧◔◡◔≦
@@ -27,7 +28,8 @@ import java.util.Objects;
  */
 public record ReviewedModelSettings(String id, DefinitionRef connection, String remoteModel,
                                     long contextWindowTokens, String currency, String inputPerMillion,
-                                    String outputPerMillion, boolean usageReporting, boolean toolCalls) {
+                                    String outputPerMillion, boolean usageReporting, boolean toolCalls,
+                                    boolean thinking) {
 
     /**
      * 受信内部调用可省略工具能力，默认不声明支持。
@@ -35,6 +37,13 @@ public record ReviewedModelSettings(String id, DefinitionRef connection, String 
     public ReviewedModelSettings(String id, DefinitionRef connection, String remoteModel, long contextWindowTokens,
                                  String currency, String inputPerMillion, String outputPerMillion, boolean usageReporting) {
         this(id, connection, remoteModel, contextWindowTokens, currency, inputPerMillion, outputPerMillion, usageReporting, false);
+    }
+
+    public ReviewedModelSettings(String id, DefinitionRef connection, String remoteModel, long contextWindowTokens,
+                                 String currency, String inputPerMillion, String outputPerMillion,
+                                 boolean usageReporting, boolean toolCalls) {
+        this(id, connection, remoteModel, contextWindowTokens, currency, inputPerMillion, outputPerMillion,
+                usageReporting, toolCalls, false);
     }
 
     public ReviewedModelSettings {

@@ -90,7 +90,12 @@ public final class ThinkingContracts {
      * 不支持思考时不返回此能力；只读模式也必须给出唯一有效值。
      */
     public record Capability(boolean configurable, List<Option> options, String defaultValue,
-                             Visibility visibility, boolean streaming, boolean tools) implements Serializable {
+                             Visibility visibility, boolean streaming, boolean tools,
+                             int maxOutputTokens) implements Serializable {
+        public boolean accepts(String value) {
+            return options.stream().anyMatch(option -> option.value().equals(value));
+        }
+
         public Capability {
             options = ContractChecks.list(options, "options", 1, 64);
             ContractChecks.unique(options.stream().map(Option::value).toList(), "option values");
@@ -100,6 +105,7 @@ public final class ThinkingContracts {
             ContractChecks.require(configurable || options.size() == 1,
                     "Fixed thinking capability requires exactly one option");
             Objects.requireNonNull(visibility, "visibility");
+            ContractChecks.range(maxOutputTokens, "maxOutputTokens", 1, 1_000_000);
         }
     }
 

@@ -1,9 +1,12 @@
 package com.arte.ainew.spi.adapter;
 
+import com.arte.ainew.pojo.control.CapabilityDescriptor;
+import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.GatewayCall;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.GenerationSignal;
 import com.arte.ainew.pojo.generation.ModelResult;
+import com.arte.ainew.pojo.thinking.ThinkingContracts;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
 import reactor.core.publisher.Flux;
 
@@ -20,9 +23,16 @@ import reactor.core.publisher.Flux;
 public interface GenerationProviderAdapter<Q, S> extends ProviderAdapter<GenerationRequest, Q, S, ModelResult> {
 
     /**
+     * 返回此固定绑定的受审思考选项。
+     */
+    default ThinkingContracts.Capability thinking(ResolvedBinding binding) {
+        return null;
+    }
+
+    /**
      * 工具协议须显式实现，纯文本适配器不因能力声明带有 TOOL_CALLS 而自动开放。
      */
-    default boolean supportsToolChat(com.arte.ainew.pojo.control.CapabilityDescriptor capability) {
+    default boolean supportsToolChat(CapabilityDescriptor capability) {
         return false;
     }
 

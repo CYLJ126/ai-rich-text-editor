@@ -59,7 +59,8 @@ public final class ModelDraftChecks {
     public static boolean supportsPlan(ModelGateway gateway, ReviewedModelPlan plan, ConnectionDefinition connection) {
         var metadata = ReviewedModelPlanChecks.metadata(plan);
         return gateway != null && gateway.supportsTextChat(metadata, connection)
-                && (!plan.features().contains(CapabilityDescriptor.Feature.TOOL_CALLS) || gateway.supportsToolChat(metadata, connection));
+                && (!plan.features().contains(CapabilityDescriptor.Feature.TOOL_CALLS) || gateway.supportsToolChat(metadata, connection))
+                && (!plan.features().contains(CapabilityDescriptor.Feature.THINKING) || gateway.thinking(metadata, connection) != null);
     }
 
     public static ReviewedPlanList reviewedPlanPage(List<ReviewedModelPlan> plans, long revision, ModelCredentialCipher cipher,

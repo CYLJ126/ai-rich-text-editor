@@ -3,11 +3,7 @@ package com.arte.app.web.controller.platform;
 import com.arte.ainew.pojo.budget.Money;
 import com.arte.ainew.pojo.model.ModelSelection;
 import com.arte.app.platform.ai.AiControlData.*;
-import com.arte.app.platform.ai.DatabaseAiControlService;
-import com.arte.app.platform.ai.R2dbcAiConfigurationService;
-import com.arte.app.platform.ai.R2dbcWorkspaceAiGovernance;
-import com.arte.app.platform.ai.ReviewedModelSettings;
-import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
+import com.arte.app.platform.ai.*;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.app.pojo.rbac.JwtUserDto;
@@ -22,7 +18,6 @@ import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
-import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +26,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.math.BigDecimal;
@@ -350,10 +346,11 @@ public class WorkspaceAiConfigurationController {
                                   @NotBlank String inputPerMillion,
                                   @NotBlank String outputPerMillion,
                                   @NotNull Boolean usageReporting,
-                                  @NotNull Boolean toolCalls) implements StrictPlatformRequest {
+                                  @NotNull Boolean toolCalls,
+                                  Boolean thinking) implements StrictPlatformRequest {
         ReviewedModelSettings settings() {
             return new ReviewedModelSettings(id, connection, remoteModel, contextWindowTokens, currency, inputPerMillion,
-                    outputPerMillion, usageReporting, toolCalls);
+                    outputPerMillion, usageReporting, toolCalls, Boolean.TRUE.equals(thinking));
         }
     }
 

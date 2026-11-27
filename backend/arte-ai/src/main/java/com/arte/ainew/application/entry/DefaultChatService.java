@@ -121,7 +121,8 @@ public final class DefaultChatService implements ChatService {
                             if (conversation.state() != Conversation.State.ACTIVE) {
                                 throw new AdmissionException(ResultCodeEnum.AI_CONVERSATION_NOT_ACTIVE);
                             }
-                            if (request.parentTurnId() != null || request.supersedesTurnId() != null
+                            if (fixedTurnId == null && request.generationOptions().thinkingEffort() != null
+                                    || request.parentTurnId() != null || request.supersedesTurnId() != null
                                     || request.context().history() != null) {
                                 throw new AdmissionException(ResultCodeEnum.AI_CHAT_SELECTION_NOT_SUPPORTED);
                             }

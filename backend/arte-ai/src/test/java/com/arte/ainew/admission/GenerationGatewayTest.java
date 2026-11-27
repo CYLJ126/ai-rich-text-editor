@@ -21,7 +21,6 @@ import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.testing.TestAuthorizationResolver;
 import com.arte.ainew.testing.TestControlCatalog;
 import com.sun.net.httpserver.HttpServer;
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.publisher.Mono;
@@ -180,6 +179,11 @@ public class GenerationGatewayTest {
         }
 
         Rig(int responseLimit, int frameLimit, boolean toolSupport, boolean tightenAtSend, int bufferLimit, boolean revokeEgressAtSend) throws Exception {
+            this(responseLimit, frameLimit, toolSupport, tightenAtSend, bufferLimit, revokeEgressAtSend, false);
+        }
+
+        Rig(int responseLimit, int frameLimit, boolean toolSupport, boolean tightenAtSend, int bufferLimit,
+            boolean revokeEgressAtSend, boolean thinking) throws Exception {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.setExecutor(workers);
             server.createContext("/", exchange -> {
@@ -215,15 +219,16 @@ public class GenerationGatewayTest {
                     URI.create(origin + "/v1"), old.credential(), old.state(), old.connectTimeout(), old.responseTimeout(), responseLimit);
             var binding = base.bindings().getFirst();
             var capability = binding.capability();
-            if (toolSupport) {
+            if (toolSupport || thinking) {
                 var features = new java.util.HashSet<>(capability.features());
-                features.add(CapabilityDescriptor.Feature.TOOL_CALLS);
+                if (toolSupport) features.add(CapabilityDescriptor.Feature.TOOL_CALLS);
+                if (thinking) features.add(CapabilityDescriptor.Feature.THINKING);
                 capability = new CapabilityDescriptor(capability.definition(), capability.kind(), capability.inputSchema(), capability.outputSchema(),
                         features, capability.sideEffect(), capability.availability());
             }
             properties = new TestAiConfiguration(true, base.dataSourceBean(), base.releaseRef(), base.persistence(), base.limits(),
                     base.grants(), List.of(capability), List.of(new ResolvedBinding(binding.definition(), capability, binding.connection(),
-                    "deepseek-chat", binding.contextWindowTokens(), binding.rate())), List.of(connection), base.rates(), base.budgets());
+                    thinking ? "deepseek-flash" : "deepseek-chat", binding.contextWindowTokens(), binding.rate())), List.of(connection), base.rates(), base.budgets());
             generation = new com.arte.ainew.config.ChatCompletionsSseOptions(frameLimit, 65536, null);
             var clock = Clock.systemUTC();
             var resolver = new TestAuthorizationResolver(properties);
@@ -577,6 +582,33 @@ public class GenerationGatewayTest {
             rig.runtime.release(lease).block(WAIT);
             rig.runtime.release(lease).block(WAIT);
             result(rig.run());
+        }
+    }
+
+    @Test
+    public void enabledThinkingUsesProviderParametersAndKeepsReasoningSeparateFromTheAnswer() throws Exception {
+        try (var rig = new Rig(65536, 65536, false, false, 65536, false, true)) {
+            var base = rig.call();
+            assertEquals("off", rig.gateway.thinking(base.binding(), rig.connection).defaultValue());
+            var input = new GenerationRequest(base.request().input().messages(), new GenerationOptions(128, null, null, List.of(), "high"),
+                    List.of(), new GenerationRequest.TextOutput());
+            var request = new InvocationRequest<>(base.request().capability(), base.request().binding(), base.request().kind(),
+                    input, base.request().options(), base.request().context());
+            var call = new GatewayCall<>(request, base.binding(), base.attempt(), base.runtime());
+            rig.reply.set(Reply.sse(chunk(null, null, "null").replace("\"content\":", "\"reasoning_content\":\"推理😀\",\"content\":")
+                    + chunk("answer", "stop", KNOWN_USAGE) + DONE));
+            var signals = rig.gateway.generate(call).collectList().block(WAIT);
+            assertInstanceOf(GenerationSignal.ThinkingText.class, signals.getFirst());
+            assertEquals("推理😀", ((GenerationSignal.ThinkingText) signals.getFirst()).text());
+            var answer = ((GenerationSignal.Result) signals.getLast()).result();
+            assertEquals("answer", text(answer));
+            assertEquals(2L, answer.usage().outputTokens());
+            var sent = GenerationJson.mapper(65536).readTree(rig.requestBody.get());
+            assertEquals("enabled", sent.path("thinking").path("type").asString());
+            assertEquals("high", sent.path("reasoning_effort").asString());
+            assertFalse(sent.has("tools"));
+            assertEquals(128, sent.path("max_tokens").asInt());
+            assertEquals(1, rig.requests.get());
         }
     }
 

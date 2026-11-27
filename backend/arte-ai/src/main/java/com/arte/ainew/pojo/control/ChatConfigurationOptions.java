@@ -35,15 +35,18 @@ public record ChatConfigurationOptions(List<ModelOption> options) {
      * @param toolCallsSupported  是否具备当前工具聊天适配能力
      * @param resourceId          公共模型稳定管理 ID，兼容旧 Grant 目录为空
      * @param source              公共模型定义来源 FIXED／DATABASE／PERSONAL；兼容旧 Grant 目录为空，不代表供应商
+     * @param thinking            当前固定绑定可选择的思考模式及其展示能力
      */
     public record ModelOption(String displayName, DefinitionRef binding, DefinitionRef capability,
                               long contextWindowTokens, Limits limits, Defaults defaults, List<String> budgetRefs,
                               boolean toolCallsSupported, @JsonInclude(JsonInclude.Include.NON_NULL) String resourceId,
-                              @JsonInclude(JsonInclude.Include.NON_NULL) String source) {
+                              @JsonInclude(JsonInclude.Include.NON_NULL) String source,
+                              @JsonInclude(JsonInclude.Include.NON_NULL)
+                              com.arte.ainew.pojo.thinking.ThinkingContracts.Capability thinking) {
 
         public ModelOption(String displayName, DefinitionRef binding, DefinitionRef capability,
                            long contextWindowTokens, Limits limits, Defaults defaults, List<String> budgetRefs, boolean toolCallsSupported) {
-            this(displayName, binding, capability, contextWindowTokens, limits, defaults, budgetRefs, toolCallsSupported, null, null);
+            this(displayName, binding, capability, contextWindowTokens, limits, defaults, budgetRefs, toolCallsSupported, null, null, null);
         }
 
         public ModelOption {

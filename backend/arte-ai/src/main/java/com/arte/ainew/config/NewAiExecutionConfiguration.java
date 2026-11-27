@@ -11,29 +11,22 @@ import com.arte.ainew.application.conversation.ConversationExecutionPolicy;
 import com.arte.ainew.application.execution.*;
 import com.arte.ainew.application.tool.discovery.StaticToolDiscovery;
 import com.arte.ainew.application.tool.execution.ToolDispatcher;
+import com.arte.ainew.application.tool.observation.ToolObservationService;
 import com.arte.ainew.common.validation.ContractChecks;
+import com.arte.ainew.persistence.mybatis.JdbcThinkingSnapshotStore;
 import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
 import com.arte.ainew.persistence.mybatis.MybatisToolObservationStore;
-import com.arte.ainew.spi.persistence.ToolObservationStore;
+import com.arte.ainew.spi.assistant.AssistantContextAccess;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
+import com.arte.ainew.spi.conversation.ConversationContentVisibility;
 import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
-import com.arte.ainew.spi.persistence.ExecutionLookupStore;
-import com.arte.ainew.spi.persistence.ExecutionAttemptStore;
-import com.arte.ainew.spi.persistence.ExecutionCompletionStore;
-import com.arte.ainew.spi.persistence.ExecutionEventStore;
-import com.arte.ainew.spi.persistence.ContextSnapshotReader;
-import com.arte.ainew.spi.persistence.DispatchPreparationStore;
-import com.arte.ainew.spi.persistence.ExecutionRecoveryStore;
-import com.arte.ainew.spi.persistence.ExecutionResultStore;
-import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
-import com.arte.ainew.spi.persistence.ConversationStateStore;
-import com.arte.ainew.spi.persistence.InvocationControlStore;
+import com.arte.ainew.spi.persistence.*;
 import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -46,6 +39,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
+import javax.sql.DataSource;
 import java.time.Clock;
 
 /**
@@ -63,16 +57,29 @@ public class NewAiExecutionConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(ToolObservationStore.class)
-    ToolObservationStore toolObservationStore(NewAiProperties properties, org.springframework.beans.factory.ListableBeanFactory beans,
-                                               com.arte.ainew.spi.persistence.ExecutionRecordCodec codec,
+    ToolObservationStore toolObservationStore(NewAiProperties properties, ListableBeanFactory beans,
+                                              ExecutionRecordCodec codec,
                                                @Qualifier("newAiPersistenceScheduler") Scheduler scheduler) {
-        return new MybatisToolObservationStore(beans.getBean(properties.dataSourceBean(), javax.sql.DataSource.class), codec, scheduler);
+        return new MybatisToolObservationStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler);
     }
 
     @Bean
-    com.arte.ainew.application.tool.observation.ToolObservationService toolObservationService(
+    ToolObservationService toolObservationService(
             ToolObservationStore store, AdmissionAuthorization authorization, @Qualifier("newAiClock") Clock clock) {
-        return new com.arte.ainew.application.tool.observation.ToolObservationService(store, authorization, clock);
+        return new ToolObservationService(store, authorization, clock);
+    }
+
+    @Bean(name = "newAiThinkingScheduler", destroyMethod = "dispose")
+    Scheduler thinkingScheduler() {
+        return Schedulers.newBoundedElastic(4, 128, "arte-ainew-thinking");
+    }
+
+    @Bean
+    ThinkingSnapshotStore thinkingSnapshotStore(NewAiProperties properties, ListableBeanFactory beans,
+                                                ExecutionRecordCodec codec,
+                                                @Qualifier("newAiThinkingScheduler") Scheduler scheduler) {
+        return new JdbcThinkingSnapshotStore(
+                beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler);
     }
 
     @Bean("newAiLiveTextNotifier")
@@ -89,12 +96,13 @@ public class NewAiExecutionConfiguration {
                                     ExecutionEventStore events, ExecutionOutboxStore outbox, ExecutionRecoveryStore expired,
                                     ContextSnapshotReader snapshots, ExecutionResultStore results, BudgetService budgets, ModelGateway gateway,
                                     NewAiProperties admission, NewAiExecutionProperties execution, @Qualifier("newAiClock") Clock clock,
-                                    LiveTextNotifier liveText, ObjectProvider<com.arte.ainew.spi.persistence.ToolChatRunStore> runs,
-                                    ObjectProvider<DispatchPreparationStore> preparations, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard) {
+                                    LiveTextNotifier liveText, ObjectProvider<ToolChatRunStore> runs,
+                                    ObjectProvider<DispatchPreparationStore> preparations, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
+                                    ThinkingSnapshotStore thinking) {
         var legacy = attempts instanceof ExecutionAttemptStore.ReactiveDispatch ? null : executions.getObject();
         var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, legacy, events, outbox, snapshots, results,
                 budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups)
-                .executionAttempts(attempts).executionCompletions(completions);
+                .executionAttempts(attempts).executionCompletions(completions).thinkingSnapshots(thinking);
         var store = runs.getIfAvailable();
         if (store != null) {
             dispatcher.toolChats(store);
@@ -140,10 +148,13 @@ public class NewAiExecutionConfiguration {
     ExecutionEventService events(AdmissionAuthorization authorization, ExecutionLookupStore lookups, ContextSnapshotReader snapshots,
                                  ExecutionEventStore events, ExecutionResultStore results, LocalExecutionEventNotifier notifier,
                                  @Qualifier("newAiClock") Clock clock, InvocationBudgetStatusResolver budgetStatus, LiveTextNotifier liveText,
-                                 org.springframework.beans.factory.ObjectProvider<com.arte.ainew.spi.conversation.ConversationContentVisibility> visibility,
-                                 com.arte.ainew.spi.persistence.ExecutionReadStore reads) {
+                                 ObjectProvider<ConversationContentVisibility> visibility,
+                                 ExecutionReadStore reads,
+                                 ThinkingSnapshotStore thinking,
+                                 ObjectProvider<AssistantContextAccess> assistants, ConversationStateStore conversations) {
         return new DefaultExecutionEventService(authorization, lookups, events, results, notifier, clock,
-                budgetStatus, liveText, visibility.getIfAvailable(), reads, snapshots);
+                budgetStatus, liveText, visibility.getIfAvailable(), reads, snapshots)
+                .thinkingSnapshots(thinking, assistants.getIfAvailable(), conversations);
     }
 
     @Bean(name = "newAiWorkerScheduler", destroyMethod = "dispose")

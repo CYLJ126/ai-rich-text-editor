@@ -11,6 +11,7 @@ import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.GatewayCall;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.generation.GenerationSignal;
+import com.arte.ainew.pojo.thinking.ThinkingContracts;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
 import com.arte.ainew.spi.adapter.ConnectionRuntime;
 import com.arte.ainew.spi.adapter.GenerationProviderAdapter;
@@ -62,6 +63,11 @@ public final class DefaultModelGateway<Q, S, H> implements ModelGateway {
                 && provider.kind() == CapabilityDescriptor.Kind.GENERATION && provider.supports(binding.capability())
                 && binding.capability().features().contains(CapabilityDescriptor.Feature.TEXT_INPUT)
                 && binding.capability().features().contains(CapabilityDescriptor.Feature.STREAMING);
+    }
+
+    @Override
+    public ThinkingContracts.Capability thinking(ResolvedBinding binding, ConnectionDefinition connection) {
+        return supportsTextChat(binding, connection) ? provider.thinking(binding) : null;
     }
 
     @Override

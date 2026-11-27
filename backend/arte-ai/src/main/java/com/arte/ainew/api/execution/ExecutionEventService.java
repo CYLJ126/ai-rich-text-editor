@@ -1,13 +1,21 @@
 package com.arte.ainew.api.execution;
 
+import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionEvent;
 import com.arte.ainew.common.execution.LiveTextDelta;
+import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ainew.pojo.execution.InvocationBudgetState;
 import com.arte.ainew.pojo.execution.InvocationResult;
 import com.arte.ainew.pojo.execution.StoreOutcome;
+import com.arte.ainew.pojo.thinking.ThinkingContracts;
 import com.arte.ainew.spi.persistence.ExecutionEventStore;
+import com.arte.core.enums.ResultCodeEnum;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+
+import java.util.List;
+import java.util.Map;
 
 /**
  * 执行事件服务
@@ -19,16 +27,28 @@ import reactor.core.publisher.Mono;
  * @since 2026/10/4 17:40 ✾
  **/
 public interface ExecutionEventService {
-    record InvocationSnapshot(String invocationId, com.arte.ainew.pojo.execution.Invocation invocation,
-                              com.arte.ainew.pojo.execution.InvocationBudgetState budgetState,
+    enum ThinkingState {DISABLED, WAITING, STREAMING, COMPLETE, TRUNCATED, INCOMPLETE, UNAVAILABLE}
+
+    /**
+     * 只含已授权且已提交的展示内容，终态标记来自权威调用记录。
+     */
+    record ThinkingView(String invocationId, String attemptId, boolean terminal, ThinkingState state,
+                        ThinkingContracts.Snapshot snapshot) {
+    }
+
+    default Mono<ThinkingView> thinking(String invocationId, ExecutionContext context) {
+        return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
+    }
+
+    record InvocationSnapshot(String invocationId, Invocation invocation, InvocationBudgetState budgetState,
                               InvocationResult result) {
     }
 
-    default Mono<java.util.List<InvocationSnapshot>> snapshots(java.util.List<String> ids, ExecutionContext context) {
+    default Mono<List<InvocationSnapshot>> snapshots(List<String> ids, ExecutionContext context) {
         return Mono.error(new UnsupportedOperationException("Batch snapshots not configured"));
     }
 
-    default Mono<java.util.List<InvocationSnapshot>> snapshots(java.util.List<String> ids, java.util.Map<String, Long> knownResultVersions, ExecutionContext context) {
+    default Mono<List<InvocationSnapshot>> snapshots(List<String> ids, Map<String, Long> knownResultVersions, ExecutionContext context) {
         return snapshots(ids, context);
     }
 

@@ -14,10 +14,10 @@ class ThinkingContractsTest {
     void capabilityMustDeclareAnActualDefaultAndFixedOption() {
         var on = new Option("on", "开启");
         var off = new Option("off", "关闭");
-        assertEquals("on", new Capability(true, List.of(on, off), "on", Visibility.TEXT, true, false).defaultValue());
-        assertThrows(IllegalArgumentException.class, () -> new Capability(true, List.of(on), "off", Visibility.TEXT, true, false));
-        assertThrows(IllegalArgumentException.class, () -> new Capability(false, List.of(on, off), "on", Visibility.TEXT, true, false));
-        assertThrows(IllegalArgumentException.class, () -> new Capability(true, List.of(on, on), "on", Visibility.TEXT, true, false));
+        assertEquals("on", new Capability(true, List.of(on, off), "on", Visibility.TEXT, true, false, 1000).defaultValue());
+        assertThrows(IllegalArgumentException.class, () -> new Capability(true, List.of(on), "off", Visibility.TEXT, true, false, 1000));
+        assertThrows(IllegalArgumentException.class, () -> new Capability(false, List.of(on, off), "on", Visibility.TEXT, true, false, 1000));
+        assertThrows(IllegalArgumentException.class, () -> new Capability(true, List.of(on, on), "on", Visibility.TEXT, true, false, 1000));
     }
 
     @Test

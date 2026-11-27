@@ -23,6 +23,7 @@ import com.arte.ainew.pojo.control.RateDefinition;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.*;
+import com.arte.ainew.pojo.thinking.ThinkingContracts.Completeness;
 import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
@@ -37,6 +38,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -80,8 +82,14 @@ public final class GenerationDispatcher {
     private final NewAiExecutionProperties newAiExecutionProperties;
     private final Clock clock;
     private final LiveTextNotifier liveTextNotifier;
+    private ThinkingSnapshotStore thinkingSnapshots;
     private ToolChatRunStore toolChats;
     private DispatchPreparationStore runDispatch;
+
+    public GenerationDispatcher thinkingSnapshots(ThinkingSnapshotStore store) {
+        this.thinkingSnapshots = Objects.requireNonNull(store);
+        return this;
+    }
 
     /**
      * 装配时注入；普通聊天不读取 Run。工具生成缺少该权威存储时拒绝。
@@ -468,6 +476,7 @@ public final class GenerationDispatcher {
         final AtomicBoolean firstTextCommitted = new AtomicBoolean();
         final AtomicBoolean completed = new AtomicBoolean();
         final StringBuilder text = new StringBuilder();
+        ThinkingCapture thinking;
         Usage usage = Usage.unknown();
         GenerationSignal terminal;
         long batchNumber;
@@ -598,6 +607,11 @@ public final class GenerationDispatcher {
         }
 
         Mono<GenerationSignal> consume(GatewayCall<GenerationRequest> call) {
+            if (thinkingSnapshots != null && prepared.request().input().options().thinkingEffort() != null
+                    && initial.conversation() != null && prepared.tools() == null
+                    && prepared.request().context().parentExecutionId() == null) {
+                thinking = new ThinkingCapture(message.invocationId(), claimed.attemptId());
+            }
             var gatewayTerminal = new AtomicBoolean();
             var signals = Flux.defer(() -> {
                         timing.mark("GATEWAY_SUBSCRIBED");
@@ -616,6 +630,8 @@ public final class GenerationDispatcher {
                         if (signal instanceof GenerationSignal.Delta(GenerationEvent.TextDelta delta)) {
                             if (firstTextReceived.compareAndSet(false, true)) timing.mark("FIRST_TEXT_DELTA");
                             preview(delta.text());
+                        } else if (signal instanceof GenerationSignal.ThinkingText delta) {
+                            if (thinking != null) thinking.append(delta.text());
                         } else if (!(signal instanceof GenerationSignal.Delta)) {
                             liveTextEnded = true;
                             gatewayTerminal.set(true);
@@ -648,7 +664,7 @@ public final class GenerationDispatcher {
                         }
                         return Flux.just(failure(call.runtime().cancellation().isCancelled() ? "INVOCATION_CANCELLED" : "PROVIDER_FLOW_INTERRUPTED"));
                     });
-            return GenerationOutputBatches.batch(signals)
+            var answer = GenerationOutputBatches.batch(signals.filter(signal -> !(signal instanceof GenerationSignal.ThinkingText)))
                     .concatMap(this::saveBatch, 1)
                     .then(Mono.defer(() -> Mono.just(terminal == null ? failure("MISSING_GENERATION_TERMINAL") : terminal)))
                     .timeout(Duration.between(clock.instant(), prepared.runtime().execution().deadline()).isNegative()
@@ -656,6 +672,41 @@ public final class GenerationDispatcher {
                     .onErrorResume(TimeoutException.class, error -> Mono.just(failure("INVOCATION_TIMED_OUT")))
                     .onErrorResume(GenerationException.class, error -> Mono.just(new GenerationSignal.Failure(
                             error.error(prepared.request().context().traceId()), usage, null)));
+            return thinking == null ? answer : captureThinking(answer);
+        }
+
+        Mono<GenerationSignal> captureThinking(Mono<GenerationSignal> answer) {
+            var done = Sinks.<GenerationSignal>one();
+            return Mono.zip(answer.doOnNext(done::tryEmitValue),
+                            Flux.interval(Duration.ofMillis(400)).onBackpressureLatest()
+                                    .concatMap(ignored -> saveThinking(null), 1)
+                                    .takeUntilOther(done.asMono()).then(Mono.just(Boolean.TRUE)))
+                    .flatMap(pair -> {
+                        var ending = pair.getT1();
+                        var completeness = ending instanceof GenerationSignal.Result result && result.result().complete()
+                                ? Completeness.COMPLETE
+                                : Completeness.INCOMPLETE;
+                        return saveThinking(completeness).thenReturn(ending);
+                    });
+        }
+
+        Mono<Void> saveThinking(Completeness completeness) {
+            return Mono.defer(() -> {
+                var remaining = Duration.between(clock.instant(), prepared.runtime().execution().deadline());
+                if (remaining.isNegative() || remaining.isZero()) return Mono.empty();
+                var checkpoint = thinking.checkpoint(completeness);
+                if (checkpoint == null) return Mono.empty();
+                var timeout = remaining.compareTo(Duration.ofMillis(750)) < 0 ? remaining : Duration.ofMillis(750);
+                return guarded(guard -> thinkingSnapshots.save(guard, checkpoint.version(), checkpoint.snapshot()), 1)
+                        .timeout(timeout)
+                        .doOnNext(thinking::saved)
+                        .then()
+                        .onErrorResume(error -> {
+                            log.debug("AI thinking snapshot could not be saved, invocationId={}, attemptId={}, type={}",
+                                    message.invocationId(), claimed.attemptId(), error.getClass().getSimpleName());
+                            return Mono.empty();
+                        });
+            });
         }
 
         void preview(String value) {
@@ -729,7 +780,7 @@ public final class GenerationDispatcher {
                 var finalUsage = ending instanceof GenerationSignal.Result(ModelResult result1) ? result1.usage()
                         : ((GenerationSignal.Failure) ending).usage();
                 if (ending instanceof GenerationSignal.Failure failure && failure.error().sideEffect() == ExecutionError.SideEffect.NONE
-                        && (result != null || batchNumber > 0 || liveTextOffset > 0)) {
+                        && (result != null || batchNumber > 0 || liveTextOffset > 0 || thinking != null && thinking.received())) {
                     return finish(new GenerationSignal.Failure(new ExecutionError(failure.error().code(), failure.error().phase(), false,
                             ExecutionError.SideEffect.POSSIBLE, ExecutionError.Certainty.UNKNOWN, failure.error().correlationId()), finalUsage, result));
                 }

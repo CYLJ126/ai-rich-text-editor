@@ -40,7 +40,7 @@ public record ReviewedModelPlan(DefinitionRef planRef, String displayName, Defin
         PlatformChecks.require(remoteModel.length() <= 256 && remoteModel.chars().noneMatch(Character::isISOControl), "Invalid remote model");
         features = Set.copyOf(features);
         Set<CapabilityDescriptor.Feature> supported = Set.of(CapabilityDescriptor.Feature.TEXT_INPUT,
-                CapabilityDescriptor.Feature.STREAMING, CapabilityDescriptor.Feature.USAGE_REPORTING, CapabilityDescriptor.Feature.TOOL_CALLS);
+                CapabilityDescriptor.Feature.STREAMING, CapabilityDescriptor.Feature.USAGE_REPORTING, CapabilityDescriptor.Feature.TOOL_CALLS, CapabilityDescriptor.Feature.THINKING);
         PlatformChecks.require(features.containsAll(Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING))
                 && supported.containsAll(features), "Unsupported reviewed features");
         PlatformChecks.require(contextWindowTokens >= 2 && contextWindowTokens <= 10_000_000 && catalogRevision > 0, "Invalid reviewed plan bounds");

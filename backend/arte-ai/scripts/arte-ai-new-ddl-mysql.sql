@@ -850,7 +850,7 @@ create table if not exists arte_ai_chat_command
     collate = utf8mb4_bin
     comment '公共聊天发送命令及受理回执表';
 
--- 思考展示数据独立于正文及执行终态；该表当前仅提供存储结构，功能未启用。
+-- 思考展示快照独立提交，写入时复核权威调用、执行尝试和租约。
 create table arte_ai_thinking_snapshot
 (
     invocation_key     char(64) not null comment '逻辑调用 ID 哈希',

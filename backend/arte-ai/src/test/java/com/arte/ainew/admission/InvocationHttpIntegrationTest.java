@@ -62,8 +62,8 @@ import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.math.BigDecimal;
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -108,6 +108,8 @@ public class InvocationHttpIntegrationTest {
     private LocalExecutionEventNotifier notifier;
     private ExecutionEventPublisher publisher;
     private DefaultExecutionEventService eventService;
+    private com.arte.ainew.spi.persistence.ThinkingSnapshotStore thinkingSnapshots;
+    private final AtomicBoolean thinkingReadable = new AtomicBoolean(true);
     private final AtomicInteger wakeups = new AtomicInteger();
 
     @BeforeEach
@@ -118,6 +120,8 @@ public class InvocationHttpIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         database = Schedulers.newBoundedElastic(4, 128, "invocation-http-db");
         timer = Schedulers.newSingle("invocation-http-timer");
+        thinkingSnapshots = new com.arte.ainew.persistence.mybatis.JdbcThinkingSnapshotStore(
+                dataSource, new JacksonExecutionRecordCodec(), database);
         notifier = new LocalExecutionEventNotifier();
         fixture = new AdmissionFixture(dataSource, database, new JacksonExecutionRecordCodec(), AdmissionFixture.properties(),
                 () -> {
@@ -158,7 +162,7 @@ public class InvocationHttpIntegrationTest {
                             false, ExecutionError.SideEffect.POSSIBLE, ExecutionError.Certainty.UNKNOWN, "safe-correlation"), usage, result)
                             : new GenerationSignal.Result(result);
                     return Flux.just(new GenerationSignal.Delta(new GenerationEvent.TextDelta(OUTPUT)), terminal);
-        }), fixture.properties.deployment(), settings, Clock.systemUTC(), liveText);
+        }), fixture.properties.deployment(), settings, Clock.systemUTC(), liveText).thinkingSnapshots(thinkingSnapshots);
         var coordinator = new DefaultInvocationCoordinator(fixture.coordinator, dispatcher, fixture.executions, null);
         publisher = new ExecutionEventPublisher(fixture.executions, notifier, settings, timer);
         worker = new InvocationDispatchWorker(fixture.executions, fixture.executions, coordinator, settings, timer);
@@ -177,7 +181,9 @@ public class InvocationHttpIntegrationTest {
         var http = new NewAiHttpContext(factory, properties.deployment());
         var authorization = authorization(properties, clock);
         eventService = new DefaultExecutionEventService(authorization, fixture.executions, fixture.executions, fixture.payloads, notifier, clock,
-                new InvocationBudgetStatusResolver(fixture.executions, fixture.executions), liveText);
+                new InvocationBudgetStatusResolver(fixture.executions, fixture.executions), liveText,
+                (owner, invocations) -> Mono.just(thinkingReadable.get() ? Set.copyOf(invocations.keySet()) : Set.of()),
+                fixture.executions, fixture.payloads).thinkingSnapshots(thinkingSnapshots, null, fixture.executions);
         client = WebTestClient.bindToController(
                 new NewAiConversationController(fixture.conversations, new ConversationHttpContext(http, properties.deployment())),
                 new NewAiChatController(fixture.chat, fixture.catalog, http, properties.deployment()),
@@ -268,6 +274,102 @@ public class InvocationHttpIntegrationTest {
         var accepted = read(post("/ai-new/chat/turnsForChat").header("Idempotency-Key", "submit-" + UUID.randomUUID())
                 .bodyValue(request), 202);
         return accepted.path("data").path("invocationId").asString();
+    }
+
+    private String submitThinking() {
+        var created = read(post("/ai-new/conversation/createConversation").header("Idempotency-Key", "create-thinking")
+                .bodyValue(Map.of("scope", SCOPE, "title", "HTTP thinking")), 200);
+        String conversationId = created.path("data").path("conversationId").asString();
+        var context = fixture.context("alice", "submit-thinking");
+        var msg = new ChatMessage("question", ChatMessage.Role.USER, List.of(new ChatMessage.Text("private input")), List.of(), null);
+        var selection = new com.arte.ainew.pojo.context.ContextRequest(List.of(msg), null, List.of(), List.of(), null,
+                new com.arte.ainew.pojo.context.ContextBudget(1024, 768, 128, 0),
+                com.arte.ainew.pojo.context.ContextRequest.HistoryMode.DEFAULT, null);
+        var request = new com.arte.ainew.pojo.entry.EntryRequests.Chat(conversationId, 0, null, null,
+                selection, AdmissionFixture.CAP, AdmissionFixture.BINDING,
+                new com.arte.ainew.pojo.generation.GenerationOptions(128, null, null, List.of(), "high"),
+                new ExecutionOptions(context.deadline(), 1, fixture.properties.limits().maxOutputBytes(), 0, 0, fixture.properties.limits().maximumTimeout()));
+        return fixture.chat.prepareCommand(request, context, "thinking-turn", null).flatMap(fixture.coordinator::submit)
+                .block(AdmissionFixture.TIMEOUT).executionId();
+    }
+
+    @Test
+    public void thinkingStreamsBeforeAnswerReconnectsAndStopsOnRevocation() throws Exception {
+        mode = "controlled";
+        controlled = reactor.core.publisher.Sinks.many().unicast().onBackpressureBuffer();
+        String id = submitThinking();
+        var work = worker.pollOnce().toFuture();
+        try {
+            assertTrue(gatewaySubscribed.await(5, TimeUnit.SECONDS));
+            controlled.tryEmitNext(new GenerationSignal.ThinkingText("私有思考😀"));
+            var firstDelta = watchThinking(id).filter(frame -> "thinking-delta".equals(frame.event()))
+                    .next().block(Duration.ofSeconds(5));
+            assertEquals("私有思考😀", json.readTree(firstDelta.data()).path("text").asString());
+            assertFalse(work.isDone());
+
+            var revoked = watchThinking(id).filter(frame -> "error".equals(frame.event())).next().toFuture();
+            thinkingReadable.set(false);
+            assertEquals(403, json.readTree(revoked.get(5, TimeUnit.SECONDS).data()).path("httpStatus").asInt());
+            send("/ai-new/invocation/getInvocationThinking", query(id), 403);
+            thinkingReadable.set(true);
+
+            login("bob");
+            send("/ai-new/invocation/getInvocationThinking", query(id), 404);
+            login("alice");
+
+            controlled.tryEmitNext(new GenerationSignal.ThinkingText(" 接续内容"));
+            finishThinkingTestModel();
+            assertEquals(1, work.get(5, TimeUnit.SECONDS));
+            var view = send("/ai-new/invocation/getInvocationThinking", query(id), 200).path("data");
+            assertEquals("COMPLETE", view.path("state").asString());
+            assertTrue(view.path("terminal").asBoolean());
+            assertEquals("私有思考😀 接续内容", view.path("snapshot").path("blocks").get(0).path("text").asString());
+            var reconnect = watchThinking(id).collectList().block(Duration.ofSeconds(5));
+            assertTrue(json.readTree(reconnect.getFirst().data()).path("reset").asBoolean());
+            assertEquals("私有思考😀 接续内容", json.readTree(reconnect.get(1).data()).path("text").asString());
+            assertTrue(json.readTree(reconnect.getLast().data()).path("terminal").asBoolean());
+            assertFalse(send(RESULT, query(id), 200).toString().contains("私有思考"));
+            assertFalse(send(EVENTS, replay(id, 0, 256), 200).toString().contains("私有思考"));
+            assertEquals(1, modelCalls.get());
+        } finally {
+            work.cancel(true);
+        }
+    }
+
+    @Test
+    public void thinkingStorageFailurePreservesAnswerAndBudget() {
+        mode = "controlled";
+        controlled = reactor.core.publisher.Sinks.many().unicast().onBackpressureBuffer();
+        String id = submitThinking();
+        jdbc.execute("ALTER TABLE arte_ai_thinking_snapshot ADD CONSTRAINT reject_test_snapshot CHECK (version_no < 0)");
+        controlled.tryEmitNext(new GenerationSignal.ThinkingText("missing"));
+        finishThinkingTestModel();
+        dispatch();
+        var state = send(STATUS, query(id), 200).path("data");
+        assertEquals("SUCCEEDED", state.path("state").asString());
+        assertEquals("SETTLED", state.path("budgetState").asString());
+        assertTrue(send(RESULT, query(id), 200).toString().contains("保留空白"));
+        assertEquals("UNAVAILABLE", send("/ai-new/invocation/getInvocationThinking", query(id), 200)
+                .path("data").path("state").asString());
+        assertEquals(1, modelCalls.get());
+    }
+
+    private void finishThinkingTestModel() {
+        var usage = new Usage(Usage.Basis.PROVIDER_REPORTED, 3L, 2L, 5L);
+        var model = new ModelResult("thinking-test", new ModelResult.ModelIdentity("test-provider", "test-model", null),
+                List.of(new ChatMessage("answer", ChatMessage.Role.ASSISTANT, List.of(new ChatMessage.Text(OUTPUT)), List.of(), null)),
+                ModelResult.FinishReason.STOP, true, null, usage, List.of());
+        controlled.tryEmitNext(new GenerationSignal.Delta(new GenerationEvent.TextDelta(OUTPUT)));
+        controlled.tryEmitNext(new GenerationSignal.Result(model));
+        controlled.tryEmitComplete();
+    }
+
+    private Flux<org.springframework.http.codec.ServerSentEvent<String>> watchThinking(String id) {
+        return post("/ai-new/invocation/watchInvocationThinking").accept(MediaType.TEXT_EVENT_STREAM)
+                .bodyValue(query(id)).exchange().expectStatus().isOk()
+                .returnResult(new org.springframework.core.ParameterizedTypeReference<org.springframework.http.codec.ServerSentEvent<String>>() {
+                })
+                .getResponseBody();
     }
 
     private Map<String, Object> query(String id) {

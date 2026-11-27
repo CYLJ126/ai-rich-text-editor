@@ -8,17 +8,17 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionEvent;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.common.execution.LiveTextDelta;
+import com.arte.ainew.pojo.conversation.AnswerCandidate;
+import com.arte.ainew.pojo.conversation.Conversation;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationBudgetState;
 import com.arte.ainew.pojo.execution.InvocationResult;
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.generation.GenerationRequest;
+import com.arte.ainew.pojo.thinking.ThinkingContracts.Snapshot;
+import com.arte.ainew.spi.assistant.AssistantContextAccess;
 import com.arte.ainew.spi.conversation.ConversationContentVisibility;
-import com.arte.ainew.spi.persistence.ExecutionEventStore;
-import com.arte.ainew.spi.persistence.ExecutionReadStore;
-import com.arte.ainew.spi.persistence.ExecutionResultStore;
-import com.arte.ainew.spi.persistence.ContextSnapshotReader;
-import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.ainew.spi.persistence.*;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import lombok.extern.slf4j.Slf4j;
@@ -64,6 +64,18 @@ public final class DefaultExecutionEventService implements ExecutionEventService
      */
     private final ExecutionResultStore executionResultStore;
     private final ContextSnapshotReader contextSnapshots;
+    private ThinkingSnapshotStore thinkingSnapshots;
+    private AssistantContextAccess thinkingAssistants;
+    private ConversationStateStore thinkingConversations;
+
+    public DefaultExecutionEventService thinkingSnapshots(ThinkingSnapshotStore store,
+                                                          AssistantContextAccess assistants,
+                                                          ConversationStateStore conversations) {
+        this.thinkingSnapshots = java.util.Objects.requireNonNull(store);
+        this.thinkingAssistants = assistants;
+        this.thinkingConversations = java.util.Objects.requireNonNull(conversations);
+        return this;
+    }
 
     /**
      * 本节点的唤醒通道，可接收本地发布或 Redis 广播后的提示；为 null 时仅支持结果读取和分页重放。
@@ -241,6 +253,70 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                         .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
                         .flatMap(invocation -> readInvocation(invocation, current))
                         .map(invocation -> new ReadTarget(current, invocation)));
+    }
+
+    @Override
+    public Mono<ThinkingView> thinking(String invocationId, ExecutionContext context) {
+        return authorizeReadTarget(invocationId, context).flatMap(target -> {
+            var invocation = target.invocation();
+            var attemptId = invocation.activeAttemptId();
+            boolean terminal = invocation.state().terminal();
+            if (!(invocation.request().input() instanceof GenerationRequest generation)
+                    || generation.options().thinkingEffort() == null || invocation.conversation() == null
+                    || invocation.request().context().parentExecutionId() != null)
+                return Mono.just(new ThinkingView(invocationId, attemptId, terminal, ThinkingState.DISABLED, null));
+
+            var owner = ExecutionOwners.from(target.context());
+            if (thinkingSnapshots == null || contextSnapshots == null || invocation.contextSnapshotId() == null)
+                return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));
+            return requireThinkingCandidate(owner, invocationId, invocation)
+                    .then(contextSnapshots.findSnapshot(owner, invocation.contextSnapshotId()))
+                    .switchIfEmpty(Mono.error(DefaultExecutionEventService::thinkingDenied))
+                    .flatMap(snapshot -> {
+                        // authorizeReadTarget 已复核 GenerationRequest 的所有来源；只接受同一集合的上下文证据。
+                        if (snapshot.lineage() == null || snapshot.lineage().unknown() || !snapshot.sources().equals(generation.sources()))
+                            return Mono.error(thinkingDenied());
+                        if (snapshot.assistant() == null) return Mono.empty();
+                        return thinkingAssistants == null ? Mono.error(thinkingDenied())
+                                : thinkingAssistants.requireEligible(target.context(), snapshot);
+                    })
+                    .then(Mono.defer(() -> {
+                        if (attemptId == null)
+                            return Mono.just(new ThinkingView(invocationId, null, terminal,
+                                    terminal ? ThinkingState.UNAVAILABLE : ThinkingState.WAITING, null));
+                        return thinkingSnapshots.find(owner, invocationId, attemptId)
+                                .map(snapshot -> new ThinkingView(invocationId, attemptId, terminal, thinkingState(snapshot, terminal), snapshot))
+                                .defaultIfEmpty(new ThinkingView(invocationId, attemptId, terminal,
+                                        terminal ? ThinkingState.UNAVAILABLE : ThinkingState.WAITING, null));
+                    }));
+        });
+    }
+
+    private Mono<Void> requireThinkingCandidate(ExecutionOwner owner, String id, Invocation invocation) {
+        Mono<Boolean> visible;
+        if (contentVisibility != null) {
+            visible = contentVisibility.readableInvocations(owner, Map.of(id, invocation)).map(ids -> ids.contains(id));
+        } else {
+            var link = invocation.conversation();
+            visible = thinkingConversations.findConversation(owner, link.conversationId())
+                    .filter(conversation -> conversation.state() == Conversation.State.ACTIVE)
+                    .flatMap(conversation -> thinkingConversations.findTurn(owner, link.conversationId(), link.turnId()))
+                    .map(turn -> turn.candidates().contains(AnswerCandidate.invocation(id)));
+        }
+        return visible.filter(Boolean::booleanValue).switchIfEmpty(Mono.error(DefaultExecutionEventService::thinkingDenied)).then();
+    }
+
+    private static org.springframework.security.access.AccessDeniedException thinkingDenied() {
+        return new org.springframework.security.access.AccessDeniedException("AI thinking evidence unavailable");
+    }
+
+    private static ThinkingState thinkingState(Snapshot snapshot, boolean terminal) {
+        return switch (snapshot.completeness()) {
+            case IN_PROGRESS -> terminal ? ThinkingState.INCOMPLETE : ThinkingState.STREAMING;
+            case COMPLETE -> ThinkingState.COMPLETE;
+            case TRUNCATED -> ThinkingState.TRUNCATED;
+            case INCOMPLETE -> ThinkingState.INCOMPLETE;
+        };
     }
 
     private record ReadTarget(ExecutionContext context, Invocation invocation) {

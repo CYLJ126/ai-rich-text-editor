@@ -182,6 +182,28 @@ POST /ai-new/invocation/invocationEvent
 
 下一页请求使用 `nextCursor.afterSequence`，按 `sequence` 去重。空页只表示本次没有新事件，不能证明调用结束。过期游标返回 HTTP 410／`AI_CURSOR_EXPIRED`，页面应读取权威状态／结果并明确处理历史缺口，不应静默重置游标假装事件完整。游标只选择读取位置，不授予访问权。
 
+## 思考内容读取和订阅
+
+思考展示接口只读取已有的普通聊天 Invocation。请求体沿用 `scope` 和 `invocationId`，要求当前 `ai:read`
+、调用归属和候选可读资格。服务端复核固定输入快照中的受保护资料及助手资格，缺失证据或权限变化时停止返回思考内容。
+
+| POST 路径                                    | 返回                                                                                               |
+|----------------------------------------------|----------------------------------------------------------------------------------------------------|
+| `/ai-new/invocation/getInvocationThinking`   | `ResultContext.data` 包含 `invocationId`、`attemptId`、`terminal`、`state` 和可为空的 `snapshot`。 |
+| `/ai-new/invocation/watchInvocationThinking` | `text/event-stream`，从当前已保存快照补读，并跟随同一调用的后续快照。                              |
+
+`state` 取 `DISABLED`、`WAITING`、`STREAMING`、`COMPLETE`、`TRUNCATED`、`INCOMPLETE` 或 `UNAVAILABLE`。只有 `terminal`
+来自调用权威终态。已提交的空最终快照表示模型未返回可展示片段，终态后缺少思考快照返回 `UNAVAILABLE`。终态仅存有进行中的快照时，外层状态为
+`INCOMPLETE`。
+
+订阅的首个 `thinking-state` 帧带 `reset: true`。客户端清除当前 Invocation 的本地思考预览，然后将 `thinking-delta` 按
+`executionId`、`attemptId`、`blockId` 和 UTF-16 `offset` 合并。尝试或已有文本前缀变化时再发送重置帧。随后 `thinking-state`
+报告状态，最终状态帧在本次可读的文本片段之后。连接结束或断开时可重开订阅从已提交快照开始，或者先调用快照接口。思考流独立于正文
+SSE 及其耐久 `afterSequence`。
+
+Worker 通常每 400 毫秒合并一次思考展示快照，读取连接每 500 毫秒按当前授权补读，连接期限沿用 Invocation
+观察期限。此阶段通过共享数据库跨节点恢复，无需在 Redis 广播思考文本。快照存储错误可使思考缺失，不单独改变正文终态、预算或重试判断。两个读取入口均不触发新的模型调用。
+
 ## SSE 通知
 
 ```http

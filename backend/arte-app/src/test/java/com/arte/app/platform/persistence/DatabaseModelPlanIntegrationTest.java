@@ -229,6 +229,31 @@ class DatabaseModelPlanIntegrationTest {
     }
 
     @Test
+    void providerMustSupportReviewedThinkingAndThePublishedPlanPreservesIt() {
+        f.context().run(c -> {
+            var service = prepare(c);
+            var provider = new com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter(
+                    com.arte.ainew.infrastructure.http.GenerationJson.mapper(65536));
+            var gateway = org.mockito.Mockito.mock(com.arte.ainew.spi.gateway.ModelGateway.class);
+            org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> provider.supports(((com.arte.ainew.pojo.control.ResolvedBinding) call.getArgument(0)).capability()));
+            org.mockito.Mockito.when(gateway.thinking(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(call -> provider.thinking(call.getArgument(0)));
+            var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory(Map.of("gateway", gateway));
+            ReflectionTestUtils.setField(service, "modelGateways", beans.getBeanProvider(com.arte.ainew.spi.gateway.ModelGateway.class));
+            var connection = settings("1").connection();
+            var unsupported = new ReviewedModelSettings("thinking", connection,
+                    "never-seeded-model", 65536, "CNY", "1", "2", true, false, true);
+            assertThrows(IllegalArgumentException.class, () ->
+                    service.publishModelPlan(f.f.f.actor, f.f.meta("unsupported-thinking"), 1, unsupported));
+            var supported = new ReviewedModelSettings("thinking", connection,
+                    "deepseek-flash", 65536, "CNY", "1", "2", true, false, true);
+            var view = service.publishModelPlan(f.f.f.actor, f.f.meta("supported-thinking"), 1, supported).value();
+            assertTrue(AiModelPlanPayload.View.from(view).plans().getFirst().thinking());
+        });
+    }
+
+    @Test
     void defaultPolicyIsIndependentAndPlansRemainUndiscoverableEvenWithAnApprovedBudget() {
         f.context().run(c -> {
             DatabaseAiControlService service = prepare(c);

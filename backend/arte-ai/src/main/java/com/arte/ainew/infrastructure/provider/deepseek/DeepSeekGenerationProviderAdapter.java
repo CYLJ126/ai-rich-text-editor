@@ -5,9 +5,11 @@ import com.arte.ainew.common.validation.ContractChecks;
 import com.arte.ainew.infrastructure.http.GenerationException;
 import com.arte.ainew.infrastructure.http.SseFrame;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
+import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.GatewayCall;
 import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.pojo.generation.*;
+import com.arte.ainew.pojo.thinking.ThinkingContracts;
 import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
 import com.arte.ainew.pojo.tool.ToolSetSnapshot;
 import com.arte.ainew.serialization.CanonicalJson;
@@ -46,7 +48,7 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
         for (var capability : capabilities) {
             ContractChecks.require(capability.kind() == kind() && Set.of(CapabilityDescriptor.Feature.TEXT_INPUT,
                             CapabilityDescriptor.Feature.STREAMING, CapabilityDescriptor.Feature.USAGE_REPORTING,
-                            CapabilityDescriptor.Feature.TOOL_CALLS).containsAll(capability.features()),
+                            CapabilityDescriptor.Feature.TOOL_CALLS, CapabilityDescriptor.Feature.THINKING).containsAll(capability.features()),
                     "Unsupported DeepSeek capability features");
         }
     }
@@ -85,12 +87,24 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
                 && capability.sideEffect() == CapabilityDescriptor.SideEffect.READ_ONLY
                 && capability.features().containsAll(Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING))
                 && Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING,
-                CapabilityDescriptor.Feature.USAGE_REPORTING, CapabilityDescriptor.Feature.TOOL_CALLS).containsAll(capability.features())
+                CapabilityDescriptor.Feature.USAGE_REPORTING, CapabilityDescriptor.Feature.TOOL_CALLS, CapabilityDescriptor.Feature.THINKING).containsAll(capability.features())
                 && (useBuiltInSchemas
                 ? com.arte.ainew.infrastructure.control.ControlDefinitionChecks.INPUT_SCHEMA.equals(capability.inputSchema())
                 && com.arte.ainew.infrastructure.control.ControlDefinitionChecks.OUTPUT_SCHEMA.equals(capability.outputSchema())
                 : capabilities.stream().anyMatch(registered -> Objects.equals(registered.inputSchema(), capability.inputSchema())
                 && Objects.equals(registered.outputSchema(), capability.outputSchema())));
+    }
+
+    private static final ThinkingContracts.Capability THINKING = new ThinkingContracts.Capability(true, List.of(
+            new ThinkingContracts.Option("off", "关闭"),
+            new ThinkingContracts.Option("low", "低"),
+            new ThinkingContracts.Option("high", "高"),
+            new ThinkingContracts.Option("max", "最高")), "off", ThinkingContracts.Visibility.TEXT, true, false, 393_216);
+
+    @Override
+    public ThinkingContracts.Capability thinking(ResolvedBinding binding) {
+        return binding.capability().features().contains(CapabilityDescriptor.Feature.THINKING)
+                && Set.of("deepseek-flash", "deepseek-v4-pro").contains(binding.remoteOperation()) ? THINKING : null;
     }
 
     @Override
@@ -114,9 +128,16 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
         var toolProtocol = new DeepSeekToolProtocol(call, tools);
         var messages = toolProtocol.messages(input.messages());
         var options = input.options();
+        String effort = options.thinkingEffort();
+        if (effort != null && (thinking(call.binding()) == null || !THINKING.accepts(effort)
+                || options.maxOutputTokens() > THINKING.maxOutputTokens() || options.temperature() != null || options.topP() != null || tools != null
+                || !input.tools().isEmpty() || input.action() != null || call.runtime().execution().parentExecutionId() != null)) {
+            throw GenerationException.beforeSend("UNSUPPORTED_THINKING_CONFIGURATION");
+        }
         return new DeepSeekWire.Request(messages, call.binding().remoteOperation(), options.maxOutputTokens(),
                 options.temperature(), options.topP(), options.stopSequences().isEmpty() ? null : options.stopSequences(),
-                true, new DeepSeekWire.StreamOptions(true), new DeepSeekWire.Thinking("disabled"), toolProtocol.declarations());
+                true, new DeepSeekWire.StreamOptions(true), new DeepSeekWire.Thinking(effort == null ? "disabled" : "enabled"),
+                effort, toolProtocol.declarations());
     }
 
     /**
@@ -232,9 +253,14 @@ public final class DeepSeekGenerationProviderAdapter implements GenerationProvid
                 }
                 var delta = streaming ? choice.delta() : choice.message();
                 if (delta != null) {
-                    if (delta.role() != null && !delta.role().equals("assistant")
-                            || delta.reasoningContent() != null && !delta.reasoningContent().isEmpty()) {
+                    if (delta.role() != null && !delta.role().equals("assistant")) {
                         throw GenerationException.output("UNSUPPORTED_PROVIDER_OUTPUT");
+                    }
+                    if (delta.reasoningContent() != null && !delta.reasoningContent().isEmpty()) {
+                        if (call.request().input().options().thinkingEffort() == null || finish != null)
+                            throw GenerationException.output("UNSUPPORTED_PROVIDER_OUTPUT");
+                        consume(delta.reasoningContent());
+                        signals.add(new GenerationSignal.ThinkingText(delta.reasoningContent()));
                     }
                     if (delta.content() != null && !delta.content().isEmpty()) {
                         if (finish != null) {

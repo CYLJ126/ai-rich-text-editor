@@ -12,11 +12,22 @@ import java.util.Objects;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/5 13:09 ✾
  */
-public sealed interface GenerationSignal permits GenerationSignal.Delta, GenerationSignal.Result, GenerationSignal.Failure {
+public sealed interface GenerationSignal permits GenerationSignal.Delta, GenerationSignal.ThinkingText, GenerationSignal.Result, GenerationSignal.Failure {
 
     record Delta(GenerationEvent event) implements GenerationSignal {
         public Delta {
             Objects.requireNonNull(event, "event");
+        }
+    }
+
+    /**
+     * 供应商返回的可展示思考增量，独立于正文及耐久执行事件。
+     */
+    record ThinkingText(String text) implements GenerationSignal {
+        public ThinkingText {
+            if (Objects.requireNonNull(text, "text").isEmpty()) {
+                throw new IllegalArgumentException("Empty thinking fragment");
+            }
         }
     }
 
