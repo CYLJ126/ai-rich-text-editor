@@ -6372,6 +6372,8 @@ class R2dbcMySqlIT {
         var principal = new ExecutionPrincipal(owner.subjectId(), ACTOR, ExecutionPrincipal.Kind.USER);
         var execution = new ExecutionContext(RUN + "-register-execution", RUN, new ExecutionAuthorization(principal, owner.tenantId(),
                 owner.workspaceId(), Set.of("ai:conversation", "ai:invoke"), RUN), ticket.expiresAt(), null, null, RUN, operation);
+        var ids = ChatCommands.RegistrationIds.fresh();
+        var otherIds = ChatCommands.RegistrationIds.fresh();
         var rollback = new IllegalStateException("chat registration rollback");
         try {
             states.createConversationOnce(conversation, creation, digest).block(DEADLINE);
@@ -6380,27 +6382,28 @@ class R2dbcMySqlIT {
                             """).bind("id", key).bind("expires", ticket.expiresAt().toEpochMilli()).bind("payload", codec.encode(ticket)).then())
                     .then().block(FIXTURE_DEADLINE);
             assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
-                    states.register(conversation, operation, digest, confirmation, ticket, ChatCommands.Confirmation.REMEMBER, execution,
+                    states.register(conversation, operation, digest, confirmation, ticket, ChatCommands.Confirmation.REMEMBER, execution, ids,
                             transactions::requireWritable).then(Mono.error(rollback))).block(DEADLINE)));
             assertNull(states.readCommand(conversation, operation).block(DEADLINE));
             assertNull(states.confirmedScope(conversation).block(DEADLINE));
 
             var sent = states.register(conversation, operation, digest, confirmation, ticket, ChatCommands.Confirmation.REMEMBER,
-                    execution, transactions::requireWritable).block(DEADLINE);
+                    execution, ids, transactions::requireWritable).block(DEADLINE);
             assertEquals(ChatCommands.State.PENDING, sent.status().state());
             assertEquals(plan, sent.command().plan());
+            assertTrue(ids.matches(sent.command()));
             assertTrue(states.confirmedScope(conversation).block(DEADLINE).matches(plan));
             assertEquals(1L, states.confirmedScope(conversation).block(DEADLINE).version());
             assertEquals(sent, states.readCommand(conversation, null).block(DEADLINE));
             assertEquals(List.of(sent.status()), states.recentCommands(conversation).block(DEADLINE));
             assertEquals(sent, states.register(conversation, operation, digest, confirmation, ticket, ChatCommands.Confirmation.REMEMBER,
-                    execution, transactions::requireWritable).block(DEADLINE));
+                    execution, otherIds, transactions::requireWritable).block(DEADLINE));
             assertEquals(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT, assertThrows(AdmissionException.class, () ->
                     states.register(conversation, operation, "0".repeat(64), confirmation, ticket, ChatCommands.Confirmation.REMEMBER,
-                            execution, transactions::requireWritable).block(DEADLINE)).getResultCode());
+                            execution, otherIds, transactions::requireWritable).block(DEADLINE)).getResultCode());
             assertEquals(ResultCodeEnum.AI_CONVERSATION_BUSY, assertThrows(AdmissionException.class, () ->
                     states.register(conversation, second, digest, second, ticket, ChatCommands.Confirmation.ONCE,
-                            execution, transactions::requireWritable).block(DEADLINE)).getResultCode());
+                            execution, otherIds, transactions::requireWritable).block(DEADLINE)).getResultCode());
             var claimed = db.sql("SELECT claimed_by FROM arte_ai_chat_confirmation WHERE ticket_key = :id AND claimed_by IS NOT NULL")
                     .bind("id", ticketKeys.getFirst()).mapValue(String.class).one().block(DEADLINE);
             assertEquals(CanonicalJson.key("public-chat-v1", "send", ownerKey, conversation.conversationId(), operation), claimed);
@@ -6418,7 +6421,7 @@ class R2dbcMySqlIT {
             assertEquals(withdrawn, states.close(conversation, operation, timedOut, false, transactions::requireWritable).block(DEADLINE));
 
             var pending = states.register(conversation, second, digest, second, ticket, ChatCommands.Confirmation.ONCE,
-                    execution, transactions::requireWritable).block(DEADLINE).command();
+                    execution, otherIds, transactions::requireWritable).block(DEADLINE).command();
             var overdue = new ChatCommands.Registered(pending.conversationId(), pending.kind(), pending.plan(), pending.requestDigest(),
                     pending.executionId(), pending.turnId(), pending.downstreamKey(), pending.releaseRef(), Instant.EPOCH);
             db.sql("UPDATE arte_ai_chat_command SET expires_ms = 1, payload = :payload WHERE conversation_key = :id AND active_key = :id")

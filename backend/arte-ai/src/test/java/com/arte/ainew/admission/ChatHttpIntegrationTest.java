@@ -1,8 +1,13 @@
 package com.arte.ainew.admission;
 
+import com.arte.ainew.api.context.ContextService;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.control.ChatConfigurationQueryService;
+import com.arte.ainew.application.entry.DefaultChatService;
+import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.config.NewAiProperties;
+import com.arte.ainew.pojo.context.ContextRequest;
+import com.arte.ainew.pojo.context.ContextSnapshot;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.control.ControlConfiguration;
@@ -24,6 +29,7 @@ import com.arte.ainew.web.controller.NewAiConfigurationController;
 import com.arte.ainew.web.controller.NewAiConversationController;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.pojo.reference.DefinitionRef;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,6 +60,7 @@ import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -71,6 +78,7 @@ public class ChatHttpIntegrationTest {
     private JdbcTemplate jdbc;
     private Scheduler scheduler;
     private AdmissionFixture fixture;
+    private final AtomicInteger publicContextAssemblies = new AtomicInteger();
     private WebTestClient client;
     private Authentication authentication;
     private boolean clearAfterRequestCapture;
@@ -217,7 +225,28 @@ public class ChatHttpIntegrationTest {
         });
         var guard = ((com.arte.ainew.infrastructure.control.ConfigurationAiAdmissionAuthorizationGuard) fixture.catalog.admissionGuard())
                 .egress(egress, scheduler);
-        var publicCommands = new com.arte.ainew.application.entry.ChatCommandService(store, null, fixture.conversations, fixture.chat,
+        var source = fixture.contexts;
+        ContextService observed = new ContextService() {
+            @Override
+            public Mono<ContextSnapshot> assemble(ContextRequest request, ResolvedBinding binding, ExecutionContext current) {
+                publicContextAssemblies.incrementAndGet();
+                return source.assemble(request, binding, current);
+            }
+
+            @Override
+            public Mono<ContextSnapshot> assembleForAssistant(ContextRequest request, ResolvedBinding binding,
+                                                              ExecutionContext current, DefinitionRef profile) {
+                return source.assembleForAssistant(request, binding, current, profile);
+            }
+
+            @Override
+            public Mono<ContextSnapshot> find(String id, ExecutionContext current) {
+                return source.find(id, current);
+            }
+        };
+        var chat = new DefaultChatService(fixture.authorization, fixture.conversations, fixture.catalog, observed,
+                fixture.coordinator, Clock.systemUTC(), fixture.executions, fixture.executions, fixture.properties.deployment());
+        var publicCommands = new com.arte.ainew.application.entry.ChatCommandService(store, null, fixture.conversations, chat,
                 fixture.coordinator, beans.getBeanProvider(com.arte.ainew.application.tool.chat.ToolChatService.class),
                 beans.getBeanProvider(com.arte.ainew.application.tool.chat.ToolSetService.class),
                 beans.getBeanProvider(com.arte.ainew.spi.assistant.AssistantContextAccess.class), fixture.authorization,
@@ -275,6 +304,7 @@ public class ChatHttpIntegrationTest {
         assertEquals(accepted, command("send", payload, "send-once", 200));
         assertEquals(accepted, command("reconcile", query, "send-once", 200));
         assertEquals(accepted, command("withdraw", query, "send-once", 200));
+        assertEquals(2, publicContextAssemblies.get(), "assemble once for preview and once for the new send");
         assertEquals(1, count("arte_ai_invocation"));
         assertEquals(1, count("arte_ai_turn"));
         assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_outbox WHERE kind='DISPATCH'", Long.class).longValue());

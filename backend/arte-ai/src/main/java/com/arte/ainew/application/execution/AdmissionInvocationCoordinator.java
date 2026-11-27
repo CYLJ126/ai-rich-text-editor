@@ -5,6 +5,7 @@ import com.arte.ainew.api.control.CapabilityCatalog;
 import com.arte.ainew.api.execution.BudgetService;
 import com.arte.ainew.api.execution.InvocationCoordinator;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.control.ModelControlService;
 import com.arte.ainew.application.support.AdmissionDigests;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.application.support.TextInputs;
@@ -30,9 +31,9 @@ import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.persistence.ContextSnapshotStore;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
 import com.arte.ainew.spi.persistence.InvocationControlStore;
-import com.arte.ainew.spi.persistence.ExecutionStore;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import lombok.extern.slf4j.Slf4j;
@@ -118,12 +119,11 @@ public final class AdmissionInvocationCoordinator implements InvocationCoordinat
                             var request = new InvocationRequest<>(original.capability(), original.binding(), original.kind(), generation, options, current);
                             var refreshed = new InvocationSubmission<>(request, submission.snapshot(), submission.conversation(),
                                     submission.newTurn(), submission.replacesInvocationId());
-                            var validation = capabilityCatalog.validate(request);
+                            var validation = ModelControlService.validateAndResolve(capabilityCatalog, bindingManager, request);
                             if (submission.snapshot().hasSystemMessage()) {
                                 validation = validation.contextWrite(values -> values.put(ContextSnapshot.class, submission.snapshot()));
                             }
-                            return validation.then(bindingManager.resolve(request.binding(), request.capability(), current))
-                                    .flatMap(binding -> admit(refreshed, binding, claim));
+                            return validation.flatMap(binding -> admit(refreshed, binding, claim));
                         })
                 .doOnError(error -> log.warn("AI admission failed, invocationId={}, traceId={}, capabilityId={}, code={}, type={}",
                         submission.request().context().executionId(), submission.request().context().traceId(), submission.request().capability().id(),

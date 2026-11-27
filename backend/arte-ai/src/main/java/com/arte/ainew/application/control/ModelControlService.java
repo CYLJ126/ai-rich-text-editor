@@ -73,6 +73,19 @@ public final class ModelControlService implements CapabilityCatalog, BindingMana
 
     @Override
     public Mono<Void> validate(InvocationRequest<?> request) {
+        return validatedBinding(request).then();
+    }
+
+    /** 同一个模型控制器在一次校验中返回已查到的精确绑定，避免第二次读取采用资格。 */
+    public static Mono<ResolvedBinding> validateAndResolve(CapabilityCatalog capabilities, BindingManager bindings,
+                                                            InvocationRequest<?> request) {
+        if (capabilities == bindings && capabilities instanceof ModelControlService models) {
+            return models.validatedBinding(request);
+        }
+        return capabilities.validate(request).then(Mono.defer(() -> bindings.resolve(request.binding(), request.capability(), request.context())));
+    }
+
+    private Mono<ResolvedBinding> validatedBinding(InvocationRequest<?> request) {
         return Mono.deferContextual(values -> published.inSnapshot(request.context(), configuration ->
                 resolve(request.binding(), request.capability(), request.context())
                 .flatMap(binding -> {
@@ -96,7 +109,7 @@ public final class ModelControlService implements CapabilityCatalog, BindingMana
                                 return policies.current(current).doOnNext(policy -> ExecutionPolicyChecks.require(
                                         new AiAdmissionAuthorizationGuard.Check(request, binding,
                                                 values.getOrDefault(com.arte.ainew.pojo.context.ContextSnapshot.class, null), null,
-                                                AiAdmissionAuthorizationGuard.Boundary.EXTERNAL_SEND), policy.intersect(ceiling), clock)).then();
+                                                AiAdmissionAuthorizationGuard.Boundary.EXTERNAL_SEND), policy.intersect(ceiling), clock)).thenReturn(binding);
                             });
                 })));
     }

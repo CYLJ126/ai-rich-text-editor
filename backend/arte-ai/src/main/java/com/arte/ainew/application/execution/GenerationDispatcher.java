@@ -4,6 +4,7 @@ import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.api.control.CapabilityCatalog;
 import com.arte.ainew.api.execution.BudgetService;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.control.ModelControlService;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.application.support.InvocationTiming;
 import com.arte.ainew.application.support.TextInputs;
@@ -252,6 +253,7 @@ public final class GenerationDispatcher {
         var entered = new AtomicBoolean();
         return admissionAuthorization.prepare(runtime.execution(), java.util.Set.of(AdmissionAuthorization.INVOKE), true, current -> {
             entered.set(true);
+            timing.mark("DISPATCH_AUTH_READY");
             return prepareAndStart(invocation, message, runtime, timing, persisted, generation, current);
         }).onErrorResume(error -> !entered.get() && predictable(error)
                 ? rejectBeforeAttempt(invocation, error) : Mono.error(error));
@@ -266,12 +268,13 @@ public final class GenerationDispatcher {
                     return contextSnapshotStore.findSnapshot(message.owner(), invocation.contextSnapshotId())
                             .switchIfEmpty(Mono.error(new AdmissionException(ResultCodeEnum.AI_CONTEXT_NOT_FOUND)))
                             .flatMap(snapshot -> {
-                                var validation = capabilities.validate(request);
+                                timing.mark("DISPATCH_SNAPSHOT_READY");
+                                var validation = ModelControlService.validateAndResolve(capabilities, bindings, request);
                                 if (snapshot.hasSystemMessage()) {
                                     validation = validation.contextWrite(values -> values.put(ContextSnapshot.class, snapshot));
                                 }
-                                return validation.then(bindings.resolve(request.binding(), request.capability(), current))
-                                        .flatMap(binding -> {
+                                return validation.flatMap(binding -> {
+                                            timing.mark("DISPATCH_BINDING_READY");
                                             if (!snapshot.messages().equals(generation.messages()) || !snapshot.sources().equals(generation.sources()) || !snapshot.expiresAt().isAfter(clock.instant())) {
                                             throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID);
                                         }
@@ -301,6 +304,7 @@ public final class GenerationDispatcher {
                                                     .map(step -> ((ToolChatStep.Model) step.input()).continuations());
                                             return com.arte.ainew.application.context.ChatLineageAccess.requireTools(snapshot.lineage(), current, lookups, admissionAuthorization)
                                                     .then(admissionAuthorization.resourceContexts().authorize(generation.sources(), Purpose.DISPATCH, current))
+                                                    .then(Mono.fromRunnable(() -> timing.mark("DISPATCH_SOURCES_READY")))
                                                     .then(tools.zipWith(references).flatMap(pair -> publishedCatalog.rate(binding.rate(), current).flatMap(rate ->
                                                             admissionGuard.authorize(new AiAdmissionAuthorizationGuard.Check(request, binding, snapshot, pair.getT1().orElse(null), AiAdmissionAuthorizationGuard.Boundary.DISPATCH))
                                                                     .map(permit -> new Prepared(request, binding, snapshot, new ExecutionRuntimeContext(current, runtime.cancellation()), rate,

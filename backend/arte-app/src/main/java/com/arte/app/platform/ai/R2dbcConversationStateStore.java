@@ -11,6 +11,7 @@ import com.arte.ainew.pojo.entry.ChatCommands.ConfirmedScope;
 import com.arte.ainew.pojo.entry.ChatCommands.Defaults;
 import com.arte.ainew.pojo.entry.ChatCommands.Plan;
 import com.arte.ainew.pojo.entry.ChatCommands.Registered;
+import com.arte.ainew.pojo.entry.ChatCommands.RegistrationIds;
 import com.arte.ainew.pojo.entry.ChatCommands.Settings;
 import com.arte.ainew.pojo.entry.ChatCommands.State;
 import com.arte.ainew.pojo.entry.ChatCommands.Status;
@@ -43,7 +44,6 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -280,18 +280,19 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
 
     @Override
     public Mono<CommandRecord> register(Conversation conversation, String operation, String digest, String confirmation,
-                                         Ticket ticket, Confirmation mode, ExecutionContext context, Supplier<Mono<Void>> requireCurrent) {
+                                         Ticket ticket, Confirmation mode, ExecutionContext context, RegistrationIds ids,
+                                         Supplier<Mono<Void>> requireCurrent) {
         String id = commandKey(conversation, "send", operation);
         return transactions.required(() -> Mono.defer(requireCurrent)
                 .then(gate(conversation.owner(), conversation.conversationId(), true))
                 .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_CONVERSATION_NOT_FOUND)))
                 .flatMap(current -> command(conversation, operation, true).doOnNext(previous -> {
                     if (!digest.equals(previous.command().requestDigest())) throw new AdmissionException(AI_IDEMPOTENCY_CONFLICT);
-                }).switchIfEmpty(Mono.defer(() -> registerNew(current, id, operation, digest, confirmation, ticket, mode, context)))));
+                }).switchIfEmpty(Mono.defer(() -> registerNew(current, id, operation, digest, confirmation, ticket, mode, context, ids)))));
     }
 
     private Mono<CommandRecord> registerNew(Gate gate, String id, String operation, String digest, String confirmation,
-                                            Ticket ticket, Confirmation mode, ExecutionContext context) {
+                                            Ticket ticket, Confirmation mode, ExecutionContext context, RegistrationIds ids) {
         var conversation = gate.conversation();
         var plan = ticket.plan();
         var intent = plan.intent();
@@ -312,7 +313,7 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
                             if (!deadline.isAfter(now)) return Mono.error(new AdmissionException(AI_DEADLINE_EXCEEDED));
                             return claimConfirmation(id, confirmation, now)
                                     .then(Mono.defer(() -> applyConfirmation(conversation, ticket, mode, now)))
-                                    .then(Mono.defer(() -> insertCommand(conversation, id, operation, digest, plan, context, now, deadline)));
+                                    .then(Mono.defer(() -> insertCommand(conversation, id, operation, digest, plan, context, ids, now, deadline)));
                         });
             });
         });
@@ -355,9 +356,9 @@ public final class R2dbcConversationStateStore implements ConversationStateStore
     }
 
     private Mono<CommandRecord> insertCommand(Conversation conversation, String id, String operation, String digest, Plan plan,
-                                               ExecutionContext context, Instant now, Instant deadline) {
-        var registered = new Registered(conversation.conversationId(), plan.kind(), plan, digest, UUID.randomUUID().toString(),
-                UUID.randomUUID().toString(), key("public-chat-admission-v1", id, UUID.randomUUID().toString()), context.releaseRef(), deadline);
+                                               ExecutionContext context, RegistrationIds ids, Instant now, Instant deadline) {
+        var registered = new Registered(conversation.conversationId(), plan.kind(), plan, digest, ids.executionId(),
+                ids.turnId(), ids.downstreamKey(), context.releaseRef(), deadline);
         return writeOne(database.sql("""
                 INSERT INTO arte_ai_chat_command (command_key, conversation_key, active_key, execution_key, operation_key,
                     expires_ms, registered_ms, state, payload)

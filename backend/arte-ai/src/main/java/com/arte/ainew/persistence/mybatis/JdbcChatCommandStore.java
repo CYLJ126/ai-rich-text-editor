@@ -22,7 +22,6 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.function.Supplier;
 
 import static com.arte.ainew.serialization.CanonicalJson.key;
@@ -142,6 +141,11 @@ public final class JdbcChatCommandStore {
 
     public Mono<CommandRecord> register(Conversation c, String operation, String digest, String confirmation, Ticket ticket, Confirmation mode, ExecutionContext context,
                                  Runnable requireAuthorization) {
+        return register(c, operation, digest, confirmation, ticket, mode, context, RegistrationIds.fresh(), requireAuthorization);
+    }
+
+    public Mono<CommandRecord> register(Conversation c, String operation, String digest, String confirmation, Ticket ticket,
+                                        Confirmation mode, ExecutionContext context, RegistrationIds ids, Runnable requireAuthorization) {
         return write(() -> {
             requireAuthorization.run();
             var locked = gate(c);
@@ -184,8 +188,8 @@ public final class JdbcChatCommandStore {
                     saveScope(c, scope.version(), confirmed.version(), codec.encode(confirmed));
                 }
             }
-            var registered = new Registered(c.conversationId(), ticket.plan().kind(), ticket.plan(), digest, UUID.randomUUID().toString(), UUID.randomUUID().toString(),
-                    key("public-chat-admission-v1", id, UUID.randomUUID().toString()), context.releaseRef(), deadline);
+            var registered = new Registered(c.conversationId(), ticket.plan().kind(), ticket.plan(), digest, ids.executionId(), ids.turnId(),
+                    ids.downstreamKey(), context.releaseRef(), deadline);
             String conversationKey = key(c.conversationId());
             jdbc.update("""
                     INSERT INTO arte_ai_chat_command

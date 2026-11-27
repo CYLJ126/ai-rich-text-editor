@@ -3,6 +3,7 @@ package com.arte.ainew.application.gateway;
 import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.api.control.CapabilityCatalog;
 import com.arte.ainew.api.control.ConnectionManager;
+import com.arte.ainew.application.control.ModelControlService;
 import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.infrastructure.http.GenerationException;
 import com.arte.ainew.pojo.control.*;
@@ -176,11 +177,16 @@ public final class DefaultModelGateway implements ModelGateway {
     }
 
     private Mono<ConnectionDefinition> resolve(GatewayCall<GenerationRequest> call) {
-        return Mono.defer(() -> capabilities.validate(call.request())
-                        .then(bindings.resolve(call.request().binding(), call.request().capability(), call.runtime().execution()))
-                        .flatMap(binding -> binding.equals(call.binding())
+        return Mono.defer(() -> {
+                    var request = call.request();
+                    var current = call.runtime().execution();
+                    var validated = request.context().equals(current)
+                            ? ModelControlService.validateAndResolve(capabilities, bindings, request)
+                            : capabilities.validate(request).then(Mono.defer(() -> bindings.resolve(request.binding(), request.capability(), current)));
+                    return validated.flatMap(binding -> binding.equals(call.binding())
                                 ? connections.resolve(binding.connection(), call.runtime().execution())
-                                : Mono.error(GenerationException.beforeSend("BINDING_CONFIGURATION_CHANGED"))))
+                                : Mono.error(GenerationException.beforeSend("BINDING_CONFIGURATION_CHANGED")));
+                })
                 .switchIfEmpty(Mono.error(GenerationException.beforeSend("GENERATION_PREFLIGHT_REJECTED")));
     }
 

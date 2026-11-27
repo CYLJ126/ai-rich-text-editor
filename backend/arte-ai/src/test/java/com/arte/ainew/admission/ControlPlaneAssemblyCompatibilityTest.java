@@ -4,19 +4,27 @@ import com.arte.ainew.api.control.BindingManager;
 import com.arte.ainew.api.control.CapabilityCatalog;
 import com.arte.ainew.api.entry.ChatService;
 import com.arte.ainew.application.control.ChatConfigurationQueryService;
+import com.arte.ainew.application.control.ModelControlService;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.config.NewAiAdmissionConfiguration;
 import com.arte.ainew.config.NewAiGenerationConfiguration;
 import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
+import com.arte.ainew.pojo.control.AiEntitlement;
+import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ControlConfiguration;
+import com.arte.ainew.pojo.execution.InvocationRequest;
+import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
 import com.arte.ainew.spi.auth.ExecutionAuthorizationResolver;
+import com.arte.ainew.spi.control.AiResourceEntitlementService;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.testing.TestAuthorizationResolver;
 import com.arte.ainew.testing.TestControlCatalog;
+import com.arte.core.pojo.access.Action;
+import com.arte.core.pojo.reference.DefinitionRef;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -35,6 +43,7 @@ import javax.sql.DataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -147,8 +156,7 @@ public class ControlPlaneAssemblyCompatibilityTest {
             c.refresh();
             assertTrue(c.getBeansOfType(TestControlCatalog.class).isEmpty());
             assertTrue(Arrays.stream(com.arte.ainew.config.NewAiProperties.class.getRecordComponents()).noneMatch(field -> field.getName().equals("bindings")));
-            assertNotNull(c.getBean(CapabilityCatalog.class));
-            assertNotNull(c.getBean(BindingManager.class));
+            assertSame(c.getBean(CapabilityCatalog.class), c.getBean(BindingManager.class));
             assertNotNull(c.getBean(ModelGateway.class));
             assertTrue(c.getBean(DeepSeekGenerationProviderAdapter.class).supports(AUTHORITY.capabilities().getFirst()));
             assertEquals(0, source.reads.get());
@@ -184,6 +192,44 @@ public class ControlPlaneAssemblyCompatibilityTest {
         } finally {
             scheduler.dispose();
             new JdbcTemplate(database).execute("DROP ALL OBJECTS");
+        }
+    }
+
+    @Test
+    public void validationAndBindingResolutionShareOneEntitlementRead() {
+        var data = database();
+        var scheduler = Schedulers.newBoundedElastic(2, 32, "validated-binding");
+        try {
+            var fixture = new AdmissionFixture(data, scheduler);
+            var current = fixture.context("alice", "validate-once");
+            var original = fixture.chatRequest("conversation", 0, "hello", current);
+            var generation = new GenerationRequest(original.context().messages(), original.generationOptions(), List.of(),
+                    new GenerationRequest.TextOutput(), List.of(), null);
+            var request = new InvocationRequest<>(original.capability(), original.binding(), generation.kind(),
+                    generation, original.options(), current);
+            var delegate = fixture.catalog.entitlementAdapter();
+            var reads = new AtomicInteger();
+            AiResourceEntitlementService counted = new AiResourceEntitlementService() {
+                @Override
+                public Mono<AiEntitlement> resolve(DefinitionRef binding, DefinitionRef capability, Action action, ExecutionContext context) {
+                    return Mono.defer(() -> {
+                        reads.incrementAndGet();
+                        return delegate.resolve(binding, capability, action, context);
+                    });
+                }
+
+                @Override
+                public Flux<AiEntitlement> discover(CapabilityDescriptor.Kind kind, int limit, ExecutionContext context) {
+                    return delegate.discover(kind, limit, context);
+                }
+            };
+            var models = new ModelControlService(fixture.catalog.readAdapter(), counted, fixture.catalog.readAdapter(),
+                    fixture.catalog.policyProvider(), fixture.catalog.policyProvider().current(current).block(WAIT), Clock.systemUTC());
+            assertEquals(original.binding(), ModelControlService.validateAndResolve(models, models, request).block(WAIT).definition());
+            assertEquals(1, reads.get());
+        } finally {
+            scheduler.dispose();
+            new JdbcTemplate(data).execute("DROP ALL OBJECTS");
         }
     }
 

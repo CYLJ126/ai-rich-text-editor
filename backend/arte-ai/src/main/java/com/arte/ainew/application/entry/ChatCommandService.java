@@ -118,7 +118,7 @@ public final class ChatCommandService {
         Mono<Boolean> revokeScope(Conversation conversation, long expectedVersion, Supplier<Mono<Void>> requireCurrent);
 
         Mono<CommandRecord> register(Conversation conversation, String operation, String digest, String confirmation, Ticket ticket,
-                                     Confirmation mode, ExecutionContext context, Supplier<Mono<Void>> requireCurrent);
+                                     Confirmation mode, ExecutionContext context, RegistrationIds ids, Supplier<Mono<Void>> requireCurrent);
 
         Mono<CommandRecord> readCommand(Conversation conversation, String operation);
 
@@ -286,19 +286,21 @@ public final class ChatCommandService {
                     require(Duration.ofSeconds(intent.timeoutSeconds()).compareTo(limits.maximumTimeout()) <= 0, AI_INPUT_LIMIT_EXCEEDED);
                     return authorization.prepare(current, SEND_SCOPES, true, trusted -> ticket(c, confirmation).flatMap(ticket -> {
                         require(ticket.plan().intent().equals(intent), AI_VERSION_CONFLICT);
-                        var validation = new ExecutionContext(trusted.executionId(), trusted.traceId(), trusted.authorization(),
-                                trusted.deadline(), null, null, trusted.releaseRef(), CanonicalJson.key("public-chat-validate-v1", confirmation));
+                        var ids = RegistrationIds.fresh();
+                        var validation = new ExecutionContext(ids.executionId(), trusted.traceId(), trusted.authorization(),
+                                trusted.deadline(), null, null, trusted.releaseRef(), ids.downstreamKey());
                         return authorization.prepare(validation, SEND_SCOPES, true, checked ->
-                                        prepare(intent, ticket.plan().settings(), session, checked, confirmation))
+                                        prepare(intent, ticket.plan().settings(), session, checked, ids.turnId()))
                                 .flatMap(prepared -> {
                                     require(ticket.plan().equals(prepared.plan()), AI_VERSION_CONFLICT);
-                                    return reactiveChatStore == null
-                                            ? store.register(c, key, digest, confirmation, ticket, mode, trusted, () -> requireWriteInTransaction(trusted))
-                                            : reactiveChatStore.register(c, key, digest, confirmation, ticket, mode, trusted, () -> requireWriteInReactiveTransaction(trusted));
-                                })
-                                .flatMap(record -> {
-                                    original(record, digest);
-                                    return continueCommand(c, record, session, trusted);
+                                    var registration = reactiveChatStore == null
+                                            ? store.register(c, key, digest, confirmation, ticket, mode, trusted, ids, () -> requireWriteInTransaction(trusted))
+                                            : reactiveChatStore.register(c, key, digest, confirmation, ticket, mode, trusted, ids, () -> requireWriteInReactiveTransaction(trusted));
+                                    return registration.flatMap(record -> {
+                                        original(record, digest);
+                                        return continueCommand(c, record, session, trusted,
+                                                reusablePreparation(record.command(), prepared, ids, validation) ? prepared : null);
+                                    });
                                 });
                     }));
                 })).onErrorResume(error -> existing(intent, confirmation, mode, key, current)
@@ -381,13 +383,30 @@ public final class ChatCommandService {
         return reactiveChatStore == null ? store.read(conversation, operation) : reactiveChatStore.readCommand(conversation, operation);
     }
 
+    private static boolean reusablePreparation(Registered registered, Prepared prepared, RegistrationIds ids, ExecutionContext validated) {
+        var plan = prepared.plan();
+        return plan.kind() == AcceptedExecution.Kind.INVOCATION && plan.settings().assistant() == null
+                && plan.intent().resources().isEmpty() && plan.intent().rewriteSource() == null
+                && ids.matches(registered) && registered.deadline().equals(validated.deadline())
+                && Objects.equals(registered.releaseRef(), validated.releaseRef()) && plan.equals(registered.plan());
+    }
+
     private Mono<Status> continueCommand(Conversation c, CommandRecord record,
                                          ToolManagementAccess.Session session, ExecutionContext current) {
+        return continueCommand(c, record, session, current, null);
+    }
+
+    private Mono<Status> continueCommand(Conversation c, CommandRecord record,
+                                         ToolManagementAccess.Session session, ExecutionContext current, Prepared sameSend) {
         var status = record.status();
         if (status.state() != State.PENDING || !newSends) return Mono.just(status);
         var original = record.command();
         return closeCommand(c, status.operationKey(), AI_DEADLINE_EXCEEDED.name(), true, null).flatMap(latest -> {
             if (latest.status().state() != State.PENDING) return Mono.just(latest.status());
+            // 仅复用同一次登记的不可变输入，提交仍为固定身份重新准备当前权限并走原子受理。
+            if (sameSend != null) {
+                return sameSend.submit().get().then(find(c, status.operationKey())).map(CommandRecord::status);
+            }
             return authorization.prepare(current, SEND_SCOPES, true, trusted -> {
                 require(Objects.equals(original.releaseRef(), trusted.releaseRef()), AI_CONFIGURATION_NOT_AVAILABLE);
                 var intent = original.plan().intent();

@@ -10,6 +10,7 @@ import com.arte.ainew.pojo.context.ResourceSelection;
 import com.arte.ainew.pojo.context.ResultSelection;
 import com.arte.ainew.pojo.generation.GenerationOptions;
 import com.arte.ainew.pojo.tool.ToolChatRunSnapshot;
+import com.arte.ainew.serialization.CanonicalJson;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -18,6 +19,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Public chat intent and receipts. Execution identities and effective settings are allocated on the server.
@@ -165,6 +167,19 @@ public final class ChatCommands {
                           List<String> accountRefs, long inputTokens, long maxInputTokens, int maxOutputTokens,
                           Instant expiresAt, boolean canRemember, boolean canReuse, List<String> historyTurnIds,
                           Materials materials) {
+    }
+
+    /** 服务端在准备输入前分配，只有发送登记成功后才作为耐久调用的身份。 */
+    public record RegistrationIds(String executionId, String turnId, String downstreamKey) {
+        public static RegistrationIds fresh() {
+            return new RegistrationIds(UUID.randomUUID().toString(), UUID.randomUUID().toString(),
+                    CanonicalJson.key("public-chat-admission-v1", UUID.randomUUID().toString()));
+        }
+
+        public boolean matches(Registered registered) {
+            return executionId.equals(registered.executionId()) && turnId.equals(registered.turnId())
+                    && downstreamKey.equals(registered.downstreamKey());
+        }
     }
 
     public record Registered(String conversationId, AcceptedExecution.Kind kind, Plan plan, String requestDigest,
