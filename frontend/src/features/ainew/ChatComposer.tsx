@@ -1,13 +1,12 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Button, Flex, Input, Modal, Popover, Select, Typography} from 'antd';
-import {EllipsisOutlined} from '@ant-design/icons';
+import {Alert, Button, Checkbox, Flex, Input, Modal, Popover, Select, Typography} from 'antd';
+import {EllipsisOutlined, ExclamationCircleOutlined} from '@ant-design/icons';
 import {
   type ChatDefaultSettings,
   type ChatPreview,
   type ChatResultCandidate,
   type ChatResultEvidence,
   type HistoryMode,
-  type SelectionMode,
 } from '@/services/arte-ai/chatCommands';
 import {type AssistantSummary, listUsableAssistants} from '@/services/arte-ai/assistant';
 import {listToolBindings, type ToolBinding} from '@/services/arte-ai/tool';
@@ -37,11 +36,6 @@ export interface ChatPanelOptions {
   };
 }
 
-const modes: { value: SelectionMode; label: string }[] = [
-  {value: 'INHERIT', label: '沿用会话配置'},
-  {value: 'NONE', label: '不使用'},
-  {value: 'OVERRIDE', label: '指定'},
-];
 const historyOptions: { value: HistoryMode; label: string }[] = [
   {value: 'DEFAULT', label: '使用会话历史'},
   {value: 'EXCLUDE_MANAGED', label: '排除含受管资料的历史'},
@@ -125,6 +119,11 @@ export function ChatComposer({
                                reason,
                                onSend,
                                beforeInput,
+                               statusItems = [],
+                               statusDetails,
+                               hasStatusDetails = false,
+                               statusAction,
+                               exampleAction,
                                controls,
                                compactControls,
                                compactPrimary,
@@ -143,6 +142,11 @@ export function ChatComposer({
   reason: string;
   onSend: () => void;
   beforeInput?: React.ReactNode;
+  statusItems?: string[];
+  statusDetails?: React.ReactNode;
+  hasStatusDetails?: boolean;
+  statusAction?: React.ReactNode;
+  exampleAction?: React.ReactNode;
   controls?: React.ReactNode;
   compactControls?: React.ReactNode;
   compactPrimary?: React.ReactNode;
@@ -156,8 +160,11 @@ export function ChatComposer({
   const composing = useRef(false);
   const container = useRef<HTMLDivElement>(null);
   const textAreaContainer = useRef<HTMLDivElement>(null);
+  const statusContainer = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(scrollActions);
   const [maxInputHeight, setMaxInputHeight] = useState<number>();
+  const [statusOpen, setStatusOpen] = useState(false);
+  const statusDetailsId = React.useId();
   useEffect(() => {
     const node = container.current;
     if (!node || typeof ResizeObserver === 'undefined') return;
@@ -183,15 +190,46 @@ export function ChatComposer({
     update();
     return () => observer.disconnect();
   }, []);
-  const feedback = (reason || !scrollActions)
-    ? <Typography.Text type="secondary" className="ainew-muted" role="status">{reason}</Typography.Text> : null;
+  const messages = [...new Set([reason, ...statusItems].filter(Boolean))];
+  const expandable = messages.length > 1 || hasStatusDetails;
+  useEffect(() => {
+    if (!messages.length || !expandable) setStatusOpen(false);
+  }, [messages.length, expandable]);
+  useEffect(() => {
+    if (!statusOpen) return;
+    const closeOutside = (event: MouseEvent) => {
+      if (event.target instanceof Node && !statusContainer.current?.contains(event.target)) setStatusOpen(false);
+    };
+    document.addEventListener('click', closeOutside, true);
+    return () => document.removeEventListener('click', closeOutside, true);
+  }, [statusOpen]);
   return <Flex ref={container} vertical gap={8} className="ainew-composer">
+    {messages.length > 0 && <div ref={statusContainer} className="ainew-composer-status" onKeyDown={event => {
+      if (event.key === 'Escape') setStatusOpen(false);
+    }}>
+      <div className="ainew-composer-status-summary" role="status">
+        <ExclamationCircleOutlined aria-hidden/>
+        <span className="ainew-composer-status-text" title={messages[0]}>{messages[0]}</span>
+        {statusAction}
+        {expandable && <Button type="link" size="small"
+                               aria-expanded={statusOpen} aria-controls={statusDetailsId}
+                               onClick={() => setStatusOpen(value => !value)}>{messages.length > 1 ? `还有 ${messages.length - 1} 项` : '查看详情'}</Button>}
+      </div>
+      <div id={statusDetailsId} className="ainew-composer-status-details tiny-scrollbar" hidden={!statusOpen}>
+        {statusOpen && <Typography.Paragraph>{messages[0]}</Typography.Paragraph>}
+        {messages.slice(1).map(message => <Typography.Paragraph key={message}>{message}</Typography.Paragraph>)}
+        {statusDetails}
+      </div>
+    </div>}
     {beforeInput}
     <div ref={textAreaContainer} className="ainew-composer-text">
     <Input.TextArea ref={inputRef} aria-label="输入问题" placeholder="输入问题，Enter 发送，Shift+Enter 换行"
                     className="ainew-composer-input tiny-scrollbar" autoSize={{minRows: 1}}
                     style={{maxHeight: maxInputHeight}} maxLength={1_000_000}
-                    value={value} onChange={event => onChange(event.target.value)}
+                    value={value} onChange={event => {
+      setStatusOpen(false);
+      onChange(event.target.value);
+    }}
                     onCompositionStart={() => {
                       composing.current = true;
                     }}
@@ -207,15 +245,17 @@ export function ChatComposer({
         <Button type="text" aria-label="发送" title="Enter 发送，Shift + Enter 换行" loading={busy}
                 disabled={blocked || !value.trim()} onClick={onSend}>Enter ↵</Button>}</div>}
     </div>
-    {feedback}
     <Flex align="center" gap={8} className="ainew-compose-actions">
+      {exampleAction}
       {compact ? <>
         <div className="ainew-compact-primary">{compactPrimary}</div>
         <div className="ainew-compact-model">{modelControl}</div>
         <Popover trigger="click" placement="topLeft" content={<Flex vertical gap={8}
                                                                     className="ainew-compose-overflow">{compactControls ?? controls}{modelActions}</Flex>}>
-          <Button aria-label={overflowActive ? '更多配置，有已启用的配置' : '更多配置'}
-                  className={overflowActive ? 'ainew-overflow-active' : undefined} icon={<EllipsisOutlined/>}/>
+          <Button aria-label={overflowActive ? '更多配置，有已启用的配置' : '更多配置'} shape="circle" size="small"
+                  color="default" variant="outlined"
+                  className={`ainew-composer-control${overflowActive ? ' ainew-overflow-active' : ''}`}
+                  icon={<EllipsisOutlined/>}/>
         </Popover></> : <div className="ainew-compose-controls">{controls}{modelControl}{modelActions}</div>}
       {!scrollActions && <div className="ainew-compose-send">{stop || recovery ||
         <Button aria-label="发送" type="primary" shape="circle"
@@ -236,65 +276,93 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
   part?: 'all' | 'assistant' | 'tools';
 }) {
   const {draft, patch} = state;
+  const [toolsOpen, setToolsOpen] = useState(false);
   const assistantRefs = draft.assistant.mode === 'INHERIT' ? [defaults?.assistant].filter(ref => ref != null) : draft.assistant.values;
   const toolRefs = draft.tools.mode === 'INHERIT' ? defaults?.tools ?? [] : draft.tools.values;
-  const selected = (mode: SelectionMode, values: DefinitionRef[], label: (ref: DefinitionRef) => string) =>
-    mode === 'NONE' ? '不使用' : `${mode === 'INHERIT' ? '沿用' : '指定'} · ${values.map(label).join('、') || '无'}`;
   const assistants = [...new Map([...draft.assistant.values, ...directory.assistants.map(item => item.chatProfile)]
     .map(ref => [referenceKey(ref), ref])).values()];
-  const tools = [...new Map([...draft.tools.values, ...directory.tools.map(toolBindingReference)]
+  const tools = [...new Map([...toolRefs, ...draft.tools.values, ...directory.tools.map(toolBindingReference)]
     .map(ref => [referenceKey(ref), ref])).values()];
+  const assistantValue = draft.assistant.mode === 'INHERIT' ? 'mode:inherit' : draft.assistant.mode === 'NONE' ? 'mode:none' :
+    draft.assistant.values[0] ? `ref:${referenceKey(draft.assistant.values[0])}` : undefined;
+  const assistantLabel = draft.assistant.mode === 'INHERIT' ? '助手 · 沿用' : draft.assistant.mode === 'NONE' ? '助手 · 不使用' :
+    `助手 · ${draft.assistant.values[0] ? directory.assistantName(draft.assistant.values[0]) : '请选择'}`;
+  const toolLabel = draft.tools.mode === 'INHERIT' ? '工具 · 沿用' : draft.tools.mode === 'NONE' ? '工具 · 不使用' :
+    `工具 · ${toolRefs.map(directory.toolName).join('、') || '请选择'}`;
+  const toolActive = draft.tools.mode !== 'NONE' && toolRefs.length > 0;
+
+  function chooseTool(ref: DefinitionRef<'binding'>, checked: boolean) {
+    const values = checked ? [...toolRefs.filter(item => referenceKey(item) !== referenceKey(ref)), ref]
+      : toolRefs.filter(item => referenceKey(item) !== referenceKey(ref));
+    patch({tools: values.length ? {mode: 'OVERRIDE', values} : {mode: 'NONE', values: []}, toolSettings: undefined});
+  }
   return <>
     {part !== 'tools' && <Select
-      className={`ainew-composer-select${draft.assistant.mode !== 'NONE' && assistantRefs.length ? ' ainew-composer-choice' : ''}`}
-      aria-label="助手使用方式" value={draft.assistant.mode} options={modes}
-            labelRender={() => <span title={selected(draft.assistant.mode, assistantRefs, directory.assistantName)}>助手 · {selected(draft.assistant.mode, assistantRefs, directory.assistantName)}</span>}
-            onOpenChange={open => {
-              if (open) directory.open();
-            }} disabled={disabled}
-                                 onChange={mode => patch({assistant: {mode, values: []}})}/>}
-    {part !== 'tools' && draft.assistant.mode === 'OVERRIDE' &&
-      <Select className={`ainew-composer-select${draft.assistant.values.length ? ' ainew-composer-choice' : ''}`}
-              aria-label="本轮助手" placeholder="选择本轮助手"
-                                                    value={draft.assistant.values[0] ? referenceKey(draft.assistant.values[0]) : undefined}
-                                                    loading={directory.loading} disabled={disabled}
-                                                    options={assistants.map(ref => ({
-                                                      value: referenceKey(ref),
-                                                      label: directory.assistantName(ref)
-                                                    }))}
-                                                    onChange={value => patch({
-                                                      assistant: {
-                                                        mode: 'OVERRIDE',
-                                                        values: assistants.filter(ref => referenceKey(ref) === value)
-                                                      }
-                                                    })}/>}
-    {part !== 'assistant' && <Select
-      className={`ainew-composer-select${draft.tools.mode !== 'NONE' && toolRefs.length ? ' ainew-composer-choice' : ''}`}
-      aria-label="工具使用方式" value={draft.tools.mode} options={modes}
-            labelRender={() => <span
-              title={selected(draft.tools.mode, toolRefs, directory.toolName)}>工具 · {selected(draft.tools.mode, toolRefs, directory.toolName)}</span>}
-            onOpenChange={open => {
-              if (open) directory.open();
-            }} disabled={disabled}
-                                     onChange={mode => patch({tools: {mode, values: []}, toolSettings: undefined})}/>}
-    {part !== 'assistant' && draft.tools.mode === 'OVERRIDE' &&
-      <Select className={`ainew-composer-select${draft.tools.values.length ? ' ainew-composer-choice' : ''}`}
-              mode="multiple" aria-label="本轮工具" placeholder="选择本轮工具"
-                                                maxTagCount="responsive" value={draft.tools.values.map(referenceKey)}
-                                                loading={directory.loading} disabled={disabled}
-                                                options={tools.map(ref => ({
-                                                  value: referenceKey(ref),
-                                                  label: directory.toolName(ref)
-                                                }))}
-                                                onChange={values => patch({
-                                                  tools: {
-                                                    mode: 'OVERRIDE',
-                                                    values: values.flatMap(key => tools.filter(ref => referenceKey(ref) === key))
-                                                  }, toolSettings: undefined
-                                                })}/>}
-    {part !== 'assistant' && toolRefs.length > 0 &&
-      <Button disabled={disabled} onClick={onToolsSettings}>工具费用与限制</Button>}
-    {part !== 'assistant' && directory.issue && <Button onClick={directory.retry}>重读助手及工具目录</Button>}
+      className={`ainew-composer-select${draft.assistant.mode !== 'NONE' && assistantRefs.length ? ' ainew-composer-choice' : ' ainew-composer-empty'}`}
+      size="small" suffixIcon={null} aria-label="助手使用方式" placeholder="助手 · 请选择" value={assistantValue}
+      loading={directory.loading} disabled={disabled} popupMatchSelectWidth={false}
+      options={[
+        {
+          label: '会话配置',
+          options: [{value: 'mode:inherit', label: '沿用会话配置'}, {value: 'mode:none', label: '不使用助手'}]
+        },
+        {
+          label: '选择助手',
+          options: assistants.map(ref => ({value: `ref:${referenceKey(ref)}`, label: directory.assistantName(ref)}))
+        },
+      ]}
+      labelRender={() => <span
+        title={draft.assistant.mode === 'INHERIT' && assistantRefs.length ? `沿用 · ${directory.assistantName(assistantRefs[0])}` : assistantLabel}>{assistantLabel}</span>}
+      popupRender={menu => <>{menu}{directory.issue &&
+        <Button size="small" onClick={directory.retry}>重读助手及工具目录</Button>}</>}
+      onOpenChange={open => {
+        if (open) directory.open();
+      }}
+      onChange={value => {
+        if (value === 'mode:inherit' || value === 'mode:none') {
+          patch({assistant: {mode: value === 'mode:inherit' ? 'INHERIT' : 'NONE', values: []}});
+        } else {
+          const ref = assistants.find(item => `ref:${referenceKey(item)}` === value);
+          if (ref) patch({assistant: {mode: 'OVERRIDE', values: [ref]}});
+        }
+      }}/>}
+    {part !== 'assistant' && <Popover open={toolsOpen && !disabled} trigger="click" placement="topLeft"
+                                      onOpenChange={open => {
+                                        setToolsOpen(open);
+                                        if (open) directory.open();
+                                      }} content={<Flex vertical gap={8} role="dialog" aria-label="工具选择"
+                                                        className="ainew-tool-picker">
+      <Button size="small" type={draft.tools.mode === 'INHERIT' ? 'primary' : 'text'}
+              onClick={() => {
+                patch({tools: {mode: 'INHERIT', values: []}, toolSettings: undefined});
+                setToolsOpen(false);
+              }}>沿用会话配置</Button>
+      <Button size="small" type={draft.tools.mode === 'NONE' ? 'primary' : 'text'}
+              onClick={() => {
+                patch({tools: {mode: 'NONE', values: []}, toolSettings: undefined});
+                setToolsOpen(false);
+              }}>不使用工具</Button>
+      <Typography.Text type="secondary">选择工具（可多选）</Typography.Text>
+      {directory.loading && <Typography.Text type="secondary" role="status">正在读取工具…</Typography.Text>}
+      {!directory.loading && !tools.length && <Typography.Text type="secondary">暂无可用工具</Typography.Text>}
+      <Flex vertical gap={6} className="ainew-tool-picker-list tiny-scrollbar">
+        {tools.map(ref => <Checkbox key={referenceKey(ref)}
+                                    checked={toolRefs.some(item => referenceKey(item) === referenceKey(ref))}
+                                    onChange={event => chooseTool(ref, event.target.checked)}>{directory.toolName(ref)}</Checkbox>)}
+      </Flex>
+      {directory.issue && <Button size="small" onClick={directory.retry}>重读助手及工具目录</Button>}
+      {toolRefs.length > 0 && <Button size="small" onClick={() => {
+        setToolsOpen(false);
+        onToolsSettings();
+      }}>工具费用与限制</Button>}
+    </Flex>}>
+      <Button size="small" color="default" variant="outlined" disabled={disabled} aria-label="工具使用方式"
+              aria-description={toolLabel} aria-haspopup="dialog" aria-expanded={toolsOpen && !disabled}
+              className={`ainew-composer-control ainew-tool-selector${toolActive ? ' ainew-tool-selector-active' : ''}`}
+              title={draft.tools.mode === 'INHERIT' && toolRefs.length ? `沿用 · ${toolRefs.map(directory.toolName).join('、')}` : toolLabel}>
+        <span>{toolLabel}</span>
+      </Button>
+    </Popover>}
   </>;
 }
 
@@ -320,15 +388,17 @@ export function ChatMaterials({state, picker, disabled}: {
                                                                                 aria-label={`移除资料：${material.label}`}
                                                                                 onClick={() => patch({materials: draft.materials.filter((_, i) => i !== index)})}>{material.label} ×</Button>;
   const controls = <>
-    <Select size="small" aria-label="历史资料使用方式" value={draft.historyMode} options={historyOptions}
+    <Select className="ainew-composer-select" size="small" variant="outlined" suffixIcon={null}
+            aria-label="历史资料使用方式" value={draft.historyMode} options={historyOptions}
             popupMatchSelectWidth={220}
             disabled={disabled || !!draft.rewriteSource} onChange={historyMode => patch({historyMode})}/>
     {draft.materials.slice(0, capacity).map(materialButton)}
     {draft.materials.length > capacity &&
       <Popover trigger="click" content={<Flex vertical gap={6}>{draft.materials.map(materialButton)}</Flex>}>
-        <Button size="small">+{draft.materials.length - capacity} 项</Button>
+        <Button className="ainew-material-overflow" size="small">+{draft.materials.length - capacity} 项</Button>
       </Popover>}
-    {draft.rewriteSource && <Button size="small" disabled={disabled} onClick={() => patch({
+    {draft.rewriteSource &&
+      <Button className="ainew-material-overflow" size="small" disabled={disabled} onClick={() => patch({
       rewriteSource: undefined,
       historyMode: 'DEFAULT',
       tools: {mode: 'INHERIT', values: []},

@@ -24,7 +24,8 @@ export function ThinkingControl({capability, value, disabled, onChange}: {
         setOpen(false);
       },
     }}>
-      <Button type="text" className={className} disabled={disabled} icon={<BulbOutlined/>}
+      <Button color="default" variant="outlined" size="small" className={`ainew-composer-control ${className}`}
+              disabled={disabled} icon={<BulbOutlined/>}
               aria-label={label} aria-haspopup="menu" aria-expanded={open && !disabled}
               title={`${label}。开启思考可能增加响应时间和输出用量。${capability.tools ? '' : '此模型仅支持无工具思考。'}`}
               onKeyDown={event => {

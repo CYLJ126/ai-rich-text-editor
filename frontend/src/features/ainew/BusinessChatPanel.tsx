@@ -10,6 +10,7 @@ import {
   Flex,
   Input,
   Modal,
+  Popover,
   Select,
   Spin,
   Tag,
@@ -605,6 +606,54 @@ export default function BusinessChatPanel({
                       : chat.budget && hasAvailableBudget(chat.budget.held) ? `${t('recovery.insufficientHeld')} (${chat.budget.held} ${chat.budget.currency})`
                         : '预算余额未知或不足，请刷新预算。' : '';
 
+  // Normal refresh progress is already shown in the history toolbar/list. Do not
+  // display it in the composer on every polling cycle.
+  const transientReason = reason === '正在恢复历史…' || reason === '正在刷新预算…' ||
+    (reason === t('recovery.occupancyUnknown') && !chat.executionError && (chat.executionLoading || !chat.executionState)) ||
+    (reason === '正在核对会话配置与原发送。' && !command.problem && !command.storageError);
+  const statusReason = tooLarge ? '本轮文本超过模型输入字节上限。' : transientReason ? '' : reason || thinkingNotice;
+  const primaryStatus = chat.recoveryBlocked ? t('recovery.damaged') : originalPublicSend ? '原消息待确认。' :
+    command.available && command.storageError ? '原发送记录无法安全读写。请检查浏览器存储。' : statusReason;
+  const statusItems = [
+    statusReason,
+    command.available && command.storageError && '原发送记录无法安全读写。请检查浏览器存储。',
+    command.available && command.problem,
+    command.available && command.lastReceipt?.state === 'NOT_ACCEPTED' && '已确认原消息未受理，草稿仍可编辑。',
+    command.available && (command.pending || command.unregistered) && '原消息待确认。',
+    publicSend && draftState.storageError && '草稿暂时无法保存，请检查浏览器存储。',
+    toolCommand.storageError && '工具聊天恢复记录无法安全保存或读取。',
+    toolCommand.error != null && '工具聊天请求未能确认。',
+    toolPending && '工具聊天提交待确认。',
+    !!toolCommand.stop && '工具聊天停止请求待确认。',
+    notice,
+    settingsNotice,
+    chat.recoveryBlocked && t('recovery.damaged'),
+    chat.storageWarning,
+    !!chat.submitError && '提交请求失败，请查看详情。',
+    !!chat.stopError && '停止请求失败，请查看详情。',
+    !!chat.pendingStop && '原停止请求待确认。',
+    !!chat.pollError && '执行状态读取失败，请查看详情。',
+    chat.pollPaused && '执行观察已暂停。',
+    pending && t('recovery.confirmOriginal'),
+    chat.historyError && '历史读取失败，请刷新状态。',
+    chat.budgetError && '预算读取失败，请刷新状态。',
+    incompleteSelection && '请选择本轮指定的助手或工具。',
+    incompatibleMaterials && '本轮包含固定资料，请将工具设为仅本轮不使用。',
+    toolModelUnsupported && '当前模型不支持工具调用，请选择支持工具调用的模型，或关闭工具。',
+    toolChoiceInvalid && '请选择工具并填写模型及工具所需币种的本次费用上限。',
+    thinkingProblem,
+    tooLarge && '本轮文本超过模型输入字节上限。',
+  ].filter((value): value is string => typeof value === 'string' && !!value);
+  const displayedStatus = primaryStatus || statusItems[0] || '';
+  const hasStatusDetails = Boolean(
+    command.available && (command.storageError ||
+      (command.problem && (!command.ready || (writable && effectiveTools.length > 0 && command.correction))) ||
+      command.lastReceipt?.state === 'NOT_ACCEPTED' || ((command.pending || command.unregistered) && !command.busy)) ||
+    publicSend && draftState.storageError || toolCommand.storageError || toolCommand.error != null ||
+    toolPending || toolCommand.stop || settingsNotice || chat.recoveryBlocked || chat.submitError || chat.stopError ||
+    chat.pendingStop || chat.pollError || chat.pollPaused || pending
+  );
+
   const current = chat.invocationId ? chat.invocations[chat.invocationId] : undefined;
 
   return <Flex component="section" vertical className="ainew-chat" aria-label="聊天内容">
@@ -918,13 +967,29 @@ export default function BusinessChatPanel({
                   scrollActions={presentation?.scrollComposerActions}
                   blocked={blocked || tooLarge || (publicSend && !sendConfigurationReady)}
                   busy={chat.submitting || toolCommand.busy || command.busy}
-                  reason={tooLarge ? '本轮文本超过模型输入字节上限。' : reason || thinkingNotice}
+                  reason={primaryStatus} statusItems={statusItems} hasStatusDetails={hasStatusDetails}
+                  statusAction={displayedStatus === '历史读取失败，请刷新状态。' ?
+                    <Button type="link" size="small" onClick={() => void chat.loadHistory()}>重试</Button> :
+                    displayedStatus === '预算读取失败，请刷新状态。' ?
+                      <Button type="link" size="small" onClick={() => void chat.loadBudget()}>重试</Button> : undefined}
                   recovery={originalPublicSend ? <Button type="primary" loading={command.busy}
                                                          onClick={() => void command.recover('check')}>核对原发送</Button> : undefined}
                   stop={chat.activeIds.length > 0 &&
                     <Button loading={chat.stopping} disabled={chat.stopRequested === chat.activeIds[0]}
                             onClick={() => void chat.stop(chat.activeIds[0])}>{chat.stopRequested ? '正在请求停止' : '停止生成'}</Button>}
-                  beforeInput={<>
+                  beforeInput={publicSend &&
+                    <ChatMaterials state={draftState} picker={presentation?.renderMaterialPicker}
+                                   disabled={!writable}/>}
+                  exampleAction={!!assistantExamples?.length && !assistantUnavailable && writable &&
+                    <Popover trigger="click" placement="topLeft"
+                             content={<Flex vertical gap={6} aria-label="助手示例问题">
+                               {assistantExamples.map((example, index) => <Button key={index} size="small"
+                                                                                  title={example}
+                                                                                  disabled={!!draft.trim() || pending || chat.activeIds.length > 0}
+                                                                                  onClick={() => changeDraft(example)}>填入示例 {index + 1}</Button>)}
+                             </Flex>}><Button className="ainew-composer-control" size="small" color="default"
+                                              variant="outlined">示例问题</Button></Popover>}
+                  statusDetails={<>
                     {command.available && <ChatCommandFeedback command={command} writable={writable}
                                                                eligibleToContinue={publicSend || originalPublicSend}
                                                                correction={writable && effectiveTools.length > 0 && (command.correction === 'tool-history'
@@ -949,8 +1014,6 @@ export default function BusinessChatPanel({
                     {publicSend && draftState.storageError &&
                       <Alert type="warning" title="草稿暂时无法保存，请检查浏览器存储。"
                              action={<Button size="small" onClick={draftState.persist}>重新保存</Button>}/>}
-                    {publicSend && <ChatMaterials state={draftState} picker={presentation?.renderMaterialPicker}
-                                                  disabled={!writable}/>}
       {toolCommand.storageError &&
         <Alert type="warning" title="工具聊天恢复记录无法安全保存或读取，请保留页面并检查浏览器存储。"
                action={!toolCommand.blocked &&
@@ -994,30 +1057,29 @@ export default function BusinessChatPanel({
                                onClick={() => void chat.send()}>重试确认原提交</Button>}
       {chat.pendingRegeneration && <Button loading={chat.submitting} disabled={chat.recoveryBlocked || !writable}
                                            onClick={() => void chat.regenerate()}>重试确认原重新生成</Button>}
-      {!!assistantExamples?.length && !assistantUnavailable && writable &&
-        <Flex align="center" gap={8} wrap aria-label="助手示例问题">
-          <Typography.Text type="secondary">示例问题</Typography.Text>
-          {assistantExamples.map((example, index) => <Button key={index} size="small" title={example}
-                                                             disabled={!!draft.trim() || pending || chat.activeIds.length > 0}
-                                                             onClick={() => changeDraft(example + '\n\n')}>填入示例 {index + 1}</Button>)}
-        </Flex>}
                   </>} controls={<>
       {publicSend ? <TurnSelectors state={draftState} defaults={command.defaults?.settings} directory={directory}
                                    disabled={!writable || !!currentChoices.rewriteSource}
                                    onToolsSettings={showToolSettings}/> :
-        !assistantChat && <Button disabled={toolBlocked || pending || chat.activeIds.length > 0 || !writable}
+        !assistantChat && <Button className="ainew-composer-control" size="small" color="default" variant="outlined"
+                                  disabled={toolBlocked || pending || chat.activeIds.length > 0 || !writable}
                                   onClick={onOpenToolSettings}>{toolChoice ? `工具已开启 · ${toolChoice.toolBindingIds.length} 项` : '工具设置'}</Button>}
-    </>} compactPrimary={publicSend && currentChoices.assistant.mode !== 'OVERRIDE' &&
+    </>} compactPrimary={publicSend &&
       <TurnSelectors part="assistant" state={draftState} defaults={command.defaults?.settings} directory={directory}
                      disabled={!writable || !!currentChoices.rewriteSource} onToolsSettings={showToolSettings}/>}
                   compactControls={publicSend ?
-                    <TurnSelectors part={currentChoices.assistant.mode === 'OVERRIDE' ? 'all' : 'tools'}
+                    <TurnSelectors part="tools"
                                    state={draftState} defaults={command.defaults?.settings} directory={directory}
                                    disabled={!writable || !!currentChoices.rewriteSource}
                                    onToolsSettings={showToolSettings}/> : undefined}
                   overflowActive={effectiveTools.length > 0 || !!thinkingEffort}
                   modelControl={<Select className={`ainew-composer-select${config ? ' ainew-composer-choice' : ''}`}
-                                        aria-label="当前发送模型" placeholder="选择模型"
+                                        size="small" suffixIcon={null} aria-label="当前发送模型" placeholder="选择模型"
+                                        popupMatchSelectWidth={false}
+                                        virtual={false}
+                                        classNames={{popup: {root: 'ainew-model-popup'}}}
+                                        labelRender={({label}) => <span
+                                          title={option?.displayName}>{option?.displayName ?? label}</span>}
                                         value={config ? modelOptionKey({
           binding: {
             type: 'binding',

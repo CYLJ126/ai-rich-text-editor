@@ -136,6 +136,32 @@ afterEach(() => {
   Modal.destroyAll();
 });
 
+it('shows only the model name in the composer and full binding details in the menu', async () => {
+  const option: api.ChatModelOption = {
+    displayName: 'qwen4-max', binding: request.binding, capability: request.capability,
+    contextWindowTokens: 65536, toolCallsSupported: true, budgetRefs: ['budget'],
+    limits: {
+      maxInputTokens: 32768,
+      maxOutputTokens: 4096,
+      maxInputBytes: 100000,
+      maxOutputBytes: 100000,
+      maxTimeoutSeconds: 120
+    },
+    defaults: {maxInputTokens: 32768, maxOutputTokens: 512, timeoutSeconds: 60},
+  };
+  render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[option]}
+                            dirty={false}
+                            onUpdated={vi.fn()} onChooseModel={vi.fn()} onConfigurationRejected={vi.fn()}
+                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/>);
+  const select = screen.getByRole('combobox', {name: '当前发送模型'});
+  const control = select.closest('.ant-select') as HTMLElement;
+  expect(control.querySelector('.ant-select-suffix')).toBeNull();
+  expect(within(control).getByText('qwen4-max')).toBeInTheDocument();
+  expect(within(control).queryByText(/binding@v1/)).not.toBeInTheDocument();
+  fireEvent.mouseDown(select);
+  expect(await screen.findByText('qwen4-max · binding@v1 · 支持工具调用')).toBeInTheDocument();
+});
+
 describe('browser recovery uses original operations', () => {
   it('clears an unavailable restored conversation without automatically creating another', async () => {
     writeValue(storageKey(context, 'selectedConversation'), 'deleted');
@@ -348,7 +374,7 @@ it.each([
                             onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
   expect(screen.getByRole('combobox', {name: '当前发送模型'})).toBeInTheDocument();
   expect(screen.getByRole('combobox', {name: '助手使用方式'})).toBeInTheDocument();
-  expect(screen.getByRole('combobox', {name: '工具使用方式'})).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: '工具使用方式'})).toBeInTheDocument();
   const input = screen.getByLabelText('输入问题');
   fireEvent.change(input, {target: {value: '检查正文'}});
   const send = screen.getByRole('button', {name: '发送'});
@@ -1225,6 +1251,7 @@ it('lets the user isolate corrupt recovery through the page and release only the
   await waitFor(() => expect(interaction.mock.calls.at(-1)?.[0].unsafeToLeave).toBe(true));
   fireEvent.change(screen.getByRole('textbox', {name: '输入问题'}), {target: {value: '保留的问题'}});
   expect(screen.queryByRole('button', {name: '重试确认原提交'})).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name: /查看详情|还有 \d+ 项/}));
   fireEvent.click(screen.getByRole('button', {name: uiT('recovery.leave')}));
   const stay = await screen.findByRole('button', {name: uiT('recovery.stay')});
   await waitFor(() => expect(stay).toHaveFocus());
