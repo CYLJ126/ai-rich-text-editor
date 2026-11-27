@@ -14,6 +14,7 @@ import com.arte.ainew.infrastructure.http.GenerationJson;
 import com.arte.ainew.infrastructure.http.HttpConnectionRuntime;
 import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
 import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
+import com.arte.ainew.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
 import com.arte.ainew.persistence.mybatis.JdbcThinkingSnapshotStore;
 import com.arte.ainew.persistence.mybatis.MybatisToolChatRunStore;
 import com.arte.ainew.pojo.budget.BudgetCommands;
@@ -62,7 +63,7 @@ import static com.arte.ainew.tool.discovery.LocalToolFixtures.object;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 使用隔离 H2、Run／Invocation Worker 和本地业务网关。真实 DeepSeek 测试需显式开启。
+ * 使用隔离 H2、Run／Invocation Worker 和本地业务网关。真实供应商测试需显式开启。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 22:00 ✾
@@ -176,9 +177,11 @@ public class ToolChatLoopTest {
                     : Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
                     CapabilityDescriptor.SideEffect.READ_ONLY, CapabilityDescriptor.Availability.EXECUTABLE);
             model = new ResolvedBinding(ref("binding", "model"), capability, ref("connection", "model"), liveModel == null ? "model" : liveModel, 32768L, ref("rate", "model"));
-            connection = new ConnectionDefinition(model.connection(), liveModel == null ? "provider" : "deepseek",
+            boolean qwen = QwenGenerationProviderAdapter.MODEL.equals(liveModel);
+            connection = new ConnectionDefinition(model.connection(), liveModel == null ? "provider" : qwen ? "qwen" : "deepseek",
                     liveModel == null ? ref("protocol", "http") : ChatCompletionsSseProtocolAdapter.DEFINITION,
-                    URI.create(liveModel == null ? "https://example.invalid/v1" : "https://api.deepseek.com/v1"), ref("secret", "test"),
+                    qwen ? QwenGenerationProviderAdapter.ENDPOINT : URI.create(liveModel == null ? "https://example.invalid/v1" : "https://api.deepseek.com/v1"),
+                    ref("secret", "test"),
                     ConnectionDefinition.State.ENABLED, Duration.ofSeconds(5), Duration.ofSeconds(120), liveModel == null ? 65536 : 1_048_576);
             properties = new TestAiConfiguration(true, "test", "release", null,
                     new NewAiProperties.Limits(65536, 1024, 65536, Duration.ofSeconds(120), Duration.ofMinutes(10)),
@@ -260,16 +263,20 @@ public class ToolChatLoopTest {
                 liveHttp = null;
                 liveGateway = null;
             } else {
-                String key = System.getenv("ARTE_DEEPSEEK_API_KEY");
-                assertTrue(key != null && !key.isBlank(), "Set the DeepSeek test credential in the environment");
+                String key = System.getenv(qwen ? "ARTE_QWEN_TEST_KEY" : "ARTE_DEEPSEEK_API_KEY");
+                assertTrue(key != null && !key.isBlank(), "Set the provider test credential in the environment");
                 liveHttp = new HttpConnectionRuntime(catalog::resolveConnection, authorization,
                         (reference, current) -> Mono.just(new ConnectionCredentialResolver.BearerCredential(key)),
                         new HttpRuntimeOptions(2, 4, 4, Duration.ofSeconds(10), 65536), f.clock,
-                        new HttpEgressPolicy(() -> List.of(URI.create("https://api.deepseek.com"))));
+                        new HttpEgressPolicy(() -> List.of(URI.create("https://" + connection.endpoint().getHost()))));
                 var json = GenerationJson.mapper(65536);
-                liveGateway = new DefaultModelGateway(catalog, catalog, catalog::resolveConnection, List.of(new GenerationRoute<>(
-                        new DeepSeekGenerationProviderAdapter(List.of(capability), json),
-                        new ChatCompletionsSseProtocolAdapter<>(json, new ChatCompletionsSseOptions(65536, 65536, null)), liveHttp)),
+                var options = new ChatCompletionsSseOptions(65536, 65536, null);
+                GenerationRoute<?, ?, ?> route = qwen
+                        ? new GenerationRoute<>(new QwenGenerationProviderAdapter(json),
+                        new ChatCompletionsSseProtocolAdapter<>(json, options), liveHttp)
+                        : new GenerationRoute<>(new DeepSeekGenerationProviderAdapter(List.of(capability), json),
+                        new ChatCompletionsSseProtocolAdapter<>(json, options), liveHttp);
+                liveGateway = new DefaultModelGateway(catalog, catalog, catalog::resolveConnection, List.of(route),
                         f.clock, () -> continuationStore);
             }
             gateway = new ModelGateway() {
@@ -303,6 +310,7 @@ public class ToolChatLoopTest {
                     return Flux.defer(() -> {
                         modelCalls.incrementAndGet();
                         sent.add(call.request().input());
+                        if (liveGateway != null) return liveGateway.generate(call, tools);
                         if (unknownModel)
                             return Flux.just(new GenerationSignal.Failure(new ExecutionError("PROVIDER_FLOW_INTERRUPTED", ExecutionError.Phase.INVOCATION,
                                     false, ExecutionError.SideEffect.POSSIBLE, ExecutionError.Certainty.UNKNOWN, "trace"), Usage.unknown(), null));
@@ -823,6 +831,42 @@ public class ToolChatLoopTest {
             assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state());
             assertEquals(List.of(0, 1), query.statusView("run", r.context).block(WAIT).thinkingSteps().stream()
                     .map(ToolChatQueryService.ThinkingStep::roundIndex).toList());
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ARTE_QWEN_TEST_KEY", matches = ".+")
+    public void liveQwenOrdinaryToolRunSurvivesApprovalAndWorkerRestart() throws Exception {
+        try (var r = new Rig(true, CapabilityDescriptor.SideEffect.READ_ONLY, true, null, null, QwenGenerationProviderAdapter.MODEL)) {
+            r.f.operation = call -> Mono.just(new ToolResult(call.call().request().input().callId(), ToolResult.Outcome.SUCCEEDED,
+                    object("text", com.arte.ainew.tool.discovery.LocalToolFixtures.text("VERIFIED_TOOL_RESULT")),
+                    List.of(), List.of(), ExecutionError.SideEffect.NONE, null));
+            String prompt = "You must first call tool_0 with an empty object exactly once. After you get the tool reply, "
+                    + "return its text in your final answer. Do not call the tool again.";
+            assertEquals(AcceptedExecution.Kind.RUN, r.service.submit(r.input(prompt, 2, 1, "1"), r.session, r.context).block(WAIT).kind());
+            r.until(run -> run.state().terminal() || run.state() == ToolChatRun.State.WAITING_APPROVAL
+                    || run.state() == ToolChatRun.State.PENDING_RECONCILIATION);
+            assertEquals(ToolChatRun.State.WAITING_APPROVAL, r.run().state(), () -> {
+                var child = r.f.executions.find(r.f.owner, r.run().checkpoint().children().getFirst()).block(WAIT);
+                return "Child state: " + child.state() + ", error: " + child.error();
+            });
+            assertEquals(0, r.f.invocations.get());
+            r.restart();
+            r.approveCurrentTool();
+            r.restart();
+            r.dispatch();
+            r.until(run -> run.state().terminal());
+            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), r.run().toString());
+            var query = new ToolChatQueryService(r.runs, r.conversations, r.authorization, r.f.executions, r.f.payloads);
+            var answer = query.result("run", r.context).block(WAIT).result().value();
+            assertEquals(QwenGenerationProviderAdapter.MODEL, answer.model().modelId());
+            assertTrue(answer.outputs().stream().flatMap(message -> message.content().stream()).anyMatch(part ->
+                    part instanceof ChatMessage.Text text && text.text().contains("VERIFIED_TOOL_RESULT")));
+            assertEquals(1, r.f.invocations.get());
+            assertEquals(2, r.modelCalls.get());
+            assertEquals(2, r.count("arte_ai_settlement"));
+            assertTrue(r.sent.get(1).messages().stream().anyMatch(message -> message.role() == ChatMessage.Role.TOOL));
+            assertTrue(r.sentContinuations.isEmpty());
         }
     }
 

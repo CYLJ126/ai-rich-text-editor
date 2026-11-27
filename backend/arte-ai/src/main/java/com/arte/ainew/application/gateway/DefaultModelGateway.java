@@ -82,7 +82,7 @@ public final class DefaultModelGateway implements ModelGateway {
     private GenerationRoute<?, ?, ?> textRoute(ResolvedBinding binding, ConnectionDefinition connection) {
         var route = route(binding, connection);
         var capability = binding.capability();
-        return route != null && route.provider().supports(capability)
+        return route != null && route.provider().supportsBinding(binding, connection)
                 && capability.availability() == CapabilityDescriptor.Availability.EXECUTABLE
                 && capability.features().contains(CapabilityDescriptor.Feature.TEXT_INPUT)
                 && capability.features().contains(CapabilityDescriptor.Feature.STREAMING) ? route : null;

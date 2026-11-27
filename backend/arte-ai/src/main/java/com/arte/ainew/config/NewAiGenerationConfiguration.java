@@ -8,6 +8,8 @@ import com.arte.ainew.application.gateway.DefaultModelGateway;
 import com.arte.ainew.infrastructure.http.*;
 import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
 import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekWire;
+import com.arte.ainew.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
+import com.arte.ainew.infrastructure.provider.qwen.QwenWire;
 import com.arte.ainew.spi.adapter.GenerationRoute;
 import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
 import com.arte.ainew.spi.gateway.ModelGateway;
@@ -107,6 +109,15 @@ public class NewAiGenerationConfiguration {
             @Qualifier("newAiHttpConnectionRuntime") HttpConnectionRuntime runtime,
             DeepSeekGenerationProviderAdapter provider, ChatCompletionsSseProtocolAdapter<DeepSeekWire.Request> protocol) {
         return new GenerationRoute<>(provider, protocol, runtime);
+    }
+
+    @Bean("newAiQwenGenerationRoute")
+    GenerationRoute<QwenWire.Request, SseFrame, HttpConnectionRuntime.Handle> qwenRoute(
+            @Qualifier("newAiHttpConnectionRuntime") HttpConnectionRuntime runtime, NewAiGenerationProperties properties) {
+        var options = properties.protocolOptions();
+        var json = GenerationJson.mapper(options.maxFrameBytes());
+        return new GenerationRoute<>(new QwenGenerationProviderAdapter(json),
+                new ChatCompletionsSseProtocolAdapter<>(json, options), runtime);
     }
 
     /**

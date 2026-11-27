@@ -2,23 +2,34 @@ package com.arte.ainew.admission;
 
 import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.execution.*;
+import com.arte.ainew.application.gateway.DefaultModelGateway;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionError;
 import com.arte.ainew.common.execution.ExecutionEvent;
+import com.arte.ainew.config.ChatCompletionsSseOptions;
+import com.arte.ainew.config.HttpRuntimeOptions;
 import com.arte.ainew.config.NewAiEventProperties;
 import com.arte.ainew.config.NewAiExecutionProperties;
 import com.arte.ainew.context.ExecutionContextFactory;
+import com.arte.ainew.infrastructure.http.*;
+import com.arte.ainew.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
 import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.BudgetReservation;
 import com.arte.ainew.pojo.budget.BudgetSettlement;
 import com.arte.ainew.pojo.budget.Money;
+import com.arte.ainew.pojo.control.CapabilityDescriptor;
+import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.control.ControlConfiguration;
+import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.*;
 import com.arte.ainew.pojo.generation.ChatMessage;
 import com.arte.ainew.pojo.generation.GenerationEvent;
 import com.arte.ainew.pojo.generation.GenerationSignal;
 import com.arte.ainew.pojo.generation.ModelResult;
+import com.arte.ainew.pojo.model.ModelDrafts;
+import com.arte.ainew.spi.adapter.GenerationRoute;
+import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
 import com.arte.ainew.spi.persistence.ExecutionEventStore;
 import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
 import com.arte.ainew.testing.TestAiConfiguration;
@@ -33,10 +44,8 @@ import com.arte.ainew.web.request.InvocationRequests;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.h2.jdbcx.JdbcDataSource;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.StringCodec;
@@ -64,6 +73,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -78,7 +88,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * WebFlux＋隔离 H2＋真实派发／结果／事件存储，网关仅提供测试信号，不访问外部模型。
+ * WebFlux、隔离 H2、真实派发及结果事件存储。真实千问调用需显式开启。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/7 15:24 ✾
@@ -112,8 +122,28 @@ public class InvocationHttpIntegrationTest {
     private final AtomicBoolean thinkingReadable = new AtomicBoolean(true);
     private final AtomicInteger wakeups = new AtomicInteger();
 
+    private HttpConnectionRuntime qwenRuntime;
+
+    private static TestAiConfiguration qwenProperties() {
+        var base = AdmissionFixture.properties();
+        var original = base.capabilities().getFirst();
+        var features = EnumSet.copyOf(original.features());
+        features.add(CapabilityDescriptor.Feature.THINKING);
+        features.add(CapabilityDescriptor.Feature.USAGE_REPORTING);
+        var capability = new CapabilityDescriptor(original.definition(), original.kind(), original.inputSchema(), original.outputSchema(),
+                features, original.sideEffect(), original.availability());
+        var binding = new ResolvedBinding(AdmissionFixture.BINDING, capability, AdmissionFixture.CONNECTION,
+                QwenGenerationProviderAdapter.MODEL, 1024L, AdmissionFixture.RATE);
+        var old = base.connections().getFirst();
+        var connection = new ConnectionDefinition(old.definition(), "qwen", ChatCompletionsSseProtocolAdapter.DEFINITION,
+                QwenGenerationProviderAdapter.ENDPOINT, old.credential(), old.state(), old.connectTimeout(), old.responseTimeout(), 1_048_576);
+        return new TestAiConfiguration(base.enabled(), base.dataSourceBean(), base.releaseRef(), base.persistence(), base.limits(),
+                base.grants(), List.of(capability), List.of(binding), List.of(connection), base.rates(), base.budgets());
+    }
+
     @BeforeEach
-    public void setup() {
+    public void setup(TestInfo testInfo) {
+        boolean qwenLive = testInfo.getTags().contains("qwen-live");
         var dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(dataSource);
@@ -123,13 +153,32 @@ public class InvocationHttpIntegrationTest {
         thinkingSnapshots = new com.arte.ainew.persistence.mybatis.JdbcThinkingSnapshotStore(
                 dataSource, new JacksonExecutionRecordCodec(), database);
         notifier = new LocalExecutionEventNotifier();
-        fixture = new AdmissionFixture(dataSource, database, new JacksonExecutionRecordCodec(), AdmissionFixture.properties(),
-                () -> {
+        fixture = new AdmissionFixture(dataSource, database, new JacksonExecutionRecordCodec(),
+                qwenLive ? qwenProperties() : AdmissionFixture.properties(), () -> {
                     wakeups.incrementAndGet();
                     notifier.wakePublisher();
                 });
         fixture.initializeBudget("alice");
         var authorization = authorization(fixture.properties, Clock.systemUTC());
+        DefaultModelGateway qwenGateway;
+        if (qwenLive) {
+            String key = System.getenv("ARTE_QWEN_TEST_KEY");
+            var connection = fixture.properties.connections().getFirst();
+            var egress = new HttpEgressPolicy(() -> List.of(URI.create("https://dashscope.aliyuncs.com")));
+            var probe = new HttpModelConnectionValidator(1, egress).validate(new ModelDrafts.Probe(connection,
+                    QwenGenerationProviderAdapter.MODEL, key)).block(Duration.ofSeconds(20));
+            assertEquals(new ModelDrafts.ProbeResult(true, "MODEL_FOUND"), probe);
+            qwenRuntime = new HttpConnectionRuntime(fixture.catalog::resolveConnection, authorization,
+                    (reference, current) -> Mono.just(new ConnectionCredentialResolver.BearerCredential(key)),
+                    new HttpRuntimeOptions(2, 4, 4, Duration.ofSeconds(10), 65536), Clock.systemUTC(), egress);
+            var providerJson = GenerationJson.mapper(65536);
+            qwenGateway = new DefaultModelGateway(fixture.catalog, fixture.catalog, fixture.catalog::resolveConnection,
+                    List.of(new GenerationRoute<>(new QwenGenerationProviderAdapter(providerJson),
+                            new ChatCompletionsSseProtocolAdapter<>(providerJson, new ChatCompletionsSseOptions(65536, 65536, null)),
+                            qwenRuntime)), Clock.systemUTC());
+        } else {
+            qwenGateway = null;
+        }
         var settings = new NewAiExecutionProperties(true, false, 4, Duration.ofSeconds(1),
                 Duration.ofMinutes(1), Duration.ofMinutes(1), Duration.ofDays(1));
         var previewStore = new com.arte.ainew.spi.persistence.ExecutionEventStore() {
@@ -148,6 +197,7 @@ public class InvocationHttpIntegrationTest {
         };
         var dispatcher = new GenerationDispatcher(authorization, fixture.catalog, fixture.catalog, fixture.catalog.readAdapter(), fixture.catalog.policyProvider(), fixture.catalog.admissionGuard(), fixture.executions, previewStore, fixture.executions, fixture.payloads, fixture.payloads, fixture.executions, call -> Flux.defer(() -> {
                     modelCalls.incrementAndGet();
+            if (qwenGateway != null) return qwenGateway.generate(call);
                     if (mode.equals("controlled")) {
                         gatewaySubscribed.countDown();
                         return controlled.asFlux();
@@ -199,9 +249,10 @@ public class InvocationHttpIntegrationTest {
     @AfterEach
     public void cleanup() {
         authentication = null;
-        worker.stop();
-        publisher.stop();
-        validator.close();
+        if (worker != null) worker.stop();
+        if (publisher != null) publisher.stop();
+        if (validator != null) validator.close();
+        if (qwenRuntime != null) qwenRuntime.close();
         jdbc.execute("DROP ALL OBJECTS");
         database.dispose();
         timer.dispose();
@@ -264,11 +315,15 @@ public class InvocationHttpIntegrationTest {
     }
 
     private String submit() throws Exception {
+        return submit("private user input");
+    }
+
+    private String submit(String text) throws Exception {
         var created = read(post("/ai-new/conversation/createConversation").header("Idempotency-Key", "create-" + UUID.randomUUID())
                 .bodyValue(Map.of("scope", SCOPE, "title", "HTTP invocation")), 200);
         var conversationId = created.path("data").path("conversationId").asString();
         var request = Map.of("scope", SCOPE, "conversationId", conversationId, "expectedVersion", 0,
-                "text", "private user input", "capability", AdmissionFixture.CAP, "binding", AdmissionFixture.BINDING,
+                "text", text, "capability", AdmissionFixture.CAP, "binding", AdmissionFixture.BINDING,
                 "budgetRef", "alice-budget", "maxInputTokens", 768,
                 "generationOptions", Map.of("maxOutputTokens", 128, "stopSequences", List.of()), "timeoutSeconds", 60);
         var accepted = read(post("/ai-new/chat/turnsForChat").header("Idempotency-Key", "submit-" + UUID.randomUUID())
@@ -277,20 +332,58 @@ public class InvocationHttpIntegrationTest {
     }
 
     private String submitThinking() {
+        return submitThinking("private input", "high", 128);
+    }
+
+    private String submitThinking(String text, String effort, int maxOutputTokens) {
         var created = read(post("/ai-new/conversation/createConversation").header("Idempotency-Key", "create-thinking")
                 .bodyValue(Map.of("scope", SCOPE, "title", "HTTP thinking")), 200);
         String conversationId = created.path("data").path("conversationId").asString();
         var context = fixture.context("alice", "submit-thinking");
-        var msg = new ChatMessage("question", ChatMessage.Role.USER, List.of(new ChatMessage.Text("private input")), List.of(), null);
+        var msg = new ChatMessage("question", ChatMessage.Role.USER, List.of(new ChatMessage.Text(text)), List.of(), null);
         var selection = new com.arte.ainew.pojo.context.ContextRequest(List.of(msg), null, List.of(), List.of(), null,
-                new com.arte.ainew.pojo.context.ContextBudget(1024, 768, 128, 0),
+                new com.arte.ainew.pojo.context.ContextBudget(1024, 768, maxOutputTokens, 0),
                 com.arte.ainew.pojo.context.ContextRequest.HistoryMode.DEFAULT, null);
         var request = new com.arte.ainew.pojo.entry.EntryRequests.Chat(conversationId, 0, null, null,
                 selection, AdmissionFixture.CAP, AdmissionFixture.BINDING,
-                new com.arte.ainew.pojo.generation.GenerationOptions(128, null, null, List.of(), "high"),
+                new com.arte.ainew.pojo.generation.GenerationOptions(maxOutputTokens, null, null, List.of(), effort),
                 new ExecutionOptions(context.deadline(), 1, fixture.properties.limits().maxOutputBytes(), 0, 0, fixture.properties.limits().maximumTimeout()));
         return fixture.chat.prepareCommand(request, context, "thinking-turn", null).flatMap(fixture.coordinator::submit)
                 .block(AdmissionFixture.TIMEOUT).executionId();
+    }
+
+    @Test
+    @Tag("qwen-live")
+    @EnabledIfEnvironmentVariable(named = "ARTE_QWEN_TEST_KEY", matches = ".+")
+    public void liveQwenPersistsTextAndThinkingAndReplaysOnlyToAuthorizedReaders() throws Exception {
+        var plain = submit("Reply with the number 42. Output only the number.");
+        var thought = submitThinking("Compute 6 times 7. Give only the final number.", "on", 256);
+        assertEquals(2, worker.pollOnce().block(Duration.ofSeconds(90)));
+
+        for (var id : List.of(plain, thought)) {
+            var status = send(STATUS, query(id), 200).path("data");
+            assertEquals("SUCCEEDED", status.path("state").asString(), status.toString());
+            assertEquals("SETTLED", status.path("budgetState").asString());
+            var answer = send(RESULT, query(id), 200).path("data").path("result").path("value");
+            assertEquals(QwenGenerationProviderAdapter.MODEL, answer.path("model").path("modelId").asString());
+            assertTrue(answer.path("outputs").get(0).path("content").get(0).path("text").asString().contains("42"));
+            int tokens = answer.path("usage").path("outputTokens").asInt();
+            assertTrue(tokens > 0 && tokens <= (id.equals(plain) ? 128 : 256));
+        }
+
+        var thinkingEndpoint = "/ai-new/invocation/getInvocationThinking";
+        assertEquals("DISABLED", send(thinkingEndpoint, query(plain), 200).path("data").path("state").asString());
+        var block = send(thinkingEndpoint, query(thought), 200).path("data").path("snapshot").path("blocks").get(0);
+        assertNotNull(block);
+        String reasoning = block.path("text").asString();
+        assertFalse(reasoning.isBlank());
+        assertFalse(send(RESULT, query(thought), 200).toString().contains(json.writeValueAsString(reasoning)));
+        var reconnect = watchThinking(thought).collectList().block(Duration.ofSeconds(10));
+        assertTrue(json.readTree(reconnect.getFirst().data()).path("reset").asBoolean());
+        assertTrue(json.readTree(reconnect.getLast().data()).path("terminal").asBoolean());
+        thinkingReadable.set(false);
+        send(thinkingEndpoint, query(thought), 403);
+        assertEquals(2, modelCalls.get());
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.arte.ainew.context.ExecutionRuntimeContext;
 import com.arte.ainew.infrastructure.http.*;
 import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
 import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekWire;
+import com.arte.ainew.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.control.ResolvedBinding;
@@ -28,6 +29,7 @@ import com.arte.core.pojo.value.StructuredValue;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.math.BigDecimal;
@@ -704,6 +706,56 @@ public class GenerationGatewayTest {
             assertFalse(sent.has("tools"));
             assertEquals(128, sent.path("max_tokens").asInt());
             assertEquals(1, rig.requests.get());
+        }
+    }
+
+    @Test
+    public void qwenAcceptsOnlyReviewedSnapshotAndModeAndSeparatesItsOutputLimits() throws Exception {
+        try (var rig = new Rig(65536, 65536, true, false, 65536, false, true)) {
+            var base = rig.call();
+            var connection = new ConnectionDefinition(rig.connection.definition(), "qwen", rig.connection.protocol(),
+                    QwenGenerationProviderAdapter.ENDPOINT, rig.connection.credential(), rig.connection.state(),
+                    rig.connection.connectTimeout(), rig.connection.responseTimeout(), rig.connection.maxResponseBytes());
+            var binding = new ResolvedBinding(base.binding().definition(), base.binding().capability(), connection.definition(),
+                    QwenGenerationProviderAdapter.MODEL, base.binding().contextWindowTokens(), base.binding().rate());
+            var providerJson = GenerationJson.mapper(65536);
+            var provider = new QwenGenerationProviderAdapter(providerJson);
+            var route = new GenerationRoute<>(provider, new ChatCompletionsSseProtocolAdapter<>(providerJson, rig.generation),
+                    rig.route.runtime());
+            var gateway = new DefaultModelGateway(rig.catalog, rig.catalog, (ref, context) -> Mono.just(connection),
+                    List.of(route), Clock.systemUTC());
+
+            assertTrue(gateway.supportsModel(binding, connection));
+            assertFalse(gateway.supportsModel(base.binding(), connection));
+            assertFalse(gateway.supportsModel(binding, rig.connection));
+            var thoughtOptions = new GenerationOptions(128, null, null, List.of(), "on");
+            assertEquals(List.of("off", "on"), gateway.thinking(binding, connection).options().stream()
+                    .map(option -> option.value()).toList());
+            assertTrue(gateway.supportsThinking(binding, connection, thoughtOptions, false));
+            assertFalse(gateway.supportsThinking(binding, connection, thoughtOptions, true));
+            assertFalse(gateway.supportsThinkingToolChat(binding, connection, thoughtOptions));
+            assertFalse(gateway.supportsThinking(binding, connection, new GenerationOptions(128, null, null, List.of(), "high"), false));
+            assertFalse(gateway.supportsThinking(binding, connection, new GenerationOptions(63, null, null, List.of(), "on"), false));
+
+            var input = base.request().input();
+            var thought = new InvocationRequest<>(base.request().capability(), base.request().binding(), base.request().kind(),
+                    new GenerationRequest(input.messages(), thoughtOptions, input.tools(), input.outputFormat()),
+                    base.request().options(), base.request().context());
+            var call = new GatewayCall<>(thought, binding, base.attempt(), base.runtime());
+            var request = providerJson.valueToTree(provider.mapRequest(call));
+            assertTrue(request.path("enable_thinking").asBoolean());
+            assertEquals(64, request.path("max_tokens").asInt());
+            assertEquals(48, request.path("thinking_budget").asInt());
+            assertFalse(request.has("reasoning_effort"));
+            var plain = providerJson.valueToTree(provider.mapRequest(new GatewayCall<>(base.request(), binding, base.attempt(), base.runtime())));
+            assertFalse(plain.path("enable_thinking").asBoolean());
+            assertEquals(128, plain.path("max_tokens").asInt());
+            assertFalse(plain.has("thinking_budget"));
+
+            var wrongModel = new SseFrame.Data("{\"id\":\"id\",\"model\":\"qwen-plus\",\"choices\":[]}");
+            var signals = provider.mapStream(Flux.just(wrongModel, new SseFrame.Done()), call).collectList().block(WAIT);
+            failed(signals, "UNEXPECTED_PROVIDER_MODEL");
+            assertEquals(0, rig.requests.get());
         }
     }
 

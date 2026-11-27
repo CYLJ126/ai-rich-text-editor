@@ -1,6 +1,6 @@
 # ARTE AI 思考内容需求及设计
 
-> 状态：2026-11-27 已实现 DeepSeek 无工具后端、ChatNew 与文章 AI 侧栏。首期验收记录见第 8.3 节。工具思考及其他供应商为后续阶段。
+> 状态：2026-11-27 已实现 DeepSeek 文本与思考工具 Run，百炼千问固定快照支持普通文本、无工具思考及关闭思考时的工具 Run。
 >
 >
 关联：[聊天界面需求及设计](ARTE%20AI%20聊天界面需求及设计.md)、[模型配置需求及设计](ARTE%20AI%20模型配置需求及设计.md)、[TOOL 需求及设计](ARTE%20AI%20TOOL%20需求及设计.md)、[会话异常恢复需求及设计](ARTE%20AI%20会话异常恢复需求及设计.md)
@@ -11,7 +11,8 @@
 在支持且允许的模型上，用户可在聊天输入区按本轮选择模型实际支持的思考模式、强度或预算；供应商返回可展示的思考文本或摘要时，在回答上方按块内实际到达顺序流式展示，并在整个候选回答结束后按第
 3 节自动折叠。正常回答、工具操作、预算和异常恢复保持既有权威语义。ChatNew 与文章 AI 侧栏共用该能力；宿主仅改变模型控件位置及自身结果操作。
 
-当前 `DeepSeekGenerationProviderAdapter` 请求 `thinking: disabled`，并拒绝非空 `reasoning_content`；`GenerationEvent`、SSE
+首期设计前的 `DeepSeekGenerationProviderAdapter` 请求 `thinking: disabled`，并拒绝非空 `reasoning_content`；
+`GenerationEvent`、SSE
 前端和结果契约没有独立思考通道。当前文本入口不接收 `reasoningEffort`。这与功能清单中“查看模型思考内容”的描述有差距；该描述不能作为新版已交付证明。
 
 首期范围是 DeepSeek Chat Completions 无工具调用的端到端能力；平台契约预留多供应商与多步骤，工具思考和其他供应商分别按第 8
@@ -82,7 +83,7 @@ token，则计入同一输出预留与费用，不重复叠加；独立思考预
 
 | 供应商接口                             | 展示映射及限制                                                                                                                                                                       | 续传／工具边界                                                                                                                                         |
 |----------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
-| DeepSeek Chat Completions              | `reasoning_content` 与 `content` 分离，解析流式增量及非流式结果；思考模式、强度和参数兼容按受审模型与实际接口映射。                                                                  | 不含工具和含工具的历史处理规则不同；含 `tools` 时严格依官方要求完整回传原思考内容。首期先只开放无工具。                                                |
+| DeepSeek Chat Completions              | `reasoning_content` 与 `content` 分离，解析流式增量及非流式结果；思考模式、强度和参数兼容按受审模型与实际接口映射。                                                                  | 不含工具和含工具的历史处理规则不同；含 `tools` 时严格依官方要求完整回传原思考内容。已受审的思考工具组合见 §8.5。                                       |
 | 阿里云百炼千问（Qwen）Chat Completions | 可按具体模型使用 `enable_thinking`；流式 `reasoning_content` 和 `content` 分别映射。部分模型思考不可关闭、部分仅支持流式；`thinking_budget` 仅对受支持模型有效，不等同通用强度级别。 | 工具参数及多轮思考保留按所选模型和协议验收；`preserve_thinking` 若启用，历史思考需要显式回传并计入输入与费用。不得沿用 DeepSeek 的续传规则或默认假设。 |
 | OpenAI Responses                       | 按支持的模型和请求配置输出 reasoning summary；不能承诺完整内部推理均可见。                                                                                                           | 保留接口要求的完整 reasoning item／加密内容和顺序；自行管理上下文或工具续传时遵循对应协议，不将其展示。                                                |
 | Anthropic Messages                     | 解析 thinking 块、`thinking_delta`，内容可能是摘要或不可见，按配置区分。                                                                                                             | thinking、signature 和 `redacted_thinking` 等按工具续传协议原样保留；不解析或显示签名、密文。                                                          |
@@ -286,6 +287,25 @@ arte.ai-new-continuation.active-key-id=v1
 arte.ai-new-continuation.keys.v1=${ARTE_AI_CONTINUATION_KEY_V1}
 arte.ai-new-tool-chat.deepseek-thinking-enabled=true
 ```
+
+### 8.6 百炼千问固定模型
+
+- 百炼北京 `qwen-plus-2025-12-01` 使用 OpenAI 兼容 Chat Completions。思考菜单为「关闭／开启」，默认关闭。分别发送
+  `enable_thinking=false/true`，开启时由适配器分配 `max_tokens` 和 `thinking_budget`。正文分配总上限的一半，思考预算使用剩余部分并预留
+  16 Token 的思考结束开销。 供应商在实测中将思考与正文分开限制，结算使用 `completion_tokens` 原值，其中已计入思考。开启思考至少需要预留
+  64 Token。
+- `reasoning_content` 与 `content` 分开上屏和保存。ChatNew 和文章 AI 侧栏复用现有候选折叠、读权限复核和断线补读。
+  请求历史只回传普通消息和所需工具消息。此快照未开放 `preserve_thinking`、思考与工具组合或原始思考续传。
+- 关闭思考时，工具调用通过原 Run 执行固定工具快照、审批、恢复及费用结算。流式工具参数帧可能使用空字符串作为后续工具 ID 占位，
+  适配器按该快照语义处理，并校验首个实际 ID、工具名、参数 Schema 和工具结果配对。模型身份必须和受审快照一致。
+- 连接、模型方案和费率配置见[模型配置设计 §6.4.1](ARTE%20AI%20模型配置需求及设计.md#641-百炼千问连接与模型方案)。
+  后续千问模型、百炼其他地域及接口需按精确模型与协议分别验收。
+
+  [百炼深度思考](https://www.alibabacloud.com/help/en/model-studio/deep-thinking) · [百炼工具调用](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/qwen-function-calling)
+
+真实百炼验收覆盖 `/models` 精确快照、普通和思考聊天的回答与用量结算、思考快照授权读取和重连补读， 以及普通工具 Run
+的审批、Worker 重建、工具结果回传和最终回答。真联调使用隔离 H2 保存执行记录，凭据通过测试进程环境注入。 ChatNew 和文章 AI
+侧栏另以浏览器夹具回归共用展示。
 
 ## 9. 验收矩阵
 

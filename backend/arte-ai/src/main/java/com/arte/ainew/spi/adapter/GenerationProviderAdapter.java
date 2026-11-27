@@ -1,6 +1,7 @@
 package com.arte.ainew.spi.adapter;
 
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
+import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.control.ResolvedBinding;
 import com.arte.ainew.pojo.execution.GatewayCall;
 import com.arte.ainew.pojo.generation.*;
@@ -21,6 +22,13 @@ import java.util.List;
  * @since 2026/10/5 13:09 ✾
  */
 public interface GenerationProviderAdapter<Q, S> extends ProviderAdapter<GenerationRequest, Q, S, ModelResult> {
+
+    /**
+     * 校验受审模型与连接的组合，供发布、发现及发送共同使用。
+     */
+    default boolean supportsBinding(ResolvedBinding binding, ConnectionDefinition connection) {
+        return supports(binding.capability());
+    }
 
     /**
      * 返回此固定绑定的受审思考选项。

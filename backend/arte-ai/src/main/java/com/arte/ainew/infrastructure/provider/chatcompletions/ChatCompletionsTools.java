@@ -1,4 +1,4 @@
-package com.arte.ainew.infrastructure.provider.deepseek;
+package com.arte.ainew.infrastructure.provider.chatcompletions;
 
 import com.arte.ainew.application.tool.binding.ToolBindingConstraints;
 import com.arte.ainew.application.tool.schema.ToolSchemaValidator;
@@ -30,7 +30,8 @@ import java.util.*;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 15:20 ✾
  */
-final class DeepSeekToolProtocol {
+public final class ChatCompletionsTools {
+
     private static final JsonMapper ARGUMENTS = JsonMapper.builder(JsonFactory.builder()
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
                     .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(24)
@@ -41,7 +42,7 @@ final class DeepSeekToolProtocol {
     private final Map<String, ToolSchemaValidator.CompiledSchema> schemas = new HashMap<>();
     private final Set<String> historyIds = new HashSet<>();
 
-    DeepSeekToolProtocol(GatewayCall<GenerationRequest> call, ToolSetSnapshot snapshot) {
+    public ChatCompletionsTools(GatewayCall<GenerationRequest> call, ToolSetSnapshot snapshot) {
         this.snapshot = snapshot;
         var input = call.request().input();
         if (snapshot == null) {
@@ -70,15 +71,15 @@ final class DeepSeekToolProtocol {
         }
     }
 
-    List<DeepSeekWire.Tool> declarations() {
+    public List<ChatCompletionsWire.Tool> declarations() {
         if (snapshot == null) return null;
-        return snapshot.entries().stream().map(entry -> new DeepSeekWire.Tool("function", new DeepSeekWire.FunctionDefinition(
+        return snapshot.entries().stream().map(entry -> new ChatCompletionsWire.Tool("function", new ChatCompletionsWire.FunctionDefinition(
                 entry.modelName(), entry.description().description(), ToolCatalogDigests.jsonValue(providerSchema(entry.inputSchema().document(), true))))).toList();
     }
 
-    List<DeepSeekWire.Message> messages(List<ChatMessage> messages) {
+    public List<ChatCompletionsWire.Message> messages(List<ChatMessage> messages) {
         var pending = new HashSet<String>();
-        var result = new ArrayList<DeepSeekWire.Message>();
+        var result = new ArrayList<ChatCompletionsWire.Message>();
         for (var message : messages) {
             if (message.content().stream().anyMatch(part -> !(part instanceof ChatMessage.Text)))
                 throw GenerationException.beforeSend("UNSUPPORTED_GENERATION_FEATURE");
@@ -89,21 +90,21 @@ final class DeepSeekToolProtocol {
             } else if (!pending.isEmpty()) {
                 throw GenerationException.beforeSend("INVALID_TOOL_MESSAGE_PAIRING");
             }
-            var proposals = new ArrayList<DeepSeekWire.ToolProposal>();
+            var proposals = new ArrayList<ChatCompletionsWire.ToolProposal>();
             for (var proposal : message.toolCalls()) {
                 if (snapshot == null || !historyIds.add(proposal.callId()))
                     throw GenerationException.beforeSend("INVALID_TOOL_MESSAGE_PAIRING");
                 try {
                     var entry = snapshot.tool(proposal.tool());
                     validate(entry, proposal.arguments());
-                    proposals.add(new DeepSeekWire.ToolProposal(null, proposal.callId(), "function", new DeepSeekWire.Function(
+                    proposals.add(new ChatCompletionsWire.ToolProposal(null, proposal.callId(), "function", new ChatCompletionsWire.Function(
                             entry.modelName(), CanonicalJson.encode(ToolCatalogDigests.jsonValue(proposal.arguments())))));
                     pending.add(proposal.callId());
                 } catch (RuntimeException invalid) {
                     throw GenerationException.beforeSend("INVALID_TOOL_HISTORY");
                 }
             }
-            result.add(new DeepSeekWire.Message(message.role().name().toLowerCase(Locale.ROOT),
+            result.add(new ChatCompletionsWire.Message(message.role().name().toLowerCase(Locale.ROOT),
                     content.isEmpty() && !proposals.isEmpty() ? null : content, proposals.isEmpty() ? null : List.copyOf(proposals), message.toolCallId(), null));
         }
         if (!pending.isEmpty()) throw GenerationException.beforeSend("INVALID_TOOL_MESSAGE_PAIRING");

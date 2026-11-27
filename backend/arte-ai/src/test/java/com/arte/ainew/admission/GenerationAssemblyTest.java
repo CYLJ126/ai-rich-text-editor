@@ -158,7 +158,9 @@ public class GenerationAssemblyTest {
                 assertEquals(names.size() + 1, context.getBeansOfType(HttpConnectionRuntime.class).size());
                 var route = context.getBean("newAiDeepSeekGenerationRoute", GenerationRoute.class);
                 assertSame(context.getBean("newAiHttpConnectionRuntime"), route.runtime());
-                assertEquals(List.of(route.key()), context.getBean(ModelGateway.class).routes());
+                var qwen = context.getBean("newAiQwenGenerationRoute", GenerationRoute.class);
+                assertSame(route.runtime(), qwen.runtime());
+                assertEquals(List.of(route.key(), qwen.key()), context.getBean(ModelGateway.class).routes());
             }
         }
     }
