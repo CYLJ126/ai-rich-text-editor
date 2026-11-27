@@ -2,7 +2,8 @@ package com.arte.app.platform.ai;
 
 import com.arte.ainew.config.NewAiContinuationProperties;
 import com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords;
-import com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.*;
+import com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.Position;
+import com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.Row;
 import com.arte.ainew.pojo.control.ConnectionDefinition;
 import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands.Guard;
@@ -29,6 +30,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import static com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.TAG_BYTES;
+import static com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.currentAttempt;
+import static com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.matches;
+import static com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.rejected;
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
