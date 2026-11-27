@@ -81,6 +81,7 @@ import ChatResultActions from './ChatResultActions';
 import {ThinkingControl} from './ThinkingControls';
 import ChatExamples from './ChatExamples';
 import {ThinkingPanel} from './ThinkingPanel';
+import {ComposerChoiceLabel, modelIconName} from './ComposerChoiceLabel';
 
 const messageText = (message: ChatMessage) => message.content.map(part => 'text' in part ? part.text : `[${part.modality}]`).join('\n');
 
@@ -466,6 +467,10 @@ export default function BusinessChatPanel({
   }, [originalPublicSend, command.storageError, pending, chat.pendingStop, chat.submitting, chat.stopping, chat.activeIds.length, chat.storageWarning, unsafeReconciliation, unsafeManagedReconciliation, toolPending, toolCommand.busy, toolCommand.stop, toolCommand.storageError, runBusy, chat.recoveryBlocked, chat.recoveryIsolated]);
 
   const allTurns = located.active ? located.turns : [...new Map([...olderTurns, ...chat.turns].map(turn => [turn.turnId, turn])).values()].sort((a, b) => a.sequence - b.sequence);
+  const showExamples = writable && chat.historyLoaded && !chat.historyError && !located.active &&
+    chat.total === 0 && allTurns.length === 0 && !pending && !originalPublicSend && !toolPending &&
+    !chat.submitting && !chat.recoveryBlocked && !chat.invocationId && !chat.executionState?.activeExecution &&
+    !chat.activeIds.length && !acceptedRun && !toolCommand.saved?.acceptedId;
   const visibleViews = located.active ? located.views : chat.invocations;
   const streamFollowing = !located.active && !chat.historyLoading
     && chat.page === Math.max(1, Math.ceil(chat.total / HISTORY_PAGE_SIZE))
@@ -982,7 +987,7 @@ export default function BusinessChatPanel({
                     <ChatMaterials state={draftState} picker={presentation?.renderMaterialPicker}
                                    disabled={!writable}/>}
                   historyControl={publicSend && <ChatHistorySelector state={draftState} disabled={!writable}/>}
-                  exampleAction={writable &&
+                  exampleAction={showExamples &&
                     <ChatExamples assistantExamples={assistantUnavailable ? undefined : assistantExamples}
                                   disabled={!!draft.trim() || pending || chat.activeIds.length > 0}
                                   onSelect={value => {
@@ -1074,12 +1079,14 @@ export default function BusinessChatPanel({
                                    onToolsSettings={showToolSettings}/> : undefined}
                   overflowActive={effectiveTools.length > 0 || !!thinkingEffort}
                   modelControl={<Select className={`ainew-composer-select${config ? ' ainew-composer-choice' : ''}`}
-                                        size="small" suffixIcon={null} aria-label="当前发送模型" placeholder="选择模型"
+                                        size="small" variant="outlined" suffixIcon={null} aria-label="当前发送模型"
+                                        placeholder="选择模型"
                                         popupMatchSelectWidth={false}
                                         virtual={false}
                                         classNames={{popup: {root: 'ainew-model-popup'}}}
-                                        labelRender={({label}) => <span
-                                          title={option?.displayName}>{option?.displayName ?? label}</span>}
+                                        labelRender={({label}) => <ComposerChoiceLabel
+                                          icon={modelIconName(option?.displayName)}
+                                          title={option?.displayName}>{option?.displayName ?? label}</ComposerChoiceLabel>}
                                         value={config ? modelOptionKey({
           binding: {
             type: 'binding',

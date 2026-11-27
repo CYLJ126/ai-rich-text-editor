@@ -136,6 +136,84 @@ afterEach(() => {
   Modal.destroyAll();
 });
 
+it.each([false, true])('shows examples only for a confirmed empty conversation, compact=%s', async compact => {
+  let resolveFirst!: (value: ReturnType<typeof page<api.ConversationTurnResponse>>) => void;
+  let resolveRefresh!: (value: ReturnType<typeof page<api.ConversationTurnResponse>>) => void;
+  vi.mocked(api.queryTurnsOfConversation)
+    .mockReset()
+    .mockImplementationOnce(() => new Promise(resolve => {
+      resolveFirst = resolve;
+    }))
+    .mockImplementationOnce(() => new Promise(resolve => {
+      resolveRefresh = resolve;
+    }));
+  vi.mocked(publicChat.getChatDefaults).mockResolvedValue({version: 1, settings: {assistant: null, tools: []}});
+  vi.mocked(publicChat.getChatCommandStatus).mockResolvedValue(null);
+  vi.mocked(publicChat.getRecentChatCommands).mockResolvedValue([]);
+  render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
+                            presentation={{
+                              workArea: compact ? 'article:a1' : 'chat',
+                              publicSend: true,
+                              scrollComposerActions: compact
+                            }}
+                            t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
+                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
+  await waitFor(() => expect(api.queryTurnsOfConversation).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole('button', {name: '示例问题'})).not.toBeInTheDocument();
+  await act(async () => resolveFirst(page()));
+  expect(await screen.findByRole('button', {name: '示例问题'})).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: /刷新历史/}));
+  await waitFor(() => expect(api.queryTurnsOfConversation).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole('button', {name: '示例问题'})).toBeInTheDocument();
+  const turn: api.ConversationTurnResponse = {
+    turnId: 'turn', conversationId: conversation.conversationId, sequence: 1,
+    parentTurnId: null, supersedesTurnId: null, selectedInvocationId: null, invocationIds: [], version: 1,
+    userMessage: {messageId: 'message', role: 'USER', content: [{text: '已有历史'}], toolCalls: [], toolCallId: null},
+    createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+  };
+  await act(async () => resolveRefresh(page([turn])));
+  expect(await screen.findByText('已有历史')).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: '示例问题'})).not.toBeInTheDocument();
+});
+
+it('does not show examples when history could not be verified', async () => {
+  vi.mocked(api.queryTurnsOfConversation).mockRejectedValue(new TypeError('offline'));
+  render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
+                            t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
+                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
+  await waitFor(() => expect(api.queryTurnsOfConversation).toHaveBeenCalled());
+  expect(screen.queryByRole('button', {name: '示例问题'})).not.toBeInTheDocument();
+});
+
+it.each([false, true])('hides examples when opening a conversation with existing messages, compact=%s', async compact => {
+  const turn: api.ConversationTurnResponse = {
+    turnId: 'existing-turn', conversationId: conversation.conversationId, sequence: 1,
+    parentTurnId: null, supersedesTurnId: null, selectedInvocationId: null, invocationIds: [], version: 1,
+    userMessage: {
+      messageId: 'existing-message',
+      role: 'USER',
+      content: [{text: '之前的问题'}],
+      toolCalls: [],
+      toolCallId: null
+    },
+    createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+  };
+  vi.mocked(api.queryTurnsOfConversation).mockReset().mockResolvedValue(page([turn]));
+  vi.mocked(publicChat.getChatDefaults).mockResolvedValue({version: 1, settings: {assistant: null, tools: []}});
+  vi.mocked(publicChat.getChatCommandStatus).mockResolvedValue(null);
+  vi.mocked(publicChat.getRecentChatCommands).mockResolvedValue([]);
+  render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
+                            presentation={{
+                              workArea: compact ? 'article:a1' : 'chat',
+                              publicSend: true,
+                              scrollComposerActions: compact
+                            }}
+                            t={t} onUpdated={vi.fn()} onConfigurationRejected={vi.fn()} onChooseModel={vi.fn()}
+                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()}/>);
+  expect(await screen.findByText('之前的问题')).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: '示例问题'})).not.toBeInTheDocument();
+});
+
 it('shows only the model name in the composer and full binding details in the menu', async () => {
   const option: api.ChatModelOption = {
     displayName: 'qwen4-max', binding: request.binding, capability: request.capability,
@@ -156,6 +234,7 @@ it('shows only the model name in the composer and full binding details in the me
   const select = screen.getByRole('combobox', {name: '当前发送模型'});
   const control = select.closest('.ant-select') as HTMLElement;
   expect(control.querySelector('.ant-select-suffix')).toBeNull();
+  expect(control.querySelector('.anticon-qwen')).toHaveAttribute('aria-hidden', 'true');
   expect(within(control).getByText('qwen4-max')).toBeInTheDocument();
   expect(within(control).queryByText(/binding@v1/)).not.toBeInTheDocument();
   fireEvent.mouseDown(select);

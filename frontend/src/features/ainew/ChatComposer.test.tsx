@@ -1,11 +1,30 @@
 import React from 'react';
-import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import {ChatComposer, ChatHistorySelector, ChatMaterials, TurnSelectors} from './ChatComposer';
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('keeps the input height for one and two lines, then grows for a third', async () => {
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    if (!(this instanceof HTMLTextAreaElement)) return 0;
+    const styles = getComputedStyle(this);
+    const padding = (parseFloat(styles.paddingTop) || 0) + (parseFloat(styles.paddingBottom) || 0);
+    return this.value.split('\n').length * 22 + padding;
+  });
+  const props = {inputRef: null, onChange: vi.fn(), blocked: false, busy: false, reason: '', onSend: vi.fn()};
+  const view = render(<ChatComposer {...props} value="第一行"/>);
+  const input = screen.getByRole('textbox', {name: '输入问题'});
+  await waitFor(() => expect(parseFloat(input.style.height)).toBeGreaterThan(0));
+  const initialHeight = parseFloat(input.style.height);
+  view.rerender(<ChatComposer {...props} value={'第一行\n第二行'}/>);
+  await waitFor(() => expect(parseFloat(input.style.height)).toBe(initialHeight));
+  view.rerender(<ChatComposer {...props} value={'第一行\n第二行\n第三行'}/>);
+  await waitFor(() => expect(parseFloat(input.style.height)).toBeGreaterThan(initialHeight));
 });
 
 it('limits the whole composer to 40% of the chat height as the panel resizes', () => {
@@ -69,6 +88,8 @@ it('highlights only assistant and tool selections that actually resolve to a val
   expect(assistant()).toHaveClass('ainew-composer-empty');
   expect(assistant()?.querySelector('.ant-select-suffix')).toBeNull();
   expect(tools().querySelector('.anticon-down')).toBeNull();
+  expect(assistant()?.querySelector('.anticon-robot')).toHaveAttribute('aria-hidden', 'true');
+  expect(tools().querySelector('.anticon-tool')).toHaveAttribute('aria-hidden', 'true');
   view.rerender(<TurnSelectors {...props} defaults={{
     assistant: {type: 'chat-profile', id: 'a', version: 'r1'},
     tools: [{type: 'binding', id: 't', version: 'r1'}]
@@ -119,6 +140,7 @@ it('keeps non-default history visible in the lower toolbar when the composer nar
   const history = screen.getByRole('combobox', {name: '历史资料使用方式'});
   expect(history.closest('.ainew-compose-actions')).not.toBeNull();
   expect(history.closest('.ainew-history-control')).toHaveClass('is-nondefault');
+  expect(history.closest('.ant-select')?.querySelector('.anticon-clock-circle')).toHaveAttribute('aria-hidden', 'true');
   expect(screen.getByText('不使用历史')).toBeInTheDocument();
   expect(screen.queryByRole('button', {name: '助手'})).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', {name: '更多配置'}));

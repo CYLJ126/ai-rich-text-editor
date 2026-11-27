@@ -162,6 +162,7 @@ export function useChatSession(
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   const [historyError, setHistoryError] = useState<unknown>(null);
   const [budget, setBudget] = useState<BudgetAccountResponse | null>(null);
   const [budgetLoading, setBudgetLoading] = useState(false);
@@ -391,6 +392,7 @@ export function useChatSession(
     views.current = {};
     setInvocations({});
     setTurns([]);
+    setHistoryLoaded(false);
     setBudget(null);
     setHistoryLoading(false);
     setWatching(false);
@@ -892,6 +894,7 @@ export function useChatSession(
           }
           watch(active);
           recoveryPaused.current = false;
+          setHistoryLoaded(true);
           return;
         } catch (error) {
           if (!controller.signal.aborted && alive.current && revision !== historyRevision.current &&
@@ -1309,6 +1312,7 @@ export function useChatSession(
     page,
     total,
     historyLoading,
+    historyLoaded,
     historyError,
     loadHistory,
     /** Run 受理／完成可能与历史读取并发，先作废旧版本再复用现有刷新队列。 */

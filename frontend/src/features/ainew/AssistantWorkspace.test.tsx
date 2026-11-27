@@ -108,8 +108,14 @@ it('确认选用传出目录的固定引用，停用时聊天仍可读且屏蔽�
     createdAt: trial.createdAt,
     updatedAt: trial.createdAt
   };
-  vi.mocked(request).mockImplementation(async url => String(url).endsWith('/getConversation')
-    ? reply(conversation) : {
+  vi.mocked(request).mockImplementation(async url => String(url).endsWith('/getConversationExecutionState')
+    ? reply({
+      conversationId: conversation.conversationId,
+      version: conversation.version,
+      activeExecution: null,
+      observedAt: conversation.updatedAt
+    })
+    : String(url).endsWith('/getConversation') ? reply(conversation) : {
       status: 200,
       data: {success: true, code: '200', desc: 'OK', records: [], total: 0, current: 1, size: 20}
     });
@@ -121,7 +127,7 @@ it('确认选用传出目录的固定引用，停用时聊天仍可读且屏蔽�
                                                             assistantExamples={[example]}
                                                             assistantUnavailable={unavailable}/>;
   const view = render(chat(false));
-  fireEvent.click(screen.getByRole('button', {name: '示例问题'}));
+  fireEvent.click(await screen.findByRole('button', {name: '示例问题'}));
   fireEvent.click(await screen.findByRole('button', {name: example}));
   expect((screen.getByRole('textbox', {name: '输入问题'}) as HTMLTextAreaElement).value).toBe(example);
   expect(screen.queryByRole('button', {name: '工具设置'})).toBeNull();

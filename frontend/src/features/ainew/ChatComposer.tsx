@@ -15,6 +15,7 @@ import type {DefinitionRef} from '@/services/arte-ai';
 import type {ComposerMaterial, useChatComposerDraft} from './chatComposerDraft';
 import type {useChatCommands} from './useChatCommands';
 import type {BrowserContext} from './storage';
+import {ComposerChoiceLabel} from './ComposerChoiceLabel';
 
 export interface ChatPanelOptions {
   /** The host's stable workspace identifier. Remount the panel on identity changes. */
@@ -233,7 +234,7 @@ export function ChatComposer({
     {beforeInput}
     <div ref={textAreaContainer} className="ainew-composer-text">
     <Input.TextArea ref={inputRef} aria-label="输入问题" placeholder="输入问题，Enter 发送，Shift+Enter 换行"
-                    className="ainew-composer-input tiny-scrollbar" autoSize={{minRows: 1}}
+                    className="ainew-composer-input tiny-scrollbar" autoSize={{minRows: 2}}
                     style={{maxHeight: maxInputHeight}} maxLength={1_000_000}
                     value={value} onChange={event => {
       setStatusOpen(false);
@@ -309,7 +310,8 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
   return <>
     {part !== 'tools' && <Select
       className={`ainew-composer-select${draft.assistant.mode !== 'NONE' && assistantRefs.length ? ' ainew-composer-choice' : ' ainew-composer-empty'}`}
-      size="small" suffixIcon={null} aria-label="助手使用方式" placeholder="助手 · 请选择" value={assistantValue}
+      size="small" variant="outlined" suffixIcon={null} aria-label="助手使用方式" placeholder="助手 · 请选择"
+      value={assistantValue}
       loading={directory.loading} disabled={disabled} popupMatchSelectWidth={false}
       options={[
         {
@@ -321,8 +323,8 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
           options: assistants.map(ref => ({value: `ref:${referenceKey(ref)}`, label: directory.assistantName(ref)}))
         },
       ]}
-      labelRender={() => <span
-        title={draft.assistant.mode === 'INHERIT' && assistantRefs.length ? `沿用 · ${directory.assistantName(assistantRefs[0])}` : assistantLabel}>{assistantLabel}</span>}
+      labelRender={() => <ComposerChoiceLabel icon="RobotOutlined"
+                                              title={draft.assistant.mode === 'INHERIT' && assistantRefs.length ? `沿用 · ${directory.assistantName(assistantRefs[0])}` : assistantLabel}>{assistantLabel}</ComposerChoiceLabel>}
       popupRender={menu => <>{menu}{directory.issue &&
         <Button size="small" onClick={directory.retry}>重读助手及工具目录</Button>}</>}
       onOpenChange={open => {
@@ -370,7 +372,7 @@ export function TurnSelectors({state, defaults, disabled, directory, onToolsSett
               aria-description={toolLabel} aria-haspopup="dialog" aria-expanded={toolsOpen && !disabled}
               className={`ainew-composer-control ainew-tool-selector${toolActive ? ' ainew-tool-selector-active' : ''}`}
               title={draft.tools.mode === 'INHERIT' && toolRefs.length ? `沿用 · ${toolRefs.map(directory.toolName).join('、')}` : toolLabel}>
-        <span>{toolLabel}</span>
+        <ComposerChoiceLabel icon="ToolOutlined">{toolLabel}</ComposerChoiceLabel>
       </Button>
     </Popover>}
   </>;
@@ -434,7 +436,8 @@ export function ChatHistorySelector({state, disabled}: {
     <Select className={`ainew-composer-select${nonDefault ? ' ainew-history-modified' : ''}`} size="small"
             variant="outlined" suffixIcon={null} aria-label="历史资料使用方式" aria-description={fullLabel}
             value={draft.historyMode} options={historyOptions} popupMatchSelectWidth={220}
-            labelRender={() => <span title={fullLabel}>{label}</span>}
+            labelRender={() => <ComposerChoiceLabel icon="ClockCircleOutlined"
+                                                    title={fullLabel}>{label}</ComposerChoiceLabel>}
             disabled={disabled || !!draft.rewriteSource} onChange={historyMode => patch({historyMode})}/>
   </div>;
 }
