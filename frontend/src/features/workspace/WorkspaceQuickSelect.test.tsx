@@ -24,6 +24,8 @@ beforeEach(() => {
 afterEach(cleanup);
 it('only selects accessible spaces through the shared guard and offers no management entry', async () => {
   render(<WorkspaceQuickSelect userId="alice"/>);
+  expect(screen.getByRole('button', {name: '选择工作空间'}).closest('.workspace-dropdown')?.parentElement)
+    .toContainElement(screen.getByRole('button', {name: '我的邀请'}));
   fireEvent.click(screen.getByRole('button', {name: '选择工作空间'}));
   expect(await screen.findByRole('menuitem', {name: '空间B'})).toBeInTheDocument();
   expect(screen.queryByRole('button', {name: '清空工作空间筛选'})).not.toBeInTheDocument();

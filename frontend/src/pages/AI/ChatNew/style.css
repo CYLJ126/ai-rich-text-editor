@@ -281,6 +281,7 @@
 
 .ainew-directory-header {
   flex-wrap: wrap;
+  gap: 0;
 }
 
 .ainew-directory-header > .ainew-workspace-picker {

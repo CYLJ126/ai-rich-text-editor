@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from 'react';
-import {Alert, Button, Flex, Modal} from 'antd';
+import {TeamOutlined} from '@ant-design/icons';
+import {Alert, Badge, Button, Flex, Modal, Tooltip} from 'antd';
 import {getMyPendingInvitationCounts} from '@/services/platform/membership';
 import {MembershipInbox} from './MembershipPanel';
 import {MembershipSession, useMembershipSession} from './MembershipSession';
@@ -57,7 +58,13 @@ export default function InvitationCenter({userId}: { userId: string }) {
   }, [userId, open]);
   if (closed) return null;
   return <>
-    <Button size="small" onClick={() => setOpen(true)}>{count ? `邀请 · ${count} 条待处理` : '我的邀请'}</Button>
+    <Tooltip title="我的邀请">
+      <Badge count={count} size="small" offset={[-3, 4]}>
+        <Button className="ainew-invitation-button" type="text"
+                aria-label={count ? `我的邀请，${count} 条待处理` : '我的邀请'}
+                icon={<TeamOutlined/>} onClick={() => setOpen(true)}/>
+      </Badge>
+    </Tooltip>
     <Modal title="我的邀请" open={open} onCancel={() => setOpen(false)} footer={null} width={850} destroyOnHidden>
       {open && <MembershipSession key={userId} userId={userId}><InboxContent error={error}/></MembershipSession>}
     </Modal>

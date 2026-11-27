@@ -18,7 +18,8 @@ afterEach(cleanup);
 
 it('shows a total beyond a single page and opens both invitation inboxes directly', async () => {
   render(<InvitationCenter userId="bob"/>);
-  fireEvent.click(await screen.findByRole('button', {name: '邀请 · 22 条待处理'}));
+  expect(await screen.findByTitle('22')).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', {name: '我的邀请，22 条待处理'}));
   expect(await screen.findByRole('dialog', {name: '我的邀请'})).toBeInTheDocument();
   expect(screen.getByText('我的工作空间邀请')).toBeInTheDocument();
   expect(screen.getByText('我的租户邀请')).toBeInTheDocument();
@@ -26,15 +27,23 @@ it('shows a total beyond a single page and opens both invitation inboxes directl
   expect(listMyInvitations).toHaveBeenCalledWith(false, 1, expect.anything(), 0);
 });
 
+it('keeps the invitation icon available without a badge when there are no pending invitations', async () => {
+  vi.mocked(getMyPendingInvitationCounts).mockResolvedValue({tenant: 0, workspace: 0});
+  const {container} = render(<InvitationCenter userId="bob"/>);
+  await waitFor(() => expect(getMyPendingInvitationCounts).toHaveBeenCalled());
+  expect(screen.getByRole('button', {name: '我的邀请'})).toBeInTheDocument();
+  await waitFor(() => expect(container.querySelector('.ant-badge-count')).not.toBeInTheDocument());
+});
+
 it('refreshes for the active account only and clears the notice on logout', async () => {
   render(<InvitationCenter userId="bob"/>);
-  await screen.findByRole('button', {name: '邀请 · 22 条待处理'});
+  await screen.findByRole('button', {name: '我的邀请，22 条待处理'});
   const initial = vi.mocked(getMyPendingInvitationCounts).mock.calls.length;
   act(() => window.dispatchEvent(new CustomEvent('arte-membership-invitations-changed', {detail: 'alice'})));
   expect(getMyPendingInvitationCounts).toHaveBeenCalledTimes(initial);
   vi.mocked(getMyPendingInvitationCounts).mockResolvedValue({tenant: 0, workspace: 1});
   act(() => window.dispatchEvent(new CustomEvent('arte-membership-invitations-changed', {detail: 'bob'})));
-  await screen.findByRole('button', {name: '邀请 · 1 条待处理'});
+  await screen.findByRole('button', {name: '我的邀请，1 条待处理'});
   act(() => window.dispatchEvent(new CustomEvent('arte-account-session-cleared', {detail: 'bob'})));
   expect(screen.queryByRole('button')).toBeNull();
 });

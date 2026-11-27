@@ -1,0 +1,33 @@
+.ainew-workspace-picker {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 182px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ainew-workspace-picker > .workspace-dropdown {
+  flex: 1 1 0;
+}
+
+.ainew-workspace-picker > .ant-badge {
+  flex: none;
+}
+
+.ainew-invitation-button.ant-btn {
+  width: 28px;
+  min-width: 28px;
+  padding-inline: 0;
+}
+
+.ainew-invitation-button.ant-btn .anticon {
+  font-size: 18px;
+  opacity: 0.7;
+  transition: opacity 0.15s;
+}
+
+.ainew-invitation-button.ant-btn:hover .anticon,
+.ainew-invitation-button.ant-btn:focus-visible .anticon {
+  opacity: 1;
+}
