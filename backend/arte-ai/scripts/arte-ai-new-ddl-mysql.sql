@@ -849,3 +849,14 @@ create table if not exists arte_ai_chat_command
     default charset = utf8mb4
     collate = utf8mb4_bin
     comment '公共聊天发送命令及受理回执表';
+
+-- 思考展示数据独立于正文及执行终态；该表当前仅提供存储结构，功能未启用。
+create table arte_ai_thinking_snapshot
+(
+    invocation_key     char(64) not null comment '逻辑调用 ID 哈希',
+    attempt_key        char(64) not null comment '执行尝试 ID 哈希',
+    owner_key          char(64) not null comment '租户、工作空间、主体组成的归属哈希',
+    version_no         bigint   not null comment '展示快照版本，用于防止迟到写入覆盖',
+    workspace_snapshot longtext not null comment '有界思考展示快照，不含供应商续传材料',
+    primary key (invocation_key, attempt_key)
+) engine = InnoDB comment '思考内容独立展示快照表';

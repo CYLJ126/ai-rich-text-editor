@@ -16,6 +16,7 @@ import com.arte.ainew.pojo.generation.GenerationEvent;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.media.MediaRequest;
 import com.arte.ainew.pojo.remote.RemoteApplicationRequest;
+import com.arte.ainew.pojo.thinking.ThinkingContracts;
 import com.arte.ainew.pojo.tool.*;
 import com.arte.ainew.serialization.ResolvedBindingJson;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
@@ -78,6 +79,7 @@ public final class JacksonExecutionRecordCodec implements ExecutionRecordCodec {
             Map.entry(ResolvedBinding.class, "resolved-binding"),
             Map.entry(Reconciliation.Receipt.class, "reconciliation-receipt"),
             Map.entry(RetrySchedule.class, "retry-schedule"), Map.entry(ControlReceipt.class, "control-receipt"), Map.entry(Invocation.class, "invocation"), Map.entry(Attempt.class, "attempt"),
+            Map.entry(ThinkingContracts.Snapshot.class, "thinking-snapshot"),
             Map.entry(ExecutionEvent.class, "execution-event"), Map.entry(Conversation.class, "conversation"),
             Map.entry(ConversationList.CommandResult.class, "conversation-metadata-command"),
             Map.entry(ConversationList.Receipt.class, "conversation-metadata-receipt"),
