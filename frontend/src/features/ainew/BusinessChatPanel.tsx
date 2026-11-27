@@ -20,7 +20,9 @@ import {
   ArrowDownOutlined,
   CopyOutlined,
   DownOutlined,
+  FileSearchOutlined,
   FormOutlined,
+  InfoCircleOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   ReloadOutlined,
@@ -66,6 +68,7 @@ import {
   ChatComposer,
   ChatMaterials,
   type ChatPanelOptions,
+  ChatPreflightDetails,
   toolBindingReference,
   TurnSelectors,
   useChatSelectionDirectory
@@ -360,6 +363,8 @@ export default function BusinessChatPanel({
                              onPrepare={prepareRun} sharedEvidenceActions={publicSend}/>;
   }
   const [viewed, setViewed] = useState<Record<string, string>>({});
+  const [expandedEvidence, setExpandedEvidence] = useState<Record<string, boolean>>({});
+  const [expandedPreviews, setExpandedPreviews] = useState<Record<string, boolean>>({});
   const [expandedDetails, setExpandedDetails] = useState<Record<string, boolean>>({});
   const [olderCache, setOlderCache] = useState<{
     version: number;
@@ -656,6 +661,8 @@ export default function BusinessChatPanel({
         const detailsExpanded = !!expandedDetails[turn.turnId];
         const detailsLabel = detailsExpanded ? '收起执行详情' : '展开执行详情';
         const detailsId = `ainew-execution-${turn.turnId}`;
+        const previewKey = candidate ? `${candidate.kind}:${candidate.executionId}` : '';
+        const preview = command.previews[previewKey];
         const regenerate = !located.active && turn.sequence === chat.total && latest?.kind === 'GENERATION' && !isActive(latest) && latest.blocksConversation === false;
         const selectedView = selected?.kind === 'INVOCATION' ? visibleViews[selected.executionId] : undefined;
         const adopted = selectedView?.status?.state === 'SUCCEEDED' && selectedView.result?.kind === 'GENERATION' && selectedView.result.result.value.complete;
@@ -699,7 +706,27 @@ export default function BusinessChatPanel({
             </Flex>
             {runCandidate ? <>
               {renderRun(runCandidate.executionId, !located.active && turn.sequence === chat.total)}
-              {runStates[runCandidate.executionId]?.status?.state === 'SUCCEEDED' && renderEvidence(turn.turnId, runCandidate, true)}
+              <Flex align="center" gap={4}>
+                {preview && <Tooltip title="预检详情"><Button type="text" size="small" aria-label="预检详情"
+                                                              aria-expanded={!!expandedPreviews[previewKey]}
+                                                              icon={<InfoCircleOutlined/>}
+                                                              onClick={() => setExpandedPreviews(previous => ({
+                                                                ...previous,
+                                                                [previewKey]: !previous[previewKey]
+                                                              }))}/></Tooltip>}
+                {publicSend && runStates[runCandidate.executionId]?.status?.state === 'SUCCEEDED' &&
+                  <Tooltip title="查看回答来源与可用操作">
+                    <Button type="text" size="small" aria-label="查看回答来源与可用操作"
+                            aria-expanded={!!expandedEvidence[previewKey]} icon={<FileSearchOutlined/>}
+                            onClick={() => setExpandedEvidence(previous => ({
+                              ...previous,
+                              [previewKey]: !previous[previewKey]
+                            }))}/>
+                  </Tooltip>}
+              </Flex>
+              {preview && expandedPreviews[previewKey] &&
+                <ChatPreflightDetails effective={preview} directory={directory}/>}
+              {expandedEvidence[previewKey] && runStates[runCandidate.executionId]?.status?.state === 'SUCCEEDED' && renderEvidence(turn.turnId, runCandidate, true)}
             </> : <>
             {result ? result.outputs.map(message => <div key={message.messageId} data-message-id={message.messageId}
                                                          className={highlight === message.messageId ? 'is-search-target' : undefined}>
@@ -738,6 +765,23 @@ export default function BusinessChatPanel({
                 });
                 void chat.regenerate(latestId);
                             }}/></Tooltip>}
+                  {preview && candidate?.executionId === id &&
+                    <Tooltip title="预检详情"><Button type="text" size="small" aria-label="预检详情"
+                                                      aria-expanded={!!expandedPreviews[previewKey]}
+                                                      icon={<InfoCircleOutlined/>}
+                                                      onClick={() => setExpandedPreviews(previous => ({
+                                                        ...previous,
+                                                        [previewKey]: !previous[previewKey]
+                                                      }))}/></Tooltip>}
+                  {publicSend && candidate?.kind === 'INVOCATION' && candidate.executionId === id && result?.complete && invocation?.status?.state === 'SUCCEEDED' &&
+                    <Tooltip title="查看回答来源与可用操作"><Button type="text" size="small"
+                                                                    aria-label="查看回答来源与可用操作"
+                                                                    aria-expanded={!!expandedEvidence[previewKey]}
+                                                                    icon={<FileSearchOutlined/>}
+                                                                    onClick={() => setExpandedEvidence(previous => ({
+                                                                      ...previous,
+                                                                      [previewKey]: !previous[previewKey]
+                                                                    }))}/></Tooltip>}
                   <Tooltip title={detailsLabel}>
                     <Button type="text" size="small" aria-label={detailsLabel} aria-expanded={detailsExpanded}
                             aria-controls={detailsId} icon={<DownOutlined rotate={detailsExpanded ? 180 : 0}/>}
@@ -759,7 +803,9 @@ export default function BusinessChatPanel({
                   </time>}
                 </div>
               </Flex>
-              {candidate?.kind === 'INVOCATION' && candidate.executionId === id && result?.complete &&
+              {preview && candidate?.executionId === id && expandedPreviews[previewKey] &&
+                <ChatPreflightDetails effective={preview} directory={directory}/>}
+              {expandedEvidence[previewKey] && candidate?.kind === 'INVOCATION' && candidate.executionId === id && result?.complete &&
                 invocation?.status?.state === 'SUCCEEDED' && renderEvidence(turn.turnId, candidate, true)}
               <div id={detailsId} className="ainew-execution-details" hidden={!detailsExpanded}>
                 {detailsExpanded && <>
@@ -833,8 +879,6 @@ export default function BusinessChatPanel({
                   beforeInput={<>
                     {command.available && <ChatCommandFeedback command={command} writable={writable}
                                                                eligibleToContinue={publicSend || originalPublicSend}
-                                                               directory={directory}
-                                                               materials={currentChoices.materials}
                                                                correction={writable && effectiveTools.length > 0 && (command.correction === 'tool-history'
                                                                  ? <Flex wrap gap={6}>
                                                                    <Button size="small"

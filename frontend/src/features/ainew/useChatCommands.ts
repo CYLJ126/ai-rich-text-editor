@@ -64,7 +64,8 @@ export function useChatCommands(
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [storageError, setStorageError] = useState(initial.damaged);
-  const [effective, setEffective] = useState<ChatPreview | null>(null);
+  const [previews, setPreviews] = useState<Record<string, ChatPreview>>({});
+  const previewByOperation = useRef(new Map<string, ChatPreview>());
   const [correction, setCorrection] = useState<'tool-history' | 'tool-settings' | null>(null);
   const observed = useRef(new Set<string>());
   const closed = useRef(new Set<string>());
@@ -121,6 +122,14 @@ export function useChatCommands(
     if (foreignKey.current === value.operationKey) foreignKey.current = undefined;
     setPending(old => old?.operationKey === value.operationKey ? null : old);
     setLastReceipt(value);
+    if (value.state === 'ACCEPTED') {
+      const preview = previewByOperation.current.get(value.operationKey);
+      if (preview) setPreviews(previous => ({
+        ...previous,
+        [`${value.kind === 'RUN' ? 'TOOL_CHAT_RUN' : value.kind}:${value.executionId}`]: preview
+      }));
+    }
+    previewByOperation.current.delete(value.operationKey);
     if (!accept(value)) return;
     finishLocal(value.operationKey);
   }
@@ -280,7 +289,6 @@ export function useChatCommands(
         setProblem('本轮预检已过期，请重新发送。');
         return;
       }
-      setEffective(plan);
       if (findLocal()) {
         await refresh(signal, true);
         return;
@@ -293,6 +301,7 @@ export function useChatCommands(
         setStorageError(true);
         return;
       }
+      previewByOperation.current.set(original.key, plan);
       local.current = original;
       setUnregistered(true);
       await transmit(original, signal, true);
@@ -335,7 +344,7 @@ export function useChatCommands(
     pending,
     unregistered,
     lastReceipt,
-    effective,
+    previews,
     reload,
     start,
     recover,

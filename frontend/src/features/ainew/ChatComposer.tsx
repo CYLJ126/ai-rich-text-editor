@@ -251,6 +251,7 @@ export function ChatMaterials({state, picker, disabled}: {
       assistant: {mode: 'INHERIT', values: []},
     })}>移除历史回答来源</Button>}
     <Select size="small" aria-label="历史资料使用方式" value={draft.historyMode} options={historyOptions}
+            popupMatchSelectWidth={220}
             disabled={disabled || !!draft.rewriteSource} onChange={historyMode => patch({historyMode})}/>
   </>;
   return picker ? picker({
@@ -265,40 +266,48 @@ export function ChatCommandFeedback({
                                       command,
                                       writable,
                                       eligibleToContinue,
-                                      directory,
-                                      materials,
                                       correction
                                     }: {
   command: ReturnType<typeof useChatCommands>;
   writable: boolean;
   eligibleToContinue: boolean;
-  directory: ReturnType<typeof useChatSelectionDirectory>;
-  materials: ComposerMaterial[];
   correction?: React.ReactNode;
 }) {
-  const {effective, pending, unregistered, storageError, lastReceipt, problem} = command;
+  const {pending, unregistered, storageError, lastReceipt, problem} = command;
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
-  const fees = (plan: ChatPreview) => plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、') || '无';
   return <>
     {storageError && <Alert type="warning" title="原发送记录无法安全读写。请检查浏览器存储。"
                             action={<Button onClick={command.retryStorage}>重新检查</Button>}/>}
     {problem && <Alert type="warning" title={problem} description={correction}
                        action={!command.ready && <Button onClick={() => void command.reload()}>重试</Button>}/>}
-    {lastReceipt?.state === 'ACCEPTED' &&
-      <Typography.Text type="secondary" role="status">原消息已受理。</Typography.Text>}
     {lastReceipt?.state === 'NOT_ACCEPTED' && <Alert type="info" title="已确认原消息未受理，草稿仍可编辑。"
                                                      description={lastReceipt.reason === 'WITHDRAWN' ? '已撤回。' : lastReceipt.reason === 'AI_DEADLINE_EXCEEDED' ? '原请求已过期。' : lastReceipt.reason}/>}
-    {(pending || unregistered) && <Alert type="warning" title="原消息待确认"
-                                         description={pending ? '服务端已登记。可继续原请求、撤回，或编辑下一条草稿。' : '暂未查到原键。可核对或按原键继续提交。'}
-                                         action={<Flex wrap gap={8}>
-                                           {(pending || unregistered) && <Button size="small"
-                                                                                 disabled={!writable || !eligibleToContinue || command.busy}
-                                                                                 onClick={() => void command.recover('continue')}>继续原发送</Button>}
-                                           {pending && <Button size="small" disabled={!writable || command.busy}
-                                                               onClick={() => setConfirmWithdraw(true)}>撤回原发送</Button>}
-                                         </Flex>}/>}
-    {effective && !(pending || unregistered) && <details>
-      <summary>上次预检 · 费用上限 {fees(effective)}</summary>
+    {(pending || unregistered) && !command.busy && <Flex align="center" wrap gap={8} role="status">
+      <Typography.Text
+        type="secondary">{pending ? '原发送尚未完成，可继续或撤回。' : '原发送状态尚未确认，请核对或继续。'}</Typography.Text>
+      <Button size="small" disabled={!writable || !eligibleToContinue}
+              onClick={() => void command.recover('continue')}>继续原发送</Button>
+      {pending &&
+        <Button size="small" disabled={!writable} onClick={() => setConfirmWithdraw(true)}>撤回原发送</Button>}
+    </Flex>}
+    <Modal title="撤回待确认的发送？" open={confirmWithdraw && !!pending} okText="撤回原发送" cancelText="返回"
+           onCancel={() => setConfirmWithdraw(false)} onOk={() => {
+      setConfirmWithdraw(false);
+      void command.recover('withdraw');
+    }}>
+      如果原消息此时已受理，将显示原执行并保留观察入口。
+    </Modal>
+  </>;
+}
+
+export function ChatPreflightDetails({effective, directory}: {
+  effective: ChatPreview;
+  directory: ReturnType<typeof useChatSelectionDirectory>;
+}) {
+  const fees = (plan: ChatPreview) => plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、') || '无';
+  return <>
+    <div>
+      <div>预检 · 费用上限 {fees(effective)}</div>
       <div>助手 {effective.effective.assistant ? directory.assistantName(effective.effective.assistant) : '无'}</div>
       <div>工具 {effective.effective.tools.map(directory.toolName).join('、') || '无'}</div>
       <div>账户 {effective.accountRefs.join('、')}</div>
@@ -311,8 +320,7 @@ export function ChatCommandFeedback({
       {effective.materials?.historyEvidenceIncomplete &&
         <Alert type="warning" title="部分历史的资料证据不完整"/>}
       {effective.materials?.coverage.map(item => <details key={JSON.stringify(item.reference)}>
-        <summary>{materials.find(material => material.selection.resourceId === item.reference.resourceId
-          && (material.selection.rangeRef ?? null) === (item.reference.rangeRef ?? null))?.label ?? item.reference.resourceId}
+        <summary>{item.reference.resourceId}
           {' · '}{item.reference.version} · 选入 {item.includedCharacters} 字符
           {item.omittedCharacters > 0 && ` · 省略 ${item.omittedCharacters} 字符`}</summary>
         {item.previewText && <Typography.Paragraph>{item.previewText}</Typography.Paragraph>}
@@ -325,13 +333,6 @@ export function ChatCommandFeedback({
       </details>}
       {!!effective.materials?.truncations.length && <Alert type="warning" title="部分资料被裁剪"
                                                            description={effective.materials.truncations.map(item => `${item.selectionId} · 省略 ${item.omittedCharacters} 字符`).join('、')}/>}
-    </details>}
-    <Modal title="撤回待确认的发送？" open={confirmWithdraw && !!pending} okText="撤回原发送" cancelText="返回"
-           onCancel={() => setConfirmWithdraw(false)} onOk={() => {
-      setConfirmWithdraw(false);
-      void command.recover('withdraw');
-    }}>
-      如果原消息此时已受理，将显示原执行并保留观察入口。
-    </Modal>
+    </div>
   </>;
 }

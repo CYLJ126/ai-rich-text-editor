@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Button, Flex, Typography} from 'antd';
+import {Alert, Button, Flex, Spin, Typography} from 'antd';
 import {
   type ChatResultCandidate,
   type ChatResultEvidence,
@@ -22,7 +22,7 @@ export default function ChatResultActions({context, candidate, extension, onRewr
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const inFlight = useRef<AbortController | null>(null);
-  useEffect(() => () => inFlight.current?.abort(), []);
+
 
   async function open() {
     if (inFlight.current) return;
@@ -47,8 +47,17 @@ export default function ChatResultActions({context, candidate, extension, onRewr
     }
   }
 
+  useEffect(() => {
+    void open();
+    return () => {
+      inFlight.current?.abort();
+      inFlight.current = null;
+    };
+  }, []);
+
   return <Flex vertical gap={4}>
-    {!data ? <Button size="small" loading={loading} onClick={() => void open()}>查看回答来源与可用操作</Button> : <>
+    {loading && <Spin size="small" aria-label="正在读取回答来源"/>}
+    {data && <>
       <details open>
         <summary>回答来源 · {data.sources.length} 项</summary>
         <Typography.Text type="secondary">助手 {data.assistant?.displayName ?? '无'} ·
@@ -70,9 +79,9 @@ export default function ChatResultActions({context, candidate, extension, onRewr
             INCOMPLETE_LINEAGE: '此回答的来源证据不完整，暂不可采纳。',
             TRUNCATED: '此回答的资料有裁剪，暂不可采纳。',
           }[data.adoption]}</Typography.Text>)}
-        <Button size="small" type="text" onClick={() => setData(null)}>收起</Button>
       </Flex>
     </>}
-    {error && <Alert type="warning" title={error}/>}
+    {error &&
+      <Alert type="warning" title={error} action={<Button size="small" onClick={() => void open()}>重试</Button>}/>}
   </Flex>;
 }

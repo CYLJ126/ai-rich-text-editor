@@ -95,8 +95,22 @@ describe('public chat commands', () => {
       scope: context.scope, intent: versioned, confirmation: preview.confirmation, mode: 'ONCE'
     }, expect.any(String), expect.anything());
     await waitFor(() => expect(panel.onAccepted).toHaveBeenCalledOnce());
+    expect(panel.result.current.command.previews).toEqual({'INVOCATION:execution': preview});
     expect(panel.result.current.draft.draft.text).toBe('');
     expect(readValue(key).value).toBeNull();
+  });
+
+  it('associates a recovered run preview only with its accepted execution', async () => {
+    const panel = await mount('chat');
+    vi.mocked(api.sendChatCommand).mockRejectedValueOnce(new Error('connection lost'));
+    await start(panel);
+    const operationKey = vi.mocked(api.sendChatCommand).mock.calls[0][1];
+    expect(panel.result.current.command.previews).toEqual({});
+    vi.mocked(api.getChatCommandStatus).mockResolvedValue(accepted(operationKey, 'RUN'));
+    await act(async () => {
+      await panel.result.current.command.recover('check');
+    });
+    expect(panel.result.current.command.previews).toEqual({'TOOL_CHAT_RUN:execution': preview});
   });
 
   it('requires a new send when the applied model changes during preflight', async () => {
@@ -141,6 +155,7 @@ describe('public chat commands', () => {
     });
     expect(api.sendChatCommand).toHaveBeenLastCalledWith(original, operationKey, expect.anything());
     expect(article.onAccepted).toHaveBeenCalledWith(accepted(operationKey, 'RUN'), undefined, true);
+    expect(article.result.current.command.previews).toEqual({});
     expect(article.result.current.draft.draft.text).toBe('article draft');
     const restored = await mount('chat');
     expect(restored.result.current.draft.draft.text).toBe('next chat draft');
