@@ -84,8 +84,12 @@ public record ToolChatStep(String runId, int roundIndex, Input input, String chi
      * ID 不覆盖参数内容，参数变化仍须由推进命令和存储的幂等校验拒绝。
      */
     public static String childId(String runId, Plan plan) {
-        return CanonicalJson.key("tool-chat-child-v1", runId, Integer.toString(plan.roundIndex()),
-                plan.input() instanceof Model ? "MODEL" : "TOOL", plan.input() instanceof Tool tool ? tool.call().callId() : "");
+        return plan.input() instanceof Model ? modelChildId(runId, plan.roundIndex())
+                : CanonicalJson.key("tool-chat-child-v1", runId, Integer.toString(plan.roundIndex()), "TOOL", ((Tool) plan.input()).call().callId());
+    }
+
+    public static String modelChildId(String runId, int roundIndex) {
+        return CanonicalJson.key("tool-chat-child-v1", runId, Integer.toString(roundIndex), "MODEL", "");
     }
 
     /**

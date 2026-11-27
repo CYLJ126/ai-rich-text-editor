@@ -33,13 +33,6 @@ import com.arte.ainew.pojo.control.PublishedAiDefinitions;
 import com.arte.ainew.pojo.control.RateDefinition;
 import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
 import com.arte.ainew.spi.adapter.ResourceContextAdapter;
-import com.arte.ainew.spi.persistence.ContextSnapshotReader;
-import com.arte.ainew.spi.persistence.ConversationStateStore;
-import com.arte.ainew.spi.persistence.ExecutionLookupStore;
-import com.arte.ainew.spi.persistence.ExecutionStore;
-import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
-import com.arte.ainew.spi.persistence.InvocationControlStore;
-import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ainew.spi.auth.AiControlConfigurationSource;
 import com.arte.ainew.spi.auth.ExecutionAuthorizationResolver;
@@ -51,12 +44,7 @@ import com.arte.ainew.spi.control.PublishedAiCatalog;
 import com.arte.ainew.spi.conversation.ConversationArchiveReader;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelAclAccess;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ToolChatRunStore;
-import com.arte.ainew.spi.persistence.ToolCatalogStore;
-import com.arte.ainew.spi.persistence.ToolReleaseStore;
-import com.arte.ainew.spi.persistence.ToolDiscoveryManagementStore;
-import com.arte.ainew.spi.persistence.ToolBindingStore;
+import com.arte.ainew.spi.persistence.*;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
@@ -300,8 +288,10 @@ public class NewAiAdmissionConfiguration {
     @Bean("newAiChatConfigurationQueryService")
     ChatConfigurationQueryService chatConfigurationQueryService(NewAiProperties properties, AdmissionAuthorization authorization,
                                                                 AiResourceEntitlementService entitlements, PublishedAiCatalog published,
-                                                                BudgetDefinitionProvider definitions, ObjectProvider<ModelGateway> gateway, AiExecutionPolicyProvider policies) {
-        return new ChatConfigurationQueryService(properties, authorization, entitlements, published, definitions, gateway::getIfAvailable, policies);
+                                                                BudgetDefinitionProvider definitions, ObjectProvider<ModelGateway> gateway, AiExecutionPolicyProvider policies,
+                                                                ObjectProvider<com.arte.ainew.application.tool.chat.ToolChatService> toolChat) {
+        return new ChatConfigurationQueryService(properties, authorization, entitlements, published, definitions, gateway::getIfAvailable, policies)
+                .toolChat(toolChat::getIfAvailable);
     }
 
     @Bean("newAiPublishedCatalog")

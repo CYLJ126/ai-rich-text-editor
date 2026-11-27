@@ -5,7 +5,6 @@ import com.arte.ainew.pojo.execution.Attempt;
 import com.arte.ainew.pojo.execution.ExecutionCommands.Guard;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.thinking.ThinkingContracts.Snapshot;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
 import com.arte.ainew.spi.persistence.ThinkingSnapshotStore;
@@ -18,7 +17,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
 import javax.sql.DataSource;
-import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Objects;
 
 import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
@@ -73,10 +72,7 @@ public final class JdbcThinkingSnapshotStore implements ThinkingSnapshotStore {
             return StoreOutcome.rejected(VERSION_CONFLICT);
         if (!guard.attemptId().equals(invocation.activeAttemptId()))
             return StoreOutcome.rejected(LEASE_LOST);
-        if (invocation.state() != Invocation.State.RUNNING || invocation.conversation() == null
-                || invocation.request().context().parentExecutionId() != null
-                || !(invocation.request().input() instanceof GenerationRequest generation)
-                || generation.options().thinkingEffort() == null)
+        if (invocation.state() != Invocation.State.RUNNING || !invocation.thinkingEnabled())
             return StoreOutcome.rejected(INVALID_STATE);
 
         var attempts = jdbc.query("""
@@ -86,9 +82,13 @@ public final class JdbcThinkingSnapshotStore implements ThinkingSnapshotStore {
         if (attempts.isEmpty()) return StoreOutcome.rejected(LEASE_LOST);
         var attempt = attempts.getFirst();
         if (attempt.version() != guard.expectedAttemptVersion()) return StoreOutcome.rejected(VERSION_CONFLICT);
-        var now = Objects.requireNonNull(jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(3)", Timestamp.class)).toInstant();
+        var now = Instant.ofEpochMilli(Objects.requireNonNull(jdbc.queryForObject("""
+                SELECT FLOOR(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)))*1000.0
+                    + FLOOR(EXTRACT(MICROSECOND FROM CURRENT_TIMESTAMP(3))/1000)
+                """, Long.class)));
         if (!guard.workerId().equals(attempt.workerId()) || guard.fencingToken() != attempt.fencingToken()
-                || !attempt.leaseExpiresAt().isAfter(now)) return StoreOutcome.rejected(LEASE_LOST);
+                || !attempt.leaseExpiresAt().isAfter(now) || !invocation.request().options().deadline().isAfter(now))
+            return StoreOutcome.rejected(LEASE_LOST);
         if (attempt.state() != Attempt.State.RUNNING || attempt.dispatch() == Attempt.Dispatch.NOT_STARTED)
             return StoreOutcome.rejected(INVALID_STATE);
 

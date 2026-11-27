@@ -11,24 +11,48 @@ interface Observation {
 
 const retryDelays = [400, 1000, 2500];
 
-export function ThinkingPanel({scope, id, active, answerStarted, opened, onToggle}: {
+export function ThinkingPanel({
+                                scope,
+                                id,
+                                active,
+                                answerStarted,
+                                opened,
+                                onToggle,
+                                roundIndex,
+                                onVisibility,
+                                onContent
+                              }: {
   scope: AiScope;
   id: string;
   active: boolean;
   answerStarted: boolean;
   opened?: boolean;
-  onToggle: (open: boolean) => void;
+  onToggle?: (open: boolean) => void;
+  roundIndex?: number;
+  onVisibility?: (id: string, visible: boolean) => void;
+  onContent?: () => void;
 }) {
   const {tenantId, workspaceId} = scope;
   const [credential, setCredential] = useState(currentAiCredential);
   const [observation, setObservation] = useState<Observation>({});
   const [reload, setReload] = useState(0);
   const [checkingHistory, setCheckingHistory] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const detailsId = useId();
   const content = useRef<HTMLDivElement>(null);
   const follows = useRef(true);
   const view = observation.view;
   const expanded = opened ?? (!!view && !view.terminal);
+  const grouped = roundIndex !== undefined;
+
+  useEffect(() => {
+    if (!active || answerStarted || view?.state !== 'WAITING') {
+      setWaiting(false);
+      return;
+    }
+    const timer = setTimeout(() => setWaiting(true), 900);
+    return () => clearTimeout(timer);
+  }, [active, answerStarted, view?.state]);
 
   useEffect(() => {
     const checkAccount = () => {
@@ -111,17 +135,44 @@ export function ThinkingPanel({scope, id, active, answerStarted, opened, onToggl
     return () => window.removeEventListener('focus', recheck);
   }, [active, expanded, observation.issue]);
 
+  const previousExpanded = useRef(expanded);
+  useLayoutEffect(() => {
+    if (grouped && expanded && !previousExpanded.current && !active) {
+      setCheckingHistory(true);
+      setReload(value => value + 1);
+    }
+    previousExpanded.current = expanded;
+  }, [active, expanded, grouped]);
+
+  useEffect(() => {
+    if (!grouped || !expanded || active || observation.issue === 'denied') return;
+    const timer = setInterval(() => setReload(value => value + 1), 10_000);
+    return () => clearInterval(timer);
+  }, [grouped, expanded, active, observation.issue]);
+
   useLayoutEffect(() => {
     if (expanded && active && follows.current && content.current) content.current.scrollTop = content.current.scrollHeight;
   }, [expanded, active, view]);
 
-  if (currentAiCredential() !== credential || observation.issue === 'denied' || view?.state === 'DISABLED') return null;
+  const allowed = currentAiCredential() === credential && observation.issue !== 'denied' && view?.state !== 'DISABLED';
   const blocks = view?.blocks.filter(block => !!block.text) ?? [];
   const issue = observation.issue;
+  const emptyStatus = issue === 'failed' ? '思考内容读取失败' : issue === 'recovering' ? '正在恢复思考内容…'
+    : view?.state === 'UNAVAILABLE' ? '思考内容无法恢复' : waiting && active && !answerStarted ? '正在等待模型输出…' : '';
+  const visible = allowed && (!!blocks.length || !!emptyStatus);
+  useEffect(() => {
+    onVisibility?.(id, visible);
+  }, [id, onVisibility, visible]);
+  const contentUpdated = useRef(onContent);
+  contentUpdated.current = onContent;
+  useEffect(() => {
+    if (visible && expanded) contentUpdated.current?.();
+  }, [visible, expanded, view, emptyStatus]);
+
+  if (!allowed) return null;
   if (!blocks.length) {
-    const status = issue === 'failed' ? '思考内容读取失败' : issue === 'recovering' ? '正在恢复思考内容…'
-      : view?.state === 'UNAVAILABLE' ? '思考内容无法恢复' : '';
-    return status ? <div className="ainew-thinking-notice" role="status">{status}
+    return emptyStatus ?
+      <div className="ainew-thinking-notice" role="status">{grouped && `第 ${roundIndex + 1} 轮 · `}{emptyStatus}
       {issue === 'failed' && <button type="button" onClick={() => setReload(value => value + 1)}>重试</button>}
     </div> : null;
   }
@@ -138,8 +189,17 @@ export function ThinkingPanel({scope, id, active, answerStarted, opened, onToggl
       setCheckingHistory(true);
       setReload(value => value + 1);
     }
-    onToggle(!expanded);
+    onToggle?.(!expanded);
   }
+
+  const paragraphs = checkingHistory
+    ? <div role="status">{issue === 'failed' ? '思考内容读取失败' : '正在读取思考内容…'}</div>
+    : blocks.map(block => <div className="ainew-thinking-text" key={block.blockId}>{block.text}</div>);
+  const retry = issue === 'failed' && <button type="button" onClick={() => setReload(value => value + 1)}>重试</button>;
+  if (grouped) return <section className="ainew-thinking-step" aria-label={`第 ${roundIndex + 1} 轮${label}`}>
+    <div className="ainew-thinking-status">第 {roundIndex + 1} 轮 · {label}{status && ` · ${status}`}</div>
+    {paragraphs}{retry}
+  </section>;
 
   return <section className="ainew-thinking">
     <button type="button" className="ainew-thinking-toggle" aria-expanded={expanded} aria-controls={detailsId}
@@ -155,9 +215,7 @@ export function ThinkingPanel({scope, id, active, answerStarted, opened, onToggl
            const box = event.currentTarget;
            follows.current = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
          }}>
-      {checkingHistory ? <div role="status">{issue === 'failed' ? '思考内容读取失败' : '正在读取思考内容…'}</div>
-        : blocks.map(block => <div className="ainew-thinking-text" key={block.blockId}>{block.text}</div>)}
-      {issue === 'failed' && <button type="button" onClick={() => setReload(value => value + 1)}>重试</button>}
+      {paragraphs}{retry}
     </div>
   </section>;
 }

@@ -3,6 +3,7 @@ package com.arte.ainew.application.execution;
 import com.arte.ainew.api.execution.BudgetService;
 import com.arte.ainew.api.execution.ExecutionEventService;
 import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.context.ChatLineageAccess;
 import com.arte.ainew.application.support.AdmissionException;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionEvent;
@@ -16,6 +17,7 @@ import com.arte.ainew.pojo.execution.InvocationResult;
 import com.arte.ainew.pojo.execution.StoreOutcome;
 import com.arte.ainew.pojo.generation.GenerationRequest;
 import com.arte.ainew.pojo.thinking.ThinkingContracts.Snapshot;
+import com.arte.ainew.pojo.tool.ToolChatStep;
 import com.arte.ainew.spi.assistant.AssistantContextAccess;
 import com.arte.ainew.spi.conversation.ConversationContentVisibility;
 import com.arte.ainew.spi.persistence.*;
@@ -67,6 +69,7 @@ public final class DefaultExecutionEventService implements ExecutionEventService
     private ThinkingSnapshotStore thinkingSnapshots;
     private AssistantContextAccess thinkingAssistants;
     private ConversationStateStore thinkingConversations;
+    private ToolChatRunStore thinkingRuns;
 
     public DefaultExecutionEventService thinkingSnapshots(ThinkingSnapshotStore store,
                                                           AssistantContextAccess assistants,
@@ -74,6 +77,11 @@ public final class DefaultExecutionEventService implements ExecutionEventService
         this.thinkingSnapshots = java.util.Objects.requireNonNull(store);
         this.thinkingAssistants = assistants;
         this.thinkingConversations = java.util.Objects.requireNonNull(conversations);
+        return this;
+    }
+
+    public DefaultExecutionEventService thinkingRuns(ToolChatRunStore runs) {
+        this.thinkingRuns = runs;
         return this;
     }
 
@@ -275,9 +283,10 @@ public final class DefaultExecutionEventService implements ExecutionEventService
                         // authorizeReadTarget 已复核 GenerationRequest 的所有来源；只接受同一集合的上下文证据。
                         if (snapshot.lineage() == null || snapshot.lineage().unknown() || !snapshot.sources().equals(generation.sources()))
                             return Mono.error(thinkingDenied());
-                        if (snapshot.assistant() == null) return Mono.empty();
-                        return thinkingAssistants == null ? Mono.error(thinkingDenied())
+                        var assistant = snapshot.assistant() == null ? Mono.<Void>empty() : thinkingAssistants == null ? Mono.<Void>error(thinkingDenied())
                                 : thinkingAssistants.requireEligible(target.context(), snapshot);
+                        return assistant.then(ChatLineageAccess.requireTools(snapshot.lineage(),
+                                target.context(), executionStore, authorization));
                     })
                     .then(Mono.defer(() -> {
                         if (attemptId == null)
@@ -292,6 +301,23 @@ public final class DefaultExecutionEventService implements ExecutionEventService
     }
 
     private Mono<Void> requireThinkingCandidate(ExecutionOwner owner, String id, Invocation invocation) {
+        var parent = invocation.request().context().parentExecutionId();
+        if (parent != null) {
+            if (thinkingRuns == null) return Mono.error(thinkingDenied());
+            return thinkingRuns.find(owner, parent).flatMap(run -> thinkingRuns.step(owner, parent, id)
+                            .filter(step -> step.input() instanceof ToolChatStep.Model model
+                                    && step.roundIndex() < run.modelSteps() && step.runId().equals(parent)
+                                    && step.childExecutionId().equals(id)
+                                    && model.context().snapshotId().equals(invocation.contextSnapshotId())
+                                    && invocation.request().input() instanceof GenerationRequest input
+                                    && model.context().messages().equals(input.messages()))
+                            .flatMap(step -> thinkingRuns.link(owner, parent)))
+                    .flatMap(link -> thinkingConversations.findConversation(owner, link.conversationId())
+                            .filter(conversation -> conversation.state() == Conversation.State.ACTIVE)
+                            .flatMap(conversation -> thinkingConversations.findTurn(owner, link.conversationId(), link.turnId()))
+                            .filter(turn -> turn.candidates().contains(AnswerCandidate.run(parent))))
+                    .switchIfEmpty(Mono.error(DefaultExecutionEventService::thinkingDenied)).then();
+        }
         Mono<Boolean> visible;
         if (contentVisibility != null) {
             visible = contentVisibility.readableInvocations(owner, Map.of(id, invocation)).map(ids -> ids.contains(id));

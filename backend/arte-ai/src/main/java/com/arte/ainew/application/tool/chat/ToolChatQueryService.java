@@ -8,12 +8,9 @@ import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.pojo.conversation.AnswerCandidate;
 import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.InvocationResult;
-import com.arte.ainew.pojo.tool.ToolChatBudget;
-import com.arte.ainew.pojo.tool.ToolChatLink;
-import com.arte.ainew.pojo.tool.ToolChatRun;
-import com.arte.ainew.pojo.tool.ToolChatRunEvent;
-import com.arte.ainew.spi.persistence.ExecutionResultStore;
+import com.arte.ainew.pojo.tool.*;
 import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.ainew.spi.persistence.ExecutionResultStore;
 import com.arte.ainew.spi.persistence.ToolChatRunStore;
 import com.arte.core.enums.ResultCodeEnum;
 import reactor.core.publisher.Mono;
@@ -87,7 +84,10 @@ public final class ToolChatQueryService {
         }).flatMap(value -> current(id, context).thenReturn(value));
     }
 
-    public record Status(ToolChatRun run, boolean cancellationRequested) {
+    public record ThinkingStep(String invocationId, int roundIndex) {
+    }
+
+    public record Status(ToolChatRun run, boolean cancellationRequested, List<ThinkingStep> thinkingSteps) {
     }
 
     /**
@@ -95,7 +95,19 @@ public final class ToolChatQueryService {
      */
     public Mono<Status> statusView(String id, ExecutionContext context) {
         return current(id, context).flatMap(c -> runs.cancellationRequested(c.run().owner(), id)
-                .map(cancelled -> new Status(c.run(), cancelled)));
+                .zipWith(thinkingSteps(c.run()), (cancelled, steps) -> new Status(c.run(), cancelled, steps)));
+    }
+
+    private Mono<List<ThinkingStep>> thinkingSteps(ToolChatRun run) {
+        if (run.modelSteps() == 0) return Mono.just(List.of());
+        return runs.snapshot(run.owner(), run.runId()).filter(snapshot -> snapshot.generation().thinkingEffort() != null)
+                .flatMap(snapshot -> {
+                    var models = java.util.stream.IntStream.range(0, run.modelSteps())
+                            .mapToObj(round -> new ThinkingStep(ToolChatStep.modelChildId(run.runId(), round), round)).toList();
+                    // 计划提交与子受理之间返回等待状态，避免前端把未受理的子 ID 当作撤权。
+                    return executions.find(run.owner(), models.getLast().invocationId()).hasElement()
+                            .map(accepted -> accepted ? models : models.subList(0, models.size() - 1));
+                }).defaultIfEmpty(List.of());
     }
 
     public Mono<List<ToolChatRunEvent>> events(String id, long after, int limit, ExecutionContext context) {

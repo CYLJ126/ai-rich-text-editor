@@ -7,6 +7,7 @@ import ToolReconciliationPanel from '@/features/aitool/ToolReconciliationPanel';
 import {type BrowserContext} from './storage';
 import {useToolChatRun} from './useToolChatRun';
 import MarkdownText, {copyText} from './MarkdownText';
+import {RunThinkingPanel} from './RunThinkingPanel';
 
 export const runStateNames: Record<string, string> = {
   ACCEPTED: '已受理',
@@ -232,6 +233,9 @@ export default function ToolChatRunPanel({
           description={`副作用：${status.error.sideEffect}；确定性：${status.error.certainty}；追踪编号：${status.error.correlationId}`}
         />
       )}
+      {!!status?.thinkingSteps?.length && <RunThinkingPanel
+        key={JSON.stringify([context.userId, context.scope.tenantId, context.scope.workspaceId, runId])}
+        scope={context.scope} status={status} answerStarted={!!run.text || !!run.answer} onContent={onContent}/>}
       {run.answer ? (
         run.answer.result.value.outputs.map((message) => (
           <div key={message.messageId} data-message-id={message.messageId}>

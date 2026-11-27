@@ -4,15 +4,17 @@ import com.arte.ainew.application.auth.AdmissionAuthorization;
 import com.arte.ainew.application.context.ChatHistoryLoader;
 import com.arte.ainew.application.context.TextContextService;
 import com.arte.ainew.application.conversation.DefaultConversationService;
-import com.arte.ainew.application.execution.AdmissionInvocationCoordinator;
-import com.arte.ainew.application.execution.DefaultInvocationCoordinator;
-import com.arte.ainew.application.execution.GenerationDispatcher;
-import com.arte.ainew.application.execution.InvocationDispatchWorker;
+import com.arte.ainew.application.execution.*;
+import com.arte.ainew.application.gateway.DefaultModelGateway;
 import com.arte.ainew.application.tool.chat.*;
 import com.arte.ainew.common.execution.*;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.config.NewAiSchedulingProperties;
-import com.arte.ainew.config.NewAiToolApprovalProperties;
+import com.arte.ainew.config.*;
+import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
+import com.arte.ainew.infrastructure.http.GenerationJson;
+import com.arte.ainew.infrastructure.http.HttpConnectionRuntime;
+import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
+import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
+import com.arte.ainew.persistence.mybatis.JdbcThinkingSnapshotStore;
 import com.arte.ainew.persistence.mybatis.MybatisToolChatRunStore;
 import com.arte.ainew.pojo.budget.BudgetCommands;
 import com.arte.ainew.pojo.budget.Money;
@@ -25,9 +27,11 @@ import com.arte.ainew.pojo.execution.Invocation;
 import com.arte.ainew.pojo.execution.Usage;
 import com.arte.ainew.pojo.generation.*;
 import com.arte.ainew.pojo.tool.*;
+import com.arte.ainew.spi.adapter.GenerationRoute;
 import com.arte.ainew.spi.auth.ToolApprovalAccess;
 import com.arte.ainew.spi.auth.ToolChatAccess;
 import com.arte.ainew.spi.auth.ToolManagementAccess;
+import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.testing.TestAiConfiguration;
 import com.arte.ainew.testing.TestAuthorizationResolver;
@@ -35,6 +39,9 @@ import com.arte.ainew.testing.TestControlCatalog;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import reactor.core.publisher.Flux;
@@ -55,7 +62,7 @@ import static com.arte.ainew.tool.discovery.LocalToolFixtures.object;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 真实 H2 受理、Run／Invocation Worker 和本地业务网关；模型以固定流代替，不访问供应商或业务库。
+ * 使用隔离 H2、Run／Invocation Worker 和本地业务网关。真实 DeepSeek 测试需显式开启。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 22:00 ✾
@@ -93,6 +100,9 @@ public class ToolChatLoopTest {
         final GenerationDispatcher generation;
         final com.arte.ainew.application.tool.execution.ToolDispatcher toolDispatcher;
         final ConnectionDefinition connection;
+        final HttpConnectionRuntime liveHttp;
+        final DefaultModelGateway liveGateway;
+        final JdbcThinkingSnapshotStore thinkingStore;
         final com.arte.ainew.application.tool.admission.ToolAdmissionService toolAdmission;
         final com.arte.ainew.persistence.mybatis.MybatisToolApprovalStore approvals;
         MybatisToolChatRunStore runs;
@@ -134,6 +144,11 @@ public class ToolChatLoopTest {
         }
 
         Rig(boolean confirmation, CapabilityDescriptor.SideEffect effect, boolean supportsTools, com.arte.ainew.spi.adapter.RemoteToolAdapter remote, ToolPrice paidPrice) throws Exception {
+            this(confirmation, effect, supportsTools, remote, paidPrice, null);
+        }
+
+        Rig(boolean confirmation, CapabilityDescriptor.SideEffect effect, boolean supportsTools, com.arte.ainew.spi.adapter.RemoteToolAdapter remote,
+            ToolPrice paidPrice, String liveModel) throws Exception {
             f = paidPrice != null ? new ToolExecutionFixture(paidPrice) : remote != null ? new ToolExecutionFixture(remote) : new ToolExecutionFixture(new ToolExecutionPolicy(Duration.ofSeconds(120), 1, Duration.ZERO, 4096, 4096,
                     confirmation ? ToolExecutionPolicy.ApprovalMode.REQUESTER_CONFIRMATION : ToolExecutionPolicy.ApprovalMode.NONE),
                     new ToolRiskProfile(effect, false, ToolRiskProfile.Idempotency.NONE, Set.of("ai:invoke"), Set.of()),
@@ -160,9 +175,11 @@ public class ToolChatLoopTest {
                     CapabilityDescriptor.Feature.TOOL_CALLS, CapabilityDescriptor.Feature.THINKING)
                     : Set.of(CapabilityDescriptor.Feature.TEXT_INPUT, CapabilityDescriptor.Feature.STREAMING),
                     CapabilityDescriptor.SideEffect.READ_ONLY, CapabilityDescriptor.Availability.EXECUTABLE);
-            model = new ResolvedBinding(ref("binding", "model"), capability, ref("connection", "model"), "model", 32768L, ref("rate", "model"));
-            connection = new ConnectionDefinition(model.connection(), "provider", ref("protocol", "http"), URI.create("https://example.invalid/v1"), ref("secret", "test"),
-                    ConnectionDefinition.State.ENABLED, Duration.ofSeconds(5), Duration.ofSeconds(120), 65536);
+            model = new ResolvedBinding(ref("binding", "model"), capability, ref("connection", "model"), liveModel == null ? "model" : liveModel, 32768L, ref("rate", "model"));
+            connection = new ConnectionDefinition(model.connection(), liveModel == null ? "provider" : "deepseek",
+                    liveModel == null ? ref("protocol", "http") : ChatCompletionsSseProtocolAdapter.DEFINITION,
+                    URI.create(liveModel == null ? "https://example.invalid/v1" : "https://api.deepseek.com/v1"), ref("secret", "test"),
+                    ConnectionDefinition.State.ENABLED, Duration.ofSeconds(5), Duration.ofSeconds(120), liveModel == null ? 65536 : 1_048_576);
             properties = new TestAiConfiguration(true, "test", "release", null,
                     new NewAiProperties.Limits(65536, 1024, 65536, Duration.ofSeconds(120), Duration.ofMinutes(10)),
                     List.of(new ControlConfiguration.Grant("user", "subject", ExecutionPrincipal.Kind.USER, "tenant", "workspace", "grant", true, scopes, Set.of("model"), paidPrice == null ? Set.of("wallet") : Set.of("wallet", "tool-wallet"))),
@@ -238,19 +255,43 @@ public class ToolChatLoopTest {
                 }
             });
             var admission = new AdmissionInvocationCoordinator(authorization, catalog, catalog, f.executions, f.payloads, f.executions, properties.deployment(), f.clock, catalog.policyProvider(), catalog.admissionGuard(), catalog.readAdapter(), catalog.readAdapter());
+            thinkingStore = new JdbcThinkingSnapshotStore(f.source, f.codec, reactor.core.scheduler.Schedulers.boundedElastic());
+            if (liveModel == null) {
+                liveHttp = null;
+                liveGateway = null;
+            } else {
+                String key = System.getenv("ARTE_DEEPSEEK_API_KEY");
+                assertTrue(key != null && !key.isBlank(), "Set the DeepSeek test credential in the environment");
+                liveHttp = new HttpConnectionRuntime(catalog::resolveConnection, authorization,
+                        (reference, current) -> Mono.just(new ConnectionCredentialResolver.BearerCredential(key)),
+                        new HttpRuntimeOptions(2, 4, 4, Duration.ofSeconds(10), 65536), f.clock,
+                        new HttpEgressPolicy(() -> List.of(URI.create("https://api.deepseek.com"))));
+                var json = GenerationJson.mapper(65536);
+                liveGateway = new DefaultModelGateway(catalog, catalog, catalog::resolveConnection, List.of(new GenerationRoute<>(
+                        new DeepSeekGenerationProviderAdapter(List.of(capability), json),
+                        new ChatCompletionsSseProtocolAdapter<>(json, new ChatCompletionsSseOptions(65536, 65536, null)), liveHttp)),
+                        f.clock, () -> continuationStore);
+            }
             gateway = new ModelGateway() {
                 public boolean supportsToolChat(ResolvedBinding binding, ConnectionDefinition connection) {
-                    return supportsTools;
+                    return liveGateway == null ? supportsTools : liveGateway.supportsToolChat(binding, connection);
                 }
                 public Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call) {
                     return Flux.error(new AssertionError("Tool snapshot missing"));
                 }
 
                 public boolean supportsThinkingToolChat(ResolvedBinding binding, ConnectionDefinition connection, GenerationOptions options) {
-                    return supportsTools && continuationStore != null;
+                    return liveGateway == null ? supportsTools && continuationStore != null
+                            : liveGateway.supportsThinkingToolChat(binding, connection, options);
                 }
 
                 public Flux<GenerationSignal> generate(GatewayCall<GenerationRequest> call, ToolSetSnapshot tools, List<ProviderContinuationRef> refs) {
+                    if (liveGateway != null) return Flux.defer(() -> {
+                        modelCalls.incrementAndGet();
+                        sent.add(call.request().input());
+                        sentContinuations.add(refs);
+                        return liveGateway.generate(call, tools, refs);
+                    });
                     var scope = com.arte.ainew.spi.persistence.ProviderContinuationStore.Scope.from(call, connection);
                     return continuationStore.load(scope, refs).flatMapMany(materials -> {
                         sentContinuations.add(refs);
@@ -281,16 +322,18 @@ public class ToolChatLoopTest {
                             if (!captureContinuation) return Flux.just(new GenerationSignal.Result(result));
                             var material = new ProviderContinuationMaterial(com.arte.ainew.serialization.CanonicalJson.digest(output),
                                     "{\"reasoning_content\":\"fixture\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                            return Flux.just(new GenerationSignal.ContinuationCaptured(material), new GenerationSignal.Result(result));
+                            return Flux.just(new GenerationSignal.ThinkingText("Fixture reasoning before tool execution"),
+                                    new GenerationSignal.ContinuationCaptured(material), new GenerationSignal.Result(result));
                         }
                         if (proposal)
                             return Flux.just(new GenerationSignal.Delta(new GenerationEvent.ToolCallDelta(0, "call-0", "tool_0", "{}")),
                                     new GenerationSignal.Result(result));
-                        return Flux.just(new GenerationSignal.Delta(new GenerationEvent.TextDelta("completed")), new GenerationSignal.Result(result));
+                        var answer = Flux.<GenerationSignal>just(new GenerationSignal.Delta(new GenerationEvent.TextDelta("completed")), new GenerationSignal.Result(result));
+                        return thinking ? answer.startWith(new GenerationSignal.ThinkingText("Fixture reasoning before the final answer")) : answer;
                     });
                 }
             };
-            generation = new GenerationDispatcher(authorization, catalog, catalog, catalog.readAdapter(), catalog.policyProvider(), catalog.admissionGuard(), f.executions, f.executions, f.executions, f.payloads, f.payloads, f.executions, gateway, properties.deployment(), f.executionProperties, f.clock, null).toolChats(runs);
+            generation = new GenerationDispatcher(authorization, catalog, catalog, catalog.readAdapter(), catalog.policyProvider(), catalog.admissionGuard(), f.executions, f.executions, f.executions, f.payloads, f.payloads, f.executions, gateway, properties.deployment(), f.executionProperties, f.clock, null).toolChats(runs).thinkingSnapshots(thinkingStore);
             var gatewayTools = new com.arte.ainew.application.gateway.DefaultToolGateway(f.bindingService, f.catalog, f.registry,
                     call -> Mono.just(call.call().runtime().execution().authorization()), new com.arte.ainew.application.tool.schema.ToolSchemaValidator(),
                     f.codec, f.toolIo, f.clock, approvals::requireApproved);
@@ -332,12 +375,17 @@ public class ToolChatLoopTest {
 
         ToolChatSubmission input(String text, int rounds, int calls, String limit) {
             return new ToolChatSubmission(conversation, 0, text, model.definition(), model.capability().definition(), "wallet", 20000,
-                    new GenerationOptions(128, null, null, List.of(), continuationStore == null ? null : "high"), List.of(f.binding.bindingId()),
+                    new GenerationOptions(liveGateway == null ? 128 : 512, null, null, List.of(), continuationStore == null ? null : "high"), List.of(f.binding.bindingId()),
                     new ToolChatRunSnapshot.Limits(Duration.ofSeconds(90), rounds, calls, 1), List.of(money(limit)), f.v1.revision().tool().price() == null ? java.util.Map.of() : java.util.Map.of(f.binding.bindingId(), "tool-wallet"));
         }
 
         void submit() {
             assertEquals(AcceptedExecution.Kind.RUN, service.submit(input(), session, context).block(WAIT).kind());
+        }
+
+        DefaultExecutionEventService thinkingReads() {
+            return new DefaultExecutionEventService(authorization, f.executions, f.executions, f.payloads)
+                    .thinkingSnapshots(thinkingStore, null, f.executions).thinkingRuns(runs);
         }
 
         String approveCurrentTool() {
@@ -362,7 +410,7 @@ public class ToolChatLoopTest {
         }
 
         void dispatch() {
-            dispatch.pollOnce().block(WAIT);
+            dispatch.pollOnce().block(liveGateway == null ? WAIT : Duration.ofSeconds(40));
         }
 
         void until(java.util.function.Predicate<ToolChatRun> condition) {
@@ -380,6 +428,7 @@ public class ToolChatLoopTest {
 
         public void close() throws Exception {
             dispatch.stop();
+            if (liveHttp != null) liveHttp.close();
             f.close();
         }
     }
@@ -745,6 +794,83 @@ public class ToolChatLoopTest {
             assertEquals(List.of("call-0", "call-1"), r.sent.getLast().messages().stream()
                     .filter(message -> message.role() == ChatMessage.Role.TOOL).map(ChatMessage::toolCallId).toList());
             assertEquals(5, r.count("arte_ai_invocation"));
+            assertEquals(3, r.count("arte_ai_settlement"));
+        }
+    }
+
+    @Test
+    public void runThinkingRestoresPreviousRoundsAndRechecksCurrentReadPermission() throws Exception {
+        try (var r = new Rig(true)) {
+            r.enableThinking();
+            r.submit();
+            r.until(run -> run.state() == ToolChatRun.State.WAITING_APPROVAL);
+            r.restart();
+            var query = new ToolChatQueryService(r.runs, r.conversations, r.authorization, r.f.executions, r.f.payloads);
+            var steps = query.statusView("run", r.context).block(WAIT).thinkingSteps();
+            assertEquals(List.of(0), steps.stream().map(ToolChatQueryService.ThinkingStep::roundIndex).toList());
+            var id = steps.getFirst().invocationId();
+            var view = r.thinkingReads().thinking(id, r.context).block(WAIT);
+            assertTrue(view.terminal());
+            assertEquals("Fixture reasoning before tool execution", view.snapshot().blocks().getFirst().text());
+            var withoutRun = new DefaultExecutionEventService(r.authorization, r.f.executions, r.f.executions, r.f.payloads)
+                    .thinkingSnapshots(r.thinkingStore, null, r.f.executions);
+            assertThrows(AccessDeniedException.class, () -> withoutRun.thinking(id, r.context).block(WAIT));
+            r.allowed.set(false);
+            assertThrows(AccessDeniedException.class, () -> r.thinkingReads().thinking(id, r.context).block(WAIT));
+            r.allowed.set(true);
+            r.approveCurrentTool();
+            r.until(run -> run.state().terminal());
+            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state());
+            assertEquals(List.of(0, 1), query.statusView("run", r.context).block(WAIT).thinkingSteps().stream()
+                    .map(ToolChatQueryService.ThinkingStep::roundIndex).toList());
+        }
+    }
+
+    @ParameterizedTest
+    @EnabledIfEnvironmentVariable(named = "ARTE_R4_LIVE_MODELS", matches = "true")
+    @ValueSource(strings = {"deepseek-flash", "deepseek-v4-pro"})
+    public void liveDeepSeekThinkingRestartsAcrossTwoApprovedToolRounds(String model) throws Exception {
+        try (var r = new Rig(true, CapabilityDescriptor.SideEffect.READ_ONLY, true, null, null, model)) {
+            r.enableThinking();
+            r.f.operation = call -> Mono.just(new ToolResult(call.call().request().input().callId(), ToolResult.Outcome.SUCCEEDED,
+                    object("text", com.arte.ainew.tool.discovery.LocalToolFixtures.text(r.f.invocations.get() == 1 ? "STEP_ONE" : "STEP_TWO")),
+                    List.of(), List.of(), ExecutionError.SideEffect.NONE, null));
+            String prompt = "Use tool_0 with an empty object exactly twice, strictly in two successive rounds, one call per round. "
+                    + "Before any answer call it once. If the tool output contains STEP_ONE, call tool_0 once more. "
+                    + "If the latest tool output contains STEP_TWO, finish with the exact text VERIFIED_STEP_TWO. Output nothing else.";
+            assertEquals(AcceptedExecution.Kind.RUN, r.service.submit(r.input(prompt, 3, 2, "1"), r.session, r.context).block(WAIT).kind());
+            for (int index = 0; index < 2; index++) {
+                int round = index;
+                r.until(run -> run.state().terminal() || run.state() == ToolChatRun.State.PENDING_RECONCILIATION
+                        || run.state() == ToolChatRun.State.WAITING_APPROVAL && run.checkpoint().roundIndex() == round);
+                assertEquals(ToolChatRun.State.WAITING_APPROVAL, r.run().state(), () -> {
+                    var failures = r.runs.steps(r.f.owner, "run").block(WAIT).stream()
+                            .map(step -> r.f.executions.find(r.f.owner, step.childExecutionId()).block(WAIT))
+                            .filter(java.util.Objects::nonNull).map(child -> child.error() == null ? "OK" : child.error().code()).toList();
+                    return "Run failed: " + r.run().state() + " child codes=" + failures;
+                });
+                r.restart();
+                r.approveCurrentTool();
+                r.restart();
+                r.dispatch();
+            }
+            r.until(run -> run.state().terminal());
+            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), r.run().toString());
+            var query = new ToolChatQueryService(r.runs, r.conversations, r.authorization, r.f.executions, r.f.payloads);
+            var answer = query.result("run", r.context).block(WAIT).result().value();
+            assertTrue(answer.outputs().stream().flatMap(message -> message.content().stream()).anyMatch(part ->
+                    part instanceof ChatMessage.Text text && text.text().contains("VERIFIED_STEP_TWO")));
+            assertEquals(List.of(0, 1, 2), r.sentContinuations.stream().map(List::size).toList());
+            var steps = query.statusView("run", r.context).block(WAIT).thinkingSteps();
+            assertEquals(3, steps.size());
+            int visible = 0;
+            for (var step : steps) {
+                var view = r.thinkingReads().thinking(step.invocationId(), r.context).block(WAIT);
+                assertNotNull(view.snapshot());
+                if (!view.snapshot().blocks().isEmpty()) visible++;
+            }
+            assertTrue(visible > 0);
+            assertEquals(2, r.f.invocations.get());
             assertEquals(3, r.count("arte_ai_settlement"));
         }
     }

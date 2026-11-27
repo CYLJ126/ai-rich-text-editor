@@ -1,19 +1,15 @@
 import {useEffect, useRef, useState} from 'react';
-import {
-  AiApiError,
-  getInvocationSnapshot,
-  watchInvocation,
-} from '@/services/arte-ai';
+import {AiApiError, getInvocationSnapshot, watchInvocation,} from '@/services/arte-ai';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {
   getRunBudget,
   getRunResult,
   getRunStatus,
   replayRunEvents,
-  runTerminal,
   type RunAnswer,
   type RunBudget,
   type RunEvent,
+  runTerminal,
   type ToolChatStatus,
 } from '@/services/arte-ai/toolChat';
 import type {BrowserContext} from './storage';
@@ -217,13 +213,15 @@ export function useToolChatRun(
           failure instanceof AiApiError &&
           [401, 403, 404].includes(failure.httpStatus)
         ) {
-          if ([401, 403].includes(failure.httpStatus)) {
-            setAnswer(null);
-            final.current = null;
-            setBudgets([]);
-            setEvents([]);
-            setStatus(null);
-          }
+          latest.current = null;
+          final.current = null;
+          balances.current = [];
+          cursor.current = 0;
+          setAnswer(null);
+          setBudgets([]);
+          setEvents([]);
+          setStatus(null);
+          notify.current(null, failure);
           stopStream();
           setPaused(true);
           return;

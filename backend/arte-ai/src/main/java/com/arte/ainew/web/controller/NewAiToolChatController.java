@@ -11,9 +11,9 @@ import com.arte.ainew.web.response.ToolChatRunStatusResponse;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
-import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -56,7 +56,7 @@ public class NewAiToolChatController {
     @PostMapping("/getRunStatus")
     public Mono<ResultContext<ToolChatRunStatusResponse>> status(Authentication authentication, @Valid @RequestBody ToolChatRequests.Query request, Locale locale) {
         return contexts.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
-                c -> queries.statusView(request.runId(), c)).map(r -> ResultContext.success(ToolChatRunStatusResponse.from(r.run(), r.cancellationRequested()), ResultCodeEnum.SUCCESS, locale));
+                c -> queries.statusView(request.runId(), c)).map(r -> ResultContext.success(ToolChatRunStatusResponse.from(r.run(), r.cancellationRequested(), r.thinkingSteps()), ResultCodeEnum.SUCCESS, locale));
     }
 
     public record Availability(boolean enabled) {

@@ -1,12 +1,17 @@
 package com.arte.ainew.application.control;
 
 import com.arte.ainew.application.auth.AdmissionAuthorization;
+import com.arte.ainew.application.tool.chat.ToolChatService;
 import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.control.ExecutionPolicies;
 import com.arte.ainew.pojo.budget.BudgetDefinition;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
 import com.arte.ainew.pojo.control.ChatConfigurationOptions;
+import com.arte.ainew.pojo.control.ConnectionDefinition;
+import com.arte.ainew.pojo.control.ResolvedBinding;
+import com.arte.ainew.pojo.generation.GenerationOptions;
+import com.arte.ainew.pojo.thinking.ThinkingContracts;
 import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
 import com.arte.ainew.spi.control.AiResourceEntitlementService;
 import com.arte.ainew.spi.control.BudgetDefinitionProvider;
@@ -29,6 +34,22 @@ public final class ChatConfigurationQueryService {
     private final PublishedAiCatalog published;
     private final BudgetDefinitionProvider definitions;
     private final AiExecutionPolicyProvider policies;
+    private Supplier<ToolChatService> tools = () -> null;
+
+    public ChatConfigurationQueryService toolChat(Supplier<ToolChatService> tools) {
+        this.tools = tools;
+        return this;
+    }
+
+    private ThinkingContracts.Capability thinking(ModelGateway gateway, ResolvedBinding model, ConnectionDefinition connection) {
+        var capability = gateway.thinking(model, connection);
+        if (capability == null) return null;
+        var service = tools.get();
+        boolean combined = service != null && capability.options().stream().filter(option -> !"off".equals(option.value()))
+                .anyMatch(option -> service.supportsThinking(model, connection, new GenerationOptions(1, null, null, List.of(), option.value())));
+        return new ThinkingContracts.Capability(capability.configurable(), capability.options(), capability.defaultValue(),
+                capability.visibility(), capability.streaming(), combined, capability.maxOutputTokens());
+    }
 
     public ChatConfigurationQueryService(NewAiProperties properties, AdmissionAuthorization authorization,
                                          AiResourceEntitlementService entitlements, PublishedAiCatalog published, BudgetDefinitionProvider definitions,
@@ -82,7 +103,7 @@ public final class ChatConfigurationQueryService {
                                         && modelGateway.supportsToolChat(binding, value.connection()),
                                         value.modelAccess() == null ? null : value.modelAccess().resource().resourceId(),
                                         value.modelAccess() == null ? null : value.modelAccess().definitionSource().name(),
-                                        modelGateway.thinking(binding, value.connection()));
+                                        thinking(modelGateway, binding, value.connection()));
                     })
                             .filter(option -> includeUnpreparedModels || !option.budgetRefs().isEmpty())
                             .collectList().map(ChatConfigurationOptions::new));

@@ -486,6 +486,12 @@
   margin-block-start: 8px;
 }
 
+.ainew-thinking-step + .ainew-thinking-step {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--ainew-border, #e5e7eb);
+}
+
 .ainew-model-actions {
   display: inline-flex;
   align-items: center;

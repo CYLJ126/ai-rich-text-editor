@@ -267,9 +267,25 @@ ID 随 Run 检查点原子提交。材料提交后进程中断时从原 Invocati
 工具可在成功结果中声明 `reuseUntil`。有效期缺失时，结果只作为原 Run
 中已完成操作的快照，无法证明外部状态仍然最新。声明时效的结果过期会阻止模型续传并保留原工具结果。首期组合接受可直接外发的结构化工具输出。受管来源和产物尚无版本复核路径，因此拒绝编入组合请求。
 
-受理前拒绝包含原 Run 之外的助手或工具消息的实际输入。开发环境可显式打开 `arte.ai-new-tool-chat.deepseek-thinking-enabled`
-。组合默认关闭，并要求精确路由、支持的思考参数及已配置的续传存储。本步沿用原 Run 步骤 JSON 和工具结果 JSON，无新增表字段。真实
-DeepSeek 多轮联调及两个会话入口的展示按第 4 步验收。
+受理前拒绝包含原 Run 之外的助手或工具消息的实际输入。本步沿用原 Run 步骤 JSON 和工具结果 JSON，无新增表字段。
+
+第 4 步由 ChatNew 和文章侧栏共用思考区域。Run 状态返回按顺序排列的已受理模型子调用 ID 和轮次。每个子调用沿用独立的思考快照与
+SSE，读取时复核原 Run、会话候选、固定模型步骤以及当前助手、资料和旧工具结果权限。页面在正文上方按轮次分组，等待审批或核对时保留内容，Run
+终态自动折叠，手动重开时重新授权补读。尚无思考片段且正文未到达时显示等待状态。展示读取与断线重试只观察原执行。
+
+在隔离执行环境中以真实 DeepSeek Chat Completions SSE 验收 `deepseek-flash` 和 `deepseek-v4-pro`
+。两种模型各完成两轮真实工具提议，审批测试提交确认后恢复原 Run，并在第三轮返回最终正文。工具为本地无副作用测试工具，数据库和结算均隔离。连接响应体上限为
+1 MiB，单次请求的 `max_tokens` 为 512。64 KiB SSE 响应体上限在 V4 Pro 验收中触发过限制。Chrome 使用实际 ChatNew 和文章页面组件及隔离
+HTTP 夹具，覆盖断线补读、审批暂停、正文预览、终态折叠、390px 侧栏和撤权清除。
+
+模型发现、预检和发送共同依赖显式开关、加密续传存储和精确 DeepSeek 路由。开发环境可按下例启用。密钥值通过环境注入。无新增表字段。
+
+```properties
+arte.ai-new-continuation.enabled=true
+arte.ai-new-continuation.active-key-id=v1
+arte.ai-new-continuation.keys.v1=${ARTE_AI_CONTINUATION_KEY_V1}
+arte.ai-new-tool-chat.deepseek-thinking-enabled=true
+```
 
 ## 9. 验收矩阵
 

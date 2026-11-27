@@ -633,9 +633,7 @@ public final class GenerationDispatcher {
         }
 
         Mono<GenerationSignal> consume(GatewayCall<GenerationRequest> call) {
-            if (thinkingSnapshots != null && prepared.request().input().options().thinkingEffort() != null
-                    && initial.conversation() != null && prepared.tools() == null
-                    && prepared.request().context().parentExecutionId() == null) {
+            if (thinkingSnapshots != null && initial.thinkingEnabled()) {
                 thinking = new ThinkingCapture(message.invocationId(), claimed.attemptId());
             }
             var gatewayTerminal = new AtomicBoolean();

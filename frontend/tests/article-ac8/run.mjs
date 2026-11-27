@@ -404,6 +404,40 @@ try {
   assert.equal(state.aiSubmits, 1);
   assert.deepEqual(pageErrors, []);
   checks.push('thinking-shared-in-article-390px');
+
+  state.runThinkingScenario = true;
+  state.runThinkingStage = 0;
+  await call('Emulation.setDeviceMetricsOverride', {width: 1365, height: 900, deviceScaleFactor: 1, mobile: false});
+  await navigate(chatUrl);
+  const runThought = text => evaluate(`document.querySelector('.ainew-tool-chat .ainew-thinking')?.innerText.includes(${JSON.stringify(text)}) ?? false`);
+  const runExpanded = () => evaluate(`document.querySelector('.ainew-tool-chat .ainew-thinking-toggle')?.getAttribute('aria-expanded')`);
+  await until('ChatNew 无思考片段时显示等待', () => runThought('正在等待模型输出'));
+  state.runThinkingStage = 1;
+  await until('Run 思考断线补读', async () => state.runThinkingDropped && state.runThinkingReads > 0 && await runThought('第一轮工具前的思考。'));
+  state.runThinkingStage = 2;
+  await until('Run 审批暂停保留思考', async () => await has('等待人工确认／审批') && await runExpanded() === 'true' && await runThought('第一轮工具前的思考。'));
+  state.runThinkingStage = 3;
+  await until('Run 第二轮与正文预览并存', async () => await runThought('第二轮生成前的思考。') && await has('工具 Run 正文预览。'));
+  state.runThinkingStage = 4;
+  await until('Run 终态自动折叠', async () => await runExpanded() === 'false' && await has('工具 Run 最终正文。'));
+  checks.push('chatnew-run-thinking-reconnect-approval-terminal');
+
+  await call('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
+  await navigate(url + '/?articleId=article-r1-demo&aiConversation=conversation-r1');
+  await until('文章侧栏读取 Run 终态', async () => await hasArticleComposer() && await runExpanded() === 'false');
+  await evaluate(`document.querySelector('.article-ai-sidebar .ainew-tool-chat .ainew-thinking-toggle').click()`);
+  await until('文章侧栏展开两轮原始展示快照', async () => await runThought('第一轮工具前的思考。') && await runThought('第二轮生成前的思考。'));
+  assert.equal(await evaluate(`(() => {
+    const region = document.querySelector('.article-ai-sidebar .ainew-thinking-body');
+    return region.getBoundingClientRect().right <= innerWidth && region.tabIndex === 0;
+  })()`), true);
+  state.thinkingDenied = true;
+  await evaluate(`window.dispatchEvent(new Event('focus'))`);
+  await until('文章侧栏按当前权限清除 Run 各轮思考', async () => !await runThought('第一轮工具前的思考。') && !await runThought('第二轮生成前的思考。'));
+  assert.equal(await has('工具 Run 最终正文。'), true);
+  assert.equal(state.aiSubmits, 1);
+  assert.deepEqual(pageErrors, []);
+  checks.push('article-run-thinking-390px-history-and-revocation');
   const report = {
     scope: 'Chrome / production ArticleWritingEntry, ArticleWritingPage, Tiptap and ChatNew / synthetic HTTP',
     revision: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),

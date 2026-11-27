@@ -150,6 +150,10 @@ Run 在检查点事务中绑定续传引用和稳定工具子执行
 ID，派发前再次核验材料及审批期限。内部捕获信号在输出持久化和广播前过滤，公开结果和展示事件继续只承载各自获准的数据。恢复流程沿用原工具结果、核对操作和结算事实，组合开放条件见思考内容设计第
 8.5 节。
 
+启用思考的 Run 通过 `getRunStatus.thinkingSteps` 返回按轮次排序的 `invocationId` 与 `roundIndex`。未受理的模型计划不进入该列表。
+`getInvocationThinking` 和 `watchInvocationThinking` 对每个子调用核对实际模型步骤、父 Run、会话候选和当前来源授权，再返回当前
+Attempt 的展示快照。Run 与各子调用各自保有原游标，续传材料只在供应商协议链路内获取。
+
 ConnectionDefinition 首批覆盖 HTTP(S) 配置，使用 SecretRef。结构合法不等于出口安全，发送时仍检查目标、重定向、停用及凭据权限。ResolvedBinding.rate 缺失表示费率尚未解析，不能据此宣称免费；当前固定受理实现要求绑定能解析已登记费率。受管进程、MCP 会话及协议恢复矩阵后续扩展专用契约。
 
 ## 4. 查询与字节存储

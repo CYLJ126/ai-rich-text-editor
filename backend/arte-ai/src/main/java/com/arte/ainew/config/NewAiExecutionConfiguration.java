@@ -159,10 +159,11 @@ public class NewAiExecutionConfiguration {
                                  ObjectProvider<ConversationContentVisibility> visibility,
                                  ExecutionReadStore reads,
                                  ThinkingSnapshotStore thinking,
-                                 ObjectProvider<AssistantContextAccess> assistants, ConversationStateStore conversations) {
+                                 ObjectProvider<AssistantContextAccess> assistants, ConversationStateStore conversations,
+                                 ObjectProvider<ToolChatRunStore> runs) {
         return new DefaultExecutionEventService(authorization, lookups, events, results, notifier, clock,
                 budgetStatus, liveText, visibility.getIfAvailable(), reads, snapshots)
-                .thinkingSnapshots(thinking, assistants.getIfAvailable(), conversations);
+                .thinkingSnapshots(thinking, assistants.getIfAvailable(), conversations).thinkingRuns(runs.getIfAvailable());
     }
 
     @Bean(name = "newAiWorkerScheduler", destroyMethod = "dispose")

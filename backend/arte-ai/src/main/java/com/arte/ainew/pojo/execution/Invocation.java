@@ -111,8 +111,9 @@ public record Invocation(InvocationRequest<? extends CapabilityInput> request, S
      * 本轮普通聊天在受理时固定了思考强度。
      */
     public boolean thinkingEnabled() {
-        return conversation != null && request.context().parentExecutionId() == null
-                && request.input() instanceof GenerationRequest generation && generation.options().thinkingEffort() != null;
+        return request.input() instanceof GenerationRequest generation && generation.options().thinkingEffort() != null
+                && (request.context().parentExecutionId() == null ? conversation != null && generation.tools().isEmpty()
+                : conversation == null && !generation.tools().isEmpty());
     }
 
     /**

@@ -125,6 +125,36 @@ export async function startArticleFixture() {
     invocationId, attemptId, terminal: state.thinkingStage >= 3,
     state: state.thinkingStage >= 3 ? 'COMPLETE' : state.thinkingStage ? 'STREAMING' : 'WAITING',
   });
+  const runId = 'thinking-run';
+  const modelIds = ['run-model-0', 'run-model-1'];
+  const runThoughts = ['第一轮工具前的思考。', '第二轮生成前的思考。'];
+  const runStatus = () => {
+    const stage = state.runThinkingStage;
+    const terminal = stage === 4;
+    const approval = stage === 2;
+    const roundIndex = stage >= 3 ? 1 : 0;
+    return {
+      runId, version: stage, state: terminal ? 'SUCCEEDED' : approval ? 'WAITING_APPROVAL' : 'RUNNING',
+      checkpoint: {
+        roundIndex, phase: terminal ? 'FINISHED' : approval ? 'WAITING_APPROVAL' : 'WAITING_MODEL',
+        children: terminal ? [] : approval ? ['approval-child'] : [modelIds[roundIndex]]
+      },
+      modelSteps: roundIndex + 1, toolSteps: stage >= 2 ? 1 : 0, resultAvailable: terminal,
+      cancellationRequested: false, error: null, acceptedAt: at, updatedAt: at,
+      thinkingSteps: modelIds.slice(0, roundIndex + 1).map((invocationId, roundIndex) => ({invocationId, roundIndex})),
+    };
+  };
+  const runThinking = id => {
+    const round = modelIds.indexOf(id);
+    const terminal = state.runThinkingStage >= (round === 0 ? 2 : 4);
+    const available = state.runThinkingStage >= (round === 0 ? 1 : 3);
+    const view = {
+      invocationId: id, attemptId: id + '-attempt', terminal,
+      state: !available ? 'WAITING' : terminal ? 'COMPLETE' : 'STREAMING'
+    };
+    const block = {blockId: id + '-block', blockIndex: 0, kind: 'TEXT', text: runThoughts[round]};
+    return {view, block, available};
+  };
   const history = Array.from({length: 20}, (_, index) => ({
     turnId: `turn-${index}`, conversationId: conversation.conversationId, sequence: index + 1,
     parentTurnId: null, supersedesTurnId: null,
@@ -338,7 +368,11 @@ export async function startArticleFixture() {
               return send(envelope({
                 conversationId: conversation.conversationId,
                 version: 1,
-                activeExecution: state.thinkingStage < 3 && state.thinkingReceipt ? {
+                activeExecution: state.runThinkingScenario ? state.runThinkingStage < 4 ? {
+                    kind: 'RUN',
+                    executionId: runId
+                  } : null
+                  : state.thinkingStage < 3 && state.thinkingReceipt ? {
                   kind: 'INVOCATION',
                   executionId: invocationId
                 } : null,
@@ -351,7 +385,13 @@ export async function startArticleFixture() {
               }));
             case '/arte/ai-new/conversation/queryTurnsOfConversation':
               return send({
-                ...envelope(null), records: state.thinkingReceipt
+                ...envelope(null), records: state.runThinkingScenario
+                  ? [...history.slice(0, -1), {
+                    ...history.at(-1),
+                    candidates: [{kind: 'TOOL_CHAT_RUN', executionId: runId}],
+                    selectedCandidate: state.runThinkingStage === 4 ? {kind: 'TOOL_CHAT_RUN', executionId: runId} : null
+                  }]
+                  : state.thinkingReceipt
                   ? [...history.slice(0, -1), {
                     ...history.at(-1),
                     invocationIds: [invocationId],
@@ -410,8 +450,43 @@ export async function startArticleFixture() {
               }))));
             case '/arte/ai-new/invocation/getInvocationResult':
               return send(envelope(result));
+            case '/arte/ai-new/tool-chat/getRunStatus':
+              return body.runId === runId ? send(envelope(runStatus())) : send(failure('Run 不可读'), 404);
+            case '/arte/ai-new/tool-chat/getRunBudget':
+              return send(envelope([]));
+            case '/arte/ai-new/tool-chat/replayRunEvents': {
+              const current = runStatus();
+              return send(envelope(Array.from({length: current.version + 1 - body.afterSequence}, (_, index) => ({
+                runId,
+                sequence: body.afterSequence + index + 1,
+                state: current.state,
+                checkpoint: current.checkpoint,
+                occurredAt: at,
+              }))));
+            }
+            case '/arte/ai-new/tool-chat/getRunResult':
+              return send(envelope({
+                runId, finalInvocationId: modelIds[1], result: {
+                  ...result.result, value: {
+                    ...result.result.value,
+                    outputs: [{...result.result.value.outputs[0], content: [{text: '工具 Run 最终正文。'}]}],
+                  }
+                }
+              }));
             case '/arte/ai-new/invocation/getInvocationThinking':
               if (state.thinkingDenied) return send(failure('无权读取思考'), 403);
+              if (modelIds.includes(body.invocationId)) {
+                const {view, block, available} = runThinking(body.invocationId);
+                state.runThinkingReads = (state.runThinkingReads ?? 0) + 1;
+                return send(envelope({
+                  ...view,
+                  snapshot: available ? {
+                    executionId: view.invocationId,
+                    attemptId: view.attemptId,
+                    blocks: [block]
+                  } : null
+                }));
+              }
               state.thinkingReads = (state.thinkingReads ?? 0) + 1;
               return send(envelope({
                 ...thinkingView(), snapshot: state.thinkingStage ? {
@@ -423,6 +498,44 @@ export async function startArticleFixture() {
             case '/arte/ai-new/invocation/watchInvocation':
             case '/arte/ai-new/invocation/watchInvocationThinking': {
               const thinking = path.endsWith('watchInvocationThinking');
+              if (modelIds.includes(body.invocationId)) {
+                res.setHeader('Content-Type', 'text/event-stream');
+                const frame = (event, payload) => res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+                let emitted = false;
+                const initial = runThinking(body.invocationId).view;
+                if (thinking) frame('thinking-state', {...initial, terminal: false, reset: true});
+                const timer = setInterval(() => {
+                  const {view, block, available} = runThinking(body.invocationId);
+                  if (!emitted && available) {
+                    emitted = true;
+                    if (thinking) {
+                      frame('thinking-delta', {
+                        ...block,
+                        executionId: view.invocationId,
+                        attemptId: view.attemptId,
+                        offset: 0
+                      });
+                      if (body.invocationId === modelIds[0] && !state.runThinkingDropped) {
+                        state.runThinkingDropped = true;
+                        return res.end();
+                      }
+                    } else if (body.invocationId === modelIds[1]) {
+                      frame('text-delta', {
+                        executionId: view.invocationId,
+                        attemptId: view.attemptId,
+                        offset: 0,
+                        text: '工具 Run 正文预览。'
+                      });
+                    }
+                  }
+                  if (view.terminal) {
+                    if (thinking) frame('thinking-state', {...view, reset: false});
+                    res.end();
+                  }
+                }, 80);
+                res.once('close', () => clearInterval(timer));
+                return;
+              }
               const connection = thinking ? (state.thinkingConnections = (state.thinkingConnections ?? 0) + 1) : 0;
               res.writeHead(200, {'Content-Type': 'text/event-stream'});
               res.write(': connected\n\n');

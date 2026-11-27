@@ -37,6 +37,7 @@ export interface ToolChatStatus {
   error: ExecutionError | null;
   acceptedAt: string;
   updatedAt: string;
+  thinkingSteps?: { invocationId: string; roundIndex: number }[];
 }
 
 export interface RunBudget {

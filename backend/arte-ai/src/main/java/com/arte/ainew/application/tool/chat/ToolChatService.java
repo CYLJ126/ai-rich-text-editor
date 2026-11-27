@@ -10,6 +10,7 @@ import com.arte.ainew.common.execution.ExecutionContext;
 import com.arte.ainew.common.execution.ExecutionOwners;
 import com.arte.ainew.config.NewAiProperties;
 import com.arte.ainew.infrastructure.control.ExecutionPolicies;
+import com.arte.ainew.pojo.context.ChatLineage;
 import com.arte.ainew.pojo.context.ContextBudget;
 import com.arte.ainew.pojo.context.ContextRequest;
 import com.arte.ainew.pojo.control.CapabilityDescriptor;
@@ -162,8 +163,11 @@ public final class ToolChatService {
                     if (input.generation().thinkingEffort() != null && snapshot.messages().stream().anyMatch(message ->
                             message.role() == ChatMessage.Role.ASSISTANT || message.role() == ChatMessage.Role.TOOL))
                         throw new AdmissionException(ResultCodeEnum.AI_CONTEXT_SELECTION_NOT_SUPPORTED);
+                    var lineage = snapshot.lineage();
+                    if (input.generation().thinkingEffort() != null && lineage == null && snapshot.sources().isEmpty())
+                        lineage = new ChatLineage(List.of(), 0, false, List.of());
                     var fixedInput = ToolChatInputs.snapshot(snapshot.snapshotId(), snapshot, snapshot.messages(), set, snapshot.createdAt(),
-                            ExecutionPolicies.legacy(policy.intersect(ExecutionPolicies.from(properties.limits()))));
+                            ExecutionPolicies.legacy(policy.intersect(ExecutionPolicies.from(properties.limits()))), lineage);
                     var deadline = current.deadline().isBefore(received.plus(input.limits().timeout()))
                             ? current.deadline() : received.plus(input.limits().timeout());
                     if (snapshot.expiresAt().isBefore(deadline)) deadline = snapshot.expiresAt();
