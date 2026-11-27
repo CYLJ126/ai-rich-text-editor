@@ -10,7 +10,6 @@ import {
   Flex,
   Input,
   Modal,
-  Popover,
   Select,
   Spin,
   Tag,
@@ -67,6 +66,7 @@ import {useToolChatCommand} from './useToolChatCommand';
 import {
   ChatCommandFeedback,
   ChatComposer,
+  ChatHistorySelector,
   ChatMaterials,
   type ChatPanelOptions,
   ChatPreflightDetails,
@@ -79,6 +79,7 @@ import {type ChatResultEvidence} from '@/services/arte-ai/chatCommands';
 import {useChatComposerDraft} from './chatComposerDraft';
 import ChatResultActions from './ChatResultActions';
 import {ThinkingControl} from './ThinkingControls';
+import ChatExamples from './ChatExamples';
 import {ThinkingPanel} from './ThinkingPanel';
 
 const messageText = (message: ChatMessage) => message.content.map(part => 'text' in part ? part.text : `[${part.modality}]`).join('\n');
@@ -980,15 +981,14 @@ export default function BusinessChatPanel({
                   beforeInput={publicSend &&
                     <ChatMaterials state={draftState} picker={presentation?.renderMaterialPicker}
                                    disabled={!writable}/>}
-                  exampleAction={!!assistantExamples?.length && !assistantUnavailable && writable &&
-                    <Popover trigger="click" placement="topLeft"
-                             content={<Flex vertical gap={6} aria-label="助手示例问题">
-                               {assistantExamples.map((example, index) => <Button key={index} size="small"
-                                                                                  title={example}
-                                                                                  disabled={!!draft.trim() || pending || chat.activeIds.length > 0}
-                                                                                  onClick={() => changeDraft(example)}>填入示例 {index + 1}</Button>)}
-                             </Flex>}><Button className="ainew-composer-control" size="small" color="default"
-                                              variant="outlined">示例问题</Button></Popover>}
+                  historyControl={publicSend && <ChatHistorySelector state={draftState} disabled={!writable}/>}
+                  exampleAction={writable &&
+                    <ChatExamples assistantExamples={assistantUnavailable ? undefined : assistantExamples}
+                                  disabled={!!draft.trim() || pending || chat.activeIds.length > 0}
+                                  onSelect={value => {
+                                    changeDraft(value);
+                                    requestAnimationFrame(() => composer.current?.focus({cursor: 'end'}));
+                                  }}/>}
                   statusDetails={<>
                     {command.available && <ChatCommandFeedback command={command} writable={writable}
                                                                eligibleToContinue={publicSend || originalPublicSend}

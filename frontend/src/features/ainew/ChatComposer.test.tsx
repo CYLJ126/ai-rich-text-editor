@@ -1,7 +1,7 @@
 import React from 'react';
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
-import {ChatComposer, TurnSelectors} from './ChatComposer';
+import {ChatComposer, ChatHistorySelector, ChatMaterials, TurnSelectors} from './ChatComposer';
 
 afterEach(() => {
   cleanup();
@@ -82,6 +82,78 @@ it('highlights only assistant and tool selections that actually resolve to a val
   }}/>);
   expect(assistant()).not.toHaveClass('ainew-composer-choice');
   expect(tools()).not.toHaveClass('ainew-tool-selector-active');
+});
+
+it('keeps non-default history visible in the lower toolbar when the composer narrows', () => {
+  const observers: { callback: ResizeObserverCallback; targets: Element[] }[] = [];
+  vi.stubGlobal('ResizeObserver', class {
+    entry: { callback: ResizeObserverCallback; targets: Element[] };
+
+    constructor(callback: ResizeObserverCallback) {
+      this.entry = {callback, targets: []};
+      observers.push(this.entry);
+    }
+
+    observe(target: Element) {
+      this.entry.targets.push(target);
+    }
+
+    unobserve() {
+    }
+
+    disconnect() {
+    }
+  });
+  const state = {
+    draft: {historyMode: 'NONE', rewriteSource: undefined},
+    patch: vi.fn()
+  } as unknown as React.ComponentProps<typeof ChatHistorySelector>['state'];
+  const view = render(<ChatComposer inputRef={null} value="" onChange={vi.fn()} blocked={false} busy={false}
+                                    reason="" onSend={vi.fn()} scrollActions
+                                    historyControl={<ChatHistorySelector state={state} disabled={false}/>}
+                                    compactPrimary={<button>助手</button>} modelControl={<button>模型</button>}/>);
+  const composer = view.container.querySelector('.ainew-composer')!;
+  const observer = observers.find(item => item.targets.includes(composer));
+  expect(observer).toBeDefined();
+  act(() => observer!.callback([{contentRect: {width: 320}} as ResizeObserverEntry], {} as ResizeObserver));
+  const history = screen.getByRole('combobox', {name: '历史资料使用方式'});
+  expect(history.closest('.ainew-compose-actions')).not.toBeNull();
+  expect(history.closest('.ainew-history-control')).toHaveClass('is-nondefault');
+  expect(screen.getByText('不使用历史')).toBeInTheDocument();
+  expect(screen.queryByRole('button', {name: '助手'})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '更多配置'}));
+  expect(screen.getByRole('button', {name: '助手'})).toBeInTheDocument();
+  expect(screen.getByRole('combobox', {name: '历史资料使用方式'})).toBeInTheDocument();
+});
+
+it('does not reserve an upper content row when no material is selected', () => {
+  const state = {
+    draft: {materials: [], rewriteSource: undefined},
+    patch: vi.fn()
+  } as unknown as React.ComponentProps<typeof ChatMaterials>['state'];
+  const picker: React.ComponentProps<typeof ChatMaterials>['picker'] = ({children}) => <>{children}
+    <button>添加资料</button>
+  </>;
+  const view = render(<ChatMaterials state={state} disabled={false} picker={picker}/>);
+  expect(view.container.querySelector('.ainew-materials')).toHaveClass('is-empty');
+  expect(screen.getByRole('button', {name: '添加资料'})).toBeInTheDocument();
+  const material = {label: '文章', selection: {resourceType: 'article' as const, resourceId: 'a', version: '1'}};
+  view.rerender(<ChatMaterials state={{...state, draft: {...state.draft, materials: [material]}}} disabled={false}
+                               picker={picker}/>);
+  expect(view.container.querySelector('.ainew-materials')).not.toHaveClass('is-empty');
+  expect(screen.getByRole('button', {name: '移除资料：文章'})).toBeInTheDocument();
+});
+
+it('keeps the existing history-mode choices when using the lower selector', async () => {
+  const patch = vi.fn();
+  const state = {
+    draft: {historyMode: 'DEFAULT', rewriteSource: undefined},
+    patch
+  } as unknown as React.ComponentProps<typeof ChatHistorySelector>['state'];
+  render(<ChatHistorySelector state={state} disabled={false}/>);
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '历史资料使用方式'}));
+  fireEvent.click(await screen.findByText('排除含受管资料的历史'));
+  expect(patch).toHaveBeenCalledWith({historyMode: 'EXCLUDE_MANAGED'});
 });
 
 it('selects an assistant and multiple tools through one control per type', async () => {

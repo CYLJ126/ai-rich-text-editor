@@ -124,6 +124,7 @@ export function ChatComposer({
                                hasStatusDetails = false,
                                statusAction,
                                exampleAction,
+                               historyControl,
                                controls,
                                compactControls,
                                compactPrimary,
@@ -147,6 +148,7 @@ export function ChatComposer({
   hasStatusDetails?: boolean;
   statusAction?: React.ReactNode;
   exampleAction?: React.ReactNode;
+  historyControl?: React.ReactNode;
   controls?: React.ReactNode;
   compactControls?: React.ReactNode;
   compactPrimary?: React.ReactNode;
@@ -162,13 +164,18 @@ export function ChatComposer({
   const textAreaContainer = useRef<HTMLDivElement>(null);
   const statusContainer = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(scrollActions);
+  const [composerWidth, setComposerWidth] = useState<number>();
   const [maxInputHeight, setMaxInputHeight] = useState<number>();
   const [statusOpen, setStatusOpen] = useState(false);
   const statusDetailsId = React.useId();
   useEffect(() => {
     const node = container.current;
     if (!node || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(entries => setCompact(entries[0].contentRect.width < 700));
+    const observer = new ResizeObserver(entries => {
+      const width = entries[0].contentRect.width;
+      setComposerWidth(width);
+      setCompact(width < 700);
+    });
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
@@ -191,6 +198,8 @@ export function ChatComposer({
     return () => observer.disconnect();
   }, []);
   const messages = [...new Set([reason, ...statusItems].filter(Boolean))];
+  const tight = compact && composerWidth !== undefined && composerWidth < 520;
+  const hideExample = tight && composerWidth !== undefined && composerWidth < 280;
   const expandable = messages.length > 1 || hasStatusDetails;
   useEffect(() => {
     if (!messages.length || !expandable) setStatusOpen(false);
@@ -246,12 +255,13 @@ export function ChatComposer({
                 disabled={blocked || !value.trim()} onClick={onSend}>Enter ↵</Button>}</div>}
     </div>
     <Flex align="center" gap={8} className="ainew-compose-actions">
-      {exampleAction}
+      {!hideExample && exampleAction}
+      {historyControl}
       {compact ? <>
-        <div className="ainew-compact-primary">{compactPrimary}</div>
-        <div className="ainew-compact-model">{modelControl}</div>
+        {!tight && <div className="ainew-compact-primary">{compactPrimary}</div>}
+        {!tight && <div className="ainew-compact-model">{modelControl}</div>}
         <Popover trigger="click" placement="topLeft" content={<Flex vertical gap={8}
-                                                                    className="ainew-compose-overflow">{compactControls ?? controls}{modelActions}</Flex>}>
+                                                                    className="ainew-compose-overflow">{hideExample && exampleAction}{tight && <>{compactPrimary}{modelControl}</>}{compactControls ?? controls}{modelActions}</Flex>}>
           <Button aria-label={overflowActive ? '更多配置，有已启用的配置' : '更多配置'} shape="circle" size="small"
                   color="default" variant="outlined"
                   className={`ainew-composer-control${overflowActive ? ' ainew-overflow-active' : ''}`}
@@ -376,7 +386,7 @@ export function ChatMaterials({state, picker, disabled}: {
   const [capacity, setCapacity] = useState(1);
   useEffect(() => {
     if (!rowRef.current || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => setCapacity(entry.contentRect.width < 500 ? 1 : Math.max(0, Math.floor((entry.contentRect.width - 270) / 180))));
+    const observer = new ResizeObserver(([entry]) => setCapacity(entry.contentRect.width < 500 ? 1 : Math.max(0, Math.floor((entry.contentRect.width - 80) / 180))));
     observer.observe(rowRef.current);
     return () => observer.disconnect();
   }, []);
@@ -388,10 +398,6 @@ export function ChatMaterials({state, picker, disabled}: {
                                                                                 aria-label={`移除资料：${material.label}`}
                                                                                 onClick={() => patch({materials: draft.materials.filter((_, i) => i !== index)})}>{material.label} ×</Button>;
   const controls = <>
-    <Select className="ainew-composer-select" size="small" variant="outlined" suffixIcon={null}
-            aria-label="历史资料使用方式" value={draft.historyMode} options={historyOptions}
-            popupMatchSelectWidth={220}
-            disabled={disabled || !!draft.rewriteSource} onChange={historyMode => patch({historyMode})}/>
     {draft.materials.slice(0, capacity).map(materialButton)}
     {draft.materials.length > capacity &&
       <Popover trigger="click" content={<Flex vertical gap={6}>{draft.materials.map(materialButton)}</Flex>}>
@@ -405,12 +411,32 @@ export function ChatMaterials({state, picker, disabled}: {
       assistant: {mode: 'INHERIT', values: []},
     })}>移除历史回答来源</Button>}
   </>;
-  return <div ref={rowRef} className="ainew-materials">{picker ? picker({
+  const hasMaterials = draft.materials.length > 0 || !!draft.rewriteSource;
+  if (!hasMaterials && !picker) return null;
+  return <div ref={rowRef} className={`ainew-materials${hasMaterials ? '' : ' is-empty'}`}>{picker ? picker({
     materials: draft.materials,
     onChange: materials => patch({materials, rewriteSource: undefined}),
     disabled,
     children: controls,
   }) : controls}</div>;
+}
+
+export function ChatHistorySelector({state, disabled}: {
+  state: ReturnType<typeof useChatComposerDraft>;
+  disabled: boolean;
+}) {
+  const {draft, patch} = state;
+  const nonDefault = draft.historyMode !== 'DEFAULT';
+  const label = draft.historyMode === 'DEFAULT' ? '使用会话历史' :
+    draft.historyMode === 'NONE' ? '不使用历史' : '排除受管资料历史';
+  const fullLabel = historyOptions.find(option => option.value === draft.historyMode)?.label ?? label;
+  return <div className={`ainew-history-control${nonDefault ? ' is-nondefault' : ''}`}>
+    <Select className={`ainew-composer-select${nonDefault ? ' ainew-history-modified' : ''}`} size="small"
+            variant="outlined" suffixIcon={null} aria-label="历史资料使用方式" aria-description={fullLabel}
+            value={draft.historyMode} options={historyOptions} popupMatchSelectWidth={220}
+            labelRender={() => <span title={fullLabel}>{label}</span>}
+            disabled={disabled || !!draft.rewriteSource} onChange={historyMode => patch({historyMode})}/>
+  </div>;
 }
 
 export function ChatCommandFeedback({

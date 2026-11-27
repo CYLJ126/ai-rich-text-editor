@@ -122,12 +122,13 @@ it('确认选用传出目录的固定引用，停用时聊天仍可读且屏蔽�
                                                             assistantUnavailable={unavailable}/>;
   const view = render(chat(false));
   fireEvent.click(screen.getByRole('button', {name: '示例问题'}));
-  fireEvent.click(await screen.findByRole('button', {name: '填入示例 1'}));
+  fireEvent.click(await screen.findByRole('button', {name: example}));
   expect((screen.getByRole('textbox', {name: '输入问题'}) as HTMLTextAreaElement).value).toBe(example);
   expect(screen.queryByRole('button', {name: '工具设置'})).toBeNull();
   expect(vi.mocked(request).mock.calls.some(([url]) => String(url).endsWith('/turnsForChat'))).toBe(false);
   view.rerender(chat(true));
-  await waitFor(() => expect(screen.queryByRole('button', {name: '填入示例 1'})).toBeNull());
+  fireEvent.click(screen.getByRole('button', {name: '示例问题'}));
+  await waitFor(() => expect(screen.queryByRole('button', {name: example})).toBeNull());
   expect((screen.getByRole('button', {name: '发送'}) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByRole('region', {name: '聊天内容'})).toBeTruthy();
 });
