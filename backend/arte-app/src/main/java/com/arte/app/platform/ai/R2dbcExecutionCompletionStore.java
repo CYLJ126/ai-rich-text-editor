@@ -44,6 +44,7 @@ import static com.arte.ainew.serialization.CanonicalJson.key;
 @Primary
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
 public final class R2dbcExecutionCompletionStore implements ExecutionCompletionStore {
+
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final ExecutionRecordCodec codec;
