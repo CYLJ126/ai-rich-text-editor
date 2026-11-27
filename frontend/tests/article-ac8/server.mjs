@@ -75,6 +75,56 @@ export async function startArticleFixture() {
     executionState: 'PENDING'
   };
   const directoryPage = records => ({records, nextCursor: null, hasMore: false, total: records.length});
+  const model = {
+    displayName: 'DeepSeek Flash', binding: {type: 'binding', id: 'deepseek', version: 'v1'},
+    capability: {type: 'capability', id: 'text', version: 'v1'}, contextWindowTokens: 16384, budgetRefs: ['budget'],
+    limits: {
+      maxInputTokens: 8192,
+      maxOutputTokens: 4096,
+      maxInputBytes: 65536,
+      maxOutputBytes: 65536,
+      maxTimeoutSeconds: 120
+    },
+    defaults: {maxInputTokens: 4096, maxOutputTokens: 512, timeoutSeconds: 60},
+    thinking: {
+      configurable: true, options: [{value: 'off', label: '关闭'}, {value: 'low', label: '低'},
+        {value: 'high', label: '高'}, {value: 'max', label: '最高'}],
+      defaultValue: 'off', visibility: 'TEXT', streaming: true, tools: false, maxOutputTokens: 4096,
+    }
+  };
+  const invocationId = 'thinking-invocation';
+  const attemptId = 'thinking-attempt';
+  const thought = '独立思考😀。';
+  const answer = '独立正文已生成。';
+  const status = () => ({
+    invocationId, kind: 'GENERATION', conversation: {conversationId: conversation.conversationId, turnId: 'turn-19'},
+    blocksConversation: state.thinkingStage < 3,
+    state: state.thinkingStage < 3 ? 'RUNNING' : 'SUCCEEDED',
+    version: state.thinkingStage < 3 ? 1 : 2, activeAttemptId: attemptId, thinkingEnabled: true,
+    budgetState: state.thinkingStage < 3 ? 'RESERVED' : 'SETTLED',
+    resultAvailable: state.thinkingStage >= 3, acceptedAt: at, updatedAt: at,
+  });
+  const result = {
+    kind: 'GENERATION', invocationId, result: {
+      id: 'think-result', value: {
+        complete: true,
+        model: {providerId: 'deepseek', modelId: 'deepseek-flash', revision: null},
+        finishReason: 'STOP',
+        outputs: [{
+          messageId: 'think-answer',
+          role: 'ASSISTANT',
+          content: [{text: answer}],
+          toolCalls: [],
+          toolCallId: null
+        }],
+        usage: {inputTokens: 10, outputTokens: 20}
+      }
+    }
+  };
+  const thinkingView = () => ({
+    invocationId, attemptId, terminal: state.thinkingStage >= 3,
+    state: state.thinkingStage >= 3 ? 'COMPLETE' : state.thinkingStage ? 'STREAMING' : 'WAITING',
+  });
   const history = Array.from({length: 20}, (_, index) => ({
     turnId: `turn-${index}`, conversationId: conversation.conversationId, sequence: index + 1,
     parentTurnId: null, supersedesTurnId: null,
@@ -132,7 +182,7 @@ export async function startArticleFixture() {
         '@umijs/max': resolve(directory, 'umi.ts')
       }
     },
-    server: {host: '127.0.0.1', port: 0, fs: {allow: [frontend]}},
+    server: {host: '127.0.0.1', port: 0, hmr: false, fs: {allow: [frontend]}},
     plugins: [{
       name: 'article-ac8-fixture',
       enforce: 'pre',
@@ -288,7 +338,10 @@ export async function startArticleFixture() {
               return send(envelope({
                 conversationId: conversation.conversationId,
                 version: 1,
-                activeExecution: null,
+                activeExecution: state.thinkingStage < 3 && state.thinkingReceipt ? {
+                  kind: 'INVOCATION',
+                  executionId: invocationId
+                } : null,
                 observedAt: at
               }));
             case '/arte/ai-new/conversation/queryConversationWindow':
@@ -297,13 +350,116 @@ export async function startArticleFixture() {
                 anchorConversationId: null, anchorFallback: false
               }));
             case '/arte/ai-new/conversation/queryTurnsOfConversation':
-              return send({...envelope(null), records: history, current: 1, size: 20, total: history.length});
+              return send({
+                ...envelope(null), records: state.thinkingReceipt
+                  ? [...history.slice(0, -1), {
+                    ...history.at(-1),
+                    invocationIds: [invocationId],
+                    selectedInvocationId: invocationId
+                  }]
+                  : history, current: 1, size: 20, total: history.length
+              });
             case '/arte/ai-new/chat/commands/defaults/get':
               return send(envelope({version: 0, settings: {assistant: null, tools: []}}));
             case '/arte/ai-new/chat/commands/recent':
               return send(envelope([]));
             case '/arte/ai-new/chat/commands/confirmation/get':
               return send(envelope(null));
+            case '/arte/ai-new/chat/commands/preflight':
+              state.preflightEffort = body.intent.generation.thinkingEffort;
+              return send(envelope({
+                confirmation: 'fixture-ticket',
+                effective: {assistant: null, tools: []},
+                kind: 'INVOCATION',
+                fees: [],
+                accountRefs: [],
+                inputTokens: 10,
+                maxInputTokens: 4096,
+                maxOutputTokens: 512,
+                historyTurnIds: [],
+                canRemember: false,
+                canReuse: false,
+                materials: null,
+                expiresAt: new Date(Date.now() + 60000).toISOString()
+              }));
+            case '/arte/ai-new/chat/commands/send':
+              state.aiSubmits++;
+              state.sentEffort = body.intent.generation.thinkingEffort;
+              state.thinkingReceipt = {
+                operationKey: req.headers['idempotency-key'],
+                conversationId: conversation.conversationId,
+                state: 'ACCEPTED',
+                kind: 'INVOCATION',
+                deadline: at,
+                acceptedAt: at,
+                turnId: 'turn-19',
+                executionId: invocationId
+              };
+              return send(envelope(state.thinkingReceipt));
+            case '/arte/ai-new/chat/commands/status':
+              return send(envelope(body.operationKey === state.thinkingReceipt?.operationKey ? state.thinkingReceipt : null));
+            case '/arte/ai-new/budget/getBudget':
+              return send(envelope({
+                budgetRef: 'budget', currency: 'CNY', limit: '10', held: '0', charged: '0', available: '10', version: 1,
+                accountRef: {type: 'budget-account', resourceId: 'budget', tenantId: scope.tenantId},
+                reconciliationHandling: {status: 'UNASSIGNED', responsible: null}
+              }));
+            case '/arte/ai-new/invocation/getInvocationSnapshots':
+              return send(envelope(body.invocationIds.map(id => ({
+                invocationId: id, status: status(), result: state.thinkingStage >= 3 ? result : null, missing: false
+              }))));
+            case '/arte/ai-new/invocation/getInvocationResult':
+              return send(envelope(result));
+            case '/arte/ai-new/invocation/getInvocationThinking':
+              if (state.thinkingDenied) return send(failure('无权读取思考'), 403);
+              state.thinkingReads = (state.thinkingReads ?? 0) + 1;
+              return send(envelope({
+                ...thinkingView(), snapshot: state.thinkingStage ? {
+                  executionId: invocationId,
+                  attemptId,
+                  blocks: [{blockId: 'block', blockIndex: 0, kind: 'TEXT', text: thought}]
+                } : null
+              }));
+            case '/arte/ai-new/invocation/watchInvocation':
+            case '/arte/ai-new/invocation/watchInvocationThinking': {
+              const thinking = path.endsWith('watchInvocationThinking');
+              const connection = thinking ? (state.thinkingConnections = (state.thinkingConnections ?? 0) + 1) : 0;
+              res.writeHead(200, {'Content-Type': 'text/event-stream'});
+              res.write(': connected\n\n');
+              const frame = (event, data, id) => res.write((id ? `id: ${id}\n` : '') + `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+              let emitted = false;
+              if (thinking) frame('thinking-state', {...thinkingView(), terminal: false, reset: true});
+              const progress = () => {
+                if (thinking && state.thinkingDenied) {
+                  frame('error', {httpStatus: 403});
+                  return res.end();
+                }
+                if (!emitted && thinking && state.thinkingStage >= 1) {
+                  emitted = true;
+                  frame('thinking-delta', {
+                    executionId: invocationId, attemptId, blockId: 'block',
+                    kind: 'TEXT', blockIndex: 0, offset: 0, text: thought
+                  });
+                  frame('thinking-state', {...thinkingView(), terminal: false, reset: false});
+                  if (!state.thinkingDisconnected) {
+                    state.thinkingDisconnected = connection;
+                    return res.end();
+                  }
+                }
+                if (!emitted && !thinking && state.thinkingStage >= 2) {
+                  emitted = true;
+                  frame('text-delta', {executionId: invocationId, attemptId, offset: 0, text: answer});
+                }
+                if (state.thinkingStage >= 3) {
+                  if (thinking) frame('thinking-state', {...thinkingView(), reset: false});
+                  else frame('invocation', {executionId: invocationId, sequence: 2, kind: 'TERMINAL'}, '2');
+                  res.end();
+                }
+              };
+              const timer = setInterval(progress, 50);
+              res.once('close', () => clearInterval(timer));
+              return;
+            }
             case '/arte/article/automation/skills/list':
               return send(envelope([]));
             case '/arte/article/automation/runs/recent':
@@ -323,7 +479,7 @@ export async function startArticleFixture() {
               state.automationAdvances++;
               return send(envelope({...automation, revision: 4, state: 'RUNNING', next: null}));
             case '/arte/ai-new/configuration/discoverChatOptions':
-              return send(envelope({modelOptions: []}));
+              return send(envelope({modelOptions: state.thinkingScenario ? [model] : []}));
             default:
               if (path.startsWith('/arte/richText')) state.legacyCalls++;
               if (path.endsWith('/turnsForChat') || path.endsWith('/ai/submit') || path.endsWith('/conversations/create') ||

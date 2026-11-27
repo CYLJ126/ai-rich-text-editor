@@ -35,6 +35,17 @@ export interface ChatModelOption {
   budgetRefs: string[];
   /** 由当前网关及固定模型契约共同确认；旧服务未返回时按不支持处理。 */
   toolCallsSupported?: boolean;
+  thinking?: ThinkingCapability;
+}
+
+export interface ThinkingCapability {
+  configurable: boolean;
+  options: { value: string; label: string }[];
+  defaultValue: string;
+  visibility: 'TEXT' | 'SUMMARY' | 'HIDDEN' | 'NOT_GUARANTEED';
+  streaming: boolean;
+  tools: boolean;
+  maxOutputTokens: number;
 }
 
 export interface ChatConfigurationResponse {
@@ -245,6 +256,7 @@ export interface ConversationTurnResponse {
 
 export interface GenerationOptions {
   maxOutputTokens: number;
+  thinkingEffort?: string;
   temperature?: number | null;
   topP?: number | null;
   stopSequences: string[];
@@ -335,6 +347,7 @@ export type InvocationBudgetState =
 export interface InvocationStatusResponse {
   /** 该调用是否要求保留直接所属会话占用；不代表整个会话空闲或当前可发送。 */
   blocksConversation: boolean;
+  thinkingEnabled?: boolean;
   invocationId: string;
   kind: CapabilityKind;
   conversation: {

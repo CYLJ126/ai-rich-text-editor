@@ -261,11 +261,10 @@ public final class DefaultExecutionEventService implements ExecutionEventService
             var invocation = target.invocation();
             var attemptId = invocation.activeAttemptId();
             boolean terminal = invocation.state().terminal();
-            if (!(invocation.request().input() instanceof GenerationRequest generation)
-                    || generation.options().thinkingEffort() == null || invocation.conversation() == null
-                    || invocation.request().context().parentExecutionId() != null)
+            if (!invocation.thinkingEnabled())
                 return Mono.just(new ThinkingView(invocationId, attemptId, terminal, ThinkingState.DISABLED, null));
 
+            var generation = (GenerationRequest) invocation.request().input();
             var owner = ExecutionOwners.from(target.context());
             if (thinkingSnapshots == null || contextSnapshots == null || invocation.contextSnapshotId() == null)
                 return Mono.error(new AdmissionException(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE));

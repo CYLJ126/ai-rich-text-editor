@@ -119,6 +119,7 @@ POST /ai-new/invocation/getInvocationStatus
   "budgetState": "SETTLED",
   "blocksConversation": false,
   "resultAvailable": true,
+  "thinkingEnabled": false,
   "partial": false,
   "error": null,
   "acceptedAt": "2026-10-07T08:00:00Z",
@@ -131,6 +132,7 @@ POST /ai-new/invocation/getInvocationStatus
 - `state` 读取耐久 Invocation 权威，不能根据 HTTP 200 或事件流结束判断生成成功。
 - `conversation` 可为 null；其中 `conversationVersion` 是受理时的会话版本，不是当前会话版本。
 - `resultAvailable` 表示已有耐久结果引用，不表示输出完整，也不代替读取结果时的字节完整性校验。没有引用时 `partial=null`。
+- `thinkingEnabled` 表示该普通聊天调用的固定请求启用了思考，用于决定是否访问思考接口。思考内容是否存在及当前读取权限由思考接口单独确认。
 - `FAILED` 或 `UNKNOWN` 可能仍有可读的部分结果。`UNKNOWN`
   表示远端结果尚不确定，禁止自动重发；专项确认的合格普通文本在本地终态事务释放会话占用，费用仍独立待对账。工具／编排子调用不因此解除父执行占用。
 - `error` 只包含平台安全错误码、阶段、可重试事实、副作用确定性及关联 ID；`retryable` 不授予自动重发权限。

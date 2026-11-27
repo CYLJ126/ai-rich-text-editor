@@ -190,7 +190,7 @@ function Manager({userId, onUnsafeChange, onOpenTemplate}: Props) {
       currency: plan.currency,
       inputPerMillion: plan.inputPerMillion,
       outputPerMillion: plan.outputPerMillion,
-      usageReporting: plan.usageReporting, toolCalls: plan.toolCalls
+      usageReporting: plan.usageReporting, toolCalls: plan.toolCalls, thinking: plan.thinking
     });
     setDirty(false);
     setNotice('');
@@ -316,9 +316,12 @@ function Manager({userId, onUnsafeChange, onOpenTemplate}: Props) {
           <Form.Item name="toolCalls" label="声明支持工具调用" valuePropName="checked">
             <Switch aria-label="声明支持工具调用"/>
           </Form.Item>
+          <Form.Item name="thinking" label="声明支持思考" valuePropName="checked">
+            <Switch aria-label="声明支持思考"/>
+          </Form.Item>
 
           <Typography.Paragraph type="secondary">
-            能力声明需要审核者核实；连接探测不证明工具调用能力，程序还会核验适配支持。
+            能力声明需要审核者核实；工具调用和思考能力还须通过对应适配器的核验。
           </Typography.Paragraph>
           <Typography.Paragraph type="secondary">
             价格按原币种十进制保存，不自动换汇。修改价格、容量或目标均追加新固定版本；旧模型、历史调用及预算不会自动升级。

@@ -16,6 +16,7 @@ interface ComposerDraft {
   assistant: ChatCommandIntent['assistant'];
   tools: ChatCommandIntent['tools'];
   toolSettings?: ToolChatChoice;
+  thinking?: { model: string; value: string };
   rewriteSource?: ResultSelection;
 }
 

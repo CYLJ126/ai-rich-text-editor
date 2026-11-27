@@ -32,5 +32,5 @@ export async function request<T>(url: string, options: {
     signal: options.signal,
   });
   const data: T = await response.json();
-  return options.getResponse ? {response, data} : data;
+  return options.getResponse ? {response, status: response.status, data} : data;
 }

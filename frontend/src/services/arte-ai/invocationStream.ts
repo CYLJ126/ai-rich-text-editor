@@ -1,5 +1,5 @@
 import {getLocale} from '@umijs/max';
-import {AiApiError} from './request';
+import {AiApiError, currentAiCredential} from './request';
 import type {ExecutionEvent, InvocationQuery} from './types';
 import {markChatLatency} from './latency';
 
@@ -34,6 +34,76 @@ export async function watchInvocation(
     onText?: (delta: LiveTextNotification) => void;
   },
 ): Promise<void> {
+  let after = request.afterSequence;
+  markChatLatency(request.invocationId, 'sseRequest');
+  await streamAiEvents('watchInvocation', request, async ({type, id, payload}) => {
+    if (type === 'text-delta') {
+      const delta = payload as LiveTextNotification;
+      if (
+        !delta ||
+        delta.executionId !== request.invocationId ||
+        id !== '' ||
+        typeof delta.attemptId !== 'string' ||
+        !delta.attemptId.trim() ||
+        delta.attemptId.length > 256 ||
+        !Number.isSafeInteger(delta.offset) ||
+        delta.offset < 0 ||
+        typeof delta.text !== 'string' ||
+        !delta.text.length ||
+        delta.text.length > 256 ||
+        delta.offset + delta.text.length > MAX_TEXT_CHARS
+      ) {
+        throw new Error('Invalid AI text preview');
+      }
+      markChatLatency(request.invocationId, 'firstTextReceived');
+      options.onText?.(delta);
+      return;
+    }
+    if (type !== 'invocation') return;
+    const event = payload as InvocationNotification;
+    if (
+      !event ||
+      event.executionId !== request.invocationId ||
+      !Number.isSafeInteger(event.sequence) ||
+      event.sequence < 1 ||
+      (event.text !== undefined &&
+        (event.kind !== 'OUTPUT' ||
+          typeof event.text !== 'string' ||
+          event.text.length > MAX_TEXT_CHARS)) ||
+      !/^\d+$/.test(id) ||
+      Number(id) !== event.sequence ||
+      ![
+        'ACCEPTED',
+        'STARTED',
+        'OUTPUT',
+        'CHECKPOINT',
+        'CONTROL',
+        'TERMINAL',
+        'BUDGET_CHANGED',
+      ].includes(event.kind)
+    ) {
+      throw new Error('Invalid AI invocation notification');
+    }
+    if (event.sequence <= after) return;
+    if (event.text) markChatLatency(request.invocationId, 'firstTextReceived');
+    await onEvent(event);
+    after = event.sequence;
+  }, {
+    signal: options.signal,
+    onConnected: () => {
+      options.onConnected?.();
+      markChatLatency(request.invocationId, 'sseConnected');
+    },
+  });
+}
+
+export async function streamAiEvents(
+  endpoint: 'watchInvocation' | 'watchInvocationThinking',
+  request: InvocationQuery & { afterSequence?: number },
+  onFrame: (frame: { type: string; id: string; payload: unknown }) => void | Promise<void>,
+  options: { signal: AbortSignal; onConnected?: () => void },
+  frameLimit = MAX_FRAME_SIZE,
+): Promise<void> {
   const controller = new AbortController();
   const abort = () => controller.abort();
   options.signal.addEventListener('abort', abort, {once: true});
@@ -46,9 +116,8 @@ export async function watchInvocation(
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   touch();
   try {
-    const token = localStorage.getItem('user_token');
-    markChatLatency(request.invocationId, 'sseRequest');
-    const response = await fetch('/arte/ai-new/invocation/watchInvocation', {
+    const token = currentAiCredential();
+    const response = await fetch(`/arte/ai-new/invocation/${endpoint}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -71,7 +140,6 @@ export async function watchInvocation(
       throw new Error('Invalid AI event stream');
     }
     options.onConnected?.();
-    markChatLatency(request.invocationId, 'sseConnected');
     reader = response.body.getReader();
     const cancelReader = () => {
       void reader?.cancel().catch(() => {
@@ -82,11 +150,10 @@ export async function watchInvocation(
     let buffer = '';
     let lines: string[] = [];
     let frameSize = 0;
-    let after = request.afterSequence;
     const consume = async (line: string) => {
       if (line !== '') {
         frameSize += line.length;
-        if (frameSize > MAX_FRAME_SIZE)
+        if (frameSize > frameLimit)
           throw new Error('AI event frame is too large');
         lines.push(line);
         return;
@@ -111,57 +178,7 @@ export async function watchInvocation(
         const body = payload as { httpStatus?: number };
         throw new AiApiError(body?.httpStatus ?? 503, payload);
       }
-      if (type === 'text-delta') {
-        const delta = payload as LiveTextNotification;
-        if (
-          !delta ||
-          delta.executionId !== request.invocationId ||
-          id !== '' ||
-          typeof delta.attemptId !== 'string' ||
-          !delta.attemptId.trim() ||
-          delta.attemptId.length > 256 ||
-          !Number.isSafeInteger(delta.offset) ||
-          delta.offset < 0 ||
-          typeof delta.text !== 'string' ||
-          !delta.text.length ||
-          delta.text.length > 256 ||
-          delta.offset + delta.text.length > MAX_TEXT_CHARS
-        ) {
-          throw new Error('Invalid AI text preview');
-        }
-        markChatLatency(request.invocationId, 'firstTextReceived');
-        options.onText?.(delta);
-        return;
-      }
-      if (type !== 'invocation') return;
-      const event = payload as InvocationNotification;
-      if (
-        !event ||
-        event.executionId !== request.invocationId ||
-        !Number.isSafeInteger(event.sequence) ||
-        event.sequence < 1 ||
-        (event.text !== undefined &&
-          (event.kind !== 'OUTPUT' ||
-            typeof event.text !== 'string' ||
-            event.text.length > MAX_TEXT_CHARS)) ||
-        !/^\d+$/.test(id) ||
-        Number(id) !== event.sequence ||
-        ![
-          'ACCEPTED',
-          'STARTED',
-          'OUTPUT',
-          'CHECKPOINT',
-          'CONTROL',
-          'TERMINAL',
-          'BUDGET_CHANGED',
-        ].includes(event.kind)
-      ) {
-        throw new Error('Invalid AI invocation notification');
-      }
-      if (event.sequence <= after) return;
-      if (event.text) markChatLatency(request.invocationId, 'firstTextReceived');
-      await onEvent(event);
-      after = event.sequence;
+      await onFrame({type, id, payload});
     };
     while (!controller.signal.aborted) {
       const chunk = await reader.read();
@@ -186,7 +203,7 @@ export async function watchInvocation(
         buffer = buffer.slice(index + width);
         await consume(line);
       }
-      if (buffer.length + frameSize > MAX_FRAME_SIZE)
+      if (buffer.length + frameSize > frameLimit)
         throw new Error('AI event frame is too large');
       if (chunk.done) break;
     }

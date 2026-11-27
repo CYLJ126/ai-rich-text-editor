@@ -107,6 +107,14 @@ public record Invocation(InvocationRequest<? extends CapabilityInput> request, S
     }
 
     /**
+     * 本轮普通聊天在受理时固定了思考强度。
+     */
+    public boolean thinkingEnabled() {
+        return conversation != null && request.context().parentExecutionId() == null
+                && request.input() instanceof GenerationRequest generation && generation.options().thinkingEffort() != null;
+    }
+
+    /**
      * 用户停止接收生成内容，但远端结果仍未知。确认用户命令及费用核对仍须检查耐久取消标记；会话占用按统一资格判定。
      */
     public boolean userStoppedGeneration() {

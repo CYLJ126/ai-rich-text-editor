@@ -125,6 +125,7 @@ export function ChatComposer({
                                onSend,
                                beforeInput,
                                controls,
+                               modelActions,
                                stop,
                                recovery,
                                scrollActions = false,
@@ -138,11 +139,14 @@ export function ChatComposer({
   onSend: () => void;
   beforeInput?: React.ReactNode;
   controls?: React.ReactNode;
+  modelActions?: React.ReactNode;
   stop?: React.ReactNode;
   recovery?: React.ReactNode;
   scrollActions?: boolean;
 }) {
   const composing = useRef(false);
+  const feedback = (reason || !scrollActions)
+    ? <Typography.Text type="secondary" className="ainew-muted" role="status">{reason}</Typography.Text> : null;
   return <Flex vertical gap={8} className="ainew-composer">
     {beforeInput}
     <Input.TextArea ref={inputRef} aria-label="输入问题" placeholder="输入问题，Enter 发送，Shift+Enter 换行"
@@ -159,15 +163,17 @@ export function ChatComposer({
                       event.preventDefault();
                       if (!blocked && value.trim()) onSend();
                     }}/>
-    <Flex align="center" gap={8} wrap={!scrollActions}
-          className={scrollActions ? 'ainew-compose-actions ainew-compose-row tiny-scrollbar' : 'ainew-compose-actions'}>
-      {controls}
-      {(reason || !scrollActions) &&
-        <Typography.Text type="secondary" className="ainew-muted" role="status">{reason}</Typography.Text>}
+    <Flex align={scrollActions ? 'start' : 'center'} gap={8} wrap={!scrollActions} className="ainew-compose-actions">
+      {scrollActions ? <Flex align="center" gap={8} className="ainew-compose-row ainew-compose-scroll tiny-scrollbar">
+        {controls}
+      </Flex> : controls}
+      {modelActions}
+      {!scrollActions && feedback}
       {stop}
       {recovery ?? <Button aria-label="发送" type="primary" loading={busy} disabled={blocked || !value.trim()}
                            onClick={onSend}>发送</Button>}
     </Flex>
+    {scrollActions && feedback}
   </Flex>;
 }
 

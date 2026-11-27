@@ -66,7 +66,7 @@ const navigate = url => call('Page.navigate', {url});
 const screenshot = async name => writeFile(join(output, name),
   Buffer.from((await call('Page.captureScreenshot', {format: 'png'})).data, 'base64'));
 await mkdir(output, {recursive: true});
-for (const file of ['failure.json', 'browser.json', 'basicwriting-reader-390.png']) {
+for (const file of ['failure.json', 'browser.json', 'basicwriting-reader-390.png', 'thinking-sidebar-390.png']) {
   await rm(join(output, file), {force: true});
 }
 try {
@@ -102,6 +102,7 @@ try {
   };
   await call('Runtime.enable');
   await call('Page.enable');
+  await call('Page.bringToFront');
   await call('Emulation.setDeviceMetricsOverride', {width: 1365, height: 900, deviceScaleFactor: 1, mobile: false});
   await navigate(url);
   await until('能力读取失败状态', () => has('无法读取文章工作台状态'));
@@ -305,8 +306,104 @@ try {
   await navigate(url + '/?articleId=42');
   await until('历史数字链接也显示工作台未启用', () => has('文章工作台未启用'));
   assert.equal(state.legacyCalls, 0);
-  assert.deepEqual(pageErrors, []);
   checks.push('numeric-link-does-not-enter-legacy');
+
+  state.mode = 'shared-chat';
+  state.thinkingScenario = true;
+  state.thinkingStage = 0;
+  await evaluate(`(() => {
+    const config = {tenantId: 'tenant-r1', workspaceId: 'workspace-shared', bindingId: 'deepseek', bindingVersion: 'v1',
+      capabilityId: 'text', capabilityVersion: 'v1', budgetRef: 'budget', maxInputTokens: 4096, maxOutputTokens: 512,
+      timeoutSeconds: 60, temperature: null, topP: null};
+    const save = (store, kind, target) => store.setItem('arte.ainew.' + kind + '.v1.' +
+      encodeURIComponent(JSON.stringify(['writer', config.tenantId, config.workspaceId, target])),
+      JSON.stringify({schemaVersion: 1, value: config}));
+    save(localStorage, 'configuration', 'conversation-r1');
+    save(sessionStorage, 'article-sidebar-chat-config', 'article-r1-demo');
+  })()`);
+  const chatUrl = url + '/AI/ChatNew?articleConversation=conversation-r1&tenantId=tenant-r1&workspaceId=workspace-shared';
+  const thinkingButton = (label, action = 'click') => until(label, () => evaluate(`(() => {
+    const button = document.querySelector('button[aria-label=' + CSS.escape(${JSON.stringify(label)}) + ']');
+    if (!button?.getClientRects().length || button.disabled) return false;
+    button.${action}();
+    return true;
+  })()`));
+  await navigate(chatUrl);
+  await thinkingButton('思考：关闭', 'focus');
+  await call('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'ArrowDown',
+    code: 'ArrowDown',
+    windowsVirtualKeyCode: 40
+  });
+  await call('Input.dispatchKeyEvent', {type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40});
+  await until('思考菜单展示实际值域', () => evaluate(`(() => {
+    const items = [...document.querySelectorAll('[role=menuitemradio], [role=menuitem]')].filter(el => el.getClientRects().length);
+    return items.map(el => el.textContent.trim()).join(',') === '关闭,低,高,最高';
+  })()`));
+  await evaluate(`[...document.querySelectorAll('[role=menuitemradio], [role=menuitem]')].find(el => el.textContent.trim() === '低').click()`);
+  await thinkingButton('思考：低', 'focus');
+  assert.equal(state.aiSubmits, 0);
+  await evaluate(`document.querySelector('[aria-label="输入问题"]').focus()`);
+  await call('Input.insertText', {text: '首期思考验收问题'});
+  await byLabel('发送');
+  await until('本轮思考强度固定到预检与发送', () => state.preflightEffort === 'low' && state.sentEffort === 'low');
+  await until('无思考片段时等待', () => has('等待模型回复…'));
+  assert.equal(await evaluate('!!document.querySelector(".ainew-thinking")'), false);
+  state.thinkingStage = 1;
+  const thoughtExpanded = () => evaluate(`document.querySelector('.ainew-thinking-toggle')?.getAttribute('aria-expanded')`);
+  await until('正文前思考展开、断线补读', async () => state.thinkingDisconnected &&
+    (state.thinkingReads > 0 || state.thinkingConnections > state.thinkingDisconnected) &&
+    await thoughtExpanded() === 'true' && await has('独立思考😀。'));
+  assert.equal(await has('独立正文已生成。'), false);
+  state.thinkingStage = 2;
+  await until('正文独立流式展示', () => has('独立正文已生成。'));
+  assert.equal(await thoughtExpanded(), 'true');
+  assert.equal(await evaluate(`!!(document.querySelector('.ainew-thinking').compareDocumentPosition(
+    document.querySelector('.ainew-thinking + div')) & Node.DOCUMENT_POSITION_FOLLOWING)`), true);
+  state.thinkingStage = 3;
+  await until('终态自动折叠并清理本轮选择', async () => await thoughtExpanded() === 'false' &&
+    await evaluate(`!!document.querySelector('button[aria-label="思考：关闭"]')`));
+  assert.equal(await has('独立正文已生成。'), true);
+  assert.equal(state.aiSubmits, 1);
+  checks.push('thinking-native-options-and-preflight', 'thinking-stream-reconnect-answer-first-fold-at-terminal');
+
+  await navigate(chatUrl);
+  await until('刷新后历史默认折叠', async () => await thoughtExpanded() === 'false');
+  await evaluate(`document.querySelector('.ainew-thinking-toggle').click()`);
+  await until('按需展开已授权历史', () => has('独立思考😀。'));
+  state.thinkingDenied = true;
+  await evaluate(`window.dispatchEvent(new Event('focus'))`);
+  await until('权限撤销清除思考', () => evaluate('!document.querySelector(".ainew-thinking")'));
+  assert.equal(await has('独立正文已生成。'), true);
+  state.thinkingDenied = false;
+  checks.push('thinking-history-reload-and-revocation');
+
+  await call('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
+  await navigate(url + '/?articleId=article-r1-demo&aiConversation=conversation-r1');
+  await until('文章侧栏复用终态思考', async () => await hasArticleComposer() && await thoughtExpanded() === 'false');
+  await thinkingButton('思考：关闭', 'focus');
+  await until('窄屏发送按钮保持可见', () => evaluate(`(() => {
+    const button = document.querySelector('.article-ai-sidebar button[aria-label="发送"]');
+    const rect = button.getBoundingClientRect();
+    const thought = document.querySelector('.article-ai-sidebar button[aria-label="思考：关闭"]');
+    const thoughtRect = thought.getBoundingClientRect();
+    return thoughtRect.width > 0 && thoughtRect.left >= 0 && thoughtRect.right <= rect.left &&
+      rect.width > 0 && rect.right <= innerWidth &&
+      !button.closest('.ainew-compose-scroll') && !thought.closest('.ainew-compose-scroll');
+  })()`));
+  await thinkingButton('思考：关闭');
+  await until('文章窄屏菜单没有裁切', () => evaluate(`(() => {
+    const menu = [...document.querySelectorAll('[role=menu]')].find(x => x.getClientRects().length && x.textContent.includes('最高'));
+    if (!menu) return false;
+    const rect = menu.getBoundingClientRect();
+    return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight &&
+      getComputedStyle(menu.closest('.ant-dropdown')).opacity === '1';
+  })()`));
+  await screenshot('thinking-sidebar-390.png');
+  assert.equal(state.aiSubmits, 1);
+  assert.deepEqual(pageErrors, []);
+  checks.push('thinking-shared-in-article-390px');
   const report = {
     scope: 'Chrome / production ArticleWritingEntry, ArticleWritingPage, Tiptap and ChatNew / synthetic HTTP',
     revision: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),

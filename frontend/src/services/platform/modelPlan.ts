@@ -17,6 +17,7 @@ export const modelPlanSettingsSchema = z.object({
   outputPerMillion: price,
   usageReporting: z.boolean(),
   toolCalls: z.boolean(),
+  thinking: z.boolean().optional(),
 }).strict();
 export const modelPlanCommandSchema = z.object({expectedVersion: version, settings: modelPlanSettingsSchema}).strict();
 const planSchema = z.object({
@@ -29,7 +30,7 @@ const planSchema = z.object({
   currency: z.string().regex(/^[A-Z]{3}$/),
   inputPerMillion: publishedPrice,
   outputPerMillion: publishedPrice,
-  usageReporting: z.boolean(), toolCalls: z.boolean(),
+  usageReporting: z.boolean(), toolCalls: z.boolean(), thinking: z.boolean().optional(),
   publishedAt: id, publishedBy: id, catalogRevision: version.refine(value => value > 0)
 });
 const viewSchema = z.object({version, initialized: z.boolean(), plans: z.array(planSchema).max(256)})
@@ -72,6 +73,7 @@ export async function publishModelPlan(command: ModelPlanCommand, key: string): 
     || plan.contextWindowTokens !== settings.contextWindowTokens || plan.rate.id !== `reviewed-${settings.id}`
     || plan.connection.id !== settings.connection.id || plan.connection.version !== settings.connection.version
     || plan.currency !== settings.currency || plan.usageReporting !== settings.usageReporting || plan.toolCalls !== settings.toolCalls
+    || (plan.thinking ?? false) !== (settings.thinking ?? false)
     || decimal(plan.inputPerMillion) !== decimal(settings.inputPerMillion) || decimal(plan.outputPerMillion) !== decimal(settings.outputPerMillion))
     throw invalid(response.httpStatus);
 }

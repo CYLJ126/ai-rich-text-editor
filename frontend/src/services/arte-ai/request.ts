@@ -57,7 +57,7 @@ const readPaths = new Set([
   'configuration/discoverChatOptions', 'budget/getBudget',
   'conversation/queryConversationWindow', 'conversation/listConversationsCursor', 'conversation/getConversationMetadata', 'conversation/getMetadataCommandReceipt',
   'conversation/getConversationExecutionState', 'conversation/getConversation', 'conversation/listConversations', 'conversation/queryTurnsOfConversation',
-  'invocation/getInvocationStatus', 'invocation/getInvocationResult', 'invocation/getInvocationSnapshots',
+  'invocation/getInvocationStatus', 'invocation/getInvocationResult', 'invocation/getInvocationSnapshots', 'invocation/getInvocationThinking',
   'tool-chat/discoverToolChat', 'tool-chat/getRunStatus', 'tool-chat/getRunResult',
   'tool-chat/getRunBudget', 'tool-chat/replayRunEvents', 'tool-chat/getRunActions',
 ]);

@@ -416,6 +416,98 @@
   margin-bottom: 12px;
 }
 
+.ainew-thinking {
+  min-width: 0;
+  margin-bottom: 12px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: var(--ant-border-radius-lg);
+  background: var(--ant-color-fill-quaternary);
+  color: var(--ant-color-text-secondary);
+}
+
+.ainew-thinking-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  min-block-size: 34px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+}
+
+.ainew-thinking-toggle:hover {
+  background: var(--ant-color-fill-tertiary);
+}
+
+.ainew-thinking-toggle:focus-visible,
+.ainew-thinking-body:focus-visible,
+.ainew-thinking-control:focus-visible {
+  outline: 2px solid var(--ant-color-primary);
+  outline-offset: -2px;
+}
+
+.ainew-thinking-chevron {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+
+.ainew-thinking-toggle[aria-expanded="true"] .ainew-thinking-chevron {
+  transform: rotate(180deg);
+}
+
+.ainew-thinking-status,
+.ainew-thinking-notice {
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+}
+
+.ainew-thinking-body {
+  max-block-size: min(260px, 38vh);
+  overflow: auto;
+  padding: 8px 10px;
+  border-top: 1px solid var(--ant-color-border-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.ainew-thinking-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ainew-thinking-text + .ainew-thinking-text {
+  margin-block-start: 8px;
+}
+
+.ainew-model-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.ainew-thinking-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding-inline: 8px;
+  border-radius: var(--ant-border-radius);
+  white-space: nowrap;
+}
+
+.ainew-thinking-control.is-enabled {
+  background: var(--ant-color-primary-bg);
+  color: var(--ant-color-primary-text);
+}
+
 .ainew-budget-info.ant-descriptions {
   margin: 12px 0;
 }
@@ -563,6 +655,10 @@
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
+}
+
+.ainew-compose-scroll.ant-flex {
+  flex: 1 1 0;
 }
 
 .ainew-compose-row.ant-flex > .ant-select {

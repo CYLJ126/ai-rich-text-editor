@@ -37,7 +37,7 @@ import {
   type ConversationResponse,
   type ConversationTitleMetadata
 } from '@/services/arte-ai';
-import {type ChatTestConfig, DEFAULT_CHAT_CONFIG, modelOptionKey} from './config';
+import {type ChatTestConfig, DEFAULT_CHAT_CONFIG, matchesModel, modelOptionKey} from './config';
 import {type BrowserContext} from './storage';
 import {type ConfigurationRejected} from './configurationInvalidation';
 import {
@@ -77,6 +77,8 @@ import {useChatCommands} from './useChatCommands';
 import {type ChatResultEvidence} from '@/services/arte-ai/chatCommands';
 import {useChatComposerDraft} from './chatComposerDraft';
 import ChatResultActions from './ChatResultActions';
+import {ThinkingControl} from './ThinkingControls';
+import {ThinkingPanel} from './ThinkingPanel';
 
 const messageText = (message: ChatMessage) => message.content.map(part => 'text' in part ? part.text : `[${part.modality}]`).join('\n');
 
@@ -146,7 +148,7 @@ export default function BusinessChatPanel({
   const showToolSettings = () => toolSettingsContainer ? onOpenToolSettings() : setToolSettingsOpen(true);
   const [confirmation, confirmationContext] = Modal.useModal();
   const readingConfig = config ?? {...DEFAULT_CHAT_CONFIG, ...context.scope, temperature: null, topP: null};
-  const option = options.find(item => config && item.binding.id === config.bindingId && item.binding.version === config.bindingVersion);
+  const option = options.find(item => config && matchesModel(config, item));
   const chat = useChatSession(readingConfig, conversation, onUpdated, option?.limits.maxInputBytes, onConfigurationRejected, context,
     !!config && writable && (publicSend || !assistantUnavailable), writable, onTitleUpdated, undefined, !publicSend);
   const draftState = useChatComposerDraft(context, conversationId, workArea, presentation?.initialMaterials ?? [],
@@ -154,8 +156,15 @@ export default function BusinessChatPanel({
   const draft = publicSend ? draftState.draft.text : chat.draft;
   const changeDraft = publicSend ? (text: string) => draftState.patch({text}) : chat.setDraft;
   const [acceptedRun, setAcceptedRun] = useState<string | null>(null);
+  const [thinkingNotice, setThinkingNotice] = useState('');
+  const thinkingModel = config ? JSON.stringify([config.bindingId, config.bindingVersion, config.capabilityId, config.capabilityVersion]) : '';
+  const previousThinkingModel = useRef('');
+  const thinkingCapability = publicSend ? option?.thinking : undefined;
+  const thinkingChoice = draftState.draft.thinking;
+  const thinkingValue = thinkingChoice?.model === thinkingModel ? thinkingChoice.value : thinkingCapability?.defaultValue;
+  const thinkingEffort = thinkingValue === 'off' ? undefined : thinkingValue;
   const command = useChatCommands(context, conversationId, workArea, publicSend, draftState.draft.revision,
-    JSON.stringify([config, dirty, writable, conversation.state, !!location]), (receipt, revision, observeImmediately) => {
+    JSON.stringify([config, dirty, writable, conversation.state, !!location, thinkingCapability, thinkingValue]), (receipt, revision, observeImmediately) => {
       if (revision) draftState.syncAccepted(revision);
       if (receipt.kind === 'INVOCATION') chat.observePublicInvocation(receipt.executionId, observeImmediately);
       else {
@@ -168,6 +177,27 @@ export default function BusinessChatPanel({
   const originalPublicSend = !!command.pending || command.unregistered;
   const currentChoices = draftState.draft;
   const effectiveTools = currentChoices.tools.mode === 'INHERIT' ? command.defaults?.settings.tools ?? [] : currentChoices.tools.values;
+  const thinkingProblem = !publicSend || !config ? ''
+    : !option && thinkingChoice ? '正在核对已应用模型的思考能力，请刷新模型配置后重试。'
+      : thinkingChoice && thinkingChoice.model !== thinkingModel ? '正在更新本轮思考设置。'
+        : (thinkingCapability || thinkingChoice) && !thinkingCapability?.options.some(item => item.value === thinkingValue)
+          ? '当前思考设置不可用，请重新选择。'
+          : thinkingEffort && effectiveTools.length && !thinkingCapability?.tools
+            ? '当前模型的思考模式不支持工具，请关闭思考或将工具设为仅本轮不使用。'
+            : thinkingEffort && (config.temperature != null || config.topP != null)
+              ? '开启思考时，请将温度和 Top P 恢复为模型默认，或关闭思考。'
+              : thinkingEffort && thinkingCapability && config.maxOutputTokens > thinkingCapability.maxOutputTokens
+                ? `思考模式的输出上限为 ${thinkingCapability.maxOutputTokens} tokens，请调整配置或关闭思考。` : '';
+  useEffect(() => {
+    if (!publicSend || dirty || !option) return;
+    const staleChoice = thinkingChoice && thinkingChoice.model !== thinkingModel;
+    const switched = previousThinkingModel.current && previousThinkingModel.current !== thinkingModel;
+    previousThinkingModel.current = thinkingModel;
+    if (!staleChoice && !switched) return;
+    const defaultLabel = thinkingCapability?.options.find(item => item.value === thinkingCapability.defaultValue)?.label;
+    setThinkingNotice(defaultLabel ? `模型已切换，本轮思考使用默认设置：${defaultLabel}。` : '模型已切换，当前模型未启用思考能力。');
+    if (staleChoice) draftState.patch({thinking: undefined});
+  }, [publicSend, dirty, option, thinkingChoice, thinkingModel, thinkingCapability]);
   const toolChoices = effectiveTools.length ? {
     maxModelRounds: 8,
     maxToolCalls: 16,
@@ -206,7 +236,8 @@ export default function BusinessChatPanel({
 
   function sendMessage() {
     if (publicSend) {
-      if (!config || !chat.executionState || !draftState.persist()) return;
+      if (!config || !chat.executionState || thinkingProblem || !draftState.persist()) return;
+      setThinkingNotice('');
       void command.start({
         conversationId,
         conversationVersion: chat.executionState.version,
@@ -219,7 +250,8 @@ export default function BusinessChatPanel({
           maxOutputTokens: config.maxOutputTokens,
           temperature: config.temperature,
           topP: config.topP,
-          stopSequences: []
+          stopSequences: [],
+          ...(thinkingEffort ? {thinkingEffort} : {}),
         },
         timeoutSeconds: config.timeoutSeconds,
         assistant: currentChoices.assistant,
@@ -363,6 +395,14 @@ export default function BusinessChatPanel({
                              onPrepare={prepareRun} sharedEvidenceActions={publicSend}/>;
   }
   const [viewed, setViewed] = useState<Record<string, string>>({});
+  const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
+
+  function renderThinking(id: string, active: boolean, answerStarted: boolean) {
+    const key = JSON.stringify([context.userId, context.scope.tenantId, context.scope.workspaceId, id]);
+    return <ThinkingPanel key={key} id={id} scope={context.scope} active={active} answerStarted={answerStarted}
+                          opened={expandedThinking[key]}
+                          onToggle={open => setExpandedThinking(previous => ({...previous, [key]: open}))}/>;
+  }
   const [expandedEvidence, setExpandedEvidence] = useState<Record<string, boolean>>({});
   const [expandedPreviews, setExpandedPreviews] = useState<Record<string, boolean>>({});
   const [expandedDetails, setExpandedDetails] = useState<Record<string, boolean>>({});
@@ -408,7 +448,7 @@ export default function BusinessChatPanel({
   const executionBusy = chat.submitting || pending || chat.activeIds.length > 0 || chat.unresolved || toolBlocked;
   const historyUnavailable = chat.recoveryBlocked || chat.historyLoading || !!chat.historyError;
   const publicBlocked = command.available && (originalPublicSend || command.busy || command.storageError);
-  const draftBlocked = publicSend && (!command.ready || draftState.storageError || incompatibleMaterials || incompleteSelection);
+  const draftBlocked = publicSend && (!command.ready || draftState.storageError || incompatibleMaterials || incompleteSelection || !!thinkingProblem);
   const blocked = (!publicSend && assistantUnavailable) || executionBusy || historyUnavailable || publicBlocked || draftBlocked ||
     toolChoiceInvalid || toolModelUnsupported || !config || !writable || dirty || conversation.state !== 'ACTIVE' ||
     chat.budgetLoading || !!chat.budgetError || !available;
@@ -559,6 +599,7 @@ export default function BusinessChatPanel({
                           : dirty && presentation?.configurationPendingMessage ? presentation.configurationPendingMessage
                             : !config ? (presentation?.modelPlacement === 'host' ? '' : '请选择模型和兼容预算。')
                               : dirty ? '有未应用配置，请应用或取消修改。'
+                                : thinkingProblem ? thinkingProblem
                 : chat.historyLoading ? '正在恢复历史…' : chat.historyError ? '历史读取失败，请刷新状态。'
                   : chat.budgetLoading ? '正在刷新预算…' : chat.budgetError ? '预算读取失败，请刷新状态。'
                     : !available ? hasPendingFees ? t('recovery.insufficientWithPending')
@@ -728,6 +769,7 @@ export default function BusinessChatPanel({
                 <ChatPreflightDetails effective={preview} directory={directory}/>}
               {expandedEvidence[previewKey] && runStates[runCandidate.executionId]?.status?.state === 'SUCCEEDED' && renderEvidence(turn.turnId, runCandidate, true)}
             </> : <>
+              {id && invocation?.status?.thinkingEnabled && renderThinking(id, isActive(invocation.status), !!text)}
             {result ? result.outputs.map(message => <div key={message.messageId} data-message-id={message.messageId}
                                                          className={highlight === message.messageId ? 'is-search-target' : undefined}>
               <MarkdownText text={messageText(message)} invocationId={id}/></div>) : text ?
@@ -849,12 +891,14 @@ export default function BusinessChatPanel({
         captureLocatedAnchor();
         void located.load('after');
       }}>加载定位历史的较晚消息</Button>}
-      {!located.active && current?.streamText && !allTurns.some(turn => chat.invocationId && turn.invocationIds.includes(chat.invocationId)) &&
+        {!located.active && chat.invocationId && (current?.streamText || current?.status?.thinkingEnabled) &&
+          !allTurns.some(turn => chat.invocationId && turn.invocationIds.includes(chat.invocationId)) &&
         <MessageRow role="assistant"><Flex component="article" vertical className="ainew-answer"><Typography.Text
-          strong>助手 ·
-          生成中</Typography.Text><MarkdownText text={current.streamText}
-                                                invocationId={chat.invocationId ?? undefined}
-                                                streaming/></Flex></MessageRow>}
+          strong>助手 · 生成中</Typography.Text>
+          {current.status?.thinkingEnabled && renderThinking(chat.invocationId, isActive(current.status), !!current.streamText)}
+          {current.streamText ? <MarkdownText text={current.streamText} invocationId={chat.invocationId} streaming/> :
+            <Typography.Text role="status" type="secondary">等待模型回复…</Typography.Text>}
+        </Flex></MessageRow>}
     </Flex>
     </Flex>
       {!located.active && showBottomButton && <Tooltip title="回到底部">
@@ -870,7 +914,7 @@ export default function BusinessChatPanel({
                   scrollActions={presentation?.scrollComposerActions}
                   blocked={blocked || tooLarge || (publicSend && !sendConfigurationReady)}
                   busy={chat.submitting || toolCommand.busy || command.busy}
-                  reason={tooLarge ? '本轮文本超过模型输入字节上限。' : reason}
+                  reason={tooLarge ? '本轮文本超过模型输入字节上限。' : reason || thinkingNotice}
                   recovery={originalPublicSend ? <Button type="primary" loading={command.busy}
                                                          onClick={() => void command.recover('check')}>核对原发送</Button> : undefined}
                   stop={chat.activeIds.length > 0 &&
@@ -970,7 +1014,18 @@ export default function BusinessChatPanel({
           value: modelOptionKey(item),
           label: `${item.displayName} · ${item.binding.id}@${item.binding.version}${item.toolCallsSupported ? ' · 支持工具调用' : ''}`
         }))} onChange={onChooseModel}/>}
-    </>}/>
+    </>} modelActions={thinkingCapability && <ThinkingControl key={thinkingModel} capability={thinkingCapability}
+                                                              value={thinkingValue ?? thinkingCapability.defaultValue}
+                                                              disabled={!writable || dirty}
+                                                              onChange={value => {
+                                                                setThinkingNotice('');
+                                                                draftState.patch({
+                                                                  thinking: {
+                                                                    model: thinkingModel,
+                                                                    value
+                                                                  }
+                                                                });
+                                                              }}/>}/>
     {(publicSend || !assistantChat) && toolSettingsContainer && createPortal(
       <ToolChatSettings context={context} active={toolSettingsActive} value={publicSend ? toolChoices : toolChoice}
                         onChange={publicSend ? value => draftState.patch({toolSettings: value ?? undefined}) : setToolChoice}
