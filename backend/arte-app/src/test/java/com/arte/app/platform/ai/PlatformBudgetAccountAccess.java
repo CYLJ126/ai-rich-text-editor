@@ -53,7 +53,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.BUDGET_ACCOU
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/08 17:30 ✾
  */
-public final class PlatformBudgetAccountAccess implements BudgetReconciliationAccess, ResourceDescriptorProvider, DomainAccessConditionProvider {
+public final class PlatformBudgetAccountAccess implements DatabaseAiControlService.BudgetAccountRegistration, BudgetReconciliationAccess, ResourceDescriptorProvider, DomainAccessConditionProvider {
 
     private final JdbcTemplate jdbc;
     private final JacksonExecutionRecordCodec codec = new JacksonExecutionRecordCodec();
@@ -115,6 +115,7 @@ public final class PlatformBudgetAccountAccess implements BudgetReconciliationAc
     /**
      * 只登记真实账户的空 ACL 根，不授予创建者、空间管理员或普通成员任何动作。须加入预算准备原事务。
      */
+    @Override
     public void registerInCurrentTransaction(BudgetCommands.Account account) {
         transactions.requireWritable();
         var ref = BudgetAccountQueryService.accountRef(account);

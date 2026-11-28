@@ -89,7 +89,11 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     private final JacksonExecutionRecordCodec codec = new JacksonExecutionRecordCodec();
     private ObjectProvider<ModelPublicationRuntime> resourceModels;
     private ObjectProvider<ModelGateway> modelGateways;
-    private ObjectProvider<PlatformBudgetAccountAccess> budgetAccounts;
+    public interface BudgetAccountRegistration {
+        void registerInCurrentTransaction(BudgetCommands.Account account);
+    }
+
+    private ObjectProvider<BudgetAccountRegistration> budgetAccounts;
     private ObjectProvider<R2dbcModelDispatchControl> reactiveControl;
     private ObjectProvider<R2dbcAiAdmissionPreparation> reactivePreparation;
 
@@ -104,7 +108,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     }
 
     @Autowired
-    void budgetAccounts(ObjectProvider<PlatformBudgetAccountAccess> budgetAccounts) {
+    void budgetAccounts(ObjectProvider<BudgetAccountRegistration> budgetAccounts) {
         this.budgetAccounts = budgetAccounts;
     }
 

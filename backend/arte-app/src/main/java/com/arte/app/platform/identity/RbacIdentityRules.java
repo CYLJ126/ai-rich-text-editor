@@ -3,7 +3,9 @@ package com.arte.app.platform.identity;
 import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.pojo.control.ControlConfiguration;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.pojo.platform.PrincipalIdentity;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -17,6 +19,11 @@ import static com.arte.app.platform.identity.RbacIdentityProvider.failure;
  * @since 2026/11/21 21:35 ✾
  */
 final class RbacIdentityRules {
+    static final String PROVIDER = "arte-rbac";
+
+    record AccountBinding(PrincipalIdentity identity, LocalDateTime externalCreatedAt) {
+    }
+
     private final PlatformIdentityProperties properties;
     private final Supplier<List<ControlConfiguration.Grant>> legacyGrants;
 
@@ -42,9 +49,9 @@ final class RbacIdentityRules {
         return UUID.randomUUID().toString();
     }
 
-    void validateBinding(JdbcPrincipalIdentityStore.AccountBinding binding, RbacAccountReader.Account account) {
+    void validateBinding(AccountBinding binding, RbacAccountReader.Account account) {
         var identity = binding.identity();
-        if (!JdbcPrincipalIdentityStore.PROVIDER.equals(identity.provider())
+        if (!PROVIDER.equals(identity.provider())
                 || !String.valueOf(account.id()).equals(identity.externalUserId())
                 || !account.createdAt().equals(binding.externalCreatedAt())) {
             throw failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);

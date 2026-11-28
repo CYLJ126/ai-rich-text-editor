@@ -1,6 +1,6 @@
-# 旧业务 MyBatis 拦截器契约
+# MyBatis 拦截器对照测试契约
 
-`MybatisPlusConfig` 中的插件顺序为查询、插入、更新、删除、乐观锁、分页。AI 使用独立的 `ExecutionSqlSessionFactory`，不扫描旧 Mapper，也不加载这些插件；其 tenant/workspace/subject 校验、租约、fencing 和预算事务由新存储负责。
+`arte-app` 的测试装配 `MybatisPlusConfig` 按查询、插入、更新、删除、乐观锁、分页的顺序注册插件。AI 的线上数据库操作通过 R2DBC 完成，执行、会话、工具和预算存储在事务中校验主体与工作空间，并维护租约及 fencing。
 
 ## 注解与身份
 
@@ -8,7 +8,7 @@
 
 默认 `queryFields={createBy}` 同时约束 SELECT、UPDATE、DELETE。默认 INSERT 写入四个审计字段，UPDATE 写入 updateBy/updateTime；同名显式审计值也由可信上下文覆盖。`queryFields={}` 是共享表策略，仅关闭创建人条件，仍保留配置的写入审计。`ignore=true` 跳过该方法的全部自定义处理，调用者须独立完成授权。
 
-旧表的 create_by/update_by 仍使用 UserContext 中的用户名；没有可信用户名时需要身份的语句直接失败，不能降级写入空串。时间审计沿用旧业务的 LocalDateTime／JVM 时区，改用 JDBC 参数绑定。用户名不是稳定 subjectId，也不构成完整 RBAC 或租户隔离；此次修复没有改变旧表的身份模型。异步任务如需使用旧 Mapper，应在实际执行的阻塞工作线程上显式建立、恢复并关闭受信 UserContext 作用域，不能从客户端参数推断身份或把 Web 线程的 ThreadLocal 当成自动传播。
+测试表的 create_by/update_by 取自 UserContext 中的用户名。需要身份的语句在缺少可信用户名时直接失败。时间审计使用 LocalDateTime 和 JVM 时区，并通过 JDBC 参数绑定。对照测试在执行语句的线程上建立受信 UserContext 作用域，退出时恢复该线程的上下文。
 
 ## SQL 与执行器
 
@@ -20,7 +20,7 @@
 
 ## 忽略作用域
 
-移除了无生命周期的 `MybatisInterceptor.ignore()`，项目内两处调用已经迁移为：
+测试可在已授权的同步操作中使用 `MybatisInterceptor.ignoreScope()`。
 
 ```java
 try (var scope = MybatisInterceptor.ignoreScope()) {
@@ -29,7 +29,7 @@ try (var scope = MybatisInterceptor.ignoreScope()) {
 }
 ```
 
-作用域须在打开它的线程按嵌套顺序关闭，不能跨线程或包围仅创建异步 Publisher 的代码。Tag 缓存初始化／刷新和文章检索标签读取已经使用此方式。
+作用域须在打开它的线程按嵌套顺序关闭。创建异步 Publisher 与执行数据库语句可能发生在不同线程，作用域应包围实际执行。
 
 ## 验证
 
@@ -38,11 +38,11 @@ try (var scope = MybatisInterceptor.ignoreScope()) {
 从 backend 执行：
 
 ```bash
-mvn -o -pl arte-ai -am \
+mvn -o -pl arte-app -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
   '-Dtest=com.arte.core.interceptor.*Test,com.arte.ai.persistence.*Test,com.arte.ai.contract.*Test,com.arte.ai.context.*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
-H2 回归验证应用契约；生产 MySQL 的多语句执行、数据库时区、权限策略及业务调用仍应纳入部署验证。
+H2 回归验证拦截器映射和 JDBC 事务。R2DBC 的 MySQL 事务覆盖由 `R2dbcMySqlIT` 提供。

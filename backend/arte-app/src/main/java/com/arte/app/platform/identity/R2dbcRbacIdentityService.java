@@ -177,11 +177,11 @@ public final class R2dbcRbacIdentityService {
                 row.get("create_time", LocalDateTime.class));
     }
 
-    private Mono<JdbcPrincipalIdentityStore.AccountBinding> accountBinding(long id, boolean lock) {
+    private Mono<RbacIdentityRules.AccountBinding> accountBinding(long id, boolean lock) {
         return database.sql(BINDING_SELECT + " AND external_user_id = :accountId" + (lock ? " FOR UPDATE" : ""))
-                .bind("provider", JdbcPrincipalIdentityStore.PROVIDER)
+                .bind("provider", RbacIdentityRules.PROVIDER)
                 .bind("accountId", Long.toString(id))
-                .map((row, metadata) -> new JdbcPrincipalIdentityStore.AccountBinding(
+                .map((row, metadata) -> new RbacIdentityRules.AccountBinding(
                         new PrincipalIdentity(row.get("subject_id", String.class), row.get("provider", String.class),
                                 row.get("external_user_id", String.class), row.get("created_at", Instant.class),
                                 row.get("retired_at", Instant.class), row.get("version", Long.class)),
@@ -239,10 +239,10 @@ public final class R2dbcRbacIdentityService {
     }
 
     private <T> Mono<T> boundAccount(String subject, String accountName, boolean lock,
-                                     java.util.function.BiFunction<JdbcPrincipalIdentityStore.AccountBinding, RbacAccountReader.Account, T> map) {
+                                     java.util.function.BiFunction<RbacIdentityRules.AccountBinding, RbacAccountReader.Account, T> map) {
         return database.sql("""
                         SELECT external_user_id FROM arte_platform_principal_identity WHERE subject_id = :subject AND provider = :provider
-                        """).bind("subject", subject).bind("provider", JdbcPrincipalIdentityStore.PROVIDER)
+                        """).bind("subject", subject).bind("provider", RbacIdentityRules.PROVIDER)
                 .mapValue(String.class).one().flatMap(external -> account(Long.parseLong(external), lock))
                 .filter(account -> accountName == null || accountName.equals(account.name()))
                 .flatMap(account -> accountBinding(account.id(), lock).map(binding -> {
@@ -256,7 +256,7 @@ public final class R2dbcRbacIdentityService {
 
     private Mono<CurrentActor> bindLocked(RbacAccountReader.Account account, String expectedSubject) {
         String subject = expectedSubject == null ? rules.candidate(account) : expectedSubject;
-        var identity = new PrincipalIdentity(subject, JdbcPrincipalIdentityStore.PROVIDER,
+        var identity = new PrincipalIdentity(subject, RbacIdentityRules.PROVIDER,
                 Long.toString(account.id()), clock.instant(), null, 0);
         return database.sql("""
                         INSERT INTO arte_platform_principal_identity

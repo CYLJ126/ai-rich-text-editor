@@ -31,12 +31,20 @@ import java.util.function.Supplier;
 public final class RbacIdentityProvider implements IdentityProvider {
 
     private final RbacAccountReader accounts;
-    private final JdbcPrincipalIdentityStore identities;
+    public interface IdentityBindings {
+        Optional<RbacIdentityRules.AccountBinding> findAccountBinding(String subjectId, boolean currentRead);
+
+        Optional<RbacIdentityRules.AccountBinding> findAccountBindingByExternalId(String externalUserId, boolean currentRead);
+
+        boolean insertIfAbsent(PrincipalIdentity identity);
+    }
+
+    private final IdentityBindings identities;
     private final TransactionTemplate transactions;
     private final RbacIdentityRules rules;
     private final Clock clock;
 
-    public RbacIdentityProvider(RbacAccountReader accounts, JdbcPrincipalIdentityStore identities,
+    public RbacIdentityProvider(RbacAccountReader accounts, IdentityBindings identities,
                                 TransactionTemplate transactions, PlatformIdentityProperties properties,
                                 Supplier<List<ControlConfiguration.Grant>> legacyGrants, Clock clock) {
         this.accounts = accounts;
@@ -177,13 +185,13 @@ public final class RbacIdentityProvider implements IdentityProvider {
             var current = accounts.findCurrentById(account.id()).filter(a -> a.active() && a.name().equals(account.name())
                             && a.createdAt().equals(account.createdAt()))
                     .orElseThrow(() -> failure(PlatformErrorCodeEnum.UNAUTHENTICATED));
-            var winner = identities.findAccountBindingByExternalId(String.valueOf(current.id()));
+            var winner = identities.findAccountBindingByExternalId(String.valueOf(current.id()), false);
             if (winner.isPresent()) {
                 rules.validateBinding(winner.get(), current);
                 return principal(winner.get().identity(), current);
             }
             String subjectId = rules.candidate(current);
-            var identity = new PrincipalIdentity(subjectId, JdbcPrincipalIdentityStore.PROVIDER,
+            var identity = new PrincipalIdentity(subjectId, RbacIdentityRules.PROVIDER,
                     String.valueOf(current.id()), clock.instant(), null, 0);
             if (!identities.insertIfAbsent(identity)) {
                 throw failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
@@ -196,9 +204,9 @@ public final class RbacIdentityProvider implements IdentityProvider {
         return rules;
     }
 
-    private Principal principal(JdbcPrincipalIdentityStore.AccountBinding binding, boolean currentRead) {
+    private Principal principal(RbacIdentityRules.AccountBinding binding, boolean currentRead) {
         var identity = binding.identity();
-        if (!JdbcPrincipalIdentityStore.PROVIDER.equals(identity.provider())) {
+        if (!RbacIdentityRules.PROVIDER.equals(identity.provider())) {
             throw failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
         }
         if (identity.retiredAt() != null) {

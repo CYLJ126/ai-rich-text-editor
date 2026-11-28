@@ -1,5 +1,6 @@
 package com.arte.app.platform.identity;
 
+import com.arte.app.platform.identity.RbacIdentityRules.AccountBinding;
 import com.arte.core.pojo.platform.PrincipalIdentity;
 import com.arte.core.spi.platform.PrincipalIdentityStore;
 import org.springframework.dao.DuplicateKeyException;
@@ -12,15 +13,16 @@ import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.function.Supplier;
 
+import static com.arte.app.platform.identity.RbacIdentityRules.PROVIDER;
+
 /**
  * 唯一约束保存不可变身份关联；额外保存账户创建时间以拒绝被复用的账户主键。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 13:35 ✾
  */
-public final class JdbcPrincipalIdentityStore implements PrincipalIdentityStore {
+public final class JdbcPrincipalIdentityStore implements PrincipalIdentityStore, RbacIdentityProvider.IdentityBindings {
 
-    public static final String PROVIDER = "arte-rbac";
     private final JdbcTemplate jdbc;
     private final RbacAccountReader accounts;
 
@@ -45,12 +47,6 @@ public final class JdbcPrincipalIdentityStore implements PrincipalIdentityStore 
     public Optional<PrincipalIdentity> findCurrentBySubjectId(String subjectId) {
         accounts.requireTransaction();
         return findAccountBinding(subjectId, true).map(AccountBinding::identity);
-    }
-
-    /**
-     * Birth fingerprint is read with the identity row, without a second snapshot query.
-     */
-    public record AccountBinding(PrincipalIdentity identity, LocalDateTime externalCreatedAt) {
     }
 
     public Optional<AccountBinding> findAccountBinding(String subjectId, boolean currentRead) {
