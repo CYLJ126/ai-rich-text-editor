@@ -1,5 +1,6 @@
 package com.arte.app.mapper.rbac;
 
+import com.arte.app.platform.identity.RbacAccountReader.AccountQueries;
 import com.arte.app.pojo.rbac.UserDto;
 import com.arte.core.annotations.MybatisParams;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
@@ -14,7 +15,7 @@ import java.util.List;
  */
 @Mapper
 @MybatisParams(value = "arte_rbac_user", queryFields = {})
-public interface UserMapper extends BaseMapper<UserDto>, AutoCloseable {
+public interface UserMapper extends BaseMapper<UserDto>, AccountQueries, AutoCloseable {
 
     /**
      * 身份核验只读取账户主键、名称、状态和创建时间，不加载密码或权限集合。

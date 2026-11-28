@@ -1,6 +1,5 @@
 package com.arte.app.platform.identity;
 
-import com.arte.app.mapper.rbac.UserMapper;
 import com.arte.app.pojo.rbac.UserDto;
 import com.arte.core.enums.StatusEnum;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -13,7 +12,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
- * 账号权威读取复用 UserMapper，由 app 物理库返回当前账户事实。
+ * 从同一物理数据源读取账号事实和当前事务中的账号锁。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 13:35 ✾
@@ -21,11 +20,19 @@ import java.util.function.Supplier;
 public class RbacAccountReader {
 
     private final DataSource dataSource;
-    private final UserMapper users;
+    private final AccountQueries users;
 
-    public RbacAccountReader(@Qualifier("appDataSource") DataSource dataSource, @Qualifier("identityUserMapper") UserMapper users) {
+    public RbacAccountReader(@Qualifier("appDataSource") DataSource dataSource, @Qualifier("identityUserMapper") AccountQueries users) {
         this.dataSource = dataSource;
         this.users = users;
+    }
+
+    public interface AccountQueries {
+        List<UserDto> selectIdentityByName(String name);
+
+        List<UserDto> selectIdentityById(long id);
+
+        List<UserDto> selectCurrentIdentityById(long id);
     }
 
     public record Account(long id, String name, StatusEnum status, LocalDateTime createdAt) {
