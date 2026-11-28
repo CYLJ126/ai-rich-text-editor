@@ -4,9 +4,20 @@ import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.config.AiSearchProperties;
+import com.arte.ai.application.execution.LocalExecutionEventNotifier;
+import com.arte.ai.spi.conversation.ConversationArchiveReader;
+import com.arte.ai.spi.search.ConversationSearchSource;
+import com.arte.ai.pojo.search.SearchSync;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
+import com.arte.app.platform.ai.R2dbcConversationContentVisibility;
+import com.arte.app.platform.ai.R2dbcConversationSearchReads;
+import com.arte.app.platform.ai.R2dbcConversationSearchSource;
+import com.arte.app.platform.ai.R2dbcConversationSearchSyncStore;
+import com.arte.app.platform.ai.R2dbcExecutionResultStore;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
+import com.arte.app.platform.persistence.PlatformJson;
+import org.springframework.r2dbc.core.DatabaseClient;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ai.persistence.mybatis.MybatisConversationSearchSource;
-import com.arte.ai.persistence.mybatis.MybatisConversationSearchSyncStore;
 import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.pojo.conversation.Turn;
 import com.arte.ai.pojo.execution.*;
@@ -40,8 +51,12 @@ final class SearchSyncFixture implements AutoCloseable {
     final JdbcTemplate jdbc;
     final JacksonExecutionRecordCodec codec = new JacksonExecutionRecordCodec();
     final Set<String> archived = new java.util.concurrent.CopyOnWriteArraySet<>();
-    final MybatisConversationSearchSyncStore store;
-    final MybatisConversationSearchSource source;
+    final AiR2dbcTestDatabase database;
+    final R2dbcConversationSearchSyncStore store;
+    final R2dbcConversationSearchSource source;
+    private final R2dbcExecutionResultStore results;
+    private final ConversationArchiveReader archives = (owner, ids) ->
+            Mono.just(ids.stream().filter(archived::contains).collect(java.util.stream.Collectors.toSet()));
     final boolean h2;
 
     SearchSyncFixture() {
@@ -49,17 +64,41 @@ final class SearchSyncFixture implements AutoCloseable {
     }
 
     SearchSyncFixture(DataSource ds) {
-        this(ds, true);
+        this(ds, true, AiR2dbcTestDatabase.connect(ds));
     }
 
-    SearchSyncFixture(DataSource ds, boolean initializeSchema) {
+    SearchSyncFixture(DataSource ds, boolean initializeSchema, AiR2dbcTestDatabase database) {
         this.ds = ds;
         h2 = ds instanceof JdbcDataSource;
         jdbc = new JdbcTemplate(ds);
         if (initializeSchema)
             new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql"), new ClassPathResource("arte-ai-search-sync-migration.sql")).execute(ds);
-        store = new MybatisConversationSearchSyncStore(ds, 2);
-        source = new MybatisConversationSearchSource(ds, codec, (owner, ids) -> Mono.just(ids.stream().filter(archived::contains).collect(java.util.stream.Collectors.toSet())));
+        this.database = database;
+        var budgets = new R2dbcBudgetSettlementService(database.client(), database.transactions(), codec, new LocalExecutionEventNotifier());
+        results = new R2dbcExecutionResultStore(database.client(), database.transactions(), codec, budgets);
+        store = syncStore(database.client());
+        source = source(archives);
+    }
+
+    R2dbcConversationSearchSyncStore syncStore(DatabaseClient client) {
+        return new R2dbcConversationSearchSyncStore(client, database.transactions(), new PlatformJson(), properties("fixture", "fixture-g01"));
+    }
+
+    R2dbcConversationSearchReads reads() {
+        return new R2dbcConversationSearchReads(database.client(), database.transactions(), visibility(archives), codec, results);
+    }
+
+    R2dbcConversationSearchSource source(ConversationArchiveReader reader) {
+        return new R2dbcConversationSearchSource(database.client(), database.transactions(), codec, visibility(reader), results);
+    }
+
+    private R2dbcConversationContentVisibility visibility(ConversationArchiveReader reader) {
+        return new R2dbcConversationContentVisibility(database.client(), database.transactions(), codec, reader);
+    }
+
+    static SearchSync.Snapshot read(ConversationSearchSource.Reactive source, SearchSync.Unit unit, SearchSync.Scope scope) {
+        return source.batch(List.of(new SearchSync.Work(unit, scope, false, 0)))
+                .flatMap(batch -> batch.read(unit, scope)).block(Duration.ofSeconds(10));
     }
 
     private static DataSource h2() {

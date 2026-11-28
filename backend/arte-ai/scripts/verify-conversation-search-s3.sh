@@ -9,6 +9,6 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 backend_dir="$(cd -- "$script_dir/../.." && pwd)"
 mvn -f "$backend_dir/pom.xml" -pl arte-app -am \
-  -Dtest=ConversationSearchServiceTest,ConversationSearchReadPersistenceTest,ConversationSearchHttpTest,SearchInvocationVisibilityTest,SearchRedisSessionIntegrationTest,ConversationSearchInfrastructureIntegrationTest,SearchConfigurationTest,SearchContractsTest,SearchSyncWorkerTest,ExecutionSqlDiagnosticsTest,ToolChatHistoryStoreTest,ConfigurationAssemblyTest,ExecutionAssemblyTest,ReadOperationSnapshotTest \
+  -Dtest=ConversationSearchServiceTest,ConversationSearchReadPersistenceTest,ConversationSearchHttpTest,SearchInvocationVisibilityTest,SearchRedisSessionIntegrationTest,ConversationSearchInfrastructureIntegrationTest,SearchConfigurationTest,SearchContractsTest,SearchSyncWorkerTest,ToolChatHistoryStoreTest,ConfigurationAssemblyTest,ExecutionAssemblyTest,ReadOperationSnapshotTest \
   -Dsurefire.failIfNoSpecifiedTests=false \
   -Dlog4j.configurationFile="$script_dir/../src/test/resources/search-s1-log4j2.xml" "$@" test

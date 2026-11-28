@@ -1,4 +1,4 @@
-package com.arte.ai.persistence.mybatis;
+package com.arte.ai.persistence.jdbc;
 
 import com.arte.ai.config.AiContinuationProperties;
 import com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords;

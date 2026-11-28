@@ -14,7 +14,6 @@ import com.arte.ai.config.AiProperties;
 import com.arte.ai.config.AiSearchProperties;
 import com.arte.ai.context.ExecutionContextFactory;
 import com.arte.ai.infrastructure.search.ElasticsearchConversationSearchIndex;
-import com.arte.ai.persistence.mybatis.MybatisConversationSearchReads;
 import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.pojo.execution.Attempt;
 import com.arte.ai.pojo.execution.InvocationResult;
@@ -29,7 +28,10 @@ import com.arte.ai.web.AiHttpContext;
 import com.arte.ai.web.controller.AiConversationController;
 import com.arte.ai.web.controller.AiConversationSearchController;
 import com.arte.ai.web.controller.AiInvocationController;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.core.pojo.platform.ExecutionOwner;
+import com.zaxxer.hikari.HikariDataSource;
+import io.r2dbc.pool.ConnectionPool;
 import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,6 +77,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * @since 2026/10/17 07:25 ✾
  */
 public class SearchQualityAcceptanceTest {
+    private static final Duration WAIT = Duration.ofSeconds(10);
+    private static final int MYSQL_POOL_SIZE = 8;
 
     final ConversationSearchInfrastructureIntegrationTest env = new ConversationSearchInfrastructureIntegrationTest();
     final JsonMapper json = JsonMapper.builder().build();
@@ -96,21 +100,23 @@ public class SearchQualityAcceptanceTest {
     final Clock clock = Clock.systemUTC();
     ExecutionAuthorizationResolver resolver;
     long started;
-    com.zaxxer.hikari.HikariDataSource pool;
+    HikariDataSource pool;
+    ConnectionPool r2dbcPool;
 
     @BeforeEach
     public void setup() throws Exception {
         env.setup("s5");
         env.app.dispose();
         env.app = Schedulers.newBoundedElastic(2, 1000, "s5-it-app");
-        pool = new com.zaxxer.hikari.HikariDataSource();
+        pool = new HikariDataSource();
         pool.setJdbcUrl(((org.springframework.jdbc.datasource.DriverManagerDataSource) env.f.ds).getUrl());
         pool.setUsername(System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"));
         pool.setPassword(System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD"));
-        pool.setMaximumPoolSize(8);
+        pool.setMaximumPoolSize(MYSQL_POOL_SIZE);
         pool.setMinimumIdle(2);
         pool.setConnectionTimeout(5000);
-        env.f = new SearchSyncFixture(pool, false);
+        r2dbcPool = AiR2dbcTestDatabase.mysqlPool(pool.getJdbcUrl(), pool.getUsername(), pool.getPassword(), MYSQL_POOL_SIZE);
+        env.f = new SearchSyncFixture(pool, false, AiR2dbcTestDatabase.connect(r2dbcPool));
         f = env.f;
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-search-sync-migration.sql")).execute(f.ds);
         StandardEnvironment deployment = new StandardEnvironment();
@@ -124,16 +130,15 @@ public class SearchQualityAcceptanceTest {
                 new AiSearchProperties.Sync(env.g, tick, null, workPerTick, null, null, null, null, null, null, idleMax));
         resolver = (name, t, w, scopes) -> denied.get() ? Mono.error(new org.springframework.security.access.AccessDeniedException("test revoked")) :
                 Mono.just(new ExecutionAuthorization(new ExecutionPrincipal(name.equals("alice") ? OWNER.subjectId() : name, name, ExecutionPrincipal.Kind.USER), t, w, scopes, "test-grant"));
-        var reads = new MybatisConversationSearchReads(f.ds, f.codec, (o, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet())));
+        var reads = f.reads();
         service = new DefaultConversationSearchService(new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(env.es._transport()), config), env.sessions, reads,
                 new SearchReadAuthorization(resolver, clock), config, env.app, clock);
-        var stores = SearchExecutionTestStores.connect(new org.springframework.jdbc.datasource.DriverManagerDataSource(
-                pool.getJdbcUrl(), pool.getUsername(), pool.getPassword()), f.codec);
+        var stores = SearchExecutionTestStores.connect(f.database, f.codec);
         var props = new TestAiConfiguration(true, "appDataSource", "release", new AiProperties.Persistence(2, 100), new AiProperties.Limits(1000, 1000, 10000, Duration.ofSeconds(30), Duration.ofMinutes(5)), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         conversations = new DefaultConversationService(stores.states(), com.arte.ai.testing.TestAuthorizations.create(resolver, props, clock), clock,
                 (o, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet())));
         events = stores.events(com.arte.ai.testing.TestAuthorizations.create(resolver, props, clock), clock,
-                (owner, ids) -> Mono.fromCallable(() -> reads.readableInvocations(owner, ids)).subscribeOn(env.app));
+                (owner, ids) -> reads.readableInvocations(owner, ids, env.app));
         var http = new AiHttpContext(new ExecutionContextFactory(resolver, clock), props.deployment());
         client = WebTestClient.bindToController(new AiConversationSearchController(service, http, props.deployment()),
                         new AiConversationController(conversations, new ConversationHttpContext(http, props.deployment())),
@@ -153,7 +158,7 @@ public class SearchQualityAcceptanceTest {
         report.put("isolatedResources", Map.of("database", env.database, "index", env.g, "redisNamespace", env.namespace));
         report.put("sync", config.sync());
         report.put("shards", config.index().shards());
-        report.put("runtime", Map.of("java", System.getProperty("java.version"), "os", System.getProperty("os.name"), "arch", System.getProperty("os.arch"), "cpu", Runtime.getRuntime().availableProcessors(), "mysqlPoolMax", 8));
+        report.put("runtime", Map.of("java", System.getProperty("java.version"), "os", System.getProperty("os.name"), "arch", System.getProperty("os.arch"), "cpu", Runtime.getRuntime().availableProcessors(), "mysqlPoolMax", MYSQL_POOL_SIZE));
     }
 
     ExecutionContext context(String name, String space) {
@@ -222,7 +227,7 @@ public class SearchQualityAcceptanceTest {
     }
 
     void startScan() {
-        worker = new ConversationSearchSyncWorker(f.source, f.store, env.writer, config);
+        worker = new ConversationSearchSyncWorker(f.source, f.store, env.writer, config, Schedulers.immediate());
         lifecycle = new ConversationSearchScanLifecycle(worker, config, env.io);
         lifecycle.start();
     }
@@ -230,7 +235,7 @@ public class SearchQualityAcceptanceTest {
     void awaitReady() throws Exception {
         long deadline = System.currentTimeMillis() + 600_000;
         while (true) {
-            var status = f.store.status(env.g);
+            var status = f.store.status(env.g).block(WAIT);
             monitor.add(Map.of("elapsedMs", System.currentTimeMillis() - started, "status", status));
             if ("READY".equals(status.state())) return;
             assertTrue(status.failures() == 0, "Backfill failed: " + status);
@@ -535,6 +540,7 @@ public class SearchQualityAcceptanceTest {
     @AfterEach
     public void cleanup() throws Exception {
         if (lifecycle != null) lifecycle.stop();
+        if (r2dbcPool != null) r2dbcPool.dispose();
         if (pool != null) pool.close();
         env.clean();
     }

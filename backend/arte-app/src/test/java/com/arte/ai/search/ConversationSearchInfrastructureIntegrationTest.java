@@ -14,7 +14,6 @@ import com.arte.ai.config.AiSearchProperties;
 import com.arte.ai.infrastructure.search.ElasticsearchConversationSearchIndex;
 import com.arte.ai.infrastructure.search.ElasticsearchConversationSearchWriter;
 import com.arte.ai.infrastructure.search.RedisConversationSearchSessions;
-import com.arte.ai.persistence.mybatis.MybatisConversationSearchReads;
 import com.arte.ai.pojo.conversation.Turn;
 import com.arte.ai.pojo.generation.ChatMessage;
 import com.arte.ai.pojo.search.ConversationSearch;
@@ -117,7 +116,7 @@ public class ConversationSearchInfrastructureIntegrationTest {
         sessions = new RedisConversationSearchSessions(redis, p);
         var auth = new SearchReadAuthorization((name, t, w, scopes) -> Mono.just(new ExecutionAuthorization(new ExecutionPrincipal(OWNER.subjectId(), name, ExecutionPrincipal.Kind.USER), t, w, scopes, "grant")), Clock.systemUTC());
         service = new DefaultConversationSearchService(new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(transport), p), sessions,
-                new MybatisConversationSearchReads(f.ds, f.codec, (owner, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet()))), auth, p, app, Clock.systemUTC());
+                f.reads(), auth, p, app, Clock.systemUTC());
     }
 
     private ExecutionContext context() {

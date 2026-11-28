@@ -41,8 +41,8 @@ public class SearchInvocationVisibilityTest {
                     Attempt.Dispatch.CONFIRMED, null, null, Usage.unknown(), null, AT, AT);
             q.f.jdbc.update("INSERT INTO arte_ai_attempt(id_key,invocation_key,attempt_number,purpose,workspace_snapshot) VALUES(?,?,1,'EXECUTE',?)", key(a.attemptId()), key(id), q.f.codec.encode(a));
         }
-        stores = SearchExecutionTestStores.connect(q.f.ds, q.f.codec);
-        ConversationContentVisibility visibility = (owner, invocations) -> Mono.fromCallable(() -> q.reads.readableInvocations(owner, invocations)).subscribeOn(q.scheduler);
+        stores = SearchExecutionTestStores.connect(q.f.database, q.f.codec);
+        ConversationContentVisibility visibility = (owner, invocations) -> q.reads.readableInvocations(owner, invocations, q.scheduler);
         events = stores.events(TestAuthorizations.create(q.resolver, configuration, q.clock), q.clock, visibility);
     }
 

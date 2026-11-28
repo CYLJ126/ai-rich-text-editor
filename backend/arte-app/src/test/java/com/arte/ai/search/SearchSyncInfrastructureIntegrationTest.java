@@ -9,12 +9,13 @@ import com.arte.ai.application.search.ConversationSearchSyncWorker;
 import com.arte.ai.infrastructure.search.ConversationSearchBootstrap;
 import com.arte.ai.infrastructure.search.ElasticsearchConversationSearchIndex;
 import com.arte.ai.infrastructure.search.ElasticsearchConversationSearchWriter;
-import com.arte.ai.persistence.mybatis.JdbcConversationSearchIndexLock;
-import com.arte.ai.persistence.mybatis.MybatisConversationSearchSource;
-import com.arte.ai.persistence.mybatis.MybatisConversationSearchSyncStore;
 import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.pojo.search.SearchIndexRecord;
 import com.arte.ai.pojo.search.SearchSync.*;
+import com.arte.app.platform.ai.R2dbcConversationSearchIndexLock;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
+import com.zaxxer.hikari.HikariDataSource;
+import io.r2dbc.pool.ConnectionPool;
 import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -41,9 +43,11 @@ import static org.junit.jupiter.api.Assertions.*;
  * 显式启用；真实 MySQL 随机数据库、ES 随机索引，finally 清理。
  */
 public class SearchSyncInfrastructureIntegrationTest {
+    private static final Duration WAIT = Duration.ofSeconds(10);
     private String database, prefix, g;
     private DriverManagerDataSource admin;
-    private com.alibaba.druid.pool.DruidDataSource pool;
+    private HikariDataSource pool;
+    private ConnectionPool r2dbcPool;
     private Rest5ClientTransport transport;
     private ElasticsearchClient es;
     private SearchSyncFixture f;
@@ -60,15 +64,16 @@ public class SearchSyncInfrastructureIntegrationTest {
         admin = new DriverManagerDataSource(jdbc, System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"), System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD"));
         database = "arte_search_s2_" + UUID.randomUUID().toString().replace("-", "");
         new JdbcTemplate(admin).execute("CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
-        pool = new com.alibaba.druid.pool.DruidDataSource();
-        pool.setUrl(jdbc.replace("/mysql", "/" + database));
+        pool = new HikariDataSource();
+        pool.setJdbcUrl(jdbc.replace("/mysql", "/" + database));
         pool.setUsername(System.getenv("ARTE_SEARCH_S2_IT_MYSQL_USER"));
         pool.setPassword(System.getenv("ARTE_SEARCH_S2_IT_MYSQL_PASSWORD"));
-        pool.setMaxActive(8);
-        pool.setMinIdle(0);
-        pool.setInitialSize(0);
-        pool.setMaxWait(5000);
-        f = new SearchSyncFixture(pool);
+        pool.setMaximumPoolSize(8);
+        pool.setMinimumIdle(0);
+        pool.setConnectionTimeout(5000);
+        r2dbcPool = AiR2dbcTestDatabase.mysqlPool(
+                pool.getJdbcUrl(), pool.getUsername(), pool.getPassword(), pool.getMaximumPoolSize());
+        f = new SearchSyncFixture(pool, true, AiR2dbcTestDatabase.connect(r2dbcPool));
         prefix = "arte-search-s2-" + UUID.randomUUID().toString().replace("-", "");
         g = prefix + "-g01";
         var builder = Rest5Client.builder(HttpHost.create(url));
@@ -80,8 +85,8 @@ public class SearchSyncInfrastructureIntegrationTest {
         var cfg = properties(prefix, g);
         writer = new ElasticsearchConversationSearchWriter(new ReactiveElasticsearchClient(es._transport()), cfg);
         writer.createGeneration(g);
-        worker = new ConversationSearchSyncWorker(f.source, f.store, writer, cfg);
-        maintenance = new ConversationSearchMaintenance(writer, f.store, cfg, Schedulers.boundedElastic(), worker, new JdbcConversationSearchIndexLock(f.ds, cfg));
+        worker = new ConversationSearchSyncWorker(f.source, f.store, writer, cfg, Schedulers.immediate());
+        maintenance = new ConversationSearchMaintenance(writer, null, cfg, Schedulers.boundedElastic(), worker, null, f.store, new R2dbcConversationSearchIndexLock(f.database.client().getConnectionFactory(), cfg));
     }
 
     @AfterEach
@@ -93,6 +98,7 @@ public class SearchSyncInfrastructureIntegrationTest {
             try {
                 if (transport != null) transport.close();
             } finally {
+                if (r2dbcPool != null) r2dbcPool.dispose();
                 if (pool != null) pool.close();
                 if (admin != null && database != null)
                     new JdbcTemplate(admin).execute("DROP DATABASE IF EXISTS " + database);
@@ -103,7 +109,7 @@ public class SearchSyncInfrastructureIntegrationTest {
     private void ticks(String generation, ConversationSearchSyncWorker w, int n) throws Exception {
         for (int i = 0; i < n; i++) {
             f.due();
-            w.tick(generation);
+            w.tick(generation, Schedulers.immediate()).block(WAIT);
         }
         es.indices().refresh(b -> b.index(generation));
     }
@@ -120,7 +126,7 @@ public class SearchSyncInfrastructureIntegrationTest {
 
     private ConversationSearchBootstrap bootstrap(String generation) {
         var p = initializationProperties(generation);
-        return new ConversationSearchBootstrap(new ReactiveElasticsearchClient(es._transport()), new JdbcConversationSearchIndexLock(f.ds, p), f.store,
+        return new ConversationSearchBootstrap(new ReactiveElasticsearchClient(es._transport()), null, null, new R2dbcConversationSearchIndexLock(f.database.client().getConnectionFactory(), p), f.store,
                 new ElasticsearchConversationSearchWriter(new ReactiveElasticsearchClient(es._transport()), p), p);
     }
 
@@ -136,16 +142,16 @@ public class SearchSyncInfrastructureIntegrationTest {
         es.indices().delete(b -> b.index(g));
         var first = bootstrap(g);
         assertFalse(first.isReady());
-        first.initialize();
+        first.initialize(Schedulers.immediate()).block(WAIT);
         assertTrue(first.isReady());
         assertAliases(g);
         String uuid = es.indices().get(b -> b.index(g)).get(g).settings().index().uuid();
         f.conversation("bootstrap", "startup searchable");
         ticks(g, worker, 18);
-        long rounds = f.store.status(g).completedRounds();
-        bootstrap(g).initialize();
+        long rounds = f.store.status(g).block(WAIT).completedRounds();
+        bootstrap(g).initialize(Schedulers.immediate()).block(WAIT);
         assertEquals(uuid, es.indices().get(b -> b.index(g)).get(g).settings().index().uuid());
-        assertEquals(rounds, f.store.status(g).completedRounds());
+        assertEquals(rounds, f.store.status(g).block(WAIT).completedRounds());
         assertEquals(1, count(g));
     }
 
@@ -153,24 +159,24 @@ public class SearchSyncInfrastructureIntegrationTest {
     public void startupResumesAfterRegistrationFailureAndRepairsOnlyMissingAlias() throws Exception {
         var p = initializationProperties(g);
         var once = new java.util.concurrent.atomic.AtomicBoolean();
-        var store = (com.arte.ai.spi.search.ConversationSearchSyncStore) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class[]{com.arte.ai.spi.search.ConversationSearchSyncStore.class}, (proxy, method, args) -> {
+        var store = (com.arte.ai.spi.search.ConversationSearchSyncStore.Reactive) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class[]{com.arte.ai.spi.search.ConversationSearchSyncStore.Reactive.class}, (proxy, method, args) -> {
                     if (method.getName().equals("register") && !once.getAndSet(true))
-                        throw new IllegalStateException("simulated registration failure");
+                        return Mono.error(new IllegalStateException("simulated registration failure"));
                     return method.invoke(f.store, args);
                 });
-        var init = new ConversationSearchBootstrap(new ReactiveElasticsearchClient(es._transport()), new JdbcConversationSearchIndexLock(f.ds, p), store, writer, p);
-        assertThrows(IllegalStateException.class, init::initialize);
+        var init = new ConversationSearchBootstrap(new ReactiveElasticsearchClient(es._transport()), null, null, new R2dbcConversationSearchIndexLock(f.database.client().getConnectionFactory(), p), store, writer, p);
+        assertThrows(IllegalStateException.class, () -> init.initialize(Schedulers.immediate()).block(WAIT));
         assertFalse(init.isReady());
-        assertEquals("NOT_READY", f.store.status(g).state());
+        assertEquals("NOT_READY", f.store.status(g).block(WAIT).state());
         assertFalse(es.indices().existsAlias(b -> b.name(prefix + "-read")).value());
-        init.initialize();
+        init.initialize(Schedulers.immediate()).block(WAIT);
         assertAliases(g);
         es.indices().deleteAlias(b -> b.index(g).name(prefix + "-write"));
-        bootstrap(g).initialize();
+        bootstrap(g).initialize(Schedulers.immediate()).block(WAIT);
         assertAliases(g);
         es.indices().deleteAlias(b -> b.index(g).name(prefix + "-read"));
-        bootstrap(g).initialize();
+        bootstrap(g).initialize(Schedulers.immediate()).block(WAIT);
         assertAliases(g);
     }
 
@@ -188,7 +194,7 @@ public class SearchSyncInfrastructureIntegrationTest {
                     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
                     while (!init.isReady()) {
                         try {
-                            init.initialize();
+                            init.initialize(Schedulers.immediate()).block(WAIT);
                         } catch (IllegalStateException busy) {
                             if (!"SEARCH_INDEX_MAINTENANCE_BUSY".equals(busy.getMessage()) || System.nanoTime() > deadline)
                                 throw busy;
@@ -209,15 +215,15 @@ public class SearchSyncInfrastructureIntegrationTest {
 
     @Test
     public void startupKeepsActiveAliasesDuringExplicitRebuildAndDoesNotInventNewGeneration() throws Exception {
-        bootstrap(g).initialize();
+        bootstrap(g).initialize(Schedulers.immediate()).block(WAIT);
         String next = prefix + "-g02";
         var unprepared = bootstrap(next);
-        assertEquals("REBUILD_TARGET_NOT_PREPARED", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, unprepared::initialize).getMessage());
+        assertEquals("REBUILD_TARGET_NOT_PREPARED", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, () -> unprepared.initialize(Schedulers.immediate()).block(WAIT)).getMessage());
         assertFalse(es.indices().exists(b -> b.index(next)).value());
         writer.createGeneration(next);
-        bootstrap(next).initialize();
+        bootstrap(next).initialize(Schedulers.immediate()).block(WAIT);
         assertAliases(g);
-        assertEquals("SCANNING", f.store.status(next).state());
+        assertEquals("SCANNING", f.store.status(next).block(WAIT).state());
     }
 
     @Test
@@ -225,11 +231,11 @@ public class SearchSyncInfrastructureIntegrationTest {
         es.indices().delete(b -> b.index(g));
         es.indices().create(b -> b.index(g).mappings(m -> m.properties("title", v -> v.keyword(k -> k))));
         var init = bootstrap(g);
-        assertEquals("MAPPING_MISMATCH", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, init::initialize).getMessage());
+        assertEquals("MAPPING_MISMATCH", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, () -> init.initialize(Schedulers.immediate()).block(WAIT)).getMessage());
         assertFalse(init.isReady());
         assertTrue(es.indices().getMapping(b -> b.index(g)).get(g).mappings().properties().get("title").isKeyword());
         assertFalse(es.indices().existsAlias(b -> b.name(prefix + "-read")).value());
-        assertEquals("NOT_READY", f.store.status(g).state());
+        assertEquals("NOT_READY", f.store.status(g).block(WAIT).state());
     }
 
     @Test
@@ -239,42 +245,40 @@ public class SearchSyncInfrastructureIntegrationTest {
                 "ik_max_word", "ik_smart", null, null, null, 1, 0);
         var changed = new com.arte.ai.config.AiSearchProperties(true, true, false, false, false,
                 index, base.session(), base.limits(), base.sync(), true);
-        var init = new ConversationSearchBootstrap(new ReactiveElasticsearchClient(es._transport()), new JdbcConversationSearchIndexLock(f.ds, changed), f.store, writer, changed);
-        assertEquals("ANALYZER_MISMATCH", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, init::initialize).getMessage());
+        var init = new ConversationSearchBootstrap(new ReactiveElasticsearchClient(es._transport()), null, null, new R2dbcConversationSearchIndexLock(f.database.client().getConnectionFactory(), changed), f.store, writer, changed);
+        assertEquals("ANALYZER_MISMATCH", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, () -> init.initialize(Schedulers.immediate()).block(WAIT)).getMessage());
         String next = prefix + "-g02";
         writer.createGeneration(next);
         es.indices().updateAliases(b -> b.actions(a -> a.add(v -> v.index(g).alias(prefix + "-read")))
                 .actions(a -> a.add(v -> v.index(next).alias(prefix + "-read"))));
-        assertEquals("ALIAS_MULTIPLE_TARGETS", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, bootstrap(g)::initialize).getMessage());
+        assertEquals("ALIAS_MULTIPLE_TARGETS", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, () -> bootstrap(g).initialize(Schedulers.immediate()).block(WAIT)).getMessage());
     }
 
     @Test
     public void explicitActivationUsesTheSameAliasLockAsStartup() throws Exception {
-        var lock = new JdbcConversationSearchIndexLock(f.ds, initializationProperties(g));
-        lock.locked(() -> {
-            var failure = assertThrows(IllegalStateException.class, () -> maintenance.activate(g, 1).block());
-            assertEquals("SEARCH_INDEX_MAINTENANCE_BUSY", failure.getMessage());
-            return null;
-        });
+        var lock = new R2dbcConversationSearchIndexLock(f.database.client().getConnectionFactory(), initializationProperties(g));
+        var failure = assertThrows(IllegalStateException.class,
+                () -> lock.locked(() -> maintenance.activate(g, 1)).block(WAIT));
+        assertEquals("SEARCH_INDEX_MAINTENANCE_BUSY", failure.getMessage());
         // 锁释放后初始化可继续；被拒的激活没有抢先登记或消费校准凭据。
-        assertEquals("NOT_READY", f.store.status(g).state());
-        bootstrap(g).initialize();
+        assertEquals("NOT_READY", f.store.status(g).block(WAIT).state());
+        bootstrap(g).initialize(Schedulers.immediate()).block(WAIT);
         assertAliases(g);
     }
 
     @Test
     public void startupRejectsMissingIndexWithOldLedgerAndDisagreeingAliases() throws Exception {
-        f.store.register(g, "v2");
+        f.store.register(g, "v2").block(WAIT);
         es.indices().delete(b -> b.index(g));
         var init = bootstrap(g);
-        assertEquals("REGISTERED_INDEX_MISSING", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, init::initialize).getMessage());
+        assertEquals("REGISTERED_INDEX_MISSING", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, () -> init.initialize(Schedulers.immediate()).block(WAIT)).getMessage());
         assertFalse(es.indices().exists(b -> b.index(g)).value());
         writer.createGeneration(g);
         String next = prefix + "-g02";
         writer.createGeneration(next);
         es.indices().updateAliases(b -> b.actions(a -> a.add(v -> v.index(g).alias(prefix + "-read")))
                 .actions(a -> a.add(v -> v.index(next).alias(prefix + "-write").isWriteIndex(true))));
-        assertEquals("ALIASES_DISAGREE", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, init::initialize).getMessage());
+        assertEquals("ALIASES_DISAGREE", assertThrows(ConversationSearchBootstrap.InitializationFailure.class, () -> init.initialize(Schedulers.immediate()).block(WAIT)).getMessage());
         assertEquals(Set.of(next), es.indices().getAlias(b -> b.name(prefix + "-write")).aliases().keySet());
     }
 
@@ -282,14 +286,14 @@ public class SearchSyncInfrastructureIntegrationTest {
     public void initializationFailureRetriesOffThreadAndQueriesAreUnavailableUntilReady() throws Exception {
         var p = initializationProperties(g);
         var calls = new java.util.concurrent.atomic.AtomicInteger();
-        var delegate = new JdbcConversationSearchIndexLock(f.ds, p);
-        var lock = new com.arte.ai.spi.search.ConversationSearchIndexLock() {
-            public <T> T locked(Callable<T> action) throws Exception {
-                if (calls.incrementAndGet() < 3) throw new IllegalStateException("temporary dependency failure");
+        var delegate = new R2dbcConversationSearchIndexLock(f.database.client().getConnectionFactory(), p);
+        var lock = new com.arte.ai.spi.search.ConversationSearchIndexLock.Reactive() {
+            public <T> Mono<T> locked(java.util.function.Supplier<Mono<T>> action) {
+                if (calls.incrementAndGet() < 3) return Mono.error(new IllegalStateException("temporary dependency failure"));
                 return delegate.locked(action);
             }
         };
-        var init = new ConversationSearchBootstrap(new ReactiveElasticsearchClient(es._transport()), lock, f.store, writer, p);
+        var init = new ConversationSearchBootstrap(new ReactiveElasticsearchClient(es._transport()), null, null, lock, f.store, writer, p);
         var scheduler = Schedulers.newBoundedElastic(1, 20, "search-init-regression");
         var lifecycle = new com.arte.ai.config.ConversationSearchScanLifecycle(worker, p, scheduler, init);
         var index = new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(es._transport()), p, init::isReady);
@@ -305,8 +309,8 @@ public class SearchSyncInfrastructureIntegrationTest {
             var pit = index.open(Duration.ofSeconds(10)).block();
             assertNotNull(pit);
             index.close(pit).block();
-            assertEquals(0, f.store.status(g).completedRounds());
-            assertEquals(0, f.store.status(g).entries());
+            assertEquals(0, f.store.status(g).block(WAIT).completedRounds());
+            assertEquals(0, f.store.status(g).block(WAIT).entries());
             assertEquals(3, calls.get());
         } finally {
             lifecycle.stop();
@@ -316,7 +320,7 @@ public class SearchSyncInfrastructureIntegrationTest {
 
     @Test
     public void scheduledSecondRoundUsesDatabaseEpochWithoutForcingCheckpointsDue() throws Exception {
-        assertTrue(Math.abs(f.store.now() - System.currentTimeMillis()) < 2500, "Database epoch must ignore JDBC/session timezone mismatch");
+        assertTrue(Math.abs(f.store.now().block(WAIT) - System.currentTimeMillis()) < 2500, "Database epoch must ignore JDBC/session timezone mismatch");
         f.conversation("clock", "before-clock-change");
         var scheduler = Schedulers.newBoundedElastic(1, 20, "search-clock-regression");
         var lifecycle = new com.arte.ai.config.ConversationSearchScanLifecycle(worker, properties(prefix, g), scheduler);
@@ -348,7 +352,7 @@ public class SearchSyncInfrastructureIntegrationTest {
         f.invocation("conv", "turn", "answer", "耐久部分回答", true, true);
         ticks(g, worker, 18);
         assertEquals(3, count(g));
-        assertEquals("READY", f.store.status(g).state());
+        assertEquals("READY", f.store.status(g).block(WAIT).state());
         // 已扫边界之后才提交的旧键，没有全局提交序；下一轮必须补回。
         var connection = f.ds.getConnection();
         connection.setAutoCommit(false);
@@ -362,26 +366,26 @@ public class SearchSyncInfrastructureIntegrationTest {
                 statement.executeUpdate();
             }
             f.jdbc.update("UPDATE arte_ai_search_checkpoint SET cursor_key=?,next_at=0 WHERE generation=? AND lane='C'", key("conv"), g);
-            worker.tick(g);
+            worker.tick(g, Schedulers.immediate()).block(WAIT);
             connection.commit();
         } finally {
             connection.close();
         }
-        worker = new ConversationSearchSyncWorker(new MybatisConversationSearchSource(f.ds, f.codec, (o, ids) -> reactor.core.publisher.Mono.just(Set.of())), new MybatisConversationSearchSyncStore(f.ds), writer, properties(prefix, g));
+        worker = new ConversationSearchSyncWorker(f.source((o, ids) -> reactor.core.publisher.Mono.just(Set.of())), f.syncStore(f.database.client()), writer, properties(prefix, g), Schedulers.immediate());
         ticks(g, worker, 18);
         assertEquals(4, count(g));
         var unit = new Unit(Kind.C, key("conv"));
         var work = new Work(unit, new Scope(OWNER, "conv"), false, 0);
-        var old = f.store.acquire(g, "old-read", Duration.ofSeconds(60));
-        var stale = f.source.read(unit, work.scope()).records().getFirst();
-        var entry = f.store.entries(old, unit).getFirst();
+        var old = f.store.acquire(g, "old-read", Duration.ofSeconds(60)).block(WAIT);
+        var stale = SearchSyncFixture.read(f.source, unit, work.scope()).records().getFirst();
+        var entry = f.store.entries(old, unit).block(WAIT).getFirst();
         f.jdbc.update("UPDATE arte_ai_search_generation SET lease_until=0 WHERE generation=?", g);
-        var newer = f.store.acquire(g, "new-read", Duration.ofSeconds(60));
+        var newer = f.store.acquire(g, "new-read", Duration.ofSeconds(60)).block(WAIT);
         f.rename("conv", "updated title");
-        var current = f.source.read(unit, work.scope()).records().getFirst();
-        var next = f.store.stage(newer, work, work.scope(), SearchSyncWorkerTest.identity(current), "f".repeat(64), Desired.LIVE);
+        var current = SearchSyncFixture.read(f.source, unit, work.scope()).records().getFirst();
+        var next = f.store.stage(newer, work, work.scope(), SearchSyncWorkerTest.identity(current), "f".repeat(64), Desired.LIVE).block(WAIT);
         assertTrue(writer.write(g, List.of(new Mutation(ConversationSearchSyncWorker.copy(current, next.revision(), true), Desired.LIVE))).getFirst().success());
-        assertThrows(LostLease.class, () -> f.store.stage(old, work, work.scope(), SearchSyncWorkerTest.identity(stale), "e".repeat(64), Desired.LIVE));
+        assertThrows(LostLease.class, () -> f.store.stage(old, work, work.scope(), SearchSyncWorkerTest.identity(stale), "e".repeat(64), Desired.LIVE).block(WAIT));
         // 实际并发迟到请求不允许覆盖更高版本；旧删除也不能删除恢复后的正文。
         var pool = Executors.newFixedThreadPool(2);
         try {
@@ -391,7 +395,7 @@ public class SearchSyncInfrastructureIntegrationTest {
             assertFalse(two.get(10, TimeUnit.SECONDS).success());
         } finally {
             pool.shutdownNow();
-            f.store.release(newer);
+            f.store.release(newer).block(WAIT);
         }
         var doc = es.get(b -> b.index(g).id(current.entryKey()), Map.class);
         assertEquals("updated title", doc.source().get("title"));
@@ -412,7 +416,7 @@ public class SearchSyncInfrastructureIntegrationTest {
         assertTrue(result.get(0).success());
         assertFalse(result.get(1).success());
         es.delete(b -> b.index(g).id(good.entryKey()));
-        var original = f.source.read(new Unit(Kind.C, key("conv")), null).records().getFirst();
+        var original = SearchSyncFixture.read(f.source, new Unit(Kind.C, key("conv")), null).records().getFirst();
         f.archived.add("conv");
         ticks(g, worker, 20);
         assertEquals(0, count(g));
@@ -440,10 +444,10 @@ public class SearchSyncInfrastructureIntegrationTest {
         assertEquals(0, count(g));
         String next = prefix + "-g02";
         writer.createGeneration(next);
-        var nextWorker = new ConversationSearchSyncWorker(f.source, f.store, writer, properties(prefix, next));
+        var nextWorker = new ConversationSearchSyncWorker(f.source, f.store, writer, properties(prefix, next), Schedulers.immediate());
         ticks(next, nextWorker, 18);
         assertEquals(0, count(next));
-        assertEquals("READY", f.store.status(next).state());
+        assertEquals("READY", f.store.status(next).block(WAIT).state());
         f.archived.clear();
         ticks(g, worker, 18);
         ticks(next, nextWorker, 18);
@@ -470,11 +474,11 @@ public class SearchSyncInfrastructureIntegrationTest {
                 assertEquals(next, secondPit.generation());
                 f.archived.add("conv");
                 long rollbackEpoch = maintenance.prepareActivation(g).block();
-                var rollbackStatus = f.store.status(g);
+                var rollbackStatus = f.store.status(g).block(WAIT);
                 for (int i = 0; i < 40 && !"READY".equals(rollbackStatus.state()); i++) {
                     f.due();
-                    worker.tick(g);
-                    rollbackStatus = f.store.status(g);
+                    worker.tick(g, Schedulers.immediate()).block(WAIT);
+                    rollbackStatus = f.store.status(g).block(WAIT);
                 }
                 assertEquals("READY", rollbackStatus.state(), rollbackStatus.toString());
                 maintenance.activate(g, rollbackEpoch).block();

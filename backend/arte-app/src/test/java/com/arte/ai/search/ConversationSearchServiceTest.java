@@ -193,21 +193,13 @@ public class ConversationSearchServiceTest {
         q.title("one");
         var counter = new java.util.concurrent.atomic.AtomicInteger();
         ConversationSearchReads changing = new ConversationSearchReads() {
-            public Map<String, Visible> visible(ExecutionOwner owner, List<ConversationSearchIndex.Hit> hits) {
-                if (counter.incrementAndGet() == 2) q.f.archived.add("one");
-                return q.reads.visible(owner, hits);
-            }
-
-            public Window around(ExecutionOwner owner, Around request) {
-                return q.reads.around(owner, request);
-            }
-
-            public void requireConversation(ExecutionOwner owner, String c, long v) {
-                q.reads.requireConversation(owner, c, v);
-            }
-
-            public Set<String> readableInvocations(ExecutionOwner o, Map<String, com.arte.ai.pojo.execution.Invocation> i) {
-                return q.reads.readableInvocations(o, i);
+            @Override
+            public reactor.core.publisher.Mono<Map<String, Visible>> visible(ExecutionOwner owner,
+                    List<ConversationSearchIndex.Hit> hits, reactor.core.scheduler.Scheduler scheduler) {
+                return reactor.core.publisher.Mono.defer(() -> {
+                    if (counter.incrementAndGet() == 2) q.f.archived.add("one");
+                    return q.reads.visible(owner, hits, scheduler);
+                });
             }
         };
         var service = q.service(q.index, q.sessions, changing, q.properties);

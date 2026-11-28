@@ -76,30 +76,10 @@
             <groupId>io.asyncer</groupId>
             <artifactId>r2dbc-mysql</artifactId>
         </dependency>
-        <!-- JDBC 和 MyBatis 用于持久化事务对照测试。 -->
+        <!-- JDBC 用于持久化事务对照测试。 -->
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-jdbc</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.mybatis</groupId>
-            <artifactId>mybatis</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.mybatis</groupId>
-            <artifactId>mybatis-spring</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>com.baomidou</groupId>
-            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>com.baomidou</groupId>
-            <artifactId>mybatis-plus-jsqlparser</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -137,6 +117,16 @@
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-text</artifactId>
         </dependency>
+        <dependency>
+            <groupId>io.projectreactor</groupId>
+            <artifactId>reactor-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.zaxxer</groupId>
+            <artifactId>HikariCP</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -154,7 +144,7 @@
                     <classifier>boot</classifier>
                     <finalName>${project.name}</finalName>
                     <!-- 保留旧存储对照测试的编译依赖，服务启动包仅使用 R2DBC。 -->
-                    <excludeGroupIds>com.baomidou,org.mybatis,org.mybatis.spring.boot,com.github.jsqlparser,com.zaxxer</excludeGroupIds>
+                    <excludeGroupIds>com.zaxxer</excludeGroupIds>
                     <excludes>
                         <exclude>
                             <groupId>org.springframework</groupId>

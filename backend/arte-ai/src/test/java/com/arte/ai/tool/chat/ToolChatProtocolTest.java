@@ -10,7 +10,7 @@ import com.arte.ai.infrastructure.http.GenerationJson;
 import com.arte.ai.infrastructure.http.SseFrame;
 import com.arte.ai.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ai.persistence.mybatis.JdbcProviderContinuationStore;
+import com.arte.ai.persistence.jdbc.JdbcProviderContinuationStore;
 import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.control.CapabilityDescriptor;

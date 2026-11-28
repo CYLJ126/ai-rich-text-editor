@@ -8,7 +8,6 @@ import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.common.search.SearchCursor;
 import com.arte.ai.common.search.SearchFailure;
 import com.arte.ai.config.AiSearchProperties;
-import com.arte.ai.persistence.mybatis.MybatisConversationSearchReads;
 import com.arte.ai.pojo.search.ConversationSearch;
 import com.arte.ai.pojo.search.SearchIndexRecord;
 import com.arte.ai.pojo.search.SearchSession;
@@ -38,7 +37,7 @@ final class SearchQueryFixture implements AutoCloseable {
     final ExecutionAuthorizationResolver resolver = (name, t, w, scopes) -> denied.get() ? Mono.error(new org.springframework.security.access.AccessDeniedException("test denied")) :
             Mono.just(new ExecutionAuthorization(new ExecutionPrincipal(name.equals("bob") ? "bob" : OWNER.subjectId(), name, ExecutionPrincipal.Kind.USER), t, w, scopes, "current-grant"));
     final Scheduler scheduler = Schedulers.newBoundedElastic(4, 100, "search-query-test");
-    final MybatisConversationSearchReads reads = new MybatisConversationSearchReads(f.ds, f.codec, (owner, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet())));
+    final com.arte.ai.spi.search.ConversationSearchReads reads = f.reads();
     final Index index = new Index();
     final AiSearchProperties properties;
     final MemorySessions sessions;

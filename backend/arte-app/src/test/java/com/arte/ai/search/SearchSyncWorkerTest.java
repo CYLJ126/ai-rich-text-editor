@@ -1,8 +1,8 @@
 package com.arte.ai.search;
 
+import reactor.core.scheduler.Schedulers;
+
 import com.arte.ai.application.search.ConversationSearchSyncWorker;
-import com.arte.ai.persistence.mybatis.MybatisConversationSearchSource;
-import com.arte.ai.persistence.mybatis.MybatisConversationSearchSyncStore;
 import com.arte.ai.pojo.search.ConversationSearch;
 import com.arte.ai.pojo.search.SearchIndexRecord;
 import com.arte.ai.pojo.search.SearchSync.*;
@@ -25,6 +25,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class SearchSyncWorkerTest {
+    private static final Duration WAIT = Duration.ofSeconds(10);
     SearchSyncFixture f;
     MemoryWriter writer;
     ConversationSearchSyncWorker worker;
@@ -34,7 +35,7 @@ public class SearchSyncWorkerTest {
     public void setup() {
         f = new SearchSyncFixture();
         writer = new MemoryWriter();
-        worker = new ConversationSearchSyncWorker(f.source, f.store, writer, properties("search-test", G));
+        worker = new ConversationSearchSyncWorker(f.source, f.store, writer, properties("search-test", G), Schedulers.immediate());
     }
 
     @AfterEach
@@ -45,7 +46,7 @@ public class SearchSyncWorkerTest {
     void tick(int n) {
         for (int i = 0; i < n; i++) {
             f.due();
-            worker.tick(G);
+            worker.tick(G, Schedulers.immediate()).block(WAIT);
         }
     }
 
@@ -59,7 +60,7 @@ public class SearchSyncWorkerTest {
     @Test
     public void tickMetricsDistinguishChangedEntriesFromUnchangedReconciliationWrites() {
         f.conversation("metrics", "title");
-        var first = worker.tick(G);
+        var first = worker.tick(G, Schedulers.immediate()).block(WAIT);
         assertTrue(first.acquired());
         assertEquals(1, first.scanned());
         assertEquals(1, first.processed());
@@ -68,7 +69,7 @@ public class SearchSyncWorkerTest {
         int written = 0;
         for (int i = 0; i < 6; i++) {
             f.due();
-            var next = worker.tick(G);
+            var next = worker.tick(G, Schedulers.immediate()).block(WAIT);
             assertEquals(0, next.changed());
             written += next.written();
         }
@@ -90,7 +91,7 @@ public class SearchSyncWorkerTest {
             }
         };
         var lifecycle = new com.arte.ai.config.ConversationSearchScanLifecycle(worker, properties("search-test", G),
-                reactor.core.scheduler.Schedulers.immediate());
+                Schedulers.immediate());
         appender.start();
         logger.addAppender(appender);
         logger.setLevel(org.apache.logging.log4j.Level.INFO);
@@ -117,19 +118,19 @@ public class SearchSyncWorkerTest {
         var p = properties("search-test", G);
         var limited = new com.arte.ai.config.AiSearchProperties(true, false, true, true, true, p.index(), null, null,
                 new com.arte.ai.config.AiSearchProperties.Sync(G, Duration.ofMillis(100), 20, 1, null, Duration.ofSeconds(1), null, null, null));
-        worker = new ConversationSearchSyncWorker(f.source, f.store, writer, limited);
+        worker = new ConversationSearchSyncWorker(f.source, f.store, writer, limited, Schedulers.immediate());
         for (int n = 0; n < 12; n++) f.conversation("batch-" + n, "title " + n);
         boolean ready = false;
         for (int n = 0; n < 120; n++) {
             tick(1);
-            if ("READY".equals(f.store.status(G).state())) {
+            if ("READY".equals(f.store.status(G).block(WAIT).state())) {
                 ready = true;
                 break;
             }
         }
         assertTrue(ready, "Continuous discovery must not permanently replenish the due queue");
         assertEquals(12, writer.docs.size());
-        assertTrue(Math.abs(f.store.now() - System.currentTimeMillis()) < 2500);
+        assertTrue(Math.abs(f.store.now().block(WAIT) - System.currentTimeMillis()) < 2500);
     }
 
     @Test
@@ -140,12 +141,12 @@ public class SearchSyncWorkerTest {
         assertEquals(1, writer.docs.values().stream().filter(r -> "USER".equals(r.role())).count());
         assertEquals(1, writer.docs.values().stream().filter(SearchIndexRecord::partial).count());
         assertFalse(writer.docs.values().toString().contains("internal must not index"));
-        assertEquals("READY", f.store.status(G).state());
+        assertEquals("READY", f.store.status(G).block(WAIT).state());
         assertEquals(Long.valueOf(0), f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_outbox", Long.class));
         String identities = String.join("", f.jdbc.queryForList("SELECT identity_json FROM arte_ai_search_entry", String.class));
         assertFalse(identities.contains("用户问题"));
         assertFalse(identities.contains("完整新回答"));
-        assertEquals("READY", f.store.status(G, OWNER).state());
+        assertEquals("READY", f.store.status(G, OWNER).block(WAIT).state());
     }
 
     @Test
@@ -163,8 +164,8 @@ public class SearchSyncWorkerTest {
         history();
         tick(1);
         var count = f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_entry", Long.class);
-        var restarted = new MybatisConversationSearchSyncStore(f.ds);
-        worker = new ConversationSearchSyncWorker(f.source, restarted, writer, properties("search-test", G));
+        var restarted = f.syncStore(f.database.client());
+        worker = new ConversationSearchSyncWorker(f.source, restarted, writer, properties("search-test", G), Schedulers.immediate());
         tick(20);
         assertEquals(4, writer.docs.size());
         assertTrue(count > 0);
@@ -178,9 +179,9 @@ public class SearchSyncWorkerTest {
         f.invocation("conv", "turn", "missing", "answer", false, false);
         tick(20);
         assertEquals(2, writer.docs.size());
-        assertEquals("ERROR", f.store.status(G).state());
-        assertEquals("ERROR", f.store.status(G, OWNER).state());
-        assertEquals(1, f.store.status(G, OWNER).missingResults());
+        assertEquals("ERROR", f.store.status(G).block(WAIT).state());
+        assertEquals("ERROR", f.store.status(G, OWNER).block(WAIT).state());
+        assertEquals(1, f.store.status(G, OWNER).block(WAIT).missingResults());
         assertTrue(f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_work WHERE error_code='MISSING_RESULT' AND pending=TRUE", Long.class) > 0);
     }
 
@@ -190,13 +191,13 @@ public class SearchSyncWorkerTest {
         writer.reject = "answer-second";
         tick(15);
         assertEquals(3, writer.docs.size());
-        assertTrue(f.store.status(G).failures() > 0);
+        assertTrue(f.store.status(G).block(WAIT).failures() > 0);
         assertEquals(Long.valueOf(1), f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_entry WHERE acknowledged < revision", Long.class));
         writer.reject = null;
-        worker = new ConversationSearchSyncWorker(f.source, f.store, writer, properties("search-test", G));
+        worker = new ConversationSearchSyncWorker(f.source, f.store, writer, properties("search-test", G), Schedulers.immediate());
         tick(15);
         assertEquals(4, writer.docs.size());
-        assertEquals(0, f.store.status(G).failures());
+        assertEquals(0, f.store.status(G).block(WAIT).failures());
     }
 
     @Test
@@ -237,22 +238,22 @@ public class SearchSyncWorkerTest {
         f.archived.add("conv");
         var other = new MemoryWriter();
         var next = "search-test-g02";
-        var w = new ConversationSearchSyncWorker(f.source, f.store, other, properties("search-test", next));
-        assertEquals("NOT_READY", f.store.status(next).state());
+        var w = new ConversationSearchSyncWorker(f.source, f.store, other, properties("search-test", next), Schedulers.immediate());
+        assertEquals("NOT_READY", f.store.status(next).block(WAIT).state());
         for (int n = 0; n < 20; n++) {
             f.due();
-            w.tick(next);
+            w.tick(next, Schedulers.immediate()).block(WAIT);
         }
         assertTrue(other.docs.isEmpty());
-        assertEquals("READY", f.store.status(next).state());
+        assertEquals("READY", f.store.status(next).block(WAIT).state());
         assertEquals(4, writer.docs.size());
     }
 
     @Test
     public void readStartedUnderExpiredLeaseCannotAllocateOrAcknowledgeAfterNewWorker() throws Exception {
         f.conversation("conv", "old");
-        f.store.register(G, "v1");
-        var a = f.store.acquire(G, "old", Duration.ofSeconds(60));
+        f.store.register(G, "v1").block(WAIT);
+        var a = f.store.acquire(G, "old", Duration.ofSeconds(60)).block(WAIT);
         var unit = new Unit(Kind.C, key("conv"));
         var work = new Work(unit, null, false, 0);
         var readDone = new CountDownLatch(1);
@@ -260,25 +261,25 @@ public class SearchSyncWorkerTest {
         var pool = Executors.newSingleThreadExecutor();
         try {
             var future = pool.submit(() -> {
-                var read = f.source.read(unit, null);
+                var read = SearchSyncFixture.read(f.source, unit, null);
                 readDone.countDown();
                 resume.await();
                 var r = read.records().getFirst();
-                return f.store.stage(a, work, read.scope(), identity(r), "a".repeat(64), Desired.LIVE);
+                return f.store.stage(a, work, read.scope(), identity(r), "a".repeat(64), Desired.LIVE).block(WAIT);
             });
             assertTrue(readDone.await(5, TimeUnit.SECONDS));
             f.jdbc.update("UPDATE arte_ai_search_generation SET lease_until=0 WHERE generation=?", G);
-            var b = f.store.acquire(G, "new", Duration.ofSeconds(60));
+            var b = f.store.acquire(G, "new", Duration.ofSeconds(60)).block(WAIT);
             assertTrue(b.fence() > a.fence());
             f.rename("conv", "new");
-            var current = f.source.read(unit, null).records().getFirst();
-            var entry = f.store.stage(b, work, new Scope(OWNER, "conv"), identity(current), "b".repeat(64), Desired.LIVE);
-            f.store.acknowledge(b, entry);
+            var current = SearchSyncFixture.read(f.source, unit, null).records().getFirst();
+            var entry = f.store.stage(b, work, new Scope(OWNER, "conv"), identity(current), "b".repeat(64), Desired.LIVE).block(WAIT);
+            f.store.acknowledge(b, entry).block(WAIT);
             resume.countDown();
             var error = assertThrows(ExecutionException.class, () -> future.get(5, TimeUnit.SECONDS));
             assertTrue(error.getCause() instanceof LostLease);
-            assertThrows(LostLease.class, () -> f.store.acknowledge(a, entry));
-            f.store.release(b);
+            assertThrows(LostLease.class, () -> f.store.acknowledge(a, entry).block(WAIT));
+            f.store.release(b).block(WAIT);
         } finally {
             resume.countDown();
             pool.shutdownNow();
@@ -287,41 +288,61 @@ public class SearchSyncWorkerTest {
 
     @Test
     public void leaseExcludesCompetingWorkersAndRulesCannotChangeInPlace() {
-        f.store.register(G, "v1");
-        var a = f.store.acquire(G, "one", Duration.ofSeconds(60));
+        f.store.register(G, "v1").block(WAIT);
+        var a = f.store.acquire(G, "one", Duration.ofSeconds(60)).block(WAIT);
         assertNotNull(a);
-        assertNull(f.store.acquire(G, "two", Duration.ofSeconds(60)));
-        assertThrows(IllegalStateException.class, () -> f.store.register(G, "v2"));
-        f.store.release(a);
-        assertNotNull(f.store.acquire(G, "two", Duration.ofSeconds(60)));
+        assertNull(f.store.acquire(G, "two", Duration.ofSeconds(60)).block(WAIT));
+        assertThrows(IllegalStateException.class, () -> f.store.register(G, "v2").block(WAIT));
+        f.store.release(a).block(WAIT);
+        assertNotNull(f.store.acquire(G, "two", Duration.ofSeconds(60)).block(WAIT));
     }
 
     @Test
     public void sourceChangingBetweenExtractionAndSendNeverEmitsOldBody() {
         f.conversation("conv", "old");
         var reads = new java.util.concurrent.atomic.AtomicInteger();
-        ConversationSearchSource changing = new ConversationSearchSource() {
-            public List<Unit> scan(Kind k, String a, int s) {
-                return f.source.scan(k, a, s);
+        ConversationSearchSource.Reactive changing = new ConversationSearchSource.Reactive() {
+            public reactor.core.publisher.Mono<List<Unit>> scan(Kind kind, String after, int size) {
+                return f.source.scan(kind, after, size);
             }
 
-            public Snapshot read(Unit u, Scope p) {
-                if (reads.incrementAndGet() == 2) f.rename("conv", "new");
-                return f.source.read(u, p);
+            public reactor.core.publisher.Mono<ConversationSearchSource.ReactiveBatch> batch(List<Work> work) {
+                return f.source.batch(work).map(delegate -> new ConversationSearchSource.ReactiveBatch() {
+                    public reactor.core.publisher.Mono<Snapshot> read(Unit unit, Scope previous) {
+                        if (reads.incrementAndGet() == 2) f.rename("conv", "new");
+                        return delegate.read(unit, previous);
+                    }
+
+                    public reactor.core.publisher.Mono<Void> refreshEligibility() {
+                        return delegate.refreshEligibility();
+                    }
+                });
             }
         };
-        worker = new ConversationSearchSyncWorker(changing, f.store, writer, properties("search-test", G));
+        worker = new ConversationSearchSyncWorker(changing, f.store, writer, properties("search-test", G), Schedulers.immediate());
         tick(1);
         assertTrue(writer.docs.isEmpty());
         tick(15);
         assertEquals("new", writer.docs.values().iterator().next().title());
     }
 
+    private com.arte.ai.application.search.ConversationSearchMaintenance maintenance(com.arte.ai.config.AiSearchProperties config) {
+        // These H2 cases exercise the activation receipt; MySQL named locks are covered by the infrastructure suite.
+        var lock = new com.arte.ai.spi.search.ConversationSearchIndexLock.Reactive() {
+            @Override
+            public <T> reactor.core.publisher.Mono<T> locked(java.util.function.Supplier<reactor.core.publisher.Mono<T>> action) {
+                return reactor.core.publisher.Mono.defer(action);
+            }
+        };
+        return new com.arte.ai.application.search.ConversationSearchMaintenance(writer, null, config,
+                Schedulers.immediate(), worker, null, f.store, lock);
+    }
+
     @Test
     public void activationRequiresFreshCompletedPassAndReceiptCannotBeReused() {
         history();
         tick(18);
-        var maintenance = new com.arte.ai.application.search.ConversationSearchMaintenance(writer, f.store, properties("search-test", G), reactor.core.scheduler.Schedulers.boundedElastic(), worker);
+        var maintenance = maintenance(properties("search-test", G));
         assertThrows(IllegalStateException.class, () -> maintenance.activate(G, 1).block());
         long epoch = maintenance.prepareActivation(G).block();
         assertThrows(IllegalStateException.class, () -> maintenance.activate(G, epoch).block());
@@ -353,19 +374,17 @@ public class SearchSyncWorkerTest {
 
     @Test
     public void searchAdaptersConstructWithoutDatabaseAccessOrDdl() {
-        var guarded = new org.springframework.jdbc.datasource.DelegatingDataSource(f.ds) {
-            @Override
-            public java.sql.Connection getConnection() {
-                throw new AssertionError("No startup SQL");
-            }
-
-            @Override
-            public java.sql.Connection getConnection(String u, String p) {
-                throw new AssertionError("No startup SQL");
-            }
-        };
-        assertNotNull(new MybatisConversationSearchSyncStore(guarded));
-        assertNotNull(new MybatisConversationSearchSource(guarded, f.codec, (o, ids) -> reactor.core.publisher.Mono.just(Set.of())));
+        var factory = org.mockito.Mockito.mock(io.r2dbc.spi.ConnectionFactory.class);
+        var database = org.springframework.r2dbc.core.DatabaseClient.builder().connectionFactory(factory)
+                .bindMarkers(org.springframework.r2dbc.core.binding.BindMarkersFactory.named(":", "value", 32)).build();
+        assertNotNull(f.syncStore(database));
+        var visibility = new com.arte.app.platform.ai.R2dbcConversationContentVisibility(database,
+                f.database.transactions(), f.codec, (owner, ids) -> reactor.core.publisher.Mono.just(Set.of()));
+        var budgets = new com.arte.app.platform.ai.R2dbcBudgetSettlementService(database,
+                f.database.transactions(), f.codec, new com.arte.ai.application.execution.LocalExecutionEventNotifier());
+        var results = new com.arte.app.platform.ai.R2dbcExecutionResultStore(database, f.database.transactions(), f.codec, budgets);
+        assertNotNull(new com.arte.app.platform.ai.R2dbcConversationSearchSource(database, f.database.transactions(), f.codec, visibility, results));
+        org.mockito.Mockito.verify(factory, org.mockito.Mockito.never()).create();
     }
 
     @Test
@@ -373,13 +392,13 @@ public class SearchSyncWorkerTest {
         history();
         var base = properties("search-test", G);
         var cfg = new com.arte.ai.config.AiSearchProperties(true, false, false, true, false, base.index(), base.session(), base.limits(), base.sync());
-        worker = new ConversationSearchSyncWorker(f.source, f.store, writer, cfg);
+        worker = new ConversationSearchSyncWorker(f.source, f.store, writer, cfg, Schedulers.immediate());
         tick(18);
-        assertEquals("READY", f.store.status(G).state());
+        assertEquals("READY", f.store.status(G).block(WAIT).state());
         f.rename("conv", "after backfill");
         tick(12);
         assertEquals("old title", writer.docs.values().stream().filter(r -> r.recordKind() == ConversationSearch.Kind.TITLE).findFirst().orElseThrow().title());
-        var admin = new com.arte.ai.application.search.ConversationSearchMaintenance(writer, f.store, cfg, reactor.core.scheduler.Schedulers.boundedElastic(), worker);
+        var admin = maintenance(cfg);
         long epoch = admin.prepareActivation(G).block();
         for (int n = 0; n < 18; n++) admin.advance(G).block();
         assertEquals("READY", admin.status(G).block().state());
@@ -392,31 +411,31 @@ public class SearchSyncWorkerTest {
         f.conversation("one", "one");
         f.conversation("two", "two");
         var calls = new java.util.concurrent.atomic.AtomicInteger();
-        var source = new MybatisConversationSearchSource(f.ds, f.codec, (o, ids) -> {
+        var source = f.source((o, ids) -> {
             calls.incrementAndGet();
             assertEquals(Set.of("one", "two"), ids);
             return reactor.core.publisher.Mono.just(Set.copyOf(f.archived));
         });
         var one = new Unit(Kind.C, key("one"));
         var two = new Unit(Kind.C, key("two"));
-        var batch = source.batch(List.of(new Work(one, null, false, 0), new Work(two, null, false, 0)));
-        assertEquals(Disposition.LIVE, batch.read(one, null).disposition());
-        assertEquals(Disposition.LIVE, batch.read(two, null).disposition());
+        var batch = source.batch(List.of(new Work(one, null, false, 0), new Work(two, null, false, 0))).block(WAIT);
+        assertEquals(Disposition.LIVE, batch.read(one, null).block(WAIT).disposition());
+        assertEquals(Disposition.LIVE, batch.read(two, null).block(WAIT).disposition());
         assertEquals(1, calls.get());
         f.archived.add("one");
-        batch.refreshEligibility();
-        assertEquals(Disposition.ARCHIVED, batch.read(one, null).disposition());
+        batch.refreshEligibility().block(WAIT);
+        assertEquals(Disposition.ARCHIVED, batch.read(one, null).block(WAIT).disposition());
         assertEquals(2, calls.get());
     }
 
     @Test
     public void archiveAdapterFailureNeverFallsBackToUnarchivedAndPersistsOwnerFailure() {
         f.conversation("conv", "title");
-        var failed = new MybatisConversationSearchSource(f.ds, f.codec, (o, ids) -> reactor.core.publisher.Mono.error(new IllegalStateException("test failure")));
-        worker = new ConversationSearchSyncWorker(failed, f.store, writer, properties("search-test", G));
+        var failed = f.source((o, ids) -> reactor.core.publisher.Mono.error(new IllegalStateException("test failure")));
+        worker = new ConversationSearchSyncWorker(failed, f.store, writer, properties("search-test", G), Schedulers.immediate());
         tick(15);
         assertTrue(writer.docs.isEmpty());
-        assertEquals("ERROR", f.store.status(G, OWNER).state());
+        assertEquals("ERROR", f.store.status(G, OWNER).block(WAIT).state());
         assertTrue(f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_search_work WHERE error_code='ARCHIVE_READ_FAILED'", Long.class) > 0);
     }
 
@@ -441,13 +460,13 @@ public class SearchSyncWorkerTest {
             public void activateGeneration(String g) {
             }
         };
-        worker = new ConversationSearchSyncWorker(f.source, f.store, paged, properties("search-test", G));
+        worker = new ConversationSearchSyncWorker(f.source, f.store, paged, properties("search-test", G), Schedulers.immediate());
         tick(1);
-        assertEquals(1, f.store.status(G).pending());
-        assertEquals(0, f.store.status(G).failures());
+        assertEquals(1, f.store.status(G).block(WAIT).pending());
+        assertEquals(0, f.store.status(G).block(WAIT).failures());
         tick(15);
-        assertEquals("READY", f.store.status(G).state());
-        assertEquals(0, f.store.status(G).failures());
+        assertEquals("READY", f.store.status(G).block(WAIT).state());
+        assertEquals(0, f.store.status(G).block(WAIT).failures());
     }
 
     static String identity(SearchIndexRecord r) {

@@ -8,8 +8,6 @@ import com.arte.ai.application.tool.chat.ToolChatQueryService;
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionPrincipal;
-import com.arte.ai.persistence.mybatis.MybatisConversationSearchReads;
-import com.arte.ai.persistence.mybatis.MybatisConversationSearchSource;
 import com.arte.ai.pojo.context.ContextRequest;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ControlConfiguration;
@@ -82,6 +80,12 @@ public class ToolChatHistoryStoreTest {
         }
     }
 
+    private static SearchSync.Snapshot read(com.arte.ai.spi.search.ConversationSearchSource.Reactive source,
+                                            SearchSync.Unit unit, SearchSync.Scope scope) {
+        return source.batch(List.of(new SearchSync.Work(unit, scope, false, 0)))
+                .flatMap(batch -> batch.read(unit, scope)).block(WAIT);
+    }
+
     private static final Duration WAIT = Duration.ofSeconds(15);
 
     static final class Chat implements AutoCloseable {
@@ -96,8 +100,12 @@ public class ToolChatHistoryStoreTest {
                 new StaticListableBeanFactory().getBeanProvider(com.arte.app.platform.ai.R2dbcToolDispatchPreparation.class));
         final AtomicBoolean archived = new AtomicBoolean();
         final ConversationArchiveReader archives = (o, ids) -> Mono.just(archived.get() ? ids : Set.of());
-        final MybatisConversationSearchSource search = new MybatisConversationSearchSource(r.source, r.codec, archives);
-        final MybatisConversationSearchReads reads = new MybatisConversationSearchReads(r.source, r.codec, archives);
+        final com.arte.app.platform.ai.R2dbcConversationContentVisibility visibility =
+                new com.arte.app.platform.ai.R2dbcConversationContentVisibility(r.database.client(), r.database.transactions(), r.codec, archives);
+        final com.arte.app.platform.ai.R2dbcConversationSearchSource search =
+                new com.arte.app.platform.ai.R2dbcConversationSearchSource(r.database.client(), r.database.transactions(), r.codec, visibility, payloads);
+        final com.arte.app.platform.ai.R2dbcConversationSearchReads reads =
+                new com.arte.app.platform.ai.R2dbcConversationSearchReads(r.database.client(), r.database.transactions(), visibility, r.codec, payloads);
         final ExecutionContext context;
         final DefaultConversationService conversations;
         final ChatHistoryLoader history;
@@ -234,8 +242,8 @@ public class ToolChatHistoryStoreTest {
             c.accept();
             var child = c.finalModel(ModelResult.FinishReason.STOP);
             var unit = new SearchSync.Unit(SearchSync.Kind.I, key(child.request().context().executionId()));
-            assertTrue(c.search.read(unit, null).records().isEmpty());
-            assertTrue(c.reads.readableInvocations(c.r.owner, Map.of(child.request().context().executionId(), child)).isEmpty());
+            assertTrue(read(c.search, unit, null).records().isEmpty());
+            assertTrue(c.reads.readableInvocations(c.r.owner, Map.of(child.request().context().executionId(), child), reactor.core.scheduler.Schedulers.immediate()).block(WAIT).isEmpty());
             var finish = c.finish(ToolChatRun.State.SUCCEEDED, child.result());
             assertEquals(APPLIED, c.r.advance(finish).code());
             assertNull(c.gate());
@@ -245,23 +253,23 @@ public class ToolChatHistoryStoreTest {
             var loaded = c.load();
             assertEquals(2, loaded.messages().size());
             assertEquals("final answer", ((ChatMessage.Text) loaded.messages().getLast().content().getFirst()).text());
-            var source = c.search.read(unit, null);
+            var source = read(c.search, unit, null);
             assertEquals(1, source.records().size());
             var record = source.records().getFirst();
             assertEquals(child.request().context().executionId(), record.invocationId());
             assertEquals(Integer.valueOf(1), record.candidateOrdinal());
             var hit = new ConversationSearchIndex.Hit(record.entryKey(), record.source(), List.of(1, 1, 1, 1), Map.of());
-            var visible = c.reads.visible(c.r.owner, List.of(hit));
+            var visible = c.reads.visible(c.r.owner, List.of(hit), reactor.core.scheduler.Schedulers.immediate()).block(WAIT);
             assertEquals(AnswerCandidate.run("run"), visible.get(record.entryKey()).candidate());
-            assertEquals(1, c.reads.readableInvocations(c.r.owner, Map.of(record.invocationId(), child)).size());
+            assertEquals(1, c.reads.readableInvocations(c.r.owner, Map.of(record.invocationId(), child), reactor.core.scheduler.Schedulers.immediate()).block(WAIT).size());
             assertEquals("run", c.queries.result("run", c.context).block(WAIT).runId());
             assertEquals(REPLAYED, c.r.advance(finish).code());
             assertEquals(3, c.r.count("arte_ai_tool_chat_run_event"));
             assertEquals(2, c.r.count("arte_ai_conversation_message_fact"));
             c.archived.set(true);
-            assertEquals(SearchSync.Disposition.ARCHIVED, c.search.read(unit, source.scope()).disposition());
-            assertTrue(c.reads.visible(c.r.owner, List.of(hit)).isEmpty());
-            assertTrue(c.reads.readableInvocations(c.r.owner, Map.of(record.invocationId(), child)).isEmpty());
+            assertEquals(SearchSync.Disposition.ARCHIVED, read(c.search, unit, source.scope()).disposition());
+            assertTrue(c.reads.visible(c.r.owner, List.of(hit), reactor.core.scheduler.Schedulers.immediate()).block(WAIT).isEmpty());
+            assertTrue(c.reads.readableInvocations(c.r.owner, Map.of(record.invocationId(), child), reactor.core.scheduler.Schedulers.immediate()).block(WAIT).isEmpty());
             assertThrows(AdmissionException.class, () -> c.queries.status("run", c.context).block(WAIT));
         }
     }

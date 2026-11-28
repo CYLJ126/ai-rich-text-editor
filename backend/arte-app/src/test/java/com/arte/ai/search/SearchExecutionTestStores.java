@@ -15,13 +15,11 @@ import com.arte.app.platform.ai.R2dbcExecutionReadStore;
 import com.arte.app.platform.ai.R2dbcExecutionResultStore;
 import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 
 record SearchExecutionTestStores(R2dbcConversationStateStore states, R2dbcExecutionReadStore reads,
                                  R2dbcExecutionEventStore events, R2dbcExecutionResultStore results) {
-    static SearchExecutionTestStores connect(DataSource source, ExecutionRecordCodec codec) {
-        var database = AiR2dbcTestDatabase.connect(source);
+    static SearchExecutionTestStores connect(AiR2dbcTestDatabase database, ExecutionRecordCodec codec) {
         var client = database.client();
         var transactions = database.transactions();
         var properties = new AiExecutionProperties(true, false, 0, null, null, null, null);

@@ -1,5 +1,7 @@
 package com.arte.ai.search;
 
+import java.time.Duration;
+
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.search.SearchFailure;
 import com.arte.ai.pojo.conversation.Conversation;
@@ -21,6 +23,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class ConversationSearchReadPersistenceTest {
+    private static final Duration WAIT = Duration.ofSeconds(10);
     SearchQueryFixture q;
 
     @BeforeEach
@@ -87,13 +90,13 @@ public class ConversationSearchReadPersistenceTest {
         q.index.add(SearchIndexRecord.message(OWNER, "conv", "turn", "answer-old", "old", 1, 1, "partial marker", AT, true, 1));
         q.index.add(SearchIndexRecord.message(OWNER, "conv", "turn", "answer-new", "new", 2, 1, "complete marker", AT, false, 1));
         q.index.add(SearchIndexRecord.message(OWNER, "conv", "turn", "does-not-exist", "new", 2, 1, "leaked marker", AT, false, 1));
-        var visible = q.reads.visible(OWNER, q.index.hits);
+        var visible = q.reads.visible(OWNER, q.index.hits, q.scheduler).block(WAIT);
         assertEquals(2, visible.size());
         assertEquals(1, visible.get(q.index.hits.getFirst().entryKey()).candidateOrdinal().intValue());
-        assertEquals(Set.of("old", "new"), q.reads.readableInvocations(OWNER, Map.of("old", old, "new", current)));
+        assertEquals(Set.of("old", "new"), q.reads.readableInvocations(OWNER, Map.of("old", old, "new", current), q.scheduler).block(WAIT));
         q.f.archived.add("conv");
-        assertTrue(q.reads.visible(OWNER, q.index.hits).isEmpty());
-        assertTrue(q.reads.readableInvocations(OWNER, Map.of("old", old, "new", current)).isEmpty());
+        assertTrue(q.reads.visible(OWNER, q.index.hits, q.scheduler).block(WAIT).isEmpty());
+        assertTrue(q.reads.readableInvocations(OWNER, Map.of("old", old, "new", current), q.scheduler).block(WAIT).isEmpty());
     }
 
     @Test
@@ -106,6 +109,6 @@ public class ConversationSearchReadPersistenceTest {
         assertEquals(1, page.records().size());
         assertEquals("current title", page.records().getFirst().title());
         q.f.jdbc.update("DELETE FROM arte_ai_turn WHERE id_key=?", key("turn"));
-        assertTrue(q.reads.visible(OWNER, q.index.hits).isEmpty());
+        assertTrue(q.reads.visible(OWNER, q.index.hits, q.scheduler).block(WAIT).isEmpty());
     }
 }
