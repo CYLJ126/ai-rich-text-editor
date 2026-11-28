@@ -1,5 +1,7 @@
 package com.arte.ai.admission;
 
+import com.arte.app.platform.persistence.AiReactiveTestStorageConfiguration;
+
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.control.ChatConfigurationQueryService;
 import com.arte.ai.config.AiAdmissionConfiguration;
@@ -65,7 +67,7 @@ public class GenerationAssemblyTest {
         var context = new AnnotationConfigApplicationContext();
         if (example) {
             TestSources.install(context, exampleData());
-            new YamlPropertySourceLoader().load("generation-example", new FileSystemResource("examples/ai-generation.yml"))
+            new YamlPropertySourceLoader().load("generation-example", new FileSystemResource("../arte-ai/examples/ai-generation.yml"))
                     .forEach(source -> context.getEnvironment().getPropertySources().addLast(source));
             context.registerBean("appDataSource", DataSource.class, () -> new AbstractDataSource() {
                 public Connection getConnection() {
@@ -77,7 +79,8 @@ public class GenerationAssemblyTest {
                 }
             });
         }
-        context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, AiGenerationConfiguration.class);
+        NoSqlAssemblyDatabase.install(context);
+        context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class, AiGenerationConfiguration.class);
         return context;
     }
 

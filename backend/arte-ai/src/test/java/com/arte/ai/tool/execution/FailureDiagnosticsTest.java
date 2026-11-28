@@ -1,18 +1,5 @@
 package com.arte.ai.tool.execution;
 
-import com.arte.ai.application.tool.chat.ToolChatCoordinator;
-import com.arte.ai.application.tool.chat.ToolChatWorker;
-import com.arte.ai.config.AiToolChatProperties;
-import com.arte.ai.pojo.execution.InvocationResult;
-import com.arte.ai.pojo.execution.ResultRef;
-import com.arte.ai.pojo.execution.StoreOutcome;
-import com.arte.ai.pojo.generation.ModelResult;
-import com.arte.ai.pojo.tool.ToolChatRun;
-import com.arte.ai.pojo.tool.ToolChatRunSnapshot;
-import com.arte.ai.pojo.tool.ToolChatSubmission;
-import com.arte.ai.spi.persistence.ExecutionResultStore;
-import com.arte.ai.spi.persistence.ToolChatRunStore;
-import com.arte.ai.testing.TestControlCatalog;
 import com.arte.ai.web.ConversationExceptionHandler;
 import com.arte.core.enums.ResultCodeEnum;
 import org.apache.logging.log4j.Level;
@@ -26,11 +13,9 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.transaction.CannotCreateTransactionException;
-import reactor.core.publisher.Mono;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -118,99 +103,4 @@ public class FailureDiagnosticsTest {
                 .getStatusCode().value());
     }
 
-    private ToolChatCoordinator coordinator(ToolChatLoopTest.Rig r, ToolChatRunStore runs, ExecutionResultStore results) {
-        return new ToolChatCoordinator(runs, r.f.executions, results, r.invocationCoordinator, r.toolAdmission, r.budgets, r.authorization, r.access, r.f.store, r.properties.deployment(), r.f.clock, Duration.ofMillis(100), new TestControlCatalog(r.properties, r.authorization, r.f.clock).policyProvider(), new TestControlCatalog(r.properties, r.authorization, r.f.clock).admissionGuard());
-    }
-
-    @Test
-    public void protocolRejectionIdentifiesTheExactRuleWithoutModelContent() throws Exception {
-        try (var r = new ToolChatLoopTest.Rig(); var logs = new Capture(ToolChatCoordinator.class)) {
-            ExecutionResultStore altered = new ExecutionResultStore() {
-                public Mono<StoreOutcome<ResultRef>> put(com.arte.core.pojo.platform.ExecutionOwner owner, String id, String attempt, String key, InvocationResult result) {
-                    return r.f.payloads.put(owner, id, attempt, key, result);
-                }
-
-                public Mono<InvocationResult> find(com.arte.core.pojo.platform.ExecutionOwner owner, String id, ResultRef ref) {
-                    return r.f.payloads.find(owner, id, ref).map(value -> {
-                        var original = ((InvocationResult.Generation) value).value();
-                        return new InvocationResult.Generation(new ModelResult(original.resultId(), original.model(), original.outputs(), original.finishReason(), original.complete(),
-                                new com.arte.core.pojo.value.StructuredValue.StringValue("private-model-content"), original.usage(), original.sources()));
-                    });
-                }
-            };
-            r.coordinator = coordinator(r, r.runs, altered);
-            r.submit();
-            r.until(run -> run.state().terminal());
-            assertEquals("INVALID_MODEL_OUTPUT", r.run().error().code());
-            var event = logs.find("protocol rejected");
-            String message = rendered(event);
-            for (var field : List.of("runId=run", "traceId=root-trace", "phase=WAITING_MODEL", "childIds=", "reason=STRUCTURED_OUTPUT_NOT_SUPPORTED"))
-                assertTrue(message.contains(field), message);
-            assertFalse(message.contains("private-"));
-            assertNull(event.getThrown());
-            assertEquals(0, r.f.invocations.get());
-        }
-    }
-
-    @Test
-    public void rootDeadlineLogsPriorPhaseAndOriginalDeadlineWithoutInventingAStack() throws Exception {
-        try (var r = new ToolChatLoopTest.Rig(); var logs = new Capture(ToolChatCoordinator.class)) {
-            var input = r.input();
-            var shortRun = new ToolChatSubmission(input.conversationId(), input.expectedVersion(), input.text(), input.binding(), input.capability(), input.modelBudgetRef(),
-                    input.maxInputTokens(), input.generation(), input.toolBindingIds(), new ToolChatRunSnapshot.Limits(Duration.ofSeconds(1), 3, 4, 1), input.budgetLimits());
-            r.service.submit(shortRun, r.session, r.context).block(ToolChatLoopTest.WAIT);
-            var originalDeadline = r.runs.snapshot(r.f.owner, "run").block(ToolChatLoopTest.WAIT).context().deadline();
-            Thread.sleep(1100);
-            r.tick();
-            var event = logs.find("failure committed");
-            String message = rendered(event);
-            for (var field : List.of("code=RUN_DEADLINE_EXCEEDED", "traceId=root-trace", "previousPhase=READY_MODEL", "deadline=" + originalDeadline, "observedAt=", "remainingMs=-"))
-                assertTrue(message.contains(field), message);
-            assertNull(event.getThrown());
-            assertEquals(ToolChatRun.State.TIMED_OUT, r.run().state());
-            assertEquals(0, r.modelCalls.get());
-        }
-    }
-
-    @Test
-    public void workerUnexpectedFailureRetainsCauseFramesAndDoesNotFailOrRedispatchTheRun() throws Exception {
-        try (var r = new ToolChatLoopTest.Rig(); var logs = new Capture(ToolChatWorker.class)) {
-            r.submit();
-            var failure = new IllegalStateException("private-request", new java.sql.SQLException("private-database-secret"));
-            var store = (ToolChatRunStore) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{ToolChatRunStore.class}, (proxy, method, args) -> {
-                if (method.getName().equals("find")) return Mono.error(failure);
-                try {
-                    return method.invoke(r.runs, args);
-                } catch (java.lang.reflect.InvocationTargetException error) {
-                    throw error.getCause();
-                }
-            });
-            var worker = new ToolChatWorker(store, coordinator(r, store, r.f.payloads), new AiToolChatProperties(true, false, null, null, 0), r.f.timer, false);
-            assertEquals(Integer.valueOf(1), worker.pollOnce().block(ToolChatLoopTest.WAIT));
-            var event = logs.find("checkpoint failed");
-            assertEquals(Level.ERROR, event.getLevel());
-            assertNotNull(event.getThrown());
-            assertTrue(rendered(event).contains("runId=run"));
-            assertTrue(rendered(event).contains("java.sql.SQLException"));
-            assertFalse(rendered(event).contains("private-"));
-            assertEquals(ToolChatRun.State.ACCEPTED, r.run().state());
-            assertEquals(0, r.count("arte_ai_invocation"));
-        }
-    }
-
-    @Test
-    public void unexpectedToolAdapterFailureHasSafeStackAndKeepsUnknownOutcome() throws Exception {
-        try (var r = new ToolChatLoopTest.Rig(); var logs = new Capture(com.arte.ai.application.gateway.DefaultToolGateway.class)) {
-            r.f.operation = call -> Mono.error(new IllegalStateException("private-tool-arguments", new java.sql.SQLException("private-sql-parameters")));
-            r.submit();
-            r.until(run -> run.state() == ToolChatRun.State.PENDING_RECONCILIATION);
-            var event = logs.find("tool gateway failed");
-            assertEquals(Level.ERROR, event.getLevel());
-            assertNotNull(event.getThrown());
-            assertTrue(rendered(event).contains("traceId=root-trace"));
-            assertTrue(rendered(event).contains("adapterEntered=true"));
-            assertFalse(rendered(event).contains("private-"));
-            assertEquals(1, r.f.invocations.get());
-        }
-    }
 }

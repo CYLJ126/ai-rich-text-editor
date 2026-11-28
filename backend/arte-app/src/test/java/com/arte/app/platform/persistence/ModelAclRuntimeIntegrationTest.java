@@ -9,8 +9,6 @@ import com.arte.ai.application.control.ChatConfigurationQueryService;
 import com.arte.ai.common.execution.AcceptedExecution;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionOwners;
-import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
 import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextRequest;
 import com.arte.ai.pojo.context.ContextSnapshot;
@@ -124,7 +122,7 @@ class ModelAclRuntimeIntegrationTest {
         String conversation = conversation(c);
         ExecutionContext execution = execution(c, "submit");
         AcceptedExecution accepted = c.getBean(ChatService.class).submit(request(conversation, execution), execution).block(WAIT);
-        return c.getBean(MybatisExecutionPersistence.class).find(com.arte.ai.common.execution.ExecutionOwners.from(execution), accepted.executionId()).block(WAIT);
+        return c.getBean(com.arte.app.platform.ai.R2dbcExecutionReadStore.class).find(com.arte.ai.common.execution.ExecutionOwners.from(execution), accepted.executionId()).block(WAIT);
     }
 
     void revoke(ApplicationContext c, ModelResource model) {
@@ -140,7 +138,7 @@ class ModelAclRuntimeIntegrationTest {
     }
 
     AiAdmissionAuthorizationGuard.Check check(ApplicationContext c, Invocation invocation, AiAdmissionAuthorizationGuard.Boundary boundary) {
-        ContextSnapshot snapshot = c.getBean(MybatisPayloadPersistence.class).find(ExecutionOwners.from(invocation.request().context()), invocation.contextSnapshotId()).block(WAIT);
+        ContextSnapshot snapshot = c.getBean(com.arte.app.platform.ai.R2dbcExecutionReadStore.class).findSnapshot(ExecutionOwners.from(invocation.request().context()), invocation.contextSnapshotId()).block(WAIT);
         return new AiAdmissionAuthorizationGuard.Check(invocation.request(), f.seed().bindings().getFirst(), snapshot, null, boundary);
     }
 

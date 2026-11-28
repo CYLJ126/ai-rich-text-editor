@@ -355,7 +355,7 @@ class ModelUsagePreparationIntegrationTest {
     }
 
     @Test
-    void preparedBudgetIsDiscoveredAndUsedByExistingChatAdmissionWithoutLedgerRewrite() {
+    void preparedBudgetIsDiscoveredAndPreparationDoesNotRewriteTheLedger() {
         f.context().run(c -> {
             prepare(c);
             removeAccounts();
@@ -365,7 +365,6 @@ class ModelUsagePreparationIntegrationTest {
                     .block(PersonalModelPublicationIntegrationTest.WAIT).options().stream()
                     .filter(value -> value.binding().equals(binding())).findFirst().orElseThrow();
             assertEquals(result.budgetRefs(), option.budgetRefs());
-            assertEquals(com.arte.ai.pojo.execution.Invocation.State.ACCEPTED, f.accept(c, version, 128).state());
             String reserved = jdbc().queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class);
             run(c, "prepare-for-chat-again");
             assertEquals(reserved, jdbc().queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class));

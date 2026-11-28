@@ -82,7 +82,6 @@ import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.platform.ai.*;
 import com.arte.app.platform.ai.tool.*;
 import com.arte.app.platform.article.*;
-import com.arte.app.platform.assistant.PlatformAssistantExecutionAccess;
 import com.arte.app.platform.assistant.R2dbcAssistantDispatchAccess;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.app.platform.identity.*;
@@ -7136,7 +7135,7 @@ class R2dbcMySqlIT {
         var principal = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
         var scope = new Scope(RUN + "-rule-tenant", RUN + "-rule-space");
         var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), principal.subjectId());
-        var price = PlatformToolBillingIntegrationTest.PRICE;
+        var price = ToolBillingTestData.PRICE;
         var rate = paidTool ? price.rate() : new DefinitionRef("rate", RUN + "-dispatch", "1");
         var money = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
         var budget = new ControlConfiguration.Budget(RUN + "-dispatch-budget", owner, money, rate);
@@ -7190,7 +7189,7 @@ class R2dbcMySqlIT {
                                                ExecutionContext actor, Money limit) {
         var clock = Clock.systemUTC();
         var codec = new JacksonExecutionRecordCodec();
-        var contract = new PlatformToolBillingIntegrationTest.Contract(new LocalTextTools(clock));
+        var contract = new ToolBillingTestData.Contract(new LocalTextTools(clock));
         var nativeAccess = new R2dbcToolUseAuthorization(db, transactions, identities, json, clock);
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var paid = new PlatformPaidToolAccess(null, contract.registry(), null, null);
@@ -9488,7 +9487,7 @@ class R2dbcMySqlIT {
                             .then(status.doOnNext(active -> assertEquals(new ModelPublications.Status(bindingRef, true, "VALID", 128), active)))
                             .then(seedDispatchCatalog(disabledCatalog, subject, json))
                             .then(status.doOnNext(disabled -> assertEquals(new ModelPublications.Status(
-                                    bindingRef, false, "TEMPLATE_UNAVAILABLE", 128), disabled)))
+                                    bindingRef, false, "CONNECTION_DISABLED", 128), disabled)))
                             .then(Mono.error(new IllegalStateException("publication catalog fixture rollback")))).block(FIXTURE_DEADLINE));
             assertEquals("publication catalog fixture rollback", rollback.getMessage());
 
@@ -11474,7 +11473,7 @@ class R2dbcMySqlIT {
         boolean runApproval = scenario.equals("run-approval");
         boolean approvalRequired = scenario.equals("approval") || runApproval;
         boolean runChild = scenario.equals("run-child");
-        var price = scenario.equals("paid") || runChild ? PlatformToolBillingIntegrationTest.PRICE : null;
+        var price = scenario.equals("paid") || runChild ? ToolBillingTestData.PRICE : null;
         var codec = new JacksonExecutionRecordCodec();
         var scheduler = Schedulers.boundedElastic();
         var clock = Clock.systemUTC();
@@ -12051,7 +12050,7 @@ class R2dbcMySqlIT {
         var original = local.revision().tool().defaultPolicy();
         var policy = new ToolExecutionPolicy(Duration.ofMinutes(10), original.maxAttempts(), original.retryBackoff(), original.maxInputBytes(),
                 original.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.REQUESTER_CONFIRMATION);
-        var revision = PlatformToolBillingIntegrationTest.Contract.fixtureRevision(local, null, policy);
+        var revision = ToolBillingTestData.Contract.fixtureRevision(local, null, policy);
         var tool = revision.tool();
         var values = new StructuredValue.ObjectValue(Map.of("text", new StructuredValue.StringValue("approval expiry")));
         var actor = new ExecutionContext(execution, RUN, new ExecutionAuthorization(new ExecutionPrincipal(owner.subjectId(), ACTOR,
@@ -12293,8 +12292,6 @@ class R2dbcMySqlIT {
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var store = new R2dbcAssistantTrialStore(db, transactions, identities, json, Clock.systemUTC(),
                 new R2dbcContextSnapshotStore(db, transactions, codec), reads, reads);
-        var executionAccess = new PlatformAssistantExecutionAccess(null, null, null, null, null, null, null, null, Clock.systemUTC(),
-                new StaticListableBeanFactory(Map.of("trials", store)).getBeanProvider(R2dbcAssistantTrialStore.class));
         var now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         var context = new ExecutionContext(RUN + "-trial-execution", RUN, new ExecutionAuthorization(principal, scope.tenantId(), scope.workspaceId(),
                 Set.of("ai:invoke"), RUN), now.plusSeconds(120), null, null, RUN, RUN + "-trial-command");
@@ -12401,7 +12398,7 @@ class R2dbcMySqlIT {
                                 assertNull(second.nextCursor());
                             });
                         }).switchIfEmpty(Mono.error(new AssertionError("Trial history page was not returned")))
-                        .then(executionAccess.requireEligible(context, snapshot))
+                        .then(store.requireEligible(context, snapshot))
                         .then(db.sql("""
                                 INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
                                     next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :invocation, 1, 1, 0, 0, 0)
@@ -12430,14 +12427,14 @@ class R2dbcMySqlIT {
                             assertEquals(content.displayName(), published.summary().displayName());
                             assertTrue(published.available());
                             assertFalse(published.disabled());
-                            return executionAccess.resolve(context, profile).doOnNext(prompt -> {
+                            return store.resolve(context, profile).doOnNext(prompt -> {
                                         assertEquals(profile, prompt.source().profile());
                                         assertEquals(source.contentDigest(), prompt.source().contentDigest());
                                         assertTrue(prompt.instruction().contains(content.systemInstruction()));
                                         assertTrue(prompt.instruction().contains(content.expectedOutput()));
                                     }).switchIfEmpty(Mono.error(new AssertionError("The fixed assistant prompt was not resolved")))
                                     .then(conversations.createConfiguredConversation(configured, conversationOperation, conversationDigest,
-                                            () -> executionAccess.requireNewConversationReactive(context, profile)))
+                                            () -> store.requireNewConversationReactive(context, profile)))
                                     .doOnNext(saved -> assertEquals(StoreOutcome.Code.APPLIED, saved.code()))
                                     .then(db.sql("UPDATE arte_ai_assistant_trial SET draft_revision = 2 WHERE trial_id = :id")
                                             .bind("id", ownOtherTrial).then())
@@ -12451,13 +12448,13 @@ class R2dbcMySqlIT {
                                             """).bind("id", assistant).bind("trial", ownOtherTrial).then())
                                     .then(db.sql("UPDATE arte_ai_assistant_resource SET current_release_version = 2 WHERE assistant_id = :id")
                                             .bind("id", assistant).then())
-                                    .then(executionAccess.requireNewConversationReactive(context, profile)
+                                    .then(store.requireNewConversationReactive(context, profile)
                                             .then(Mono.<Void>error(new AssertionError("New conversation accepted a superseded assistant")))
                                             .onErrorResume(AdmissionException.class, denied -> {
                                                 assertEquals(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE, denied.getResultCode());
                                                 return Mono.empty();
                                             }))
-                                    .then(executionAccess.resolve(context, profile).doOnNext(historical -> assertEquals(profile, historical.source().profile())))
+                                    .then(store.resolve(context, profile).doOnNext(historical -> assertEquals(profile, historical.source().profile())))
                                     .then(db.sql("UPDATE arte_ai_assistant_resource SET current_release_version = 1 WHERE assistant_id = :id")
                                             .bind("id", assistant).then())
                                     .then(accessStore.currentSnapshot(current.actor().principal(), scope)
@@ -12484,7 +12481,7 @@ class R2dbcMySqlIT {
                                         assertFalse(disabled.available());
                                         assertTrue(disabled.disabled());
                                         assertEquals(published.summary(), disabled.summary());
-                                    }).then(executionAccess.resolve(context, profile).map(prompt -> false)
+                                    }).then(store.resolve(context, profile).map(prompt -> false)
                                             .onErrorResume(AdmissionException.class, denied -> {
                                                 assertEquals(ResultCodeEnum.AI_CONFIGURATION_NOT_AVAILABLE, denied.getResultCode());
                                                 return Mono.just(true);
@@ -13957,7 +13954,7 @@ class R2dbcMySqlIT {
         var originalPolicy = local.revision().tool().defaultPolicy();
         var policy = new ToolExecutionPolicy(Duration.ofMinutes(10), originalPolicy.maxAttempts(), originalPolicy.retryBackoff(),
                 originalPolicy.maxInputBytes(), originalPolicy.maxOutputBytes(), originalPolicy.approvalMode());
-        var revision = PlatformToolBillingIntegrationTest.Contract.fixtureRevision(local, free ? null : new ToolPrice(rate, quote), policy);
+        var revision = ToolBillingTestData.Contract.fixtureRevision(local, free ? null : new ToolPrice(rate, quote), policy);
         var tool = revision.tool();
         var args = new StructuredValue.ObjectValue(Map.of("text", new StructuredValue.StringValue("arte")));
         var step = runChild ? ToolChatStep.planned(runId, new ToolChatStep.Plan(0,

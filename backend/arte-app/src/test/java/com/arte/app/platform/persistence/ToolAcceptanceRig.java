@@ -123,7 +123,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
     ApplicationContextRunner context(DataSource source, ExecuteFunction observationQueries) {
         var discoveryDatabase = AiR2dbcTestDatabase.connect(base.f.source);
         return base.context(source).withUserConfiguration(PlatformToolManagementConfiguration.class, PlatformToolInvocationConfiguration.class,
-                        PlatformToolExecutionConfiguration.class)
+                        PlatformToolExecutionConfiguration.class, AiReactiveTestStorageConfiguration.Tools.class)
                 .withBean(ToolObservationStore.class, () -> {
                     var connection = observationConnection();
                     return new R2dbcToolObservationStore(DatabaseClient.builder().connectionFactory(connection).executeFunction(observationQueries).build(),

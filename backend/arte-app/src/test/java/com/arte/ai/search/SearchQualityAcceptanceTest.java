@@ -83,6 +83,8 @@ public class SearchQualityAcceptanceTest {
     final AtomicBoolean denied = new AtomicBoolean();
     final List<Map<String, Object>> monitor = new CopyOnWriteArrayList<>();
     JsonNode corpus;
+    private static final Path ACCEPTANCE_OUTPUT = Path.of("../arte-ai/target");
+
     SearchSyncFixture f;
     DefaultConversationSearchService service;
     DefaultConversationService conversations;
@@ -503,7 +505,7 @@ public class SearchQualityAcceptanceTest {
                 exchange.close();
             }
         });
-        Path ready = Path.of("target/search-s5-browser-ready"), stop = Path.of("target/search-s5-browser-stop");
+        Path ready = ACCEPTANCE_OUTPUT.resolve("search-s5-browser-ready"), stop = ACCEPTANCE_OUTPUT.resolve("search-s5-browser-stop");
         Files.deleteIfExists(stop);
         try {
             server.start();
@@ -525,7 +527,7 @@ public class SearchQualityAcceptanceTest {
     void writeReport() throws Exception {
         report.put("monitor", monitor);
         report.put("elapsedMs", System.currentTimeMillis() - started);
-        Path path = Path.of("target/search-s5-report.json");
+        Path path = ACCEPTANCE_OUTPUT.resolve("search-s5-report.json");
         Files.createDirectories(path.getParent());
         Files.writeString(path, json.writerWithDefaultPrettyPrinter().writeValueAsString(report));
     }

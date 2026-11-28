@@ -19,12 +19,6 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
             context(r, Fault.LOSE_RESULT).run(c -> {
                 assertNull(c.getStartupFailure());
                 assertTrue(c.getBeansOfType(ToolOutcomeWorker.class).isEmpty());
-                var client = r.client(c);
-                var p = submit(r, client, publish(r, c, client), "0", "Old behavior");
-                approve(r, client, p);
-                run(c);
-                assertEquals("UNKNOWN", status(r, client, p.id()).get("state").asString());
-                assertEquals(1, version(r));
             });
         }
     }

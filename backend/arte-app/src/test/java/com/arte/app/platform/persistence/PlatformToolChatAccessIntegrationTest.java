@@ -66,28 +66,19 @@ class PlatformToolChatAccessIntegrationTest {
                         new ToolChatRunSnapshot.Limits(Duration.ofSeconds(30), 3, 4, 1), now);
                 var access = c.getBean(ToolChatAccess.class);
                 var use = access.authorize(root, false).block(Duration.ofSeconds(10));
-                assertTrue(rig.base.f.tx.required(() -> {
-                    use.requireInCurrentTransaction(fixed);
-                    return true;
-                }));
+                var transactions = c.getBean(AiR2dbcTestDatabase.class).transactions();
+                assertTrue(use.supportsReactiveTransaction());
+                transactions.required(() -> use.requireInReactiveTransaction(fixed)).block(Duration.ofSeconds(10));
                 rig.setAiEnabled(false);
-                assertThrows(RuntimeException.class, () -> rig.base.f.tx.required(() -> {
-                    use.requireInCurrentTransaction(fixed);
-                    return true;
-                }));
+                assertThrows(RuntimeException.class, () -> transactions.required(() -> use.requireInReactiveTransaction(fixed)).block(Duration.ofSeconds(10)));
                 assertThrows(RuntimeException.class, () -> access.authorize(root, false).block(Duration.ofSeconds(10)));
                 var control = new ExecutionContext("control", "trace", new ExecutionAuthorization(principal, owner.tenantId(), owner.workspaceId(), Set.of("ai:read"), "read"),
                         now.plusSeconds(30), null, null, "release", "cancel");
                 var stop = access.authorize(control, true).block(Duration.ofSeconds(10));
-                assertTrue(rig.base.f.tx.required(() -> {
-                    stop.requireInCurrentTransaction(fixed);
-                    return true;
-                }));
+                assertTrue(stop.supportsReactiveTransaction());
+                transactions.required(() -> stop.requireInReactiveTransaction(fixed)).block(Duration.ofSeconds(10));
                 rig.base.f.jdbc.update("DELETE FROM arte_rbac_relation WHERE target='aiTool:invoke'");
-                assertThrows(RuntimeException.class, () -> rig.base.f.tx.required(() -> {
-                    stop.requireInCurrentTransaction(fixed);
-                    return true;
-                }));
+                assertThrows(RuntimeException.class, () -> transactions.required(() -> stop.requireInReactiveTransaction(fixed)).block(Duration.ofSeconds(10)));
                 assertThrows(RuntimeException.class, () -> access.authorize(control, true).block(Duration.ofSeconds(10)));
             });
         }

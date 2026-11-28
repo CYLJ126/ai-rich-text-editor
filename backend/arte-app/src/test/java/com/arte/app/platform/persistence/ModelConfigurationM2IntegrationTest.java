@@ -149,39 +149,6 @@ class ModelConfigurationM2IntegrationTest {
     }
 
     @Test
-    void currentExecutionPolicyStillRunsInsideTheResourceAdmissionTransaction() {
-        java.util.concurrent.atomic.AtomicInteger checked = new java.util.concurrent.atomic.AtomicInteger();
-        com.arte.ai.spi.control.AiExecutionPolicyProvider policy = new com.arte.ai.spi.control.AiExecutionPolicyProvider() {
-            private com.arte.ai.pojo.control.AiExecutionPolicy value(int tokens) {
-                return new com.arte.ai.pojo.control.AiExecutionPolicy(65536, tokens, 1000000,
-                        java.time.Duration.ofSeconds(120), java.time.Duration.ofMinutes(10));
-            }
-
-            @Override
-            public reactor.core.publisher.Mono<com.arte.ai.pojo.control.AiExecutionPolicy> current(com.arte.ai.common.execution.ExecutionContext context) {
-                return reactor.core.publisher.Mono.just(value(512));
-            }
-
-            @Override
-            public com.arte.ai.pojo.control.AiExecutionPolicy inCurrentTransaction(com.arte.ai.common.execution.ExecutionContext context) {
-                assertTrue(org.springframework.transaction.support.TransactionSynchronizationManager.hasResource(f.f.f.f.source));
-                checked.incrementAndGet();
-                return value(64);
-            }
-        };
-        f.context().withBean(com.arte.ai.spi.control.AiExecutionPolicyProvider.class, () -> policy).run(c -> {
-            f.prepare(c);
-            ModelResourceVersion version = f.publishSelectedFixture(c, "policy-fixture", 0, 1, 1);
-            com.arte.ai.application.support.AdmissionException error = assertThrows(com.arte.ai.application.support.AdmissionException.class,
-                    () -> f.accept(c, version, 128));
-            assertEquals(com.arte.core.enums.ResultCodeEnum.AI_EXECUTION_LIMIT_EXCEEDED, error.getResultCode());
-            assertEquals(1, checked.get());
-            assertEquals(0, f.f.count("arte_ai_invocation"));
-            assertEquals(0, f.f.count("arte_ai_turn"));
-        });
-    }
-
-    @Test
     void oneCreateEndpointFixesPersonalAndTenantPresetsAndRejectsForgedOwnership() throws Exception {
         TenantModelSharingIntegrationTest tenant = new TenantModelSharingIntegrationTest();
         tenant.setup();

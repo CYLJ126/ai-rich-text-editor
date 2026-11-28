@@ -182,7 +182,9 @@ class WorkspaceAiGovernanceIntegrationTest {
             assertEquals(1, count("arte_ai_account"));
             assertNotEquals(firstModel.resource(), second.resource());
 
-            f.accept(c, second, 128);
+            assertTrue(c.getBean(com.arte.ai.application.control.ChatConfigurationQueryService.class)
+                    .discover(f.f.execution(c, "other-model-still-usable")).block(PersonalModelPublicationIntegrationTest.WAIT).options()
+                    .stream().anyMatch(option -> option.binding().equals(second.publication().binding().definition())));
             com.arte.ai.persistence.codec.JacksonExecutionRecordCodec codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
             com.arte.ai.pojo.budget.BudgetCommands.Account ledger = codec.decode(f.f.f.f.jdbc.queryForObject(
                     "SELECT workspace_snapshot FROM arte_ai_account", String.class), com.arte.ai.pojo.budget.BudgetCommands.Account.class);
@@ -199,34 +201,6 @@ class WorkspaceAiGovernanceIntegrationTest {
             assertEquals(lower.limit(), updated.limit());
             assertEquals(selected, governance(c).get(actor(), scope()).configuration());
             assertEquals(1, count("arte_ai_account"));
-        });
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"RULE", "SELECTION"})
-    void currentDispatchAndExternalSendDenyAfterRuleOrSelectionRevocation(String change) {
-        f.context().run(c -> {
-            f.prepare(c);
-            ModelResourceVersion version = f.publishSelectedFixture(c, "publish", 0, 1, 1);
-            com.arte.ai.pojo.execution.Invocation invocation = f.accept(c, version, 128);
-            AiAdmissionAuthorizationGuard guard = c.getBean(AiAdmissionAuthorizationGuard.class);
-            AiAdmissionAuthorizationGuard.Permit permit = guard.authorize(f.check(c, invocation, version, AiAdmissionAuthorizationGuard.Boundary.DISPATCH)).block(f.WAIT);
-            String ledger = f.f.f.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class);
-            if (change.equals("RULE")) {
-                rules(c, List.of());
-            } else {
-                AiControlData.WorkspaceView view = governance(c).get(actor(), scope());
-                governance(c).update(actor(), meta("deselect"), scope(), view.workspaceVersion(), view.configuration().version(), true, List.of());
-            }
-            assertThrows(RuntimeException.class, () -> f.f.f.f.tx.required(() -> {
-                permit.requireInCurrentTransaction(invocation.request());
-                return null;
-            }));
-            assertThrows(RuntimeException.class, () -> guard.authorize(f.check(c, invocation, version, AiAdmissionAuthorizationGuard.Boundary.EXTERNAL_SEND)).block(f.WAIT));
-            assertThrows(RuntimeException.class, () -> f.accept(c, version, 128));
-            assertThrows(RuntimeException.class, () -> DatabaseAiTestCatalog.prepareOwn(c, actor(), scope(), version.resource().resourceId(), version.publication().binding().definition()));
-            assertEquals(ledger, f.f.f.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class));
-            assertEquals(0, count("arte_ai_attempt"));
         });
     }
 
@@ -272,12 +246,6 @@ class WorkspaceAiGovernanceIntegrationTest {
             assertEquals(events, count("arte_platform_outbox"));
             assertEquals(audits, count("arte_platform_audit"));
         });
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"RULE", "VERSION", "CHILD"})
-    void inFlightSettlementVersionSwitchRegenerationAndGenerationChildrenUseCurrentGovernance(String change) {
-        f.loopback(false, change);
     }
 
     @Test

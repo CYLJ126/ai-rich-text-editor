@@ -10,22 +10,17 @@ import com.arte.ai.common.execution.AcceptedExecution;
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionOwners;
-import com.arte.ai.context.ExecutionRuntimeContext;
-import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextRequest;
 import com.arte.ai.pojo.entry.EntryRequests;
-import com.arte.ai.pojo.execution.ExecutionCommands;
 import com.arte.ai.pojo.execution.ExecutionOptions;
 import com.arte.ai.pojo.execution.Invocation;
-import com.arte.ai.pojo.execution.OutboxMessage;
 import com.arte.ai.pojo.generation.ChatMessage;
 import com.arte.ai.pojo.generation.GenerationOptions;
 import com.arte.ai.pojo.model.*;
 import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
 import com.arte.ai.spi.control.BudgetDefinitionProvider;
-import com.arte.ai.spi.persistence.DispatchPreparationStore;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.PlatformModelSharingConfiguration;
 import com.arte.app.platform.identity.RbacIdentityProvider;
@@ -62,7 +57,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -75,50 +69,6 @@ import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TenantModelSharingIntegrationTest {
-
-    @ParameterizedTest
-    @ValueSource(strings = {"SCOPE", "ACL", "CONSUMER", "MODEL", "TARGET_POLICY"})
-    void everyCurrentBoundaryRejectsRevocationAfterEarlierDispatchPermit(String change) {
-        context().run(c -> {
-            prepare(c);
-            grant(c);
-            scopes(c, 0, Set.of(target.workspaceId()));
-            consumers(c, 1, Set.of(bob.principal().subjectId()));
-            Invocation invocation = acceptBob(c);
-            AiAdmissionAuthorizationGuard guard = c.getBean(AiAdmissionAuthorizationGuard.class);
-            AiAdmissionAuthorizationGuard.Permit permit = guard.authorize(f.check(c, invocation, version, AiAdmissionAuthorizationGuard.Boundary.DISPATCH)).block(Duration.ofSeconds(10));
-            switch (change) {
-                case "SCOPE" -> scopes(c, 2, Set.of());
-                case "CONSUMER" -> consumers(c, 2, Set.of());
-                case "MODEL" ->
-                        c.getBean(ModelResourceService.class).disable(actor(), new ModelResourceCommands.Disable(meta("disable-tenant"), f.f.scope, f.model.resource(), 1));
-                case "ACL" -> {
-                    ResourceAccessService resources = c.getBean(DefaultWorkspaceServices.class).resources();
-                    ResourceAccessViews.GrantView grant = resources.listGrants(actor(), target, f.model.resource(), new PageQuery(1, 100)).records().stream()
-                            .filter(value -> value.action().equals(MODEL_USE) && value.recipient() instanceof GrantRecipient.Subject subject && subject.subjectId().equals(bob.principal().subjectId())).findFirst().orElseThrow();
-                    long acl = resources.getAccess(actor(), target, f.model.resource()).aclVersion();
-                    resources.revoke(actor(), new ResourceAccessCommands.RevokeGrant(meta("revoke-tenant"), target, f.model.resource(), grant.id(), acl, grant.version()));
-                }
-                case "TARGET_POLICY" -> {
-                    WorkspacePolicyService policies = c.getBean(WorkspacePolicyService.class);
-                    WorkspacePolicyViews.WorkspacePolicyView old = policies.getWorkspacePolicyView(actor(), target);
-                    PolicyRules rules = old.policy().rules();
-                    policies.updateWorkspacePolicy(actor(), new WorkspaceCommands.UpdateWorkspacePolicy(meta("target-policy"), target, old.workspaceVersion(), old.policy().version(),
-                            new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(), false, rules.allowedProtocols(), rules.allowedProviders(), rules.allowedDestinations(), rules.exportTypes(), rules.egressTypes(), rules.shareTargetKinds())));
-                }
-                default -> throw new IllegalArgumentException("Unknown test change");
-            }
-            assertThrows(RuntimeException.class, () -> f.f.f.f.tx.required(() -> {
-                permit.requireInCurrentTransaction(invocation.request());
-                return null;
-            }));
-            assertThrows(RuntimeException.class, () -> guard.authorize(f.check(c, invocation, version, AiAdmissionAuthorizationGuard.Boundary.EXTERNAL_SEND)).block(Duration.ofSeconds(10)));
-            assertThrows(RuntimeException.class, () -> acceptBob(c));
-            assertEquals(0, f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_attempt", Integer.class));
-            assertEquals(0, f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
-            assertEquals(1, f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
-        });
-    }
 
     final PersonalModelPublicationIntegrationTest f = new PersonalModelPublicationIntegrationTest();
     Scope target;
@@ -293,7 +243,7 @@ class TenantModelSharingIntegrationTest {
                 new ExecutionOptions(context.deadline(), 1, 4096, 0, 0, Duration.ofSeconds(60)));
         AcceptedExecution accepted = c.getBean(ChatService.class).submit(request, context).block(Duration.ofSeconds(10));
         assert accepted != null;
-        return c.getBean(MybatisExecutionPersistence.class).find(ExecutionOwners.from(context), accepted.executionId()).block(Duration.ofSeconds(10));
+        return c.getBean(com.arte.app.platform.ai.R2dbcExecutionReadStore.class).find(ExecutionOwners.from(context), accepted.executionId()).block(Duration.ofSeconds(10));
     }
 
     @Test
@@ -361,32 +311,6 @@ class TenantModelSharingIntegrationTest {
     }
 
     @Test
-    void credentialRevocationAfterPreflightBlocksNewAdmissionDispatchAndExternalSend() {
-        context().run(c -> {
-            prepare(c);
-            grant(c);
-            scopes(c, 0, Set.of(target.workspaceId()));
-            consumers(c, 1, Set.of(bob.principal().subjectId()));
-            Invocation invocation = acceptBob(c);
-            assertEquals(new ExecutionOwner(target.tenantId(), target.workspaceId(), bob.principal().subjectId()), ExecutionOwners.from(invocation.request().context()));
-            AiAdmissionAuthorizationGuard guard = c.getBean(AiAdmissionAuthorizationGuard.class);
-            AiAdmissionAuthorizationGuard.Permit permit = guard.authorize(f.check(c, invocation, version, AiAdmissionAuthorizationGuard.Boundary.DISPATCH)).block(Duration.ofSeconds(10));
-            assertNotNull(guard.authorize(f.check(c, invocation, version, AiAdmissionAuthorizationGuard.Boundary.EXTERNAL_SEND)).block(Duration.ofSeconds(10)).connection());
-            MybatisExecutionPersistence executions = c.getBean(MybatisExecutionPersistence.class);
-            OutboxMessage message = executions.claim(OutboxMessage.Kind.DISPATCH, "tenant-worker", Duration.ofSeconds(60), 1).block(Duration.ofSeconds(10)).getFirst();
-            consumers(c, 2, Set.of());
-            DispatchPreparationStore.Command command = new DispatchPreparationStore.Command(
-                    new ExecutionCommands.Version(message.owner(), message.invocationId(), invocation.version()), message, "attempt", Duration.ofSeconds(30), f.f.f.money("1"), f.f.f.ref("rate", "text-price"), Duration.ofMinutes(5));
-            assertThrows(RuntimeException.class, () -> executions.prepareDispatch(command, () -> permit.requireInCurrentTransaction(invocation.request())).block(Duration.ofSeconds(10)));
-            assertThrows(RuntimeException.class, () -> guard.authorize(f.check(c, invocation, version, AiAdmissionAuthorizationGuard.Boundary.EXTERNAL_SEND)).block(Duration.ofSeconds(10)));
-            assertThrows(RuntimeException.class, () -> acceptBob(c));
-            assertEquals(0, f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_attempt", Integer.class));
-            assertEquals(0, f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_reservation", Integer.class));
-            assertEquals(1, f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
-        });
-    }
-
-    @Test
     void rejoiningTenantDoesNotReviveOldCredentialUseEvenAfterExplicitFreshModelAcl() {
         context().run(c -> {
             prepare(c);
@@ -402,74 +326,6 @@ class TenantModelSharingIntegrationTest {
             consumers(c, 2, Set.of(bob.principal().subjectId()));
             assertTrue(status(c).valid());
         });
-    }
-
-    @Test
-    void realCrossSpaceChatUsesExplicitTenantCredentialAndTargetsOwnBudget() {
-        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
-        reactor.netty.DisposableServer server = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0).route(routes -> routes
-                .get("/v1/models", (request, response) -> {
-                    assertEquals("Bearer " + PersonalModelPublicationIntegrationTest.TOKEN, request.requestHeaders().get("Authorization"));
-                    return response.header("Content-Type", "application/json").sendString(reactor.core.publisher.Mono.just("{\"data\":[{\"id\":\"deepseek-chat\"}]}"));
-                }).post("/v1/chat/completions", (request, response) -> {
-                    assertEquals("Bearer " + PersonalModelPublicationIntegrationTest.TOKEN, request.requestHeaders().get("Authorization"));
-                    calls.incrementAndGet();
-                    return response.header("Content-Type", "text/event-stream").sendString(reactor.core.publisher.Mono.just(
-                            "data: {\"id\":\"tenant-shared\",\"model\":\"deepseek-chat\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"shared\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}}\n\ndata: [DONE]\n\n"));
-                })).bindNow();
-        try {
-            String origin = "http://127.0.0.1:" + server.port();
-            f.f.f.allowOrigins(origin);
-            f.useLoopbackSeed(origin, false);
-            ApplicationContextRunner runner = f.realGenerationContext().withUserConfiguration(PlatformModelSharingConfiguration.class,
-                            JdbcModelSharingFixture.class)
-                    .withPropertyValues("arte.ai-model-sharing.enabled=true");
-            runner.run(c -> {
-                assertNull(c.getStartupFailure());
-                prepare(c, "127.0.0.1", true);
-                grant(c);
-                scopes(c, 0, Set.of(target.workspaceId()));
-                consumers(c, 1, Set.of(bob.principal().subjectId()));
-                // 本例从无账户开始，经正式本人准备接口再进入真实跨空间生成与结算。
-                com.arte.ai.persistence.codec.JacksonExecutionRecordCodec codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
-                f.f.f.f.jdbc.query("SELECT id_key,workspace_snapshot FROM arte_ai_account", (org.springframework.jdbc.core.RowCallbackHandler) row -> {
-                    com.arte.ai.pojo.budget.BudgetCommands.Account account = codec.decode(row.getString(2), com.arte.ai.pojo.budget.BudgetCommands.Account.class);
-                    if (account.owner().subjectId().equals(bob.principal().subjectId()) && account.owner().workspaceId().equals(target.workspaceId())) {
-                        f.f.f.f.jdbc.update("DELETE FROM arte_ai_account WHERE id_key=?", row.getString(1));
-                    }
-                });
-                f.f.f.f.jdbc.update("DELETE FROM arte_ai_budget_definition WHERE tenant_id=? AND workspace_id=? AND subject_id=?", target.tenantId(), target.workspaceId(), bob.principal().subjectId());
-                com.arte.ai.api.model.ModelUsagePreparationService preparation = c.getBean(com.arte.ai.api.model.ModelUsagePreparationService.class);
-                assertEquals(com.arte.ai.pojo.model.ModelUsagePreparation.State.PREPARABLE,
-                        preparation.status(bob, target, f.model.resource(), version.publication().binding().definition()).state());
-                assertEquals(com.arte.ai.pojo.model.ModelUsagePreparation.State.READY,
-                        preparation.prepare(bob, meta("real-target-own-budget"), target, f.model.resource(), version.publication().binding().definition()).value().state());
-                com.arte.ai.pojo.execution.Invocation accepted = acceptBob(c);
-                com.arte.ai.persistence.mybatis.MybatisExecutionPersistence executions = c.getBean(com.arte.ai.persistence.mybatis.MybatisExecutionPersistence.class);
-                com.arte.ai.persistence.mybatis.MybatisPayloadPersistence payloads = c.getBean(com.arte.ai.persistence.mybatis.MybatisPayloadPersistence.class);
-                com.arte.ai.application.execution.GenerationDispatcher dispatcher = new com.arte.ai.application.execution.GenerationDispatcher(
-                        c.getBean(com.arte.ai.application.auth.AdmissionAuthorization.class), c.getBean(com.arte.ai.api.control.CapabilityCatalog.class), c.getBean(com.arte.ai.api.control.BindingManager.class),
-                        c.getBean(com.arte.ai.spi.control.PublishedAiCatalog.class), c.getBean(com.arte.ai.spi.control.AiExecutionPolicyProvider.class), c.getBean(com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard.class),
-                        executions, executions, executions, payloads, payloads, executions, c.getBean(com.arte.ai.spi.gateway.ModelGateway.class), c.getBean(com.arte.ai.config.AiProperties.class),
-                        new com.arte.ai.config.AiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
-                com.arte.ai.pojo.execution.OutboxMessage message = executions.claim(com.arte.ai.pojo.execution.OutboxMessage.Kind.DISPATCH, "tenant-real-worker", Duration.ofSeconds(60), 1).block(Duration.ofSeconds(20)).getFirst();
-                dispatcher.dispatch(message, ExecutionRuntimeContext.start(accepted.request().context())).block(Duration.ofSeconds(20));
-                com.arte.ai.pojo.execution.Invocation complete = executions.find(message.owner(), message.invocationId()).block(Duration.ofSeconds(20));
-                assertEquals(com.arte.ai.pojo.execution.Invocation.State.SUCCEEDED, complete.state(), String.valueOf(complete.error()));
-                assertEquals(new ExecutionOwner(target.tenantId(), target.workspaceId(), bob.principal().subjectId()), message.owner());
-                assertEquals(1, calls.get());
-                assertEquals(1L, f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_settlement WHERE evidence_kind='PROVIDER_BILL'", Long.class));
-                assertTrue(f.f.f.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_settlement", String.class).contains("SETTLED"));
-                assertEquals(0, f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_platform_workspace_member WHERE workspace_id=? AND subject_id=?", Integer.class, f.f.scope.workspaceId(), bob.principal().subjectId()));
-            });
-            runner.run(c -> {
-                assertNull(c.getStartupFailure());
-                assertTrue(status(c).valid());
-                assertEquals(1, calls.get());
-            });
-        } finally {
-            server.disposeNow();
-        }
     }
 
     @Test

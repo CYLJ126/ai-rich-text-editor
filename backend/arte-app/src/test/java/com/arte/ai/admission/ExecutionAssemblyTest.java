@@ -1,5 +1,7 @@
 package com.arte.ai.admission;
 
+import com.arte.app.platform.persistence.AiReactiveTestStorageConfiguration;
+
 import com.arte.ai.api.execution.ExecutionControl;
 import com.arte.ai.api.execution.ExecutionEventService;
 import com.arte.ai.api.execution.InvocationCoordinator;
@@ -32,7 +34,7 @@ public class ExecutionAssemblyTest {
     private AnnotationConfigApplicationContext context(boolean example) throws Exception {
         var context = new AnnotationConfigApplicationContext();
         if (example) {
-            new YamlPropertySourceLoader().load("generation-example", new FileSystemResource("examples/ai-generation.yml"))
+            new YamlPropertySourceLoader().load("generation-example", new FileSystemResource("../arte-ai/examples/ai-generation.yml"))
                     .forEach(source -> context.getEnvironment().getPropertySources().addLast(source));
             context.registerBean("appDataSource", DataSource.class, () -> new AbstractDataSource() {
                 @Override
@@ -50,7 +52,8 @@ public class ExecutionAssemblyTest {
     }
 
     private void refresh(AnnotationConfigApplicationContext context) {
-        context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, AiGenerationConfiguration.class, AiExecutionConfiguration.class);
+        NoSqlAssemblyDatabase.install(context);
+        context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class, AiGenerationConfiguration.class, AiExecutionConfiguration.class);
         TestSources.install(context);
         context.refresh();
     }

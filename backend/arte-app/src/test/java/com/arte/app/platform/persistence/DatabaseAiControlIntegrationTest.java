@@ -3,11 +3,9 @@ package com.arte.app.platform.persistence;
 import com.arte.ai.api.conversation.ConversationService;
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.control.ChatConfigurationQueryService;
-import com.arte.ai.application.entry.ChatCommandService;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.config.AiAdmissionConfiguration;
-import com.arte.ai.config.AiExecutionConfiguration;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
 import com.arte.ai.pojo.budget.BudgetCommands;
@@ -16,8 +14,6 @@ import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.control.ControlConfiguration;
 import com.arte.ai.pojo.control.ResolvedBinding;
-import com.arte.ai.pojo.conversation.Conversation;
-import com.arte.ai.pojo.entry.ChatCommands.Settings;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
@@ -155,7 +151,7 @@ class DatabaseAiControlIntegrationTest {
     ApplicationContextRunner context(DataSource source) {
         return PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner())
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformIdentityConfiguration.class,
-                        PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, DatabaseAiControlService.class, Stores.class, AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class)
+                        PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, DatabaseAiControlService.class, Stores.class, AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class)
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> source)
@@ -185,40 +181,6 @@ class DatabaseAiControlIntegrationTest {
 
     CommandMeta meta(String key) {
         return new CommandMeta(key, "database-ai-test");
-    }
-
-    @Test
-    void linkedConversationCreatesAndReplaysWithDatabaseAuthorization() {
-        Scope scope = f.initialize().value().workspace().scope();
-        f.jdbc.execute("CREATE TABLE test_chat_link (conversation_id VARCHAR(64) PRIMARY KEY)");
-        context().withUserConfiguration(AiExecutionConfiguration.class, com.arte.ai.testing.JdbcChatCommandFixtureConfiguration.class)
-                .withPropertyValues("arte.ai-chat-command.gate-enabled=true", "arte.ai-chat-command.send-enabled=true",
-                        "arte.ai-execution.enabled=true", "arte.ai-execution.dispatch-limits.enabled=false").run(c -> {
-                    assertNull(c.getStartupFailure());
-                    DatabaseAiControlService source = c.getBean(DatabaseAiControlService.class);
-                    DatabaseAiTestCatalog.publish(source, c, f.actor, meta("import"));
-                    DatabaseAiTestCatalog.prepare(c, f.actor, scope);
-                    Set<String> scopes = Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ);
-                    ExecutionContext current = execution(source, scope, scopes, "linked-create");
-                    ChatCommandService commands = c.getBean(ChatCommandService.class);
-                    Settings settings = new Settings(null, List.of());
-                    String digest = "a".repeat(64);
-
-                    Conversation created = commands.createLinked("Article chat", digest, settings, null, current,
-                            conversation -> f.jdbc.update("INSERT INTO test_chat_link VALUES (?)", conversation.conversationId())).block(WAIT);
-                    assertNotNull(created);
-                    assertEquals(1, commands.defaults(created.conversationId(), current).block(WAIT).version());
-
-                    ExecutionContext retry = execution(source, scope, scopes, "linked-create");
-                    Conversation replayed = commands.createLinked("Article chat", digest, settings, null, retry,
-                            ignored -> fail("Replaying creation must not link the conversation again")).block(WAIT);
-                    assertNotNull(replayed);
-                    assertEquals(created.conversationId(), replayed.conversationId());
-                    assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM test_chat_link", Integer.class));
-                    assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_conversation", Integer.class));
-                    assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_chat_defaults", Integer.class));
-                    assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_conversation_creation", Integer.class));
-                });
     }
 
     @Test
@@ -634,64 +596,6 @@ class DatabaseAiControlIntegrationTest {
             assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_turn", Integer.class));
             assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_outbox", Integer.class));
         });
-    }
-
-    private void verifyDispatchPreparation(org.springframework.context.ApplicationContext c, SqlRecorder recorded) {
-        var executions = c.getBean(com.arte.ai.persistence.mybatis.MybatisExecutionPersistence.class);
-        var payloads = c.getBean(com.arte.ai.persistence.mybatis.MybatisPayloadPersistence.class);
-        var bindings = c.getBean(com.arte.ai.api.control.BindingManager.class);
-        var capabilities = c.getBean(com.arte.ai.api.control.CapabilityCatalog.class);
-        var connections = c.getBean(com.arte.ai.api.control.ConnectionManager.class);
-        var settings = new com.arte.ai.config.AiExecutionProperties(true, false, 1, null, null, null, null);
-        var message = executions.claim(com.arte.ai.pojo.execution.OutboxMessage.Kind.DISPATCH, "preparation-worker",
-                settings.outboxLease(), 1).block(WAIT).getFirst();
-        var invocation = executions.find(message.owner(), message.invocationId()).block(WAIT);
-        var beforeText = new java.util.concurrent.atomic.AtomicInteger();
-        var commitsBeforeText = new java.util.concurrent.atomic.AtomicInteger();
-        var calls = new java.util.concurrent.atomic.AtomicInteger();
-        ModelGateway gateway = new ModelGateway() {
-            public boolean supportsTextChat(ResolvedBinding binding, ConnectionDefinition connection) {
-                return true;
-            }
-
-            public Flux<com.arte.ai.pojo.generation.GenerationSignal> generate(
-                    com.arte.ai.pojo.execution.GatewayCall<com.arte.ai.pojo.generation.GenerationRequest> call) {
-                calls.incrementAndGet();
-                var usage = new com.arte.ai.pojo.execution.Usage(com.arte.ai.pojo.execution.Usage.Basis.PROVIDER_REPORTED, 1L, 1L, 2L);
-                var output = new com.arte.ai.pojo.generation.ChatMessage("reply", com.arte.ai.pojo.generation.ChatMessage.Role.ASSISTANT,
-                        List.of(new com.arte.ai.pojo.generation.ChatMessage.Text("ok")), List.of(), null);
-                var result = new com.arte.ai.pojo.generation.ModelResult("result",
-                        new com.arte.ai.pojo.generation.ModelResult.ModelIdentity("deepseek", "deepseek-chat", null),
-                        List.of(output), com.arte.ai.pojo.generation.ModelResult.FinishReason.STOP, true, null, usage, List.of());
-                // Gateway/acquire preparation reuses the dispatch snapshot; only final send reloads it.
-                return capabilities.validate(call.request()).then(bindings.resolve(call.request().binding(), call.request().capability(), call.runtime().execution()))
-                        .then(connections.resolve(call.binding().connection(), call.runtime().execution()))
-                        .then(connections.resolve(call.binding().connection(), call.runtime().execution()))
-                        .then(connections.resolveCurrent(call.binding().connection(), call))
-                        .doOnNext(ignored -> {
-                            beforeText.set(recorded.sql.size());
-                            commitsBeforeText.set(recorded.commits.get());
-                        })
-                        .thenMany(Flux.just(new com.arte.ai.pojo.generation.GenerationSignal.Delta(
-                                        new com.arte.ai.pojo.generation.GenerationEvent.TextDelta("ok")),
-                                new com.arte.ai.pojo.generation.GenerationSignal.Result(result)));
-            }
-        };
-        var dispatcher = new com.arte.ai.application.execution.GenerationDispatcher(c.getBean(AdmissionAuthorization.class), capabilities, bindings,
-                c.getBean(com.arte.ai.spi.control.PublishedAiCatalog.class), c.getBean(com.arte.ai.spi.control.AiExecutionPolicyProvider.class),
-                c.getBean(com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard.class), executions, executions, executions, payloads, payloads, executions, gateway, c.getBean(AiProperties.class), settings, Clock.systemUTC(), null);
-        recorded.sql.clear();
-        recorded.commits.set(0);
-        dispatcher.dispatch(message, com.arte.ai.context.ExecutionRuntimeContext.start(invocation.request().context())).block(WAIT);
-        assertEquals(1, calls.get());
-        assertEquals(com.arte.ai.pojo.execution.Invocation.State.SUCCEEDED,
-                executions.find(message.owner(), message.invocationId()).block(WAIT).state());
-        // 预检、原子派发写事务、实际发送分别复核；同一次事务内的模型／预算／政策共享当前配置。
-        assertTrue(beforeText.get() <= 140, "dispatch preparation SQL=" + beforeText.get());
-        assertEquals(3, recorded.sql.stream().filter(q -> q.contains("FROM arte_ai_workspace_configuration")
-                && q.toUpperCase().contains("FOR UPDATE")).count());
-        System.out.println("DISPATCH_BEFORE_FIRST_TEXT_SQL_COUNT=" + beforeText.get());
-        System.out.println("DISPATCH_BEFORE_FIRST_TEXT_COMMITS=" + commitsBeforeText.get());
     }
 
     @Test

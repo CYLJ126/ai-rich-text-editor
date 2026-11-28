@@ -33,7 +33,7 @@ public record AiR2dbcTestDatabase(DatabaseClient client, R2dbcPublicTransactionR
         return connect(connections);
     }
 
-    static AiR2dbcTestDatabase connect(ConnectionFactory connections) {
+    public static AiR2dbcTestDatabase connect(ConnectionFactory connections) {
         return new AiR2dbcTestDatabase(DatabaseClient.create(connections),
                 new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(connections), 10));
     }

@@ -1,5 +1,7 @@
 package com.arte.ai.admission;
 
+import com.arte.app.platform.persistence.AiReactiveTestStorageConfiguration;
+
 import com.arte.ai.api.entry.ChatService;
 import com.arte.ai.api.execution.InvocationCoordinator;
 import com.arte.ai.application.entry.ChatCommandService.ReactiveChatStore;
@@ -70,8 +72,11 @@ public class ProfileConfigurationTest {
                         assertEquals("verifySchema", method.getName(), "Unexpected database call during assembly");
                         return Mono.fromRunnable(() -> schemaChecked.set(true));
                     });
-            context.registerBean(ReactiveChatStore.class, () -> chatCommands);
-            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, AiGenerationConfiguration.class, AiExecutionConfiguration.class);
+            context.registerBean(ReactiveChatStore.class, () -> chatCommands, bean -> bean.setPrimary(true));
+            context.addBeanFactoryPostProcessor(factory -> factory.getBeanDefinition(
+                    com.arte.app.platform.ai.R2dbcConversationStateStore.class.getName()).setPrimary(false));
+            NoSqlAssemblyDatabase.install(context);
+            context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class, AiGenerationConfiguration.class, AiExecutionConfiguration.class);
             com.arte.ai.testing.TestSources.install(context);
             context.refresh();
             assertEquals(context.getEnvironment().getProperty("arte.ai-chat-command.gate-enabled", Boolean.class, false),
@@ -106,7 +111,7 @@ public class ProfileConfigurationTest {
         try (var reader = Files.newBufferedReader(Path.of("../profile/app.properties.example"), StandardCharsets.UTF_8)) {
             parameters.load(reader);
         }
-        var template = Files.readString(Path.of("src/main/resources/" + RESOURCE));
+        var template = Files.readString(Path.of("../arte-ai/src/main/resources/" + RESOURCE));
         var matcher = Pattern.compile("@([^@\\s]+)@").matcher(template);
         var rendered = new StringBuilder();
         while (matcher.find()) {
@@ -123,7 +128,7 @@ public class ProfileConfigurationTest {
 
     @Test
     public void hostImportsRuntimeConfigurationWithoutLegacyProviderAutoConfiguration() throws Exception {
-        var host = Files.readString(Path.of("../arte-app/src/main/resources/application.yml"));
+        var host = Files.readString(Path.of("src/main/resources/application.yml"));
         assertTrue(host.contains("classpath:" + RESOURCE));
         assertTrue(host.contains("classpath:ai/config/local-embedding.properties"));
         assertFalse(new ClassPathResource("application-ai.yml").exists());

@@ -11,7 +11,7 @@ backend_dir="$(cd -- "$script_dir/../.." && pwd)"
 run_tests() {
   local selected="$1"
   shift
-  mvn -f "$backend_dir/pom.xml" -pl arte-ai -am \
+  mvn -f "$backend_dir/pom.xml" -pl arte-app -am \
     -Dtest="$selected" -Dsurefire.failIfNoSpecifiedTests=false \
     -Dlog4j.configurationFile="$script_dir/../src/test/resources/search-s1-log4j2.xml" "$@" test
 }
