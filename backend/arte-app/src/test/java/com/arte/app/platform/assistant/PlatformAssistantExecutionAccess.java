@@ -11,7 +11,6 @@ import com.arte.ai.pojo.assistant.Assistants.*;
 import com.arte.ai.pojo.context.AssistantSource;
 import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.execution.Invocation;
-import com.arte.ai.pojo.generation.ChatMessage;
 import com.arte.ai.spi.assistant.AssistantContextAccess;
 import com.arte.ai.spi.assistant.AssistantTrialVerifier;
 import com.arte.app.platform.persistence.JdbcAssistantStore;
@@ -123,7 +122,7 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
         }
         Release release = store.release(resource.id(), version).orElseThrow(PlatformAssistantExecutionAccess::unavailable);
         return new Prompt(new AssistantSource(resource.id(), profile, null, release.draftRevision(),
-                release.contentDigest(), release.content().displayName(), null), instruction(release.content()));
+                release.contentDigest(), release.content().displayName(), null), AssistantExecutionEvidence.instruction(release.content()));
     }
 
     @Override
@@ -131,7 +130,7 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
         AssistantSource source = snapshot.assistant();
         if (source.profile() != null) {
             Prompt prompt = published(context, source.profile(), false);
-            if (!source.equals(prompt.source()) || !hasInstruction(snapshot, prompt.instruction())) {
+            if (!source.equals(prompt.source()) || !AssistantExecutionEvidence.hasInstruction(snapshot, prompt.instruction())) {
                 throw unavailable();
             }
             return;
@@ -139,7 +138,7 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
         requireTrialAccess(context, source.assistantId());
         Trial trial = store.trial(source.assistantId(), source.trialId()).orElseThrow(PlatformAssistantExecutionAccess::unavailable);
         ContextSnapshot saved = payloadStore().findInCurrentTransaction(ExecutionOwners.from(context), trial.snapshotId());
-        if (!matches(trial, saved) || !snapshot.equals(saved) || !trial.invocationId().equals(context.executionId())
+        if (!AssistantExecutionEvidence.matches(trial, saved) || !snapshot.equals(saved) || !trial.invocationId().equals(context.executionId())
                 || !trial.actorId().equals(context.authorization().principal().subjectId())) {
             throw unavailable();
         }
@@ -167,7 +166,7 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
         ContextSnapshot snapshot = payloadStore().findInCurrentTransaction(owner, trial.snapshotId());
         if (invocation == null || invocation.state() != Invocation.State.SUCCEEDED || invocation.conversation() != null
                 || !invocation.request().context().executionId().equals(trial.invocationId())
-                || !trial.snapshotId().equals(invocation.contextSnapshotId()) || !matches(trial, snapshot)) {
+                || !trial.snapshotId().equals(invocation.contextSnapshotId()) || !AssistantExecutionEvidence.matches(trial, snapshot)) {
             throw new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, "assistant-trial");
         }
     }
@@ -233,25 +232,6 @@ public final class PlatformAssistantExecutionAccess implements AssistantContextA
 
     static Scope scope(ExecutionContext context) {
         return new Scope(context.authorization().tenantId(), context.authorization().workspaceId());
-    }
-
-    static String instruction(Content content) {
-        return content.systemInstruction() + "\n\n预期输出\n" + content.expectedOutput();
-    }
-
-    static boolean matches(Trial trial, ContextSnapshot snapshot) {
-        if (snapshot == null || snapshot.assistant() == null) {
-            return false;
-        }
-        AssistantSource source = snapshot.assistant();
-        return trial.id().equals(source.trialId()) && trial.assistantId().equals(source.assistantId())
-                && trial.snapshotId().equals(snapshot.snapshotId()) && trial.draftRevision() == source.revision()
-                && trial.contentDigest().equals(source.contentDigest());
-    }
-
-    static boolean hasInstruction(ContextSnapshot snapshot, String text) {
-        return snapshot.messages().getFirst().role() == ChatMessage.Role.SYSTEM
-                && snapshot.messages().getFirst().content().equals(List.of(new ChatMessage.Text(text)));
     }
 
     private static AdmissionException unavailable() {

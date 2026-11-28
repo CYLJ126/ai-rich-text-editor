@@ -61,7 +61,7 @@ import static com.arte.core.enums.ResultCodeEnum.*;
  */
 @Component
 @ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled", "ai-assistant.enabled"}, havingValue = "true")
-public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
+public final class R2dbcAssistantTrialStore implements AssistantContextAccess, AssistantTrialService.Store {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcRbacIdentityService identities;
@@ -86,7 +86,8 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
         this.json = json;
     }
 
-    Mono<AssistantTrialService.Preparation> prepare(ExecutionContext context, String assistant, long revision, String key, String digest) {
+    @Override
+    public Mono<AssistantTrialService.Preparation> prepare(ExecutionContext context, String assistant, long revision, String key, String digest) {
         var owner = ExecutionOwners.from(context);
         return transactions.required(() -> workspace(context).flatMap(workspace -> existing(owner, key, digest)
                 .map(frozen -> new AssistantTrialService.Preparation(null, frozen))
@@ -94,7 +95,8 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
                         .map(draft -> new AssistantTrialService.Preparation(draft, null))))));
     }
 
-    Mono<AssistantTrialService.Frozen> freeze(ExecutionContext context, Draft prepared, ContextSnapshot snapshot, String key, String digest) {
+    @Override
+    public Mono<AssistantTrialService.Frozen> freeze(ExecutionContext context, Draft prepared, ContextSnapshot snapshot, String key, String digest) {
         var owner = ExecutionOwners.from(context);
         return transactions.required(() -> workspace(context).flatMap(workspace -> existing(owner, key, digest)
                 .switchIfEmpty(Mono.defer(() -> draft(workspace, prepared.assistantId(), prepared.revision()).flatMap(current -> {
@@ -103,9 +105,9 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
                     if (source == null || source.trialId() == null) throw new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT);
                     var trial = new Trial(source.trialId(), prepared.assistantId(), prepared.revision(), owner.subjectId(),
                             source.contentDigest(), snapshot.snapshotId(), context.executionId());
-                    if (!PlatformAssistantExecutionAccess.matches(trial, snapshot)
+                    if (!AssistantExecutionEvidence.matches(trial, snapshot)
                             || !DefaultAssistantManager.contentDigest(current.content()).equals(source.contentDigest())
-                            || !PlatformAssistantExecutionAccess.hasInstruction(snapshot, PlatformAssistantExecutionAccess.instruction(current.content()))) {
+                            || !AssistantExecutionEvidence.hasInstruction(snapshot, AssistantExecutionEvidence.instruction(current.content()))) {
                         throw new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT);
                     }
                     return writer.putInCurrentTransaction(owner, snapshot).flatMap(saved -> {
@@ -122,7 +124,7 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
                 .filter(invocation -> invocation.state() == com.arte.ai.pojo.execution.Invocation.State.SUCCEEDED
                         && invocation.conversation() == null && trial.snapshotId().equals(invocation.contextSnapshotId()))
                 .flatMap(invocation -> snapshots.findSnapshot(owner, trial.snapshotId()))
-                .filter(snapshot -> PlatformAssistantExecutionAccess.matches(trial, snapshot))
+                .filter(snapshot -> AssistantExecutionEvidence.matches(trial, snapshot))
                 .switchIfEmpty(Mono.error(() -> new PlatformException(PlatformErrorCodeEnum.INVALID_ARGUMENT, "assistant-trial"))).then();
     }
 
@@ -131,7 +133,7 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
         var source = snapshot.assistant();
         if (source.profile() != null) {
             return resolve(context, source.profile()).filter(prompt -> source.equals(prompt.source())
-                            && PlatformAssistantExecutionAccess.hasInstruction(snapshot, prompt.instruction()))
+                            && AssistantExecutionEvidence.hasInstruction(snapshot, prompt.instruction()))
                     .switchIfEmpty(Mono.error(R2dbcAssistantTrialStore::unavailable)).then();
         }
         return transactions.required(() -> workspace(context).flatMap(workspace -> resource(workspace, source.assistantId())
@@ -154,7 +156,7 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
                         row.get("context_snapshot_id", String.class), row.get("invocation_id", String.class))).one()
                 .filter(trial -> trial.invocationId().equals(context.executionId()) && trial.actorId().equals(context.authorization().principal().subjectId()))
                 .flatMap(trial -> snapshots.findSnapshot(ExecutionOwners.from(context), trial.snapshotId())
-                        .filter(saved -> snapshot.equals(saved) && PlatformAssistantExecutionAccess.matches(trial, saved)))
+                        .filter(saved -> snapshot.equals(saved) && AssistantExecutionEvidence.matches(trial, saved)))
                 .switchIfEmpty(Mono.error(R2dbcAssistantTrialStore::unavailable)).then();
     }
 
@@ -162,6 +164,7 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
         return new AdmissionException(AI_CONFIGURATION_NOT_AVAILABLE);
     }
 
+    @Override
     public Mono<ContextSnapshot> invocationSnapshot(ExecutionOwner owner, String invocationId) {
         return executions.find(owner, invocationId)
                 .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_NOT_FOUND)))
@@ -207,7 +210,7 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
             var assistant = published.resource().resource().resourceId();
             var source = new AssistantSource(assistant, profile, null, published.draftRevision(), published.digest(),
                     published.content().displayName(), null);
-            return new Prompt(source, PlatformAssistantExecutionAccess.instruction(published.content()));
+            return new Prompt(source, AssistantExecutionEvidence.instruction(published.content()));
         }));
     }
 
@@ -328,7 +331,7 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
                             row.get("actor_id", String.class), row.get("content_digest", String.class), row.get("context_snapshot_id", String.class),
                             row.get("invocation_id", String.class));
                 }).one().flatMap(trial -> snapshots.findSnapshot(owner, trial.snapshotId())
-                        .filter(snapshot -> trial.actorId().equals(owner.subjectId()) && PlatformAssistantExecutionAccess.matches(trial, snapshot))
+                        .filter(snapshot -> trial.actorId().equals(owner.subjectId()) && AssistantExecutionEvidence.matches(trial, snapshot))
                         .switchIfEmpty(Mono.error(() -> new AdmissionException(AI_INVALID_CONTEXT_SNAPSHOT)))
                         .flatMap(snapshot -> executions.find(owner, trial.invocationId()).map(invocation -> {
                             if (invocation.conversation() != null || !trial.snapshotId().equals(invocation.contextSnapshotId())) {

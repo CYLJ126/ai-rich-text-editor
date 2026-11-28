@@ -12,8 +12,6 @@ import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.config.AiExecutionProperties;
 import com.arte.ai.config.AiProperties;
-import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
 import com.arte.ai.pojo.assistant.Assistants.Draft;
 import com.arte.ai.pojo.assistant.Assistants.Trial;
 import com.arte.ai.pojo.context.AssistantSource;
@@ -26,8 +24,6 @@ import com.arte.ai.pojo.generation.GenerationOptions;
 import com.arte.ai.pojo.generation.GenerationRequest;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.assistant.AssistantContextAccess.Prompt;
-import com.arte.app.platform.persistence.JdbcAssistantStore;
-import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -36,7 +32,6 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -73,61 +68,35 @@ public final class AssistantTrialService {
     record Preparation(Draft draft, Frozen existing) {
     }
 
-    private final JdbcAssistantStore store;
-    private final PlatformAssistantExecutionAccess access;
-    private final PlatformPersistenceExecutor executor;
-    private final MybatisPayloadPersistence payloads;
-    private final MybatisExecutionPersistence executions;
+    interface Store {
+        Mono<ContextSnapshot> invocationSnapshot(ExecutionOwner owner, String invocationId);
+        Mono<Preparation> prepare(ExecutionContext context, String assistantId, long revision, String key, String digest);
+        Mono<Frozen> freeze(ExecutionContext context, Draft draft, ContextSnapshot snapshot, String key, String digest);
+    }
+
+    private final Store store;
     private final TextContextService contexts;
     private final BindingManager bindings;
     private final InvocationCoordinator coordinator;
     private final AdmissionAuthorization admissionAuthorization;
     private final AiProperties properties;
     private final AiExecutionProperties execution;
-    private final R2dbcAssistantTrialStore reactive;
 
-    public AssistantTrialService(JdbcAssistantStore store, PlatformAssistantExecutionAccess access,
-                                 PlatformPersistenceExecutor executor, MybatisPayloadPersistence payloads, MybatisExecutionPersistence executions,
-                                 TextContextService contexts, BindingManager bindings, InvocationCoordinator coordinator,
-                                 AdmissionAuthorization admissionAuthorization,
-                                 AiProperties properties, AiExecutionProperties execution) {
-        this(store, access, executor, payloads, executions, contexts, bindings, coordinator,
-                admissionAuthorization, properties, execution, null);
-    }
-
-    AssistantTrialService(R2dbcAssistantTrialStore reactive, TextContextService contexts, BindingManager bindings,
+    AssistantTrialService(Store store, TextContextService contexts, BindingManager bindings,
                           InvocationCoordinator coordinator, AdmissionAuthorization admissionAuthorization,
                           AiProperties properties, AiExecutionProperties execution) {
-        this(null, null, null, null, null, contexts, bindings, coordinator,
-                admissionAuthorization, properties, execution, reactive);
-    }
-
-    private AssistantTrialService(JdbcAssistantStore store, PlatformAssistantExecutionAccess access,
-                                  PlatformPersistenceExecutor executor, MybatisPayloadPersistence payloads, MybatisExecutionPersistence executions,
-                                  TextContextService contexts, BindingManager bindings, InvocationCoordinator coordinator,
-                                  AdmissionAuthorization admissionAuthorization, AiProperties properties,
-                                  AiExecutionProperties execution, R2dbcAssistantTrialStore reactive) {
         this.store = store;
-        this.access = access;
-        this.executor = executor;
-        this.payloads = payloads;
-        this.executions = executions;
         this.contexts = contexts;
         this.bindings = bindings;
         this.coordinator = coordinator;
         this.admissionAuthorization = admissionAuthorization;
         this.properties = properties;
         this.execution = execution;
-        this.reactive = reactive;
     }
 
     public Mono<ExecutionAssistant> executionAssistant(String invocationId, ExecutionContext context) {
         ExecutionOwner owner = ExecutionOwners.from(context);
-        Mono<ContextSnapshot> input = reactive != null ? reactive.invocationSnapshot(owner, invocationId)
-                : executions.find(owner, invocationId)
-                        .switchIfEmpty(Mono.error(() -> new AdmissionException(ResultCodeEnum.AI_NOT_FOUND)))
-                        .flatMap(invocation -> payloads.find(owner, invocation.contextSnapshotId()));
-        return input
+        return store.invocationSnapshot(owner, invocationId)
                 .mapNotNull(snapshot -> {
                     AssistantSource source = snapshot.assistant();
                     if (source == null) {
@@ -143,12 +112,8 @@ public final class AssistantTrialService {
         ExecutionOwner owner = ExecutionOwners.from(context);
         String key = CanonicalJson.key("assistant-trial-v1", owner.tenantId(), owner.workspaceId(), owner.subjectId(), context.idempotencyKey());
         String digest = CanonicalJson.digest(CanonicalJson.fields("request", request, "budget", context.budgetRef()));
-        var prepare = reactive == null ? executor.inTransaction(() -> {
-                    access.lockActor(context);
-                    return existing(context, key, digest).map(value -> new Preparation(null, value))
-                            .orElseGet(() -> new Preparation(access.draftForTrial(context, request.assistantId(), request.draftRevision()), null));
-                }) : reactive.prepare(context, request.assistantId(), request.draftRevision(), key, digest);
-        return prepare.flatMap(prepared -> prepared.existing() == null
+        return store.prepare(context, request.assistantId(), request.draftRevision(), key, digest)
+                .flatMap(prepared -> prepared.existing() == null
                         ? freeze(request, context, prepared.draft(), key, digest) : Mono.just(prepared.existing()))
                 .flatMap(frozen -> admit(request, context, key, frozen));
     }
@@ -156,7 +121,7 @@ public final class AssistantTrialService {
     private Mono<Frozen> freeze(Request request, ExecutionContext context, Draft draft, String key, String digest) {
         AssistantSource source = new AssistantSource(draft.assistantId(), null, UUID.randomUUID().toString(),
                 draft.revision(), DefaultAssistantManager.contentDigest(draft.content()), draft.content().displayName(), context.deadline());
-        Prompt prompt = new Prompt(source, PlatformAssistantExecutionAccess.instruction(draft.content()));
+        Prompt prompt = new Prompt(source, AssistantExecutionEvidence.instruction(draft.content()));
         return bindings.resolve(request.binding(), request.capability(), context)
                 .flatMap(binding -> {
                     long output = request.options().maxOutputTokens();
@@ -168,49 +133,7 @@ public final class AssistantTrialService {
                     ContextRequest selection = new ContextRequest(List.of(message), null, List.of(), List.of(), null,
                             new ContextBudget(binding.contextWindowTokens(), request.maxInputTokens(), output, 0));
                     return contexts.assembleTrial(selection, binding, context, prompt);
-                }).flatMap(snapshot -> reactive != null ? reactive.freeze(context, draft, snapshot, key, digest) : executor.inTransaction(() -> {
-                    access.lockActor(context);
-                    Optional<Frozen> prior = existing(context, key, digest);
-                    if (prior.isPresent()) {
-                        return prior.get();
-                    }
-                    Draft current = access.draftForTrial(context, draft.assistantId(), draft.revision());
-                    if (!current.content().equals(draft.content())) {
-                        throw new AdmissionException(ResultCodeEnum.AI_VERSION_CONFLICT);
-                    }
-                    ExecutionOwner owner = ExecutionOwners.from(context);
-                    StoreOutcome<ContextSnapshot> saved = payloads.putInCurrentTransaction(owner, snapshot);
-                    if (!saved.successful()) {
-                        throw AdmissionException.fromStoreRejection(saved.code());
-                    }
-                    Trial trial = new Trial(source.trialId(), draft.assistantId(), draft.revision(), owner.subjectId(),
-                            source.contentDigest(), snapshot.snapshotId(), context.executionId());
-                    store.insertTrial(trial, key, digest, snapshot.createdAt());
-                    return new Frozen(trial, saved.value(), null);
-                }));
-    }
-
-    private Optional<Frozen> existing(ExecutionContext context, String key, String digest) {
-        ExecutionOwner owner = ExecutionOwners.from(context);
-        return store.trialByKey(key).map(saved -> {
-            if (!saved.requestDigest().equals(digest)) {
-                throw new AdmissionException(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT);
-            }
-            Trial trial = saved.trial();
-            ContextSnapshot snapshot = payloads.findInCurrentTransaction(owner, trial.snapshotId());
-            if (!trial.actorId().equals(owner.subjectId()) || !PlatformAssistantExecutionAccess.matches(trial, snapshot)) {
-                throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
-            }
-            Invocation invocation = executions.findInCurrentTransaction(owner, trial.invocationId());
-            if (invocation == null) {
-                return new Frozen(trial, snapshot, null);
-            }
-            if (invocation.conversation() != null || !trial.snapshotId().equals(invocation.contextSnapshotId())) {
-                throw new AdmissionException(ResultCodeEnum.AI_INVALID_CONTEXT_SNAPSHOT);
-            }
-            return new Frozen(trial, snapshot,
-                    new AcceptedExecution(trial.invocationId(), AcceptedExecution.Kind.INVOCATION, invocation.acceptedAt()));
-        });
+                }).flatMap(snapshot -> store.freeze(context, draft, snapshot, key, digest));
     }
 
     private Mono<AcceptedTrial> admit(Request request, ExecutionContext context, String key, Frozen frozen) {

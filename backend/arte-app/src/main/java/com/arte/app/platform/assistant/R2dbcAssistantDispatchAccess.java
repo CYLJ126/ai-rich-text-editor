@@ -95,7 +95,7 @@ public final class R2dbcAssistantDispatchAccess {
                     }
                     return source.revision() == row.get("source_draft_revision", Long.class) && source.contentDigest().equals(digest)
                             && source.displayName().equals(content.displayName())
-                            && PlatformAssistantExecutionAccess.hasInstruction(snapshot, PlatformAssistantExecutionAccess.instruction(content));
+                            && AssistantExecutionEvidence.hasInstruction(snapshot, AssistantExecutionEvidence.instruction(content));
                 }).one().filter(Boolean::booleanValue).switchIfEmpty(Mono.error(R2dbcAssistantDispatchAccess::unavailable)).then();
     }
 

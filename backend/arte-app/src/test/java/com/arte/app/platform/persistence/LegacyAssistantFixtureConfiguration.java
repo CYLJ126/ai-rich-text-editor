@@ -14,6 +14,7 @@ import com.arte.ai.spi.assistant.AssistantStore;
 import com.arte.ai.spi.assistant.AssistantTrialVerifier;
 import com.arte.app.platform.assistant.AssistantAccessAdapter;
 import com.arte.app.platform.assistant.AssistantTrialService;
+import com.arte.app.platform.assistant.JdbcAssistantTrialFixture;
 import com.arte.app.platform.assistant.PlatformAssistantExecutionAccess;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.core.api.access.AuthorizationService;
@@ -85,7 +86,7 @@ class LegacyAssistantFixtureConfiguration {
                                                 TextContextService contexts, BindingManager bindings, InvocationCoordinator coordinator,
                                                 AdmissionAuthorization admissionAuthorization,
                                                 AiProperties properties, AiExecutionProperties execution) {
-        return new AssistantTrialService(store.getObject(), access.getObject(), executor.getObject(), payloads.getObject(),
+        return JdbcAssistantTrialFixture.service(store.getObject(), access.getObject(), executor.getObject(), payloads.getObject(),
                 executions.getObject(), contexts, bindings, coordinator, admissionAuthorization, properties, execution);
     }
 }
