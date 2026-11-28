@@ -1,7 +1,6 @@
 package com.arte.core.enums.platform;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -38,7 +37,6 @@ public enum PlatformErrorCodeEnum implements MyEnum<Integer> {
     TAG_INVALID_PARENT(121, "标签无法移动到自身或其子节点下"),
     TAG_ARCHIVED(122, "标签已归档，请重新选择");
 
-    @EnumValue
     private final Integer value;
     private final String description;
 

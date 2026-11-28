@@ -1,7 +1,6 @@
 package com.arte.core.enums.access;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -20,7 +19,6 @@ public enum GrantSourceEnum implements MyEnum<Integer> {
     GOVERNANCE(3, "治理委派"),
     COLLECTION(4, "集合批量授权");
 
-    @EnumValue
     private final Integer value;
     private final String description;
 

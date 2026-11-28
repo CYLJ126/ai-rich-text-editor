@@ -1,6 +1,5 @@
 package com.arte.core.enums;
 
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -15,7 +14,6 @@ public enum HttpRequestTypeEnum implements MyEnum<String> {
     GET("GET", "GET"),
     ;
 
-    @EnumValue
     private final String value;
     private final String description;
 

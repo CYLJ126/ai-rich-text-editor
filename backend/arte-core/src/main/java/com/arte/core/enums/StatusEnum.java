@@ -2,7 +2,6 @@ package com.arte.core.enums;
 
 import com.arte.core.i18n.MessageUtils;
 
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.data.convert.ReadingConverter;
@@ -22,7 +21,6 @@ public enum StatusEnum implements MyEnum<Integer> {
     CLOSED(3, "关闭，禁用，注销"),
     ;
 
-    @EnumValue
     private final int value;
 
     private final String description;

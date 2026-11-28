@@ -1,10 +1,12 @@
 package com.arte.app.config;
 
+import com.arte.app.platform.persistence.FixtureEnumTypeHandler;
 import com.arte.core.interceptor.MybatisDeleteInterceptor;
 import com.arte.core.interceptor.MybatisInsertInterceptor;
 import com.arte.core.interceptor.MybatisQueryInterceptor;
 import com.arte.core.interceptor.MybatisUpdateInterceptor;
 import com.baomidou.mybatisplus.annotation.DbType;
+import com.baomidou.mybatisplus.autoconfigure.ConfigurationCustomizer;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
@@ -24,6 +26,11 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 @EnableTransactionManagement
 @MapperScan("com.arte.app.mapper")
 public class MybatisPlusConfig {
+
+    @Bean
+    ConfigurationCustomizer enumValuesForMapperFixtures() {
+        return configuration -> configuration.setDefaultEnumTypeHandler(FixtureEnumTypeHandler.class);
+    }
 
     @Bean
     public MybatisPlusInterceptor mybatisPlusInterceptor() {

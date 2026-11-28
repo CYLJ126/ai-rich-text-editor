@@ -1,7 +1,6 @@
 package com.arte.core.enums.workspace;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -15,7 +14,6 @@ public enum MembershipStateEnum implements MyEnum<Integer> {
     ACTIVE(0, "有效"),
     REVOKED(1, "已撤销");
 
-    @EnumValue
     private final Integer value;
     private final String description;
 

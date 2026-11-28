@@ -1,6 +1,5 @@
 package com.arte.core.cache;
 
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
 
@@ -17,7 +16,6 @@ public enum CacheTypeEnum implements MyEnum<String> {
     ROLE("role", "角色"),
     MENU_OPERATION("menuOperation", "菜单操作");
 
-    @EnumValue
     private final String value;
     private final String cacheName;
     private final String description;

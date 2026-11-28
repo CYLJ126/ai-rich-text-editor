@@ -1,7 +1,6 @@
 package com.arte.core.enums.platform;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -15,7 +14,6 @@ public enum CommandStatusEnum implements MyEnum<Integer> {
     PENDING(0, "已受理，待完成"),
     APPLIED(1, "已提交");
 
-    @EnumValue
     private final Integer value;
     private final String description;
 

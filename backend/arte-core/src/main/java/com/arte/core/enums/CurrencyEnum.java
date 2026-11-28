@@ -1,6 +1,5 @@
 package com.arte.core.enums;
 
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -17,7 +16,6 @@ public enum CurrencyEnum implements MyEnum<String> {
     GBP("GBP", "英镑"),
     ;
 
-    @EnumValue
     private final String value;
 
     private final String description;

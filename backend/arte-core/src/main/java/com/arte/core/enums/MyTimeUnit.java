@@ -1,6 +1,5 @@
 package com.arte.core.enums;
 
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 import java.util.regex.Pattern;
@@ -33,7 +32,6 @@ public enum MyTimeUnit implements MyEnum<String> {
             "-?(\\d+(?:\\.\\d+)?)(ms|min|us|ns|[yqmdhws])"
     );
 
-    @EnumValue
     private final String value;
     private final String format;
     private final String description;

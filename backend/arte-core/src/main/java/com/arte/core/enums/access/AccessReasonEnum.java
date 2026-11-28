@@ -1,7 +1,6 @@
 package com.arte.core.enums.access;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -24,7 +23,6 @@ public enum AccessReasonEnum implements MyEnum<Integer> {
     AUTHORITY_UNAVAILABLE(9, "无法确认当前授权"),
     TENANT_INACTIVE(10, "租户已停用或关闭中");
 
-    @EnumValue
     private final Integer value;
     private final String description;
 

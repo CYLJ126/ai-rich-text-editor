@@ -3,7 +3,6 @@ package com.arte.app.platform.persistence;
 import com.arte.app.platform.persistence.mapper.*;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
-import com.baomidou.mybatisplus.core.handlers.MybatisEnumTypeHandler;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.ExecutorType;
 import org.apache.ibatis.session.LocalCacheScope;
@@ -36,7 +35,7 @@ public class PlatformMybatisConfiguration {
         configuration.setEnvironment(new Environment("platform-app",
                 new SpringManagedTransactionFactory(), source));
         configuration.setMapUnderscoreToCamelCase(true);
-        configuration.setDefaultEnumTypeHandler(MybatisEnumTypeHandler.class);
+        configuration.setDefaultEnumTypeHandler(FixtureEnumTypeHandler.class);
         configuration.setCacheEnabled(false);
         configuration.setLocalCacheScope(LocalCacheScope.STATEMENT);
         configuration.setDefaultExecutorType(ExecutorType.SIMPLE);

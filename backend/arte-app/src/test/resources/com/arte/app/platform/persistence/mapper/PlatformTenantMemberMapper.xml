@@ -6,9 +6,9 @@
         <result column="tenant_id" property="tenantId"/>
         <result column="subject_id" property="subjectId"/>
         <result column="role" property="role" javaType="com.arte.core.enums.workspace.TenantRoleEnum"
-                typeHandler="com.baomidou.mybatisplus.core.handlers.MybatisEnumTypeHandler"/>
+                typeHandler="com.arte.app.platform.persistence.FixtureEnumTypeHandler"/>
         <result column="state" property="state" javaType="com.arte.core.enums.workspace.MembershipStateEnum"
-                typeHandler="com.baomidou.mybatisplus.core.handlers.MybatisEnumTypeHandler"/>
+                typeHandler="com.arte.app.platform.persistence.FixtureEnumTypeHandler"/>
         <result column="generation" property="generation"/>
         <result column="version" property="version"/>
     </resultMap>

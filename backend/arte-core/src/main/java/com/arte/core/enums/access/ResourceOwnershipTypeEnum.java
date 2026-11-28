@@ -1,7 +1,6 @@
 package com.arte.core.enums.access;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -15,7 +14,6 @@ public enum ResourceOwnershipTypeEnum implements MyEnum<Integer> {
     TENANT(0, "租户"),
     WORKSPACE(1, "工作空间");
 
-    @EnumValue
     private final Integer value;
     private final String description;
 

@@ -1,7 +1,6 @@
 package com.arte.core.enums.workspace;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -19,7 +18,6 @@ public enum TenantRoleEnum implements MyEnum<Integer> {
     MEMBER(2, "成员"),
     GUEST(3, "访客");
 
-    @EnumValue
     private final Integer value;
     private final String description;
 

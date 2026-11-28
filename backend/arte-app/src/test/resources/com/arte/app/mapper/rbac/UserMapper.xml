@@ -27,7 +27,7 @@
         <result property="userName" column="user_name" jdbcType="VARCHAR"/>
         <result property="status" column="status" jdbcType="INTEGER"
                 javaType="com.arte.core.enums.StatusEnum"
-                typeHandler="com.baomidou.mybatisplus.core.handlers.MybatisEnumTypeHandler"/>
+                typeHandler="com.arte.app.platform.persistence.FixtureEnumTypeHandler"/>
         <result property="createTime" column="create_time" jdbcType="TIMESTAMP"/>
     </resultMap>
 

@@ -9,9 +9,9 @@
         <result column="subject_digest" property="subjectDigest"/>
         <result column="workspace_created_at" property="workspaceCreatedAt"/>
         <result column="role" property="role" javaType="com.arte.core.enums.workspace.WorkspaceRoleEnum"
-                typeHandler="com.baomidou.mybatisplus.core.handlers.MybatisEnumTypeHandler"/>
+                typeHandler="com.arte.app.platform.persistence.FixtureEnumTypeHandler"/>
         <result column="state" property="state" javaType="com.arte.core.enums.workspace.MembershipStateEnum"
-                typeHandler="com.baomidou.mybatisplus.core.handlers.MybatisEnumTypeHandler"/>
+                typeHandler="com.arte.app.platform.persistence.FixtureEnumTypeHandler"/>
         <result column="generation" property="generation"/>
         <result column="version" property="version"/>
     </resultMap>

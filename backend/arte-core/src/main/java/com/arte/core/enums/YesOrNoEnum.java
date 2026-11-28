@@ -2,7 +2,6 @@ package com.arte.core.enums;
 
 import com.arte.core.i18n.MessageUtils;
 
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.data.convert.ReadingConverter;
@@ -21,7 +20,6 @@ public enum YesOrNoEnum implements MyEnum<Integer> {
     NO(0, "否"),
     ;
 
-    @EnumValue
     private final Integer value;
     private final String description;
 

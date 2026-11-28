@@ -5,10 +5,10 @@
         <id column="id" property="id"/>
         <result column="name" property="name"/>
         <result column="type" property="type" javaType="com.arte.core.enums.workspace.TenantTypeEnum"
-                typeHandler="com.baomidou.mybatisplus.core.handlers.MybatisEnumTypeHandler"/>
+                typeHandler="com.arte.app.platform.persistence.FixtureEnumTypeHandler"/>
         <result column="personal_subject_id" property="personalSubjectId"/>
         <result column="state" property="state" javaType="com.arte.core.enums.workspace.TenantStateEnum"
-                typeHandler="com.baomidou.mybatisplus.core.handlers.MybatisEnumTypeHandler"/>
+                typeHandler="com.arte.app.platform.persistence.FixtureEnumTypeHandler"/>
         <result column="created_by" property="createdBy"/>
         <result column="version" property="version"/>
         <result column="auth_epoch" property="authEpoch"/>

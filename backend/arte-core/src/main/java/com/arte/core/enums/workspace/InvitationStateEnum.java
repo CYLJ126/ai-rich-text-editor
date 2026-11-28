@@ -1,7 +1,6 @@
 package com.arte.core.enums.workspace;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -18,7 +17,6 @@ public enum InvitationStateEnum implements MyEnum<Integer> {
     EXPIRED(3, "已过期"),
     DECLINED(4, "已拒绝");
 
-    @EnumValue
     private final Integer value;
     private final String description;
 

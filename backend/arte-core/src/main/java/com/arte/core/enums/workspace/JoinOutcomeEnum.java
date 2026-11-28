@@ -1,7 +1,6 @@
 package com.arte.core.enums.workspace;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -15,7 +14,6 @@ public enum JoinOutcomeEnum implements MyEnum<Integer> {
     JOINED(0, "已加入"),
     ALREADY_MEMBER(1, "已经是成员");
 
-    @EnumValue
     private final Integer value;
     private final String description;
 

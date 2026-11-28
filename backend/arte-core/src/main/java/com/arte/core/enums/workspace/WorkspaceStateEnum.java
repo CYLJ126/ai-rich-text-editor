@@ -1,7 +1,6 @@
 package com.arte.core.enums.workspace;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -17,7 +16,6 @@ public enum WorkspaceStateEnum implements MyEnum<Integer> {
     CLOSING(2, "关闭处理中"),
     DELETED(3, "已软删除");
 
-    @EnumValue
     private final Integer value;
     private final String description;
 

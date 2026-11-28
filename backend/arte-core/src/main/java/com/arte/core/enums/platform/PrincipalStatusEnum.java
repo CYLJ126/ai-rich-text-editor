@@ -1,7 +1,6 @@
 package com.arte.core.enums.platform;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -16,7 +15,6 @@ public enum PrincipalStatusEnum implements MyEnum<Integer> {
     SUSPENDED(1, "停用"),
     DELETED(2, "注销");
 
-    @EnumValue
     private final Integer value;
     private final String description;
 

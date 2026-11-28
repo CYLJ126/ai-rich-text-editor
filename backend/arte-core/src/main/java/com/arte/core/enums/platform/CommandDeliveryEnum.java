@@ -1,7 +1,6 @@
 package com.arte.core.enums.platform;
 
 import com.arte.core.enums.MyEnum;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -15,7 +14,6 @@ public enum CommandDeliveryEnum implements MyEnum<Integer> {
     APPLIED(0, "首次提交"),
     REPLAYED(1, "返回原回执");
 
-    @EnumValue
     private final Integer value;
     private final String description;
 
