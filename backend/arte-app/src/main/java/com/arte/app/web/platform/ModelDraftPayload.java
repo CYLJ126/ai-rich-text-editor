@@ -60,6 +60,19 @@ public final class ModelDraftPayload {
                               @NotNull @jakarta.validation.Valid DraftSettings settings) implements StrictPlatformRequest {
     }
 
+    public record CreateDraftRequest(@NotNull Scope scope, @NotNull ModelKind modelKind,
+                                     @NotBlank @Size(max = 100) String name,
+                                     @NotNull @jakarta.validation.Valid DraftSettings settings) implements StrictPlatformRequest {
+    }
+
+    public record CreationPlansRequest(@NotNull Scope scope, @NotNull ModelKind modelKind,
+                                       @Size(max = 129) String cursor,
+                                       @NotNull @Min(1) @Max(100) Integer size) implements StrictPlatformRequest {
+    }
+
+    public record CreatedDraft(ModelResourcePayload.Resource model, com.arte.ainew.pojo.model.ModelDrafts.Draft draft) {
+    }
+
     /**
      * 草稿可写规格；其余模型规格由服务端从审核方案派生。
      *

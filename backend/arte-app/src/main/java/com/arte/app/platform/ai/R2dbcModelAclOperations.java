@@ -89,6 +89,7 @@ public final class R2dbcModelAclOperations {
     private static final String MODEL_SHARING_RESULT = "model:sharing:v1";
     private static final String CREDENTIAL_RESULT = "model:credential:view:v1";
     private static final String DRAFT_RESULT = "model:draft:v2";
+    private static final String CREATE_DRAFT_RESULT = "model:create-draft:v1";
     private final DatabaseClient database;
     private final PlatformJson json;
     private final Clock clock;
@@ -198,12 +199,27 @@ public final class R2dbcModelAclOperations {
             return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
         }
         return transactions.required(() -> lockManagementModel(auth, scope, ref).flatMap(locked ->
-                requireModelAction(locked, MODEL_EDIT).then(reviewedCatalog())
-                        .flatMap(current -> availableTemplates(locked.snapshot(), current.getT2()).map(templates ->
-                                ModelDraftChecks.reviewedPlanPage(current.getT2().adoptableModelPlans(), current.getT1(), cipher,
-                                        locked.snapshot().tenant().principal().subjectId(), scope, ref, cursor, size, plan ->
-                                                templates.stream().filter(template -> template.definition().equals(plan.connection())).findFirst()
-                                                        .filter(template -> ModelDraftChecks.supportsPlan(gateway, plan, template)).isPresent())))));
+                requireModelAction(locked, MODEL_EDIT).then(Mono.defer(() -> reviewedPlanPage(locked.snapshot(), scope,
+                        "reviewed-plans:" + ref.resourceId(), cursor, size, cipher, gateway)))));
+    }
+
+    public Mono<ModelDrafts.ReviewedPlanList> creationPlans(Authentication auth, Scope scope, ModelKind kind, String cursor, int size,
+                                                            ModelCredentialCipher cipher, ModelGateway gateway) {
+        if (size < 1 || size > 100) return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current ->
+                workspaces.currentSnapshot(current.actor().principal(), scope).flatMap(snapshot ->
+                        requireModelCreation(snapshot, current.accountName(), kind)
+                                .then(Mono.defer(() -> reviewedPlanPage(snapshot, scope, "model-creation-plans:" + kind.name(),
+                                        cursor, size, cipher, gateway))))));
+    }
+
+    private Mono<ModelDrafts.ReviewedPlanList> reviewedPlanPage(WorkspaceSnapshot snapshot, Scope scope, String cursorScope,
+                                                                String cursor, int size, ModelCredentialCipher cipher, ModelGateway gateway) {
+        return reviewedCatalog().flatMap(current -> availableTemplates(snapshot, current.getT2()).map(templates ->
+                ModelDraftChecks.reviewedPlanPage(current.getT2().adoptableModelPlans(), current.getT1(), cipher,
+                        snapshot.tenant().principal().subjectId(), scope, cursorScope, cursor, size, plan ->
+                                templates.stream().filter(template -> template.definition().equals(plan.connection())).findFirst()
+                                        .filter(template -> ModelDraftChecks.supportsPlan(gateway, plan, template)).isPresent())));
     }
 
     Mono<List<ConnectionDefinition>> availableTemplates(WorkspaceSnapshot workspace, AiControlData.Catalog catalog) {
@@ -321,6 +337,13 @@ public final class R2dbcModelAclOperations {
         String operation = ids.nextId();
         long version = Math.incrementExact(expected);
         var draft = new ModelDrafts.Draft(ref, scope, name, settings, plan, version, PlatformTimes.businessNow(clock));
+        return persistDraft(draft, expected, identity, operation)
+                .then(Mono.defer(() -> saveReceipt(identity, DRAFT_RESULT, digest, operation, accepted, draft, version)));
+    }
+
+    private Mono<Void> persistDraft(ModelDrafts.Draft draft, long expected, CommandIdentity identity, String operation) {
+        var ref = draft.resource();
+        long version = draft.version();
         var write = expected == 0
                 ? database.sql("INSERT INTO arte_ai_model_draft (resource_key, version, payload) VALUES (:key, :version, :payload)")
                 : database.sql("""
@@ -328,8 +351,7 @@ public final class R2dbcModelAclOperations {
                         """).bind("expected", expected);
         return inserted(write.bind("key", resourceKey(ref)).bind("version", version).bind("payload", json.write(draft)))
                 .then(Mono.defer(() -> acl.appendChange(identity, "model:draft:saved", operation, PlatformTimes.businessNow(clock),
-                        version, ids, outbox, Map.of("resourceId", ref.resourceId(), "operationId", operation))))
-                .then(Mono.defer(() -> saveReceipt(identity, DRAFT_RESULT, digest, operation, accepted, draft, version)));
+                        version, ids, outbox, Map.of("resourceId", ref.resourceId(), "operationId", operation))));
     }
 
     private Mono<ModelPublications.Release> currentDraftRelease(LockedModel locked, Scope scope, boolean enabled) {
@@ -832,6 +854,61 @@ public final class R2dbcModelAclOperations {
         }));
     }
 
+    public record InitialDraft(ModelResource model, ModelDrafts.Draft draft, List<String> actions) {
+    }
+
+    public Mono<CommandReceipt<InitialDraft>> createModelDraft(Authentication auth, Create command, ModelDrafts.Settings settings,
+                                                               ModelGateway gateway) {
+        var scope = command.scope();
+        var meta = command.meta();
+        String digest = DefaultCommandExecutor.digest(List.of(command.name(), command.modelKind().name(),
+                settings.planRef().id(), settings.planRef().version(), Long.toString(settings.contextWindowTokens()),
+                Integer.toString(settings.maxOutputTokens())));
+        return transactions.required(() -> identities.requireCurrentActor(auth).flatMap(current -> {
+            var principal = current.actor().principal();
+            var identity = new CommandIdentity(principal.subjectId(), new CommandScope(scope.tenantId(), scope.workspaceId()),
+                    "model:create-draft", meta.operationKey());
+            return workspaces.lockGovernanceScope(principal, scope).then(workspaces.currentSnapshot(principal, scope))
+                    .flatMap(snapshot -> requireModelCreation(snapshot, current.accountName(), command.modelKind())
+                            .then(receipts.findCurrent(identity))
+                            .flatMap(stored -> replayInitialDraft(snapshot, command, stored, digest))
+                            .switchIfEmpty(Mono.defer(() -> requireReviewedPlan(snapshot, settings, gateway).flatMap(plan -> {
+                                Instant now = PlatformTimes.businessNow(clock);
+                                String operation = ids.nextId();
+                                var model = newModel(command, identity, now);
+                                var draft = new ModelDrafts.Draft(model.resource(), scope, command.name(), settings, plan.getT1(), 1, now);
+                                return persistModel(model, snapshot, identity, operation)
+                                        .then(Mono.defer(() -> initialDraftActions(scope, model.resource(), snapshot)))
+                                        .flatMap(actions -> persistDraft(draft, 0, identity, operation)
+                                                .then(Mono.defer(() -> saveReceipt(identity, CREATE_DRAFT_RESULT, digest, operation, now,
+                                                        new InitialDraft(model, draft, actions), draft.version()))));
+                            }))));
+        }));
+    }
+
+    private Mono<CommandReceipt<InitialDraft>> replayInitialDraft(WorkspaceSnapshot snapshot, Create command,
+                                                                  StoredCommandReceipt saved, String digest) {
+        String trace = command.meta().traceId();
+        if (!digest.equals(saved.requestDigest()))
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, trace));
+        var receipt = saved.receipt();
+        if (!CREATE_DRAFT_RESULT.equals(saved.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                || !(receipt.value() instanceof InitialDraft result) || !command.scope().equals(result.model().managementScope())
+                || !command.scope().equals(result.draft().scope()) || !result.model().resource().equals(result.draft().resource())
+                || result.draft().version() != receipt.resultVersion() || result.draft().version() != 1
+                || (result.model().ownership().workspaceId() == null) != (command.modelKind() == ModelKind.TENANT)) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE, trace));
+        }
+        return initialDraftActions(command.scope(), result.model().resource(), snapshot)
+                .map(actions -> new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
+                        new InitialDraft(result.model(), result.draft(), actions), receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt()));
+    }
+
+    private Mono<List<String>> initialDraftActions(Scope scope, ResourceRef ref, WorkspaceSnapshot snapshot) {
+        return lockModel(scope, ref, snapshot).flatMap(locked ->
+                requireModelAction(locked, MODEL_EDIT).then(requireModelAction(locked, MODEL_READ)).then(modelActions(locked)));
+    }
+
     private Mono<CommandReceipt<ModelResource>> replayModelCreate(WorkspaceSnapshot snapshot, String actorName, Create command,
                                                                     StoredCommandReceipt saved, String digest) {
         String trace = command.meta().traceId();
@@ -849,25 +926,35 @@ public final class R2dbcModelAclOperations {
     }
 
     private Mono<CommandReceipt<ModelResource>> applyModelCreate(WorkspaceSnapshot snapshot, Create command, CommandIdentity identity, String digest) {
-        var scope = command.scope();
         Instant accepted = PlatformTimes.businessNow(clock);
         String operation = ids.nextId();
+        var model = newModel(command, identity, accepted);
+        return persistModel(model, snapshot, identity, operation)
+                .then(Mono.defer(() -> saveReceipt(identity, MODEL_CREATE_RESULT, digest, operation, accepted, model, 0)));
+    }
+
+    private ModelResource newModel(Create command, CommandIdentity identity, Instant now) {
+        var scope = command.scope();
         boolean tenantOwned = command.modelKind() == ModelKind.TENANT;
         var ownership = new ResourceOwnership(tenantOwned ? ResourceOwnershipTypeEnum.TENANT : ResourceOwnershipTypeEnum.WORKSPACE,
                 scope.tenantId(), tenantOwned ? null : scope.workspaceId());
         var ref = new ResourceRef(scope.tenantId(), MODEL, ids.nextId());
-        var model = new ModelResource(ref, ownership, command.name(), identity.actorSubjectId(), ModelResource.State.DRAFT,
-                null, 0, PlatformTimes.businessNow(clock), scope);
+        return new ModelResource(ref, ownership, command.name(), identity.actorSubjectId(), ModelResource.State.DRAFT,
+                null, 0, now, scope);
+    }
+
+    private Mono<Void> persistModel(ModelResource model, WorkspaceSnapshot snapshot, CommandIdentity identity, String operation) {
+        var scope = model.managementScope();
+        var ref = model.resource();
         return inserted(database.sql("""
                         INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
                         VALUES (:key, :tenant, :resource, :space, :payload, 0)
                         """).bind("key", resourceKey(ref)).bind("tenant", scope.tenantId()).bind("resource", ref.resourceId())
                 .bind("space", scope.workspaceId()).bind("payload", json.write(model)))
-                .then(tenantOwned ? insertInitialSharing(model) : Mono.empty())
+                .then(model.ownership().workspaceId() == null ? insertInitialSharing(model) : Mono.empty())
                 .then(Mono.defer(() -> registerModel(model, snapshot, identity.scope(), operation)))
                 .then(Mono.defer(() -> acl.appendChange(identity, "model:created", operation, PlatformTimes.businessNow(clock), 0, ids, outbox,
-                        Map.of("resourceId", ref.resourceId(), "operationId", operation))))
-                .then(Mono.defer(() -> saveReceipt(identity, MODEL_CREATE_RESULT, digest, operation, accepted, model, 0)));
+                        Map.of("resourceId", ref.resourceId(), "operationId", operation))));
     }
 
     private Mono<Void> registerModel(ModelResource model, WorkspaceSnapshot snapshot, CommandScope range, String parentOperation) {

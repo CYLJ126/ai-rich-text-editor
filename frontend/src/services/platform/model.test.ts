@@ -132,6 +132,42 @@ it('uses ordinary creation without platform catalog endpoints or client-owned id
     }
   }));
 });
+it('previews plans before a resource exists and submits one atomic initial draft request', async () => {
+  const plan = {
+    planRef: {type: 'model-plan', id: 'plan', version: 'v1'},
+    displayName: '审核方案', connection: {type: 'connection', id: 'connection', version: 'v1'},
+    remoteModel: 'fixture', features: ['TEXT_INPUT'], contextWindowTokens: 8192,
+    rate: {type: 'rate', id: 'rate', version: 'v1'}, publishedAt: 'now', publishedBy: 'admin', catalogRevision: 7
+  };
+  vi.mocked(request).mockResolvedValueOnce(answer({records: [plan], catalogRevision: 7, nextCursor: null}));
+  expect((await api.listModelCreationPlans(scope, 'PERSONAL')).body.data).toEqual([plan]);
+  expect(request).toHaveBeenNthCalledWith(1, '/arte/ai-new/model-draft/listModelCreationPlans', expect.objectContaining({
+    data: {scope, modelKind: 'PERSONAL', cursor: null, size: 100}
+  }));
+  const settings = {
+    planRef: plan.planRef as api.ModelFields['planRef'],
+    contextWindowTokens: 8192,
+    maxOutputTokens: 512
+  };
+  const command = {
+    kind: 'createDraft',
+    key: 'first-draft',
+    request: {scope, modelKind: 'PERSONAL', name: model.name, settings}
+  } as const;
+  const draft = {
+    resource: {type: 'model', resourceId: model.resourceId, tenantId: scope.tenantId},
+    name: model.name, scope, settings, plan, version: 1, updatedAt: 'now'
+  };
+  const created = {...model, ownershipType: 'WORKSPACE', allowedActions: ['model:edit']};
+  vi.mocked(request).mockResolvedValueOnce(answer(receipt({model: created, draft})));
+  expect(await api.executeModelCommand(command)).toMatchObject({value: {model: created}});
+  expect(request).toHaveBeenNthCalledWith(2, '/arte/ai-new/model-draft/createModelDraft', expect.objectContaining({
+    data: command.request, headers: expect.objectContaining({'Idempotency-Key': command.key}),
+  }));
+  expect(request).toHaveBeenCalledTimes(2);
+  vi.mocked(request).mockResolvedValueOnce(answer(receipt({model: {...created, resourceId: 'other'}, draft})));
+  await expect(api.executeModelCommand(command)).rejects.toMatchObject({code: 'INVALID_MODEL_RESPONSE'});
+});
 it('requires each permission decision to match its requested target and order', async () => {
   const checks = api.MODEL_ACTIONS.map(action => ({
     target: {scope, resourceType: 'model', resourceId: 'model'},

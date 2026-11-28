@@ -29,6 +29,7 @@ interface Props {
   actions: MasterDetailAction[];
   items: MasterDetailItem[];
   selectedKey?: string;
+  detailScrollKey?: string;
   onSelect: (key: string) => void;
   listHeader?: React.ReactNode;
   listFooter?: React.ReactNode;
@@ -41,15 +42,16 @@ interface Props {
  * 选择、草稿、权限及保存行为由调用方控制。
  */
 export default function MasterDetailLayout({
-                                             label, style, actions, items, selectedKey, onSelect,
+                                             label, style, actions, items, selectedKey, detailScrollKey, onSelect,
                                              listHeader, listFooter, emptyText = '暂无记录', children
                                            }: Props) {
   const editor = React.useRef<HTMLDivElement>(null);
   const [vertical, setVertical] = React.useState(() => window.matchMedia('(max-width: 640px)').matches);
+  const scrollKey = detailScrollKey ?? selectedKey;
 
   React.useEffect(() => {
     if (editor.current) editor.current.scrollTop = 0;
-  }, [selectedKey]);
+  }, [scrollKey]);
 
   React.useEffect(() => {
     const query = window.matchMedia('(max-width: 640px)');

@@ -27,6 +27,7 @@ vi.mock('@/services/platform/model', async original => ({
   listModelTemplates: vi.fn(),
   listModelVersions: vi.fn(),
   listPublicationOptions: vi.fn(),
+  listModelCreationPlans: vi.fn(),
   getPublicationStatus: vi.fn(),
   getModelValidation: vi.fn(),
   executeModelCommand: vi.fn(),
@@ -143,6 +144,7 @@ beforeEach(() => {
     features: ['TEXT_INPUT', 'STREAMING']
   }]));
   vi.mocked(api.getModelValidation).mockResolvedValue(response(validation));
+  vi.mocked(api.listModelCreationPlans).mockResolvedValue(response([draft.draft!.plan]));
   vi.mocked(api.getPublicationStatus).mockResolvedValue(response({
     binding: release.binding,
     valid: true,
@@ -151,6 +153,19 @@ beforeEach(() => {
   }));
   vi.mocked(api.executeModelCommand).mockImplementation(async command => {
     if (command.kind === 'create') return receipt(model) as never;
+    if (command.kind === 'createDraft') {
+      const created = {
+        ...model, name: command.request.name, resourceId: 'new-model',
+        ownershipType: command.request.modelKind === 'TENANT' ? 'TENANT' : 'WORKSPACE'
+      };
+      return receipt({
+        model: {...created, allowedActions: [...api.MODEL_ACTIONS]}, draft: {
+          ...draft.draft!,
+          resource: {...draft.draft!.resource, resourceId: created.resourceId}, name: created.name,
+          settings: command.request.settings, version: 1
+        }
+      }) as never;
+    }
     if (command.kind === 'save') return receipt({...draft.draft!, version: 5}) as never;
     if (command.kind === 'credential' || command.kind === 'revoke') return receipt({
       ...draft.credential,
@@ -197,23 +212,12 @@ it('clears temporary secret input only after explicit discard, without submittin
   expect(screen.getByLabelText('个人 API 密钥')).toHaveValue('');
 });
 
-it('lists readable models without filtering by creator and creates using current scope only', async () => {
+it('lists readable models without filtering by creator and shows an empty selection', async () => {
   manager();
   await screen.findByRole('button', {name: '管理 我的模型'});
-  expect(screen.getByText(/点击左侧模型以编辑/)).toBeInTheDocument();
+  expect(screen.getByText(/选择左侧模型查看详情/)).toBeInTheDocument();
   expect(screen.queryByText('模型授权与使用范围')).not.toBeInTheDocument();
   expect(screen.queryByText('模型授权详情')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', {name: '添加模型'}));
-  fireEvent.change(screen.getByRole('textbox', {name: '新模型名称'}), {target: {value: '个人模型'}});
-  fireEvent.click(screen.getByRole('button', {name: '创建私有模型'}));
-  await waitFor(() => expect(api.executeModelCommand).toHaveBeenCalledWith(expect.objectContaining({
-    kind: 'create',
-    request: {scope, name: '个人模型', modelKind: 'PERSONAL'}
-  }), undefined));
-  await screen.findByRole('button', {name: '保存模型草稿'});
-  expect(screen.getByText('模型授权与使用范围')).toBeInTheDocument();
-  expect(screen.getByText('模型授权详情')).toBeInTheDocument();
-  expect(updated).toHaveBeenCalledWith({kind: 'create', resourceId: 'model'});
 });
 it('keeps model read permission and personal credential responsibility separate', async () => {
   vi.mocked(api.getModelDraft).mockResolvedValue(response({
@@ -245,6 +249,33 @@ it('saves against the draft version instead of the management or credential vers
     kind: 'save',
     request: expect.objectContaining({scope, resourceId: 'model', expectedVersion: 4, name: '新草稿名称'})
   }), undefined));
+});
+
+it('keeps edits made while saving an earlier draft and leaves the form mounted', async () => {
+  let finish!: (value: Awaited<ReturnType<typeof api.executeModelCommand>>) => void;
+  vi.mocked(api.executeModelCommand).mockImplementationOnce(() => new Promise(resolve => {
+    finish = resolve;
+  }));
+  manager();
+  await open();
+  const name = screen.getByRole('textbox', {name: '模型展示名称'});
+  fireEvent.change(name, {target: {value: '本次提交'}});
+  fireEvent.click(screen.getByRole('button', {name: '保存模型草稿'}));
+  await waitFor(() => expect(api.executeModelCommand).toHaveBeenCalledTimes(1));
+  expect(name).toBeEnabled();
+  fireEvent.change(name, {target: {value: '保存期间的新修改'}});
+  await act(async () => finish(receipt({...draft.draft!, version: 5, name: '本次提交'}) as never));
+  expect(screen.getByText('草稿已保存。')).toBeInTheDocument();
+  expect(screen.getByRole('textbox', {name: '模型展示名称'})).toBe(name);
+  expect(name).toHaveValue('保存期间的新修改');
+  expect(screen.getByText(/配置有未保存修改/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '保存模型草稿'}));
+  await waitFor(() => expect(api.executeModelCommand).toHaveBeenLastCalledWith(expect.objectContaining({
+    kind: 'save',
+    request: expect.objectContaining({name: '保存期间的新修改', expectedVersion: 5})
+  }), undefined));
+  expect(api.getManagedModel).toHaveBeenCalledTimes(1);
+  expect(api.getModelDraft).toHaveBeenCalledTimes(1);
 });
 
 it('同名审核方案显示方案与连接版本，选择后按精确方案版本保存', async () => {
@@ -398,10 +429,15 @@ it('confirms disabling one version, leaves its sibling enabled and can re-enable
   }), undefined);
   fireEvent.click(screen.getByRole('switch', {name: '启用 reviewed-model v1'}));
   await waitFor(() => expect(screen.getByRole('switch', {name: '启用 reviewed-model v1'})).toBeChecked());
+  expect(api.getManagedModel).toHaveBeenCalledTimes(1);
+  expect(api.listModelVersions).toHaveBeenCalledTimes(1);
 });
 it('validates once then publishes exact dependencies and never applies a chat selection', async () => {
   manager();
   await open();
+  const name = screen.getByRole('textbox', {name: '模型展示名称'});
+  const details = screen.getByText('审核方案技术详情').closest('details')!;
+  details.open = true;
   expect(screen.getByRole('button', {name: '发布新的固定版本'})).toBeDisabled();
   fireEvent.click(screen.getByRole('button', {name: '验证当前连接'}));
   await screen.findByText('认证成功且发现目标模型，可检查审核方案后发布。');
@@ -412,6 +448,12 @@ it('validates once then publishes exact dependencies and never applies a chat se
       planRef: ref('model-plan', 'reviewed-model'), catalogRevision: 7,
     }
   }), undefined));
+  expect(await screen.findByText('v1 已发布。')).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: /reviewed-model\s*·\s*查看版本 v1/})).toBeInTheDocument();
+  expect(screen.getByRole('textbox', {name: '模型展示名称'})).toBe(name);
+  expect(details).toHaveAttribute('open');
+  expect(api.getManagedModel).toHaveBeenCalledTimes(1);
+  expect(api.getModelDraft).toHaveBeenCalledTimes(1);
   expect(localStorage.setItem).not.toHaveBeenCalled();
 });
 it('stops publication if the original validation has become stale since the detail loaded', async () => {
@@ -638,13 +680,16 @@ it('creates tenant resources in the same detail flow without a second tab or ref
   fireEvent.click(screen.getByRole('button', {name: '添加模型'}));
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '模型归属'}));
   fireEvent.click(await screen.findByText('租户模型', {selector: '.ant-select-item-option-content'}));
-  fireEvent.change(screen.getByRole('textbox', {name: '新模型名称'}), {target: {value: '租户模型'}});
-  fireEvent.click(screen.getByRole('button', {name: '创建私有模型'}));
+  fireEvent.change(screen.getByRole('textbox', {name: '模型展示名称'}), {target: {value: '租户模型'}});
+  await waitFor(() => expect(screen.getByRole('button', {name: '保存模型草稿'})).toBeEnabled());
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '审核模型方案'}));
+  fireEvent.click(await screen.findByText(/Reviewed · 方案 v1/, {selector: '.ant-select-item-option-content'}));
+  fireEvent.click(screen.getByRole('button', {name: '保存模型草稿'}));
   await waitFor(() => expect(api.executeModelCommand).toHaveBeenCalledWith(expect.objectContaining({
-    kind: 'create', request: {scope, name: '租户模型', modelKind: 'TENANT'}
+    kind: 'createDraft', request: {scope, name: '租户模型', modelKind: 'TENANT', settings: draft.draft!.settings}
   }), undefined));
-  await screen.findByRole('button', {name: '保存模型草稿'});
-  expect(updated).toHaveBeenCalledWith({kind: 'create', resourceId: 'model'});
+  expect(await screen.findByLabelText('租户 API 密钥')).toBeEnabled();
+  expect(updated).toHaveBeenCalledWith({kind: 'createDraft', resourceId: 'new-model'});
 });
 
 it('reads and refreshes returned execution B while preserving management M and making no budget write', async () => {
@@ -689,24 +734,50 @@ it('does not expose executable tenant creation when the server only allows perso
   manager();
   await screen.findByRole('button', {name: '管理 我的模型'});
   fireEvent.click(screen.getByRole('button', {name: '添加模型'}));
-  fireEvent.mouseDown(screen.getByRole('combobox', {name: '模型归属'}));
-  expect(screen.queryByText('租户模型', {selector: '.ant-select-item-option-content'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('combobox', {name: '模型归属'})).not.toBeInTheDocument();
+  await waitFor(() => expect(api.listModelCreationPlans).toHaveBeenCalledWith(scope, 'PERSONAL', expect.anything()));
 });
 
-it('opens a separate initial creation form and cancels without changing the selected model', async () => {
+it('opens a new draft and cancels without creating a model or reloading the previous model', async () => {
   manager();
   await open();
   fireEvent.click(screen.getByRole('button', {name: '添加模型'}));
-  expect(screen.queryByRole('textbox', {name: '模型展示名称'})).not.toBeInTheDocument();
-  expect(screen.queryByText(/点击左侧模型以编辑/)).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox', {name: '模型展示名称'})).toHaveValue('');
+  expect(screen.queryByText(/选择左侧模型查看详情/)).not.toBeInTheDocument();
   expect(screen.queryByText('模型授权与使用范围')).not.toBeInTheDocument();
   expect(screen.queryByText('模型授权详情')).not.toBeInTheDocument();
-  fireEvent.change(screen.getByRole('textbox', {name: '新模型名称'}), {target: {value: '未保存的新模型'}});
+  fireEvent.change(screen.getByRole('textbox', {name: '模型展示名称'}), {target: {value: '未保存的新模型'}});
   expect(screen.getByRole('button', {name: '管理 我的模型'})).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(screen.getByRole('button', {name: '取消添加模型'}));
   expect(screen.getByRole('textbox', {name: '模型展示名称'})).toHaveValue('我的模型');
   expect(screen.getByText('模型授权详情')).toBeInTheDocument();
   expect(api.executeModelCommand).not.toHaveBeenCalled();
+  expect(api.getManagedModel).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', {name: '添加模型'}));
-  expect(screen.getByRole('textbox', {name: '新模型名称'})).toHaveValue('');
+  expect(screen.getByRole('textbox', {name: '模型展示名称'})).toHaveValue('');
+});
+
+it('creates and saves the first draft with one command without replacing the form', async () => {
+  manager();
+  fireEvent.click(await screen.findByRole('button', {name: '添加模型'}));
+  const name = screen.getByRole('textbox', {name: '模型展示名称'});
+  fireEvent.change(name, {target: {value: '新增模型'}});
+  const plan = screen.getByRole('combobox', {name: '审核模型方案'});
+  await waitFor(() => expect(screen.getByRole('button', {name: '保存模型草稿'})).toBeEnabled());
+  fireEvent.mouseDown(plan);
+  fireEvent.click(await screen.findByText(/Reviewed · 方案 v1/, {selector: '.ant-select-item-option-content'}));
+  const details = screen.getByRole('region', {name: '模型管理详情'});
+  details.scrollTop = 180;
+  fireEvent.click(screen.getByRole('button', {name: '保存模型草稿'}));
+  expect(await screen.findByRole('button', {name: '管理 新增模型'})).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('草稿已保存。')).toBeInTheDocument();
+  expect(screen.getByRole('textbox', {name: '模型展示名称'})).toBe(name);
+  expect(details.scrollTop).toBe(180);
+  expect(screen.getByLabelText('个人 API 密钥')).toBeEnabled();
+  expect(api.executeModelCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    kind: 'createDraft',
+    request: {scope, modelKind: 'PERSONAL', name: '新增模型', settings: draft.draft!.settings}
+  }), undefined);
+  expect(api.getManagedModel).not.toHaveBeenCalled();
+  expect(api.listManagedModels).toHaveBeenCalledTimes(1);
 });

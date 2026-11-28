@@ -4,6 +4,7 @@ import com.arte.ainew.api.model.ModelDraftService;
 import com.arte.ainew.api.model.ModelResourceService;
 import com.arte.ainew.pojo.model.ModelDrafts.*;
 import com.arte.ainew.pojo.model.ModelListFilter;
+import com.arte.ainew.pojo.model.ModelResourceCommands;
 import com.arte.ainew.spi.gateway.ModelGateway;
 import com.arte.ainew.spi.model.ModelConnectionValidator;
 import com.arte.ainew.spi.model.ModelCredentialCipher;
@@ -15,6 +16,8 @@ import com.arte.app.web.platform.ModelResourcePayload;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.PlatformHttpViews;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
@@ -146,6 +149,19 @@ public class ModelDraftController {
                 ? executor.call(auth, actor -> service.save(actor, command, scope, ref, request.expectedVersion(), request.name(), settings))
                 : reactiveModels.saveDraft(auth, command, scope, ref, request.expectedVersion(), request.name(), settings, gateways.getIfAvailable());
         return saved.map(value -> ok(value, locale));
+    }
+
+    @PostMapping("/createModelDraft")
+    public Mono<ResultContext<CommandReceipt<CreatedDraft>>> createDraft(Authentication auth, @Valid @RequestBody CreateDraftRequest request,
+                                                                         @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
+        var command = new ModelResourceCommands.Create(meta(key, http), request.scope(), request.name(), request.modelKind());
+        if (reactiveModels == null || !publicationEnabled) {
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED, command.meta().traceId()));
+        }
+        return reactiveModels.createModelDraft(auth, command, request.settings().value(), gateways.getIfAvailable())
+                .map(receipt -> PlatformHttpViews.receipt(receipt, value -> new CreatedDraft(
+                        ModelResourcePayload.Resource.from(value.model()).withActions(value.actions()), value.draft())))
+                .map(value -> ok(value, locale));
     }
 
     /**

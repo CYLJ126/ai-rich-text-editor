@@ -63,7 +63,13 @@ public final class ModelDraftChecks {
     public static ReviewedPlanList reviewedPlanPage(List<ReviewedModelPlan> plans, long revision, ModelCredentialCipher cipher,
                                                     String subject, Scope scope, ResourceRef ref, String cursor, int size,
                                                     Predicate<ReviewedModelPlan> allowed) {
-        String namespace = "reviewed-plans:" + ref.resourceId() + ":" + revision;
+        return reviewedPlanPage(plans, revision, cipher, subject, scope, "reviewed-plans:" + ref.resourceId(), cursor, size, allowed);
+    }
+
+    public static ReviewedPlanList reviewedPlanPage(List<ReviewedModelPlan> plans, long revision, ModelCredentialCipher cipher,
+                                                    String subject, Scope scope, String cursorScope, String cursor, int size,
+                                                    Predicate<ReviewedModelPlan> allowed) {
+        String namespace = cursorScope + ":" + revision;
         String after = cursorKey(cipher, subject, scope, cursor, namespace);
         List<ReviewedModelPlan> candidates = plans.stream().sorted(Comparator.comparing(ModelDraftChecks::planKey))
                 .filter(plan -> planKey(plan).compareTo(after) > 0).toList();

@@ -8969,6 +8969,10 @@ class R2dbcMySqlIT {
                         Map.of("fixture", java.util.Base64.getEncoder().encodeToString(new byte[16]))));
         var writer = new com.arte.app.web.controller.platform.ModelDraftController(null, models, credentialCipher, gateways, null, false);
         var draftSettings = new com.arte.app.web.platform.ModelDraftPayload.DraftSettings(plans.get(1).planRef(), 4096L, 128);
+        var initialWriter = new com.arte.app.web.controller.platform.ModelDraftController(null, models, credentialCipher, gateways, null, true);
+        var personalKind = com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind.PERSONAL;
+        var createRequest = new com.arte.app.web.platform.ModelDraftPayload.CreateDraftRequest(scope, personalKind, "First draft", draftSettings);
+        var createPlans = new com.arte.app.web.platform.ModelDraftPayload.CreationPlansRequest(scope, personalKind, null, 10);
         var saveRequest = new com.arte.app.web.platform.ModelDraftPayload.SaveRequest(scope, ref.resourceId(), 0L, "Reviewed draft", draftSettings);
         var save = writer.save(auth, saveRequest, RUN + "-reviewed-draft", org.springframework.mock.web.server.MockServerWebExchange.from(
                 org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify")), java.util.Locale.CHINA)
@@ -8988,6 +8992,9 @@ class R2dbcMySqlIT {
         var locale = java.util.Locale.CHINA;
         var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
                 org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
+        String initialCommandKey = RUN + "-initial-model-draft";
+        var create = initialWriter.createDraft(auth, createRequest, initialCommandKey, exchange, locale)
+                .map(com.arte.core.pojo.ResultContext::getData);
         String firstToken = "initial-provider-fixture";
         String secondToken = "rotated-provider-fixture";
         var firstCredential = new com.arte.app.web.platform.ModelDraftPayload.CredentialRequest(scope, ref.resourceId(), 0L, firstToken, null);
@@ -8997,7 +9004,9 @@ class R2dbcMySqlIT {
         var rotateCredential = writer.replace(auth, secondCredential, RUN + "-rotate-credential", exchange, locale)
                 .map(com.arte.core.pojo.ResultContext::getData).switchIfEmpty(Mono.error(new AssertionError("Missing rotated credential receipt")));
         var rules = DefaultWorkspacePolicies.conservativePersonalDefaults().personalTenant(scope.tenantId()).rules();
-        String allowed = json.write(new PolicyRules(rules.allowedCreationTypes(), rules.extraCreationRoles(), rules.guestAiAllowed(), true,
+        var creationTypes = new HashSet<>(rules.allowedCreationTypes());
+        creationTypes.add(com.arte.core.constant.platform.PlatformResourceTypes.MODEL);
+        String allowed = json.write(new PolicyRules(creationTypes, rules.extraCreationRoles(), rules.guestAiAllowed(), true,
                 Set.of(protocol.id()), Set.of("deepseek"), Set.of("example.com", "example.org"),
                 rules.exportTypes(), rules.egressTypes(), rules.shareTargetKinds()));
         var view = http.templates(auth, new com.arte.app.web.platform.ModelResourcePayload.ScopeRequest(scope), java.util.Locale.CHINA)
@@ -9014,6 +9023,30 @@ class R2dbcMySqlIT {
                                     .bind("payload", json.write(List.of("https://example.com"))).then())
                             .then(view.doOnNext(empty -> assertTrue(empty.isEmpty())))
                             .then(seedDispatchCatalog(catalog, subject, json))
+                            .then(plansHttp.creationPlans(auth, createPlans, locale).doOnNext(available ->
+                                    assertEquals(visiblePlans, Set.copyOf(available.getData().records()))))
+                            .then(create.flatMap(applied -> {
+                                assertEquals(CommandDeliveryEnum.APPLIED, applied.delivery());
+                                var created = applied.value();
+                                assertEquals(created.model().resourceId(), created.draft().resource().resourceId());
+                                assertEquals("First draft", created.draft().name());
+                                assertEquals(1L, created.draft().version());
+                                assertTrue(created.model().allowedActions().contains("model:edit"));
+                                var read = new com.arte.app.web.platform.ModelResourcePayload.GetRequest(scope, created.model().resourceId());
+                                return initialWriter.get(auth, read, locale).doOnNext(result -> assertEquals(created.draft(), result.getData().draft()))
+                                        .then(create.doOnNext(replay -> {
+                                            assertEquals(CommandDeliveryEnum.REPLAYED, replay.delivery());
+                                            assertEquals(applied.operationId(), replay.operationId());
+                                            assertEquals(created, replay.value());
+                                        }));
+                            }))
+                            .then(expectRetiredPlanRejection(initialWriter.createDraft(auth,
+                                    new com.arte.app.web.platform.ModelDraftPayload.CreateDraftRequest(scope, personalKind, "Rejected draft",
+                                            new com.arte.app.web.platform.ModelDraftPayload.DraftSettings(
+                                                    new DefinitionRef("model-plan", RUN + "-unknown-plan", "1"), 4096L, 128)),
+                                    RUN + "-invalid-initial-draft", exchange, locale)))
+                            .then(scopeSql(scope, "SELECT COUNT(*) FROM arte_ai_model_resource WHERE tenant_id = :tenant AND workspace_id = :workspace")
+                                    .mapValue(Long.class).one().doOnNext(total -> assertEquals(1L, total)))
                             .then(scopeSql(scope, """
                                     INSERT INTO arte_ai_model_resource (resource_key, tenant_id, resource_id, workspace_id, payload, version)
                                     VALUES (:key, :tenant, :id, :workspace, :payload, 0)
@@ -9144,7 +9177,7 @@ class R2dbcMySqlIT {
                                                         assertFalse(json.write(published).contains(secondToken));
                                                         return scopeSql(scope, """
                                                                         SELECT auth_epoch FROM arte_platform_workspace WHERE tenant_id = :tenant AND id = :workspace
-                                                                        """).mapValue(Long.class).one().doOnNext(epoch -> assertEquals(5L, epoch))
+                                                                """).mapValue(Long.class).one().doOnNext(epoch -> assertEquals(6L, epoch))
                                                                 .then(db.sql("SELECT source FROM arte_ai_model_definition_source WHERE definition_key = :key")
                                                                         .bind("key", rateAuthority).mapValue(Integer.class).one().doOnNext(source -> assertEquals(0, source)))
                                                                 .then(db.sql("SELECT COUNT(*) FROM arte_ai_model_definition_source WHERE definition_id = :family")
@@ -9208,6 +9241,7 @@ class R2dbcMySqlIT {
                             })
                             .then(Mono.error(new IllegalStateException("catalog fixture rollback")))).block(FIXTURE_DEADLINE));
             assertEquals("catalog fixture rollback", rollback.getMessage());
+            assertEquals(0L, countOrganizationRows("arte_ai_model_resource", "tenant_id", scope.tenantId()));
             assertEquals(0L, countOrganizationRows("arte_ai_model_draft", "resource_key", modelKey));
             assertEquals(0L, countOrganizationRows("arte_ai_model_credential", "resource_key", modelKey));
             assertEquals(0L, countOrganizationRows("arte_ai_model_validation", "resource_key", modelKey));

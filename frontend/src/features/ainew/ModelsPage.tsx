@@ -252,6 +252,7 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
       {
         key: 'models', label: '模型管理', children: context ? <ModelManager context={context} onUpdated={modelUpdated}
                                                                             reviewedPlansRevision={planRevision}
+                                                                            onOpenPlans={canPlans ? () => setTab('plans') : undefined}
                                                                             scopeFilter={managementFilter}
                                                                             managementName={workspace?.name}
                                                                             initialModel={exact}

@@ -20,7 +20,9 @@ import {
 import {
   type ManagedModel,
   type ModelCommand,
+  type ModelKind,
   type ModelFields,
+  listModelCreationPlans,
   modelFieldsSchema,
   type ModelListFilter,
   modelListFilterSchema,
@@ -55,6 +57,7 @@ interface Props {
   scopeFilter?: React.ReactNode;
   managementName?: string;
   reviewedPlansRevision?: number;
+  onOpenPlans?: () => void;
 }
 
 type Fields = Omit<ModelFields, 'planRef'> & { template: string };
@@ -64,6 +67,7 @@ export const modelAddAction = {key: 'add', label: '添加模型', icon: 'PlusOut
 const stateName = {DRAFT: '草稿', PUBLISHED: '已发布', DISABLED: '已停用'};
 const commandName = {
   create: '创建模型',
+  createDraft: '创建模型草稿',
   save: '保存草稿',
   credential: '保存凭据',
   revoke: '撤销凭据',
@@ -113,7 +117,7 @@ function ModelManager({
                         authorization,
                         onConfigureWorkspace,
                         disabled: blockedByOther = false,
-                        executionScope, scopeFilter, managementName, reviewedPlansRevision
+                        executionScope, scopeFilter, managementName, reviewedPlansRevision, onOpenPlans
                       }: Props) {
   const usageContext = useMemo(() => ({
     userId: context.userId,
@@ -127,14 +131,20 @@ function ModelManager({
   const [initialFilter] = useState(() => filterKey
     ? modelListFilterSchema.safeParse(readValue(filterKey).value).data ?? {} : {});
   const vm = useModelManagement(context, onUpdated, sharingResource ?? initialModel?.resourceId ?? initialResourceId, initialModel, initialFilter);
-  const [creating, setCreating] = useState(false);
-  const [modelKind, setModelKind] = useState<'PERSONAL' | 'TENANT'>('PERSONAL');
+  const initialCreation = vm.pending?.kind === 'createDraft' ? vm.pending.request : null;
+  const [creating, setCreating] = useState(!!initialCreation);
+  const [overviewAfterForm, setOverviewAfterForm] = useState(!!initialCreation);
+  const [modelKind, setModelKind] = useState<ModelKind>(initialCreation?.modelKind ?? 'PERSONAL');
+  const [creationPlans, setCreationPlans] = useState<PublicationOption[]>([]);
+  const [creationPlansLoading, setCreationPlansLoading] = useState(false);
+  const [creationPlansError, setCreationPlansError] = useState(false);
+  const [creationPlansRead, setCreationPlansRead] = useState(0);
   const [sharingUnsafe, setSharingUnsafe] = useState(false);
-  const [stale, setStale] = useState(false);
   const [usageRevision, setUsageRevision] = useState(0);
   const [form] = Form.useForm<Fields>();
   const [dirty, setDirty] = useState(false);
-  const [name, setName] = useState('');
+  const formRevision = useRef(0);
+  const submittedDraftRevision = useRef<number | undefined>(undefined);
   const [token, setToken] = useState('');
   const [formError, setFormError] = useState('');
   const [usageUnsafe, setUsageUnsafe] = useState(false);
@@ -143,6 +153,7 @@ function ModelManager({
   const checkingRef = useRef(false);
   const sectionId = useId();
   const detail = vm.detail;
+  const formTarget = creating ? 'new' : detail?.model.resourceId;
   const lastPlansRevision = useRef(reviewedPlansRevision);
 
   useEffect(() => {
@@ -151,10 +162,28 @@ function ModelManager({
       if (detail) void vm.refreshPublicationOptions(true);
     }
   }, [reviewedPlansRevision, detail?.model.resourceId, vm.detailLoading]);
-  const unsafe = sharingUnsafe || usageUnsafe || dirty || !!name || !!token || vm.hasTemporarySecret || !!vm.pending || vm.saving || checkingPublication || vm.blocked;
+
+  useEffect(() => {
+    if (!creating || vm.closed) return;
+    const controller = new AbortController();
+    setCreationPlansLoading(true);
+    setCreationPlansError(false);
+    void listModelCreationPlans(context.scope, modelKind, {signal: controller.signal}).then(result => {
+      if (!controller.signal.aborted) setCreationPlans(result.body.data);
+    }).catch(() => {
+      if (!controller.signal.aborted) {
+        setCreationPlans([]);
+        setCreationPlansError(true);
+      }
+    }).finally(() => {
+      if (!controller.signal.aborted) setCreationPlansLoading(false);
+    });
+    return () => controller.abort();
+  }, [creating, vm.closed, context.scope.tenantId, context.scope.workspaceId, modelKind, creationPlansRead, reviewedPlansRevision]);
+
+  const unsafe = sharingUnsafe || usageUnsafe || dirty || !!token || vm.hasTemporarySecret || !!vm.pending && !vm.saving || vm.blocked;
 
   useEffect(() => subscribeAiConfiguration(usageContext.userId, usageContext.scope, () => {
-    setStale(true);
     setUsageRevision(value => value + 1);
   }), [usageContext]);
 
@@ -166,16 +195,27 @@ function ModelManager({
 
   useEffect(() => {
     const preventLoss = (event: BeforeUnloadEvent) => {
-      if (unsafe) {
+      if (unsafe || vm.saving || checkingPublication) {
         event.preventDefault();
         event.returnValue = '';
       }
     };
     window.addEventListener('beforeunload', preventLoss);
     return () => window.removeEventListener('beforeunload', preventLoss);
-  }, [unsafe]);
+  }, [unsafe, vm.saving, checkingPublication]);
 
   useEffect(() => {
+    if (creating) {
+      form.setFieldsValue({
+        name: initialCreation?.name ?? '',
+        template: initialCreation ? refKey(initialCreation.settings.planRef) : undefined,
+        contextWindowTokens: initialCreation?.settings.contextWindowTokens ?? 8192,
+        maxOutputTokens: initialCreation?.settings.maxOutputTokens ?? 512
+      });
+      if (!initialCreation) form.getFieldInstance('name')?.focus?.({preventScroll: true});
+      setFormError('');
+      return;
+    }
     if (!detail) return;
     const draft = detail.draft.draft;
     form.setFieldsValue({
@@ -185,12 +225,11 @@ function ModelManager({
     });
     setDirty(false);
     setFormError('');
-  }, [detail?.model.resourceId, detail?.draft.draft, form]);
+  }, [formTarget, form]);
 
   useEffect(() => {
     if (vm.closed) {
       setToken('');
-      setName('');
       setDirty(false);
       form.resetFields();
     }
@@ -199,7 +238,7 @@ function ModelManager({
   const disabled = checkingPublication || blockedByOther || sharingUnsafe || usageUnsafe || vm.closed || vm.saving || !!vm.pending || vm.blocked || vm.detailLoading;
   const navigation = useConfigurationNavigation();
   const located = {scope: context.scope, resourceId: detail?.model.resourceId ?? ''};
-  const draft = detail?.draft.draft;
+  const draft = creating ? null : detail?.draft.draft;
   const plan = draft ? refKey(draft.settings.planRef) : undefined;
   const credential = detail?.draft.credential;
   const validation = detail?.validation;
@@ -214,10 +253,14 @@ function ModelManager({
   }, [deadline]);
   const validationExpired = deadline !== undefined && (expiredDeadline === deadline || !(Date.now() < deadline));
   const validationPassed = validationMatches && validation?.state === 'SUCCEEDED' && !validationExpired && credential?.state === 'CONFIGURED';
-  const planDisabled = detail?.draft.planDisabled === true;
+  const planDisabled = !creating && detail?.draft.planDisabled === true;
   const savedPlanLabel = draft && planOptionLabel(draft.plan);
   const canValidate = !planDisabled && !!draft && !!credential?.mayMaintain && credential.state === 'CONFIGURED' && !!detail?.actions.has('model:validate');
-  const planOptions = detail?.options.filter(item => !planDisabled || refKey(item.planRef) !== plan) ?? [];
+  const planOptions = creating ? creationPlans : detail?.options.filter(item => !planDisabled || refKey(item.planRef) !== plan) ?? [];
+  const planOptionsLoading = creating ? creationPlansLoading : vm.optionsLoading;
+  const canEditDraft = creating ? vm.creationKinds.includes(modelKind) : !!detail?.actions.has('model:edit');
+  const savingDraft = vm.saving && vm.pending?.kind === 'save';
+  const draftFormDisabled = !canEditDraft || (savingDraft ? blockedByOther || vm.closed : disabled);
   const publicationOption = planOptions.find(item => refKey(item.planRef) === plan);
   const selectPlanOptions = planOptions.map(item => ({
     value: refKey(item.planRef), label: planOptionLabel(item), title: planOptionLabel(item)
@@ -256,13 +299,13 @@ function ModelManager({
     node?.scrollIntoView?.({block: 'start'});
   }
 
-  const canMove = !blockedByOther && !sharingUnsafe && !usageUnsafe && !name && !dirty && !token && !vm.hasTemporarySecret && !vm.pending && !vm.saving && !checkingPublication && !vm.blocked;
+  const canMove = !blockedByOther && !sharingUnsafe && !usageUnsafe && !dirty && !token && !vm.hasTemporarySecret && !vm.pending && !vm.saving && !checkingPublication && !vm.blocked;
 
   useConfigurationDraft({
     group: 'models', label: token || vm.hasTemporarySecret ? '模型临时密钥输入' : '模型配置草稿',
     status: vm.blocked ? 'blocked' : vm.saving || checkingPublication ? 'submitting' : vm.pending ? 'pending'
-      : dirty || !!name || !!token || vm.hasTemporarySecret ? 'dirty' : 'clean',
-    save: !name && !token && !vm.hasTemporarySecret && !creating ? async () => {
+      : dirty || !!token || vm.hasTemporarySecret ? 'dirty' : 'clean',
+    save: !token && !vm.hasTemporarySecret ? async () => {
       try {
         return await save(await form.validateFields());
       } catch {
@@ -270,12 +313,13 @@ function ModelManager({
       }
     } : undefined,
     discard: async () => {
-      setName('');
       setToken('');
       vm.clearSecret();
       setDirty(false);
-      setCreating(false);
-      if (detail) await vm.open(detail.model.resourceId);
+      if (creating) {
+        setCreating(false);
+        setOverviewAfterForm(false);
+      } else if (detail) await vm.open(detail.model.resourceId);
       return true;
     }
   });
@@ -288,11 +332,12 @@ function ModelManager({
     setFormError('');
     const command = {kind, key: crypto.randomUUID(), request} as ModelCommand;
     if (kind === 'credential') setToken('');
-    if (await vm.run(command, secret)) {
-      setName('');
+    const submittedRevision = formRevision.current;
+    if (kind === 'save') submittedDraftRevision.current = submittedRevision;
+    if (await vm.run(command, secret, creating ? creationPlans : undefined)) {
       setToken('');
-      setDirty(false);
-      if (kind === 'create') setCreating(false);
+      if ((kind === 'save' || kind === 'createDraft') && submittedRevision === formRevision.current) setDirty(false);
+      if (kind === 'createDraft') setCreating(false);
       return true;
     }
     return false;
@@ -324,16 +369,100 @@ function ModelManager({
   }
 
   async function save(values: Fields) {
-    if (vm.optionsLoading) return false;
+    if (disabled || planOptionsLoading || creating && !vm.creationKinds.includes(modelKind)) return false;
     const template = planOptions.find(item => refKey(item.planRef) === values.template);
     const parsed = modelFieldsSchema.safeParse({...values, planRef: template?.planRef});
     if (!parsed.success) {
       setFormError('请填写名称、有效审核方案和正确的容量；输出上限须小于上下文窗口。');
       return false;
     }
+    if (template && parsed.data.contextWindowTokens > template.contextWindowTokens) {
+      setFormError(`该审核方案的上下文窗口上限为 ${template.contextWindowTokens} Token。`);
+      return false;
+    }
     const {name: displayName, ...settings} = parsed.data;
-    return submit('save', {...located, expectedVersion: draft?.version ?? 0, name: displayName, settings});
+    const revision = formRevision.current;
+    const saved = creating ? await submit('createDraft', {scope: context.scope, modelKind, name: displayName, settings})
+      : await submit('save', {...located, expectedVersion: draft?.version ?? 0, name: displayName, settings});
+    if (saved && formRevision.current === revision) form.setFieldValue('name', displayName);
+    return saved;
   }
+
+  function feedback(kinds: ModelCommand['kind'][], binding?: string) {
+    const value = vm.feedback;
+    if (!value || !kinds.includes(value.kind) || (binding && value.binding !== binding)) return null;
+    return <Flex align="center" gap={8} wrap>
+      <Typography.Text role={value.error ? 'alert' : 'status'}
+                       type={value.error ? 'danger' : 'success'}>{value.message}</Typography.Text>
+      {value.version && <Button type="link" size="small" onClick={() => {
+        void vm.selectVersion(value.version!);
+        goToSection('versions');
+      }}>查看 {value.version.binding.version}</Button>}
+    </Flex>;
+  }
+
+  const overview = detail && <>
+    <Card size="small" title={detail.model.name}>
+      <Descriptions column={1} size="small" className="ai-management-info" items={[
+        {
+          key: 'ownership',
+          label: '归属',
+          children: detail.model.ownershipType === 'TENANT' ? '租户模型' : '个人模型'
+        },
+        {key: 'management', label: '管理空间', children: managementName ?? context.scope.workspaceId},
+        ...(usageContext.scope.workspaceId !== context.scope.workspaceId ? [{
+          key: 'execution', label: '使用检查的执行空间', children: usageContext.scope.workspaceId,
+        }] : []),
+        {key: 'state', label: '状态', children: stateName[detail.model.state]},
+      ]}/>
+      <details>
+        <summary>技术详情</summary>
+        <Typography.Text type="secondary">资源 {detail.model.resourceId} · 管理版本 {detail.model.version} ·
+          草稿版本 {draft?.version ?? '无'} · 密钥代次 {credential?.version ?? '无'}</Typography.Text>
+      </details>
+    </Card>
+
+    <Card size="small" title="模型维护进度">
+      <Flex vertical gap={12}>
+        <Steps className="model-maintenance-steps" size="small"
+               current={['config', 'key', 'release', 'usage'].indexOf(next)} items={[
+          {
+            title: '基本配置',
+            content: dirty ? '有未保存修改' : draft ? '草稿已保存' : '尚未保存草稿',
+            status: draft && !dirty ? 'finish' : undefined
+          },
+          {
+            title: '密钥',
+            content: credential?.state === 'CONFIGURED' ? '已配置' : credential?.state === 'REVOKED' ? '已撤销' : '尚未配置',
+            status: credential?.state === 'CONFIGURED' ? 'finish' : undefined
+          },
+          {
+            title: '验证发布', content: sameDraftPublished ? '当前配置已有发布版本'
+              : validationPassed ? '验证通过，等待发布' : validationExpired || validation?.state === 'STALE' || validation && !validationMatches
+                ? '验证已失效' : validation?.state === 'FAILED' ? '验证未通过'
+                  : validation ? '等待验证结果' : '需要验证当前配置',
+            status: sameDraftPublished ? 'finish' : validationMatches && validation?.state === 'FAILED' ? 'error' : undefined
+          },
+          {
+            title: '使用条件',
+            content: !version ? '尚未选择固定版本' : usagePassed ? '当前检查全部通过' : usageBlocked ? '存在待处理项' : '有条件未核验',
+            status: usagePassed ? 'finish' : undefined
+          },
+        ]}/>
+        {nextAction ? <Button type="primary" disabled={disabled}
+                              onClick={() => goToSection(next === 'usage' && !version ? 'versions' : next)}>
+          {nextAction}
+        </Button> : <Typography.Text type="secondary">
+          {next === 'config' ? detail.actions.has('model:edit') ? '请联系平台配置管理员核对审核模型方案。' : '请联系模型维护者保存配置。' : next === 'key' ? '请联系密钥责任人维护密钥。'
+            : next === 'release' ? validationPassed
+              ? detail.actions.has('model:publish') ? '请联系平台配置管理员核对审核发布方案。' : '验证已通过，请联系模型发布负责人。'
+              : '请联系模型维护者验证并发布。' : '当前没有可供检查的版本。'}
+        </Typography.Text>}
+        {next !== 'usage' && detail.model.state === 'PUBLISHED' && detail.versions.length > 0 &&
+          <Button type="link" onClick={() => goToSection('versions')}>查看已有发布版本</Button>}
+      </Flex>
+    </Card>
+  </>;
 
   return <MasterDetailLayout
     label="模型管理" style={onBrowse ? {height: '75dvh'} : undefined}
@@ -351,17 +480,21 @@ function ModelManager({
       }] : []),
       {
         ...modelAddAction,
-        disabled: (!navigation.available && !canMove) || !vm.canCreate,
+        disabled: creating || (!navigation.available && !canMove) || !vm.canCreate,
         onClick: () => move(() => {
           setCreating(true);
-          setName('');
+          setOverviewAfterForm(true);
+          setCreationPlans([]);
+          setCreationPlansLoading(true);
           setModelKind(vm.creationKinds[0] ?? 'PERSONAL');
         })
       }
     ]}
     selectedKey={creating ? undefined : vm.selected ?? undefined}
+    detailScrollKey={creating || overviewAfterForm ? 'new-model-draft' : vm.selected ?? ''}
     onSelect={key => move(() => {
       setCreating(false);
+      setOverviewAfterForm(false);
       void vm.open(key);
     })}
     listHeader={scopeFilter && <ModelListControls scopeFilter={scopeFilter} onFilter={vm.setListFilter}
@@ -373,14 +506,12 @@ function ModelManager({
     {/* 右侧模型表单详情 */}
     <div className="personal-models ai-management-panel">
       <Flex vertical gap={10} className="personal-models-intro">
-        {stale && <Alert type="info" title="空间 AI 配置已变化，请重新读取准备状态和可用目录；当前草稿及选择保持不变。"/>}
         {vm.closed && <Alert type="warning" title="账号会话已结束，请重新登录后打开模型管理。"/>}
         {vm.listError && <Alert type="warning" title={vm.listError}/>}
         {vm.error && <Alert type="warning" showIcon title={vm.error}/>}
-        {formError && <Alert type="warning" showIcon title={formError}/>}
-        {vm.notice && <Alert type="success" showIcon title={vm.notice}/>}
+        {!detail && !creating && vm.feedback && feedback([vm.feedback.kind])}
         {vm.blocked && <Alert type="warning" title="恢复记录不可用，暂不能创建新操作。请保留本页并检查浏览器存储。"/>}
-        {vm.pending && <Card size="small" title={`待确认：${commandName[vm.pending.kind]}`}>
+        {vm.pending && !vm.saving && <Card size="small" title={`待确认：${commandName[vm.pending.kind]}`}>
           <Flex vertical gap={8}>
             <Typography.Paragraph>按原参数和原操作键确认；不会自动换键或重复创建。刷新后也请先处理这项操作。</Typography.Paragraph>
             {vm.pending.kind === 'credential' &&
@@ -391,10 +522,22 @@ function ModelManager({
                               autoComplete="new-password" maxLength={8192}/>}
             <Button aria-label="重试确认原操作" loading={vm.saving}
                     disabled={vm.closed || vm.pending.kind === 'credential' && !vm.hasTemporarySecret && !token}
-                    onClick={() => {
+                    onClick={async () => {
                       const value = token;
                       setToken('');
-                      void vm.retry(value || undefined);
+                      const operation = vm.pending;
+                      if (await vm.retry(value || undefined, creationPlans)) {
+                        if (operation?.kind === 'createDraft') {
+                          setCreating(false);
+                          setDirty(false);
+                        } else if (operation?.kind === 'save' && (!dirty || submittedDraftRevision.current === formRevision.current)) {
+                          if ((draft?.version ?? 0) <= operation.request.expectedVersion) {
+                            const {name, settings} = operation.request;
+                            form.setFieldsValue({...settings, name, template: refKey(settings.planRef)});
+                          }
+                          setDirty(false);
+                        }
+                      }
                     }}>重试确认原操作</Button>
           </Flex>
         </Card>}
@@ -409,158 +552,104 @@ function ModelManager({
         {onBrowse && <Button disabled={!canMove} onClick={onBrowse}>返回可用模型目录</Button>}
       </Flex>
 
-      {creating ? <>
-        <Card size="small" title="添加模型">
-          <Typography.Paragraph>管理空间：{managementName ?? context.scope.workspaceId}</Typography.Paragraph>
-          <Flex vertical gap={8}>
-            <Select aria-label="模型归属" value={modelKind} disabled={disabled || dirty || !!name || !!token}
-                    options={vm.creationKinds.map(value => ({
-                      value,
-                      label: value === 'PERSONAL' ? '个人模型' : '租户模型'
-                    }))}
-                    onChange={setModelKind}/>
-            <Typography.Text type="secondary">{modelKind === 'PERSONAL'
-              ? '个人模型使用本人密钥；管理空间固定，发布后还需配置执行空间。'
-              : '模型归租户，当前空间用于维护；创建还需租户治理及模型创建资格，凭据用途须独立授权。'}</Typography.Text>
-            <Input aria-label="新模型名称" value={name} onChange={event => setName(event.target.value)} maxLength={100}
-                   disabled={disabled || !vm.canCreate} placeholder="模型展示名称"/>
-            <Button aria-label="创建私有模型"
-                    disabled={disabled || !vm.creationKinds.includes(modelKind) || !name.trim() || dirty || !!token}
-                    loading={vm.saving}
-                    onClick={() => void submit('create', {
-                      scope: context.scope,
-                      name: name.trim(), modelKind
-                    })}>{modelKind === 'PERSONAL' ? '创建个人模型' : '创建租户模型'}</Button>
-            {!vm.canCreate &&
-              <Typography.Text type="secondary">当前创建资格未通过，不以空间角色代替动作授权。</Typography.Text>}
-          </Flex>
-          <Button disabled={vm.saving || !!vm.pending || vm.blocked} onClick={() => {
-            setName('');
-            setCreating(false);
-          }}>取消添加模型</Button>
-        </Card>
-      </> : <>
-        <Flex vertical gap={12} className="personal-models-editor">
-          {vm.detailLoading && <Flex gap={8} role="status"><Spin size="small"/>正在读取模型当前资格…</Flex>}
-          {!detail && !vm.detailLoading &&
-            <Typography.Paragraph>1. 点击左侧模型以编辑，或查看详情；<br/>2.
-              点击左上方新增图标，以创建新模型。</Typography.Paragraph>}
-          {detail && <>
-            <Card size="small" title={detail.model.name}>
-              <Descriptions column={1} size="small" className="ai-management-info" items={[
-                {
-                  key: 'ownership',
-                  label: '归属',
-                  children: detail.model.ownershipType === 'TENANT' ? '租户模型' : '个人模型'
-                },
-                {key: 'management', label: '管理空间', children: managementName ?? context.scope.workspaceId},
-                ...(usageContext.scope.workspaceId !== context.scope.workspaceId ? [{
-                  key: 'execution', label: '使用检查的执行空间', children: usageContext.scope.workspaceId,
-                }] : []),
-                {key: 'state', label: '状态', children: stateName[detail.model.state]},
-              ]}/>
-              <details>
-                <summary>技术详情</summary>
-                <Typography.Text type="secondary">资源 {detail.model.resourceId} · 管理版本 {detail.model.version} ·
-                  草稿版本 {draft?.version ?? '无'} · 密钥代次 {credential?.version ?? '无'}</Typography.Text>
-              </details>
-            </Card>
+      <Flex vertical gap={12} className="personal-models-detail">
+        {!creating && vm.detailLoading && <Flex gap={8} role="status"><Spin size="small"/>正在读取模型当前资格…</Flex>}
+        {!creating && !detail && !vm.detailLoading &&
+          <Typography.Paragraph>选择左侧模型查看详情，或点击「添加模型」填写新草稿。</Typography.Paragraph>}
+        {!creating && !overviewAfterForm && overview}
+        {(creating || detail) &&
+          <Card id={`${sectionId}-config`} role="region" tabIndex={-1} aria-label="基本配置"
+                size="small" title={creating ? '新建模型草稿' : '配置草稿'}>
+            {creating && <Flex vertical gap={8} className="ai-management-form">
+              <Typography.Text>管理空间：{managementName ?? context.scope.workspaceId}</Typography.Text>
+              {vm.creationKinds.length > 1 ? <Select aria-label="模型归属" value={modelKind} disabled={disabled}
+                                                     options={vm.creationKinds.map(value => ({
+                                                       value,
+                                                       label: value === 'PERSONAL' ? '个人模型' : '租户模型'
+                                                     }))}
+                                                     onChange={value => {
+                                                       setModelKind(value);
+                                                       setDirty(true);
+                                                       setCreationPlans([]);
+                                                       setCreationPlansLoading(true);
+                                                       form.setFieldValue('template', undefined);
+                                                     }}/>
+                : <Typography.Text>{modelKind === 'PERSONAL' ? '个人模型' : '租户模型'}</Typography.Text>}
+              {!canEditDraft && !vm.loading &&
+                <Typography.Text type="secondary">当前无权在此空间创建该归属的模型。</Typography.Text>}
+            </Flex>}
+            {!creating && !canEditDraft &&
+              <Typography.Paragraph>当前只有读取资格，不能编辑此草稿。</Typography.Paragraph>}
+            {!creating && vm.optionsError && <Alert type="warning" title={vm.optionsError}/>}
+            {planDisabled &&
+              <Alert type="warning" title="草稿所用的审核方案版本已停用，请选择可采用的方案并保存草稿。"/>}
+            {!creating && !planOptionsLoading && !vm.optionsError && !planOptions.length &&
+              <Alert type="info" title="当前没有可采用审核方案，请核对租户与空间的连接政策、平台出口和审核方案。"/>}
+            <Form<Fields> form={form} layout="vertical" className="ai-management-form" onFinish={save}
+                          onValuesChange={() => {
+                            formRevision.current++;
+                            setDirty(true);
+                          }}
+                          disabled={draftFormDisabled} autoComplete="off">
+              <Form.Item name="name" label="展示名称" rules={[{required: true, whitespace: true, max: 100}]}><Input
+                aria-label="模型展示名称" maxLength={100}/></Form.Item>
+              <Form.Item name="template" label="审核模型方案" rules={[{required: true}]}
+                         extra={creating && !planOptionsLoading && !planOptions.length &&
+                           <Flex gap={6} align="center" wrap>
+                             <Typography.Text
+                               type="secondary">{creationPlansError ? '暂时无法读取审核方案。' : '当前空间没有可采用的审核方案。'}</Typography.Text>
+                             {creationPlansError && <Button type="link" size="small"
+                                                            onClick={() => setCreationPlansRead(value => value + 1)}>重试读取</Button>}
+                             {onOpenPlans &&
+                               <Button type="link" size="small" onClick={onOpenPlans}>前往模型方案与费率</Button>}
+                           </Flex>}><Select
+                aria-label="审核模型方案" loading={planOptionsLoading}
+                onOpenChange={open => {
+                  if (open && !creating) void vm.refreshPublicationOptions();
+                }}
+                labelRender={({value, label}) => selectedPlanLabel(value, label)}
+                options={selectPlanOptions}/></Form.Item>
+              {draft && <details>
+                <summary>审核方案技术详情</summary>
+                <Typography.Text type="secondary">{draft.plan.planRef.id}@{draft.plan.planRef.version} ·
+                  方案模型 {draft.plan.remoteModel} ·
+                  费率 {draft.plan.rate.id}@{draft.plan.rate.version}</Typography.Text>
+              </details>}
+              <Form.Item name="contextWindowTokens" label="上下文窗口（Token）" rules={[{required: true}]}><InputNumber
+                aria-label="上下文窗口" min={2} max={10_000_000} precision={0}/></Form.Item>
+              <Form.Item name="maxOutputTokens" label="输出上限（Token）" rules={[{required: true}]}><InputNumber
+                aria-label="输出上限" min={1} max={1_000_000} precision={0}/></Form.Item>
 
-            <Card size="small" title="模型维护进度">
-              <Flex vertical gap={12}>
-                <Steps className="model-maintenance-steps" size="small"
-                       current={['config', 'key', 'release', 'usage'].indexOf(next)} items={[
-                  {
-                    title: '基本配置',
-                    content: dirty ? '有未保存修改' : draft ? '草稿已保存' : '尚未保存草稿',
-                    status: draft && !dirty ? 'finish' : undefined
-                  },
-                  {
-                    title: '密钥',
-                    content: credential?.state === 'CONFIGURED' ? '已配置' : credential?.state === 'REVOKED' ? '已撤销' : '尚未配置',
-                    status: credential?.state === 'CONFIGURED' ? 'finish' : undefined
-                  },
-                  {
-                    title: '验证发布', content: sameDraftPublished ? '当前配置已有发布版本'
-                      : validationPassed ? '验证通过，等待发布' : validationExpired || validation?.state === 'STALE' || validation && !validationMatches
-                        ? '验证已失效' : validation?.state === 'FAILED' ? '验证未通过'
-                          : validation ? '等待验证结果' : '需要验证当前配置',
-                    status: sameDraftPublished ? 'finish' : validationMatches && validation?.state === 'FAILED' ? 'error' : undefined
-                  },
-                  {
-                    title: '使用条件',
-                    content: !version ? '尚未选择固定版本' : usagePassed ? '当前检查全部通过' : usageBlocked ? '存在待处理项' : '有条件未核验',
-                    status: usagePassed ? 'finish' : undefined
-                  },
-                ]}/>
-                {nextAction ? <Button type="primary" disabled={disabled}
-                                      onClick={() => goToSection(next === 'usage' && !version ? 'versions' : next)}>
-                  {nextAction}
-                </Button> : <Typography.Text type="secondary">
-                  {next === 'config' ? detail.actions.has('model:edit') ? '请联系平台配置管理员核对审核模型方案。' : '请联系模型维护者保存配置。' : next === 'key' ? '请联系密钥责任人维护密钥。'
-                    : next === 'release' ? validationPassed
-                      ? detail.actions.has('model:publish') ? '请联系平台配置管理员核对审核发布方案。' : '验证已通过，请联系模型发布负责人。'
-                      : '请联系模型维护者验证并发布。' : '当前没有可供检查的版本。'}
-                </Typography.Text>}
-                {next !== 'usage' && detail.model.state === 'PUBLISHED' && detail.versions.length > 0 &&
-                  <Button type="link" onClick={() => goToSection('versions')}>查看已有发布版本</Button>}
+              <Flex gap={8} wrap>
+                <Button htmlType="submit" aria-label="保存模型草稿"
+                        type={canEditDraft && planOptions.length ? 'primary' : 'default'}
+                        loading={vm.saving && (vm.pending?.kind === 'save' || vm.pending?.kind === 'createDraft')}
+                        disabled={disabled || planOptionsLoading || !canEditDraft || !planOptions.length}>
+                  保存模型草稿
+                </Button>
+                <Button disabled={usageUnsafe || checkingPublication || vm.saving || !!vm.pending}
+                        onClick={() => {
+                          setDirty(false);
+                          setToken('');
+                          vm.clearSecret();
+                          if (creating) {
+                            setCreating(false);
+                            setOverviewAfterForm(false);
+                          } else if (detail) void vm.open(detail.model.resourceId);
+                        }}>
+                  {creating ? '取消添加模型' : '放弃修改并读取当前内容'}
+                </Button>
               </Flex>
-            </Card>
+            </Form>
 
-            <Card id={`${sectionId}-config`} role="region" tabIndex={-1} aria-label="基本配置"
-                  size="small" title="配置草稿">
-              {!detail.actions.has('model:edit') &&
-                <Typography.Paragraph>当前只有读取资格，不能编辑此草稿。</Typography.Paragraph>}
-              {vm.optionsError && <Alert type="warning" title={vm.optionsError}/>}
-              {planDisabled &&
-                <Alert type="warning" title="草稿所用的审核方案版本已停用，请选择可采用的方案并保存草稿。"/>}
-              {!vm.optionsLoading && !vm.optionsError && !planOptions.length &&
-                <Alert type="info" title="当前没有可采用审核方案，请核对租户与空间的连接政策、平台出口和审核方案。"/>}
-              <Form<Fields> form={form} layout="vertical" className="ai-management-form" onFinish={save}
-                            onValuesChange={() => setDirty(true)}
-                            disabled={disabled || !detail.actions.has('model:edit')} autoComplete="off">
-                <Form.Item name="name" label="展示名称" rules={[{required: true, whitespace: true, max: 100}]}><Input
-                  aria-label="模型展示名称" maxLength={100}/></Form.Item>
-                <Form.Item name="template" label="审核模型方案" rules={[{required: true}]}><Select
-                  aria-label="审核模型方案" loading={vm.optionsLoading}
-                  onOpenChange={open => {
-                    if (open) void vm.refreshPublicationOptions();
-                  }}
-                  labelRender={({value, label}) => selectedPlanLabel(value, label)}
-                  options={selectPlanOptions}/></Form.Item>
-                {draft && <details>
-                  <summary>审核方案技术详情</summary>
-                  <Typography.Text type="secondary">{draft.plan.planRef.id}@{draft.plan.planRef.version} ·
-                    方案模型 {draft.plan.remoteModel} ·
-                    费率 {draft.plan.rate.id}@{draft.plan.rate.version}</Typography.Text>
-                </details>}
-                <Form.Item name="contextWindowTokens" label="上下文窗口（Token）" rules={[{required: true}]}><InputNumber
-                  aria-label="上下文窗口" min={2} max={10_000_000} precision={0}/></Form.Item>
-                <Form.Item name="maxOutputTokens" label="输出上限（Token）" rules={[{required: true}]}><InputNumber
-                  aria-label="输出上限" min={1} max={1_000_000} precision={0}/></Form.Item>
+            {formError && <Typography.Text type="danger" role="alert">{formError}</Typography.Text>}
+            {feedback(['create', 'createDraft', 'save'])}
+            {!creating && <Typography.Paragraph
+              type="secondary">保存只修改草稿，不改变已发布版本。远端模型及费率还须匹配平台审核方案。</Typography.Paragraph>}
+          </Card>}
+        {!creating && overviewAfterForm && overview}
 
-                <Flex gap={8} wrap>
-                  <Button htmlType="submit"
-                          type={detail.actions.has('model:edit') && planOptions.length ? 'primary' : 'default'}
-                          disabled={disabled || vm.optionsLoading || !detail.actions.has('model:edit') || !planOptions.length}>
-                    保存模型草稿
-                  </Button>
-                  <Button disabled={usageUnsafe || checkingPublication || vm.saving || !!vm.pending}
-                          onClick={() => {
-                            setDirty(false);
-                            setToken('');
-                            vm.clearSecret();
-                            void vm.open(detail.model.resourceId);
-                          }}>
-                    放弃修改并读取当前内容
-                  </Button>
-                </Flex>
-              </Form>
-
-              <Typography.Paragraph
-                type="secondary">保存只修改草稿，不改变已发布版本。远端模型及费率还须匹配平台审核方案。</Typography.Paragraph>
-            </Card>
-
+        {!creating && detail && <>
             <Card id={`${sectionId}-key`} role="region" tabIndex={-1} aria-label="密钥"
                   size="small" title={detail.model.ownershipType === 'TENANT' ? '租户凭据' : '个人凭据'}>
               <Flex vertical gap={8}>
@@ -580,6 +669,7 @@ function ModelManager({
                                 placeholder={detail.model.ownershipType === 'TENANT' ? '仅输入有权提供给该租户使用的密钥' : '仅输入本人提供的密钥'}/>
 
                 <Button disabled={disabled || dirty || !draft || !canCredential || !token}
+                        loading={vm.saving && vm.pending?.kind === 'credential'}
                         onClick={() => {
                           if (credential) void submit('credential', {
                             ...located,
@@ -597,10 +687,12 @@ function ModelManager({
                   onConfirm={async () => {
                     if (credential) await submit('revoke', {...located, expectedVersion: credential.version});
                   }}>
-                  <Button danger disabled={disabled || !credential?.mayMaintain || credential.state !== 'CONFIGURED'}>
+                  <Button danger disabled={disabled || !credential?.mayMaintain || credential.state !== 'CONFIGURED'}
+                          loading={vm.saving && vm.pending?.kind === 'revoke'}>
                     {detail.model.ownershipType === 'TENANT' ? '撤销租户密钥' : '撤销本人密钥'}
                   </Button>
                 </Popconfirm>
+                {feedback(['credential', 'revoke'])}
 
                 <Typography.Text
                   type="secondary">密钥不写入本地或会话存储。租户密钥须另行授权用途，模型共享不会转交个人密钥。替换后须重新验证并发布，旧代次不会自动升级。</Typography.Text>
@@ -614,6 +706,7 @@ function ModelManager({
                   type="secondary">验证只检查认证后的模型列表，不生成内容，也不保证供应商所有能力。</Typography.Text>
 
                 <Button
+                  loading={vm.saving && vm.pending?.kind === 'validate'}
                   disabled={disabled || dirty || !canValidate || validationPending}
                   onClick={() => {
                     if (draft && credential) void submit('validate', {
@@ -624,6 +717,7 @@ function ModelManager({
                   }}>
                   验证当前连接
                 </Button>
+                {vm.feedback?.error && feedback(['validate'])}
 
                 {validation && <>
                   <Alert
@@ -656,6 +750,7 @@ function ModelManager({
                   </Button>}
                 {!detail.actions.has('model:publish') &&
                   <Typography.Text type="secondary">当前没有发布权限，请联系模型发布负责人。</Typography.Text>}
+                {feedback(['publish'])}
 
                 <Typography.Text
                   type="secondary">发布采用十分钟内且依赖一致的成功验证。发布不分配预算，也不自动替换会话已应用的模型。</Typography.Text>
@@ -673,34 +768,46 @@ function ModelManager({
                   const setEnabled = (next: boolean) => submit('versionState', {
                     ...located, binding: item.binding, expectedVersion: detail.model.version, enabled: next
                   });
-                  return <Flex key={refKey(item.binding)} align="center" justify="space-between" gap={12} wrap>
-                    <Button disabled={!canMove}
-                            aria-pressed={!!version && refKey(item.binding) === refKey(version.binding)}
-                            onClick={() => void vm.selectVersion(item)}>
-                      {item.remoteOperation} · 查看版本 {item.binding.version}
-                    </Button>
-                    <Flex align="center" gap={8}>
-                      <Tag color={enabled ? 'green' : 'default'}>{enabled ? '已启用' : '已停用'}</Tag>
-                      {item.source === 'RESOURCE' && item.enabled !== undefined &&
-                        <Popconfirm title={`停用 ${item.remoteOperation} ${item.binding.version}？`}
-                                    description="所有使用该版本的空间将无法发起新调用。已经派发的调用可继续，历史记录仍可查看。"
-                                    disabled={!canToggle || !enabled} okText="确认停用" cancelText="取消"
-                                    onConfirm={() => setEnabled(false)}>
-                          <Switch size="small" checked={enabled} disabled={!canToggle}
-                                  aria-label={`启用 ${item.remoteOperation} ${item.binding.version}`}
-                                  onChange={() => {
-                                    if (!enabled && canToggle) void setEnabled(true);
-                                  }}/>
-                        </Popconfirm>}
+                  const changing = vm.saving && vm.pending?.kind === 'versionState'
+                    && refKey(vm.pending.request.binding) === refKey(item.binding);
+                  return <Flex key={refKey(item.binding)} vertical gap={4}>
+                    <Flex align="center" justify="space-between" gap={12} wrap>
+                      <Button disabled={!canMove}
+                              aria-pressed={!!version && refKey(item.binding) === refKey(version.binding)}
+                              onClick={() => void vm.selectVersion(item)}>
+                        {item.remoteOperation} · 查看版本 {item.binding.version}
+                      </Button>
+                      <Flex align="center" gap={8}>
+                        <Tag color={enabled ? 'green' : 'default'}>{enabled ? '已启用' : '已停用'}</Tag>
+                        {item.source === 'RESOURCE' && item.enabled !== undefined &&
+                          <Popconfirm title={`停用 ${item.remoteOperation} ${item.binding.version}？`}
+                                      description="所有使用该版本的空间将无法发起新调用。已经派发的调用可继续，历史记录仍可查看。"
+                                      disabled={!canToggle || !enabled} okText="确认停用" cancelText="取消"
+                                      onConfirm={() => setEnabled(false)}>
+                            <Switch size="small" checked={enabled} disabled={!canToggle} loading={changing}
+                                    aria-label={`启用 ${item.remoteOperation} ${item.binding.version}`}
+                                    onChange={() => {
+                                      if (!enabled && canToggle) void setEnabled(true);
+                                    }}/>
+                          </Popconfirm>}
+                      </Flex>
                     </Flex>
+                    {feedback(['versionState'], refKey(item.binding))}
                   </Flex>;
                 })}
 
                 {detail.totalVersions > 10 && <Flex gap={8} wrap>
-                  <Button disabled={!canMove || detail.versionPage <= 1}
-                          onClick={() => void vm.open(detail.model.resourceId, detail.versionPage - 1)}>上一页版本</Button>
-                  <Button disabled={!canMove || detail.versionPage * 10 >= detail.totalVersions}
-                          onClick={() => void vm.open(detail.model.resourceId, detail.versionPage + 1)}>下一页版本</Button>
+                  <Button disabled={!canMove || vm.versionsLoading || detail.versionPage <= 1}
+                          onClick={() => void vm.refreshVersions(detail.model.resourceId, detail.versionPage - 1)}>上一页版本</Button>
+                  <Button disabled={!canMove || vm.versionsLoading || detail.versionPage * 10 >= detail.totalVersions}
+                          onClick={() => void vm.refreshVersions(detail.model.resourceId, detail.versionPage + 1)}>下一页版本</Button>
+                </Flex>}
+                {vm.versionsLoading &&
+                  <Typography.Text role="status" type="secondary">正在读取版本列表…</Typography.Text>}
+                {vm.versionsError && <Flex gap={8} wrap>
+                  <Typography.Text role="alert" type="danger">{vm.versionsError}</Typography.Text>
+                  <Button size="small"
+                          onClick={() => void vm.refreshVersions(detail.model.resourceId, detail.versionPage)}>重试读取</Button>
                 </Flex>}
 
                 {version && onConfigureWorkspace &&
@@ -724,9 +831,11 @@ function ModelManager({
                   <Typography.Text>此版本来自原平台目录，当前可用性请在聊天目录中重新核验。</Typography.Text>}
 
                 {vm.statusError && <Alert type="warning" title={vm.statusError}/>}
+                {vm.statusLoading &&
+                  <Typography.Text role="status" type="secondary">正在核对版本依赖状态…</Typography.Text>}
                 {vm.status && <Alert type={vm.status.valid ? 'success' : 'warning'}
                                      title={modelStatusText[vm.status.reason] ?? '当前尚未就绪，请重新检查权限与发布依赖。'}/>}
-                {vm.status && <Button
+                {(vm.status || vm.statusError) && <Button
                   onClick={() => vm.selectedVersion && void vm.selectVersion(vm.selectedVersion)}>
                   重新检查此版本
                 </Button>}
@@ -737,19 +846,22 @@ function ModelManager({
                             onConfirm={() => submit('disable', {...located, expectedVersion: detail.model.version})}>
 
                   <Button danger
+                          loading={vm.saving && vm.pending?.kind === 'disable'}
                           disabled={disabled || dirty || detail.model.state !== 'PUBLISHED' || !detail.actions.has('model:disable')}>
                     停用模型全部版本
                   </Button>
                 </Popconfirm>
+                {feedback(['disable'])}
               </Flex>
             </Card>
           </>}
-        </Flex>
+      </Flex>
+      {!creating && <>
         {/* 授权恢复操作可能尚未读到模型详情，仍保留原操作的确认入口。 */}
         {(detail || sharingRecovery.operation || sharingRecovery.blocked) &&
           <Card size="small" title={authorization ? '模型授权（来源入口）' : '模型授权与使用范围'}>
             <ModelSharingManager context={context} embedded model={detail?.model}
-                                 disabled={blockedByOther || usageUnsafe || dirty || !!name || !!token || vm.hasTemporarySecret || !!vm.pending || vm.saving || vm.blocked || vm.closed || vm.detailLoading}
+                                 disabled={blockedByOther || usageUnsafe || dirty || !!token || vm.hasTemporarySecret || !!vm.pending || vm.saving || vm.blocked || vm.closed || vm.detailLoading}
                                  onCreated={resourceId => void vm.open(resourceId)} onUnsafeChange={setSharingUnsafe}/>
           </Card>}
         <section className="model-usage-section" id={`${sectionId}-usage`} tabIndex={-1} aria-label="使用条件">
@@ -766,7 +878,7 @@ function ModelManager({
               resourceId: vm.selectedVersion.resourceId,
               binding: {...vm.selectedVersion.binding, type: 'binding'}
             } : null}
-            disabled={checkingPublication || blockedByOther || dirty || !!name || !!token || vm.hasTemporarySecret || vm.saving || !!vm.pending || vm.blocked || vm.closed || vm.detailLoading}
+            disabled={checkingPublication || blockedByOther || dirty || !!token || vm.hasTemporarySecret || vm.saving || !!vm.pending || vm.blocked || vm.closed || vm.detailLoading}
             navigationDisabled={useInChatDisabled}
             onUnsafeChange={setUsageUnsafe}
             onPrepared={() => {

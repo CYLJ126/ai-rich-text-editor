@@ -6,6 +6,7 @@ import type {WorkspaceScope} from './workspaceTypes';
 const id = z.string().min(1).max(256);
 const version = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const positive = version.min(1);
+const modelKindSchema = z.enum(['PERSONAL', 'TENANT']);
 const ref = (type: string) => z.object({
   type: z.literal(type),
   id,
@@ -18,6 +19,11 @@ export const modelResourceSchema = z.object({
   state: z.enum(['DRAFT', 'PUBLISHED', 'DISABLED']), bindingId: id.nullable(), version, createdAt: z.string(),
   ownershipType: z.enum(['WORKSPACE', 'TENANT']).optional(),
 });
+const writableSettingsSchema = z.object({
+  planRef: ref('model-plan'),
+  contextWindowTokens: positive.min(2).max(10_000_000),
+  maxOutputTokens: positive.max(1_000_000)
+}).strict().refine(value => value.maxOutputTokens < value.contextWindowTokens);
 export const modelFieldsSchema = z.object({
   name: z.string().trim().min(1).max(100), planRef: ref('model-plan'),
   contextWindowTokens: positive.max(10_000_000), maxOutputTokens: positive.max(1_000_000),
@@ -113,6 +119,7 @@ function assertResponse(condition: boolean) {
 }
 
 export type ManagedModel = z.infer<typeof modelResourceSchema>;
+export type ModelKind = z.infer<typeof modelKindSchema>;
 export type ModelDraft = z.infer<typeof modelDraftSchema>;
 export type ModelFields = z.infer<typeof modelFieldsSchema>;
 export type ModelVersion = z.infer<typeof modelVersionSchema>;
@@ -122,10 +129,14 @@ export type PublicationOption = z.infer<typeof optionSchema>;
 export type PublicationStatus = z.infer<typeof statusSchema>;
 export const MODEL_ACTIONS = ['model:edit', 'model:validate', 'model:publish', 'model:disable', 'model:use'] as const;
 export type ModelAction = typeof MODEL_ACTIONS[number];
+const createdDraftSchema = z.object({
+  model: modelResourceSchema.extend({allowedActions: z.array(z.string()).max(32)}),
+  draft: draftSchema
+});
 
 /** 当前归属创建资格快照；服务端提交仍重新核验。 */
 export const getModelCreationOptions = (scope: WorkspaceScope, options?: AiRequestOptions) =>
-  call('ai-new/model-resource', 'getModelCreationOptions', {scope}, z.array(z.enum(['PERSONAL', 'TENANT'])).max(2), options);
+  call('ai-new/model-resource', 'getModelCreationOptions', {scope}, z.array(modelKindSchema).max(2), options);
 
 export const modelListFilterSchema = z.object({
   search: z.string().trim().max(100).optional(),
@@ -181,14 +192,26 @@ export async function listModelVersions(scope: WorkspaceScope, resourceId: strin
 }
 
 /** 有界分页取得可采用方案；草稿未保存时同样可查询，不推断连接或价格。 */
-export async function listPublicationOptions(scope: WorkspaceScope, resourceId: string, options?: AiRequestOptions) {
+export function listPublicationOptions(scope: WorkspaceScope, resourceId: string, options?: AiRequestOptions) {
+  return readPlanOptions('listReviewedModelPlans', {scope, resourceId}, options);
+}
+
+export function listModelCreationPlans(scope: WorkspaceScope, modelKind: ModelKind, options?: AiRequestOptions) {
+  return readPlanOptions('listModelCreationPlans', {scope, modelKind}, options);
+}
+
+async function readPlanOptions(path: string, target: { scope: WorkspaceScope; resourceId: string } | {
+                                 scope: WorkspaceScope;
+                                 modelKind: ModelKind
+                               },
+                               options?: AiRequestOptions) {
   const records: PublicationOption[] = [];
   let cursor: string | null = null;
   let revision: number | null = null;
   const seen = new Set<string>();
   const seenCursors = new Set<string>();
   do {
-    const response = await call('ai-new/model-draft', 'listReviewedModelPlans', {scope, resourceId, cursor, size: 100},
+    const response = await call('ai-new/model-draft', path, {...target, cursor, size: 100},
       z.object({
         records: z.array(draftSchema.shape.plan).max(100),
         catalogRevision: positive,
@@ -261,6 +284,14 @@ export const modelCommandSchema = z.discriminatedUnion('kind', [
     }).strict()
   }).strict(),
   z.object({
+    kind: z.literal('createDraft'),
+    key: id,
+    request: z.object({
+      scope: workspaceScopeSchema, modelKind: modelKindSchema, name: modelFieldsSchema.shape.name,
+      settings: writableSettingsSchema
+    }).strict()
+  }).strict(),
+  z.object({
     kind: z.literal('save'),
     key: id,
     request: z.object({
@@ -316,6 +347,16 @@ export async function executeModelCommand(command: ModelCommand, token?: string)
   switch (kind) {
     case 'create':
       return (await call('ai-new/model-resource', 'createModelResource', request, receipt(modelResourceSchema), undefined, key)).body.data;
+    case 'createDraft': {
+      const result = (await call('ai-new/model-draft', 'createModelDraft', request, receipt(createdDraftSchema), undefined, key)).body.data;
+      const {model, draft} = result.value;
+      assertResponse(sameScope(model.scope, request.scope) && sameScope(draft.scope, request.scope)
+        && model.resourceId === draft.resource.resourceId && draft.resource.tenantId === request.scope.tenantId
+        && model.state === 'DRAFT' && model.version === 0 && draft.version === 1 && result.resultVersion === 1
+        && model.ownershipType === (request.modelKind === 'PERSONAL' ? 'WORKSPACE' : 'TENANT')
+        && model.name === request.name && draft.name === request.name);
+      return result;
+    }
     case 'save':
       return (await call('ai-new/model-draft', 'saveModelDraft', request, receipt(draftSchema), undefined, key)).body.data;
     case 'credential': {

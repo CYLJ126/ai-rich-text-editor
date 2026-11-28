@@ -7,8 +7,11 @@ import com.arte.ainew.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.ModelPublicationPayload.OptionsRequest;
+import com.arte.app.web.platform.ModelDraftPayload.CreationPlansRequest;
 import com.arte.app.web.platform.ModelResourcePayload;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.ObjectProvider;
@@ -68,6 +71,15 @@ public class ReviewedModelPlanController {
                 ? executor.call(auth, actor -> publications.plans(actor, request.scope(), ref, request.cursor(), request.size()))
                 : reactiveModels.reviewedPlans(auth, request.scope(), ref, request.cursor(), request.size(), cipher, gateways.getIfAvailable());
         return options.map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
+    }
+
+    @PostMapping("/listModelCreationPlans")
+    public Mono<ResultContext<ModelDrafts.ReviewedPlanList>> creationPlans(Authentication auth, @Valid @RequestBody CreationPlansRequest request,
+                                                                           Locale locale) {
+        if (reactiveModels == null)
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED, null));
+        return reactiveModels.creationPlans(auth, request.scope(), request.modelKind(), request.cursor(), request.size(), cipher, gateways.getIfAvailable())
+                .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
 }
