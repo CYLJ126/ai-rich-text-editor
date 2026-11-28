@@ -63,7 +63,7 @@ public class ToolAdmissionContractTest {
 
     @Test
     public void baselineAndIncrementalDdlDescribeExactlyTheSameSnapshotTable() throws Exception {
-        var baseline = Files.readString(Path.of("scripts/arte-ai-new-ddl-mysql.sql"));
+        var baseline = Files.readString(Path.of("scripts/arte-ai-ddl-mysql.sql"));
         var incremental = Files.readString(Path.of("scripts/arte-ai-tool-admission-migration.sql"));
         int start = baseline.indexOf("create table arte_ai_tool_execution_snapshot\n");
         int end = baseline.indexOf(';', start) + 1;

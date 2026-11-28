@@ -173,7 +173,7 @@ public class ConfigurationAssemblyTest {
     public void commandsUseTheSinglePhysicalDataSource() {
         var physical = new JdbcDataSource();
         physical.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(physical);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(physical);
         try (var context = new AnnotationConfigApplicationContext()) {
             var values = new LinkedHashMap<String, Object>();
             flatten("arte.ai", AdmissionFixture.properties(), values);

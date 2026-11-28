@@ -39,7 +39,7 @@ public class ConversationListPerformanceTest {
     public void indexedListsStayBoundedAtOneAndTenThousandSessionsWithoutHistoryReads() {
         var ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(ds);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(ds);
         var jdbc = new JdbcTemplate(ds);
         var queries = new CopyOnWriteArrayList<String>();
         var measured = new AbstractDataSource() {

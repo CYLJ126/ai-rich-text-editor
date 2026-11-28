@@ -131,7 +131,7 @@ public class ToolCatalogStoreTest {
         dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
         // 在既有基线之上执行增量，证明脚本不依赖从空库重新开始。
-        var baseline = new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql"));
+        var baseline = new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql"));
         baseline.execute(dataSource);
         jdbc = new JdbcTemplate(dataSource);
         jdbc.execute("DROP TABLE arte_ai_tool_binding_command");
@@ -482,7 +482,7 @@ public class ToolCatalogStoreTest {
 
     @Test
     public void baselineAndIncrementalCreateStatementsStayIdentical() throws Exception {
-        String baseline = Files.readString(Path.of("scripts/arte-ai-new-ddl-mysql.sql"));
+        String baseline = Files.readString(Path.of("scripts/arte-ai-ddl-mysql.sql"));
         String incremental = Files.readString(Path.of("scripts/arte-ai-tool-catalog-migration.sql"));
         assertEquals(incremental.substring(incremental.indexOf("create table ")).trim(),
                 baseline.substring(baseline.indexOf("create table arte_ai_tool_provider"), baseline.indexOf("-- AI TOOL S1-06")).trim());

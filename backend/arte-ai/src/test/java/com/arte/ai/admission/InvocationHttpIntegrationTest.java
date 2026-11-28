@@ -148,7 +148,7 @@ public class InvocationHttpIntegrationTest {
         boolean qwenLive = max || testInfo.getTags().contains("qwen-live");
         var dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(dataSource);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(dataSource);
         jdbc = new JdbcTemplate(dataSource);
         database = Schedulers.newBoundedElastic(4, 128, "invocation-http-db");
         timer = Schedulers.newSingle("invocation-http-timer");

@@ -57,7 +57,7 @@ final class SearchSyncFixture implements AutoCloseable {
         h2 = ds instanceof JdbcDataSource;
         jdbc = new JdbcTemplate(ds);
         if (initializeSchema)
-            new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql"), new ClassPathResource("arte-ai-new-search-sync-migration.sql")).execute(ds);
+            new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql"), new ClassPathResource("arte-ai-search-sync-migration.sql")).execute(ds);
         store = new MybatisConversationSearchSyncStore(ds, 2);
         source = new MybatisConversationSearchSource(ds, codec, (owner, ids) -> Mono.just(ids.stream().filter(archived::contains).collect(java.util.stream.Collectors.toSet())));
     }

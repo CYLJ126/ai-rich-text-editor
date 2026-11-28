@@ -16,7 +16,7 @@ public class ToolChatBudgetMigrationTest {
 
     @Test
     public void incrementalDdlMatchesBaselineAndDoesNotInventFundsForExistingRuns() throws Exception {
-        var baseline = new ClassPathResource("arte-ai-new-ddl-mysql.sql");
+        var baseline = new ClassPathResource("arte-ai-ddl-mysql.sql");
         var migration = new ClassPathResource("arte-ai-tool-chat-budget-migration.sql");
         String full = baseline.getContentAsString(StandardCharsets.UTF_8), part = migration.getContentAsString(StandardCharsets.UTF_8);
         assertEquals(schema(full.substring(full.indexOf("-- S4-04"), full.indexOf("-- S5-02"))), schema(part));

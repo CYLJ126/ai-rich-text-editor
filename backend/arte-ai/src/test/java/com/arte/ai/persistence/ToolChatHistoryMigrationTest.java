@@ -15,7 +15,7 @@ public class ToolChatHistoryMigrationTest {
 
     @Test
     public void existingInvocationGateIsPreservedAndNewBaselineEqualsIncrementalDdl() throws Exception {
-        var baseline = new ClassPathResource("arte-ai-new-ddl-mysql.sql");
+        var baseline = new ClassPathResource("arte-ai-ddl-mysql.sql");
         var migration = new ClassPathResource("arte-ai-tool-chat-history-migration.sql");
         String full = baseline.getContentAsString(StandardCharsets.UTF_8), part = migration.getContentAsString(StandardCharsets.UTF_8);
         assertEquals(full.substring(full.indexOf("-- S4-03"), full.indexOf("-- S4-04")).trim(), part.trim());

@@ -1,4 +1,4 @@
--- AI TOOL S1-04 增量：在现有 arte-ai-new-ddl-mysql.sql 基线上显式执行。
+-- AI TOOL S1-04 增量：在现有 arte-ai-ddl-mysql.sql 基线上显式执行。
 -- 仅新增不可变的提供者／Schema／定义版本；未包含发现、发布、绑定、审批或执行表。
 -- 先停写并备份，核对三张目标表不存在后执行；不使用 IF NOT EXISTS 掩盖结构漂移。
 -- arte_ai_lock 复用现有基线，运行时代码不执行 DDL。时间为 UTC Unix 微秒，不代表版本排序。

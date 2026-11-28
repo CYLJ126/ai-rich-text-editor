@@ -112,7 +112,7 @@ public class SearchQualityAcceptanceTest {
         pool.setConnectionTimeout(5000);
         env.f = new SearchSyncFixture(pool, false);
         f = env.f;
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-search-sync-migration.sql")).execute(f.ds);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-search-sync-migration.sql")).execute(f.ds);
         StandardEnvironment deployment = new StandardEnvironment();
         new SpringApplicationJsonEnvironmentPostProcessor().postProcessEnvironment(deployment, new SpringApplication());
         Binder binder = Binder.get(deployment);

@@ -115,7 +115,7 @@ public class ToolManagementHttpTest {
         ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000");
         ddl = ds.getConnection();
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).populate(ddl);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(ddl);
         jdbc = new JdbcTemplate(ds);
         scheduler = Schedulers.newBoundedElastic(6, 64, "tool-http-test");
         var codec = new JacksonExecutionRecordCodec();

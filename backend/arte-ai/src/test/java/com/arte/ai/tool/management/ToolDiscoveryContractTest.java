@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 public class ToolDiscoveryContractTest {
     @Test
     public void baselineAndIncrementalDdlAreIdentical() throws Exception {
-        var baseline = Files.readString(Path.of("scripts/arte-ai-new-ddl-mysql.sql"));
+        var baseline = Files.readString(Path.of("scripts/arte-ai-ddl-mysql.sql"));
         var incremental = Files.readString(Path.of("scripts/arte-ai-tool-management-migration.sql"));
         assertEquals(incremental.substring(incremental.indexOf("create table ")).trim(),
                 baseline.substring(baseline.indexOf("create table arte_ai_tool_discovery_command\n"),

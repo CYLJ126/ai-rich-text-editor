@@ -110,7 +110,7 @@ public class ToolGatewayIntegrationTest {
         var source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000");
         ddl = source.getConnection();
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).populate(ddl);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(ddl);
         jdbc = new JdbcTemplate(source);
         io = Schedulers.newBoundedElastic(6, 64, "tool-gateway-db-test");
         metadata = Schedulers.newBoundedElastic(2, 16, "tool-gateway-metadata-test");

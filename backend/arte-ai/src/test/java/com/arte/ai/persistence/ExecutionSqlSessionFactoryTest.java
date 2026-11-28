@@ -38,7 +38,7 @@ public class ExecutionSqlSessionFactoryTest {
     public void setup() {
         dataSource=new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(dataSource);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(dataSource);
     }
 
     @AfterEach

@@ -481,7 +481,7 @@ public class ToolObservationIntegrationTest {
             assertEquals(before, r.f.jdbc.queryForObject("SELECT snapshot FROM arte_ai_tool_execution_snapshot", String.class));
             assertTrue(r.stats().historicalIncomplete());
             assertEquals(0, r.stats().invocations());
-            var baseline = new ClassPathResource("arte-ai-new-ddl-mysql.sql").getContentAsString(StandardCharsets.UTF_8);
+            var baseline = new ClassPathResource("arte-ai-ddl-mysql.sql").getContentAsString(StandardCharsets.UTF_8);
             var admission = new ClassPathResource("arte-ai-tool-admission-migration.sql").getContentAsString(StandardCharsets.UTF_8);
             var normalizedBaseline = baseline.replaceAll("\\s+", " ");
             for (var line : admission.lines().filter(s -> s.contains("accepted_at") || s.contains("observation")).toList())

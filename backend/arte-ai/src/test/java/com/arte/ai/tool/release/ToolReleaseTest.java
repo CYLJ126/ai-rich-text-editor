@@ -83,7 +83,7 @@ public class ToolReleaseTest {
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
         // H2 的 IN 常量检查保留创建会话；保持 DDL 连接存活，事务操作仍使用其他独立连接。
         ddlConnection = dataSource.getConnection();
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).populate(ddlConnection);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(ddlConnection);
         jdbc = new JdbcTemplate(dataSource);
         jdbc.execute("DROP TABLE arte_ai_tool_release_command");
         jdbc.execute("DROP TABLE arte_ai_tool_release");
@@ -553,7 +553,7 @@ public class ToolReleaseTest {
 
     @Test
     public void baselineAndIncrementalReleaseDdlAreIdentical() throws Exception {
-        var baseline = Files.readString(Path.of("scripts/arte-ai-new-ddl-mysql.sql"));
+        var baseline = Files.readString(Path.of("scripts/arte-ai-ddl-mysql.sql"));
         var incremental = Files.readString(Path.of("scripts/arte-ai-tool-release-migration.sql"));
         assertEquals(incremental.substring(incremental.indexOf("create table ")).trim(),
                 baseline.substring(baseline.indexOf("create table arte_ai_tool_release\n"), baseline.indexOf("-- AI TOOL S1-07")).trim());

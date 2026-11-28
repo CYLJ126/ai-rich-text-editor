@@ -53,7 +53,7 @@ END;
     IF
 DATABASE() IS NULL OR @arte_reset_expected_database IS NULL
        OR BINARY DATABASE() <> BINARY @arte_reset_expected_database
-       OR COALESCE(@arte_reset_confirmation, '') <> 'RESET_NEW_AI_ALL_TENANTS' THEN
+       OR COALESCE(@arte_reset_confirmation, '') <> 'RESET_AI_ALL_TENANTS' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Select and explicitly confirm the target database';
 END IF;
     IF

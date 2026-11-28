@@ -486,7 +486,7 @@ public class ToolApprovalIntegrationTest {
 
     @Test
     public void baselineAndIncrementalApprovalDdlMatch() throws Exception {
-        String full = new ClassPathResource("arte-ai-new-ddl-mysql.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        String full = new ClassPathResource("arte-ai-ddl-mysql.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         String incremental = new ClassPathResource("arte-ai-tool-approval-migration.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         int start = full.indexOf("create table arte_ai_tool_approval"), end = full.indexOf(';', start) + 1;
         assertEquals(incremental.substring(incremental.indexOf("create table ")).trim(), full.substring(start, end).trim());

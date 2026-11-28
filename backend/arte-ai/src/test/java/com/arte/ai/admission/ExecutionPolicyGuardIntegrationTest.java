@@ -74,7 +74,7 @@ public class ExecutionPolicyGuardIntegrationTest {
     public void setup() {
         source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(source);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(source);
         jdbc = new JdbcTemplate(source);
         scheduler = Schedulers.newBoundedElastic(4, 128, "policy-guard-test");
         f = new AdmissionFixture(source, scheduler);

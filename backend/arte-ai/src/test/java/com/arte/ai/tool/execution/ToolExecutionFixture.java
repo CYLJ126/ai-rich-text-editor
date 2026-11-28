@@ -203,7 +203,7 @@ final class ToolExecutionFixture implements AutoCloseable {
         this.limits = limits;
         source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000");
         ddl = source.getConnection();
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).populate(ddl);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(ddl);
         jdbc = new JdbcTemplate(source);
         jdbc.execute("DROP TABLE arte_ai_tool_execution_snapshot");
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-tool-admission-migration.sql")).populate(ddl);

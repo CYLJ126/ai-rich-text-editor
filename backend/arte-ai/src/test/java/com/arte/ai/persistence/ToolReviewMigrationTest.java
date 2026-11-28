@@ -22,7 +22,7 @@ public class ToolReviewMigrationTest {
 
     @Test
     public void incrementalSchemaMatchesBaselineAndPreservesOriginalTables() throws Exception {
-        var baseline = new ClassPathResource("arte-ai-new-ddl-mysql.sql");
+        var baseline = new ClassPathResource("arte-ai-ddl-mysql.sql");
         var migration = new ClassPathResource("arte-ai-tool-review-migration.sql");
         String full = baseline.getContentAsString(StandardCharsets.UTF_8), part = migration.getContentAsString(StandardCharsets.UTF_8);
         assertEquals(full.substring(full.indexOf("-- S3-05"), full.indexOf("-- S4-02")).trim(), part.trim());

@@ -75,7 +75,7 @@ public class AdmissionIntegrationTest {
     public void setup() {
         dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(dataSource);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(dataSource);
         jdbc = new JdbcTemplate(dataSource);
         scheduler = Schedulers.newBoundedElastic(8, 256, "admission-test");
         first = new AdmissionFixture(dataSource, scheduler);

@@ -1,5 +1,5 @@
 -- 第 1～3 步新增的持久化表；已有数据库只需显式执行本增量脚本。
--- 与 arte-ai-new-ddl-mysql.sql 中的三张新增表一致，不在应用启动时执行。
+-- 与 arte-ai-ddl-mysql.sql 中的三张新增表一致，不在应用启动时执行。
 
 create table arte_ai_conversation_creation
 (

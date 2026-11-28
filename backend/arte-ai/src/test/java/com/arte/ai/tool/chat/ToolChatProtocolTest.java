@@ -447,7 +447,7 @@ public class ToolChatProtocolTest {
             }
             jdbc = new JdbcTemplate(source);
             try {
-                new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(source);
+                new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(source);
                 seed();
             } catch (RuntimeException | Error failure) {
                 cleanup.run();

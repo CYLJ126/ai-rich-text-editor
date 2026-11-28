@@ -90,7 +90,7 @@ public class ToolBindingStoreTest {
         ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
         ddl = ds.getConnection();
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).populate(ddl);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(ddl);
         jdbc = new JdbcTemplate(ds);
         for (String table : List.of("command", "resolution", "revision"))
             jdbc.execute("DROP TABLE arte_ai_tool_binding_" + table);
@@ -613,7 +613,7 @@ public class ToolBindingStoreTest {
 
     @Test
     public void baselineAndIncrementalBindingDdlAreIdentical() throws Exception {
-        var baseline = Files.readString(Path.of("scripts/arte-ai-new-ddl-mysql.sql"));
+        var baseline = Files.readString(Path.of("scripts/arte-ai-ddl-mysql.sql"));
         var incremental = Files.readString(Path.of("scripts/arte-ai-tool-binding-migration.sql"));
         assertEquals(incremental.substring(incremental.indexOf("create table ")).trim(), baseline.substring(baseline.indexOf("create table arte_ai_tool_binding\n"), baseline.indexOf("-- AI TOOL S1-08")).trim());
     }

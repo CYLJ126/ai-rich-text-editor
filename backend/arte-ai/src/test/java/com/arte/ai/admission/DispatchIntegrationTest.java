@@ -153,7 +153,7 @@ public class DispatchIntegrationTest {
                         mysqlUrl.replaceFirst("/mysql(?=\\?|$)", "/" + database), "root", password);
             }
             try {
-                new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(dataSource);
+                new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(dataSource);
             } catch (RuntimeException exception) {
                 cleanupDatabase.run();
                 throw exception;

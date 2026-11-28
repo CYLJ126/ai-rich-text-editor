@@ -63,7 +63,7 @@ public class MybatisExecutionPersistenceTest {
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
         codec = new JacksonExecutionRecordCodec();
         scheduler = Schedulers.newBoundedElastic(12, 256, "ai-mybatis-test");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(dataSource);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(dataSource);
         first = new MybatisExecutionPersistence(dataSource, codec, scheduler);
         second = new MybatisExecutionPersistence(dataSource, codec, scheduler);
         jdbc = new JdbcTemplate(dataSource);
@@ -352,7 +352,7 @@ public class MybatisExecutionPersistenceTest {
         for (String table : List.of("arte_ai_conversation_message_fact", "arte_ai_conversation_metadata_command",
                 "arte_ai_conversation_metadata"))
             jdbc.execute("DROP TABLE " + table);
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-conversation-metadata-migration.sql")).execute(dataSource);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-conversation-metadata-migration.sql")).execute(dataSource);
         assertEquals(original, second.findConversation(OWNER, "legacy").block());
         assertNull(second.conversationMetadata(OWNER, "legacy").block());
     }
@@ -698,7 +698,7 @@ public class MybatisExecutionPersistenceTest {
         var facts = jdbc.queryForList("SELECT * FROM arte_ai_settlement");
         // 模拟当前部署的旧列名，再用真实增量脚本迁移隔离数据库。
         jdbc.execute("ALTER TABLE arte_ai_settlement RENAME COLUMN workspace_snapshot TO snapshot");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-settlement-snapshot-migration.sql")).execute(dataSource);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-settlement-snapshot-migration.sql")).execute(dataSource);
         assertEquals(facts, jdbc.queryForList("SELECT * FROM arte_ai_settlement"));
         assertEquals(REPLAYED, second.settle(pending).block().code());
         assertEquals(money("80"), first.account(OWNER, "budget").block().held());

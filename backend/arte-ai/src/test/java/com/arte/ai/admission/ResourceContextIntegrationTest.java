@@ -96,7 +96,7 @@ public class ResourceContextIntegrationTest {
     public void setup() {
         db = new JdbcDataSource();
         db.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(db);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(db);
         scheduler = Schedulers.newBoundedElastic(4, 64, "source-test");
         jdbc = new JdbcTemplate(db);
         fixture = new AdmissionFixture(db, scheduler);

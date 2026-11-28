@@ -215,7 +215,7 @@ INSERT INTO arte_rbac_menu
 (menu_code, menu_name, icon, menu_url, father_id, order_id, status, description,
  show_flag, row_version, create_by, create_time, update_by, update_time)
 SELECT 'ChatNew',
-       'AI 聊天（新版）',
+       'AI 聊天',
        'robot',
        '/AI/ChatNew',
        NULL,

@@ -22,7 +22,7 @@ public class ToolOutcomeMigrationTest {
 
     @Test
     public void incrementalDdlMatchesBaselineAndUpgradesAnExistingDatabase() throws Exception {
-        var baseline = new ClassPathResource("arte-ai-new-ddl-mysql.sql");
+        var baseline = new ClassPathResource("arte-ai-ddl-mysql.sql");
         var migration = new ClassPathResource("arte-ai-tool-outcome-migration.sql");
         String full = baseline.getContentAsString(StandardCharsets.UTF_8), incremental = migration.getContentAsString(StandardCharsets.UTF_8);
         assertEquals(full.substring(full.indexOf("create table arte_ai_tool_outcome_check"), full.indexOf("-- S3-05")).trim(), incremental.substring(incremental.indexOf("create table arte_ai_tool_outcome_check")).trim());

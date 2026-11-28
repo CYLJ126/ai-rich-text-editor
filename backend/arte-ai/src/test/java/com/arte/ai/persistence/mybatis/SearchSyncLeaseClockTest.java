@@ -43,8 +43,8 @@ public class SearchSyncLeaseClockTest {
     public void setup() {
         var raw = new JdbcDataSource();
         raw.setURL("jdbc:h2:mem:lease-clock-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
-        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql"),
-                new ClassPathResource("arte-ai-new-search-sync-migration.sql")).execute(raw);
+        new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql"),
+                new ClassPathResource("arte-ai-search-sync-migration.sql")).execute(raw);
         jdbc = new JdbcTemplate(raw);
         dataSource = new ClockDataSource(raw);
         var nanos = new AtomicLong();
