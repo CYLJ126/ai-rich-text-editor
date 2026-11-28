@@ -1,0 +1,15 @@
+.configuration-state-toggle.ant-btn {
+  height: auto;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 0;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 22px;
+  box-shadow: none;
+}
+
+.configuration-state-toggle.ant-btn.is-enabled:not(:disabled) {
+  color: var(--ant-color-success-text);
+  background: var(--ant-color-success-bg);
+}
