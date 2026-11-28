@@ -1,15 +1,11 @@
 package com.arte.app.platform.persistence.entity;
 
 import com.arte.app.pojo.platform.PlatformCommandDto;
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 
 /** Test mapping for JDBC command receipt comparisons. */
-@TableName(value = "arte_platform_command", autoResultMap = true)
+
 public class PlatformCommandFixtureRow extends PlatformCommandDto {
 
-    @TableId(value = "operation_id", type = IdType.INPUT)
     private String operationId;
 
     @Override

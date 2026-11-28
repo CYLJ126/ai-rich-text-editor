@@ -3,8 +3,6 @@ package com.arte.app.service.platform;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
-import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.nio.charset.StandardCharsets;
@@ -24,7 +22,9 @@ import java.util.function.Supplier;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 16:28 ✾
  */
-abstract class PlatformStoreSupport<M extends BaseMapper<D>, D> extends ServiceImpl<M, D> {
+abstract class PlatformStoreSupport<M, D> {
+
+    protected final M baseMapper;
 
     protected final JdbcTransactionRunner tx;
 

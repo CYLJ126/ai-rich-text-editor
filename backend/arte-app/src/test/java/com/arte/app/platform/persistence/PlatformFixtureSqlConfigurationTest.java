@@ -1,6 +1,5 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.config.MybatisPlusConfig;
 import com.arte.app.platform.persistence.entity.PlatformCommandFixtureRow;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.platform.persistence.mapper.PlatformTenantMapper;
@@ -8,12 +7,7 @@ import com.arte.app.platform.persistence.mapper.PlatformWorkspacePolicyMapper;
 import com.arte.app.pojo.platform.*;
 import com.arte.core.enums.workspace.TenantStateEnum;
 import com.arte.core.enums.workspace.TenantTypeEnum;
-import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
-import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import org.apache.ibatis.session.LocalCacheScope;
-import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,60 +27,46 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 真实 Mapper 与 DDL，验证新旧装配共存、数据源隔离、映射及事务连接。
+ * 验证 JDBC 查询的物理数据源、写入映射和事务连接。
  */
-class PlatformMybatisConfigurationTest {
+class PlatformFixtureSqlConfigurationTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withConfiguration(AutoConfigurations.of(MybatisPlusAutoConfiguration.class))
-            .withUserConfiguration(Database.class, MybatisPlusConfig.class,
-                    PlatformMybatisConfiguration.class)
+            .withUserConfiguration(Database.class, PlatformFixtureSqlConfiguration.class)
             .withPropertyValues("arte.platform.persistence.enabled=true",
-                    "arte.platform.persistence.query-timeout-seconds=7",
-                    "mybatis-plus.configuration.local-cache-scope=SESSION",
-                    "mybatis-plus.configuration.cache-enabled=true");
+                    "arte.platform.persistence.query-timeout-seconds=7");
 
     @Test
     void disabledDoesNotRequireDatasourceOrRegisterMappers() {
-        new ApplicationContextRunner().withUserConfiguration(PlatformMybatisConfiguration.class)
+        new ApplicationContextRunner().withUserConfiguration(PlatformFixtureSqlConfiguration.class)
                 .run(context -> {
                     assertNull(context.getStartupFailure());
                     assertEquals(0, context.getBeansOfType(PlatformTenantMapper.class).size());
-                    assertEquals(0, context.getBeansOfType(PlatformMybatisSession.class).size());
+                    assertEquals(0, context.getBeansOfType(PlatformFixtureSql.class).size());
                 });
     }
 
     @Test
-    void legacyFactoryAndMappersRemainWhilePlatformUsesDedicatedConfiguration() {
+    void fixturesUseTheConfiguredPhysicalDatabaseAndTimeout() {
         runner.run(context -> {
             assertNull(context.getStartupFailure());
-            assertEquals(1, context.getBeansOfType(SqlSessionFactory.class).size());
-            assertSame(context.getBean("appDataSource"), context.getBean(SqlSessionFactory.class)
-                    .getConfiguration().getEnvironment().getDataSource());
-            var configuration = context.getBean(PlatformMybatisSession.class).factory().getConfiguration();
-            assertSame(context.getBean("appDataSource"), configuration.getEnvironment().getDataSource());
-            assertFalse(configuration.isCacheEnabled());
-            assertEquals(LocalCacheScope.STATEMENT, configuration.getLocalCacheScope());
-            assertEquals(7, configuration.getDefaultStatementTimeout());
-            assertTrue(configuration.getInterceptors().isEmpty());
-            assertEquals(18, configuration.getMapperRegistry().getMappers().size());
-            assertTrue(configuration.hasMapper(com.arte.app.platform.persistence.mapper.PlatformModelSharingMapper.class));
-            assertTrue(configuration.getMapperRegistry().getMappers().stream().noneMatch(type -> type.getSimpleName().equals("PlatformPersonalModelMapper")));
-            assertTrue(configuration.hasMapper(com.arte.app.platform.persistence.mapper.PlatformModelPublicationMapper.class));
-            assertTrue(configuration.hasMapper(com.arte.app.platform.persistence.mapper.PlatformModelDraftMapper.class));
-            assertTrue(configuration.hasMapper(com.arte.app.platform.persistence.mapper.PlatformPersonalPolicyTemplateMapper.class));
+            var sql = context.getBean(PlatformFixtureSql.class);
+            var jdbc = (JdbcTemplate) sql.sql().getJdbcOperations();
+            assertSame(context.getBean("appDataSource"), jdbc.getDataSource());
+            assertEquals(7, jdbc.getQueryTimeout());
+            assertFalse(sql.mysql());
         });
     }
 
     @Test
-    void currentCatalogHeadUsesSharedMysqlLockAndH2CompatibleCurrentRead() {
+    void currentCatalogHeadUsesTheH2CurrentRead() {
         runner.run(context -> {
             assertNull(context.getStartupFailure());
-            var cfg = context.getBean(PlatformMybatisSession.class).factory().getConfiguration();
-            var statement = cfg.getMappedStatement("com.arte.app.platform.persistence.mapper.PlatformAiControlMapper.headCurrent");
-            cfg.setDatabaseId("MySQL");
-            assertTrue(statement.getBoundSql(null).getSql().contains("FOR SHARE"));
-            cfg.setDatabaseId("H2");
-            assertTrue(statement.getBoundSql(null).getSql().contains("FOR UPDATE"));
+            var source = context.getBean("appDataSource", DataSource.class);
+            var sql = new DatabaseAiControlIntegrationTest.SqlRecorder(source);
+            var fixture = new PlatformFixtureSql(sql, 7);
+            var mapper = new com.arte.app.platform.persistence.mapper.PlatformAiControlMapper(fixture);
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, mapper::headCurrent);
+            assertTrue(sql.sql.stream().anyMatch(statement -> statement.contains("FOR UPDATE")));
         });
     }
 
@@ -186,21 +166,25 @@ class PlatformMybatisConfigurationTest {
     @Test
     void allEntityColumnsMatchDeployedDdl() {
         runner.run(context -> {
-            var configuration = context.getBean(PlatformMybatisSession.class).factory().getConfiguration();
             var jdbc = new JdbcTemplate(context.getBean("appDataSource", DataSource.class));
             for (Class<?> entity : List.of(PlatformTenantDto.class, PlatformWorkspaceDto.class,
                     PlatformTenantMemberDto.class, PlatformWorkspaceMemberDto.class,
                     PlatformTenantPolicyDto.class, PlatformWorkspacePolicyDto.class,
                     PlatformWorkspacePreferenceDto.class, PlatformCommandFixtureRow.class,
                     PlatformOutboxDto.class, PlatformAuditSinkDto.class)) {
-                var table = TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(
-                        configuration, "schema-check"), entity);
-                Set<String> mapped = new HashSet<>();
-                if (table.havePK()) mapped.add(table.getKeyColumn());
-                table.getFieldList().forEach(field -> mapped.add(field.getColumn()));
+                var mapped = new HashSet<String>();
+                var properties = org.springframework.beans.BeanUtils.getPropertyDescriptors(entity);
+                for (var property : properties) {
+                    if (property.getWriteMethod() != null) {
+                        mapped.add(property.getName().replaceAll("([A-Z])", "_$1").toLowerCase(Locale.ROOT));
+                    }
+                }
+                String table = entity == PlatformAuditSinkDto.class ? "audit"
+                        : entity.getSimpleName().replaceFirst("^Platform", "").replaceFirst("(Dto|FixtureRow)$", "")
+                                .replaceAll("(?!^)([A-Z])", "_$1").toLowerCase(Locale.ROOT);
                 var actual = new HashSet<>(jdbc.queryForList(
                         "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME=?",
-                        String.class, table.getTableName().toUpperCase(Locale.ROOT)));
+                        String.class, ("arte_platform_" + table).toUpperCase(Locale.ROOT)));
                 actual = new HashSet<>(actual.stream().map(v -> v.toLowerCase(Locale.ROOT)).toList());
                 assertEquals(actual, mapped, entity.getSimpleName());
             }

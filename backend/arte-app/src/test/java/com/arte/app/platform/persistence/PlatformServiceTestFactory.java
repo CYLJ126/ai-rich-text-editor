@@ -44,8 +44,8 @@ import static org.mockito.Mockito.when;
  * @since 2026/10/10 16:28 ✾
  */
 final class PlatformServiceTestFactory {
-    private final PlatformMybatisConfiguration config = new PlatformMybatisConfiguration();
-    private final PlatformMybatisSession session;
+    private final PlatformFixtureSqlConfiguration config = new PlatformFixtureSqlConfiguration();
+    private final PlatformFixtureSql session;
     private final JdbcTransactionRunner tx;
     private final PlatformJson json;
     private final WorkspaceCursorStore cursors;
@@ -169,7 +169,7 @@ final class PlatformServiceTestFactory {
         this.cursors = cursors;
         var properties = new PlatformPersistenceProperties(true, 1, 1, 5, 15, 0,
                 null, null, null, null, null, false);
-        this.session = config.platformMapperSession(source, properties);
+        this.session = config.platformFixtureSql(source, properties);
     }
 
     ModelAclScopeStoreServiceImpl aclScopes() {

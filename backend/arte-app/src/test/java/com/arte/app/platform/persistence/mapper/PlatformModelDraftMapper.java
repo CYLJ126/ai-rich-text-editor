@@ -1,33 +1,95 @@
 package com.arte.app.platform.persistence.mapper;
+import com.arte.app.platform.persistence.PlatformFixtureSql;
+import org.springframework.dao.support.DataAccessUtils;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-import org.apache.ibatis.annotations.Param;
+/** JDBC queries used by the platform transaction tests. */
+public class PlatformModelDraftMapper {
+    private final PlatformFixtureSql queries;
 
-/**
- * Explicit SQL on appDataSource; payloads containing encrypted keys never leave this adapter.
- *
- * @author CYLJ126 ≧◔◡◔≦
- * @since 2026/10/31 15:55 ✾
- */
-public interface PlatformModelDraftMapper {
-
-    record Row(long version, String payload) {
+    public PlatformModelDraftMapper(PlatformFixtureSql queries) {
+        this.queries = queries;
     }
 
-    Row draft(@Param("key") String key);
+    public record Row(long version, String payload) {
+    }
 
-    int insertDraft(@Param("key") String key, @Param("version") long version, @Param("payload") String payload);
+    public Row draft(String key) {
+        var args = new MapSqlParameterSource();
+        args.addValue("key", queries.value(key));
+        String statement = "SELECT version,payload FROM arte_ai_model_draft WHERE resource_key=:key FOR UPDATE";
+        return DataAccessUtils.singleResult(queries.sql().query(statement, args, new org.springframework.jdbc.core.DataClassRowMapper<>(Row.class)));
+    }
 
-    int replaceDraft(@Param("key") String key, @Param("expected") long expected, @Param("version") long version, @Param("payload") String payload);
+    public int insertDraft(String key, long version, String payload) {
+        var args = new MapSqlParameterSource();
+        args.addValue("key", queries.value(key));
+        args.addValue("version", queries.value(version));
+        args.addValue("payload", queries.value(payload));
+        String statement = "INSERT INTO arte_ai_model_draft(resource_key,version,payload) VALUES(:key,:version,:payload)";
+        return queries.sql().update(statement, args);
+    }
 
-    Row credential(@Param("key") String key);
+    public int replaceDraft(String key, long expected, long version, String payload) {
+        var args = new MapSqlParameterSource();
+        args.addValue("version", queries.value(version));
+        args.addValue("payload", queries.value(payload));
+        args.addValue("key", queries.value(key));
+        args.addValue("expected", queries.value(expected));
+        String statement = "UPDATE arte_ai_model_draft SET version=:version,payload=:payload WHERE resource_key=:key AND version=:expected";
+        return queries.sql().update(statement, args);
+    }
 
-    int insertCredential(@Param("key") String key, @Param("version") long version, @Param("payload") String payload);
+    public Row credential(String key) {
+        var args = new MapSqlParameterSource();
+        args.addValue("key", queries.value(key));
+        String statement = "SELECT version,payload FROM arte_ai_model_credential WHERE resource_key=:key FOR UPDATE";
+        return DataAccessUtils.singleResult(queries.sql().query(statement, args, new org.springframework.jdbc.core.DataClassRowMapper<>(Row.class)));
+    }
 
-    int replaceCredential(@Param("key") String key, @Param("expected") long expected, @Param("version") long version, @Param("payload") String payload);
+    public int insertCredential(String key, long version, String payload) {
+        var args = new MapSqlParameterSource();
+        args.addValue("key", queries.value(key));
+        args.addValue("version", queries.value(version));
+        args.addValue("payload", queries.value(payload));
+        String statement = "INSERT INTO arte_ai_model_credential(resource_key,version,payload) VALUES(:key,:version,:payload)";
+        return queries.sql().update(statement, args);
+    }
 
-    Row validation(@Param("id") String id);
+    public int replaceCredential(String key, long expected, long version, String payload) {
+        var args = new MapSqlParameterSource();
+        args.addValue("version", queries.value(version));
+        args.addValue("payload", queries.value(payload));
+        args.addValue("key", queries.value(key));
+        args.addValue("expected", queries.value(expected));
+        String statement = "UPDATE arte_ai_model_credential SET version=:version,payload=:payload WHERE resource_key=:key AND version=:expected";
+        return queries.sql().update(statement, args);
+    }
 
-    int insertValidation(@Param("id") String id, @Param("key") String key, @Param("version") long version, @Param("payload") String payload);
+    public Row validation(String id) {
+        var args = new MapSqlParameterSource();
+        args.addValue("id", queries.value(id));
+        String statement = "SELECT version,payload FROM arte_ai_model_validation WHERE id=:id FOR UPDATE";
+        return DataAccessUtils.singleResult(queries.sql().query(statement, args, new org.springframework.jdbc.core.DataClassRowMapper<>(Row.class)));
+    }
 
-    int replaceValidation(@Param("id") String id, @Param("expected") long expected, @Param("version") long version, @Param("payload") String payload);
+    public int insertValidation(String id, String key, long version, String payload) {
+        var args = new MapSqlParameterSource();
+        args.addValue("id", queries.value(id));
+        args.addValue("key", queries.value(key));
+        args.addValue("version", queries.value(version));
+        args.addValue("payload", queries.value(payload));
+        String statement = "INSERT INTO arte_ai_model_validation(id,resource_key,version,payload) VALUES(:id,:key,:version,:payload)";
+        return queries.sql().update(statement, args);
+    }
+
+    public int replaceValidation(String id, long expected, long version, String payload) {
+        var args = new MapSqlParameterSource();
+        args.addValue("version", queries.value(version));
+        args.addValue("payload", queries.value(payload));
+        args.addValue("id", queries.value(id));
+        args.addValue("expected", queries.value(expected));
+        String statement = "UPDATE arte_ai_model_validation SET version=:version,payload=:payload WHERE id=:id AND version=:expected";
+        return queries.sql().update(statement, args);
+    }
 }

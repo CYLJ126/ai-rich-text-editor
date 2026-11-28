@@ -21,7 +21,7 @@ import javax.sql.DataSource;
  */
 @TestConfiguration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-@Import(PlatformMybatisConfiguration.class)
+@Import(PlatformFixtureSqlConfiguration.class)
 class LegacyPlatformJdbcConfiguration {
     @Bean
     RbacToolPermissionReader.Factory fixtureToolPermissions() {

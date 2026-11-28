@@ -1,6 +1,5 @@
 package com.arte.app.pojo.platform;
 
-import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.ToString;
@@ -17,7 +16,7 @@ import java.io.Serializable;
 @EqualsAndHashCode(callSuper = true)
 @Data
 @ToString(callSuper = true)
-@TableName(value = "arte_platform_audit", autoResultMap = true)
+
 public class PlatformAuditSinkDto extends PlatformAuditSinkPo implements Serializable {
 
     @Serial

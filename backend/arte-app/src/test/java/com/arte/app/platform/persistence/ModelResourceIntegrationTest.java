@@ -107,8 +107,8 @@ class ModelResourceIntegrationTest {
                 stores.facts(), List.of(), WorkspaceBrowseBudget.defaults(), System::nanoTime, stores.grants(), List.of(adapter), List.of(adapter));
         scope = platform.personal().initialize(f.actor, meta("init-model-space")).value().workspace().scope();
         seed = seed("test-model");
-        var cfg = new PlatformMybatisConfiguration();
-        var session = cfg.platformMapperSession(f.source, new PlatformPersistenceProperties(true, 1, 1, 5, 15, 0, null, null, null, null, null, false));
+        var cfg = new PlatformFixtureSqlConfiguration();
+        var session = cfg.platformFixtureSql(f.source, new PlatformPersistenceProperties(true, 1, 1, 5, 15, 0, null, null, null, null, null, false));
         catalog = new PlatformAiControlMapperHandle(cfg.platformAiControlMapper(session));
         publications = new TestModelPublicationSource(seed, f.tx, identity, RbacToolPermissionFixture.reader(f.source));
         models = graph(stores.audit(), publications);
@@ -432,7 +432,7 @@ class ModelResourceIntegrationTest {
     void productionAssemblyHasOneModelProviderAndNoAuthorizationCycle() {
         var runner = PlatformServiceTestFactory.withReactiveWorkspaceDependencies(
                         new org.springframework.boot.test.context.runner.ApplicationContextRunner())
-                .withUserConfiguration(com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformModelResourceConfiguration.class, PlatformMybatisConfiguration.class, ModelProperties.class)
+                .withUserConfiguration(com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformModelResourceConfiguration.class, PlatformFixtureSqlConfiguration.class, ModelProperties.class)
                 .withPropertyValues("arte.ai.enabled=true", "arte.ai.release-ref=release-v1", "arte.platform.identity.enabled=true", "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.source)
                 .withBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> f.tx)

@@ -1,6 +1,5 @@
 package com.arte.app.pojo.platform;
 
-import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -14,7 +13,7 @@ import java.io.Serial;
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
-@TableName(value = "arte_ai_model_version", autoResultMap = true)
+
 public class PlatformModelVersionDto extends PlatformModelVersionPo {
     @Serial
     private static final long serialVersionUID = -3210389437056662700L;

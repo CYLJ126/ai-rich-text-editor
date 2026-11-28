@@ -1,70 +1,259 @@
 package com.arte.app.platform.persistence.mapper;
 
 import com.arte.app.pojo.platform.PlatformAiControlRow;
-import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
+import com.arte.app.platform.persistence.PlatformFixtureSql;
+import org.springframework.dao.support.DataAccessUtils;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/**
- * 与公共治理事务使用同一物理数据源，不注册到旧业务 Mapper 工厂。
- *
- * @author CYLJ126 ≧◔◡◔≦
- * @since 2026/10/13 17:22 ✾
- */
-public interface PlatformAiControlMapper extends PlatformAiControlRows {
+/** JDBC queries used by the platform transaction tests. */
+public class PlatformAiControlMapper implements PlatformAiControlRows {
+    private final PlatformFixtureSql queries;
 
-    int insertRevision(@Param("version") long version, @Param("payload") String payload, @Param("actor") String actor);
+    public PlatformAiControlMapper(PlatformFixtureSql queries) {
+        this.queries = queries;
+    }
 
-    int insertRules(@Param("row") PlatformAiControlRow row);
+    public int insertRevision(long version, String payload, String actor) {
+        var args = new MapSqlParameterSource();
+        args.addValue("version", queries.value(version));
+        args.addValue("payload", queries.value(payload));
+        args.addValue("actor", queries.value(actor));
+        String statement = """
+                INSERT INTO arte_ai_control_revision(version,payload,published_by,published_at)
+                VALUES(:version,:payload,:actor,CURRENT_TIMESTAMP(6))
+                """;
+        return queries.sql().update(statement, args);
+    }
 
-    int insertWorkspace(@Param("row") PlatformAiControlRow row);
+    public int insertRules(PlatformAiControlRow row) {
+        var args = new MapSqlParameterSource();
+        args.addValue("row_tenantId", queries.value(row.getTenantId()));
+        args.addValue("row_workspaceId", queries.value(row.getWorkspaceId()));
+        args.addValue("row_payload", queries.value(row.getPayload()));
+        args.addValue("row_version", queries.value(row.getVersion()));
+        String statement = """
+                INSERT INTO arte_ai_workspace_budget_rule(tenant_id,workspace_id,payload,version)
+                VALUES(:row_tenantId,:row_workspaceId,:row_payload,:row_version)
+                """;
+        return queries.sql().update(statement, args);
+    }
 
-    int insertBudget(@Param("row") PlatformAiControlRow row);
+    public int insertWorkspace(PlatformAiControlRow row) {
+        var args = new MapSqlParameterSource();
+        args.addValue("row_tenantId", queries.value(row.getTenantId()));
+        args.addValue("row_workspaceId", queries.value(row.getWorkspaceId()));
+        args.addValue("row_payload", queries.value(row.getPayload()));
+        args.addValue("row_version", queries.value(row.getVersion()));
+        String statement = """
+                INSERT INTO arte_ai_workspace_configuration(tenant_id,workspace_id,payload,version)
+                VALUES(:row_tenantId,:row_workspaceId,:row_payload,:row_version)
+                """;
+        return queries.sql().update(statement, args);
+    }
 
-    int insertAccount(@Param("key") String key, @Param("owner") String owner, @Param("payload") String payload);
+    public int insertBudget(PlatformAiControlRow row) {
+        var args = new MapSqlParameterSource();
+        args.addValue("row_budgetRef", queries.value(row.getBudgetRef()));
+        args.addValue("row_tenantId", queries.value(row.getTenantId()));
+        args.addValue("row_workspaceId", queries.value(row.getWorkspaceId()));
+        args.addValue("row_subjectId", queries.value(row.getSubjectId()));
+        args.addValue("row_payload", queries.value(row.getPayload()));
+        args.addValue("row_version", queries.value(row.getVersion()));
+        String statement = """
+                INSERT INTO arte_ai_budget_definition(budget_ref,tenant_id,workspace_id,subject_id,payload,version)
+                VALUES(:row_budgetRef,:row_tenantId,:row_workspaceId,:row_subjectId,:row_payload,:row_version)
+                """;
+        return queries.sql().update(statement, args);
+    }
 
-    int replaceAccount(@Param("key") String key, @Param("owner") String owner, @Param("payload") String payload);
+    public int insertAccount(String key, String owner, String payload) {
+        var args = new MapSqlParameterSource();
+        args.addValue("key", queries.value(key));
+        args.addValue("owner", queries.value(owner));
+        args.addValue("payload", queries.value(payload));
+        String statement = "INSERT INTO arte_ai_account(id_key,owner_key,workspace_snapshot) VALUES(:key,:owner,:payload)";
+        return queries.sql().update(statement, args);
+    }
 
-    int replaceBudget(@Param("row") PlatformAiControlRow row, @Param("expected") long expected);
+    public int replaceAccount(String key, String owner, String payload) {
+        var args = new MapSqlParameterSource();
+        args.addValue("payload", queries.value(payload));
+        args.addValue("key", queries.value(key));
+        args.addValue("owner", queries.value(owner));
+        String statement = "UPDATE arte_ai_account SET workspace_snapshot=:payload WHERE id_key=:key AND owner_key=:owner";
+        return queries.sql().update(statement, args);
+    }
 
-    int replaceWorkspace(@Param("row") PlatformAiControlRow row, @Param("expected") long expected);
+    public int replaceBudget(PlatformAiControlRow row, long expected) {
+        var args = new MapSqlParameterSource();
+        args.addValue("row_payload", queries.value(row.getPayload()));
+        args.addValue("row_version", queries.value(row.getVersion()));
+        args.addValue("row_budgetRef", queries.value(row.getBudgetRef()));
+        args.addValue("expected", queries.value(expected));
+        String statement = """
+                UPDATE arte_ai_budget_definition SET payload=:row_payload,version=:row_version WHERE budget_ref=:row_budgetRef
+                AND version=:expected
+                """;
+        return queries.sql().update(statement, args);
+    }
 
-    int replaceRules(@Param("row") PlatformAiControlRow row, @Param("expected") long expected);
+    public int replaceWorkspace(PlatformAiControlRow row, long expected) {
+        var args = new MapSqlParameterSource();
+        args.addValue("row_payload", queries.value(row.getPayload()));
+        args.addValue("row_version", queries.value(row.getVersion()));
+        args.addValue("row_tenantId", queries.value(row.getTenantId()));
+        args.addValue("row_workspaceId", queries.value(row.getWorkspaceId()));
+        args.addValue("expected", queries.value(expected));
+        String statement = """
+                UPDATE arte_ai_workspace_configuration SET payload=:row_payload,version=:row_version WHERE
+                tenant_id=:row_tenantId AND workspace_id=:row_workspaceId AND version=:expected
+                """;
+        return queries.sql().update(statement, args);
+    }
 
-    Long head(@Param("lock") boolean lock);
+    public int replaceRules(PlatformAiControlRow row, long expected) {
+        var args = new MapSqlParameterSource();
+        args.addValue("row_payload", queries.value(row.getPayload()));
+        args.addValue("row_version", queries.value(row.getVersion()));
+        args.addValue("row_tenantId", queries.value(row.getTenantId()));
+        args.addValue("row_workspaceId", queries.value(row.getWorkspaceId()));
+        args.addValue("expected", queries.value(expected));
+        String statement = """
+                UPDATE arte_ai_workspace_budget_rule SET payload=:row_payload,version=:row_version WHERE tenant_id=:row_tenantId
+                AND workspace_id=:row_workspaceId AND version=:expected
+                """;
+        return queries.sql().update(statement, args);
+    }
 
-    PlatformAiControlRow modelEgress(@Param("lock") boolean lock);
+    public Long head(boolean lock) {
+        var args = new MapSqlParameterSource();
+        var statement = new StringBuilder("SELECT version FROM arte_ai_control_head WHERE id=1");
+        if (lock) {
+            statement.append(" FOR UPDATE");
+        }
+        return DataAccessUtils.singleResult(queries.sql().query(statement.toString(), args, queries.scalar(Long.class)));
+    }
 
-    int replaceModelEgress(@Param("expected") long expected, @Param("version") long version, @Param("payload") String payload);
+    public PlatformAiControlRow modelEgress(boolean lock) {
+        var args = new MapSqlParameterSource();
+        var statement = new StringBuilder("SELECT version,payload FROM arte_ai_model_egress_policy WHERE id=1");
+        if (lock) {
+            statement.append(" FOR UPDATE");
+        }
+        return DataAccessUtils.singleResult(queries.sql().query(statement.toString(), args, queries.rows(PlatformAiControlRow.class)));
+    }
 
-    /**
-     * 当前读发布版本，MySQL 使用共享锁避免不同主体的复核互相排斥。
-     */
-    Long headCurrent();
+    public int replaceModelEgress(long expected, long version, String payload) {
+        var args = new MapSqlParameterSource();
+        args.addValue("version", queries.value(version));
+        args.addValue("payload", queries.value(payload));
+        args.addValue("expected", queries.value(expected));
+        String statement = "UPDATE arte_ai_model_egress_policy SET version=:version,payload=:payload WHERE id=1 AND version=:expected";
+        return queries.sql().update(statement, args);
+    }
 
-    String revision(@Param("version") long version);
+    public Long headCurrent() {
+        var args = new MapSqlParameterSource();
+        var statement = new StringBuilder("SELECT version FROM arte_ai_control_head WHERE id=1");
+        if (queries.mysql()) {
+            statement.append(" FOR SHARE");
+        }
+        if (!queries.mysql()) {
+            statement.append(" FOR UPDATE");
+        }
+        return DataAccessUtils.singleResult(queries.sql().query(statement.toString(), args, queries.scalar(Long.class)));
+    }
 
-    int advance(@Param("expected") long expected, @Param("version") long version);
+    public String revision(long version) {
+        var args = new MapSqlParameterSource();
+        args.addValue("version", queries.value(version));
+        String statement = "SELECT payload FROM arte_ai_control_revision WHERE version=:version";
+        return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.scalar(String.class)));
+    }
 
-    PlatformAiControlRow workspace(@Param("tenant") String tenant, @Param("workspace") String workspace);
+    public int advance(long expected, long version) {
+        var args = new MapSqlParameterSource();
+        args.addValue("version", queries.value(version));
+        args.addValue("expected", queries.value(expected));
+        String statement = "UPDATE arte_ai_control_head SET version=:version WHERE id=1 AND version=:expected";
+        return queries.sql().update(statement, args);
+    }
 
-    PlatformAiControlRow workspaceRead(@Param("tenant") String tenant, @Param("workspace") String workspace);
+    public PlatformAiControlRow workspace(String tenant, String workspace) {
+        var args = new MapSqlParameterSource();
+        args.addValue("tenant", queries.value(tenant));
+        args.addValue("workspace", queries.value(workspace));
+        String statement = "SELECT * FROM arte_ai_workspace_configuration WHERE tenant_id=:tenant AND workspace_id=:workspace FOR UPDATE";
+        return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.rows(PlatformAiControlRow.class)));
+    }
 
-    /**
-     * 独立预算规则按范围锁定，与模型启用共享公共空间治理门控。
-     */
-    PlatformAiControlRow rules(@Param("tenant") String tenant, @Param("workspace") String workspace, @Param("current") boolean current);
+    public PlatformAiControlRow workspaceRead(String tenant, String workspace) {
+        var args = new MapSqlParameterSource();
+        args.addValue("tenant", queries.value(tenant));
+        args.addValue("workspace", queries.value(workspace));
+        String statement = "SELECT * FROM arte_ai_workspace_configuration WHERE tenant_id=:tenant AND workspace_id=:workspace";
+        return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.rows(PlatformAiControlRow.class)));
+    }
 
-    /**
-     * 启动时校验安装表存在；不执行 DDL。
-     */
-    int rulesSafety();
+    public PlatformAiControlRow rules(String tenant, String workspace, boolean current) {
+        var args = new MapSqlParameterSource();
+        args.addValue("tenant", queries.value(tenant));
+        args.addValue("workspace", queries.value(workspace));
+        var statement = new StringBuilder("SELECT * FROM arte_ai_workspace_budget_rule WHERE tenant_id=:tenant AND workspace_id=:workspace");
+        if (current) {
+            statement.append(" FOR UPDATE");
+        }
+        return DataAccessUtils.singleResult(queries.sql().query(statement.toString(), args, queries.rows(PlatformAiControlRow.class)));
+    }
 
-    List<PlatformAiControlRow> budgetsRead(@Param("tenant") String tenant, @Param("workspace") String workspace, @Param("subject") String subject);
+    public int rulesSafety() {
+        var args = new MapSqlParameterSource();
+        String statement = "SELECT COUNT(*) FROM arte_ai_workspace_budget_rule WHERE 1=0";
+        return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.scalar(Integer.class)));
+    }
 
-    List<PlatformAiControlRow> budgets(@Param("tenant") String tenant, @Param("workspace") String workspace, @Param("subject") String subject);
+    public List<PlatformAiControlRow> budgetsRead(String tenant, String workspace, String subject) {
+        var args = new MapSqlParameterSource();
+        args.addValue("tenant", queries.value(tenant));
+        args.addValue("workspace", queries.value(workspace));
+        args.addValue("subject", queries.value(subject));
+        String statement = """
+                SELECT * FROM arte_ai_budget_definition WHERE tenant_id=:tenant AND workspace_id=:workspace AND
+                subject_id=:subject ORDER BY budget_ref
+                """;
+        return queries.sql().query(statement, args, queries.rows(PlatformAiControlRow.class));
+    }
 
-    List<PlatformAiControlRow> workspaceBudgets(@Param("tenant") String tenant, @Param("workspace") String workspace);
+    public List<PlatformAiControlRow> budgets(String tenant, String workspace, String subject) {
+        var args = new MapSqlParameterSource();
+        args.addValue("tenant", queries.value(tenant));
+        args.addValue("workspace", queries.value(workspace));
+        args.addValue("subject", queries.value(subject));
+        String statement = """
+                SELECT * FROM arte_ai_budget_definition WHERE tenant_id=:tenant AND workspace_id=:workspace AND
+                subject_id=:subject ORDER BY budget_ref FOR UPDATE
+                """;
+        return queries.sql().query(statement, args, queries.rows(PlatformAiControlRow.class));
+    }
 
-    String account(@Param("key") String key, @Param("owner") String owner);
+    public List<PlatformAiControlRow> workspaceBudgets(String tenant, String workspace) {
+        var args = new MapSqlParameterSource();
+        args.addValue("tenant", queries.value(tenant));
+        args.addValue("workspace", queries.value(workspace));
+        String statement = """
+                SELECT * FROM arte_ai_budget_definition WHERE tenant_id=:tenant AND workspace_id=:workspace ORDER BY budget_ref
+                FOR UPDATE
+                """;
+        return queries.sql().query(statement, args, queries.rows(PlatformAiControlRow.class));
+    }
+
+    public String account(String key, String owner) {
+        var args = new MapSqlParameterSource();
+        args.addValue("key", queries.value(key));
+        args.addValue("owner", queries.value(owner));
+        String statement = "SELECT workspace_snapshot FROM arte_ai_account WHERE id_key=:key AND owner_key=:owner FOR UPDATE";
+        return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.scalar(String.class)));
+    }
 }

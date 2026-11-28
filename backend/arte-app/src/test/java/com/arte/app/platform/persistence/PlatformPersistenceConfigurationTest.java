@@ -71,7 +71,7 @@ class PlatformPersistenceConfigurationTest {
                             assertSame(context.getBean("platformTransactionRunner"),
                                     ReflectionTestUtils.getField(context.getBean("auditSinkService"), "tx"));
                             assertSame(context.getBean("platformAuditMapper"),
-                                    context.getBean(AuditSinkServiceImpl.class).getBaseMapper());
+                                    ReflectionTestUtils.getField(context.getBean(AuditSinkServiceImpl.class), "baseMapper"));
                             assertInstanceOf(com.arte.app.service.platform.AuditSinkServiceImpl.class,
                                     context.getBean(com.arte.core.spi.platform.AuditSink.class));
                             assertEquals(

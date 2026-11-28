@@ -52,10 +52,10 @@ class AuditSinkServiceTest {
             }
         }
         tx = new JdbcPublicTransactionRunner(source, new DataSourceTransactionManager(source), 15);
-        var config = new PlatformMybatisConfiguration();
+        var config = new PlatformFixtureSqlConfiguration();
         var properties = new PlatformPersistenceProperties(true, 1, 1, 5, 15, 0,
                 null, null, null, null, null, false);
-        mapper = config.platformAuditMapper(config.platformMapperSession(source, properties));
+        mapper = config.platformAuditMapper(config.platformFixtureSql(source, properties));
         service = new AuditSinkServiceImpl(mapper, tx);
     }
 

@@ -1,6 +1,5 @@
 package com.arte.app.pojo.platform;
 
-import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -14,7 +13,7 @@ import java.io.Serial;
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
-@TableName("arte_ai_model_acl_scope")
+
 public class PlatformModelAclScopeDto extends PlatformModelAclScopePo {
 
     @Serial

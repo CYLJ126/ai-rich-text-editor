@@ -1,8 +1,5 @@
 package com.arte.app.pojo.platform;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
 import java.io.Serial;
@@ -15,7 +12,7 @@ import java.io.Serializable;
  * @since 2026/10/31 12:00 ✾
  */
 @Data
-@TableName("arte_ai_model_acl_scope")
+
 public class PlatformModelAclScopePo implements Serializable {
 
     @Serial
@@ -23,7 +20,7 @@ public class PlatformModelAclScopePo implements Serializable {
     /**
      * 租户与空间的长度前缀摘要；读取时仍核对完整范围。
      */
-    @TableId(type = IdType.INPUT)
+
     private String scopeKey;
     /**
      * 精确迁移租户。

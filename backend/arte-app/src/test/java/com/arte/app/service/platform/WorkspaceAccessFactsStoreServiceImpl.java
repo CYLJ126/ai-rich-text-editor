@@ -7,7 +7,6 @@ import com.arte.app.pojo.platform.PlatformWorkspacePreferenceDto;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.*;
 import com.arte.core.spi.workspace.WorkspaceAccessFactsStore;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -27,8 +26,9 @@ import java.util.function.Function;
 @TestComponent
 @Service("workspaceAccessFactsStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-public class WorkspaceAccessFactsStoreServiceImpl extends ServiceImpl<PlatformWorkspaceMapper, PlatformWorkspaceDto> implements WorkspaceAccessFactsStore {
+public class WorkspaceAccessFactsStoreServiceImpl implements WorkspaceAccessFactsStore {
 
+    private final PlatformWorkspaceMapper baseMapper;
     private final PlatformTenantMapper tenants;
     private final PlatformTenantMemberMapper tenantMembers;
     private final PlatformWorkspaceMemberMapper workspaceMembers;

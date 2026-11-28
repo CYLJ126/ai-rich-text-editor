@@ -1,16 +1,29 @@
 package com.arte.app.platform.persistence.mapper;
 
 import com.arte.app.pojo.platform.PlatformAuditSinkDto;
-import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.arte.app.platform.persistence.PlatformFixtureSql;
+import org.springframework.dao.support.DataAccessUtils;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/**
- * 平台操作审计
- * <p>
- * 记录实际操作者、操作范围及关联命令。
- * 仅由平台专用会话注册，不加入旧 Mapper 扫描；调用方负责完整范围和事务门控。
- *
- * @author CYLJ126 ≧◔◡◔≦
- * @since 2026/10/10 16:28 ✾
- */
-public interface PlatformAuditMapper extends BaseMapper<PlatformAuditSinkDto> {
+/** JDBC queries used by the platform transaction tests. */
+public class PlatformAuditMapper {
+    private final PlatformFixtureSql queries;
+
+    public PlatformAuditMapper(PlatformFixtureSql queries) {
+        this.queries = queries;
+    }
+
+    public int insert(PlatformAuditSinkDto row) {
+        return queries.insert("arte_platform_audit",
+                new String[]{"id", "actor_subject_id", "tenant_id", "workspace_id", "action", "operation_id",
+                "reason", "occurred_sec", "occurred_nano"},
+                new Object[]{row.getId(), row.getActorSubjectId(), row.getTenantId(), row.getWorkspaceId(),
+                row.getAction(), row.getOperationId(), row.getReason(), row.getOccurredSec(),
+                row.getOccurredNano()});
+    }
+
+    public PlatformAuditSinkDto selectById(String id) {
+        return DataAccessUtils.singleResult(queries.sql().query("SELECT * FROM arte_platform_audit WHERE id = :id",
+                new MapSqlParameterSource("id", id), queries.rows(PlatformAuditSinkDto.class)));
+    }
 }

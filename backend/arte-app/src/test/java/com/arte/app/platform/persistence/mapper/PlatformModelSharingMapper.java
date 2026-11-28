@@ -1,32 +1,93 @@
 package com.arte.app.platform.persistence.mapper;
 
 import com.arte.core.pojo.platform.Scope;
-import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
+import com.arte.app.platform.persistence.PlatformFixtureSql;
+import org.springframework.dao.support.DataAccessUtils;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
-/**
- * 租户模型策略和目标空间索引的专用 SQL。
- *
- * @author CYLJ126 ≧◔◡◔≦
- * @since 2026/11/01 19:25 ✾
- */
-public interface PlatformModelSharingMapper {
+/** JDBC queries used by the platform transaction tests. */
+public class PlatformModelSharingMapper {
+    private final PlatformFixtureSql queries;
 
-    record Row(String resourceKey, String tenantId, long version, String payload) {
+    public PlatformModelSharingMapper(PlatformFixtureSql queries) {
+        this.queries = queries;
     }
 
-    Row find(@Param("key") String key, @Param("current") boolean current);
+    public record Row(String resourceKey, String tenantId, long version, String payload) {
+    }
 
-    List<Scope> scopes(@Param("key") String key, @Param("current") boolean current);
+    public Row find(String key, boolean current) {
+        var args = new MapSqlParameterSource();
+        args.addValue("key", queries.value(key));
+        var statement = new StringBuilder("SELECT resource_key,tenant_id,version,payload FROM arte_ai_model_sharing WHERE resource_key=:key");
+        if (current) {
+            statement.append(" FOR UPDATE");
+        }
+        return DataAccessUtils.singleResult(queries.sql().query(statement.toString(), args, new org.springframework.jdbc.core.DataClassRowMapper<>(Row.class)));
+    }
 
-    List<Row> tenantRows(@Param("tenant") String tenant, @Param("current") boolean current);
+    public List<Scope> scopes(String key, boolean current) {
+        var args = new MapSqlParameterSource();
+        args.addValue("key", queries.value(key));
+        var statement = new StringBuilder("SELECT tenant_id,workspace_id FROM arte_ai_model_use_scope WHERE resource_key=:key ORDER BY workspace_id");
+        if (current) {
+            statement.append(" FOR UPDATE");
+        }
+        return queries.sql().query(statement.toString(), args, new org.springframework.jdbc.core.DataClassRowMapper<>(Scope.class));
+    }
 
-    int insert(@Param("row") Row row);
+    public List<Row> tenantRows(String tenant, boolean current) {
+        var args = new MapSqlParameterSource();
+        args.addValue("tenant", queries.value(tenant));
+        var statement = new StringBuilder("SELECT resource_key,tenant_id,version,payload FROM arte_ai_model_sharing WHERE tenant_id=:tenant ORDER BY resource_key LIMIT 257");
+        if (current) {
+            statement.append(" FOR UPDATE");
+        }
+        return queries.sql().query(statement.toString(), args, new org.springframework.jdbc.core.DataClassRowMapper<>(Row.class));
+    }
 
-    int replace(@Param("row") Row row, @Param("expected") long expected);
+    public int insert(Row row) {
+        var args = new MapSqlParameterSource();
+        args.addValue("row_resourceKey", queries.value(row.resourceKey()));
+        args.addValue("row_tenantId", queries.value(row.tenantId()));
+        args.addValue("row_version", queries.value(row.version()));
+        args.addValue("row_payload", queries.value(row.payload()));
+        String statement = """
+                INSERT INTO arte_ai_model_sharing(resource_key,tenant_id,version,payload)
+                VALUES(:row_resourceKey,:row_tenantId,:row_version,:row_payload)
+                """;
+        return queries.sql().update(statement, args);
+    }
 
-    int clearScopes(@Param("key") String key);
+    public int replace(Row row, long expected) {
+        var args = new MapSqlParameterSource();
+        args.addValue("row_version", queries.value(row.version()));
+        args.addValue("row_payload", queries.value(row.payload()));
+        args.addValue("row_resourceKey", queries.value(row.resourceKey()));
+        args.addValue("row_tenantId", queries.value(row.tenantId()));
+        args.addValue("expected", queries.value(expected));
+        String statement = """
+                UPDATE arte_ai_model_sharing SET version=:row_version,payload=:row_payload WHERE resource_key=:row_resourceKey
+                AND tenant_id=:row_tenantId AND version=:expected
+                """;
+        return queries.sql().update(statement, args);
+    }
 
-    int insertScope(@Param("key") String key, @Param("tenant") String tenant, @Param("workspace") String workspace);
+    public int clearScopes(String key) {
+        var args = new MapSqlParameterSource();
+        args.addValue("key", queries.value(key));
+        String statement = "DELETE FROM arte_ai_model_use_scope WHERE resource_key=:key";
+        return queries.sql().update(statement, args);
+    }
+
+    public int insertScope(String key, String tenant, String workspace) {
+        var args = new MapSqlParameterSource();
+        args.addValue("key", queries.value(key));
+        args.addValue("tenant", queries.value(tenant));
+        args.addValue("workspace", queries.value(workspace));
+        String statement = "INSERT INTO arte_ai_model_use_scope(resource_key,tenant_id,workspace_id) VALUES(:key,:tenant,:workspace)";
+        return queries.sql().update(statement, args);
+    }
 }

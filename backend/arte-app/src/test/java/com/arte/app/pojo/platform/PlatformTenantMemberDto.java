@@ -1,6 +1,5 @@
 package com.arte.app.pojo.platform;
 
-import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -12,7 +11,7 @@ import lombok.EqualsAndHashCode;
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
-@TableName(value = "arte_platform_tenant_member", autoResultMap = true)
+
 public class PlatformTenantMemberDto extends PlatformTenantMemberPo {
     @java.io.Serial
     private static final long serialVersionUID = 1L;

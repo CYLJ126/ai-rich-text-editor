@@ -6,7 +6,6 @@ import com.arte.core.pojo.platform.AuditEntry;
 import com.arte.core.spi.platform.AuditSink;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformTimePrecision;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -26,8 +25,9 @@ import java.util.Objects;
 @TestComponent
 @Service("auditSinkService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-public class AuditSinkServiceImpl extends ServiceImpl<PlatformAuditMapper, PlatformAuditSinkDto> implements AuditSink {
+public class AuditSinkServiceImpl implements AuditSink {
 
+    private final PlatformAuditMapper baseMapper;
     private final JdbcTransactionRunner tx;
 
     public AuditSinkServiceImpl(
@@ -42,7 +42,7 @@ public class AuditSinkServiceImpl extends ServiceImpl<PlatformAuditMapper, Platf
         tx.requireActive();
         try {
             PlatformTimePrecision.requireMicros(auditEntry.occurredAt());
-            if (!save(convert(auditEntry))) {
+            if (baseMapper.insert(convert(auditEntry)) != 1) {
                 throw new IllegalStateException("Mandatory audit entry was not persisted");
             }
         } catch (RuntimeException | Error failure) {
