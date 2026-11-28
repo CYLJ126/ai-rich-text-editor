@@ -363,7 +363,7 @@ S2-02 已实现内部本地只读网关：`GatewayCall<ToolInvocation>` → 当�
 | 执行协调           | application/execution                     | 扩展能力分派和 TOOL 完成协调，不重写生成逻辑 |
 | 既有网关与业务端口 | spi/gateway、spi/adapter                  | 实现 ToolGateway、BusinessToolAdapter        |
 | TOOL 存储契约      | spi/persistence                           | 增加专属持久化端口，声明事务及并发语义       |
-| 持久化适配         | persistence                               | 沿用项目现有 MyBatis／编码分层               |
+| 持久化适配         | `arte-app` 的 `platform.ai`                 | R2DBC 事务、查询与快照编码                    |
 | 协议适配           | infrastructure/tool（新增）               | HTTP／MCP、框架 Callback 与供应商私有 DTO    |
 | HTTP 契约          | web/controller、web/request、web/response | 明确白名单 DTO，不绑定内部执行对象           |
 | 配置与装配         | config                                    | 明确依赖、开关、默认值及调度生命周期         |
@@ -2185,7 +2185,7 @@ S5-01 已完成首个受控免费 HTTP 状态查询工具及正式宿主接线�
 | [原子派发准备](backend/arte-ai/src/main/java/com/arte/ai/spi/persistence/DispatchPreparationStore.java)          | S2-01 FREE／CHARGE 计划及原子派发事务契约        |
 | [Outbox 消费端口](backend/arte-ai/src/main/java/com/arte/ai/spi/persistence/ExecutionOutboxStore.java)           | 当前领取参数及租约语义                           |
 | [Turn 值对象](backend/arte-ai/src/main/java/com/arte/ai/pojo/conversation/Turn.java)                             | 类型化候选及 Invocation 兼容投影                 |
-| [执行持久化实现](backend/arte-ai/src/main/java/com/arte/ai/persistence/mybatis/MybatisExecutionPersistence.java) | 当前锁顺序、账本事务及生成专属人工核对           |
+| [工具派发事务](backend/arte-app/src/main/java/com/arte/app/platform/ai/R2dbcToolDispatchPreparation.java)        | 派发准备的锁顺序、预算预留及原子提交              |
 
 ### 16.2 功能参考
 

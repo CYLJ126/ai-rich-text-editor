@@ -958,7 +958,7 @@ handbook.zip
 | 层次 | 主要技术 |
 | --- | --- |
 | 前端 | React 19、TypeScript、Umi Max、Ant Design 6、TipTap 3、Zustand |
-| 后端 | Java 21、Spring Boot、Spring AI、MyBatis-Plus、Spring Security |
+| 后端 | Java 21、Spring Boot、Spring WebFlux、R2DBC、Spring AI、Spring Security |
 | 数据 | MySQL、Redis、Elasticsearch |
 | 内容 | Mermaid、Draw.io、Mind Elixir、KaTeX、Lowlight |
 | 部署 | Docker Compose、GHCR 多架构镜像、健康检查、可选 Kibana |
