@@ -9571,7 +9571,7 @@ class R2dbcMySqlIT {
                     .block(FIXTURE_DEADLINE);
             withAcl.afterSingletonsInstantiated();
             withPublication.afterSingletonsInstantiated();
-            assertEquals("Migrated model scopes require the public model ACL gate and shared appDataSource",
+            assertEquals("Migrated model scopes require the public model ACL gate",
                     assertThrows(IllegalStateException.class, withoutAcl::afterSingletonsInstantiated).getMessage());
             assertEquals("Stored resource models require enabled publication, DATABASE control and resource credential resolver",
                     assertThrows(IllegalStateException.class, withoutPublication::afterSingletonsInstantiated).getMessage());
