@@ -313,22 +313,6 @@ public class ToolBillingIntegrationTest {
     }
 
     @Test
-    public void chargedUnknownEntersBusinessReviewWithoutClearingCostHold() throws Exception {
-        try (var f = new ToolExecutionFixture(price("0.5"))) {
-            var reviews = new com.arte.ai.persistence.mybatis.MybatisToolOutcomeStore(f.source, f.codec, f.executions,
-                    new com.arte.ai.application.tool.outcome.ToolOutcomeQueryRegistry(List.of()), com.arte.ai.config.AiSchedulingProperties.disabled(), f.io);
-            f.executions.configureToolOutcomeRecorder(reviews::recordUnknownInCurrentTransaction);
-            f.operation = c -> reactor.core.publisher.Mono.just(new ToolResult(c.call().request().input().callId(), ToolResult.Outcome.UNKNOWN, null, List.of(), List.of(), ExecutionError.SideEffect.POSSIBLE,
-                    new ExecutionError("TOOL_UNKNOWN", ExecutionError.Phase.INVOCATION, false, ExecutionError.SideEffect.POSSIBLE, ExecutionError.Certainty.UNKNOWN, "trace")));
-            f.submit("one");
-            f.worker(f.dispatcher).pollOnce().block(WAIT);
-            assertEquals(1, f.count("arte_ai_tool_outcome_check"));
-            assertEquals(money("0.5"), account(f).held());
-            assertEquals(com.arte.ai.pojo.tool.ToolOutcomeCheck.State.NEEDS_REVIEW, reviews.find(f.owner, "one").block(WAIT).state());
-        }
-    }
-
-    @Test
     public void billingMigrationAppliesToExistingToolSchema() throws Exception {
         try (var f = new ToolExecutionFixture()) {
             f.jdbc.execute("DROP TABLE arte_ai_tool_bill");

@@ -93,16 +93,6 @@ public final class MybatisExecutionPersistence implements TransactionalExecution
     private final ExecutionRecordCodec codec;
     private final Scheduler scheduler;
 
-    private java.util.function.Consumer<Invocation> toolOutcomeRecorder;
-
-    /**
-     * 组合模块显式安装；构造不启动 IO，UNKNOWN 与可靠核对工作项在原事务提交。
-     */
-    public void configureToolOutcomeRecorder(java.util.function.Consumer<Invocation> recorder) {
-        if (toolOutcomeRecorder != null) throw new IllegalStateException("Tool outcome recorder already installed");
-        toolOutcomeRecorder = Objects.requireNonNull(recorder);
-    }
-
     private final Runnable eventWakeup;
     private final Runnable dispatchWakeup;
 
@@ -292,8 +282,6 @@ public final class MybatisExecutionPersistence implements TransactionalExecution
     private void save(Invocation invocation) {
         scheduling.finished(invocation);
         execution.saveInvocation(codec.encode(invocation), hash(id(invocation)));
-        if (toolOutcomeRecorder != null && invocation.state() == Invocation.State.UNKNOWN && invocation.request().kind() == CapabilityDescriptor.Kind.TOOL)
-            toolOutcomeRecorder.accept(invocation);
     }
 
     private void save(Attempt attempt) {

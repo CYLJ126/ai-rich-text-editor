@@ -1141,57 +1141,6 @@ public class ToolChatLoopTest {
     }
 
     @Test
-    public void unknownToolOnlyQueriesOriginalOperationAndResumesAfterTrustedReconciliation() throws Exception {
-        try (var r = new Rig()) {
-            r.enableThinking();
-            var adapter = new com.arte.ai.spi.adapter.ToolOutcomeQueryAdapter() {
-                public DefinitionRef tool() {
-                    return r.f.v1.revision().tool().definition();
-                }
-
-                public boolean supports(ToolExecutionSnapshot fixed) {
-                    return fixed.request().context().parentExecutionId() != null;
-                }
-
-                public String operationKey(ToolExecutionSnapshot fixed) {
-                    return fixed.request().context().executionId();
-                }
-
-                public Mono<ToolOutcomeEvidence> query(ToolOutcomeCheck.Claim claim) {
-                    throw new AssertionError("Use explicit test evidence");
-                }
-            };
-            var scheduling = new AiSchedulingProperties(true, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
-            r.f.jdbc.update("INSERT INTO arte_ai_dispatch_pool(pool_key,policy_digest,manifest_digest) VALUES('default',?,?)",
-                    com.arte.ai.serialization.CanonicalJson.key(scheduling.toString()), scheduling.toolManifest());
-            var outcomes = new com.arte.ai.persistence.mybatis.MybatisToolOutcomeStore(r.f.source, r.f.codec, r.f.executions,
-                    new com.arte.ai.application.tool.outcome.ToolOutcomeQueryRegistry(List.of(adapter)), scheduling, r.f.io);
-            r.f.executions.configureToolOutcomeRecorder(outcomes::recordUnknownInCurrentTransaction);
-            r.f.operation = call -> Mono.error(new IllegalStateException("lost tool response"));
-            r.submit();
-            r.until(run -> run.state() == ToolChatRun.State.PENDING_RECONCILIATION);
-            assertEquals(1, r.modelCalls.get());
-            assertEquals(1, r.f.invocations.get());
-            r.restart();
-            r.tick();
-            assertEquals(1, r.f.invocations.get());
-            var id = r.run().checkpoint().children().getFirst();
-            assertNotNull(outcomes.find(r.f.owner, id).block(WAIT));
-            r.f.jdbc.update("UPDATE arte_ai_tool_outcome_check SET next_check=0");
-            var claim = outcomes.claim("query", 1).block(WAIT).getFirst();
-            var result = new ToolResult("call-0", ToolResult.Outcome.SUCCEEDED, object("text", com.arte.ai.tool.discovery.LocalToolFixtures.text("confirmed")),
-                    List.of(), List.of(), ExecutionError.SideEffect.NONE, null);
-            var evidence = new ToolOutcomeEvidence(r.f.owner, id, claim.work().attemptId(), claim.work().operationKey(), ToolOutcomeEvidence.Decision.CONFIRMED_SUCCEEDED,
-                    "trusted-test-receipt", "a".repeat(64), result);
-            assertTrue(outcomes.finish(claim, evidence, "CONFIRMED", false).block(WAIT));
-            r.until(run -> run.state().terminal());
-            assertEquals(ToolChatRun.State.SUCCEEDED, r.run().state(), r.run().toString());
-            assertEquals(1, r.f.invocations.get());
-            assertEquals(2, r.modelCalls.get());
-        }
-    }
-
-    @Test
     public void partialAndRepeatedToolProposalsNeverCreateAnotherBusinessOperation() throws Exception {
         try (var r = new Rig()) {
             r.partialProposal = true;

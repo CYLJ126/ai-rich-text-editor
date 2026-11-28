@@ -15706,6 +15706,13 @@ class R2dbcMySqlIT {
         assertEquals(1L, countOrganizationRows("arte_ai_result", "invocation_key", id));
         var manual = new R2dbcToolReconciliationStore(db, transactions, budgets, outbox, claims, registration, evidenceStore, results, registry);
         verifyManualToolOutcome(manual, originalJob, owner, operation);
+
+        var unsupported = new R2dbcToolReconciliationStore(db, transactions, budgets, outbox, claims, registration,
+                evidenceStore, results, new ToolOutcomeQueryRegistry(List.of()));
+        var reviewDetail = unsupported.reconciliation(fixtureReviewPermit(outsider), execution, true).block(DEADLINE);
+        assertFalse(reviewDetail.evidenceSupported());
+        assertFalse(reviewDetail.argumentsVisible());
+        assertTrue(unsupported.reconciliation(fixtureReviewPermit(owner), execution, false).block(DEADLINE).argumentsVisible());
     }
 
     private void verifyManualToolOutcome(R2dbcToolReconciliationStore store, ToolOutcomeCheck.Case original, ExecutionOwner owner, String operation) {

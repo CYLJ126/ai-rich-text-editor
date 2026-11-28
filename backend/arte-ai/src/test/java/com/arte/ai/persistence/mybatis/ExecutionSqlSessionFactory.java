@@ -42,7 +42,7 @@ public final class ExecutionSqlSessionFactory {
         for (var mapper : new Class<?>[]{SystemMapper.class, ExecutionMapper.class, AdmissionMapper.class, ConversationMetadataMapper.class,
                 BudgetMapper.class, EventMapper.class, OutboxMapper.class, PayloadMapper.class, SchedulingMapper.class,
                 ToolCatalogMapper.class, ToolReleaseMapper.class, ToolBindingMapper.class, ToolAdmissionMapper.class,
-                ToolApprovalMapper.class, ToolOutcomeMapper.class, ToolChatRunMapper.class, ToolChatBudgetMapper.class}) {
+                ToolApprovalMapper.class, ToolChatRunMapper.class, ToolChatBudgetMapper.class}) {
             String path = "ai/persistence/" + mapper.getSimpleName() + ".xml";
             try (var input = new ClassPathResource(path).getInputStream()) {
                 new XMLMapperBuilder(input, configuration, path, configuration.getSqlFragments()).parse();

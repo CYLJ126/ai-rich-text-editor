@@ -89,18 +89,6 @@ public class AiStorageFixtureConfiguration {
     @TestConfiguration(proxyBeanMethods = false)
     @ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled"}, havingValue = "true")
     static class ToolExecution {
-        @Bean("aiToolOutcomeStore")
-        @ConditionalOnMissingBean(ToolOutcomeRecoveryStore.class)
-        @ConditionalOnProperty(prefix = "arte.ai-tool-outcome", name = "enabled", havingValue = "true")
-        MybatisToolOutcomeStore toolOutcomeStore(AiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
-                                                 MybatisExecutionPersistence executions, com.arte.ai.application.tool.outcome.ToolOutcomeQueryRegistry registry,
-                                                 AiExecutionProperties execution, @Qualifier("aiPersistenceScheduler") Scheduler scheduler) {
-            var scheduling = execution.scheduling();
-            var store = new MybatisToolOutcomeStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, executions, registry, scheduling, scheduler);
-            executions.configureToolOutcomeRecorder(store::recordUnknownInCurrentTransaction);
-            return store;
-        }
-
         @Bean("aiToolAdmissionStore")
         @ConditionalOnMissingBean(ReactiveToolAdmissionStore.class)
         MybatisToolAdmissionStore toolAdmissionStore(AiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
