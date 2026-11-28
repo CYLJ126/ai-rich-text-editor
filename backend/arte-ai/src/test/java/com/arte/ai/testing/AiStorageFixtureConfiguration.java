@@ -68,15 +68,6 @@ public class AiStorageFixtureConfiguration {
         return new MybatisToolReleaseStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler, clock);
     }
 
-    @Bean("aiToolDiscoveryManagementStore")
-    @ConditionalOnBean(DataSource.class)
-    @ConditionalOnMissingBean(ToolDiscoveryManagementStore.class)
-    MybatisToolDiscoveryManagementStore toolDiscoveryManagementStore(AiProperties properties, ListableBeanFactory beans,
-                                                                     ExecutionRecordCodec codec, @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                                                     @Qualifier("aiClock") Clock clock, MybatisToolCatalogStore catalog) {
-        return new MybatisToolDiscoveryManagementStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler, clock, catalog);
-    }
-
     @Bean("aiToolBindingStore")
     @ConditionalOnBean(DataSource.class)
     @ConditionalOnMissingBean(ToolBindingStore.class)

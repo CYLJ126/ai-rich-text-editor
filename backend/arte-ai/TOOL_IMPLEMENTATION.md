@@ -809,7 +809,7 @@ SQL、不刷新来源；两个开关和公共身份／持久化／空间基础�
 
 ### 8.3 刷新审计与事务
 
-新增 `ToolDiscoveryManagementStore`／`MybatisToolDiscoveryManagementStore` 和 `arte_ai_tool_discovery_command`，与目录事实同库提交。
+`R2dbcToolDiscoveryManagementStore` 在同一事务中写入目录事实与 `arte_ai_tool_discovery_command` 回执。
 `StaticToolDiscovery.refresh(commit)` 允许管理用例在候选校验后注入授权及审计事务，原内部 refresh 仍可使用原存储路径。
 
 - 命令键由真实主体／类别／Idempotency-Key 派生；请求语义包含完整本地刷新意图、Scope 和原因。
@@ -1492,12 +1492,11 @@ S2 已验收。
 ### 验证与复现
 
 浏览器通过 `scripts/tool-s207-browser` 的本机页面和 `ToolBrowserAcceptance#browserBridge` 验收：固定测试身份／空间，工具
-HTTP 进入真实 MVC／MyBatis／临时 H2；不连接业务库，不执行工具。此桥不进入默认 `*Test` 回归，必须显式运行，绑定仅 127.0.0.1，最长
-15 分钟，停止文件为 `backend/arte-ai/target/tool-browser-stop`。
+HTTP 进入 WebFlux 管理接口和临时 H2。工具目录通过 R2DBC 访问。显式运行验收桥时绑定 127.0.0.1，最长 15 分钟，停止文件为 `backend/arte-app/target/tool-browser-stop`。
 
 ```bash
 # JDK 21；先启动隔离桥，显示就绪后再启动前端（两个终端）
-mvn -o -f backend/pom.xml -pl arte-ai -am -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
+mvn -o -f backend/pom.xml -pl arte-app -am -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
   '-Dtest=ToolBrowserAcceptance#browserBridge' -Dsurefire.failIfNoSpecifiedTests=false test
 cd frontend && node scripts/tool-s207-browser/server.mjs

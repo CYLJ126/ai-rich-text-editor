@@ -4,7 +4,8 @@ import com.arte.ai.application.tool.discovery.StaticToolDiscovery;
 import com.arte.ai.application.tool.discovery.StaticToolRegistry;
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ai.persistence.mybatis.MybatisToolCatalogStore;
+import com.arte.app.platform.ai.R2dbcToolCatalogStore;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.ai.pojo.tool.ToolDefinitionRevision;
 import com.arte.ai.spi.adapter.StaticToolDefinitionSource;
 import org.h2.jdbcx.JdbcDataSource;
@@ -29,7 +30,7 @@ import static com.arte.ai.tool.discovery.LocalToolFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 临时 H2 的真实 MyBatis 事务验证；不连接配置中的业务数据库。
+ * 临时 H2 的真实 R2DBC 事务验证；不连接配置中的业务数据库。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/18 09:30
@@ -38,7 +39,7 @@ public class StaticToolDiscoveryPersistenceTest {
     private static final Duration WAIT = Duration.ofSeconds(15);
     private Scheduler scheduler;
     private JdbcTemplate jdbc;
-    private MybatisToolCatalogStore store;
+    private R2dbcToolCatalogStore store;
 
     @BeforeEach
     public void setup() {
@@ -47,7 +48,8 @@ public class StaticToolDiscoveryPersistenceTest {
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(dataSource);
         jdbc = new JdbcTemplate(dataSource);
         scheduler = Schedulers.newBoundedElastic(2, 16, "tool-discovery-sql-test");
-        store = new MybatisToolCatalogStore(dataSource, new JacksonExecutionRecordCodec(), scheduler, Clock.systemUTC());
+        var database = AiR2dbcTestDatabase.connect(dataSource);
+        store = new R2dbcToolCatalogStore(database.client(), database.transactions(), new JacksonExecutionRecordCodec(), Clock.systemUTC());
     }
 
     @AfterEach

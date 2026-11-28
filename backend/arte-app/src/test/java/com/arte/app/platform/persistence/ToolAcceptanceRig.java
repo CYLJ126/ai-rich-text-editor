@@ -2,6 +2,18 @@ package com.arte.app.platform.persistence;
 
 import com.arte.ai.persistence.r2dbc.R2dbcToolObservationStore;
 import com.arte.ai.spi.persistence.ToolObservationStore;
+import com.arte.ai.spi.persistence.ToolDiscoveryManagementStore;
+import com.arte.app.platform.ai.PlatformToolManagementAccess;
+import com.arte.app.platform.ai.R2dbcToolCatalogStore;
+import com.arte.app.platform.ai.R2dbcToolDiscoveryManagementStore;
+import com.arte.app.platform.ai.R2dbcToolUseAuthorization;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
+import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.core.pojo.platform.ExecutionOwner;
+import com.arte.core.pojo.platform.TrustedActor;
+import org.springframework.security.access.AccessDeniedException;
+import reactor.core.publisher.Mono;
+import java.util.Set;
 import io.r2dbc.h2.H2ConnectionConfiguration;
 import io.r2dbc.h2.H2ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactories;
@@ -84,6 +96,11 @@ final class ToolAcceptanceRig implements AutoCloseable {
                     new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
         }
         var jdbc = base.f.jdbc;
+        if (base.f.mysql == null) {
+            jdbc.execute("ALTER TABLE arte_rbac_user ALTER COLUMN status VARCHAR(4)");
+            jdbc.execute("ALTER TABLE arte_platform_principal_identity ALTER COLUMN created_at TIMESTAMP(6) WITH TIME ZONE");
+            jdbc.execute("ALTER TABLE arte_platform_principal_identity ALTER COLUMN retired_at TIMESTAMP(6) WITH TIME ZONE");
+        }
         jdbc.execute("CREATE TABLE arte_rbac_relation(id BIGINT AUTO_INCREMENT PRIMARY KEY,source VARCHAR(64),binding_type VARCHAR(32),target VARCHAR(64), UNIQUE(source,binding_type,target))");
         jdbc.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(64) PRIMARY KEY,status VARCHAR(4))");
         for (var permission : List.of("aiTool:list", "aiTool:invoke", "aiTool:manage", "aiConfiguration:manage"))
@@ -104,6 +121,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
     }
 
     ApplicationContextRunner context(DataSource source, ExecuteFunction observationQueries) {
+        var discoveryDatabase = AiR2dbcTestDatabase.connect(base.f.source);
         return base.context(source).withUserConfiguration(PlatformToolManagementConfiguration.class, PlatformToolInvocationConfiguration.class,
                         PlatformToolExecutionConfiguration.class)
                 .withBean(ToolObservationStore.class, () -> {
@@ -111,6 +129,13 @@ final class ToolAcceptanceRig implements AutoCloseable {
                     return new R2dbcToolObservationStore(DatabaseClient.builder().connectionFactory(connection).executeFunction(observationQueries).build(),
                             new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(connection), 10),
                             new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec());
+                })
+                .withBean(AiR2dbcTestDatabase.class, () -> discoveryDatabase)
+                .withBean(ToolDiscoveryManagementStore.class, () -> {
+                    var codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
+                    var clock = Clock.systemUTC();
+                    var catalog = new R2dbcToolCatalogStore(discoveryDatabase.client(), discoveryDatabase.transactions(), codec, clock);
+                    return new R2dbcToolDiscoveryManagementStore(discoveryDatabase.client(), discoveryDatabase.transactions(), catalog, codec, clock);
                 })
                 .withConfiguration(AutoConfigurations.of(AiToolConfiguration.class, AiToolGatewayConfiguration.class,
                         AiToolExecutionConfiguration.class, AiToolManagementConfiguration.class, AiExecutionConfiguration.class))
@@ -154,7 +179,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
         var http = new AiHttpContext(c.getBean(ExecutionContextFactory.class), c.getBean(AiProperties.class));
         var builder = WebTestClient.bindToController(new com.arte.ai.web.controller.AiToolObservationController(c.getBean(com.arte.ai.application.tool.observation.ToolObservationService.class), http, c.getBean(AiProperties.class)),
                 new AiToolReconciliationController(c.getBeanProvider(com.arte.ai.application.tool.outcome.ToolReconciliationService.class), c.getBean(ToolManagementAccess.class)), new AiToolApprovalController(c.getBeanProvider(ToolApprovalService.class), http, c.getBean(AiProperties.class)), new AiToolController(c.getBean(ToolManagementService.class),
-                        c.getBean(ToolManagementAccess.class)),
+                        managementAccess(c)),
                 new AiToolSubmissionController(c.getBeanProvider(ToolAdmissionService.class), http, c.getBean(AiProperties.class)),
                 new AiInvocationController(c.getBean(ExecutionControl.class),
                         c.getBean(ExecutionEventService.class), http, c.getBean(AiProperties.class),
@@ -167,6 +192,38 @@ final class ToolAcceptanceRig implements AutoCloseable {
         ManagementHttpHarness client = new ManagementHttpHarness(builder);
         clients.add(client);
         return client;
+    }
+
+    private ToolManagementAccess managementAccess(ApplicationContext context) {
+        var jdbcAccess = context.getBean(ToolManagementAccess.class);
+        var database = context.getBean(AiR2dbcTestDatabase.class);
+        var identities = new R2dbcRbacIdentityService(database.client(), database.transactions(),
+                context.getBean(RbacIdentityProvider.class));
+        var discoveryAccess = new PlatformToolManagementAccess(new R2dbcToolUseAuthorization(
+                database.client(), database.transactions(), identities, base.f.json, Clock.systemUTC()), Clock.systemUTC());
+        return login -> {
+            var jdbcSession = jdbcAccess.capture(login);
+            var discoverySession = discoveryAccess.capture(login);
+            return (scope, operation) -> jdbcSession.authorize(scope, operation).map(permit -> new ToolManagementAccess.Permit() {
+                public TrustedActor actor() { return permit.actor(); }
+                public ExecutionOwner owner() { return permit.owner(); }
+                public ToolManagementAccess.Operation operation() { return permit.operation(); }
+                public Set<String> executionScopes() { return permit.executionScopes(); }
+
+                public void requireInCurrentTransaction(Set<String> required) {
+                    permit.requireInCurrentTransaction(required);
+                }
+
+                @Override
+                public Mono<Void> requireInReactiveTransaction(Set<String> required) {
+                    return discoverySession.authorize(scope, operation).flatMap(current -> {
+                        if (!current.actor().principal().equals(permit.actor().principal()) || !current.executionScopes().containsAll(required))
+                            return Mono.error(new AccessDeniedException("Discovery permission changed"));
+                        return Mono.empty();
+                    });
+                }
+            });
+        };
     }
 
     JsonNode post(ManagementHttpHarness client, String path, Map<String, ?> body, String key, int expectedStatus) {

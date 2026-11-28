@@ -72,7 +72,7 @@ public class ExecutionSqlSessionFactoryTest {
         assertEquals(LocalCacheScope.STATEMENT,config.getLocalCacheScope());
         assertEquals(ExecutorType.SIMPLE,config.getDefaultExecutorType());
         assertEquals(Integer.valueOf(30),config.getDefaultStatementTimeout());
-        assertEquals(18, config.getMapperRegistry().getMappers().size());
+        assertEquals(17, config.getMapperRegistry().getMappers().size());
         assertTrue(config.hasMapper(com.arte.ai.persistence.mybatis.mapper.ToolChatRunMapper.class));
         assertTrue(config.hasMapper(com.arte.ai.persistence.mybatis.mapper.ToolChatBudgetMapper.class));
         assertTrue(config.hasMapper(com.arte.ai.persistence.mybatis.mapper.ToolApprovalMapper.class));

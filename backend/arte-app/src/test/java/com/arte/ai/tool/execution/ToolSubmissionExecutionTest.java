@@ -10,7 +10,9 @@ import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.context.ExecutionContextFactory;
-import com.arte.ai.persistence.mybatis.MybatisToolDiscoveryManagementStore;
+import com.arte.app.platform.ai.R2dbcToolCatalogStore;
+import com.arte.app.platform.ai.R2dbcToolDiscoveryManagementStore;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.execution.ControlReceipt;
 import com.arte.ai.pojo.execution.ExecutionControlRequest;
@@ -137,9 +139,11 @@ public class ToolSubmissionExecutionTest {
         private AiToolController management() {
             var validator = new StaticToolPublicationValidator(f.discovery, f.registry,
                     new ToolSchemaValidator(), f.metadata, f.clock, Duration.ofSeconds(2));
-            var service = new ToolManagementService(f.catalog, f.releases, f.bindings,
-                    f.releaseService, f.bindingService, validator, f.discovery,
-                    new MybatisToolDiscoveryManagementStore(f.source, f.codec, f.io, f.clock, f.catalog));
+            var database = AiR2dbcTestDatabase.connect(f.source);
+            var catalog = new R2dbcToolCatalogStore(database.client(), database.transactions(), f.codec, f.clock);
+            var discovery = new R2dbcToolDiscoveryManagementStore(database.client(), database.transactions(), catalog, f.codec, f.clock);
+            var service = new ToolManagementService(catalog, f.releases, f.bindings,
+                    f.releaseService, f.bindingService, validator, f.discovery, discovery);
             ToolManagementAccess access = authentication -> (scope, operation) -> Mono.just(
                     new ToolManagementAccess.Permit() {
                         public TrustedActor actor() {

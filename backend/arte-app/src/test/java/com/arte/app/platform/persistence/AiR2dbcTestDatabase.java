@@ -22,6 +22,8 @@ public record AiR2dbcTestDatabase(DatabaseClient client, R2dbcPublicTransactionR
     public static AiR2dbcTestDatabase connect(DataSource source) {
         ConnectionFactory connections = switch (source) {
             case JdbcDataSource h2 -> h2(h2.getURL().substring("jdbc:h2:".length()), h2.getUser(), h2.getPassword());
+            case DriverManagerDataSource jdbc when jdbc.getUrl().startsWith("jdbc:h2:") ->
+                    h2(jdbc.getUrl().substring("jdbc:h2:".length()), jdbc.getUsername(), jdbc.getPassword());
             case DriverManagerDataSource mysql -> ConnectionFactories.get(ConnectionFactoryOptions
                     .parse("r2dbc:" + mysql.getUrl().substring("jdbc:".length())).mutate()
                     .option(ConnectionFactoryOptions.USER, mysql.getUsername())

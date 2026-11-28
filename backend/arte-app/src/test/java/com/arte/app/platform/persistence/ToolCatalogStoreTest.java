@@ -1,8 +1,12 @@
-package com.arte.ai.persistence;
+package com.arte.app.platform.persistence;
 
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ai.persistence.mybatis.MybatisToolCatalogStore;
+import com.arte.app.platform.ai.R2dbcToolCatalogStore;
+import io.r2dbc.spi.Connection;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryMetadata;
+import org.springframework.r2dbc.core.DatabaseClient;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ExecutionTarget;
 import com.arte.ai.pojo.tool.*;
@@ -21,18 +25,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Scheduler;
-import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.sql.Connection;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -44,7 +40,7 @@ import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 两个独立 MyBatis 适配器共享 H2，验证真正的事务、防漂移、故障及版本读取。
+ * 两个独立 R2DBC 适配器共享 H2，验证真正的事务、防漂移、故障及版本读取。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/17 13:52 ✾
@@ -56,30 +52,20 @@ public class ToolCatalogStoreTest {
     private final JacksonExecutionRecordCodec codec = new JacksonExecutionRecordCodec();
     private JdbcDataSource dataSource;
     private JdbcTemplate jdbc;
-    private Scheduler scheduler;
-    private MybatisToolCatalogStore first, second;
+    private AiR2dbcTestDatabase database;
+    private R2dbcToolCatalogStore first, second;
 
     @Test
     public void fixedArtifactsAndSchemaSetsEachUseOneStatement() {
         var values = batch("batch-read");
         assertTrue(first.put(values).block(WAIT).successful());
         var queries = new AtomicInteger();
-        var counting = new DelegatingDataSource(dataSource) {
-            @Override
-            public Connection getConnection() throws java.sql.SQLException {
-                var actual = super.getConnection();
-                return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[]{Connection.class}, (proxy, method, args) -> {
-                    if (method.getName().equals("prepareStatement") && args[0] instanceof String sql && sql.stripLeading().startsWith("SELECT"))
-                        queries.incrementAndGet();
-                    try {
-                        return method.invoke(actual, args);
-                    } catch (InvocationTargetException error) {
-                        throw error.getCause();
-                    }
-                });
-            }
-        };
-        var store = new MybatisToolCatalogStore(counting, codec, scheduler, CLOCK);
+        var counting = DatabaseClient.builder().connectionFactory(database.client().getConnectionFactory())
+                .executeFunction(statement -> {
+                    queries.incrementAndGet();
+                    return statement.execute();
+                }).build();
+        var store = new R2dbcToolCatalogStore(counting, database.transactions(), codec, CLOCK);
         var artifacts = store.findArtifacts(values.tools().getFirst().tool().definition()).block(WAIT);
         assertEquals(values, artifacts);
         assertEquals(1, queries.get());
@@ -144,31 +130,31 @@ public class ToolCatalogStoreTest {
         jdbc.execute("DROP TABLE arte_ai_tool_schema");
         jdbc.execute("DROP TABLE arte_ai_tool_provider");
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-tool-catalog-migration.sql")).execute(dataSource);
-        scheduler = Schedulers.newBoundedElastic(8, 128, "tool-catalog-test");
-        first = new MybatisToolCatalogStore(dataSource, codec, scheduler, CLOCK);
-        second = new MybatisToolCatalogStore(dataSource, codec, scheduler, CLOCK);
+        database = AiR2dbcTestDatabase.connect(dataSource);
+        first = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, CLOCK);
+        second = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, CLOCK);
     }
 
     @AfterEach
     public void cleanup() {
-        if (scheduler != null) scheduler.dispose();
         if (jdbc != null) jdbc.execute("DROP ALL OBJECTS");
     }
 
     @Test
     public void constructingTheStoreDoesNotConnectOrExecuteDdl() {
-        var forbidden = new DelegatingDataSource(dataSource) {
+        var forbidden = new ConnectionFactory() {
             @Override
-            public Connection getConnection() {
+            public Mono<Connection> create() {
                 throw new AssertionError("Construction must not access a database");
             }
 
             @Override
-            public Connection getConnection(String user, String password) {
-                return getConnection();
+            public ConnectionFactoryMetadata getMetadata() {
+                return database.client().getConnectionFactory().getMetadata();
             }
         };
-        assertNotNull(new MybatisToolCatalogStore(forbidden, codec, scheduler, CLOCK));
+        var guarded = AiR2dbcTestDatabase.connect(forbidden);
+        assertNotNull(new R2dbcToolCatalogStore(guarded.client(), guarded.transactions(), codec, CLOCK));
         assertEquals(0, count("provider"));
     }
 
@@ -193,7 +179,7 @@ public class ToolCatalogStoreTest {
     public void exactVersionReplaysDoNotReplaceFactsOrCreationTime() {
         var batch = batch("v1");
         first.put(batch).block(WAIT);
-        var later = new MybatisToolCatalogStore(dataSource, codec, scheduler, Clock.offset(CLOCK, Duration.ofDays(1)));
+        var later = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, Clock.offset(CLOCK, Duration.ofDays(1)));
         assertEquals(REPLAYED, later.put(batch).block(WAIT).code());
         assertEquals(1, count("definition"));
         assertEquals(Long.valueOf(1_792_198_923_123456L), jdbc.queryForObject("SELECT created_micros FROM arte_ai_tool_definition", Long.class));
@@ -482,8 +468,8 @@ public class ToolCatalogStoreTest {
 
     @Test
     public void baselineAndIncrementalCreateStatementsStayIdentical() throws Exception {
-        String baseline = Files.readString(Path.of("scripts/arte-ai-ddl-mysql.sql"));
-        String incremental = Files.readString(Path.of("scripts/arte-ai-tool-catalog-migration.sql"));
+        String baseline = new ClassPathResource("arte-ai-ddl-mysql.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        String incremental = new ClassPathResource("arte-ai-tool-catalog-migration.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         assertEquals(incremental.substring(incremental.indexOf("create table ")).trim(),
                 baseline.substring(baseline.indexOf("create table arte_ai_tool_provider"), baseline.indexOf("-- AI TOOL S1-06")).trim());
     }

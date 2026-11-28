@@ -10,7 +10,9 @@ import com.arte.ai.application.tool.schema.ToolSchemaValidator;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ai.persistence.mybatis.MybatisToolBindingStore;
 import com.arte.ai.persistence.mybatis.MybatisToolCatalogStore;
-import com.arte.ai.persistence.mybatis.MybatisToolDiscoveryManagementStore;
+import com.arte.app.platform.ai.R2dbcToolCatalogStore;
+import com.arte.app.platform.ai.R2dbcToolDiscoveryManagementStore;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.ai.persistence.mybatis.MybatisToolReleaseStore;
 import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.ai.pojo.tool.ToolExecutionPolicy;
@@ -83,10 +85,11 @@ public class ToolManagementHttpTest {
     private Scheduler scheduler;
     private LocalValidatorFactoryBean beanValidator;
     private WebTestClient http;
-    private MybatisToolCatalogStore catalog;
+    private R2dbcToolCatalogStore catalog;
+    private AiR2dbcTestDatabase database;
     private MybatisToolReleaseStore releases;
     private MybatisToolBindingStore bindings;
-    private MybatisToolDiscoveryManagementStore discoveryStore;
+    private R2dbcToolDiscoveryManagementStore discoveryStore;
     private StaticToolDiscovery discovery;
     private ToolManagementService service;
     private StaticToolRegistry registry;
@@ -119,16 +122,21 @@ public class ToolManagementHttpTest {
         jdbc = new JdbcTemplate(ds);
         scheduler = Schedulers.newBoundedElastic(6, 64, "tool-http-test");
         var codec = new JacksonExecutionRecordCodec();
-        catalog = new MybatisToolCatalogStore(ds, codec, scheduler, clock);
+        database = AiR2dbcTestDatabase.connect(ds);
+        catalog = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, clock);
+        var jdbcCatalog = new MybatisToolCatalogStore(ds, codec, scheduler, clock);
         releases = new MybatisToolReleaseStore(ds, codec, scheduler, clock);
-        bindings = new MybatisToolBindingStore(ds, codec, scheduler, clock, new ToolExecutionPolicy(Duration.ofSeconds(60), 10, Duration.ZERO, 100_000, 100_000, ToolExecutionPolicy.ApprovalMode.NONE), catalog, releases);
-        discoveryStore = new MybatisToolDiscoveryManagementStore(ds, codec, scheduler, clock, catalog);
+        bindings = new MybatisToolBindingStore(ds, codec, scheduler, clock, new ToolExecutionPolicy(Duration.ofSeconds(60), 10, Duration.ZERO, 100_000, 100_000, ToolExecutionPolicy.ApprovalMode.NONE), jdbcCatalog, releases);
+        discoveryStore = new R2dbcToolDiscoveryManagementStore(database.client(), database.transactions(), catalog, codec, clock);
         registry = new StaticToolRegistry(List.of(new StaticToolRegistry.Registration(v1.provider(), () -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
             sourceReads.incrementAndGet();
             if (revokeAfterSource.get()) commitRevoked.set(true);
             if (sourceFailed.get()) return Mono.error(new IllegalStateException("do not leak secret-source-value"));
-            return Mono.just(new StaticToolDefinitionSource.Definitions(List.of(v1.schema()), definitions.get().stream().map(Fixture::revision).toList()));
+            return database.transactions().isTransactionActive().map(active -> {
+                assertFalse(active);
+                return new StaticToolDefinitionSource.Definitions(List.of(v1.schema()), definitions.get().stream().map(Fixture::revision).toList());
+            });
         }, Map.of(v1.adapterRef(), adapter(v1.revision().tool().discoveredCapability()), v2.adapterRef(), adapter(v2.revision().tool().discoveredCapability()), v3.adapterRef(), adapter(v3.revision().tool().discoveredCapability())))));
         discovery = new StaticToolDiscovery(registry, catalog, new ToolSchemaValidator(), scheduler, clock, Duration.ofSeconds(3));
         publication = new StaticToolPublicationValidator(discovery, registry, new ToolSchemaValidator(), scheduler, clock, Duration.ofSeconds(3));
@@ -683,6 +691,15 @@ public class ToolManagementHttpTest {
                         assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
                         assertTrue(TransactionSynchronizationManager.hasResource(ds));
                         assertFalse(Schedulers.isInNonBlockingThread());
+                        requireCurrentQualification();
+                    }
+
+                    @Override
+                    public Mono<Void> requireInReactiveTransaction(Set<String> required) {
+                        return database.transactions().requireWritable().then(Mono.fromRunnable(this::requireCurrentQualification));
+                    }
+
+                    private void requireCurrentQualification() {
                         finalChecks.incrementAndGet();
                         if (revoked.get() || commitRevoked.get()) throw new AccessDeniedException("Revoked at commit");
                     }

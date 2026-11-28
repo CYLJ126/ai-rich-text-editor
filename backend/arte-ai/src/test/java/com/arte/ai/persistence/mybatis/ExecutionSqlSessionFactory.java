@@ -41,7 +41,7 @@ public final class ExecutionSqlSessionFactory {
         // 显式注册，限定执行存储可使用的 Mapper。
         for (var mapper : new Class<?>[]{SystemMapper.class, ExecutionMapper.class, AdmissionMapper.class, ConversationMetadataMapper.class,
                 BudgetMapper.class, EventMapper.class, OutboxMapper.class, PayloadMapper.class, SchedulingMapper.class,
-                ToolCatalogMapper.class, ToolReleaseMapper.class, ToolBindingMapper.class, ToolDiscoveryMapper.class, ToolAdmissionMapper.class,
+                ToolCatalogMapper.class, ToolReleaseMapper.class, ToolBindingMapper.class, ToolAdmissionMapper.class,
                 ToolApprovalMapper.class, ToolOutcomeMapper.class, ToolChatRunMapper.class, ToolChatBudgetMapper.class}) {
             String path = "ai/persistence/" + mapper.getSimpleName() + ".xml";
             try (var input = new ClassPathResource(path).getInputStream()) {
