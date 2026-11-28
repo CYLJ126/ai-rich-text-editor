@@ -349,7 +349,7 @@ describe('配置发现与选择', () => {
     await applied();
     advanced();
     expect(screen.getByLabelText('最大输入 Token')).toHaveValue('4096');
-    expect(screen.getByLabelText('Temperature（0～2）')).toHaveValue('0.25');
+    expect(screen.getByLabelText('Temperature')).toHaveValue('0.25');
     expect(saved()).toEqual(previous);
   });
 

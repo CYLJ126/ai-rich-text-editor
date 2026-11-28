@@ -330,22 +330,22 @@ export default function ChatConfigurationForm({
     name: keyof Values,
     min: number,
     max: number,
-    optional = false,
+    rangePlaceholder?: string,
   ) => (
     <Col key={name} span={12}>
     <Form.Item
       name={name}
       label={t(`field.${name}`)}
-      required={!optional}
-      extra={optional ? t('samplingDefault') : `${min}–${max}`}
+      required={!rangePlaceholder}
+      extra={rangePlaceholder ? t('samplingDefault') : undefined}
     >
       <InputNumber
         className="w-full"
         min={min}
         max={max}
-        step={optional ? 0.1 : 1}
+        step={rangePlaceholder ? 0.1 : 1}
         disabled={!selected || discovery.loading || requestedPending}
-        placeholder={optional ? t('samplingDefault') : undefined}
+        placeholder={rangePlaceholder ?? `${min}～${max}`}
       />
     </Form.Item>
     </Col>
@@ -553,15 +553,15 @@ export default function ChatConfigurationForm({
                 </Row>
                 <Typography.Title level={2} className="ai-management-title">{t('sampling')}</Typography.Title>
                 <Row gutter={12}>
-                  {numberField('temperature', 0, 2, true)}
-                  {numberField('topP', 0, 1, true)}
+                  {numberField('temperature', 0, 2, '0～2')}
+                  {numberField('topP', 0, 1, '0 < Top P ≤ 1')}
                 </Row>
               </>
             ),
           },
         ]}
       />
-      <Flex gap={8} wrap>
+      <Flex className="ai-chat-configuration-actions" gap={8} wrap>
         {onCancel && <Button onClick={onCancel}>取消修改</Button>}
         <Button
           type="primary"

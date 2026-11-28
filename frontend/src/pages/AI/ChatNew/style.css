@@ -362,6 +362,17 @@
   padding-bottom: 4px;
 }
 
+.ainew-session-pane .ai-chat-configuration-actions {
+  flex-wrap: nowrap;
+  margin-block-end: 8px;
+}
+
+.ainew-session-pane .ai-chat-configuration-actions > .ant-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: 4px;
+}
+
 .ainew-session-pane .ai-chat-configuration-form > .mb-3,
 .ainew-session-pane .ai-chat-configuration-form .ant-collapse-content .mb-3,
 .ainew-session-pane .ai-configuration-budget,

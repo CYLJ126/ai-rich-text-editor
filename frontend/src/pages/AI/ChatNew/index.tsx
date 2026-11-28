@@ -694,9 +694,7 @@ function WorkspaceChat({
               children: options.find(item => config && item.binding.id === config.bindingId && item.binding.version === config.bindingVersion)?.displayName ?? '尚未应用模型'
             },
             {key: 'budget', label: '预算', children: config?.budgetRef ?? '尚未选择'},
-          ]}/><Button
-          onClick={() => setTab('models')}>选择模型与生成参数</Button>
-          <Typography.Paragraph>模型与生成参数应用后用于之后的新消息，保存在当前浏览器。</Typography.Paragraph>
+          ]}/>
           {publicSend && conversations.selected && <ChatConversationDefaults
             key={conversations.selected.conversationId} context={context}
             conversationId={conversations.selected.conversationId}

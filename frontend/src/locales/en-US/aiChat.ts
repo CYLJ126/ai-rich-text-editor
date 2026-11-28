@@ -104,8 +104,8 @@ export default {
   'app.aiChat.field.maxInputTokens': 'Max input tokens',
   'app.aiChat.field.maxOutputTokens': 'Max output tokens',
   'app.aiChat.field.timeoutSeconds': 'Timeout (seconds)',
-  'app.aiChat.field.temperature': 'Temperature (0–2)',
-  'app.aiChat.field.topP': 'Top P (greater than 0, up to 1)',
+  'app.aiChat.field.temperature': 'Temperature',
+  'app.aiChat.field.topP': 'Top P',
   'app.aiChat.validation.required':
     'This field is required and cannot contain only whitespace',
   'app.aiChat.validation.maxLength': 'At most 256 characters are allowed',
