@@ -6,7 +6,6 @@ import com.arte.ai.api.entry.ActionPresetDefinition;
 import com.arte.ai.api.entry.ActionTemplateTrial;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.validation.ContractChecks;
-import com.arte.ai.persistence.jdbc.JdbcActionConfigurationStore;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.auth.ActionConfigurationAccess.Session;
 import com.arte.ai.spi.persistence.ActionConfigurationStore;
@@ -37,12 +36,18 @@ import static com.arte.core.enums.ResultCodeEnum.*;
  */
 public final class ActionConfigurationService {
 
+    public interface SynchronousConfigurationStore {
+        ActionConfigurationStore reactiveView();
+
+        State lock(String id);
+    }
+
     private static final int PAGE_SIZE = 20;
 
     private final TreeMap<String, ActionPresetDefinition> definitions = new TreeMap<>();
     private final ActionConfigurationStore store;
     private final PublicTransactionRunner transactions;
-    private final JdbcActionConfigurationStore legacyStore;
+    private final SynchronousConfigurationStore legacyStore;
     private final JdbcTransactionRunner legacyTransactions;
     private final Scheduler legacyScheduler;
 
@@ -51,13 +56,13 @@ public final class ActionConfigurationService {
         this(published, store, transactions, null, null, null);
     }
 
-    public ActionConfigurationService(List<ActionPresetDefinition> published, JdbcActionConfigurationStore store,
+    public ActionConfigurationService(List<ActionPresetDefinition> published, SynchronousConfigurationStore store,
                                       JdbcTransactionRunner transactions, Scheduler scheduler) {
-        this(published, store.compatibilityPort(), null, store, transactions, scheduler);
+        this(published, store.reactiveView(), null, store, transactions, scheduler);
     }
 
     private ActionConfigurationService(List<ActionPresetDefinition> published, ActionConfigurationStore store,
-                                       PublicTransactionRunner transactions, JdbcActionConfigurationStore legacyStore,
+                                       PublicTransactionRunner transactions, SynchronousConfigurationStore legacyStore,
                                        JdbcTransactionRunner legacyTransactions, Scheduler legacyScheduler) {
         for (var definition : published) {
             if (definitions.putIfAbsent(definition.definitionRef().id(), definition) != null)

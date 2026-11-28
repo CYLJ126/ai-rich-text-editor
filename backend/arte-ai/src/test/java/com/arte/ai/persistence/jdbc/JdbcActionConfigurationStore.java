@@ -1,5 +1,6 @@
 package com.arte.ai.persistence.jdbc;
 
+import com.arte.ai.application.entry.ActionConfigurationService.SynchronousConfigurationStore;
 import com.arte.ai.api.entry.ActionConfigurations.Receipt;
 import com.arte.ai.api.entry.ActionConfigurations.Revision;
 import com.arte.ai.api.entry.ActionConfigurations.RevisionRef;
@@ -28,7 +29,7 @@ import java.util.Map;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/16 11:14 ✾
  */
-public final class JdbcActionConfigurationStore {
+public final class JdbcActionConfigurationStore implements SynchronousConfigurationStore {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final TypeReference<Map<String, JsonNode>> OVERRIDES = new TypeReference<>() {
@@ -41,7 +42,7 @@ public final class JdbcActionConfigurationStore {
     }
 
     /** 兼容调用在其 JDBC 事务线程中订阅，SQL 操作不切换线程。 */
-    public ActionConfigurationStore compatibilityPort() {
+    public ActionConfigurationStore reactiveView() {
         return new ActionConfigurationStore() {
             public Mono<State> state(String id) {
                 return Mono.fromCallable(() -> JdbcActionConfigurationStore.this.state(id));

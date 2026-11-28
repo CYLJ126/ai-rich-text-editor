@@ -1,5 +1,6 @@
 package com.arte.ai.persistence.jdbc;
 
+import com.arte.ai.application.entry.DefaultPreparedActionService.SynchronousTicketStore;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
@@ -24,7 +25,7 @@ import static com.arte.ai.spi.persistence.PreparedActionTicketStore.ownerHash;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/16 11:40 ✾
  */
-public final class JdbcPreparedActionStore {
+public final class JdbcPreparedActionStore implements SynchronousTicketStore {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final JdbcTemplate jdbc;

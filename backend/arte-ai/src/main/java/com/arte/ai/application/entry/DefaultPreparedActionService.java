@@ -19,7 +19,6 @@ import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.infrastructure.control.ExecutionPolicies;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
-import com.arte.ai.persistence.jdbc.JdbcPreparedActionStore;
 import com.arte.ai.spi.persistence.PreparedActionTicketStore;
 import com.arte.ai.spi.persistence.PreparedActionTicketStore.Pending;
 import com.arte.ai.spi.persistence.PreparedActionTicketStore.Plan;
@@ -73,12 +72,22 @@ import static com.arte.core.enums.ResultCodeEnum.*;
  */
 public final class DefaultPreparedActionService implements PreparedActionService {
 
+    public interface SynchronousTicketStore {
+        void pruneExpired(Instant now);
+
+        void insert(ExecutionOwner owner, ContextSnapshot snapshot, Instant expiry, Plan plan);
+
+        Optional<Ticket> find(ExecutionOwner owner, String id);
+
+        void claim(ExecutionOwner owner, String id, String operationKey, Instant now);
+    }
+
     private static final Duration PREVIEW_TTL = Duration.ofMinutes(5);
 
     private final Map<DefinitionRef, WritingActionDefinition> definitions;
     private final Map<DefinitionRef, ActionOutputSchema> structuredSchemas;
     private final ActionConfigurationService configurations;
-    private final JdbcPreparedActionStore tickets;
+    private final SynchronousTicketStore tickets;
     private final AdmissionAuthorization authorization;
     private final PreparedWritingContext contexts;
     private final BindingManager bindings;
@@ -102,7 +111,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
     private final PreparedActionTicketStore reactiveTickets;
 
     public DefaultPreparedActionService(List<WritingActionDefinition> definitions, ActionConfigurationService configurations,
-                                        JdbcPreparedActionStore tickets, AdmissionAuthorization authorization, BindingManager bindings,
+                                        SynchronousTicketStore tickets, AdmissionAuthorization authorization, BindingManager bindings,
                                         AiExecutionPolicyProvider policies, AiProperties.Limits ceiling, PublishedAiCatalog catalog,
                                         HttpEgressPolicy egress, ModelGateway gateway, BudgetService budgets, AiAdmissionAuthorizationGuard guard,
                                         InvocationCoordinator coordinator, ExecutionControl control, ExecutionStore executions,
@@ -123,7 +132,7 @@ public final class DefaultPreparedActionService implements PreparedActionService
     }
 
     private DefaultPreparedActionService(List<WritingActionDefinition> definitions, ActionConfigurationService configurations,
-                                         JdbcPreparedActionStore tickets, AdmissionAuthorization authorization, BindingManager bindings,
+                                         SynchronousTicketStore tickets, AdmissionAuthorization authorization, BindingManager bindings,
                                          AiExecutionPolicyProvider policies, AiProperties.Limits ceiling, PublishedAiCatalog catalog,
                                          HttpEgressPolicy egress, ModelGateway gateway, BudgetService budgets, AiAdmissionAuthorizationGuard guard,
                                          InvocationCoordinator coordinator, ExecutionControl control, ExecutionLookupStore executions,
