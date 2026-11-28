@@ -47,7 +47,12 @@ class DatabaseModelPlanIntegrationTest {
     DatabaseAiControlService prepare(org.springframework.context.ApplicationContext context) {
         DatabaseAiControlService service = context.getBean(DatabaseAiControlService.class);
         assertTrue(service.definitions().bindings().isEmpty());
-        service.publishConnection(f.f.f.actor, f.f.meta("connection"), 0, f.settings("v1"));
+        var published = service.publishConnection(f.f.f.actor, f.f.meta("connection"), 0, f.settings("v1")).value().catalog();
+        // Existing plan fixtures model a pre-upgrade catalog whose first connection was already enabled.
+        var legacy = new com.arte.app.platform.ai.AiControlData.Catalog(published.capabilities(), published.bindings(),
+                published.connections(), published.rates(), published.legacyGrants(), published.legacyBudgets(), published.defaults(),
+                published.disabledConnections(), published.reviewedPlans(), published.disabledModelPlans());
+        f.f.f.jdbc.update("UPDATE arte_ai_control_revision SET payload=? WHERE version=1", f.f.f.json.write(legacy));
         return service;
     }
 
@@ -135,6 +140,40 @@ class DatabaseModelPlanIntegrationTest {
     }
 
     @Test
+    void publicationCanRetireOnlyItsOwnFamilyInOneRevisionAndStillAllowManualRestore() {
+        f.context().run(c -> {
+            var service = prepare(c);
+            var actor = f.f.f.actor;
+            var first = service.publishModelPlan(actor, f.f.meta("plan-v1"), 1, settings("1")).value();
+            var firstPlan = first.catalog().reviewedPlans().getFirst();
+            var other = new ReviewedModelSettings("other", settings("1").connection(), firstPlan.remoteModel(),
+                    65536, "CNY", "1", "2", true);
+            var second = service.publishModelPlan(actor, f.f.meta("other-plan"), 2, other).value();
+            var otherPlan = second.catalog().reviewedPlans().getLast();
+            var third = service.publishModelPlan(actor, f.f.meta("plan-v2"), 3, settings("1")).value();
+            var secondPlan = third.catalog().reviewedPlans().getLast();
+
+            var key = f.f.meta("replace-plan");
+            assertThrows(PlatformException.class, () -> service.publishModelPlan(actor, key, 3, settings("1"), true));
+            assertEquals(third, service.catalog());
+            var replacement = service.publishModelPlan(actor, key, 4, settings("1"), true);
+            var catalog = replacement.value().catalog();
+            var newPlan = catalog.reviewedPlans().getLast();
+            assertEquals(5, replacement.resultVersion());
+            assertEquals("v3", newPlan.planRef().version());
+            assertEquals(firstPlan.rate(), newPlan.rate());
+            assertEquals(third.catalog().reviewedPlans(), catalog.reviewedPlans().subList(0, 3));
+            assertEquals(java.util.Set.of(firstPlan.planRef(), secondPlan.planRef()), catalog.disabledModelPlans());
+            assertEquals(List.of(otherPlan, newPlan), catalog.adoptableModelPlans());
+            assertEquals(replacement.operationId(), service.publishModelPlan(actor, key, 4, settings("1"), true).operationId());
+            assertThrows(PlatformException.class, () -> service.publishModelPlan(actor, key, 4, settings("1")));
+
+            var restored = service.setModelPlanEnabled(actor, f.f.meta("restore-plan-v1"), 5, firstPlan.planRef(), true).value();
+            assertEquals(List.of(firstPlan, otherPlan, newPlan), restored.catalog().adoptableModelPlans());
+        });
+    }
+
+    @Test
     void rejectsInvalidPricesAndUnresolvedOrDisabledConnectionsWithoutPartialDefinitions() {
         assertThrows(IllegalArgumentException.class, () -> settings("-1"));
         assertThrows(IllegalArgumentException.class, () -> settings("1e-8"));
@@ -159,9 +198,10 @@ class DatabaseModelPlanIntegrationTest {
             ReflectionTestUtils.setField(effects, "audit", (AuditSink) entry -> {
                 throw new IllegalStateException("audit unavailable");
             });
-            assertThrows(IllegalStateException.class, () -> service.publishModelPlan(f.f.f.actor, f.f.meta("rollback"), 2, settings("3")));
+            assertThrows(IllegalStateException.class, () -> service.publishModelPlan(f.f.f.actor, f.f.meta("rollback"), 2, settings("3"), true));
             assertEquals(2, service.catalog().version());
             assertEquals(1, service.definitions().rates().size());
+            assertTrue(service.catalog().catalog().disabledModelPlans().isEmpty());
             f.f.f.jdbc.update("DELETE FROM arte_rbac_relation");
             assertThrows(PlatformException.class, () -> service.publishModelPlan(f.f.f.actor, f.f.meta("first"), 1, settings("1")));
             assertThrows(PlatformException.class, () -> service.publishModelPlan(f.f.f.actor, f.f.meta("denied"), 2, settings("1")));

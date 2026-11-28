@@ -367,6 +367,8 @@ it('服务端撤销可用方案后按新列表阻止保存草稿', async () => {
   vi.mocked(api.listPublicationOptions).mockResolvedValue(response([]));
   fireEvent.mouseDown(screen.getByRole('combobox', {name: '审核模型方案'}));
   await screen.findByText('当前没有可采用审核方案，请核对租户与空间的连接政策、平台出口和审核方案。');
+  expect(screen.getByText('草稿所用方案或连接版本当前不可采用，请检查连接状态和政策，或选择其他方案。')).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: '验证当前连接'})).toBeDisabled();
   expect(screen.getByRole('button', {name: '保存模型草稿'})).toBeDisabled();
   expect(api.executeModelCommand).not.toHaveBeenCalled();
 });

@@ -462,12 +462,13 @@ class PersonalModelPublicationIntegrationTest {
                 com.arte.core.pojo.reference.DefinitionRef connection = db.publishConnection(f.f.f.actor, f.f.meta("independent-connection"), 0,
                                 new DatabaseAiControlService.ConnectionSettings("independent", "deepseek", java.net.URI.create(origin + "/v1"), 5, 60, 1048576))
                         .value().catalog().connections().getFirst().definition();
-                AiControlData.Catalog reviewed = db.publishModelPlan(f.f.f.actor, f.f.meta("independent-plan"), 1,
+                db.setConnectionVersionEnabled(f.f.f.actor, f.f.meta("independent-enable"), 1, connection, true);
+                AiControlData.Catalog reviewed = db.publishModelPlan(f.f.f.actor, f.f.meta("independent-plan"), 2,
                         new ReviewedModelSettings("independent", connection, "independent-model", 65536, "CNY", "1", "2", true, true)).value().catalog();
                 com.arte.ainew.pojo.model.ReviewedModelPlan plan = reviewed.reviewedPlans().getFirst();
                 // 预算审批是独立、显式操作；方案发布不分配预算。
                 assertTrue(reviewed.defaults().budgets().isEmpty());
-                db.updateDefaultAiPolicy(f.f.f.actor, f.f.meta("independent-budget"), 2, true,
+                db.updateDefaultAiPolicy(f.f.f.actor, f.f.meta("independent-budget"), 3, true,
                         List.of(new AiControlData.BudgetPreset(plan.rate(), f.f.money("100"))));
                 DatabaseAiTestCatalog.prepare(c, f.f.f.actor, f.scope);
                 policy(c, "127.0.0.1", true);
@@ -519,7 +520,7 @@ class PersonalModelPublicationIntegrationTest {
             runner.run(c -> {
                 assertNull(c.getStartupFailure());
 
-                assertEquals(3, c.getBean(DatabaseAiControlService.class).catalog().version());
+                assertEquals(4, c.getBean(DatabaseAiControlService.class).catalog().version());
                 assertTrue(c.getBean(DatabaseAiControlService.class).definitions().bindings().isEmpty());
                 assertEquals("independent-model", c.getBean(DatabaseAiControlService.class).catalog().catalog().reviewedPlans().getFirst().remoteModel());
                 assertTrue(status(c, published.get()).valid());

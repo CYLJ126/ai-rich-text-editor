@@ -59,7 +59,26 @@ public final class AiControlData {
                           List<ControlConfiguration.Grant> legacyGrants,
                           List<ControlConfiguration.Budget> legacyBudgets,
                           Preset defaults, Set<String> disabledConnections, List<ReviewedModelPlan> reviewedPlans,
-                          Set<DefinitionRef> disabledModelPlans) {
+                          Set<DefinitionRef> disabledModelPlans, Set<DefinitionRef> disabledConnectionVersions,
+                          Set<DefinitionRef> enabledConnectionVersions) {
+
+        public Catalog(List<CapabilityDescriptor> capabilities, List<ResolvedBinding> bindings,
+                       List<ConnectionDefinition> connections, List<ControlConfiguration.Rate> rates,
+                       List<ControlConfiguration.Grant> legacyGrants, List<ControlConfiguration.Budget> legacyBudgets,
+                       Preset defaults, Set<String> disabledConnections, List<ReviewedModelPlan> reviewedPlans,
+                       Set<DefinitionRef> disabledModelPlans, Set<DefinitionRef> disabledConnectionVersions) {
+            this(capabilities, bindings, connections, rates, legacyGrants, legacyBudgets, defaults, disabledConnections,
+                    reviewedPlans, disabledModelPlans, disabledConnectionVersions, Set.of());
+        }
+
+        public Catalog(List<CapabilityDescriptor> capabilities, List<ResolvedBinding> bindings,
+                       List<ConnectionDefinition> connections, List<ControlConfiguration.Rate> rates,
+                       List<ControlConfiguration.Grant> legacyGrants, List<ControlConfiguration.Budget> legacyBudgets,
+                       Preset defaults, Set<String> disabledConnections, List<ReviewedModelPlan> reviewedPlans,
+                       Set<DefinitionRef> disabledModelPlans) {
+            this(capabilities, bindings, connections, rates, legacyGrants, legacyBudgets, defaults, disabledConnections,
+                    reviewedPlans, disabledModelPlans, Set.of());
+        }
 
         public Catalog(List<CapabilityDescriptor> capabilities, List<ResolvedBinding> bindings,
                        List<ConnectionDefinition> connections, List<ControlConfiguration.Rate> rates,
@@ -106,6 +125,29 @@ public final class AiControlData {
             disabledConnections = disabledConnections == null ? Set.of() : Set.copyOf(disabledConnections);
             if (!connections.stream().map(c -> c.definition().id()).collect(java.util.stream.Collectors.toSet()).containsAll(disabledConnections))
                 throw new IllegalArgumentException("Unknown disabled connection");
+            disabledConnectionVersions = disabledConnectionVersions == null ? Set.of() : Set.copyOf(disabledConnectionVersions);
+            if (!connections.stream().map(ConnectionDefinition::definition).collect(java.util.stream.Collectors.toSet()).containsAll(disabledConnectionVersions))
+                throw new IllegalArgumentException("Unknown disabled connection version");
+            enabledConnectionVersions = enabledConnectionVersions == null ? Set.of() : Set.copyOf(enabledConnectionVersions);
+            if (!connections.stream().map(ConnectionDefinition::definition).collect(java.util.stream.Collectors.toSet()).containsAll(enabledConnectionVersions)
+                    || !java.util.Collections.disjoint(enabledConnectionVersions, disabledConnectionVersions))
+                throw new IllegalArgumentException("Invalid enabled connection versions");
+        }
+
+        public boolean connectionVersionEnabled(ConnectionDefinition connection) {
+            return !disabledConnectionVersions.contains(connection.definition()) &&
+                    (connection.state() == ConnectionDefinition.State.ENABLED || enabledConnectionVersions.contains(connection.definition()));
+        }
+
+        public boolean connectionDisabled(ConnectionDefinition connection) {
+            return disabledConnections.contains(connection.definition().id())
+                    || !connectionVersionEnabled(connection);
+        }
+
+        public ConnectionDefinition effectiveConnection(ConnectionDefinition connection) {
+            return new ConnectionDefinition(connection.definition(), connection.providerId(), connection.protocol(), connection.endpoint(),
+                    connection.credential(), connectionDisabled(connection) ? ConnectionDefinition.State.DISABLED : ConnectionDefinition.State.ENABLED,
+                    connection.connectTimeout(), connection.responseTimeout(), connection.maxResponseBytes());
         }
 
         public List<ReviewedModelPlan> adoptableModelPlans() {
@@ -120,9 +162,7 @@ public final class AiControlData {
         public ControlConfiguration properties(NewAiProperties infrastructure, List<ControlConfiguration.Grant> grants, List<ControlConfiguration.Budget> budgets) {
             return new ControlConfiguration(false, infrastructure.releaseRef(),
                     infrastructure.limits(), grants, capabilities, bindings, connections.stream().map(c ->
-                    disabledConnections.contains(c.definition().id()) ? new ConnectionDefinition(c.definition(), c.providerId(),
-                            c.protocol(), c.endpoint(), c.credential(), ConnectionDefinition.State.DISABLED,
-                            c.connectTimeout(), c.responseTimeout(), c.maxResponseBytes()) : c).toList(), rates, budgets);
+                    effectiveConnection(c)).toList(), rates, budgets);
         }
     }
 

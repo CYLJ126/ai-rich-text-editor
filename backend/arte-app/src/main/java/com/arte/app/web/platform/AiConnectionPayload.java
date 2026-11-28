@@ -20,7 +20,8 @@ public final class AiConnectionPayload {
     }
 
     public record Connection(DefinitionRef reference, String providerId, DefinitionRef protocol, String endpoint,
-                             String state, long connectTimeoutSeconds, long responseTimeoutSeconds,
+                             String state, boolean connectionEnabled, boolean versionEnabled,
+                             long connectTimeoutSeconds, long responseTimeoutSeconds,
                              int maxResponseBytes) {
     }
 
@@ -34,7 +35,9 @@ public final class AiConnectionPayload {
             var catalog = view.catalog();
             return new View(view.version(), catalog != null, catalog == null ? List.of() : catalog.connections().stream()
                     .map(c -> new Connection(c.definition(), c.providerId(), c.protocol(), c.endpoint().toASCIIString(),
-                            catalog.disabledConnections().contains(c.definition().id()) ? ConnectionDefinition.State.DISABLED.name() : c.state().name(),
+                            catalog.connectionDisabled(c) ? ConnectionDefinition.State.DISABLED.name() : ConnectionDefinition.State.ENABLED.name(),
+                            !catalog.disabledConnections().contains(c.definition().id()),
+                            catalog.connectionVersionEnabled(c),
                             c.connectTimeout().toSeconds(), c.responseTimeout().toSeconds(), c.maxResponseBytes())).toList(), origins, routes);
         }
 

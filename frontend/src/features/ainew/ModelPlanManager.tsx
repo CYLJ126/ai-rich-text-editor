@@ -1,6 +1,20 @@
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Alert, Button, Card, Flex, Form, Input, InputNumber, Popconfirm, Select, Switch, Typography} from 'antd';
+import {
+  Alert,
+  Button,
+  Card,
+  Checkbox,
+  Flex,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Popconfirm,
+  Select,
+  Switch,
+  Typography
+} from 'antd';
 import {AiApiError} from '@/services/arte-ai/request';
 import {connectionRouteKey, type ConnectionView, getConnections} from '@/services/platform/connection';
 import {
@@ -19,7 +33,7 @@ import {type Operation, readOperation, saveOperation} from './storage';
 import MasterDetailLayout from '@/components/MasterDetailLayout';
 import './configurationStateToggle.css';
 
-type Fields = Omit<ModelPlanSettings, 'connection'> & { connectionKey: string };
+type Fields = Omit<ModelPlanSettings, 'connection'> & { connectionKey: string; retireOtherVersions: boolean };
 type CatalogCommand = ModelPlanCommand | ModelPlanStateCommand;
 type Saved = { scope: { tenantId: string; workspaceId: string }; command: CatalogCommand };
 const planVersionLabel = (plan: ManagedModelPlan) => `${plan.planRef.id}@${plan.planRef.version}`;
@@ -28,7 +42,13 @@ type Props = {
   connectionRevision?: number;
   onCatalogChanged?: () => void;
 };
-const defaults = {currency: 'CNY', contextWindowTokens: 8192, usageReporting: false, toolCalls: false};
+const defaults = {
+  currency: 'CNY',
+  contextWindowTokens: 8192,
+  usageReporting: false,
+  toolCalls: false,
+  retireOtherVersions: false
+};
 
 /** 平台登记价格不代替个人模型验证，也不授予执行资格。 */
 export default function ModelPlanManager(props: Props) {
@@ -49,10 +69,12 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
   const [editing, setEditing] = useState(() => !!restored.value && 'settings' in restored.value.request.command);
   const [showDisabled, setShowDisabled] = useState(false);
   const [selected, setSelected] = useState<string>();
+  const [publishConfirmation, setPublishConfirmation] = useState<{ command: ModelPlanCommand; affected: string[] }>();
   const [stale, setStale] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [form] = Form.useForm<Fields>();
+  const selectedConnectionKey = Form.useWatch('connectionKey', form);
   const live = useRef(true);
   const writing = useRef(false);
   const reader = useRef<AbortController | null>(null);
@@ -72,6 +94,11 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
 
   const routeKeys = new Set(connections?.routes.map(connectionRouteKey));
   const enabled = connections?.connections.filter(c => c.state === 'ENABLED' && routeKeys.has(connectionRouteKey(c))) ?? [];
+  const selectedConnection = connections?.connections.find(c => refKey(c.reference) === selectedConnectionKey);
+  const selectedConnectionUnavailable = !!selectedConnectionKey && !!connections && !enabled.some(c => refKey(c.reference) === selectedConnectionKey);
+  const unavailableConnectionMessage = selectedConnection?.state === 'DISABLED'
+    ? `连接 ${selectedConnection.reference.id}@${selectedConnection.reference.version} ${selectedConnection.connectionEnabled === false ? '所属连接已整体停用' : '已停用'}，请重新选择或联系平台配置管理员。`
+    : '所选连接版本不可用，请重新选择，或联系平台配置管理员。';
   useEffect(() => {
     onUnsafeChange?.(unsafe);
   }, [unsafe, onUnsafeChange]);
@@ -129,7 +156,10 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
     live.current = true;
     const original = operation.current?.request.command;
     if (original && 'settings' in original) {
-      form.setFieldsValue({...original.settings, connectionKey: refKey(original.settings.connection)});
+      form.setFieldsValue({
+        ...original.settings, connectionKey: refKey(original.settings.connection),
+        retireOtherVersions: original.retireOtherVersions ?? false
+      });
     }
     return () => {
       live.current = false;
@@ -178,8 +208,9 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
         if (stateChange) {
           setNotice(`${request.enabled ? '方案版本已恢复采用' : '方案版本已停用'}。${refreshed ? '' : '目录重读失败，请重新读取。'}`);
         } else {
-          setNotice(refreshed ? '模型与费率已发布到数据库，旧版本和预算保持原值。'
-            : '模型与费率已确认发布，目录重读失败；请重新读取，不要重复发布。');
+          setNotice(!refreshed ? '模型与费率已确认发布，目录重读失败；请重新读取，不要重复发布。'
+            : request.retireOtherVersions ? '模型与费率已发布，同一方案仅保留新版本可采用。'
+              : '模型与费率已发布到数据库，旧版本和预算保持原值。');
         }
       }
     } catch (value) {
@@ -216,7 +247,10 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
       currency: plan.currency,
       inputPerMillion: plan.inputPerMillion,
       outputPerMillion: plan.outputPerMillion,
-      usageReporting: plan.usageReporting, toolCalls: plan.toolCalls, thinking: plan.thinking
+      usageReporting: plan.usageReporting,
+      toolCalls: plan.toolCalls,
+      thinking: plan.thinking,
+      retireOtherVersions: false
     });
     setDirty(false);
     setNotice('');
@@ -308,7 +342,7 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
 
     {pending && <Card size="small" title="待确认模型方案">
       <Typography.Paragraph>
-        {'settings' in pending.request.command ? pending.request.command.settings.remoteModel
+        {'settings' in pending.request.command ? `${pending.request.command.settings.remoteModel}${pending.request.command.retireOtherVersions ? ' · 发布后仅保留新版本可采用' : ''}`
           : `${pending.request.command.planRef.id}@${pending.request.command.planRef.version} · ${pending.request.command.enabled ? '恢复采用' : '停用'}`}
         {' · 保留完整请求和原操作键，刷新后不自动提交。'}
       </Typography.Paragraph>
@@ -327,26 +361,44 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
       <Card size="small" title="发布模型及费率新版本">
         <Form form={form} name="ai-model-plan" layout="vertical" initialValues={defaults} disabled={locked}
               onValuesChange={() => setDirty(true)} onFinish={values => {
-          if (stale) return;
+          if (locked || stale || publishConfirmation) return;
           const connection = enabled.find(c => refKey(c.reference) === values.connectionKey)?.reference;
-          const {connectionKey: _key, ...fields} = values;
+          if (values.connectionKey && !connection) {
+            setError(unavailableConnectionMessage);
+            return;
+          }
+          const {connectionKey: _key, retireOtherVersions, ...fields} = values;
           const settings = modelPlanSettingsSchema.safeParse({...fields, connection});
           if (!settings.success) {
             setError('请填写方案标识、有效连接、远端模型、容量及精确十进制价格。');
             return;
           }
-          void run({expectedVersion: view.version, settings: settings.data});
+          const command: ModelPlanCommand = {
+            expectedVersion: view.version, settings: settings.data,
+            ...(retireOtherVersions ? {retireOtherVersions: true} : {})
+          };
+          const affected = retireOtherVersions ? view.plans.filter(plan => plan.enabled && plan.planRef.id === `reviewed-${settings.data.id}`)
+            .map(planVersionLabel) : [];
+          if (affected.length) setPublishConfirmation({command, affected});
+          else void run(command);
         }}>
           <Form.Item name="id" label="方案标识"
                      rules={[{required: true, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/}]}>
             <Input aria-label="方案标识" maxLength={96}/>
           </Form.Item>
-          <Form.Item name="connectionKey" label="精确审核连接" rules={[{required: true}]}>
+          <Form.Item name="connectionKey" label="精确审核连接" rules={[{required: true}]}
+                     validateStatus={selectedConnectionUnavailable ? 'error' : undefined}
+                     help={selectedConnectionUnavailable ? unavailableConnectionMessage : undefined}>
             <Select aria-label="精确审核连接"
-                    options={enabled.map(c => ({
+                    placeholder={enabled.length ? '请选择连接版本' : '暂无可用连接版本，请联系平台配置管理员'}
+                    options={[...enabled.map(c => ({
                       value: refKey(c.reference),
                       label: `${c.providerId} · ${c.reference.id}@${c.reference.version}`
-                    }))}/>
+                    })), ...(selectedConnectionUnavailable && selectedConnection ? [{
+                      value: selectedConnectionKey,
+                      label: `${selectedConnection.providerId} · ${selectedConnection.reference.id}@${selectedConnection.reference.version}（已停用或不可用）`,
+                      disabled: true
+                    }] : [])]}/>
           </Form.Item>
           <Form.Item name="remoteModel" label="远端模型名" rules={[{required: true, whitespace: true, max: 256}]}>
             <Input aria-label="方案远端模型名" maxLength={256}/>
@@ -380,6 +432,9 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
             价格按原币种十进制保存，不自动换汇。修改价格、容量或目标均追加新固定版本；旧模型、历史调用及预算不会自动升级。
           </Typography.Paragraph>
 
+          <Form.Item name="retireOtherVersions" valuePropName="checked">
+            <Checkbox>发布后该方案仅保留新版本可用，停用其他版本</Checkbox>
+          </Form.Item>
           <Flex gap={8} wrap>
             <Button aria-label="发布模型与费率版本" type="primary"
                     htmlType="submit" loading={saving}
@@ -395,5 +450,20 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
         </Form>
       </Card>
     </>}
+    <Modal title="发布并停用同一方案的旧版本？" open={!!publishConfirmation}
+           okText="确认发布并停用" cancelText="取消" onCancel={() => setPublishConfirmation(undefined)}
+           onOk={() => {
+             if (!publishConfirmation || locked) return;
+             setPublishConfirmation(undefined);
+             if (stale || view?.version !== publishConfirmation.command.expectedVersion) {
+               setError('目录已变化，请核对将停用的版本后重新发布。');
+               return;
+             }
+             void run(publishConfirmation.command);
+           }} okButtonProps={{disabled: locked}}>
+      <Typography.Paragraph>将停用以下版本。引用这些版本的草稿需要改选方案后才能验证或发布。</Typography.Paragraph>
+      <ul>{publishConfirmation?.affected.map(label => <li key={label}>{label}</li>)}</ul>
+      <Typography.Paragraph>已发布模型和历史记录继续使用原引用。</Typography.Paragraph>
+    </Modal>
   </MasterDetailLayout>;
 }

@@ -13,3 +13,11 @@
   color: var(--ant-color-success-text);
   background: var(--ant-color-success-bg);
 }
+
+.connection-group-heading {
+  margin-bottom: 12px;
+}
+
+.connection-group .master-detail-card-actions {
+  margin-top: 8px;
+}

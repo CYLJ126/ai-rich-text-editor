@@ -30,8 +30,11 @@ export const connectionSettingsSchema = z.object({
 const connectionSchema = z.object({
   reference: reference('connection'), providerId: id, protocol: protocolRef, endpoint: z.string(),
   state: z.enum(['ENABLED', 'DISABLED']), connectTimeoutSeconds: z.number().positive(),
+  connectionEnabled: z.boolean().optional(), versionEnabled: z.boolean().optional(),
   responseTimeoutSeconds: z.number().positive(), maxResponseBytes: z.number().int().positive(),
-});
+}).refine(value => value.connectionEnabled === undefined && value.versionEnabled === undefined ||
+  typeof value.connectionEnabled === 'boolean' && typeof value.versionEnabled === 'boolean' &&
+  (value.state === 'ENABLED') === (value.connectionEnabled && value.versionEnabled));
 const viewSchema = z.object({
   version: revision,
   initialized: z.boolean(),
@@ -51,6 +54,10 @@ export const connectionCommandSchema = z.discriminatedUnion('kind', [
     kind: z.literal('state'),
     request: z.object({expectedVersion: revision, id, enabled: z.boolean()}).strict()
   }).strict(),
+  z.object({
+    kind: z.literal('versionState'),
+    request: z.object({expectedVersion: revision, reference: reference('connection'), enabled: z.boolean()}).strict()
+  }).strict(),
 ]);
 export type ConnectionCommand = z.infer<typeof connectionCommandSchema>;
 export type ConnectionSettings = z.infer<typeof connectionSettingsSchema>;
@@ -68,7 +75,8 @@ export async function getConnections(options?: AiRequestOptions): Promise<Connec
 export async function executeConnectionCommand(command: ConnectionCommand, key: string): Promise<ConnectionView> {
   requireIdempotencyKey(key);
   const validated = connectionCommandSchema.parse(command);
-  const result = await postResult<unknown>(validated.kind === 'publish' ? 'publishConnection' : 'setConnectionEnabled',
+  const endpoint = validated.kind === 'publish' ? 'publishConnection' : validated.kind === 'state' ? 'setConnectionEnabled' : 'setConnectionVersionEnabled';
+  const result = await postResult<unknown>(endpoint,
     validated.request, undefined, key, base);
   const parsed = z.object({
     operationId: id, status: z.literal(1), delivery: z.union([z.literal(0), z.literal(1)]), value: viewSchema,

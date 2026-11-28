@@ -177,6 +177,7 @@
                             <testIncludes>
                                 <testInclude>**/diagnostics/NewAiRequestObservationTest.java</testInclude>
                                 <testInclude>**/platform/persistence/*.java</testInclude>
+                                <testInclude>**/service/platform/*.java</testInclude>
                                 <testInclude>**/platform/workspace/*.java</testInclude>
                                 <testInclude>**/platform/identity/*.java</testInclude>
                                 <testInclude>**/platform/article/*.java</testInclude>

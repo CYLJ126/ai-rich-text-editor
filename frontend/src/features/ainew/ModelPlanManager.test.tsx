@@ -1,5 +1,5 @@
 import React from 'react';
-import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {AiApiError} from '@/services/arte-ai/request';
 import * as api from '@/services/platform/modelPlan';
@@ -67,6 +67,42 @@ it('publishes a new remote model and exact prices independently of existing mode
   expect(api.publishModelPlan).toHaveBeenCalledWith(planCommand, expect.any(String));
   expect(screen.getByText('new-remote-model · reviewed-new-model@v1')).toBeInTheDocument();
 });
+it('confirms only the affected versions and retries the original replacement if the response is uncertain', async () => {
+  const enabledSibling = {...managedPlan, planRef: {...managedPlan.planRef, version: 'v2'}};
+  const alreadyDisabled = {...managedPlan, enabled: false};
+  const unrelated = {...managedPlan, planRef: {...managedPlan.planRef, id: 'reviewed-other'}};
+  view = {version: 3, initialized: true, plans: [alreadyDisabled, enabledSibling, unrelated]};
+  connections.version = view.version;
+  vi.mocked(api.publishModelPlan).mockRejectedValueOnce(new TypeError('network'));
+  render(<ModelPlanManager userId="alice"/>);
+  fireEvent.click(await screen.findByRole('button', {name: `参考此版本编辑方案 ${enabledSibling.planRef.id}@v2`}));
+  const option = screen.getByRole('checkbox', {name: '发布后该方案仅保留新版本可用，停用其他版本'});
+  expect(option).not.toBeChecked();
+  fireEvent.click(option);
+  const publish = screen.getByRole('button', {name: '发布模型与费率版本'});
+  fireEvent.click(publish);
+  const dialog = await screen.findByRole('dialog', {name: '发布并停用同一方案的旧版本？'});
+  expect(within(dialog).getAllByRole('listitem').map(item => item.textContent)).toEqual([`${enabledSibling.planRef.id}@v2`]);
+  fireEvent.click(within(dialog).getByRole('button', {name: /取\s*消/}));
+  expect(api.publishModelPlan).not.toHaveBeenCalled();
+  expect(option).toBeChecked();
+  fireEvent.click(publish);
+  fireEvent.click(await screen.findByRole('button', {name: '确认发布并停用'}));
+  await screen.findByText(/请求结果暂时无法确认/);
+  const original = vi.mocked(api.publishModelPlan).mock.calls[0];
+  expect(original[0]).toMatchObject({
+    expectedVersion: 3,
+    retireOtherVersions: true,
+    settings: {id: planCommand.settings.id}
+  });
+  cleanup();
+  render(<ModelPlanManager userId="alice"/>);
+  await screen.findByText(/发布后仅保留新版本可采用 · 保留完整请求/);
+  expect(api.publishModelPlan).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', {name: '重试确认原方案'}));
+  await screen.findByText('模型与费率已发布，同一方案仅保留新版本可采用。');
+  expect(vi.mocked(api.publishModelPlan).mock.calls[1]).toEqual(original);
+});
 it('refreshes published connections and the expected catalog version without discarding the plan draft', async () => {
   const page = render(<ModelPlanManager userId="alice" connectionRevision={0}/>);
   await fill();
@@ -92,6 +128,22 @@ it('refreshes published connections and the expected catalog version without dis
   await waitFor(() => expect(api.publishModelPlan).toHaveBeenCalledWith({
     expectedVersion: 2, settings: {...planCommand.settings, connection: connectionRef},
   }, expect.any(String)));
+});
+it('keeps a previously selected disabled version visible and blocks publishing until reselected', async () => {
+  const page = render(<ModelPlanManager userId="alice" connectionRevision={0}/>);
+  await fill();
+  view = {...view, version: 2};
+  connections = {
+    ...connections,
+    version: 2,
+    connections: connections.connections.map(connection => ({...connection, state: 'DISABLED' as const}))
+  };
+  page.rerender(<ModelPlanManager userId="alice" connectionRevision={1}/>);
+  await screen.findByText('连接 reviewed@db-v1 已停用，请重新选择或联系平台配置管理员。');
+  expect(screen.getByText('deepseek · reviewed@db-v1（已停用或不可用）')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '发布模型与费率版本'}));
+  await waitFor(() => expect(api.publishModelPlan).not.toHaveBeenCalled());
+  expect(screen.getByRole('textbox', {name: '方案远端模型名'})).toHaveValue(planCommand.settings.remoteModel);
 });
 it('restores and retries only the original command and key without automatic submission', async () => {
   vi.mocked(api.publishModelPlan).mockRejectedValueOnce(new TypeError('network'));

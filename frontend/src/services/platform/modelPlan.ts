@@ -19,7 +19,9 @@ export const modelPlanSettingsSchema = z.object({
   toolCalls: z.boolean(),
   thinking: z.boolean().optional(),
 }).strict();
-export const modelPlanCommandSchema = z.object({expectedVersion: version, settings: modelPlanSettingsSchema}).strict();
+export const modelPlanCommandSchema = z.object({
+  expectedVersion: version, settings: modelPlanSettingsSchema, retireOtherVersions: z.boolean().optional(),
+}).strict();
 export const modelPlanStateCommandSchema = z.object({
   expectedVersion: version, planRef: reference('model-plan'), enabled: z.boolean()
 }).strict();
@@ -63,9 +65,10 @@ export async function publishModelPlan(command: ModelPlanCommand, key: string): 
   const request = modelPlanCommandSchema.parse(command);
   const {view, httpStatus} = await changeCatalog('publishModelPlan', request, key);
   const settings = request.settings;
-  const plan = view.plans.find(p => p.planRef.id === `reviewed-${settings.id}` && p.catalogRevision === view.version);
-  const familyCount = view.plans.filter(p => p.planRef.id === `reviewed-${settings.id}`).length;
-  if (!plan || !plan.enabled || plan.planRef.version !== `v${familyCount}` || plan.remoteModel !== settings.remoteModel
+  const family = view.plans.filter(p => p.planRef.id === `reviewed-${settings.id}`);
+  const plan = family.find(p => p.catalogRevision === view.version);
+  if (!plan || !plan.enabled || plan.planRef.version !== `v${family.length}` || plan.remoteModel !== settings.remoteModel
+    || (request.retireOtherVersions && family.some(p => p !== plan && p.enabled))
     || plan.contextWindowTokens !== settings.contextWindowTokens || plan.rate.id !== `reviewed-${settings.id}`
     || plan.connection.id !== settings.connection.id || plan.connection.version !== settings.connection.version
     || plan.currency !== settings.currency || plan.usageReporting !== settings.usageReporting || plan.toolCalls !== settings.toolCalls

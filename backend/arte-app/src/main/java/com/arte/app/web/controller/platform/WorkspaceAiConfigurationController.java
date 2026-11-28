@@ -276,6 +276,11 @@ public class WorkspaceAiConfigurationController {
                                          @NotNull Boolean enabled) implements StrictPlatformRequest {
     }
 
+    public record ConnectionVersionStateRequest(@NotNull @Min(0) Long expectedVersion,
+                                                @NotNull @Valid DefinitionRef reference,
+                                                @NotNull Boolean enabled) implements StrictPlatformRequest {
+    }
+
     @PostMapping("/getConnections")
     @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
     public Mono<ResultContext<AiConnectionPayload.View>> connections(Authentication auth, Locale locale) {
@@ -307,6 +312,18 @@ public class WorkspaceAiConfigurationController {
         return reactiveConfig == null ? call(auth, locale, actor -> AiConnectionPayload.View.receipt(service.setConnectionEnabled(actor, meta,
                 request.expectedVersion(), request.id(), request.enabled()), service.allowedConnectionOrigins(), service.generationRoutes()))
                 : connectionReceipt(reactiveConfig.setConnectionEnabled(auth, meta, request.expectedVersion(), request.id(), request.enabled()), locale);
+    }
+
+    @PostMapping("/setConnectionVersionEnabled")
+    @PreAuthorize("hasAnyAuthority('admin','aiConfiguration:manage')")
+    public Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> connectionVersionState(Authentication auth,
+                                                                                                @Valid @RequestBody ConnectionVersionStateRequest request, @RequestHeader("Idempotency-Key") String key,
+                                                                                                ServerWebExchange http, Locale locale) {
+        var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
+        return reactiveConfig == null ? call(auth, locale, actor -> AiConnectionPayload.View.receipt(
+                service.setConnectionVersionEnabled(actor, meta, request.expectedVersion(), request.reference(), request.enabled()),
+                service.allowedConnectionOrigins(), service.generationRoutes()))
+                : connectionReceipt(reactiveConfig.setConnectionVersionEnabled(auth, meta, request.expectedVersion(), request.reference(), request.enabled()), locale);
     }
 
     private Mono<ResultContext<CommandReceipt<AiConnectionPayload.View>>> connectionReceipt(Mono<CommandReceipt<CatalogView>> pending, Locale locale) {
@@ -363,7 +380,11 @@ public class WorkspaceAiConfigurationController {
     }
 
     public record ModelPlanRequest(@NotNull @Min(0) Long expectedVersion,
-                                   @NotNull @Valid ModelPlanFields settings) implements StrictPlatformRequest {
+                                   @NotNull @Valid ModelPlanFields settings,
+                                   Boolean retireOtherVersions) implements StrictPlatformRequest {
+        public ModelPlanRequest(Long expectedVersion, ModelPlanFields settings) {
+            this(expectedVersion, settings, null);
+        }
     }
 
     @PostMapping("/getModelPlans")
@@ -383,8 +404,10 @@ public class WorkspaceAiConfigurationController {
                                                                                          Locale locale) {
         var meta = new CommandMeta(key, PlatformHttpContext.traceId(http));
         var settings = request.settings().settings();
+        boolean retireOtherVersions = Boolean.TRUE.equals(request.retireOtherVersions());
         return reactiveConfig == null ? call(auth, locale, actor -> AiModelPlanPayload.View.receipt(service.publishModelPlan(actor, meta,
-                request.expectedVersion(), settings))) : reactiveConfig.publishModelPlan(auth, meta, request.expectedVersion(), settings)
+                request.expectedVersion(), settings, retireOtherVersions)))
+                : reactiveConfig.publishModelPlan(auth, meta, request.expectedVersion(), settings, retireOtherVersions)
                 .map(AiModelPlanPayload.View::receipt).map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 

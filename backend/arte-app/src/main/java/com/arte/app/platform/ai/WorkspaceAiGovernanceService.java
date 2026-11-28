@@ -217,8 +217,7 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
                 String protocol = connection.protocol().id();
                 String provider = connection.providerId();
                 String host = connection.endpoint().getHost();
-                if (host == null || connection.state() != ConnectionDefinition.State.ENABLED
-                        || catalog.disabledConnections().contains(connection.definition().id())
+                if (host == null || catalog.connectionDisabled(connection)
                         || !com.arte.ainew.infrastructure.http.HttpEgressPolicy.allows(origins, connection.endpoint())) {
                     continue;
                 }

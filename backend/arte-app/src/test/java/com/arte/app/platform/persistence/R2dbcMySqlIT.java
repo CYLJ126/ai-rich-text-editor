@@ -8665,7 +8665,9 @@ class R2dbcMySqlIT {
                                     assertEquals(version + 1, first.resultVersion());
                                     var connection = first.value().connections().stream().filter(value -> value.reference().id().equals(id)).findFirst().orElseThrow();
                                     assertEquals(new DefinitionRef("connection", id, "db-v" + (version + 1)), connection.reference());
-                                    assertEquals("ENABLED", connection.state());
+                                    assertEquals("DISABLED", connection.state());
+                                    assertTrue(connection.connectionEnabled());
+                                    assertFalse(connection.versionEnabled());
                                     assertEquals(ChatCompletionsSseProtocolAdapter.DEFINITION, connection.protocol());
                                     assertEquals(gateway.routes(), first.value().routes());
                                     var planSettings = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanFields(
@@ -8673,8 +8675,13 @@ class R2dbcMySqlIT {
                                             qwen4Max ? QwenGenerationProviderAdapter.QWEN4_MAX : "fixture-model",
                                             qwen4Max ? 1_000_000L : 4096L, "CNY", qwen4Max ? "10" : "0.01234",
                                             qwen4Max ? "30" : "0.03", true, qwen4Max, qwen4Max);
+                                    var enableVersion = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionVersionStateRequest(
+                                            first.resultVersion(), connection.reference(), true);
+                                    return http.connectionVersionState(auth, enableVersion, RUN + "-enable-connection-version", exchange, locale).flatMap(enabledVersion -> {
+                                        assertTrue(enabledVersion.getData().value().connections().stream().filter(value -> value.reference().equals(connection.reference()))
+                                                .findFirst().orElseThrow().versionEnabled());
                                     var revision = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ModelPlanRequest(
-                                            first.resultVersion(), planSettings);
+                                            enabledVersion.getData().resultVersion(), planSettings);
                                     return http.publishModelPlan(auth, revision, RUN + "-review-plan", exchange, locale).flatMap(updated -> {
                                         var firstPlan = updated.getData().value().plans().getLast();
                                         assertEquals("v1", firstPlan.planRef().version());
@@ -8718,14 +8725,14 @@ class R2dbcMySqlIT {
                                                     });
                                         });
                                     }).flatMap(defaults -> {
-                                        assertEquals(version + 6, defaults.getData().version());
+                                        assertEquals(version + 7, defaults.getData().version());
                                         assertTrue(defaults.getData().catalog().defaults().enabled());
                                         assertEquals(1, defaults.getData().catalog().defaults().rateCaps().size());
                                         var disable = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ConnectionStateRequest(
                                                 defaults.getData().version(), id, false);
                                         return http.connectionState(auth, disable, RUN + "-disable-connection", exchange, locale);
                                     }).flatMap(disabled -> {
-                                        assertEquals(version + 7, disabled.getData().resultVersion());
+                                        assertEquals(version + 8, disabled.getData().resultVersion());
                                         assertEquals("DISABLED", disabled.getData().value().connections().stream()
                                                 .filter(value -> value.reference().equals(connection.reference())).findFirst().orElseThrow().state());
                                         return publish.doOnNext(replayed -> {
@@ -8737,6 +8744,7 @@ class R2dbcMySqlIT {
                                                   AND action = 'ai:catalog:published' AND tenant_id IS NULL AND workspace_id IS NULL
                                                 """).bind("operation", first.operationId()).mapValue(Long.class).one()
                                                 .doOnNext(total -> assertEquals(1L, total)));
+                                    });
                                     });
                                 });
                             })

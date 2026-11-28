@@ -249,7 +249,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     static ControlConfiguration nonGenerationDefinitions(Catalog data, NewAiProperties infrastructure) {
         Catalog safe = new Catalog(data.capabilities(), data.bindings().stream()
                 .filter(binding -> binding.capability().kind() != CapabilityDescriptor.Kind.GENERATION).toList(),
-                data.connections(), data.rates(), List.of(), List.of(), data.defaults(), data.disabledConnections(), data.reviewedPlans(), data.disabledModelPlans());
+                data.connections(), data.rates(), List.of(), List.of(), data.defaults(), data.disabledConnections(), data.reviewedPlans(), data.disabledModelPlans(), data.disabledConnectionVersions(), data.enabledConnectionVersions());
         return safe.properties(infrastructure, List.of(), List.of());
     }
 
@@ -379,7 +379,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         ControlConfiguration.Grant grant = workspaceGrant(actor, settings, permissions, name, definitions, catalog);
         List<ResolvedBinding> bindings = catalog.bindings().stream().filter(b -> b.capability().kind() != CapabilityDescriptor.Kind.GENERATION).toList();
         Catalog filtered = new Catalog(catalog.capabilities(), bindings, catalog.connections(), catalog.rates(),
-                List.of(), List.of(), catalog.defaults(), catalog.disabledConnections());
+                List.of(), List.of(), catalog.defaults(), catalog.disabledConnections(), catalog.reviewedPlans(), catalog.disabledModelPlans(), catalog.disabledConnectionVersions(), catalog.enabledConnectionVersions());
         var configuration = filtered.properties(infrastructure, List.of(grant), definitions);
         return new Snapshot(auth, requested.contains(AdmissionAuthorization.RECONCILIATION) ? configuration : withResources(actor, scope, configuration, false));
     }
@@ -494,7 +494,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
             Catalog filtered = new Catalog(catalog.capabilities(), catalog.bindings().stream()
                     .filter(b -> b.capability().kind() != CapabilityDescriptor.Kind.GENERATION
                     ).toList(), catalog.connections(), catalog.rates(),
-                    List.of(), List.of(), catalog.defaults(), catalog.disabledConnections());
+                    List.of(), List.of(), catalog.defaults(), catalog.disabledConnections(), catalog.reviewedPlans(), catalog.disabledModelPlans(), catalog.disabledConnectionVersions(), catalog.enabledConnectionVersions());
             var configuration = filtered.properties(infrastructure, List.of(grant), definitions);
             return new CurrentSnapshot(auth, requested.contains(AdmissionAuthorization.RECONCILIATION) ? configuration : withResources(actor, scope, configuration, true), publication.version());
         });
@@ -952,9 +952,12 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
             requireConnectionOrigin(settings.endpoint());
             var connections = new ArrayList<>(old.connections());
             // 全局目录修订号保证版本唯一；相同原键重放保留原引用，不再创建新版本。
-            connections.add(settings.define(expected, generationRoutes()));
+            var connection = settings.define(expected, generationRoutes());
+            connections.add(connection);
+            var disabledVersions = new HashSet<>(old.disabledConnectionVersions());
+            disabledVersions.add(connection.definition());
             return new Catalog(old.capabilities(), old.bindings(), connections, old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                    old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans());
+                    old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), disabledVersions, old.enabledConnectionVersions());
         });
     }
 
@@ -970,8 +973,29 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
             if (enabled) disabled.remove(id);
             else disabled.add(id);
             return new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                    old.defaults(), disabled, old.reviewedPlans(), old.disabledModelPlans());
+                    old.defaults(), disabled, old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions());
         });
+    }
+
+    static Catalog withConnectionVersionState(Catalog old, DefinitionRef reference, boolean enabled) {
+        reference.requireType("connection");
+        var connection = old.connections().stream().filter(value -> value.definition().equals(reference)).findFirst()
+                .orElseThrow(() -> new PlatformException(PlatformErrorCodeEnum.NOT_FOUND, "connection version"));
+        var disabled = new HashSet<>(old.disabledConnectionVersions());
+        var enabledVersions = new HashSet<>(old.enabledConnectionVersions());
+        if (enabled) disabled.remove(reference);
+        else disabled.add(reference);
+        if (enabled && connection.state() == ConnectionDefinition.State.DISABLED) enabledVersions.add(reference);
+        else enabledVersions.remove(reference);
+        return new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
+                old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), disabled, enabledVersions);
+    }
+
+    public CommandReceipt<CatalogView> setConnectionVersionEnabled(TrustedActor actor, CommandMeta meta, long expected,
+                                                                   DefinitionRef reference, boolean enabled) {
+        reference.requireType("connection");
+        return changeCatalog(actor, meta, expected, "ai:connection:version-state", reference + ":" + enabled,
+                old -> withConnectionVersionState(old, reference, enabled));
     }
 
     public CommandReceipt<CatalogView> setModelPlanEnabled(TrustedActor actor, CommandMeta meta, long expected, DefinitionRef planRef, boolean enabled) {
@@ -992,7 +1016,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         if (enabled) disabled.remove(planRef);
         else disabled.add(planRef);
         return new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                old.defaults(), old.disabledConnections(), old.reviewedPlans(), disabled);
+                old.defaults(), old.disabledConnections(), old.reviewedPlans(), disabled, old.disabledConnectionVersions(), old.enabledConnectionVersions());
     }
 
     public CatalogView connectionCatalog(TrustedActor actor) {
@@ -1085,25 +1109,36 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
      * @return 包含新方案的目录命令回执；方案版本与目录修订分别递增
      */
     public CommandReceipt<CatalogView> publishModelPlan(TrustedActor actor, CommandMeta meta, long expected, ReviewedModelSettings settings) {
-        return changeCatalog(actor, meta, expected, "ai:model-plan:publish", json.write(settings), old -> {
+        return publishModelPlan(actor, meta, expected, settings, false);
+    }
+
+    public CommandReceipt<CatalogView> publishModelPlan(TrustedActor actor, CommandMeta meta, long expected,
+                                                        ReviewedModelSettings settings, boolean retireOtherVersions) {
+        return changeCatalog(actor, meta, expected, "ai:model-plan:publish", modelPlanPublishIntent(json, settings, retireOtherVersions), old -> {
             var connection = reviewedConnection(old, settings);
             requireConnectionOrigin(connection.endpoint());
             var gateway = modelGateways == null ? null : modelGateways.getIfAvailable();
-            return appendReviewedPlan(old, expected, settings, connection, actor.principal().subjectId(), PlatformTimes.businessNow(clock), gateway);
+            return appendReviewedPlan(old, expected, settings, connection, actor.principal().subjectId(),
+                    PlatformTimes.businessNow(clock), gateway, retireOtherVersions);
         });
+    }
+
+    static String modelPlanPublishIntent(PlatformJson json, ReviewedModelSettings settings, boolean retireOtherVersions) {
+        // Keep the original digest for ordinary publication and pending retries created before this option existed.
+        return retireOtherVersions ? "retire-other-versions:" + json.write(settings) : json.write(settings);
     }
 
     static ConnectionDefinition reviewedConnection(Catalog catalog, ReviewedModelSettings settings) {
         ConnectionDefinition connection = catalog.connections().stream().filter(c -> c.definition().equals(settings.connection()))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown reviewed connection"));
-        if (catalog.disabledConnections().contains(connection.definition().id()) || connection.state() != ConnectionDefinition.State.ENABLED) {
+        if (catalog.connectionDisabled(connection)) {
             throw new IllegalArgumentException("Reviewed connection is disabled");
         }
-        return connection;
+        return catalog.effectiveConnection(connection);
     }
 
     static Catalog appendReviewedPlan(Catalog old, long expected, ReviewedModelSettings settings, ConnectionDefinition connection,
-                                      String subject, Instant publishedAt, ModelGateway gateway) {
+                                      String subject, Instant publishedAt, ModelGateway gateway, boolean retireOtherVersions) {
         String family = "reviewed-" + settings.id();
         List<ReviewedModelPlan> familyPlans = old.reviewedPlans().stream().filter(plan -> plan.planRef().id().equals(family)).toList();
         ReviewedModelPlan previous = familyPlans.isEmpty() ? null : familyPlans.getLast();
@@ -1141,8 +1176,12 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         }
         List<ReviewedModelPlan> plans = new ArrayList<>(old.reviewedPlans());
         plans.add(plan);
+        var disabledPlans = new HashSet<>(old.disabledModelPlans());
+        if (retireOtherVersions) {
+            familyPlans.forEach(previousPlan -> disabledPlans.add(previousPlan.planRef()));
+        }
         return new Catalog(old.capabilities(), old.bindings(), old.connections(), rates, old.legacyGrants(), old.legacyBudgets(),
-                old.defaults(), old.disabledConnections(), plans, old.disabledModelPlans());
+                old.defaults(), old.disabledConnections(), plans, disabledPlans, old.disabledConnectionVersions(), old.enabledConnectionVersions());
     }
 
     /**
@@ -1160,7 +1199,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         Preset defaults = new Preset(enabled, List.of(), rateCaps);
         return changeCatalog(actor, meta, expected, "ai:default-policy:update", canonical(defaults), old ->
                 new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                        defaults, old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans()));
+                        defaults, old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions()));
     }
 
     private CommandReceipt<CatalogView> changeCatalog(TrustedActor actor, CommandMeta meta, long expected, String action,
@@ -1205,6 +1244,8 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
                                 || !data.bindings().containsAll(old.bindings()) || !old.connections().equals(data.connections())
                                 || !old.disabledConnections().equals(data.disabledConnections())
                                 || !old.disabledModelPlans().equals(data.disabledModelPlans())
+                                || !old.disabledConnectionVersions().equals(data.disabledConnectionVersions())
+                                || !old.enabledConnectionVersions().equals(data.enabledConnectionVersions())
                                 || !data.capabilities().containsAll(old.capabilities()) || !data.rates().containsAll(old.rates())
                                 || !data.reviewedPlans().containsAll(old.reviewedPlans()))
                             throw new IllegalArgumentException("Published resource versions and legacy ownership are immutable");
@@ -1228,7 +1269,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
             var result = new TreeMap<String, Object>();
             map.forEach((key, child) -> {
                 Object normalized = sortedSets(child);
-                if (Set.of("features", "scopes", "bindingIds", "budgetRefs", "disabledConnections", "disabledModelPlans").contains(key.toString()) && normalized instanceof List<?> list) {
+                if (Set.of("features", "scopes", "bindingIds", "budgetRefs", "disabledConnections", "disabledModelPlans", "disabledConnectionVersions", "enabledConnectionVersions").contains(key.toString()) && normalized instanceof List<?> list) {
                     normalized = list.stream().sorted(Comparator.comparing(com.arte.ainew.serialization.CanonicalJson::encode)).toList();
                 }
                 result.put(key.toString(), normalized);

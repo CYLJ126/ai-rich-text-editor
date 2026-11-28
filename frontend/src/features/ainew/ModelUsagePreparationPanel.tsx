@@ -33,6 +33,7 @@ export const usageReasonText: Record<string, string> = {
   MODEL_NOT_ENABLED: '此模型尚未在当前空间启用，请联系空间负责人配置。',
   MODEL_VERSION_NOT_ENABLED: '当前空间启用的是此模型的其他固定版本，请检查所选版本。',
   CONNECTION_DISABLED: '审核连接已停用，请联系平台配置管理员。',
+  CONNECTION_VERSION_DISABLED: '此模型引用的连接版本已停用，请联系平台配置管理员。',
   WORKSPACE_AI_ACCESS_DENIED: '请联系执行空间负责人核对您的空间 AI 使用资格。',
   MODEL_USE_DENIED: '请联系模型授权管理员核对此空间内的模型使用资格。',
   WORKSPACE_POLICY_DENIED: '请联系执行空间负责人核对空间政策。',

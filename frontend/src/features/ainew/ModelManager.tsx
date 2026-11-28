@@ -260,13 +260,14 @@ function ModelManager({
   const validationPassed = validationMatches && validation?.state === 'SUCCEEDED' && !validationExpired && credential?.state === 'CONFIGURED';
   const planDisabled = !creating && detail?.draft.planDisabled === true;
   const savedPlanLabel = draft && planOptionLabel(draft.plan);
-  const canValidate = !planDisabled && !!draft && !!credential?.mayMaintain && credential.state === 'CONFIGURED' && !!detail?.actions.has('model:validate');
   const planOptions = creating ? creationPlans : detail?.options.filter(item => !planDisabled || refKey(item.planRef) !== plan) ?? [];
   const planOptionsLoading = creating ? creationPlansLoading : vm.optionsLoading;
   const canEditDraft = creating ? vm.creationKinds.includes(modelKind) : !!detail?.actions.has('model:edit');
   const savingDraft = vm.saving && vm.pending?.kind === 'save';
   const draftFormDisabled = !canEditDraft || (savingDraft ? blockedByOther || vm.closed : disabled);
   const publicationOption = planOptions.find(item => refKey(item.planRef) === plan);
+  const currentPlanUnavailable = !creating && !!draft && canEditDraft && !planDisabled && !planOptionsLoading && !vm.optionsError && !publicationOption;
+  const canValidate = !planDisabled && !currentPlanUnavailable && !!draft && !!credential?.mayMaintain && credential.state === 'CONFIGURED' && !!detail?.actions.has('model:validate');
   const selectPlanOptions = planOptions.map(item => ({
     value: refKey(item.planRef), label: planOptionLabel(item), title: planOptionLabel(item)
   }));
@@ -588,6 +589,8 @@ function ModelManager({
             {!creating && vm.optionsError && <Alert type="warning" title={vm.optionsError}/>}
             {planDisabled &&
               <Alert type="warning" title="草稿所用的审核方案版本已停用，请选择可采用的方案并保存草稿。"/>}
+            {currentPlanUnavailable &&
+              <Alert type="warning" title="草稿所用方案或连接版本当前不可采用，请检查连接状态和政策，或选择其他方案。"/>}
             {!creating && !planOptionsLoading && !vm.optionsError && !planOptions.length &&
               <Alert type="info" title="当前没有可采用审核方案，请核对租户与空间的连接政策、平台出口和审核方案。"/>}
             <Form<Fields> form={form} layout="vertical" className="ai-management-form" onFinish={save}

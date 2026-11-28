@@ -1,5 +1,5 @@
 import React from 'react';
-import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {AiApiError} from '@/services/arte-ai/request';
 import * as api from '@/services/platform/connection';
@@ -32,7 +32,11 @@ beforeEach(() => {
   vi.resetAllMocks();
   sessionStorage.clear();
   vi.mocked(api.getConnections).mockResolvedValue(empty);
-  vi.mocked(api.executeConnectionCommand).mockResolvedValue(saved);
+  vi.mocked(api.executeConnectionCommand).mockResolvedValue({
+    ...saved, connections: saved.connections.map(connection => ({
+      ...connection, state: 'DISABLED' as const, connectionEnabled: true, versionEnabled: false
+    }))
+  });
 });
 afterEach(cleanup);
 
@@ -48,7 +52,7 @@ it('creates the first connection with explicit CAS fields and no credentials', a
   const onCatalogChanged = vi.fn();
   render(<ConnectionManager userId="alice" onCatalogChanged={onCatalogChanged}/>);
   await create();
-  await screen.findByText('连接操作已确认并保存到数据库；后续读取与启动使用数据库目录。');
+  await screen.findByText('连接版本已发布，默认停用；检查后可单独启用。');
   expect(api.executeConnectionCommand).toHaveBeenCalledWith({
     kind: 'publish', request: {
       expectedVersion: 0, settings: {
@@ -59,6 +63,7 @@ it('creates the first connection with explicit CAS fields and no credentials', a
     }
   }, expect.any(String));
   expect(screen.getByText('deepseek · personal-deepseek@db-v1')).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: '启用连接版本 personal-deepseek@db-v1'})).toHaveTextContent('已停用');
   expect(onCatalogChanged).toHaveBeenCalledTimes(1);
 });
 
@@ -73,7 +78,7 @@ it('restores an uncertain original operation without resubmitting and retries th
   await screen.findByRole('button', {name: '重试确认原连接操作'});
   expect(api.executeConnectionCommand).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', {name: '重试确认原连接操作'}));
-  await screen.findByText('连接操作已确认并保存到数据库；后续读取与启动使用数据库目录。');
+  await screen.findByText('连接版本已发布，默认停用；检查后可单独启用。');
   expect(vi.mocked(api.executeConnectionCommand).mock.calls[1]).toEqual(original);
 });
 
@@ -130,10 +135,11 @@ it('selects a published connection in the right form and protects edits until ca
   const card = await screen.findByRole('button', {name: '以此版本编辑 personal-deepseek@db-v1'});
   fireEvent.keyDown(card, {key: 'Enter'});
   expect(card).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', {name: '以此版本创建新版本'}));
   expect(screen.getByRole('textbox', {name: 'API 基础地址'})).toHaveValue('https://api.deepseek.com/v1');
   fireEvent.change(screen.getByRole('textbox', {name: 'API 基础地址'}), {target: {value: 'https://api.deepseek.com/v2'}});
   expect(screen.getByRole('button', {name: '创建连接新版本'})).toBeDisabled();
-  expect(screen.getByRole('button', {name: '停用连接 personal-deepseek@db-v1'})).toBeDisabled();
+  expect(screen.getByRole('button', {name: '停用连接版本 personal-deepseek@db-v1'})).toBeDisabled();
   fireEvent.click(screen.getByRole('button', {name: '重新读取连接目录'}));
   await waitFor(() => expect(api.getConnections).toHaveBeenCalledTimes(2));
   expect(screen.getByRole('textbox', {name: 'API 基础地址'})).toHaveValue('https://api.deepseek.com/v2');
@@ -144,41 +150,47 @@ it('selects a published connection in the right form and protects edits until ca
   expect(api.executeConnectionCommand).not.toHaveBeenCalled();
 });
 
-it('toggles the connection from its card after confirmation without selecting it', async () => {
-  const second = {...saved.connections[0], reference: {...saved.connections[0].reference, version: 'db-v2'}};
-  const enabled = {...saved, version: 2, connections: [saved.connections[0], second]};
-  const disabled = {
+it('toggles one version independently and preserves its state when the group is disabled and re-enabled', async () => {
+  const first = {...saved.connections[0], connectionEnabled: true, versionEnabled: true};
+  const second = {...first, reference: {...first.reference, version: 'db-v2'}};
+  const enabled = {...saved, version: 2, connections: [first, second]};
+  const versionOff = {
     ...enabled,
     version: 3,
-    connections: enabled.connections.map(connection => ({...connection, state: 'DISABLED' as const}))
+    connections: [first, {...second, state: 'DISABLED' as const, versionEnabled: false}]
   };
+  const groupOff = {
+    ...versionOff,
+    version: 4,
+    connections: versionOff.connections.map(c => ({...c, state: 'DISABLED' as const, connectionEnabled: false}))
+  };
+  const groupOn = {...versionOff, version: 5};
   vi.mocked(api.getConnections).mockResolvedValue(enabled);
-  vi.mocked(api.executeConnectionCommand).mockResolvedValueOnce(disabled).mockResolvedValueOnce({
-    ...enabled,
-    version: 4
-  });
+  vi.mocked(api.executeConnectionCommand).mockResolvedValueOnce(versionOff).mockResolvedValueOnce(groupOff).mockResolvedValueOnce(groupOn);
   render(<ConnectionManager userId="alice"/>);
-  const toggle = await screen.findByRole('button', {name: '停用连接 personal-deepseek@db-v2'});
+  const toggle = await screen.findByRole('button', {name: '停用连接版本 personal-deepseek@db-v2'});
   expect(toggle).toHaveTextContent('已启用');
-  expect(toggle).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(toggle);
   expect(screen.getByRole('button', {name: '以此版本编辑 personal-deepseek@db-v2'})).toHaveAttribute('aria-pressed', 'false');
-  const confirmDisable = await screen.findByRole('button', {name: '确认停用'});
-  expect(within(confirmDisable.closest('.ant-popover') as HTMLElement).getByText(/停用此连接的全部版本/)).toBeInTheDocument();
   expect(api.executeConnectionCommand).not.toHaveBeenCalled();
-  fireEvent.click(confirmDisable);
+  fireEvent.click(await screen.findByRole('button', {name: '确认停用版本'}));
   await waitFor(() => expect(api.executeConnectionCommand).toHaveBeenCalledWith({
-    kind: 'state', request: {expectedVersion: 2, id: 'personal-deepseek', enabled: false}
+    kind: 'versionState', request: {expectedVersion: 2, reference: second.reference, enabled: false}
   }, expect.any(String)));
-  const enable = await screen.findByRole('button', {name: '启用连接 personal-deepseek@db-v1'});
-  expect(enable).toHaveTextContent('已停用');
-  expect(enable).toHaveAttribute('aria-pressed', 'false');
-  const card = enable.closest('.master-detail-card');
-  expect(card && within(card).getByRole('button', {name: '启用连接 personal-deepseek@db-v1'})).toBe(enable);
-  fireEvent.click(enable);
+  expect(await screen.findByRole('button', {name: '启用连接版本 personal-deepseek@db-v2'})).toHaveTextContent('已停用');
+  expect(screen.getByRole('button', {name: '停用连接版本 personal-deepseek@db-v1'})).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', {name: '停用全部版本'}));
+  fireEvent.click(await screen.findByRole('button', {name: '确认停用'}));
+  await waitFor(() => expect(api.executeConnectionCommand).toHaveBeenLastCalledWith({
+    kind: 'state', request: {expectedVersion: 3, id: 'personal-deepseek', enabled: false}
+  }, expect.any(String)));
+  expect(await screen.findByText('连接已停用')).toBeInTheDocument();
+  expect(screen.getByRole('button', {name: '启用连接版本 personal-deepseek@db-v2'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', {name: '启用连接'}));
   fireEvent.click(await screen.findByRole('button', {name: '确认启用'}));
   await waitFor(() => expect(api.executeConnectionCommand).toHaveBeenLastCalledWith({
-    kind: 'state', request: {expectedVersion: 3, id: 'personal-deepseek', enabled: true}
+    kind: 'state', request: {expectedVersion: 4, id: 'personal-deepseek', enabled: true}
   }, expect.any(String)));
-  await screen.findByRole('button', {name: '停用连接 personal-deepseek@db-v1'});
+  expect(await screen.findByRole('button', {name: '启用连接版本 personal-deepseek@db-v2'})).toBeEnabled();
+  expect(screen.getByRole('button', {name: '停用连接版本 personal-deepseek@db-v1'})).toBeEnabled();
 });

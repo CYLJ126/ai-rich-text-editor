@@ -32,6 +32,16 @@ it('submits only declared fields and the original idempotency key', async () => 
   expect(await executeConnectionCommand(command, 'original-key')).toEqual(view);
   expect(postResult).toHaveBeenCalledWith('publishConnection', command.request, undefined, 'original-key', '/arte/workspace/ai');
 });
+it('sends an exact-version state command without changing the group state', async () => {
+  const reference = {type: 'connection' as const, id: 'deepseek', version: 'db-v1'};
+  const request = {expectedVersion: 1, reference, enabled: true};
+  vi.mocked(postResult).mockResolvedValue(reply({
+    operationId: 'operation', status: 1, delivery: 0, value: {...view, version: 2},
+    resultVersion: 2, acceptedAt: 'now', completedAt: 'now'
+  }));
+  await executeConnectionCommand({kind: 'versionState', request}, 'version-key');
+  expect(postResult).toHaveBeenCalledWith('setConnectionVersionEnabled', request, undefined, 'version-key', '/arte/workspace/ai');
+});
 it('rejects unexpected credentials and invalid addresses before transport', async () => {
   const unsafe = {...command, request: {...command.request, settings: {...command.request.settings, token: 'secret'}}};
   await expect(executeConnectionCommand(unsafe as ConnectionCommand, 'original-key')).rejects.toThrow();

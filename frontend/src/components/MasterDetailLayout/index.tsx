@@ -28,6 +28,7 @@ interface Props {
   style?: React.CSSProperties;
   actions: MasterDetailAction[];
   items: MasterDetailItem[];
+  listContent?: React.ReactNode;
   selectedKey?: string;
   detailScrollKey?: string;
   onSelect: (key: string) => void;
@@ -43,7 +44,7 @@ interface Props {
  */
 export default function MasterDetailLayout({
                                              label, style, actions, items, selectedKey, detailScrollKey, onSelect,
-                                             listHeader, listFooter, emptyText = '暂无记录', children
+                                             listHeader, listFooter, listContent, emptyText = '暂无记录', children
                                            }: Props) {
   const editor = React.useRef<HTMLDivElement>(null);
   const [vertical, setVertical] = React.useState(() => window.matchMedia('(max-width: 640px)').matches);
@@ -78,7 +79,7 @@ export default function MasterDetailLayout({
             </Flex>}
           <div className="master-detail-scroll" role="region" aria-label={`${label}列表`} tabIndex={0}>
             {listHeader}
-            <Flex vertical gap={10}>
+            {listContent ?? <Flex vertical gap={10}>
               {!items.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText}/>}
               {/* 左侧 card 列表，点击时加载右侧表单详情 */}
               {items.map(item =>
@@ -105,7 +106,7 @@ export default function MasterDetailLayout({
                     {item.details}
                   </div>}
                 </Card>)}
-            </Flex>
+            </Flex>}
             {listFooter}
           </div>
         </div>

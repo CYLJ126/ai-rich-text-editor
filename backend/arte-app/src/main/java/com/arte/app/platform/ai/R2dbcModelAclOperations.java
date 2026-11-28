@@ -224,7 +224,7 @@ public final class R2dbcModelAclOperations {
 
     Mono<List<ConnectionDefinition>> availableTemplates(WorkspaceSnapshot workspace, AiControlData.Catalog catalog) {
         var candidates = catalog.connections().stream()
-                .filter(connection -> !catalog.disabledConnections().contains(connection.definition().id())).toList();
+                .filter(connection -> !catalog.connectionDisabled(connection)).map(catalog::effectiveConnection).toList();
         return R2dbcModelDispatchEligibility.currentEgress(database, json).map(egress ->
                 ReviewedModelConnectionTemplates.available(candidates, workspace.tenant().policy().rules(), workspace.policy().rules(),
                         egress.origins().stream().map(URI::create).toList()));
@@ -421,10 +421,11 @@ public final class R2dbcModelAclOperations {
                     }
                     var template = catalog.connections().stream().filter(candidate -> candidate.definition().equals(release.template()))
                             .findFirst().orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
-                    if (template.state() != ConnectionDefinition.State.ENABLED || catalog.disabledConnections().contains(template.definition().id())) {
-                        return publicationStatus(release, "TEMPLATE_UNAVAILABLE");
+                    if (catalog.connectionDisabled(template)) {
+                        return publicationStatus(release, catalog.disabledConnections().contains(template.definition().id())
+                                ? "CONNECTION_DISABLED" : "CONNECTION_VERSION_DISABLED");
                     }
-                    return publicationStatus(release, ReviewedModelConnectionTemplates.templateDigest(template).equals(release.templateDigest())
+                    return publicationStatus(release, ReviewedModelConnectionTemplates.templateDigest(catalog.effectiveConnection(template)).equals(release.templateDigest())
                             ? "VALID" : "TEMPLATE_STALE");
                 })).defaultIfEmpty(publicationStatus(release, "CREDENTIAL_STALE"));
     }

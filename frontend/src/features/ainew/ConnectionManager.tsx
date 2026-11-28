@@ -1,6 +1,20 @@
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Alert, Button, Card, Flex, Form, Input, InputNumber, Popconfirm, Select, Typography} from 'antd';
+import {DownOutlined, RightOutlined} from '@ant-design/icons';
+import {
+  Alert,
+  Button,
+  Card,
+  Descriptions,
+  Flex,
+  Form,
+  Input,
+  InputNumber,
+  Popconfirm,
+  Select,
+  Tag,
+  Typography
+} from 'antd';
 import {AiApiError} from '@/services/arte-ai/request';
 import {
   type ConnectionCommand,
@@ -49,6 +63,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
   const [dirty, setDirty] = useState(false);
   const [editing, setEditing] = useState(!!restored.value);
   const [selected, setSelected] = useState<string>();
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [form] = Form.useForm<ConnectionForm>();
@@ -160,7 +175,9 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
       form.resetFields();
       setEditing(false);
       setSelected(undefined);
-      setNotice('连接操作已确认并保存到数据库；后续读取与启动使用数据库目录。');
+      setNotice(operation.request.command.kind === 'publish'
+        ? '连接版本已发布，默认停用；检查后可单独启用。'
+        : '连接状态已更新。');
       onCatalogChanged?.();
     } catch (error) {
       if (!live.current) return;
@@ -180,7 +197,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
 
   function edit(connection: ManagedConnection) {
     if (disabled || dirty) return;
-    setEditing(true);
+    setEditing(false);
     setSelected(JSON.stringify(connection.reference));
     form.setFieldsValue({
       id: connection.reference.id,
@@ -193,6 +210,87 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
     setDirty(false);
     setNotice('');
   }
+
+  const groups = [...new Set((view?.connections ?? []).map(connection => connection.reference.id))].reverse();
+  const groupedConnections = <Flex vertical gap={10}>
+    {!groups.length && <Typography.Text type="secondary">尚无审核连接。</Typography.Text>}
+    {groups.map(id => {
+      const connections = [...(view?.connections ?? [])].filter(connection => connection.reference.id === id).reverse();
+      const connectionEnabled = connections[0].connectionEnabled ?? connections[0].state === 'ENABLED';
+      const collapsed = collapsedGroups.includes(id);
+      return <Card key={id} size="small" className="connection-group">
+        <Flex align="center" justify="space-between" gap={8} wrap className="connection-group-heading">
+          <Flex align="center" gap={8} wrap>
+            <Button type="text" size="small" aria-label={`${collapsed ? '展开' : '收起'}连接 ${id}`}
+                    icon={collapsed ? <RightOutlined/> : <DownOutlined/>}
+                    aria-expanded={!collapsed} onClick={() => setCollapsedGroups(previous => collapsed
+              ? previous.filter(value => value !== id) : [...previous, id])}/>
+            <Typography.Text strong>{id}</Typography.Text>
+            <Tag color={connectionEnabled ? 'green' : 'default'}
+                 style={{marginInlineEnd: 0}}>{connectionEnabled ? '连接已启用' : '连接已停用'}</Tag>
+          </Flex>
+          <Popconfirm title={connectionEnabled ? `停用连接 ${id} 的全部版本？` : `启用连接 ${id}？`}
+                      description={connectionEnabled ? '所有版本将不可用，引用该连接的模型可能无法调用。' : '仅恢复连接；各版本仍保持各自的启停状态。'}
+                      okText={connectionEnabled ? '确认停用' : '确认启用'} cancelText="取消"
+                      disabled={disabled || dirty}
+                      onConfirm={() => void run({
+                        kind: 'state',
+                        request: {expectedVersion: view!.version, id, enabled: !connectionEnabled}
+                      })}>
+            <Button size="small" disabled={disabled || dirty}>{connectionEnabled ? '停用全部版本' : '启用连接'}</Button>
+          </Popconfirm>
+        </Flex>
+        {!collapsed && <Flex vertical gap={10}>
+          {connections.map(connection => {
+            const key = JSON.stringify(connection.reference);
+            const versionEnabled = connection.versionEnabled ?? connection.state === 'ENABLED';
+            return <Card key={key} size="small" data-disabled={disabled || dirty || undefined}
+                         className={`master-detail-card${selected === key ? ' master-detail-card-selected' : ''}`}
+                         onClick={() => edit(connection)}>
+              <div className="master-detail-card-select" role="button"
+                   aria-label={`以此版本编辑 ${id}@${connection.reference.version}`}
+                   aria-pressed={selected === key} aria-disabled={disabled || dirty || undefined}
+                   tabIndex={disabled || dirty ? -1 : 0}
+                   onKeyDown={event => {
+                     if ((event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget) {
+                       event.preventDefault();
+                       edit(connection);
+                     }
+                   }}>
+                <Flex vertical gap={8}>
+                  <Typography.Text
+                    strong>{connection.providerId} · {id}@{connection.reference.version}</Typography.Text>
+                  <Typography.Text>{connection.endpoint}</Typography.Text>
+                  <Typography.Text type="secondary">{connection.protocol.id}@{connection.protocol.version} ·
+                    连接 {connection.connectTimeoutSeconds}s ·
+                    响应 {connection.responseTimeoutSeconds}s</Typography.Text>
+                </Flex>
+              </div>
+              <Flex justify="end" className="master-detail-card-actions" onClick={event => event.stopPropagation()}>
+                <Popconfirm title={`${versionEnabled ? '停用' : '启用'}连接版本 ${id}@${connection.reference.version}？`}
+                            description={versionEnabled ? '此版本将不可选，引用它的模型可能无法调用；其他版本不受影响。' : '启用后此版本可供符合条件的方案选择。'}
+                            okText={versionEnabled ? '确认停用版本' : '确认启用版本'} cancelText="取消"
+                            disabled={disabled || dirty || !connectionEnabled}
+                            onConfirm={() => void run({
+                              kind: 'versionState', request: {
+                                expectedVersion: view!.version,
+                                reference: connection.reference, enabled: !versionEnabled
+                              }
+                            })}>
+                  <Button size="small"
+                          className={`configuration-state-toggle${versionEnabled && connectionEnabled ? ' is-enabled' : ''}`}
+                          aria-label={`${versionEnabled ? '停用' : '启用'}连接版本 ${id}@${connection.reference.version}`}
+                          aria-pressed={versionEnabled} disabled={disabled || dirty || !connectionEnabled}>
+                    {versionEnabled ? '已启用' : '已停用'}{!connectionEnabled && ' · 连接已停用'}
+                  </Button>
+                </Popconfirm>
+              </Flex>
+            </Card>;
+          })}
+        </Flex>}
+      </Card>;
+    })}
+  </Flex>;
 
   return <MasterDetailLayout
     label="数据库连接管理"
@@ -227,39 +325,7 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
     emptyText="尚无审核连接。"
     listHeader={view && <Typography.Paragraph type="secondary">目录版本 {view.version} · 平台出口策略允许的
       origin：{view.allowedOrigins.join('、') || '未配置，当前不能发布连接'}</Typography.Paragraph>}
-    items={[...(view?.connections ?? [])].reverse().map(connection => ({
-      key: JSON.stringify(connection.reference),
-      label: `以此版本编辑 ${connection.reference.id}@${connection.reference.version}`,
-      disabled: disabled || dirty,
-      actions: <Popconfirm
-        title={connection.state === 'ENABLED' ? '停用此连接的全部版本？引用它的个人模型将无法通过当前模板检查。' : '启用此连接？仍会检查租户、空间政策和模型资格。'}
-        okText={connection.state === 'ENABLED' ? '确认停用' : '确认启用'} cancelText="取消"
-        disabled={disabled || dirty}
-        onConfirm={() => run({
-          kind: 'state',
-          request: {
-            expectedVersion: view!.version,
-            id: connection.reference.id,
-            enabled: connection.state !== 'ENABLED'
-          }
-        })}>
-        <Button size="small"
-                className={`configuration-state-toggle${connection.state === 'ENABLED' ? ' is-enabled' : ''}`}
-                aria-label={`${connection.state === 'ENABLED' ? '停用' : '启用'}连接 ${connection.reference.id}@${connection.reference.version}`}
-                aria-pressed={connection.state === 'ENABLED'} disabled={disabled || dirty}>
-          {connection.state === 'ENABLED' ? '已启用' : '已停用'}
-        </Button>
-      </Popconfirm>,
-      content: <Flex vertical gap={8}>
-        <Typography.Text
-          strong>{connection.providerId} · {connection.reference.id}@{connection.reference.version}</Typography.Text>
-        <Typography.Text>{connection.endpoint}</Typography.Text>
-        <Typography.Text
-          type="secondary">{connection.protocol.id}@{connection.protocol.version} ·
-          连接 {connection.connectTimeoutSeconds}s ·
-          响应 {connection.responseTimeoutSeconds}s</Typography.Text>
-      </Flex>
-    }))}>
+    items={[]} listContent={groupedConnections}>
     <Typography.Paragraph>审核连接由平台配置管理员发布。可选供应商和协议由服务端提供，模型草稿单独配置并验证凭据。</Typography.Paragraph>
     {view && !view.routes.length && <Alert type="info" title="当前没有已登记的模型协议。"/>}
     {blocked &&
@@ -271,11 +337,29 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
       <Button loading={saving} disabled={blocked} onClick={() => void run()}>重试确认原连接操作</Button>
     </Card>}
     {view && !view.initialized && <Alert type="info" title="数据库目录为空，可以直接创建第一个审核连接。"/>}
-    {view && !editing && <Typography.Paragraph>选择连接版本查看或编辑，点击添加图标创建新版本。</Typography.Paragraph>}
+    {view && !editing && !selected &&
+      <Typography.Paragraph>选择连接版本查看，点击添加图标创建新版本。</Typography.Paragraph>}
+    {view && !editing && selected && view.connections.filter(c => JSON.stringify(c.reference) === selected).map(connection =>
+      <Card key={selected} size="small" title={`${connection.reference.id} · ${connection.reference.version}`}
+            extra={<Button type="primary" disabled={disabled || dirty}
+                           onClick={() => setEditing(true)}>以此版本创建新版本</Button>}>
+        <Alert type="info" showIcon title="新版本默认停用，检查后可单独启用。"/>
+        <Descriptions column={1} size="small" items={[
+          {
+            key: 'route',
+            label: '供应商与协议',
+            children: `${connection.providerId} · ${connection.protocol.id}@${connection.protocol.version}`
+          },
+          {key: 'endpoint', label: 'API 基础地址', children: connection.endpoint},
+          {key: 'connect', label: '连接超时（秒）', children: connection.connectTimeoutSeconds},
+          {key: 'response', label: '响应超时（秒）', children: connection.responseTimeoutSeconds},
+          {key: 'limit', label: '响应字节上限', children: connection.maxResponseBytes},
+        ]}/>
+      </Card>)}
     {view && editing && <>
       <Card title="创建连接／发布连接新版本" size="small">
         <Typography.Paragraph
-          type="secondary">相同连接标识保存为新版本；旧版本保留。此步骤只登记连接，不会向供应商发送请求。</Typography.Paragraph>
+          type="secondary">相同连接标识保存为新版本；新版本默认停用，检查后可单独启用。此步骤只登记连接，不会向供应商发送请求。</Typography.Paragraph>
         <Form form={form} name="ai-connection-management" initialValues={defaults} layout="vertical"
               disabled={disabled || !view.routes.length}
               onValuesChange={() => setDirty(true)} onFinish={values => {

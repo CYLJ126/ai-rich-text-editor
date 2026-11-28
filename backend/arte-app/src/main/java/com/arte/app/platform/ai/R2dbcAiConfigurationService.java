@@ -119,9 +119,12 @@ public final class R2dbcAiConfigurationService {
         return changeCatalog(auth, meta, expected, "ai:connection:publish", settings.toString(), (old, subject) ->
                 requireConnectionOrigin(settings.endpoint()).then(Mono.fromSupplier(() -> {
                     var connections = new ArrayList<>(old.connections());
-                    connections.add(settings.define(expected, generationRoutes()));
+                    var connection = settings.define(expected, generationRoutes());
+                    connections.add(connection);
+                    var disabledVersions = new HashSet<>(old.disabledConnectionVersions());
+                    disabledVersions.add(connection.definition());
                     return new Catalog(old.capabilities(), old.bindings(), connections, old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                            old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans());
+                            old.defaults(), old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), disabledVersions, old.enabledConnectionVersions());
                 })));
     }
 
@@ -135,16 +138,29 @@ public final class R2dbcAiConfigurationService {
             if (enabled) disabled.remove(id);
             else disabled.add(id);
             return Mono.just(new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                    old.defaults(), disabled, old.reviewedPlans(), old.disabledModelPlans()));
+                    old.defaults(), disabled, old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions()));
         });
     }
 
+    public Mono<CommandReceipt<CatalogView>> setConnectionVersionEnabled(Authentication auth, CommandMeta meta, long expected,
+                                                                         DefinitionRef reference, boolean enabled) {
+        reference.requireType("connection");
+        return changeCatalog(auth, meta, expected, "ai:connection:version-state", reference + ":" + enabled,
+                (old, subject) -> Mono.fromSupplier(() -> DatabaseAiControlService.withConnectionVersionState(old, reference, enabled)));
+    }
+
     public Mono<CommandReceipt<CatalogView>> publishModelPlan(Authentication auth, CommandMeta meta, long expected, ReviewedModelSettings settings) {
-        return changeCatalog(auth, meta, expected, "ai:model-plan:publish", json.write(settings), (old, subject) -> {
+        return publishModelPlan(auth, meta, expected, settings, false);
+    }
+
+    public Mono<CommandReceipt<CatalogView>> publishModelPlan(Authentication auth, CommandMeta meta, long expected,
+                                                              ReviewedModelSettings settings, boolean retireOtherVersions) {
+        var intent = DatabaseAiControlService.modelPlanPublishIntent(json, settings, retireOtherVersions);
+        return changeCatalog(auth, meta, expected, "ai:model-plan:publish", intent, (old, subject) -> {
             var connection = DatabaseAiControlService.reviewedConnection(old, settings);
             return requireConnectionOrigin(connection.endpoint()).then(Mono.fromSupplier(() ->
                     DatabaseAiControlService.appendReviewedPlan(old, expected, settings, connection, subject,
-                            PlatformTimes.businessNow(clock), gateways.getIfAvailable())));
+                            PlatformTimes.businessNow(clock), gateways.getIfAvailable(), retireOtherVersions)));
         });
     }
 
@@ -160,7 +176,7 @@ public final class R2dbcAiConfigurationService {
         var defaults = new Preset(enabled, List.of(), rateCaps);
         return changeCatalog(auth, meta, expected, "ai:default-policy:update", DatabaseAiControlService.canonical(defaults), (old, subject) ->
                 Mono.just(new Catalog(old.capabilities(), old.bindings(), old.connections(), old.rates(), old.legacyGrants(), old.legacyBudgets(),
-                        defaults, old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans())));
+                        defaults, old.disabledConnections(), old.reviewedPlans(), old.disabledModelPlans(), old.disabledConnectionVersions(), old.enabledConnectionVersions())));
     }
 
     private Mono<Void> requireConnectionOrigin(URI endpoint) {

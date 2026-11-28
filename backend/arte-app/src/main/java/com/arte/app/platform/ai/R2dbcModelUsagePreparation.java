@@ -314,12 +314,12 @@ public final class R2dbcModelUsagePreparation {
                     if (!ReviewedModelPlanChecks.digest(plan).equals(release.planDigest())) throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
                     var template = catalog.connections().stream().filter(candidate -> candidate.definition().equals(release.template())).findFirst()
                             .orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
-                    if (catalog.disabledConnections().contains(template.definition().id())
-                            || template.state() != ConnectionDefinition.State.ENABLED) return new PublicationFacts(null, null, "TEMPLATE_UNAVAILABLE");
-                    if (!ReviewedModelConnectionTemplates.templateDigest(template).equals(release.templateDigest())) {
+                    if (catalog.connectionDisabled(template)) return new PublicationFacts(null, null,
+                            catalog.disabledConnections().contains(template.definition().id()) ? "CONNECTION_DISABLED" : "CONNECTION_VERSION_DISABLED");
+                    if (!ReviewedModelConnectionTemplates.templateDigest(catalog.effectiveConnection(template)).equals(release.templateDigest())) {
                         return new PublicationFacts(null, null, "TEMPLATE_STALE");
                     }
-                    return new PublicationFacts(credential, template, null);
+                    return new PublicationFacts(credential, catalog.effectiveConnection(template), null);
                 }).defaultIfEmpty(new PublicationFacts(null, null, "CREDENTIAL_STALE"));
     }
 

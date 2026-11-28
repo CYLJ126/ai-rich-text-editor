@@ -99,6 +99,27 @@ it('does not accept an undeclared or missing tool capability in a successful res
     .rejects.toMatchObject({code: 'INVALID_MODEL_PLAN_RESPONSE'});
 });
 
+it('requires the new version to be the only enabled version of its family when retirement was requested', async () => {
+  const command = {...planCommand, expectedVersion: 2, retireOtherVersions: true};
+  const newPlan = {...managedPlan, catalogRevision: 3, planRef: {...managedPlan.planRef, version: 'v2'}};
+  const otherPlan = {
+    ...managedPlan,
+    planRef: {...managedPlan.planRef, id: 'reviewed-other'},
+    rate: {...managedPlan.rate, id: 'reviewed-other'}
+  };
+  const value = {
+    ...receipt(),
+    resultVersion: 3,
+    value: {version: 3, initialized: true, plans: [managedPlan, newPlan, otherPlan]}
+  };
+  vi.mocked(postResult).mockResolvedValueOnce(response(value));
+  await expect(publishModelPlan(command, 'replacement-key')).rejects.toMatchObject({code: 'INVALID_MODEL_PLAN_RESPONSE'});
+  value.value.plans[0] = {...managedPlan, enabled: false};
+  vi.mocked(postResult).mockResolvedValueOnce(response(value));
+  await publishModelPlan(command, 'replacement-key');
+  expect(postResult).toHaveBeenLastCalledWith('publishModelPlan', command, undefined, 'replacement-key', '/arte/workspace/ai');
+});
+
 it('requires the exact plan version and requested state in the command receipt', async () => {
   const command = {expectedVersion: 2, planRef: managedPlan.planRef, enabled: false};
   const value = {
