@@ -5,7 +5,7 @@ import com.arte.ai.infrastructure.http.HttpEgressPolicy;
 import com.arte.ai.spi.model.ModelPublicationStore;
 import com.arte.ai.spi.model.ModelResourceStore;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformAiControlMapper;
+import com.arte.app.platform.persistence.mapper.PlatformAiControlQueries;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.*;
@@ -41,7 +41,7 @@ public class LegacyWorkspaceAiGovernanceConfiguration {
     }
 
     @Bean
-    WorkspaceAiGovernanceService workspaceAiGovernanceService(PlatformAiControlMapper mapper, PlatformJson json,
+    WorkspaceAiGovernanceService workspaceAiGovernanceService(PlatformAiControlQueries mapper, PlatformJson json,
                                                               @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, WorkspaceWriteGuard guards,
                                                               WorkspaceStore workspaces, PolicyStore policies, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                               ObjectProvider<DatabaseAiControlService> control, ObjectProvider<ModelPublicationStore> publications,

@@ -49,7 +49,7 @@ import static com.arte.ai.tool.discovery.LocalToolFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 真实 MyBatis／同库事务／隔离 H2；无模型、工具、业务数据源或后台 Worker。
+ * 真实 R2DBC／同库事务／隔离 H2；无模型、工具、业务数据源或后台 Worker。
  */
 public class ToolChatRunStoreTest {
     private static final Duration WAIT = Duration.ofSeconds(15);

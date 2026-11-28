@@ -1,8 +1,8 @@
 package com.arte.app.service.platform;
 
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformTenantPolicyMapper;
-import com.arte.app.platform.persistence.mapper.PlatformWorkspacePolicyMapper;
+import com.arte.app.platform.persistence.mapper.PlatformTenantPolicyQueries;
+import com.arte.app.platform.persistence.mapper.PlatformWorkspacePolicyQueries;
 import com.arte.app.pojo.platform.PlatformTenantPolicyDto;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.TenantPolicy;
@@ -28,15 +28,15 @@ import java.util.Optional;
 @TestComponent
 @Service("policyStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-public class PolicyStoreServiceImpl extends PlatformStoreSupport<PlatformTenantPolicyMapper, PlatformTenantPolicyDto> implements PolicyStore {
+public class PolicyStoreServiceImpl extends PlatformStoreSupport<PlatformTenantPolicyQueries, PlatformTenantPolicyDto> implements PolicyStore {
 
-    private final PlatformWorkspacePolicyMapper workspacePolicies;
+    private final PlatformWorkspacePolicyQueries workspacePolicies;
     private final PlatformJson json;
 
     public PolicyStoreServiceImpl(
-            @Qualifier("platformTenantPolicyMapper") PlatformTenantPolicyMapper mapper,
+            @Qualifier("platformTenantPolicyQueries") PlatformTenantPolicyQueries mapper,
             @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
-            @Qualifier("platformWorkspacePolicyMapper") PlatformWorkspacePolicyMapper workspacePolicies,
+            @Qualifier("platformWorkspacePolicyQueries") PlatformWorkspacePolicyQueries workspacePolicies,
             @Qualifier("platformJson") PlatformJson json) {
         super(mapper, tx);
         this.workspacePolicies = Objects.requireNonNull(workspacePolicies);

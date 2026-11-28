@@ -14,7 +14,7 @@ import com.arte.core.diagnostics.RequestObservation;
 import java.sql.SQLException;
 
 /**
- * 在实际 JDBC 执行点记录，包含 MyBatis、身份的直接 JDBC 与事务内查询；不输出 SQL 参数。
+ * 在实际 JDBC 执行点记录，包含身份读取和事务内查询；不输出 SQL 参数。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/14 09:41 ✾

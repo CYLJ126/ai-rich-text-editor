@@ -161,8 +161,8 @@ ConnectionDefinition 首批覆盖 HTTP(S) 配置，使用 SecretRef。结构合�
 - 查询携带当前可信 ExecutionContext；owner、执行 ID 及游标不授予访问权。应用接口不存在／不可见明确失败；基础存储 find 不存在可返回 empty。
 - replay 有界单页；watch 以耐久事件为权威，通知仅唤醒回读。慢消费者缓冲有界，历史到实时切换不得遗漏，断线以排他游标恢复，取消观看不取消任务。游标过期读取 status 及权威结果，不静默丢弃历史。
 - ExecutionResultStore 使用封闭 InvocationResult；Pending 媒体／远端任务不是已完成结果。先保存字节，再提交终态引用；查询核对 owner、权威引用、类型白名单、Schema 及摘要。
-- 两个字节存储端口已提供隔离 MyBatis 实现，并在 ExecutionRecordCodec 注册上下文／结果白名单。新增表见完整 DDL 及受理增量脚本，部署时显式执行；保留与孤立字节回收任务后续接入。
-- Mono／Flux 不证明底层非阻塞；未来 MyBatis／SDK 阻塞调用须经有界调度桥接，不能占用事件线程。纯映射、注册元数据与句柄访问保持同步。
+- 两个字节存储端口均由 R2DBC 实现。上下文和结果按 `ExecutionRecordCodec` 注册的白名单编码。数据表见完整 DDL 及受理增量脚本，部署时显式执行。
+- 持久化操作通过 `Mono`／`Flux` 组合，纯映射、注册元数据和句柄访问保持同步。有阻塞调用的外部 SDK 使用有界调度器。
 
 ## 5. 后置接口
 

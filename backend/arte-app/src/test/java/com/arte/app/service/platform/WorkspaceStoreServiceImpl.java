@@ -1,6 +1,6 @@
 package com.arte.app.service.platform;
 
-import com.arte.app.platform.persistence.mapper.PlatformWorkspaceMapper;
+import com.arte.app.platform.persistence.mapper.PlatformWorkspaceQueries;
 import com.arte.app.pojo.platform.PlatformWorkspaceDto;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.Workspace;
@@ -28,10 +28,10 @@ import java.util.Optional;
 @TestComponent
 @Service("workspaceStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-public class WorkspaceStoreServiceImpl extends PlatformStoreSupport<PlatformWorkspaceMapper, PlatformWorkspaceDto> implements WorkspaceStore {
+public class WorkspaceStoreServiceImpl extends PlatformStoreSupport<PlatformWorkspaceQueries, PlatformWorkspaceDto> implements WorkspaceStore {
 
     public WorkspaceStoreServiceImpl(
-            @Qualifier("platformWorkspaceMapper") PlatformWorkspaceMapper mapper,
+            @Qualifier("platformWorkspaceQueries") PlatformWorkspaceQueries mapper,
             @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
         super(mapper, tx);
     }

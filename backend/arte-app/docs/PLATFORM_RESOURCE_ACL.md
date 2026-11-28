@@ -9,7 +9,7 @@ HTTP 属于后续三批；不改现有 FIXED／DATABASE 来源，不迁移旧资
 
 - `DefaultAuthorizationService` 的 check、require、batchCheck、requireInCurrentTransaction 共用业务资源判定规则。
 - `DefaultResourceAccessService` 实现 `ResourceAccessService` 和 `ResourceRegistrationService`；同一个 Bean 暴露两个接口。
-- `ResourceGrantStoreServiceImpl` 经平台专用 MyBatis Mapper 访问物理 appDataSource，参与既有事务，不使用旧创建人过滤／路由库。
+- 资源授权在 R2DBC 事务内读写，按租户、空间、资源和主体约束访问范围。
 - app 组合 `ResourceDescriptorProvider`、`DomainAccessConditionProvider`；core 不引用 AI
   类型。每种资源类型及每个资源类型／动作对必须各有一个必要提供者，缺失、冲突或无法读取时拒绝。
 - 生产装配没有测试领域适配器；后续第 2 批已增加真实 MODEL

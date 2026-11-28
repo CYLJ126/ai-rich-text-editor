@@ -559,7 +559,7 @@ class DatabaseAiControlIntegrationTest {
             DatabaseAiTestCatalog.publish(db, c, f.actor, meta("import"));
             DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope);
             var execution = execution(db, scope, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), "snapshot");
-            var mapper = org.mockito.Mockito.spy(c.getBean(com.arte.app.platform.persistence.mapper.PlatformAiControlMapper.class));
+            var mapper = org.mockito.Mockito.spy(c.getBean(com.arte.app.platform.persistence.mapper.PlatformAiControlQueries.class));
             org.springframework.test.util.ReflectionTestUtils.setField(db, "mapper", mapper);
             var source = org.mockito.Mockito.spy(db);
             var scheduler = c.getBean("aiPersistenceScheduler", reactor.core.scheduler.Scheduler.class);

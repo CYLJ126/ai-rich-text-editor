@@ -3,7 +3,7 @@ package com.arte.app.service.platform;
 import com.arte.ai.pojo.model.ModelAclScope;
 import com.arte.ai.spi.model.ModelAclScopeStore;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformModelAclScopeMapper;
+import com.arte.app.platform.persistence.mapper.PlatformModelAclScopeQueries;
 import com.arte.app.pojo.platform.PlatformModelAclScopeDto;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.pojo.platform.Scope;
@@ -25,11 +25,11 @@ import java.util.Optional;
 @TestComponent
 @Service
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-public class ModelAclScopeStoreServiceImpl extends PlatformStoreSupport<PlatformModelAclScopeMapper, PlatformModelAclScopeDto> implements ModelAclScopeStore {
+public class ModelAclScopeStoreServiceImpl extends PlatformStoreSupport<PlatformModelAclScopeQueries, PlatformModelAclScopeDto> implements ModelAclScopeStore {
 
     private final PlatformJson json;
 
-    public ModelAclScopeStoreServiceImpl(@Qualifier("platformModelAclScopeMapper") PlatformModelAclScopeMapper mapper,
+    public ModelAclScopeStoreServiceImpl(@Qualifier("platformModelAclScopeQueries") PlatformModelAclScopeQueries mapper,
                                          @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
         super(mapper, tx);
         this.json = json;

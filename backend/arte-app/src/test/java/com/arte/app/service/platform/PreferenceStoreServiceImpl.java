@@ -1,7 +1,7 @@
 package com.arte.app.service.platform;
 
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformWorkspacePreferenceMapper;
+import com.arte.app.platform.persistence.mapper.PlatformWorkspacePreferenceQueries;
 import com.arte.app.pojo.platform.PlatformWorkspacePreferenceDto;
 
 import com.arte.core.pojo.workspace.WorkspacePreference;
@@ -26,12 +26,12 @@ import java.util.Optional;
 @TestComponent
 @Service("preferenceStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-public class PreferenceStoreServiceImpl extends PlatformStoreSupport<PlatformWorkspacePreferenceMapper, PlatformWorkspacePreferenceDto> implements PreferenceStore {
+public class PreferenceStoreServiceImpl extends PlatformStoreSupport<PlatformWorkspacePreferenceQueries, PlatformWorkspacePreferenceDto> implements PreferenceStore {
 
     private final PlatformJson json;
 
     public PreferenceStoreServiceImpl(
-            @Qualifier("platformWorkspacePreferenceMapper") PlatformWorkspacePreferenceMapper mapper,
+            @Qualifier("platformWorkspacePreferenceQueries") PlatformWorkspacePreferenceQueries mapper,
             @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
             @Qualifier("platformJson") PlatformJson json) {
         super(mapper, tx);

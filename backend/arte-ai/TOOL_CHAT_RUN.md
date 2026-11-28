@@ -84,7 +84,7 @@ Store 调用来模拟 Run 与 Turn 的原子受理；S4-05 再启用明确门控
 
 ## 5. 授权与装配边界
 
-持久化复用 `arte.ai.data-source-bean`、`aiPersistenceScheduler`、独立 MyBatis 工厂及白名单 `ExecutionRecordCodec`。
+Run、步骤及受理回执使用应用共享的 R2DBC 事务，快照通过白名单 `ExecutionRecordCodec` 编码。
 `AiToolChatConfiguration` 仅在 `arte.ai.enabled=true` 且 `arte.ai-tool.enabled=true` 时装配，不执行
 SQL、不建表、不启动线程循环或调用外部系统。 缺少真实数据源或依赖时失败，不注册空实现。
 

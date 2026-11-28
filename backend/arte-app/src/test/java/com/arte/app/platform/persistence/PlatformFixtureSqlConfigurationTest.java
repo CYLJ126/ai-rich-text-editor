@@ -1,9 +1,9 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.platform.persistence.entity.PlatformCommandFixtureRow;
-import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
-import com.arte.app.platform.persistence.mapper.PlatformTenantMapper;
-import com.arte.app.platform.persistence.mapper.PlatformWorkspacePolicyMapper;
+import com.arte.app.platform.persistence.mapper.PlatformOutboxQueries;
+import com.arte.app.platform.persistence.mapper.PlatformTenantQueries;
+import com.arte.app.platform.persistence.mapper.PlatformWorkspacePolicyQueries;
 import com.arte.app.pojo.platform.*;
 import com.arte.core.enums.workspace.TenantStateEnum;
 import com.arte.core.enums.workspace.TenantTypeEnum;
@@ -40,7 +40,7 @@ class PlatformFixtureSqlConfigurationTest {
         new ApplicationContextRunner().withUserConfiguration(PlatformFixtureSqlConfiguration.class)
                 .run(context -> {
                     assertNull(context.getStartupFailure());
-                    assertEquals(0, context.getBeansOfType(PlatformTenantMapper.class).size());
+                    assertEquals(0, context.getBeansOfType(PlatformTenantQueries.class).size());
                     assertEquals(0, context.getBeansOfType(PlatformFixtureSql.class).size());
                 });
     }
@@ -64,7 +64,7 @@ class PlatformFixtureSqlConfigurationTest {
             var source = context.getBean("appDataSource", DataSource.class);
             var sql = new DatabaseAiControlIntegrationTest.SqlRecorder(source);
             var fixture = new PlatformFixtureSql(sql, 7);
-            var mapper = new com.arte.app.platform.persistence.mapper.PlatformAiControlMapper(fixture);
+            var mapper = new com.arte.app.platform.persistence.mapper.PlatformAiControlQueries(fixture);
             org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException.class, mapper::headCurrent);
             assertTrue(sql.sql.stream().anyMatch(statement -> statement.contains("FOR UPDATE")));
         });
@@ -73,7 +73,7 @@ class PlatformFixtureSqlConfigurationTest {
     @Test
     void mappersUseTheSingleDataSourceWithoutOldCreatorFilters() {
         runner.run(context -> {
-            var mapper = context.getBean(PlatformTenantMapper.class);
+            var mapper = context.getBean(PlatformTenantQueries.class);
             var app = new JdbcTemplate(context.getBean("appDataSource", DataSource.class));
             assertEquals(1, context.getBeansOfType(DataSource.class).size());
             assertEquals("app tenant", mapper.selectById("tenant").getName());
@@ -87,7 +87,7 @@ class PlatformFixtureSqlConfigurationTest {
         runner.run(context -> {
             var source = context.getBean("appDataSource", DataSource.class);
             var jdbc = new JdbcTemplate(source);
-            var mapper = context.getBean(PlatformTenantMapper.class);
+            var mapper = context.getBean(PlatformTenantQueries.class);
             var tx = new JdbcPublicTransactionRunner(source, new DataSourceTransactionManager(source), 15);
             assertThrows(IllegalStateException.class, () -> tx.required(() -> {
                 assertEquals(1, mapper.insert(tenant("rollback", "created")));
@@ -106,7 +106,7 @@ class PlatformFixtureSqlConfigurationTest {
         runner.run(context -> {
             var source = context.getBean("appDataSource", DataSource.class);
             var tx = new JdbcPublicTransactionRunner(source, new DataSourceTransactionManager(source), 15);
-            var mapper = context.getBean(PlatformTenantMapper.class);
+            var mapper = context.getBean(PlatformTenantQueries.class);
             tx.required(() -> {
                 assertEquals(TenantStateEnum.ACTIVE, mapper.selectById("tenant").getState());
                 new JdbcTemplate(source).update("UPDATE arte_platform_tenant SET state=1 WHERE id='tenant'");
@@ -119,11 +119,11 @@ class PlatformFixtureSqlConfigurationTest {
     @Test
     void enumMicrosecondAndNullableLeaseMappingsRoundTrip() {
         runner.run(context -> {
-            var tenants = context.getBean(PlatformTenantMapper.class);
+            var tenants = context.getBean(PlatformTenantQueries.class);
             var value = tenant("precision", "precision");
             assertEquals(1, tenants.insert(value));
             assertEquals(value, tenants.selectById("precision"));
-            var outbox = context.getBean(PlatformOutboxMapper.class);
+            var outbox = context.getBean(PlatformOutboxQueries.class);
             var event = new PlatformOutboxDto();
             event.setId("event");
             event.setEventType("workspace.changed.v1");
@@ -151,7 +151,7 @@ class PlatformFixtureSqlConfigurationTest {
             var jdbc = new JdbcTemplate(context.getBean("appDataSource", DataSource.class));
             jdbc.update("INSERT INTO arte_platform_workspace VALUES('tenant','space','name','',0,'actor',0,0,'1970-01-01 00:02:03.000001','1970-01-01 00:02:03.000001')");
             jdbc.update("INSERT INTO arte_platform_workspace_policy VALUES('tenant','space','{}',1,1,0)");
-            var mapper = context.getBean(PlatformWorkspacePolicyMapper.class);
+            var mapper = context.getBean(PlatformWorkspacePolicyQueries.class);
             var policy = mapper.selectByScope("tenant", "space");
             assertEquals("tenant", policy.getTenantId());
             assertEquals("space", policy.getWorkspaceId());

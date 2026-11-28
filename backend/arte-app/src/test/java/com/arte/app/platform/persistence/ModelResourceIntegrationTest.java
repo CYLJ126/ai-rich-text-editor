@@ -79,7 +79,7 @@ class ModelResourceIntegrationTest {
     static final DefinitionRef V1 = new DefinitionRef("binding", "model-text", "v1"), V2 = new DefinitionRef("binding", "model-text", "v2");
 
     // 保持测试访问平台私有 session 的工厂封装。
-    record PlatformAiControlMapperHandle(com.arte.app.platform.persistence.mapper.PlatformAiControlMapper mapper) {
+    record PlatformAiControlMapperHandle(com.arte.app.platform.persistence.mapper.PlatformAiControlQueries mapper) {
     }
 
     @BeforeEach
@@ -109,7 +109,7 @@ class ModelResourceIntegrationTest {
         seed = seed("test-model");
         var cfg = new PlatformFixtureSqlConfiguration();
         var session = cfg.platformFixtureSql(f.source, new PlatformPersistenceProperties(true, 1, 1, 5, 15, 0, null, null, null, null, null, false));
-        catalog = new PlatformAiControlMapperHandle(cfg.platformAiControlMapper(session));
+        catalog = new PlatformAiControlMapperHandle(cfg.platformAiControlQueries(session));
         publications = new TestModelPublicationSource(seed, f.tx, identity, RbacToolPermissionFixture.reader(f.source));
         models = graph(stores.audit(), publications);
     }

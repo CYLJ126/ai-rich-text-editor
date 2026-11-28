@@ -7,7 +7,7 @@
 [第二批交付](WORKSPACE_DIRECTORY_BATCH2_2026-10-14.md)。
 
 本批在 `com.arte.app.service.platform` 实现公共空间数据库 SPI，在 `com.arte.app.platform.persistence`
-装配事务、Mapper、响应式执行边界、Redis 游标和 Outbox 投递基础设施。默认关闭；不执行 DDL、不回填旧资源、不注册空间
+装配事务、数据库查询、响应式执行边界、Redis 游标和 Outbox 投递基础设施。默认关闭；不执行 DDL、不回填旧资源、不注册空间
 HTTP。本持久化配置自身不装配 core 默认应用服务。第 3
 批已在独立配置中完成应用装配，见 [公共应用服务说明](PLATFORM_WORKSPACE.md)；第 4 批开放 HTTP。
 
@@ -28,61 +28,11 @@ HTTP。本持久化配置自身不装配 core 默认应用服务。第 3
 存储适配直接固定到物理 `appDataSource`，与第一批身份适配共享 Spring JDBC 连接，不通过动态路由或旧 `create_by` SQL
 改写。没有新建第二套账户。新建公共表不使用用户名充当资源归属，`created_by` 为稳定 subjectId。
 
-## MyBatis Plus 服务实现
+## JDBC 对照测试
 
-公共空间的 10 个数据库 SPI 实现均使用现有 ServiceImpl 体系。具体实现位于 `service.platform`，通过 `@Service` 与
-`arte.platform.persistence.enabled=true` 条件注册，直接实现 core SPI；构造器通过限定 Bean 名注入平台
-Mapper、PublicTransactionRunner、JSON 和游标基础设施。不增加重复继承 core 契约的 app 服务接口，也不将通用 IService CRUD
-暴露给治理业务。
+线上工作空间的数据库操作以 R2DBC 端口装配。同步公共 SPI 的对照测试由 `LegacyPlatformJdbcConfiguration` 和 `PlatformFixtureSqlConfiguration` 装配，使用显式 SQL 与 Spring JDBC。查询与调用方的物理 `appDataSource` 事务共用连接，保留治理当前读、版本 CAS、成员代次、审计和回执的断言。
 
-| core 契约                 | app 实现                             |
-|---------------------------|--------------------------------------|
-| TenantStore               | TenantStoreServiceImpl               |
-| WorkspaceStore            | WorkspaceStoreServiceImpl            |
-| TenantMembershipStore     | TenantMembershipStoreServiceImpl     |
-| WorkspaceMembershipStore  | WorkspaceMembershipStoreServiceImpl  |
-| PreferenceStore           | PreferenceStoreServiceImpl           |
-| PolicyStore               | PolicyStoreServiceImpl               |
-| WorkspaceAccessFactsStore | WorkspaceAccessFactsStoreServiceImpl |
-| CommandReceiptStore       | CommandReceiptStoreServiceImpl       |
-| PublicOutboxStore         | PublicOutboxStoreServiceImpl         |
-| AuditSink                 | AuditSinkServiceImpl                 |
-
-`PlatformStoreSupport` 继承 MyBatis Plus ServiceImpl，共享同一事务的主体／租户／空间门控记录和写入失败处理，不承担授权算法。审计直接继承
-ServiceImpl；批量授权事实服务以空间 Mapper 为基础，组合其余 Mapper 做集合查询。core 公共服务负责身份、组合取锁顺序及权限判断，业务应按
-core SPI 注入，不通过实现类的继承 CRUD 绕过这些约束。
-
-`pojo.platform` 下的 PO／DTO 精确映射 10 张平台表，DTO 沿用项目继承 PO 的结构，不继承旧 BaseDto。ID 由平台提供，以 INPUT
-写入；枚举按 core 的整数值保存，未知／缺失枚举在转换成 core 值对象时拒绝；JSON 原文保持 String；租户／空间创建及更新时间、成员创建键使用明确表示
-UTC 的 LocalDateTime 映射 DATETIME (6)。 审计与 Outbox 的历史秒／纳秒列仍使用 Long／Integer 保真，投递租约日期沿用 UTC
-LocalDateTime。`PlatformRecords` 在 app 中显式转换领域记录与 DTO，保持完整范围和 约定的微秒精度及历史记录原文，不给 core 引入
-MyBatis 注解或基类。
-
-`platform.persistence.mapper` 下的 10 个 Mapper 仅由 PlatformMybatisConfiguration 显式注册，固定绑定物理
-appDataSource，位于旧 Mapper 扫描范围之外。工厂和 SqlSessionTemplate 保存在专用会话容器中，不作为全局同类型 Bean，保留旧
-MyBatis 自动装配和数据源路由。使用 SpringManagedTransactionFactory 加入原物理库事务；不添加旧创建人过滤、审计改写、自动乐观锁或偏移分页拦截器。一级缓存为
-STATEMENT，二级缓存关闭，SIMPLE 执行器，语句超时沿用 query-timeout-seconds。关闭缓存不能替代授权检查和 FOR UPDATE 当前读。
-
-普通单主键读写复用 BaseMapper。复杂逻辑集中在同名 Mapper XML：完整范围查询、FOR UPDATE 当前读、带不可变事实检查的版本
-CAS、成员代次、成员创建时复制空间分页键、keyset 分页和批量授权事实查询。XML 全部绑定参数，不拼接客户端 SQL。空间策略 Mapper 保留
-`(tenant_id, workspace_id)` 联合主键，通过专用插入／查询／更新方法处理，不虚构单主键或使用通用 updateById。
-
-Outbox 使用 Mapper XML 执行数据库时钟、SKIP LOCKED 批量领取、租约更新、令牌确认及重试。core PublicOutboxStore 负责治理事务中的追加。额外的
-app `OutboxDeliveryService` 包含实际的 claim／acknowledge／retry 操作及 Delivery 值对象，供 Redis 发布器使用；它不是重复的
-core 接口，也不将租约细节扩散到 core。
-
-PlatformPersistenceConfiguration 仅保留基础设施 Bean，数据库存储服务由组件扫描装配。旧 Jdbc*Store 和 JdbcPlatformSupport
-已移除，事务 runner 继续使用 Spring JDBC 事务管理器；第一批身份映射实现和已有 RBAC 账户体系保持原装配。本次不改 core
-SPI、数据库 DDL、HTTP 或旧 AI 服务。
-
-## 验证范围
-
-PlatformPersistenceIntegrationTest 已全部切换为真实
-Mapper／ServiceImpl，覆盖多实例初始化、幂等重放、业务／审计／回执／事件整体回滚、当前读、稳定游标、默认关联保护、成员代次和两级政策
-CAS。授权事实测试使用真实 DataSource 计数，100 个范围仍最多 7 次集合查询。组件扫描测试验证开关与每个 SPI 的唯一注册；身份测试验证新旧
-MyBatis 装配共存。Redis 测试验证跨实例游标、租约围栏、失败重试与事件投递。
-
-测试结果记录于文末。测试中的 PlatformServiceTestFactory 仅组装真实 Mapper，不替代生产组件扫描；测试不连接业务数据库。验证是正确性和查询结构验证，不是吞吐或延迟压测。
+对照测试使用隔离 H2 或 MySQL 实例。平台服务集成和真实 R2DBC 集成分别验证业务契约与部署中的数据库锁语义。
 
 ## Redis、数据库与事务边界
 
@@ -117,7 +67,7 @@ runner 共享；失败标记实际连接回滚，即使外层捕获异常也不�
 - 发布确认仅表示 Redis 已接收，不表示消费者已完成。生产 Redis 需要配置持久化／高可用；不自动裁剪 Stream。Outbox
   已发布原文保留，灾难恢复应根据消费者检查点实施受控重放，不自动删除数据库事件。业务事件消费者、Inbox
   去重、保留期与运维重放入口在后续消费接入批次实现。
-- workers 与队列容量有界，MyBatis／JDBC 有查询／事务超时；队列饱和直接拒绝而非无限堆积。queue-capacity 是每个工作线程的队列上限；调整
+- workers 与队列容量有界，JDBC 对照装配配置查询与事务超时；队列饱和直接拒绝而非无限堆积。queue-capacity 是每个工作线程的队列上限；调整
   workers 时为旧业务和投递保留数据库连接池余量。
 - Mono 取消不是业务命令取消，正在运行的 JDBC 提交结果仍可能不确定；使用原 operationKey 查询或重试，不能改键重发。不会在持事务线程中等待
   Redis 或切换 Reactor 线程。
@@ -166,7 +116,7 @@ JDK 21，在 backend 目录执行 H2 快速回归：
 
 ```shell
 mvn -o -pl arte-app -am \
-  -Dtest=PlatformPersistenceIntegrationTest,PlatformPersistenceConfigurationTest,PlatformMybatisConfigurationTest,AuditSinkServiceTest,RbacIdentityProviderTest,RbacAccountReaderTest,RbacSessionIdentityTest,RbacLoginIdentityTest,PlatformIdentityConfigurationTest,RbacAccountIdSerializationTest \
+  -Dtest=PlatformPersistenceIntegrationTest,PlatformPersistenceConfigurationTest,PlatformFixtureSqlConfigurationTest,AuditSinkServiceTest,RbacIdentityProviderTest,RbacAccountReaderTest,RbacSessionIdentityTest,RbacLoginIdentityTest,PlatformIdentityConfigurationTest,RbacAccountIdSerializationTest \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 

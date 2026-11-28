@@ -5,7 +5,7 @@ import com.arte.ai.infrastructure.http.HttpEgressPolicy;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.DatabaseAiControlStartupSafety;
 import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
-import com.arte.app.platform.persistence.mapper.PlatformAiControlMapper;
+import com.arte.app.platform.persistence.mapper.PlatformAiControlQueries;
 import com.arte.app.web.controller.platform.WorkspaceAiConfigurationController;
 import com.arte.core.api.workspace.WorkspacePolicyService;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
@@ -197,7 +197,7 @@ class DatabaseConnectionIntegrationTest {
             assertEquals(com.arte.ai.pojo.control.ConnectionDefinition.State.DISABLED, db.definitions().connections().getFirst().state());
             // 当前停用不能覆盖历史发布内容。
             assertEquals(com.arte.ai.pojo.control.ConnectionDefinition.State.ENABLED,
-                    f.f.json.read(c.getBean(PlatformAiControlMapper.class).revision(1), com.arte.app.platform.ai.AiControlData.Catalog.class).connections().getFirst().state());
+                    f.f.json.read(c.getBean(PlatformAiControlQueries.class).revision(1), com.arte.app.platform.ai.AiControlData.Catalog.class).connections().getFirst().state());
             db.setConnectionEnabled(f.f.actor, f.meta("enable"), 3, "reviewed-deepseek", true);
             assertEquals(1, templates(c).size());
         });

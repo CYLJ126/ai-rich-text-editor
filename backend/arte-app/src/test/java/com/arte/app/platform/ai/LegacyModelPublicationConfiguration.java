@@ -8,8 +8,8 @@ import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.model.*;
 import com.arte.ai.spi.persistence.ExecutionReadStore;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformModelPublicationMapper;
-import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
+import com.arte.app.platform.persistence.mapper.PlatformModelPublicationQueries;
+import com.arte.app.platform.persistence.mapper.PlatformModelResourceQueries;
 import com.arte.app.service.platform.ModelPublicationStoreServiceImpl;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.spi.platform.*;
@@ -36,7 +36,7 @@ import java.time.Clock;
 public class LegacyModelPublicationConfiguration {
 
     @Bean
-    ModelPublicationStore modelPublicationStore(PlatformModelResourceMapper resources, PlatformModelPublicationMapper mapper,
+    ModelPublicationStore modelPublicationStore(PlatformModelResourceQueries resources, PlatformModelPublicationQueries mapper,
                                                 @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json,
                                                 AiProperties properties, ModelManagementProperties management,
                                                 ObjectProvider<ModelSharingStore> sharing, ModelResourceStore models) {

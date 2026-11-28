@@ -1,7 +1,7 @@
 package com.arte.app.service.platform;
 
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformCommandMapper;
+import com.arte.app.platform.persistence.mapper.PlatformCommandQueries;
 import com.arte.app.platform.persistence.entity.PlatformCommandFixtureRow;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
@@ -27,12 +27,12 @@ import java.util.Optional;
 @TestComponent
 @Service("commandReceiptStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-public class CommandReceiptStoreServiceImpl extends PlatformStoreSupport<PlatformCommandMapper, PlatformCommandFixtureRow> implements CommandReceiptStore {
+public class CommandReceiptStoreServiceImpl extends PlatformStoreSupport<PlatformCommandQueries, PlatformCommandFixtureRow> implements CommandReceiptStore {
 
     private final PlatformJson json;
 
     public CommandReceiptStoreServiceImpl(
-            @Qualifier("platformCommandMapper") PlatformCommandMapper mapper,
+            @Qualifier("platformCommandQueries") PlatformCommandQueries mapper,
             @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
             @Qualifier("platformJson") PlatformJson json) {
         super(mapper, tx);

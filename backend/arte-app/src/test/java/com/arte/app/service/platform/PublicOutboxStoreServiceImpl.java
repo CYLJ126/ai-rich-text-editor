@@ -1,7 +1,7 @@
 package com.arte.app.service.platform;
 
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
+import com.arte.app.platform.persistence.mapper.PlatformOutboxQueries;
 import com.arte.app.pojo.platform.PlatformOutboxDto;
 import com.arte.core.pojo.platform.PublicEvent;
 import com.arte.core.spi.platform.JdbcOutboxStore;
@@ -25,12 +25,12 @@ import java.util.Objects;
 @TestComponent
 @Service("publicOutboxStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-public class PublicOutboxStoreServiceImpl extends PlatformStoreSupport<PlatformOutboxMapper, PlatformOutboxDto> implements JdbcOutboxStore {
+public class PublicOutboxStoreServiceImpl extends PlatformStoreSupport<PlatformOutboxQueries, PlatformOutboxDto> implements JdbcOutboxStore {
 
     private final PlatformJson json;
 
     public PublicOutboxStoreServiceImpl(
-            @Qualifier("platformOutboxMapper") PlatformOutboxMapper mapper,
+            @Qualifier("platformOutboxQueries") PlatformOutboxQueries mapper,
             @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
             @Qualifier("platformJson") PlatformJson json) {
         super(mapper, tx);

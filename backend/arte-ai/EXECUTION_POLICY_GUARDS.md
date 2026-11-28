@@ -33,7 +33,7 @@ ToolSet、边界类型及明确预算引用。普通调用预算沿用原上下�
 
 | 边界                               | 当前复核与落点                                                                                                                                                                                                                                                               |
 |------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 普通聊天／重新生成／模型子调用受理 | `AdmissionInvocationCoordinator` 调用带同步回调的 `ExecutionStore.accept`；`MybatisExecutionPersistence` 在写事务内先执行门控，再处理 Invocation／Turn／Outbox。撤权或政策收紧时这些业务写入整体回滚；已组装的输入快照可能已独立保存，不代表已受理。                         |
+| 普通聊天／重新生成／模型子调用受理 | `AdmissionInvocationCoordinator` 使用响应式受理端口。授权复核、快照、Invocation、Turn 和 Outbox 参与 `R2dbcGenerationAdmissionStore` 的同一写事务。撤权或策略拒绝时整体回滚。 |
 | 原子模型派发                       | `GenerationDispatcher` 将许可回调传给 `DispatchPreparationStore.prepareDispatch`；原事务先复核，再创建 Attempt、取得费用预留及标记派发。拒绝时不创建 Attempt／预留。                                                                                                         |
 | 分步派发兼容路径                   | 当前许可也进入 `ExecutionStore.markDispatch` 的原写事务，在发送标记前复核；已独立创建的未发送 Attempt／预留仍沿既有恢复及结算链路处理。                                                                                                                                      |
 | Tool Chat 根 Run 与推进            | 创建／重放、编排推进同时组合模型门控和既有 `ToolChatAccess` 回调；根 Run 固定计划与预算选择均复核，模型子调用再经过普通受理和模型派发门控。工具本身继续走已有 ToolAdmission／ToolDispatcher 授权及计费流程。                                                                 |

@@ -28,23 +28,23 @@ import java.util.function.Function;
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class WorkspaceAccessFactsStoreServiceImpl implements WorkspaceAccessFactsStore {
 
-    private final PlatformWorkspaceMapper baseMapper;
-    private final PlatformTenantMapper tenants;
-    private final PlatformTenantMemberMapper tenantMembers;
-    private final PlatformWorkspaceMemberMapper workspaceMembers;
-    private final PlatformTenantPolicyMapper tenantPolicies;
-    private final PlatformWorkspacePolicyMapper workspacePolicies;
-    private final PlatformWorkspacePreferenceMapper preferences;
+    private final PlatformWorkspaceQueries baseMapper;
+    private final PlatformTenantQueries tenants;
+    private final PlatformTenantMemberQueries tenantMembers;
+    private final PlatformWorkspaceMemberQueries workspaceMembers;
+    private final PlatformTenantPolicyQueries tenantPolicies;
+    private final PlatformWorkspacePolicyQueries workspacePolicies;
+    private final PlatformWorkspacePreferenceQueries preferences;
     private final PlatformJson json;
 
     public WorkspaceAccessFactsStoreServiceImpl(
-            @Qualifier("platformWorkspaceMapper") PlatformWorkspaceMapper mapper,
-            @Qualifier("platformTenantMapper") PlatformTenantMapper tenants,
-            @Qualifier("platformTenantMemberMapper") PlatformTenantMemberMapper tenantMembers,
-            @Qualifier("platformWorkspaceMemberMapper") PlatformWorkspaceMemberMapper workspaceMembers,
-            @Qualifier("platformTenantPolicyMapper") PlatformTenantPolicyMapper tenantPolicies,
-            @Qualifier("platformWorkspacePolicyMapper") PlatformWorkspacePolicyMapper workspacePolicies,
-            @Qualifier("platformWorkspacePreferenceMapper") PlatformWorkspacePreferenceMapper preferences,
+            @Qualifier("platformWorkspaceQueries") PlatformWorkspaceQueries mapper,
+            @Qualifier("platformTenantQueries") PlatformTenantQueries tenants,
+            @Qualifier("platformTenantMemberQueries") PlatformTenantMemberQueries tenantMembers,
+            @Qualifier("platformWorkspaceMemberQueries") PlatformWorkspaceMemberQueries workspaceMembers,
+            @Qualifier("platformTenantPolicyQueries") PlatformTenantPolicyQueries tenantPolicies,
+            @Qualifier("platformWorkspacePolicyQueries") PlatformWorkspacePolicyQueries workspacePolicies,
+            @Qualifier("platformWorkspacePreferenceQueries") PlatformWorkspacePreferenceQueries preferences,
             @Qualifier("platformJson") PlatformJson json) {
         this.baseMapper = Objects.requireNonNull(mapper);
         this.tenants = Objects.requireNonNull(tenants);

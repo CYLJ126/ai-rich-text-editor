@@ -3,8 +3,8 @@ package com.arte.app.platform.ai;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.spi.model.ModelSharingStore;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
-import com.arte.app.platform.persistence.mapper.PlatformModelSharingMapper;
+import com.arte.app.platform.persistence.mapper.PlatformModelResourceQueries;
+import com.arte.app.platform.persistence.mapper.PlatformModelSharingQueries;
 import com.arte.app.service.platform.ModelSharingStoreServiceImpl;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -24,7 +24,7 @@ import org.springframework.core.env.Environment;
 public class PlatformModelSharingConfiguration {
 
     @Bean
-    ModelSharingStore modelSharingStore(PlatformModelResourceMapper resources, PlatformModelSharingMapper mapper,
+    ModelSharingStore modelSharingStore(PlatformModelResourceQueries resources, PlatformModelSharingQueries mapper,
                                         @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json,
                                         AiProperties properties, Environment environment) {
         if (!environment.getProperty("arte.ai-model-publication.enabled", Boolean.class, false)) {

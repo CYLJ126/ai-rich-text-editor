@@ -1,6 +1,6 @@
 package com.arte.app.service.platform;
 
-import com.arte.app.platform.persistence.mapper.PlatformAuditMapper;
+import com.arte.app.platform.persistence.mapper.PlatformAuditQueries;
 import com.arte.app.pojo.platform.PlatformAuditSinkDto;
 import com.arte.core.pojo.platform.AuditEntry;
 import com.arte.core.spi.platform.AuditSink;
@@ -27,11 +27,11 @@ import java.util.Objects;
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class AuditSinkServiceImpl implements AuditSink {
 
-    private final PlatformAuditMapper baseMapper;
+    private final PlatformAuditQueries baseMapper;
     private final JdbcTransactionRunner tx;
 
     public AuditSinkServiceImpl(
-            @Qualifier("platformAuditMapper") PlatformAuditMapper mapper,
+            @Qualifier("platformAuditQueries") PlatformAuditQueries mapper,
             @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
         this.baseMapper = Objects.requireNonNull(mapper, "mapper");
         this.tx = Objects.requireNonNull(tx, "tx");

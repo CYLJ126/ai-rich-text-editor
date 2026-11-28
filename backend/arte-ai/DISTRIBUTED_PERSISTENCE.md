@@ -1,29 +1,6 @@
-# AI 执行存储与预算事务契约 v1
+# AI 执行存储与预算事务契约
 
-> S3-03 已接一个默认关闭的真实领域写工具：批准及当前 Attempt／租约门控与领域写入同物理事务，领域防重和工具结果分层保存；结果丢失保持
-> UNKNOWN，不重发。写快照 v3 需统一升级节点，自动／人工结果核对待 S3-04／05，见 [写工具说明](TOOL_WRITE.md)。
-
-> S3-01：TOOL 增加 WAITING_APPROVAL 与同库审批决定事务；等待不创建派发／Attempt／预算或队列预留，
-> 批准才原子排队，拒绝／到期／取消使用 Attempt 前完成。S3-02 已接公开审批与参与者待办索引，关闭 pending
-> 投影与决定／取消／到期同事务。部署需新增审批和 audience 表、回填旧参与者并统一升级消费者。
-> 内部契约、数据库脚本、恢复开关和验证边界见 [审批事务说明](TOOL_APPROVAL.md)。
-
-> 2026-10-17 TOOL 评审设计关联：[AI TOOL 专项 V0.2](../../ARTE%20AI%20TOOL%20需求及设计.md)§4.6、§6.7、§8.8、§13.7
-> 规定免费／付费派发、Run 额度与账户预留同库事务、业务结果证据、workClass 领取及版本切换。S2-01 已实现 FREE／CHARGE
-> 原子派发准备；Outbox
-> 仍按现有类型领取，Run 预算、业务核对和分类领取尚未实现。新增持锁顺序保持 Invocation 在前，再按需锁 Outbox、Run
-> 预算、Account、Reservation；Run
-> 控制不反向持锁等待子 Invocation。不得以两个独立提交的 Store 操作模拟原子预算，也不得把 Run ID 填入 invocationId。
-> S1-04 新增 ToolCatalogStore／MybatisToolCatalogStore，为提供者、Schema、工具定义修订提供不可变版本登记及一个批次内的跨表事务。三个新工具根别名使用
-> v1；不会改写现有执行快照，也不开放 TOOL 执行。DDL 已交付并用临时 H2 验证，配置中的业务数据库未执行本批增量。
-
-ExecutionStore、ExecutionEventStore 和 BudgetService 提供 Reactor 方法契约及 `ai.persistence.mybatis.MybatisExecutionPersistence` 同库事务实现。所有新运行代码在 `com.arte.ai`。受理及字节存储见 [第 1～3 步实现说明](ADMISSION_IMPLEMENTATION.md)；受控供应商交互、Worker 与生成闭环现已接入，见 [第 5～6 步实现说明](EXECUTION_IMPLEMENTATION.md)。各阶段显式开启，对外控制器尚未实现。
-
-S2-06 实施同步：分类调度默认关闭。显式部署 `scripts/arte-ai-dispatch-scheduling-migration.sql`，停止旧受理／消费者并排空旧
-DISPATCH 后， 统一启用 `arte.ai-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL
-受理要求该门槛， Worker 按类别／空间轮转领取，并在数据库仲裁类别、空间和提供者许可；原生成预算／模型限流保持。
-队列准入、原排队期限、取消／终态释放及同构清单门控已接入，OUTCOME_CHECK 仅保留槽位，不冒充已有业务核对。
-详见 [TOOL 实施记录 §14](TOOL_IMPLEMENTATION.md#14-s2-06分类容量与排队)。未执行业务数据库部署、真实多节点或生产性能验收。
+AI 执行、会话、预算和工具使用 MySQL InnoDB。应用以 R2DBC 装配这些持久化端口，同一次业务操作在共享的响应式事务中完成。数据库以主体、工作空间、版本和租约令牌约束当前读及写入。工具审批、工具派发和结果核对按部署功能开关装配。
 
 ## 1. 原子边界
 
@@ -52,10 +29,9 @@ UNKNOWN 继续占据门闩直至核对收敛。有耐久用户取消标记的 GE
 只释放会话，结果及预算继续待对账；旧门闩由下一轮受理事务核对后清理。释放按原 activeInvocation 条件更新，旧调用的迟到完成不能解除新调用。
 `findConversation` 和 `findTurn` 提供当前受理快照，不替代完整会话编辑／删除服务。
 
-S2-03 新增 `MybatisToolAdmissionStore`：编码及 8 MiB 快照字节检查在持锁前完成，写事务中先执行当前宿主资格复核， 再锁
-owner＋稳定绑定＋幂等键，复核工具／绑定治理，调用同步同事务的通用 accept，最后写一对一快照。 通用受理的 Invocation、capability
-防重索引、首事件、DISPATCH／EVENT Outbox 与 TOOL 快照共用同一物理 DataSource 和工作线程， 不得用两个异步 Store
-提交模拟原子性；构造时拒绝不同数据源。快照失败全部回滚，原事件与派发唤醒仅在外层事务提交后触发。
+`R2dbcToolAdmissionStore` 在持锁前编码并检查 8 MiB 快照上限。写事务使用 owner＋稳定绑定＋幂等键锁定受理请求，复核当前宿主资格、
+工具和绑定治理，提交受理记录及一对一快照。Invocation、capability 防重索引、首事件、
+DISPATCH／EVENT Outbox 与工具快照共享同一个 R2DBC 事务。快照写入失败时整笔回滚，事件与派发唤醒在事务提交后触发。
 新受理固定总期限，持锁等待计入总期限；快照、字节／元数据／执行摘要损坏均 onError，不降级为空或重新受理。
 
 额外 owner＋稳定绑定＋key 索引用于先找到原快照，避免 follow-compatible 选版或改配置后同意图重放冲突；不改变原
@@ -116,74 +92,20 @@ EVENT 指针只代表“有已提交事件可读”，发布通知可以乱序�
 
 discardThrough 仅裁剪已知终态、已确认发布的历史，并耐久保存 retainedAfterSequence；过旧游标返回 CURSOR_EXPIRED，订阅层改读权威快照。裁剪后的 append 重投若原批次已不存在也返回 CURSOR_EXPIRED，不能冒充再次成功写入。调用者负责保留期限／归档策略；当前不自动清除幂等、结算或 Outbox 记录。
 
-## 5. 显式装配与部署
+## 5. 装配与部署
 
-快照数据库列统一为 `workspace_snapshot`，对应 Java 字段／Mapper 参数名为 `workspaceSnapshot`、XML 值占位符为
-`#{workspaceSnapshot}`。这是存储命名约定：实际内容仍是各表的调用、尝试、会话、预算、事件或结果对象快照，不表示公共空间实体快照。已有库若
-`arte_ai_settlement` 仍使用 `snapshot` 列，在发布新版 Mapper
-时显式执行 [结算快照列名迁移](scripts/arte-ai-settlement-snapshot-migration.sql)。该脚本仅重命名列，保留
-JSON、账本与原回执；新建库或已迁移库跳过，运行时不自动执行。2026-10-11 已只读核对当前应用配置连接的数据库，仍发现结算表使用旧
-`snapshot`，其余 9 张快照表使用 `workspace_snapshot`；未对其执行 DDL。
+模型受理由 `R2dbcGenerationAdmissionStore` 持久化；会话、调用事件、Outbox、预算和工具分别由 `R2dbcConversationStateStore`、`R2dbcExecutionEventStore`、`R2dbcExecutionOutboxStore`、`R2dbcBudgetSettlementService` 等端口负责。写入使用同一个物理连接工厂和事务管理器。当前读、租约比较和提交时间取数据库时钟，持锁查询在事务完成时释放。
 
-`result_snapshot`／`resultSnapshot` 单独保存幂等操作的首次返回回执，沿用独立名称。`ContextSnapshot`、`snapshotId` 和编码协议的
-`context-snapshot` 类型别名保持原义；重命名存储参数与数据库投影不改变已有 JSON 的字段、类型别名或 schemaVersion。
-
-目标数据库为 MySQL 8，全部新表使用 InnoDB。`scripts/arte-ai-ddl-mysql.sql` 提供建表与索引
-DDL，按既有脚本风格声明字段、约束、索引及中文注释。表名、约束名及索引名统一使用 `arte_ai_*` 命名；当前会话存储表使用
-`arte_ai_conversation`。脚本由部署流程显式执行，不放入运行时 classpath、不随应用启动执行；Maven 仅将它复制为测试资源，测试通过
-ResourceDatabasePopulator 显式初始化临时 H2 数据库。该脚本用于首次建表。已有当前会话数据的环境须先将
-`arte_ai_conversation_new` 重命名为 `arte_ai_conversation`，并确认目标表名未被旧版会话表占用，再启动新版应用。此脚本不包含删除、覆盖或迁移旧表的操作。本轮未修改任何实际数据库。
-
-```java
-// 控制面迁移完成后装配；专用线程数量、队列容量按数据库连接池和准入容量设置。
-Scheduler persistenceScheduler = Schedulers.newBoundedElastic(8, 256, "ainew-mybatis");
-var persistence = new MybatisExecutionPersistence(
-        dataSource, new JacksonExecutionRecordCodec(), persistenceScheduler);
-// 同一个 persistence 提供 ExecutionStore、ExecutionEventStore、ExecutionOutboxStore、
-// AdmissionCatalogStore 和 BudgetService；应用关闭时 dispose persistenceScheduler。
-```
-
-MybatisExecutionPersistence 显式创建独立 ExecutionSqlSessionFactory 和 SqlSessionTemplate，共用同一 DataSourceTransactionManager 管理的连接。该工厂不注册为默认 Bean，不加入旧 MapperScan，也不继承旧审计、权限、乐观锁或分页插件；cacheEnabled=false、localCacheScope=STATEMENT、默认 SIMPLE 执行器，锁查询和数据库时钟均不从缓存返回。内部快照的 SQL 参数日志关闭，避免输入／授权数据进入 debug 日志。Mapper 按 Execution、Admission、Event、Outbox、Budget、System、Payload 划分，SQL 全部位于同名 XML，投影使用 PersistenceRows 类型，不用动态表名或 Map 强转。JacksonExecutionRecordCodec 位于 persistence.codec，编码协议独立于数据库实现。
-
-这是 Reactor 接口下的 MyBatis／JDBC 阻塞隔离适配器，数据库事务仍是阻塞调用；Mono 为冷执行，整个事务在同一个 Scheduler 工作线程内完成。误用 Reactor 非阻塞线程 Scheduler 会在开始数据库工作前报错；需要全链路非阻塞时另实现同契约的 R2DBC 适配器。所有端口必须共享同一权威 DataSource，不能将某个写端口替换到另一数据库后仍宣称原子提交。数据库与 JDBC 会话时区统一 UTC；租约／受理／更新时间使用数据库时钟，不用各 Worker 的本地时间仲裁。
-
-内部快照采用独立 Jackson mapper 和稳定类型别名白名单，拒绝任意类名及未登记输入／事件版本，不使用 Java 原生反序列化。现有执行、结果和事件保持
-schemaVersion=1；S1-03 新增 resolved-binding 根别名写 v2，读取 v1 旧远端字段形状及 v2
-类型化目标。此前未登记该根别名，当前新增编解码不表示已将绑定实体写入执行存储。StructuredValue 保持原显式类型包装；传输层标准
-JSON DTO 和其他 Schema 升级迁移仍须单独实现。
-
-ResolvedBindingJson 只映射 LOCAL／REMOTE 及固定引用，拒绝版本／字段形状不符和新旧字段混合；不注册任意 Java
-子类型。平台数据库生成目录使用兼容写入模式，保持原 connection／remoteOperation 字段，不写入本地 TOOL
-目标。实际启用新绑定快照消费前，所有读端必须先支持新别名／版本，不能让旧节点读取后猜测执行目标。S1-03
-的兼容回归和基线失败见 [TOOL 实施记录](TOOL_IMPLEMENTATION.md)。
-
-目前已提供权威存储、账本、固定控制面授权、可靠受理、不可变结果字节存储、受控供应商适配、Worker、生成终态与预算协调及结果查询。EVENT 发布／实时订阅、远端核对以及实际 MySQL 部署验证仍需后续完成。
+部署使用 [Compose 初始化基线](../../deploy/docker-compose.yml)。数据库表使用 `arte_ai_*`，会话表为 `arte_ai_conversation`。`workspace_snapshot` 保存持久化快照，`result_snapshot` 保存幂等操作的首次回执。快照编解码器使用稳定类型别名和 schemaVersion。部署通过 `ARTE_DB_R2DBC_URL` 提供 MySQL 连接，数据库初始化由部署入口执行。
 
 ## 6. 验证
 
-S1-04
-的新环境工具表已合入完整基线，已有执行存储环境使用 [arte-ai-tool-catalog-migration.sql](scripts/arte-ai-tool-catalog-migration.sql)
-单独新增三张表。脚本不随运行时自动执行；须停写、备份、确认目标表不存在并核对 MySQL 8 的真实约束／锁语义。新增 mapper
-仍仅登记在隔离工厂，复用物理数据源、有界调度器和 Spring
-事务；构造不连接数据库。完整契约、基线／增量测试及本批未运行项见 [TOOL 实施记录](TOOL_IMPLEMENTATION.md)。
-
-从 backend 执行：
+在 JDK 21 中从仓库根目录运行。为真实库用例设置隔离实例的 `ARTE_R2_TEST_R2DBC_URL`、`ARTE_R2_TEST_MYSQL_USER` 和 `ARTE_R2_TEST_MYSQL_PASSWORD`。
 
 ```bash
-mvn -o -pl arte-ai -am \
-  -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
-  -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
-  '-Dtest=com.arte.core.interceptor.*Test,com.arte.ai.persistence.*Test,com.arte.ai.contract.*Test,com.arte.ai.context.*Test' \
+mvn -f backend/pom.xml -pl arte-app -am \
+  -Dtest=R2dbcMySqlIT,ToolChatRunStoreTest,ToolChatBudgetStoreTest,ToolBindingStoreTest \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
-新测试使用两个独立适配器共享 H2 MySQL 模式数据库，覆盖并发受理、会话门闩／重新生成、CAS、过期 Worker、安全重试／未知结果核对、跨实例事件序号、输出上限、第二条事件写入失败回滚、终态／结果／Outbox 回滚、发布者崩溃重领、游标过期、预算并发不足、待对账、重复结算、超额实费及账本故障回滚。另有独立工厂隔离、同事务多 Mapper 回滚、数据库时钟／锁查询不走缓存和错误 Scheduler 拒绝测试；旧插件测试验证 JDBC 实际绑定、多行 INSERT、BATCH／REUSE、忽略作用域、解析失败、创建人写保护及 MyBatis-Plus 分页／乐观锁兼容性。MyBatis 迁移阶段的 77 项相关回归及应用编译已通过；本次 DDL 调整验证了 26 项存储测试，包括装配阶段不访问数据库、不执行 DDL 的验证。H2 契约测试不能替代部署环境中的 MySQL 驱动、隔离级别、锁竞争和故障切换验证。
-
-旧业务插件的策略、兼容性变化及使用示例见 [MyBatis 拦截器说明](../arte-core/MYBATIS_INTERCEPTORS.md)。AI 的 owner 校验和数据库并发协议不依赖这些旧插件。
-
-S2-03 新环境已合入基线，已有 S1 工具及通用执行表的环境使用
-[arte-ai-tool-admission-migration.sql](scripts/arte-ai-tool-admission-migration.sql) 新增一张快照表。 表的 `snapshot`
-／Java `snapshot` 沿用 S1 TOOL 表命名，非生成 `workspace_snapshot`／`contextSnapshotId`；根别名为
-`tool-execution-snapshot` v1。运行时不执行 DDL，脚本仅复制到测试资源；部署须停写、备份、确认目标表不存在及 MySQL 8 的
-FK／唯一键／锁语义。
-本批未连接或修改业务数据库，不能直接开启生产调用。验证和明确的未实现项见 [TOOL 实施记录 §11](TOOL_IMPLEMENTATION.md#11-s2-03内部可靠受理与固定执行快照)。
+真实库用例验证受理原子性、锁竞争、令牌围栏、预算和 Outbox 回滚。H2 用例验证工具聊天、预算与绑定的应用行为。搜索独立使用 [搜索回归脚本](scripts/verify-conversation-search-s5.sh) 验证实际索引及查询路径。

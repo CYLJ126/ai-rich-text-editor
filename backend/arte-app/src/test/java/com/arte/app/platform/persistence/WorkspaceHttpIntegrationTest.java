@@ -52,7 +52,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * WebFlux HTTP + 实际 Web 切面 + 真实身份／MyBatis／core 服务；默认使用隔离 H2。
+ * WebFlux HTTP + 实际 Web 切面 + 真实身份／JDBC／core 服务；默认使用隔离 H2。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 18:42 ✾

@@ -6,8 +6,8 @@ import com.arte.ai.spi.model.ModelConnectionTemplates;
 import com.arte.ai.spi.model.ModelDraftStore;
 import com.arte.ai.spi.model.ReviewedModelPlanSource;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformModelDraftMapper;
-import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
+import com.arte.app.platform.persistence.mapper.PlatformModelDraftQueries;
+import com.arte.app.platform.persistence.mapper.PlatformModelResourceQueries;
 import com.arte.app.service.platform.ModelDraftStoreServiceImpl;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.PolicyStore;
@@ -32,7 +32,7 @@ import java.util.List;
 public class LegacyModelDraftConfiguration {
 
     @Bean
-    ModelDraftStore modelDraftStore(PlatformModelDraftMapper mapper, PlatformModelResourceMapper resources,
+    ModelDraftStore modelDraftStore(PlatformModelDraftQueries mapper, PlatformModelResourceQueries resources,
                                     @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
         return new ModelDraftStoreServiceImpl(resources, mapper, tx, json);
     }

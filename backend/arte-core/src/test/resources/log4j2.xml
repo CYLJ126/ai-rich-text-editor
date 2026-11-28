@@ -23,10 +23,6 @@
     </appenders>
 
     <loggers>
-        <!-- mybatis 控制台日志 -->
-        <logger name="org.mybatis" level="debug">
-            <AppenderRef ref="Console"/>
-        </logger>
         <!-- redisson 控制台日志 -->
         <logger name="org.redisson" level="info">
             <AppenderRef ref="Console"/>

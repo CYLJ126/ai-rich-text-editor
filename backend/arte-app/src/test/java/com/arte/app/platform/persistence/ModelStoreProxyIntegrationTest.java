@@ -1,8 +1,8 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.platform.persistence.mapper.PlatformModelDraftMapper;
-import com.arte.app.platform.persistence.mapper.PlatformModelPublicationMapper;
-import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
+import com.arte.app.platform.persistence.mapper.PlatformModelDraftQueries;
+import com.arte.app.platform.persistence.mapper.PlatformModelPublicationQueries;
+import com.arte.app.platform.persistence.mapper.PlatformModelResourceQueries;
 import com.arte.app.service.platform.ModelDraftStoreServiceImpl;
 import com.arte.app.service.platform.ModelPublicationStoreServiceImpl;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
@@ -27,12 +27,12 @@ class ModelStoreProxyIntegrationTest {
     void modelStoresSupportClassBasedTransactionProxies() {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.register(TransactionConfiguration.class);
-            context.registerBean(PlatformModelResourceMapper.class, () -> mock(PlatformModelResourceMapper.class));
+            context.registerBean(PlatformModelResourceQueries.class, () -> mock(PlatformModelResourceQueries.class));
             context.registerBean(ModelDraftStoreServiceImpl.class, () -> new ModelDraftStoreServiceImpl(
-                    context.getBean(PlatformModelResourceMapper.class), mock(PlatformModelDraftMapper.class),
+                    context.getBean(PlatformModelResourceQueries.class), mock(PlatformModelDraftQueries.class),
                     mock(JdbcTransactionRunner.class), new PlatformJson()));
             context.registerBean(ModelPublicationStoreServiceImpl.class, () -> new ModelPublicationStoreServiceImpl(
-                    context.getBean(PlatformModelResourceMapper.class), mock(PlatformModelPublicationMapper.class),
+                    context.getBean(PlatformModelResourceQueries.class), mock(PlatformModelPublicationQueries.class),
                     mock(JdbcTransactionRunner.class), new PlatformJson()));
 
             context.refresh();

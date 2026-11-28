@@ -1,7 +1,7 @@
 package com.arte.app.service.platform;
 
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformResourceAclMapper;
+import com.arte.app.platform.persistence.mapper.PlatformResourceAclQueries;
 import com.arte.app.pojo.platform.PlatformResourceAccessDto;
 import com.arte.app.pojo.platform.PlatformResourceGrantDto;
 import com.arte.core.pojo.access.ResourceAccess;
@@ -35,11 +35,11 @@ import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
 @TestComponent
 @Service("resourceGrantStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-public class ResourceGrantStoreServiceImpl extends PlatformStoreSupport<PlatformResourceAclMapper, PlatformResourceAccessDto> implements ResourceGrantStore {
+public class ResourceGrantStoreServiceImpl extends PlatformStoreSupport<PlatformResourceAclQueries, PlatformResourceAccessDto> implements ResourceGrantStore {
 
     private final PlatformJson json;
 
-    public ResourceGrantStoreServiceImpl(@Qualifier("platformResourceAclMapper") PlatformResourceAclMapper mapper,
+    public ResourceGrantStoreServiceImpl(@Qualifier("platformResourceAclQueries") PlatformResourceAclQueries mapper,
                                          @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
         super(mapper, tx);
         this.json = json;

@@ -5,7 +5,7 @@ import com.arte.ai.pojo.model.ModelResource;
 import com.arte.ai.pojo.model.ModelResourceVersion;
 import com.arte.ai.spi.model.ModelResourceStore;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
+import com.arte.app.platform.persistence.mapper.PlatformModelResourceQueries;
 import com.arte.app.pojo.platform.PlatformModelResourceDto;
 import com.arte.app.pojo.platform.PlatformModelVersionDto;
 import com.arte.core.application.platform.DefaultCommandExecutor;
@@ -35,7 +35,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 @TestComponent
 @Service
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-public class ModelResourceStoreServiceImpl extends PlatformStoreSupport<PlatformModelResourceMapper, PlatformModelResourceDto> implements ModelResourceStore {
+public class ModelResourceStoreServiceImpl extends PlatformStoreSupport<PlatformModelResourceQueries, PlatformModelResourceDto> implements ModelResourceStore {
 
     private final PlatformJson json;
 
@@ -52,7 +52,7 @@ public class ModelResourceStoreServiceImpl extends PlatformStoreSupport<Platform
         }).toList();
     }
 
-    public ModelResourceStoreServiceImpl(@Qualifier("platformModelResourceMapper") PlatformModelResourceMapper mapper,
+    public ModelResourceStoreServiceImpl(@Qualifier("platformModelResourceQueries") PlatformModelResourceQueries mapper,
                                          @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json) {
         super(mapper, tx);
         this.json = json;

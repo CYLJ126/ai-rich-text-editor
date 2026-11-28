@@ -6,7 +6,7 @@ import com.arte.core.utils.platform.PlatformChecks;
 /**
  * 公共分页值对象
  * <p>
- * 不依赖 MyBatis Page，HTTP 适配可由现有 {@link PageParam} 转换。
+ * HTTP 适配可由现有 {@link PageParam} 转换。
  *
  * @param current 请求页码，从 1 开始
  * @param size 请求的每页条数，范围为 1～100

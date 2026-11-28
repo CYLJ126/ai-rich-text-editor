@@ -3,8 +3,8 @@ package com.arte.app.service.platform;
 import com.arte.ai.pojo.model.ModelSharingPolicy;
 import com.arte.ai.spi.model.ModelSharingStore;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
-import com.arte.app.platform.persistence.mapper.PlatformModelSharingMapper;
+import com.arte.app.platform.persistence.mapper.PlatformModelResourceQueries;
+import com.arte.app.platform.persistence.mapper.PlatformModelSharingQueries;
 import com.arte.app.pojo.platform.PlatformModelResourceDto;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.pojo.access.ResourceRef;
@@ -21,12 +21,12 @@ import java.util.stream.Collectors;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/01 19:25 ✾
  */
-public class ModelSharingStoreServiceImpl extends PlatformStoreSupport<PlatformModelResourceMapper, PlatformModelResourceDto> implements ModelSharingStore {
+public class ModelSharingStoreServiceImpl extends PlatformStoreSupport<PlatformModelResourceQueries, PlatformModelResourceDto> implements ModelSharingStore {
 
-    private final PlatformModelSharingMapper mapper;
+    private final PlatformModelSharingQueries mapper;
     private final PlatformJson json;
 
-    public ModelSharingStoreServiceImpl(PlatformModelResourceMapper resources, PlatformModelSharingMapper mapper, JdbcTransactionRunner tx, PlatformJson json) {
+    public ModelSharingStoreServiceImpl(PlatformModelResourceQueries resources, PlatformModelSharingQueries mapper, JdbcTransactionRunner tx, PlatformJson json) {
         super(resources, tx);
         this.mapper = mapper;
         this.json = json;
@@ -43,7 +43,7 @@ public class ModelSharingStoreServiceImpl extends PlatformStoreSupport<PlatformM
             tx.requireWritable();
             requireTenant(ref.tenantId());
         }
-        PlatformModelSharingMapper.Row row = mapper.find(key(ref), current);
+        PlatformModelSharingQueries.Row row = mapper.find(key(ref), current);
         if (row == null) {
             return Optional.empty();
         }
@@ -57,8 +57,8 @@ public class ModelSharingStoreServiceImpl extends PlatformStoreSupport<PlatformM
         return Optional.of(policy);
     }
 
-    private PlatformModelSharingMapper.Row row(ModelSharingPolicy p) {
-        return new PlatformModelSharingMapper.Row(key(p.resource()), p.resource().tenantId(), p.version(), json.write(p));
+    private PlatformModelSharingQueries.Row row(ModelSharingPolicy p) {
+        return new PlatformModelSharingQueries.Row(key(p.resource()), p.resource().tenantId(), p.version(), json.write(p));
     }
 
     @Override
@@ -108,11 +108,11 @@ public class ModelSharingStoreServiceImpl extends PlatformStoreSupport<PlatformM
             tx.requireWritable();
             requireTenant(tenant);
         }
-        List<PlatformModelSharingMapper.Row> rows = mapper.tenantRows(tenant, current);
+        List<PlatformModelSharingQueries.Row> rows = mapper.tenantRows(tenant, current);
         if (rows.size() > 256) {
             throw new IllegalStateException("Tenant model policy limit exceeded");
         }
-        for (PlatformModelSharingMapper.Row row : rows) {
+        for (PlatformModelSharingQueries.Row row : rows) {
             ModelSharingPolicy policy = json.read(row.payload(), ModelSharingPolicy.class);
             if (!policy.resource().tenantId().equals(tenant)) {
                 throw new IllegalStateException("Cross tenant model policy");

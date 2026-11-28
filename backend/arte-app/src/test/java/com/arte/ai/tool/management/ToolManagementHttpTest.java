@@ -64,7 +64,7 @@ import static com.arte.ai.tool.discovery.LocalToolFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * WebFlux HTTP、标准 JSON、隔离 MyBatis/H2 及事务内权限失效；不执行任何工具或外连。
+ * WebFlux HTTP、标准 JSON、隔离 R2DBC/H2 及事务内权限失效；不执行任何工具或外连。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/18 12:52 ✾

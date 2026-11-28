@@ -8,7 +8,7 @@ import javax.sql.DataSource;
 
 @TestConfiguration(proxyBeanMethods = false)
 public class RbacAccountTestConfiguration {
-    @Bean("identityUserMapper")
+    @Bean("identityAccountQueries")
     public JdbcTestAccounts accountQueries(@Qualifier("appDataSource") DataSource source) {
         return new JdbcTestAccounts(source);
     }

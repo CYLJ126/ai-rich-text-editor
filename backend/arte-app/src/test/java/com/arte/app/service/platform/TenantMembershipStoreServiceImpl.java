@@ -1,6 +1,6 @@
 package com.arte.app.service.platform;
 
-import com.arte.app.platform.persistence.mapper.PlatformTenantMemberMapper;
+import com.arte.app.platform.persistence.mapper.PlatformTenantMemberQueries;
 import com.arte.app.pojo.platform.PlatformTenantMemberDto;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
@@ -27,10 +27,10 @@ import java.util.Optional;
 @TestComponent
 @Service("tenantMembershipStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-public class TenantMembershipStoreServiceImpl extends PlatformStoreSupport<PlatformTenantMemberMapper, PlatformTenantMemberDto> implements TenantMembershipStore {
+public class TenantMembershipStoreServiceImpl extends PlatformStoreSupport<PlatformTenantMemberQueries, PlatformTenantMemberDto> implements TenantMembershipStore {
 
     public TenantMembershipStoreServiceImpl(
-            @Qualifier("platformTenantMemberMapper") PlatformTenantMemberMapper mapper,
+            @Qualifier("platformTenantMemberQueries") PlatformTenantMemberQueries mapper,
             @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx) {
         super(mapper, tx);
     }

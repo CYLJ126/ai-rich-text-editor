@@ -272,7 +272,7 @@ class R2dbcMySqlIT {
         insert(ACTOR, "1").then(insert(TARGET, "2")).block(FIXTURE_DEADLINE);
         actorId = db.sql("SELECT id FROM arte_rbac_user WHERE user_name = :name").bind("name", ACTOR)
                 .mapValue(Long.class).one().block(FIXTURE_DEADLINE);
-        // The existing servlet login obtains the account birth fingerprint via JDBC/MyBatis.
+        // The existing servlet login obtains the account birth fingerprint via JDBC.
         var jdbc = new JdbcTemplate(context.getBean(DataSource.class));
         actorCreatedAt = jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id = ?",
                 (row, index) -> row.getObject("create_time", LocalDateTime.class), actorId);

@@ -7,10 +7,10 @@ import org.springframework.dao.support.DataAccessUtils;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
 /** JDBC queries used by the platform transaction tests. */
-public class PlatformModelPublicationMapper {
+public class PlatformModelPublicationQueries {
     private final PlatformFixtureSql queries;
 
-    public PlatformModelPublicationMapper(PlatformFixtureSql queries) {
+    public PlatformModelPublicationQueries(PlatformFixtureSql queries) {
         this.queries = queries;
     }
 

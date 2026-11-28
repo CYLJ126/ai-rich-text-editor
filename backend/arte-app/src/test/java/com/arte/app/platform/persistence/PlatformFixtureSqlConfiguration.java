@@ -21,92 +21,92 @@ public class PlatformFixtureSqlConfiguration {
     }
 
     @Bean
-    PlatformModelDraftMapper platformModelDraftMapper(PlatformFixtureSql sql) {
-        return new PlatformModelDraftMapper(sql);
+    PlatformModelDraftQueries platformModelDraftQueries(PlatformFixtureSql sql) {
+        return new PlatformModelDraftQueries(sql);
     }
 
     @Bean
-    PlatformModelSharingMapper platformModelSharingMapper(PlatformFixtureSql sql) {
-        return new PlatformModelSharingMapper(sql);
+    PlatformModelSharingQueries platformModelSharingQueries(PlatformFixtureSql sql) {
+        return new PlatformModelSharingQueries(sql);
     }
 
     @Bean
-    PlatformModelPublicationMapper platformModelPublicationMapper(PlatformFixtureSql sql) {
-        return new PlatformModelPublicationMapper(sql);
+    PlatformModelPublicationQueries platformModelPublicationQueries(PlatformFixtureSql sql) {
+        return new PlatformModelPublicationQueries(sql);
     }
 
     @Bean
-    PlatformModelAclScopeMapper platformModelAclScopeMapper(PlatformFixtureSql sql) {
-        return new PlatformModelAclScopeMapper(sql);
+    PlatformModelAclScopeQueries platformModelAclScopeQueries(PlatformFixtureSql sql) {
+        return new PlatformModelAclScopeQueries(sql);
     }
 
     @Bean
-    PlatformModelResourceMapper platformModelResourceMapper(PlatformFixtureSql sql) {
-        return new PlatformModelResourceMapper(sql);
+    PlatformModelResourceQueries platformModelResourceQueries(PlatformFixtureSql sql) {
+        return new PlatformModelResourceQueries(sql);
     }
 
     @Bean
-    PlatformResourceAclMapper platformResourceAclMapper(PlatformFixtureSql sql) {
-        return new PlatformResourceAclMapper(sql);
+    PlatformResourceAclQueries platformResourceAclQueries(PlatformFixtureSql sql) {
+        return new PlatformResourceAclQueries(sql);
     }
 
     @Bean
-    PlatformPersonalPolicyTemplateMapper platformPersonalPolicyTemplateMapper(PlatformFixtureSql sql) {
-        return new PlatformPersonalPolicyTemplateMapper(sql);
+    PlatformPersonalPolicyTemplateQueries platformPersonalPolicyTemplateQueries(PlatformFixtureSql sql) {
+        return new PlatformPersonalPolicyTemplateQueries(sql);
     }
 
     @Bean
-    public PlatformAiControlMapper platformAiControlMapper(PlatformFixtureSql sql) {
-        return new PlatformAiControlMapper(sql);
+    public PlatformAiControlQueries platformAiControlQueries(PlatformFixtureSql sql) {
+        return new PlatformAiControlQueries(sql);
     }
 
     @Bean
-    PlatformTenantMapper platformTenantMapper(PlatformFixtureSql sql) {
-        return new PlatformTenantMapper(sql);
+    PlatformTenantQueries platformTenantQueries(PlatformFixtureSql sql) {
+        return new PlatformTenantQueries(sql);
     }
 
     @Bean
-    PlatformWorkspaceMapper platformWorkspaceMapper(PlatformFixtureSql sql) {
-        return new PlatformWorkspaceMapper(sql);
+    PlatformWorkspaceQueries platformWorkspaceQueries(PlatformFixtureSql sql) {
+        return new PlatformWorkspaceQueries(sql);
     }
 
     @Bean
-    PlatformTenantMemberMapper platformTenantMemberMapper(PlatformFixtureSql sql) {
-        return new PlatformTenantMemberMapper(sql);
+    PlatformTenantMemberQueries platformTenantMemberQueries(PlatformFixtureSql sql) {
+        return new PlatformTenantMemberQueries(sql);
     }
 
     @Bean
-    PlatformWorkspaceMemberMapper platformWorkspaceMemberMapper(PlatformFixtureSql sql) {
-        return new PlatformWorkspaceMemberMapper(sql);
+    PlatformWorkspaceMemberQueries platformWorkspaceMemberQueries(PlatformFixtureSql sql) {
+        return new PlatformWorkspaceMemberQueries(sql);
     }
 
     @Bean
-    PlatformTenantPolicyMapper platformTenantPolicyMapper(PlatformFixtureSql sql) {
-        return new PlatformTenantPolicyMapper(sql);
+    PlatformTenantPolicyQueries platformTenantPolicyQueries(PlatformFixtureSql sql) {
+        return new PlatformTenantPolicyQueries(sql);
     }
 
     @Bean
-    PlatformWorkspacePolicyMapper platformWorkspacePolicyMapper(PlatformFixtureSql sql) {
-        return new PlatformWorkspacePolicyMapper(sql);
+    PlatformWorkspacePolicyQueries platformWorkspacePolicyQueries(PlatformFixtureSql sql) {
+        return new PlatformWorkspacePolicyQueries(sql);
     }
 
     @Bean
-    PlatformWorkspacePreferenceMapper platformWorkspacePreferenceMapper(PlatformFixtureSql sql) {
-        return new PlatformWorkspacePreferenceMapper(sql);
+    PlatformWorkspacePreferenceQueries platformWorkspacePreferenceQueries(PlatformFixtureSql sql) {
+        return new PlatformWorkspacePreferenceQueries(sql);
     }
 
     @Bean
-    PlatformCommandMapper platformCommandMapper(PlatformFixtureSql sql) {
-        return new PlatformCommandMapper(sql);
+    PlatformCommandQueries platformCommandQueries(PlatformFixtureSql sql) {
+        return new PlatformCommandQueries(sql);
     }
 
     @Bean
-    PlatformOutboxMapper platformOutboxMapper(PlatformFixtureSql sql) {
-        return new PlatformOutboxMapper(sql);
+    PlatformOutboxQueries platformOutboxQueries(PlatformFixtureSql sql) {
+        return new PlatformOutboxQueries(sql);
     }
 
     @Bean
-    PlatformAuditMapper platformAuditMapper(PlatformFixtureSql sql) {
-        return new PlatformAuditMapper(sql);
+    PlatformAuditQueries platformAuditQueries(PlatformFixtureSql sql) {
+        return new PlatformAuditQueries(sql);
     }
 }

@@ -14,7 +14,7 @@ import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.workspace.PersonalWorkspaceService;
 import com.arte.core.api.platform.CommandReceiptQueryService;
-import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
+import com.arte.app.platform.persistence.mapper.PlatformOutboxQueries;
 import com.arte.app.service.platform.*;
 import com.arte.core.api.workspace.TenantGovernanceService;
 import com.arte.core.api.workspace.TenantQueryService;
@@ -173,61 +173,61 @@ final class PlatformServiceTestFactory {
     }
 
     ModelAclScopeStoreServiceImpl aclScopes() {
-        return new ModelAclScopeStoreServiceImpl(config.platformModelAclScopeMapper(session), tx, json);
+        return new ModelAclScopeStoreServiceImpl(config.platformModelAclScopeQueries(session), tx, json);
     }
 
     ModelResourceStoreServiceImpl models() {
-        return new ModelResourceStoreServiceImpl(config.platformModelResourceMapper(session), tx, json);
+        return new ModelResourceStoreServiceImpl(config.platformModelResourceQueries(session), tx, json);
     }
 
     ResourceGrantStoreServiceImpl grants() {
-        return new ResourceGrantStoreServiceImpl(config.platformResourceAclMapper(session), tx, json);
+        return new ResourceGrantStoreServiceImpl(config.platformResourceAclQueries(session), tx, json);
     }
 
     TenantStoreServiceImpl tenants() {
-        return new TenantStoreServiceImpl(config.platformTenantMapper(session), tx);
+        return new TenantStoreServiceImpl(config.platformTenantQueries(session), tx);
     }
 
     WorkspaceStoreServiceImpl workspaces() {
-        return new WorkspaceStoreServiceImpl(config.platformWorkspaceMapper(session), tx);
+        return new WorkspaceStoreServiceImpl(config.platformWorkspaceQueries(session), tx);
     }
 
     TenantMembershipStoreServiceImpl tenantMembers() {
-        return new TenantMembershipStoreServiceImpl(config.platformTenantMemberMapper(session), tx);
+        return new TenantMembershipStoreServiceImpl(config.platformTenantMemberQueries(session), tx);
     }
 
     WorkspaceMembershipStoreServiceImpl workspaceMembers() {
-        return new WorkspaceMembershipStoreServiceImpl(config.platformWorkspaceMemberMapper(session), tx);
+        return new WorkspaceMembershipStoreServiceImpl(config.platformWorkspaceMemberQueries(session), tx);
     }
 
     PreferenceStoreServiceImpl preferences() {
-        return new PreferenceStoreServiceImpl(config.platformWorkspacePreferenceMapper(session), tx, json);
+        return new PreferenceStoreServiceImpl(config.platformWorkspacePreferenceQueries(session), tx, json);
     }
 
     PersonalTenantPolicyTemplateStoreServiceImpl templates() {
-        return new PersonalTenantPolicyTemplateStoreServiceImpl(config.platformPersonalPolicyTemplateMapper(session), tx, json);
+        return new PersonalTenantPolicyTemplateStoreServiceImpl(config.platformPersonalPolicyTemplateQueries(session), tx, json);
     }
 
     PolicyStoreServiceImpl policies() {
-        return new PolicyStoreServiceImpl(config.platformTenantPolicyMapper(session), tx, config.platformWorkspacePolicyMapper(session), json);
+        return new PolicyStoreServiceImpl(config.platformTenantPolicyQueries(session), tx, config.platformWorkspacePolicyQueries(session), json);
     }
 
     CommandReceiptStoreServiceImpl receipts() {
-        return new CommandReceiptStoreServiceImpl(config.platformCommandMapper(session), tx, json);
+        return new CommandReceiptStoreServiceImpl(config.platformCommandQueries(session), tx, json);
     }
 
     OutboxFixture outbox() {
-        return new OutboxFixture(config.platformOutboxMapper(session), tx, json);
+        return new OutboxFixture(config.platformOutboxQueries(session), tx, json);
     }
 
     AuditSinkServiceImpl audit() {
-        return new AuditSinkServiceImpl(config.platformAuditMapper(session), tx);
+        return new AuditSinkServiceImpl(config.platformAuditQueries(session), tx);
     }
 
     WorkspaceAccessFactsStoreServiceImpl facts() {
-        return new WorkspaceAccessFactsStoreServiceImpl(config.platformWorkspaceMapper(session), config.platformTenantMapper(session),
-                config.platformTenantMemberMapper(session), config.platformWorkspaceMemberMapper(session), config.platformTenantPolicyMapper(session),
-                config.platformWorkspacePolicyMapper(session), config.platformWorkspacePreferenceMapper(session), json);
+        return new WorkspaceAccessFactsStoreServiceImpl(config.platformWorkspaceQueries(session), config.platformTenantQueries(session),
+                config.platformTenantMemberQueries(session), config.platformWorkspaceMemberQueries(session), config.platformTenantPolicyQueries(session),
+                config.platformWorkspacePolicyQueries(session), config.platformWorkspacePreferenceQueries(session), json);
     }
 
     /**
@@ -239,7 +239,7 @@ final class PlatformServiceTestFactory {
     static final class OutboxFixture extends PublicOutboxStoreServiceImpl {
         private final PlatformJson json;
 
-        OutboxFixture(PlatformOutboxMapper mapper, JdbcTransactionRunner transactions, PlatformJson json) {
+        OutboxFixture(PlatformOutboxQueries mapper, JdbcTransactionRunner transactions, PlatformJson json) {
             super(mapper, transactions, json);
             this.json = json;
         }

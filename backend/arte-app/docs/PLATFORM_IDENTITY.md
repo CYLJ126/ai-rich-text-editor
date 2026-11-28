@@ -29,10 +29,10 @@
 app 库；结束后恢复外层事务及其连接。仅在 Mapper 调用时切换线程路由无法更换已绑定的事务连接，因此不能省略这一边界。合并的是登录凭据的两次读取；权限缓存未命中时仍会沿用既有
 RBAC 查询，不表示整个登录过程只有一条 SQL。在线会话及公共身份核验继续使用 `RbacAccountReader`。
 
-`RbacAccountMapperConfiguration` 装配同一 `UserMapper` 接口的 `identityUserMapper`，固定使用物理 `appDataSource`，与
+`RbacAccountMapperConfiguration` 装配同一 `UserMapper` 接口的 `identityAccountQueries`，固定使用物理 `appDataSource`，与
 `JdbcPrincipalIdentityStore` 共享 Spring 事务连接。它仅通过限定名称注入，不参与默认候选选择；内部工厂／模板不注册为全局
-Bean。原 `userMapper` 和其他 Mapper 仍由既有 MyBatis 自动配置／扫描器装配，沿用原路由事务和业务拦截器。
-`DataSourceSwitchAspect` 排除 `identityUserMapper`，避免身份读取修改调用方的路由上下文。这是同一账户表和查询定义的不同数据源绑定，不建立第二套账户或重复账号
+Bean。账户对照查询使用 Spring JDBC，按账户名称、主键和当前事务锁读取所需身份字段。
+`DataSourceSwitchAspect` 排除 `identityAccountQueries`，避免身份读取修改调用方的路由上下文。这是同一账户表和查询定义的不同数据源绑定，不建立第二套账户或重复账号
 SQL。
 
 稳定映射保存在 `arte_platform_principal_identity`，以 `(provider=arte-rbac, external_user_id=现有用户主键)` 唯一关联
@@ -107,8 +107,8 @@ snapshot-retention 字段名，构建占位符沿用旧 workspaceSnapshot-retent
 
 使用 JDK 21 的 Maven 离线测试，共 93 项相关测试通过（app 74，AI 上下文回归 14，core 序列化回归 5）。受限运行环境中预加载已有
 Byte Buddy agent，避免 Mockito 动态附加 JVM；没有修改项目的默认测试插件配置。数据库测试使用 H2 MySQL 模式的实际
-MyBatis／JDBC、本地事务、锁和唯一约束；验证并发唯一、外层回滚、稳定映射、停用／注销、同名新账户隔离、主键创建记录冲突、原 AI owner
-保持及可信会话核验。新增真实 MyBatis 自动配置和数据源切面测试，验证原 Mapper 默认注入／CRUD 回滚、固定物理库及路由上下文保持、同一
+JDBC、本地事务、锁和唯一约束；验证并发唯一、外层回滚、稳定映射、停用／注销、同名新账户隔离、主键创建记录冲突、原 AI owner
+保持及可信会话核验。账户查询与事务测试覆盖 CRUD 回滚、物理数据源、状态投影和同一
 SqlSession 的身份查询缓存失效、账号锁持续到事务结束、不加载密码及无效状态拒绝。登录／在线身份测试核验当前密码和原菜单权限；新增登录查询合并、无效账号／权限缓存主键冲突拒绝、SQL
 参数绑定、手机／邮箱映射，以及已绑定其他库时暂停路由事务、读取 app 账号并恢复原连接的验证；真实 SecurityFilterChain 测试覆盖
 Mono／SSE 异步恢复、无会话跨请求串用、停用拒绝及空 Bearer。

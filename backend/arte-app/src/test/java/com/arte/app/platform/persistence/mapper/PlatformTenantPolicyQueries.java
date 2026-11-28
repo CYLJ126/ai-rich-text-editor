@@ -7,10 +7,10 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import java.util.List;
 
 /** JDBC queries used by the platform transaction tests. */
-public class PlatformTenantPolicyMapper {
+public class PlatformTenantPolicyQueries {
     private final PlatformFixtureSql queries;
 
-    public PlatformTenantPolicyMapper(PlatformFixtureSql queries) {
+    public PlatformTenantPolicyQueries(PlatformFixtureSql queries) {
         this.queries = queries;
     }
 

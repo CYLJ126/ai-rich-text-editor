@@ -22,7 +22,7 @@ public class RbacAccountReader {
     private final DataSource dataSource;
     private final AccountQueries users;
 
-    public RbacAccountReader(@Qualifier("appDataSource") DataSource dataSource, @Qualifier("identityUserMapper") AccountQueries users) {
+    public RbacAccountReader(@Qualifier("appDataSource") DataSource dataSource, @Qualifier("identityAccountQueries") AccountQueries users) {
         this.dataSource = dataSource;
         this.users = users;
     }

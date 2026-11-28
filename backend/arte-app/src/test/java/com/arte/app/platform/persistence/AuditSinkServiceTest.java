@@ -1,6 +1,6 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.platform.persistence.mapper.PlatformAuditMapper;
+import com.arte.app.platform.persistence.mapper.PlatformAuditQueries;
 import com.arte.app.service.platform.AuditSinkServiceImpl;
 import com.arte.core.pojo.platform.AuditEntry;
 import com.arte.core.pojo.platform.CommandScope;
@@ -14,7 +14,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.transaction.UnexpectedRollbackException;
 
-import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -34,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class AuditSinkServiceTest {
     JdbcTemplate jdbc;
     JdbcPublicTransactionRunner tx;
-    PlatformAuditMapper mapper;
+    PlatformAuditQueries mapper;
     AuditSinkServiceImpl service;
 
     @BeforeEach
@@ -55,7 +54,7 @@ class AuditSinkServiceTest {
         var config = new PlatformFixtureSqlConfiguration();
         var properties = new PlatformPersistenceProperties(true, 1, 1, 5, 15, 0,
                 null, null, null, null, null, false);
-        mapper = config.platformAuditMapper(config.platformFixtureSql(source, properties));
+        mapper = config.platformAuditQueries(config.platformFixtureSql(source, properties));
         service = new AuditSinkServiceImpl(mapper, tx);
     }
 
@@ -108,7 +107,7 @@ class AuditSinkServiceTest {
 
     @Test
     void zeroRowResultMarksActualTransactionForRollback() {
-        var noWrite = insertOnlyMapper(() -> 0);
+        var noWrite = insertOnlyQueries(() -> 0);
         var failing = new AuditSinkServiceImpl(noWrite, tx);
         assertThrows(UnexpectedRollbackException.class, () -> tx.required(() -> {
             businessWrite();
@@ -120,9 +119,9 @@ class AuditSinkServiceTest {
     }
 
     @Test
-    void caughtMapperExceptionMarksActualTransactionForRollback() {
+    void caughtInsertFailureMarksActualTransactionForRollback() {
         var failure = new IllegalStateException("database unavailable");
-        var broken = insertOnlyMapper(() -> {
+        var broken = insertOnlyQueries(() -> {
             throw failure;
         });
         var failing = new AuditSinkServiceImpl(broken, tx);
@@ -151,14 +150,10 @@ class AuditSinkServiceTest {
                 "调整成员资格", Instant.ofEpochSecond(1791600000L, 123456000));
     }
 
-    private PlatformAuditMapper insertOnlyMapper(IntSupplier insert) {
-        return (PlatformAuditMapper) Proxy.newProxyInstance(PlatformAuditMapper.class.getClassLoader(),
-                new Class<?>[]{PlatformAuditMapper.class}, (proxy, method, args) -> {
-                    if (method.getName().equals("insert") && method.getParameterCount() == 1) {
-                        return insert.getAsInt();
-                    }
-                    throw new UnsupportedOperationException(method.toString());
-                });
+    private PlatformAuditQueries insertOnlyQueries(IntSupplier insert) {
+        var queries = org.mockito.Mockito.mock(PlatformAuditQueries.class);
+        org.mockito.Mockito.when(queries.insert(org.mockito.ArgumentMatchers.any())).thenAnswer(call -> insert.getAsInt());
+        return queries;
     }
 
     private void businessWrite() {

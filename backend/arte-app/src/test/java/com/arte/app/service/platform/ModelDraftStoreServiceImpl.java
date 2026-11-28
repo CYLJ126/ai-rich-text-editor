@@ -5,8 +5,8 @@ import com.arte.ai.pojo.model.ModelDrafts.Draft;
 import com.arte.ai.pojo.model.ModelDrafts.Validation;
 import com.arte.ai.spi.model.ModelDraftStore;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformModelDraftMapper;
-import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
+import com.arte.app.platform.persistence.mapper.PlatformModelDraftQueries;
+import com.arte.app.platform.persistence.mapper.PlatformModelResourceQueries;
 import com.arte.app.pojo.platform.PlatformModelResourceDto;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
@@ -16,24 +16,23 @@ import com.arte.core.spi.platform.JdbcTransactionRunner;
 import java.util.Optional;
 
 /**
- * 模型草稿、加密凭据和验证记录的 MyBatis 持久化适配，所有 SQL 使用独立平台 Mapper 及 appDataSource。
+ * 模型草稿、加密凭据和验证记录的 JDBC 对照夹具，查询绑定物理 appDataSource。
  * <p>
  * 加入调用方的原可写事务，要求已取得主体及对应租户、空间治理门控；当前读取锁定记录并核对资源身份、范围和载荷版本。
  * 首次写入依赖唯一键，后续更新显式比较原版本，竞争失败返回 false，由应用服务决定整次业务事务如何处理。
  * <p>
  * 本类只保存原始事实，不计算资源授权、不解密密钥、不发送网络请求，也不自行提交事务。
  * 凭据撤销同样遵守事务和治理门控；验证 ID 不匹配调用范围时按不存在处理，不能借查询结果扩展已锁范围。
- * 继承的 MyBatis-Plus 方法含事务注解，Spring 会创建 CGLIB 子类代理，因此本类不能声明为 final。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/31 15:55 ✾
  */
-public class ModelDraftStoreServiceImpl extends PlatformStoreSupport<PlatformModelResourceMapper, PlatformModelResourceDto> implements ModelDraftStore {
+public class ModelDraftStoreServiceImpl extends PlatformStoreSupport<PlatformModelResourceQueries, PlatformModelResourceDto> implements ModelDraftStore {
 
-    private final PlatformModelDraftMapper mapper;
+    private final PlatformModelDraftQueries mapper;
     private final PlatformJson json;
 
-    public ModelDraftStoreServiceImpl(PlatformModelResourceMapper resources, PlatformModelDraftMapper mapper, JdbcTransactionRunner tx, PlatformJson json) {
+    public ModelDraftStoreServiceImpl(PlatformModelResourceQueries resources, PlatformModelDraftQueries mapper, JdbcTransactionRunner tx, PlatformJson json) {
         super(resources, tx);
         this.mapper = mapper;
         this.json = json;

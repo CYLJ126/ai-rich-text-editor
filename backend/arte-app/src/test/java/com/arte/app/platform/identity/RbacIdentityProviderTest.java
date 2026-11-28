@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 真正 MyBatis/JDBC、本地事务与数据库唯一约束；不依赖 Redis 或运行中的 app。
+ * 真实 JDBC、本地事务与数据库唯一约束；不依赖 Redis 或运行中的 app。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 13:35 ✾
