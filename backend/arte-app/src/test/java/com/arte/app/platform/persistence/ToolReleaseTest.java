@@ -1,4 +1,4 @@
-package com.arte.ai.tool.release;
+package com.arte.app.platform.persistence;
 
 import com.arte.ai.application.tool.discovery.StaticToolDiscovery;
 import com.arte.ai.application.tool.discovery.StaticToolRegistry;
@@ -6,8 +6,10 @@ import com.arte.ai.application.tool.release.StaticToolPublicationValidator;
 import com.arte.ai.application.tool.release.ToolReleaseService;
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ai.persistence.mybatis.MybatisToolCatalogStore;
-import com.arte.ai.persistence.mybatis.MybatisToolReleaseStore;
+import com.arte.app.platform.ai.R2dbcToolCatalogStore;
+import com.arte.app.platform.ai.R2dbcToolReleaseStore;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryMetadata;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.ai.pojo.tool.*;
@@ -25,14 +27,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Connection;
 import java.time.*;
 import java.util.*;
@@ -45,7 +44,7 @@ import static com.arte.ai.tool.discovery.LocalToolFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 临时 H2 与真实 MyBatis 事务，验证生命周期、预检、兼容边、防重及审计回滚；不实际执行工具。
+ * 临时 H2 与真实 R2DBC 事务，验证生命周期、预检、兼容边、防重及审计回滚；不实际执行工具。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/18 09:49
@@ -74,8 +73,9 @@ public class ToolReleaseTest {
     private JdbcTemplate jdbc;
     private Scheduler scheduler;
     private Connection ddlConnection;
-    private MybatisToolCatalogStore catalog;
-    private MybatisToolReleaseStore first, second;
+    private AiR2dbcTestDatabase database;
+    private R2dbcToolCatalogStore catalog;
+    private R2dbcToolReleaseStore first, second;
 
     @BeforeEach
     public void setup() throws Exception {
@@ -89,9 +89,10 @@ public class ToolReleaseTest {
         jdbc.execute("DROP TABLE arte_ai_tool_release");
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-tool-release-migration.sql")).populate(ddlConnection);
         scheduler = Schedulers.newBoundedElastic(4, 64, "tool-release-test");
-        catalog = new MybatisToolCatalogStore(dataSource, codec, scheduler, clock);
-        first = new MybatisToolReleaseStore(dataSource, codec, scheduler, clock);
-        second = new MybatisToolReleaseStore(dataSource, codec, scheduler, clock);
+        database = AiR2dbcTestDatabase.connect(dataSource);
+        catalog = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, clock);
+        first = new R2dbcToolReleaseStore(database.client(), database.transactions(), catalog, codec, clock);
+        second = new R2dbcToolReleaseStore(database.client(), database.transactions(), catalog, codec, clock);
     }
 
     @AfterEach
@@ -103,16 +104,19 @@ public class ToolReleaseTest {
 
     @Test
     public void constructionDoesNotConnectOrCreateTables() {
-        var forbidden = new DelegatingDataSource(dataSource) {
-            public Connection getConnection() {
+        var forbidden = new ConnectionFactory() {
+            @Override
+            public Mono<io.r2dbc.spi.Connection> create() {
                 throw new AssertionError("No startup SQL");
             }
 
-            public Connection getConnection(String user, String password) {
-                return getConnection();
+            @Override
+            public ConnectionFactoryMetadata getMetadata() {
+                return database.client().getConnectionFactory().getMetadata();
             }
         };
-        assertNotNull(new MybatisToolReleaseStore(forbidden, codec, scheduler, clock));
+        var guarded = AiR2dbcTestDatabase.connect(forbidden);
+        assertNotNull(new R2dbcToolReleaseStore(guarded.client(), guarded.transactions(), catalog, codec, clock));
         assertEquals(0, count("release"));
     }
 
@@ -553,8 +557,8 @@ public class ToolReleaseTest {
 
     @Test
     public void baselineAndIncrementalReleaseDdlAreIdentical() throws Exception {
-        var baseline = Files.readString(Path.of("scripts/arte-ai-ddl-mysql.sql"));
-        var incremental = Files.readString(Path.of("scripts/arte-ai-tool-release-migration.sql"));
+        var baseline = new ClassPathResource("arte-ai-ddl-mysql.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        var incremental = new ClassPathResource("arte-ai-tool-release-migration.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         assertEquals(incremental.substring(incremental.indexOf("create table ")).trim(),
                 baseline.substring(baseline.indexOf("create table arte_ai_tool_release\n"), baseline.indexOf("-- AI TOOL S1-07")).trim());
     }

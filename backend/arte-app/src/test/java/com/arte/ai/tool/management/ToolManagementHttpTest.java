@@ -12,6 +12,7 @@ import com.arte.ai.persistence.mybatis.MybatisToolBindingStore;
 import com.arte.ai.persistence.mybatis.MybatisToolCatalogStore;
 import com.arte.app.platform.ai.R2dbcToolCatalogStore;
 import com.arte.app.platform.ai.R2dbcToolDiscoveryManagementStore;
+import com.arte.app.platform.ai.R2dbcToolReleaseStore;
 import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.ai.persistence.mybatis.MybatisToolReleaseStore;
 import com.arte.ai.pojo.execution.StoreOutcome;
@@ -87,7 +88,7 @@ public class ToolManagementHttpTest {
     private WebTestClient http;
     private R2dbcToolCatalogStore catalog;
     private AiR2dbcTestDatabase database;
-    private MybatisToolReleaseStore releases;
+    private R2dbcToolReleaseStore releases;
     private MybatisToolBindingStore bindings;
     private R2dbcToolDiscoveryManagementStore discoveryStore;
     private StaticToolDiscovery discovery;
@@ -125,8 +126,9 @@ public class ToolManagementHttpTest {
         database = AiR2dbcTestDatabase.connect(ds);
         catalog = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, clock);
         var jdbcCatalog = new MybatisToolCatalogStore(ds, codec, scheduler, clock);
-        releases = new MybatisToolReleaseStore(ds, codec, scheduler, clock);
-        bindings = new MybatisToolBindingStore(ds, codec, scheduler, clock, new ToolExecutionPolicy(Duration.ofSeconds(60), 10, Duration.ZERO, 100_000, 100_000, ToolExecutionPolicy.ApprovalMode.NONE), jdbcCatalog, releases);
+        releases = new R2dbcToolReleaseStore(database.client(), database.transactions(), catalog, codec, clock);
+        var jdbcReleases = new MybatisToolReleaseStore(ds, codec, scheduler, clock);
+        bindings = new MybatisToolBindingStore(ds, codec, scheduler, clock, new ToolExecutionPolicy(Duration.ofSeconds(60), 10, Duration.ZERO, 100_000, 100_000, ToolExecutionPolicy.ApprovalMode.NONE), jdbcCatalog, jdbcReleases);
         discoveryStore = new R2dbcToolDiscoveryManagementStore(database.client(), database.transactions(), catalog, codec, clock);
         registry = new StaticToolRegistry(List.of(new StaticToolRegistry.Registration(v1.provider(), () -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
