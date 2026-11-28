@@ -16520,7 +16520,7 @@ class R2dbcMySqlIT {
     @Test
     void tenantGovernanceLocksPermissionsAndCommitsTenantAuditOutboxAndReceiptTogether() {
         var source = context.getBean(DataSource.class);
-        var accounts = new RbacAccountReader(source, new RbacAccountMapperConfiguration().identityUserMapper(source));
+        var accounts = new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source));
         var legacy = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts),
                 new TransactionTemplate(new DataSourceTransactionManager(source)),
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());

@@ -309,7 +309,7 @@ class ResourceTagIntegrationTest {
                 SET external_created_at=(SELECT u.create_time FROM arte_rbac_user u
                 WHERE CAST(u.id AS CHAR) = p.external_user_id)
                 """);
-        var accounts = new RbacAccountReader(fixture.source, new RbacAccountMapperConfiguration().identityUserMapper(fixture.source));
+        var accounts = new RbacAccountReader(fixture.source, new RbacAccountTestConfiguration().accountQueries(fixture.source));
         var identities = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(fixture.source, accounts),
                 new TransactionTemplate(new DataSourceTransactionManager(fixture.source)),
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, fixture.clock);

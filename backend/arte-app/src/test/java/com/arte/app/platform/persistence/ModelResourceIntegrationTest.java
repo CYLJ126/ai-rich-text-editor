@@ -96,7 +96,7 @@ class ModelResourceIntegrationTest {
         f.jdbc.execute("CREATE TABLE arte_rbac_relation(source VARCHAR(256),binding_type VARCHAR(96),target VARCHAR(256))");
         f.jdbc.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(96),status VARCHAR(8))");
         f.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiConfiguration:manage')");
-        var accounts = new RbacAccountReader(f.source, new RbacAccountMapperConfiguration().identityUserMapper(f.source));
+        var accounts = new RbacAccountReader(f.source, new RbacAccountTestConfiguration().accountQueries(f.source));
         identity = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(f.source, accounts), new TransactionTemplate(new DataSourceTransactionManager(f.source)),
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, CLOCK);
         stores = new PlatformServiceTestFactory(f.source, f.tx, f.json, null);

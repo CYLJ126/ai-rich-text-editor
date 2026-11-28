@@ -74,7 +74,7 @@ class WorkspaceDirectoryBaselineTest {
                 pool.init();
                 var source = counted(pool);
                 var tx = new JdbcPublicTransactionRunner(source, new DataSourceTransactionManager(source), 15);
-                var accounts = new RbacAccountReader(source, new RbacAccountMapperConfiguration().identityUserMapper(source));
+                var accounts = new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source));
                 var provider = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts),
                         new TransactionTemplate(new DataSourceTransactionManager(source)),
                         new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());

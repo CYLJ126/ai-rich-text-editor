@@ -51,7 +51,7 @@ class PlatformIdentityConfigurationTest {
     }
 
     @Configuration(proxyBeanMethods = false)
-    @Import({RbacAccountReader.class, RbacAccountMapperConfiguration.class})
+    @Import({RbacAccountReader.class, RbacAccountTestConfiguration.class})
     static class Database {
         @Bean(name = "appDataSource")
         DataSource source() {

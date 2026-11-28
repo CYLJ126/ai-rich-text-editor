@@ -1,7 +1,6 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.config.MybatisPlusConfig;
-import com.arte.app.mapper.rbac.UserMapper;
 import com.arte.app.platform.persistence.entity.PlatformCommandFixtureRow;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.platform.persistence.mapper.PlatformTenantMapper;
@@ -60,7 +59,6 @@ class PlatformMybatisConfigurationTest {
     void legacyFactoryAndMappersRemainWhilePlatformUsesDedicatedConfiguration() {
         runner.run(context -> {
             assertNull(context.getStartupFailure());
-            assertNotNull(context.getBean(UserMapper.class));
             assertEquals(1, context.getBeansOfType(SqlSessionFactory.class).size());
             assertSame(context.getBean("appDataSource"), context.getBean(SqlSessionFactory.class)
                     .getConfiguration().getEnvironment().getDataSource());
@@ -76,7 +74,6 @@ class PlatformMybatisConfigurationTest {
             assertTrue(configuration.hasMapper(com.arte.app.platform.persistence.mapper.PlatformModelPublicationMapper.class));
             assertTrue(configuration.hasMapper(com.arte.app.platform.persistence.mapper.PlatformModelDraftMapper.class));
             assertTrue(configuration.hasMapper(com.arte.app.platform.persistence.mapper.PlatformPersonalPolicyTemplateMapper.class));
-            assertFalse(configuration.hasMapper(UserMapper.class));
         });
     }
 

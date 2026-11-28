@@ -114,7 +114,7 @@ class DatabaseConnectionIntegrationTest {
                 .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(com.arte.ai.config.AiGenerationConfiguration.class))
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.f.source)
                 .withBean(com.arte.app.platform.identity.RbacAccountReader.class, () -> new com.arte.app.platform.identity.RbacAccountReader(
-                        f.f.source, new com.arte.app.platform.identity.RbacAccountMapperConfiguration().identityUserMapper(f.f.source)))
+                        f.f.source, new com.arte.app.platform.identity.RbacAccountTestConfiguration().accountQueries(f.f.source)))
                 .withBean(org.redisson.api.RedissonClient.class, () -> org.mockito.Mockito.mock(org.redisson.api.RedissonClient.class))
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true",

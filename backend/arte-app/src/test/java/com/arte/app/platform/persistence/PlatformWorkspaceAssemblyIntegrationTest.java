@@ -3,7 +3,7 @@ package com.arte.app.platform.persistence;
 import cn.hutool.json.JSONObject;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.PlatformIdentityConfiguration;
-import com.arte.app.platform.identity.RbacAccountMapperConfiguration;
+import com.arte.app.platform.identity.RbacAccountTestConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
@@ -299,7 +299,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> fixture.source)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(fixture.source,
-                        new RbacAccountMapperConfiguration().identityUserMapper(fixture.source)))
+                        new RbacAccountTestConfiguration().accountQueries(fixture.source)))
                 .withBean(RedissonClient.class, () -> {
                     String redis = System.getProperty("platform.test.redis");
                     if (redis == null) return mock(RedissonClient.class);

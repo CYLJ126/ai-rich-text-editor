@@ -49,7 +49,7 @@ class RbacIdentityProviderTest {
         jdbc.execute("CREATE TABLE arte_platform_principal_identity(subject_id VARCHAR(256) PRIMARY KEY, provider VARCHAR(96), "
                 + "external_user_id VARCHAR(64), external_created_at TIMESTAMP NOT NULL, created_at TIMESTAMP NOT NULL, retired_at TIMESTAMP, "
                 + "version BIGINT NOT NULL, UNIQUE(provider,external_user_id))");
-        accounts = new RbacAccountReader(source, new RbacAccountMapperConfiguration().identityUserMapper(source));
+        accounts = new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source));
         store = new JdbcPrincipalIdentityStore(source, accounts);
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
         provider = create(0, List.of());

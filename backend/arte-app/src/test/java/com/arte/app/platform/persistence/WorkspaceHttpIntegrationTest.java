@@ -71,7 +71,7 @@ class WorkspaceHttpIntegrationTest {
     void setup() throws Exception {
         fixture.setup();
         var accounts = new RbacAccountReader(fixture.source,
-                new RbacAccountMapperConfiguration().identityUserMapper(fixture.source));
+                new RbacAccountTestConfiguration().accountQueries(fixture.source));
         var identities = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(fixture.source, accounts),
                 new TransactionTemplate(new DataSourceTransactionManager(fixture.source)),
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());

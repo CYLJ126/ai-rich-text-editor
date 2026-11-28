@@ -19,7 +19,7 @@ import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
 import com.arte.app.platform.identity.PlatformIdentityConfiguration;
-import com.arte.app.platform.identity.RbacAccountMapperConfiguration;
+import com.arte.app.platform.identity.RbacAccountTestConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
@@ -155,7 +155,7 @@ class DatabaseAiControlIntegrationTest {
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> source)
-                .withBean(RbacAccountReader.class, () -> new RbacAccountReader(source, new RbacAccountMapperConfiguration().identityUserMapper(source)))
+                .withBean(RbacAccountReader.class, () -> new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source)))
                 .withPropertyValues(seedProperties())
                 .withBean(ControlConfiguration.class, this::seed)
                 .withBean(RedissonClient.class, () -> mock(RedissonClient.class))

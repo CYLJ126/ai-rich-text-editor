@@ -34,7 +34,7 @@ import com.arte.ai.spi.model.ModelConnectionValidator;
 import com.arte.app.platform.ai.*;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.PlatformIdentityConfiguration;
-import com.arte.app.platform.identity.RbacAccountMapperConfiguration;
+import com.arte.app.platform.identity.RbacAccountTestConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.web.controller.platform.ModelPublicationController;
@@ -141,7 +141,7 @@ class PersonalModelPublicationIntegrationTest {
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.f.f.source)
                 .withBean(ControlConfiguration.class, () -> runtimeSeed == null ? f.f.seed() : runtimeSeed)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(f.f.f.source,
-                        new RbacAccountMapperConfiguration().identityUserMapper(f.f.f.source)))
+                        new RbacAccountTestConfiguration().accountQueries(f.f.f.source)))
                 .withBean(org.redisson.api.RedissonClient.class, () -> org.mockito.Mockito.mock(org.redisson.api.RedissonClient.class));
         base = fileSeed ? base.withPropertyValues(f.f.seedProperties()) : base.withPropertyValues(
                 "arte.ai.enabled=true", "arte.ai.release-ref=release-v1");

@@ -76,7 +76,7 @@ class RbacAuthorizationReadsTest {
         jdbc.execute("CREATE TABLE arte_rbac_role(role_code VARCHAR(64) PRIMARY KEY,status VARCHAR(4))");
         jdbc.update("INSERT INTO arte_rbac_user VALUES(1,'alice',1,?)", LocalDateTime.parse("2026-10-10T10:00:00"));
         jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiTool:invoke')");
-        var accounts = new RbacAccountReader(source, new RbacAccountMapperConfiguration().identityUserMapper(source));
+        var accounts = new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source));
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
         provider = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts), tx,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());

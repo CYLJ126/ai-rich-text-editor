@@ -122,7 +122,7 @@ class PlatformPersistenceIntegrationTest {
                 java.sql.Timestamp.valueOf("2026-10-10 10:00:00"));
         var accounts =
                 new RbacAccountReader(
-                        source, new RbacAccountMapperConfiguration().identityUserMapper(source));
+                        source, new RbacAccountTestConfiguration().accountQueries(source));
         var identities = new JdbcPrincipalIdentityStore(source, accounts);
         var provider =
                 new RbacIdentityProvider(
@@ -258,7 +258,7 @@ class PlatformPersistenceIntegrationTest {
                         source.getUrl(), source.getUsername(), source.getPassword());
         var accounts =
                 new RbacAccountReader(
-                        ds, new RbacAccountMapperConfiguration().identityUserMapper(ds));
+                        ds, new RbacAccountTestConfiguration().accountQueries(ds));
         var provider =
                 new RbacIdentityProvider(
                         accounts,
@@ -350,7 +350,7 @@ class PlatformPersistenceIntegrationTest {
     void auditFailureRollsBackWholeCommand() {
         var accounts =
                 new RbacAccountReader(
-                        source, new RbacAccountMapperConfiguration().identityUserMapper(source));
+                        source, new RbacAccountTestConfiguration().accountQueries(source));
         var provider =
                 new RbacIdentityProvider(
                         accounts,
@@ -377,7 +377,7 @@ class PlatformPersistenceIntegrationTest {
     @Test
     void policyAuditFailureRollsBackPersistedPoliciesParentVersionsAndEpochs() {
         var scope = initialize().value().workspace().scope();
-        var accounts = new RbacAccountReader(source, new RbacAccountMapperConfiguration().identityUserMapper(source));
+        var accounts = new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source));
         var provider = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts),
                 new TransactionTemplate(new DataSourceTransactionManager(source)),
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());

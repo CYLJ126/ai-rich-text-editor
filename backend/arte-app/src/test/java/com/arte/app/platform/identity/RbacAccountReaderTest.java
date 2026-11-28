@@ -1,12 +1,7 @@
 package com.arte.app.platform.identity;
 
-import com.arte.app.config.MybatisPlusConfig;
-import com.arte.app.mapper.rbac.UserMapper;
 import com.arte.core.enums.StatusEnum;
-import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
-import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,32 +20,24 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 真实 Mapper、单数据源和事务装配，核验复用不改变旧用户管理，也不削弱身份读取。
+ * 验证账户查询的物理数据源、事务锁与投影范围。
  */
 class RbacAccountReaderTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withConfiguration(AutoConfigurations.of(MybatisPlusAutoConfiguration.class))
-            .withUserConfiguration(Database.class, MybatisPlusConfig.class,
-                    RbacAccountMapperConfiguration.class, RbacAccountReader.class)
-            .withPropertyValues("mybatis-plus.configuration.local-cache-scope=SESSION",
-                    "mybatis-plus.configuration.cache-enabled=true");
+            .withUserConfiguration(Database.class, RbacAccountTestConfiguration.class, RbacAccountReader.class);
 
     @Test
-    void defaultMapperCrudUsesTheSingleDataSourceTransaction() {
+    void accountReadAndDeleteUseTheSingleDataSourceTransaction() {
         runner.run(context -> {
             assertNull(context.getStartupFailure());
             var app = context.getBean("appDataSource", DataSource.class);
-            var users = context.getBean(DefaultUserConsumer.class).users;
-            assertSame(context.getBean("userMapper"), users);
-            assertNotSame(context.getBean("identityUserMapper"), users);
-            assertEquals(1, context.getBeansOfType(SqlSessionFactory.class).size());
+            var users = context.getBean(JdbcTestAccounts.class);
             assertEquals(1, context.getBeansOfType(DataSource.class).size());
-            assertSame(app, context.getBean(SqlSessionFactory.class).getConfiguration().getEnvironment().getDataSource());
             var tx = new TransactionTemplate(new DataSourceTransactionManager(app));
             tx.executeWithoutResult(status -> {
-                assertEquals("alice", users.selectById(1).getUserName());
-                assertEquals(1, users.deleteById(1));
-                assertNull(users.selectById(1));
+                assertEquals("alice", users.find(1).getUserName());
+                assertEquals(1, users.delete(1));
+                assertNull(users.find(1));
                 status.setRollbackOnly();
             });
             assertEquals(1, new JdbcTemplate(app).queryForObject("SELECT COUNT(*) FROM arte_rbac_user", Integer.class));
@@ -58,10 +45,10 @@ class RbacAccountReaderTest {
     }
 
     @Test
-    void identityAndDefaultMapperReadTheSamePhysicalAccount() {
+    void identityReadsTheSamePhysicalAccount() {
         runner.run(context -> {
             var reader = context.getBean(RbacAccountReader.class);
-            var users = context.getBean(DefaultUserConsumer.class).users;
+            var users = context.getBean(JdbcTestAccounts.class);
             var row = users.selectIdentityById(1).getFirst();
             var account = reader.findById(1L).orElseThrow();
             assertEquals(row.getId().longValue(), account.id());
@@ -90,16 +77,15 @@ class RbacAccountReaderTest {
     }
 
     @Test
-    void identityQueriesBypassExistingSessionCacheAndDoNotLoadPasswords() {
+    void identityQueriesReadCurrentValuesWithoutLoadingPasswords() {
         runner.run(context -> {
             var source = context.getBean("appDataSource", DataSource.class);
-            var users = context.getBean(DefaultUserConsumer.class).users;
+            var users = context.getBean(JdbcTestAccounts.class);
             var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
             tx.executeWithoutResult(status -> {
                 var first = users.selectIdentityById(1).getFirst();
                 assertEquals(StatusEnum.DOING, first.getStatus());
                 assertNull(first.getPassword());
-                // JDBC 更新不经过 MyBatis 的缓存失效逻辑；同一 SqlSession 的第二次读取仍须执行 SQL。
                 new JdbcTemplate(source).update("UPDATE arte_rbac_user SET status=3 WHERE id=1");
                 assertEquals(StatusEnum.CLOSED, users.selectIdentityById(1).getFirst().getStatus());
                 status.setRollbackOnly();
@@ -108,25 +94,25 @@ class RbacAccountReaderTest {
     }
 
     @Test
-    void longAccountIdSupportsMapperCrudAndLockedRead() {
+    void longAccountIdSupportsCrudAndLockedRead() {
         runner.run(context -> {
             long id = Long.MAX_VALUE;
             var app = context.getBean("appDataSource", DataSource.class);
-            var users = context.getBean(DefaultUserConsumer.class).users;
+            var users = context.getBean(JdbcTestAccounts.class);
             var reader = context.getBean(RbacAccountReader.class);
             new JdbcTemplate(app).update("INSERT INTO arte_rbac_user(id,user_name,status,create_time,password) "
                     + "VALUES(?,'large-account',1,'2026-10-10 10:00:00','large-hash')", id);
-            assertEquals(id, users.selectById(id).getId());
+            assertEquals(id, users.find(id).getId());
             assertEquals(id, reader.findById(id).orElseThrow().id());
             new TransactionTemplate(new DataSourceTransactionManager(app)).executeWithoutResult(status ->
                     assertEquals(id, reader.findCurrentById(id).orElseThrow().id()));
             var source = context.getBean("appDataSource", DataSource.class);
             new TransactionTemplate(new DataSourceTransactionManager(source)).executeWithoutResult(status -> {
-                assertEquals(1, users.deleteById(id));
-                assertNull(users.selectById(id));
+                assertEquals(1, users.delete(id));
+                assertNull(users.find(id));
                 status.setRollbackOnly();
             });
-            assertEquals(id, users.selectById(id).getId());
+            assertEquals(id, users.find(id).getId());
         });
     }
 
@@ -171,11 +157,6 @@ class RbacAccountReaderTest {
             return source(1);
         }
 
-        @Bean
-        DefaultUserConsumer consumer(UserMapper users) {
-            return new DefaultUserConsumer(users);
-        }
-
         private DataSource source(int status) {
             var source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID()
                     + ";MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=200", "sa", "");
@@ -189,6 +170,4 @@ class RbacAccountReaderTest {
         }
     }
 
-    private record DefaultUserConsumer(UserMapper users) {
-    }
 }
