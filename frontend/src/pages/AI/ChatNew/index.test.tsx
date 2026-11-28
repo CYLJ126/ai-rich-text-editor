@@ -7,6 +7,7 @@ import type {WorkspaceView} from '@/services/platform/workspace';
 import ChatNewPage from './index';
 import messages from '@/locales/zh-CN/aiChat';
 import {readModelChatHandoff, saveModelChatHandoff} from '@/features/ainew/modelUsageRecovery';
+import ConfigurationBoundary, {useConfigurationNavigation} from '@/features/configuration/ConfigurationBoundary';
 
 const state = vi.hoisted(() => ({workspace: null as WorkspaceView | null, userId: 'page-user'}));
 vi.mock('@umijs/max', () => ({
@@ -345,7 +346,7 @@ it('keeps dirty configuration protection for search navigation and releases its 
   render(<ChatNewPage/>);
   await chooseConversation();
   await screen.findByText('可用余额 100 CNY');
-  fireEvent.click(screen.getByRole('tab', {name: '模型管理'}));
+  fireEvent.click(screen.getByRole('tab', {name: '会话设置'}));
   fireEvent.click(screen.getByRole('button', {name: '高级参数'}));
   fireEvent.change(screen.getByRole('spinbutton', {name: /最大输出 Token/}), {target: {value: '1024'}});
   await screen.findByText('有未应用更改');
@@ -388,6 +389,61 @@ async function chooseConversation() {
   await screen.findByLabelText('输入问题');
 }
 
+function LeaveChat({onLeave}: { onLeave: () => void }) {
+  const navigation = useConfigurationNavigation();
+  return <button onClick={() => navigation.request(onLeave)}>前往模型配置</button>;
+}
+
+it.each(['保存并继续', '放弃修改并继续'])('allows %s for an ordinary chat configuration draft', async action => {
+  const onLeave = vi.fn();
+  render(<ConfigurationBoundary userId={state.userId}><ChatNewPage/><LeaveChat
+    onLeave={onLeave}/></ConfigurationBoundary>);
+  await chooseConversation();
+  await screen.findByText('可用余额 100 CNY');
+  fireEvent.click(screen.getByRole('button', {name: '高级参数'}));
+  fireEvent.change(screen.getByRole('spinbutton', {name: /最大输出 Token/}), {target: {value: '1024'}});
+  fireEvent.click(screen.getByRole('button', {name: '前往模型配置'}));
+  await screen.findByText('会话模型配置：有未保存修改');
+  expect(screen.getByRole('button', {name: '保存并继续'})).toBeEnabled();
+  expect(screen.getByRole('button', {name: '放弃修改并继续'})).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', {name: action}));
+  await waitFor(() => expect(onLeave).toHaveBeenCalledOnce());
+  expect(screen.getByRole('spinbutton', {name: /最大输出 Token/})).toHaveValue(action === '保存并继续' ? '1024' : '512');
+});
+
+it('allows discarding an invalid draft but prevents saving it while leaving', async () => {
+  const onLeave = vi.fn();
+  vi.mocked(api.discoverChatOptions).mockResolvedValue(reply({
+    modelOptions: [{
+      ...model, contextWindowTokens: 33000, defaults: {...model.defaults, maxInputTokens: 30000}
+    }]
+  }));
+  render(<ConfigurationBoundary userId={state.userId}><ChatNewPage/><LeaveChat
+    onLeave={onLeave}/></ConfigurationBoundary>);
+  await chooseConversation();
+  await screen.findByText('可用余额 100 CNY');
+  fireEvent.click(screen.getByRole('button', {name: '高级参数'}));
+  fireEvent.change(screen.getByRole('spinbutton', {name: /最大输入 Token/}), {target: {value: '32768'}});
+  fireEvent.click(screen.getByRole('button', {name: '前往模型配置'}));
+  expect(screen.getByRole('button', {name: '保存并继续'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', {name: '放弃修改并继续'}));
+  await waitFor(() => expect(onLeave).toHaveBeenCalledOnce());
+});
+
+it('can save the configuration after manually reloading the available models', async () => {
+  const onLeave = vi.fn();
+  render(<ConfigurationBoundary userId={state.userId}><ChatNewPage/><LeaveChat
+    onLeave={onLeave}/></ConfigurationBoundary>);
+  await chooseConversation();
+  await screen.findByText('可用余额 100 CNY');
+  fireEvent.click(screen.getByRole('button', {name: '加载可用配置'}));
+  await waitFor(() => expect(api.discoverChatOptions).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole('button', {name: '前往模型配置'}));
+  await waitFor(() => expect(screen.getByRole('button', {name: '保存并继续'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', {name: '保存并继续'}));
+  await waitFor(() => expect(onLeave).toHaveBeenCalledOnce());
+});
+
 it('registers a business view with one chat session and one shared configuration form', async () => {
   render(<ChatNewPage/>);
   await chooseConversation();
@@ -400,6 +456,54 @@ it('registers a business view with one chat session and one shared configuration
   await waitFor(() => expect(screen.getByRole('button', {name: '发送'})).toBeEnabled());
   expect(document.querySelectorAll('.ainew-chat')).toHaveLength(1);
   expect(document.querySelectorAll('form#ai-new-chat-config')).toHaveLength(1);
+});
+it('applies a selected catalog model immediately and allows sending without a second confirmation', async () => {
+  const second = {...model, displayName: '另一个模型', binding: {...model.binding, id: 'second'}};
+  vi.mocked(api.discoverChatOptions).mockResolvedValue(reply({modelOptions: [model, second]}));
+  render(<ChatNewPage/>);
+  await chooseConversation();
+  fireEvent.click(screen.getByRole('tab', {name: '模型管理'}));
+  const card = (await screen.findByText('另一个模型')).closest('.ainew-model-card');
+  expect(card).not.toBeNull();
+  fireEvent.click(within(card as HTMLElement).getByRole('button', {name: '用于此会话'}));
+  await waitFor(() => expect(within(card as HTMLElement).getByRole('button', {name: '已应用 · 调整参数'})).toBeInTheDocument());
+  fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: '你好'}});
+  await waitFor(() => expect(screen.getByRole('button', {name: '发送'})).toBeEnabled());
+  expect(screen.queryByText('有未应用配置，请应用或取消修改。')).not.toBeInTheDocument();
+  expect(screen.queryByText('模型已切换，当前模型未启用思考能力。')).not.toBeInTheDocument();
+  expect(api.turnsForChat).not.toHaveBeenCalled();
+});
+it('opens session settings and explains which budget is missing when model selection is ambiguous', async () => {
+  const second = {
+    ...model,
+    displayName: '多预算模型',
+    binding: {...model.binding, id: 'second'},
+    budgetRefs: ['a', 'b']
+  };
+  vi.mocked(api.discoverChatOptions).mockResolvedValue(reply({modelOptions: [model, second]}));
+  render(<ChatNewPage/>);
+  await chooseConversation();
+  fireEvent.click(screen.getByRole('tab', {name: '模型管理'}));
+  const card = (await screen.findByText('多预算模型')).closest('.ainew-model-card');
+  fireEvent.click(within(card as HTMLElement).getByRole('button', {name: '用于此会话'}));
+  await screen.findByText('存在多个兼容预算，请在右侧栏“会话设置”中选择预算并应用配置。');
+  expect(screen.getByRole('tab', {name: '会话设置'})).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('combobox', {name: '预算账户引用'})).toBeVisible();
+  expect(screen.getByRole('button', {name: '发送'})).toBeDisabled();
+});
+it('identifies the conflicting generation parameter in the composer', async () => {
+  vi.mocked(api.discoverChatOptions).mockResolvedValue(reply({
+    modelOptions: [{
+      ...model, contextWindowTokens: 33000, defaults: {...model.defaults, maxInputTokens: 30000}
+    }]
+  }));
+  render(<ChatNewPage/>);
+  await chooseConversation();
+  fireEvent.click(screen.getByRole('tab', {name: '会话设置'}));
+  await screen.findByText('可用余额 100 CNY');
+  fireEvent.click(screen.getByRole('button', {name: '高级参数'}));
+  fireEvent.change(screen.getByRole('spinbutton', {name: /最大输入 Token/}), {target: {value: '32768'}});
+  await screen.findByText('最大输入 Token：输入与输出 Token 额度之和超过模型上下文窗口。请在右侧栏“会话设置”中修改并应用配置。');
 });
 it('opens personal management inside the existing right tab and refreshes without changing the applied chat', async () => {
   render(<ChatNewPage/>);
@@ -531,13 +635,12 @@ it('keeps the chat draft and single configuration form when collapsing regions a
   expect(screen.getByRole('region', {name: '聊天空间详情'})).toBeVisible();
   expect(screen.queryByRole('button', {name: '公共空间选择器'})).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('tab', {name: '会话设置'}));
-  fireEvent.click(screen.getByRole('tab', {name: '模型管理'}));
   fireEvent.click(screen.getByRole('button', {name: '高级参数'}));
   const outputLimit = screen.getByRole('spinbutton', {name: /最大输出 Token/});
   fireEvent.change(outputLimit, {target: {value: '1024'}});
-  fireEvent.click(screen.getByRole('tab', {name: '会话设置'}));
-  expect(outputLimit).not.toBeVisible();
   fireEvent.click(screen.getByRole('tab', {name: '模型管理'}));
+  expect(outputLimit).not.toBeVisible();
+  fireEvent.click(screen.getByRole('tab', {name: '会话设置'}));
   expect(screen.getByRole('spinbutton', {name: /最大输出 Token/})).toBe(outputLimit);
   expect(outputLimit).toHaveValue('1024');
   expect(screen.getByLabelText('输入问题')).toBe(composer);
@@ -561,7 +664,7 @@ it('checks newly edited configuration again after a search target has been read 
   const reads = vi.mocked(api.getConversation).mock.calls.length;
   fireEvent.click(screen.getByRole('button', {name: '查看命中消息：搜索中的会话'}));
   await waitFor(() => expect(api.getConversation).toHaveBeenCalledTimes(reads + 1));
-  fireEvent.click(screen.getByRole('tab', {name: '模型管理'}));
+  fireEvent.click(screen.getByRole('tab', {name: '会话设置'}));
   fireEvent.click(screen.getByRole('button', {name: '高级参数'}));
   fireEvent.change(screen.getByRole('spinbutton', {name: /最大输出 Token/}), {target: {value: '1024'}});
   await act(async () => {
@@ -588,6 +691,7 @@ it('returns from model preparation without auto-applying a unique model, then ex
   const readsBeforeSelection = vi.mocked(api.discoverChatOptions).mock.calls.length;
   fireEvent.click(screen.getByRole('button', {name: '重新发现并选择此模型'}));
   await waitFor(() => expect(api.discoverChatOptions).toHaveBeenCalledTimes(readsBeforeSelection + 1));
+  fireEvent.click(screen.getByRole('tab', {name: '会话设置'}));
   await waitFor(() => expect(screen.getByRole('button', {name: '应用配置'})).toBeEnabled());
   expect(api.turnsForChat).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', {name: '应用配置'}));

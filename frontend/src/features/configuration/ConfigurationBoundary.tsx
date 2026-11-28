@@ -231,7 +231,7 @@ export function useConfigurationDraft(draft: ConfigurationDraft) {
   })), [context, id]);
   useLayoutEffect(() => {
     context?.changed();
-  }, [context, draft.group, draft.label, draft.status]);
+  }, [context, draft.group, draft.label, draft.status, !!draft.save, !!draft.discard]);
 }
 
 /** Covers unadapted child components conservatively; concrete registered drafts take precedence. */

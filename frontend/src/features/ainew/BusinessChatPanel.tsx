@@ -158,7 +158,6 @@ export default function BusinessChatPanel({
   const draft = publicSend ? draftState.draft.text : chat.draft;
   const changeDraft = publicSend ? (text: string) => draftState.patch({text}) : chat.setDraft;
   const [acceptedRun, setAcceptedRun] = useState<string | null>(null);
-  const [thinkingNotice, setThinkingNotice] = useState('');
   const thinkingModel = config ? JSON.stringify([config.bindingId, config.bindingVersion, config.capabilityId, config.capabilityVersion]) : '';
   const previousThinkingModel = useRef('');
   const thinkingCapability = publicSend ? option?.thinking : undefined;
@@ -196,8 +195,6 @@ export default function BusinessChatPanel({
     const switched = previousThinkingModel.current && previousThinkingModel.current !== thinkingModel;
     previousThinkingModel.current = thinkingModel;
     if (!staleChoice && !switched) return;
-    const defaultLabel = thinkingCapability?.options.find(item => item.value === thinkingCapability.defaultValue)?.label;
-    setThinkingNotice(defaultLabel ? `模型已切换，本轮思考使用默认设置：${defaultLabel}。` : '模型已切换，当前模型未启用思考能力。');
     if (staleChoice) draftState.patch({thinking: undefined});
   }, [publicSend, dirty, option, thinkingChoice, thinkingModel, thinkingCapability]);
   const toolChoices = effectiveTools.length ? {
@@ -239,7 +236,6 @@ export default function BusinessChatPanel({
   function sendMessage() {
     if (publicSend) {
       if (!config || !chat.executionState || thinkingProblem || !draftState.persist()) return;
-      setThinkingNotice('');
       void command.start({
         conversationId,
         conversationVersion: chat.executionState.version,
@@ -604,7 +600,7 @@ export default function BusinessChatPanel({
             : toolChoiceInvalid ? '请选择工具并填写模型及工具所需币种的本次费用上限。'
                           : dirty && presentation?.configurationPendingMessage ? presentation.configurationPendingMessage
                             : !config ? (presentation?.modelPlacement === 'host' ? '' : '请选择模型和兼容预算。')
-                              : dirty ? '有未应用配置，请应用或取消修改。'
+                              : dirty ? '请完成配置后再发送。'
                                 : thinkingProblem ? thinkingProblem
                 : chat.historyLoading ? '正在恢复历史…' : chat.historyError ? '历史读取失败，请刷新状态。'
                   : chat.budgetLoading ? '正在刷新预算…' : chat.budgetError ? '预算读取失败，请刷新状态。'
@@ -617,7 +613,7 @@ export default function BusinessChatPanel({
   const transientReason = reason === '正在恢复历史…' || reason === '正在刷新预算…' ||
     (reason === t('recovery.occupancyUnknown') && !chat.executionError && (chat.executionLoading || !chat.executionState)) ||
     (reason === '正在核对会话配置与原发送。' && !command.problem && !command.storageError);
-  const statusReason = tooLarge ? '本轮文本超过模型输入字节上限。' : transientReason ? '' : reason || thinkingNotice;
+  const statusReason = tooLarge ? '本轮文本超过模型输入字节上限。' : transientReason ? '' : reason;
   const primaryStatus = chat.recoveryBlocked ? t('recovery.damaged') : originalPublicSend ? '原消息待确认。' :
     command.available && command.storageError ? '原发送记录无法安全读写。请检查浏览器存储。' : statusReason;
   const statusItems = [
@@ -1101,7 +1097,6 @@ export default function BusinessChatPanel({
                                                               value={thinkingValue ?? thinkingCapability.defaultValue}
                                                               disabled={!writable || dirty}
                                                               onChange={value => {
-                                                                setThinkingNotice('');
                                                                 draftState.patch({
                                                                   thinking: {
                                                                     model: thinkingModel,

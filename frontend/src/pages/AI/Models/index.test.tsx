@@ -213,7 +213,7 @@ it('guards leaving a dirty model when returning to the original chat', async () 
   expect(api.getWorkspace).not.toHaveBeenCalledWith(a.scope, expect.anything());
 });
 
-it('carries B management, C execution and A chat with the exact version', async () => {
+it('opens the selected execution space AI tab immediately with the exact model version', async () => {
   window.history.replaceState(null, '', aiLocation('models', 'operator', {
     scope: b.scope,
     chat: a.scope,
@@ -221,16 +221,20 @@ it('carries B management, C execution and A chat with the exact version', async 
   }));
   render(<ModelsPage/>);
   fireEvent.click(await screen.findByRole('button', {name: '选择执行空间'}));
+  expect(history.push).not.toHaveBeenCalled();
   await choose('配置目标空间', '空间 C · C');
-  fireEvent.click(screen.getByRole('button', {name: '打开此空间 AI 配置'}));
+  expect(history.push).toHaveBeenCalledOnce();
   const path = vi.mocked(history.push).mock.calls[0][0] as string;
   expect(path).toContain('/Environment/Workspaces?');
-  expect(parseAiIntent(path.split('?')[1], 'operator')).toMatchObject({
+  const search = path.split('?')[1];
+  expect(new URLSearchParams(search).get('tab')).toBe('ai');
+  expect(parseAiIntent(search, 'operator')).toMatchObject({
     scope: c.scope, execution: c.scope, management: b.scope, chat: a.scope, model: exact, returnTo: 'models',
   });
   expect(api.browseTenantWorkspaces).toHaveBeenCalledWith('tenant', null, '', expect.anything());
   expect(directory.current).toBe(a);
   expect(directory.select).not.toHaveBeenCalled();
+  expect(screen.queryByRole('dialog', {name: '选择执行空间'})).not.toBeInTheDocument();
 });
 
 it('rechecks execution and restores the exact model on return, leaving the original chat separate', async () => {

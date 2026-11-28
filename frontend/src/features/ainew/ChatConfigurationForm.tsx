@@ -56,6 +56,8 @@ export default function ChatConfigurationForm({
                                                 onDraftChange,
                                                 onModelSelect,
                                                 modelSelectionDisabled = false,
+                                                autoApplyModelSelection = false,
+                                                onModelNeedsConfiguration,
                                               }: {
   restored: ChatTestConfig | null;
   sharedDiscovery?: ReturnType<typeof useConfigurationDiscovery>;
@@ -80,6 +82,8 @@ export default function ChatConfigurationForm({
   onDraftChange?: (values: ConfigurationDraft) => void;
   onModelSelect?: (model: ChatModelOption | undefined) => void;
   modelSelectionDisabled?: boolean;
+  autoApplyModelSelection?: boolean;
+  onModelNeedsConfiguration?: () => void;
 }) {
   const [form] = Form.useForm<Values>();
   const localDiscovery = useConfigurationDiscovery();
@@ -148,6 +152,22 @@ export default function ChatConfigurationForm({
     );
   }
 
+  function selectAndApplyModel(option: ChatModelOption | undefined) {
+    selectModel(option, form.getFieldsValue(true));
+    if (autoApplyModelSelection && option && discovery.scope && !discovery.loading && !modelSelectionDisabled) {
+      const values = form.getFieldsValue(true) as Values;
+      const valid = selectedChatConfigSchema(option).safeParse(values);
+      if (values.tenantId === discovery.scope.tenantId && values.workspaceId === discovery.scope.workspaceId && valid.success) {
+        edited.current = false;
+        setRestoreInvalid(false);
+        onApply(valid.data, option);
+        return;
+      }
+    }
+    markDirty();
+    if (autoApplyModelSelection) onModelNeedsConfiguration?.();
+  }
+
   async function loadOptions(restore = false, initialLoad = false, reuseDirectory = false) {
     const values = form.getFieldsValue(true) as Values;
     const parsed = chatScopeSchema.safeParse(values);
@@ -155,7 +175,10 @@ export default function ChatConfigurationForm({
       fieldErrors(parsed.error.issues);
       return;
     }
-    if (!initialLoad || !fixedScope) onDirty();
+    if (!initialLoad || !fixedScope) {
+      edited.current = true;
+      onDirty();
+    }
     form.setFieldsValue(parsed.data);
     const reusable = reuseDirectory && fixedScope && discovery.scope?.tenantId === parsed.data.tenantId &&
       discovery.scope?.workspaceId === parsed.data.workspaceId && !discovery.error && !discovery.loading;
@@ -169,6 +192,7 @@ export default function ChatConfigurationForm({
     setRequestedModelError(externalModel?.refresh && !requested
       ? '待选择的精确模型版本当前不可用。请核对权限、发布状态、凭据和兼容预算；不会改用其他模型。' : '');
     selectModel(option, previous ? values : undefined);
+    if (!initialLoad || !fixedScope) onDraftChange?.(form.getFieldsValue(true));
     if (externalModel?.refresh) {
       markDirty();
       setRequestedRevision(externalModel.revision);
@@ -218,8 +242,7 @@ export default function ChatConfigurationForm({
     }
     const option = discovery.options.find(option => modelOptionKey(option) === externalModel.key);
     if (option) {
-      selectModel(option, form.getFieldsValue(true));
-      markDirty();
+      selectAndApplyModel(option);
     }
   }, [externalModel?.revision]);
   useEffect(() => {
@@ -315,7 +338,7 @@ export default function ChatConfigurationForm({
       initialValues={{...DEFAULT_CHAT_CONFIG, ...fixedScope, ...restored, ...draftValues}}
       onFinish={apply}
       onValuesChange={(changed: Partial<Values>) => {
-        markDirty();
+        if (!autoApplyModelSelection || !('modelKey' in changed)) markDirty();
         form.setFields(
           Object.keys(changed).map((name) => ({
             name: name as keyof Values,
@@ -385,9 +408,8 @@ export default function ChatConfigurationForm({
           onSelect={(key) => {
             const option = discovery.options.find(item => modelOptionKey(item) === key);
             if (key === selectedKey && option?.budgetRefs.length) return;
-            selectModel(option, form.getFieldsValue(true));
-            markDirty();
             onModelSelect?.(option);
+            selectAndApplyModel(option);
           }}
         />
       </Form.Item>

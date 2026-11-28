@@ -66,6 +66,33 @@ const preparedModel: ChatModelOption = {
 };
 const usageReply = <T, >(data: T) => ({httpStatus: 200, body: {success: true as const, code: '200', desc: 'OK', data}});
 
+it('automatically applies a selected model when its compatible budget is unambiguous', async () => {
+  const props = usageProps();
+  vi.mocked(discoverChatOptions).mockResolvedValue(usageReply({modelOptions: [preparedModel]}));
+  const view = render(<ChatConfigurationForm {...props} autoApplyModelSelection/>);
+  await waitFor(() => expect(screen.getByRole('button', {name: 'apply'})).toBeEnabled());
+  view.rerender(<ChatConfigurationForm {...props} autoApplyModelSelection externalModel={{
+    key: JSON.stringify(['prepared-binding', 'v2']), revision: 1
+  }}/>);
+  await waitFor(() => expect(props.onApply).toHaveBeenCalledWith(expect.objectContaining({
+    bindingId: 'prepared-binding', bindingVersion: 'v2', budgetRef: 'prepared-budget'
+  }), preparedModel));
+  expect(props.onDirty).not.toHaveBeenCalled();
+});
+
+it('does not automatically apply a model when its budget cannot be determined', async () => {
+  const props = usageProps();
+  const ambiguous = {...preparedModel, budgetRefs: ['first', 'second']};
+  vi.mocked(discoverChatOptions).mockResolvedValue(usageReply({modelOptions: [ambiguous]}));
+  const view = render(<ChatConfigurationForm {...props} autoApplyModelSelection/>);
+  await waitFor(() => expect(screen.getByRole('button', {name: 'apply'})).toBeEnabled());
+  view.rerender(<ChatConfigurationForm {...props} autoApplyModelSelection externalModel={{
+    key: JSON.stringify(['prepared-binding', 'v2']), revision: 1
+  }}/>);
+  await waitFor(() => expect(props.onDirty).toHaveBeenCalled());
+  expect(props.onApply).not.toHaveBeenCalled();
+});
+
 function usageProps() {
   vi.mocked(getBudget).mockResolvedValue(usageReply({
     budgetRef: 'prepared-budget',

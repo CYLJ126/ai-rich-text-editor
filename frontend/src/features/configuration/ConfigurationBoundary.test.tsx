@@ -117,6 +117,19 @@ it.each(['pending', 'submitting', 'blocked'] as const)('never discards or resubm
   expect(done).not.toHaveBeenCalled();
 });
 
+it('keeps a blocked operation protected even when an ordinary draft can be saved or discarded', () => {
+  const done = vi.fn();
+  render(<ConfigurationBoundary userId="alice">
+    <Draft label="会话配置" group="legacy-ai" save={async () => true}/>
+    <Draft label="待确认操作" group="legacy-ai" status="blocked"/>
+    <Leave done={done}/>
+  </ConfigurationBoundary>);
+  fireEvent.click(screen.getByText('更换配置目标'));
+  expect(screen.getByRole('button', {name: '保存并继续'})).toBeDisabled();
+  expect(screen.getByRole('button', {name: '放弃修改并继续'})).toBeDisabled();
+  expect(done).not.toHaveBeenCalled();
+});
+
 it('filters local scope changes while the router still protects platform drafts', async () => {
   const done = vi.fn();
   render(<ConfigurationBoundary userId="alice"><Draft label="平台方案" group="platform"/>

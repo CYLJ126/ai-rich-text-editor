@@ -43,6 +43,7 @@ import WorkspaceAiPreparation from '@/features/workspace/WorkspaceAiPreparation'
 import WorkspaceAiUsagePanel from '@/features/ainew/WorkspaceAiUsagePanel';
 import {aiLocation, useAiLeaveGuard, useAiRoute} from '@/features/ainew/aiNavigation';
 import {subscribeAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
+import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
 import ModelManager from '@/features/ainew/ModelManager';
 import PreparedModelNotice, {useModelChatHandoff} from '@/features/ainew/PreparedModelNotice';
 import {clearModelChatHandoff, type ModelChatHandoff, readModelChatHandoff} from '@/features/ainew/modelUsageRecovery';
@@ -57,7 +58,13 @@ import ChatArticlePicker from '@/features/ainew/ChatArticlePicker';
 import AssistantWorkspace from '@/features/ainew/AssistantWorkspace';
 import {useAssistantRead} from '@/features/ainew/assistantState';
 import {type AssistantSummary, getConversationAssistant} from '@/services/arte-ai/assistant';
-import {chatConfigSchema, chatScopeSchema, type ChatTestConfig, modelOptionKey} from '@/features/ainew/config';
+import {
+  chatConfigSchema,
+  chatScopeSchema,
+  type ChatTestConfig,
+  modelOptionKey,
+  selectedChatConfigSchema
+} from '@/features/ainew/config';
 import {useConversationDirectory} from '@/features/ainew/useConversationDirectory';
 import {
   type SearchInvalidation,
@@ -132,6 +139,34 @@ function WorkspaceChat({
   const options = optionsState?.id === selectedId ? optionsState.options : [];
   const [dirtyState, setDirtyState] = useState<{ id: string; dirty: boolean }>({id: '', dirty: false});
   const dirty = dirtyState.id === selectedId && dirtyState.dirty;
+  const draftValues = formDraft?.id === selectedId ? formDraft.values : undefined;
+  const draftModel = options.find(item => modelOptionKey(item) === draftValues?.modelKey);
+  let configurationPendingMessage = '配置已修改，请在右侧栏“会话设置”中应用配置。';
+  if (draftValues && !draftModel) {
+    configurationPendingMessage = '请选择可用模型，并在右侧栏“会话设置”中应用配置。';
+  } else if (draftValues && draftModel) {
+    const parsed = selectedChatConfigSchema(draftModel).safeParse(draftValues);
+    if (!parsed.success) {
+      const fields: Record<string, string> = {
+        budgetRef: '预算账户', maxInputTokens: '最大输入 Token', maxOutputTokens: '最大输出 Token',
+        timeoutSeconds: '超时时间', temperature: '温度', topP: 'Top P',
+        tenantId: '租户', workspaceId: '工作空间', bindingId: '模型', bindingVersion: '模型版本',
+        capabilityId: '模型能力', capabilityVersion: '模型能力版本',
+      };
+      const first = parsed.error.issues[0];
+      const field = String(first.path[0] ?? '');
+      if (field === 'budgetRef' && !draftValues.budgetRef && draftModel.budgetRefs.length > 1) {
+        configurationPendingMessage = '存在多个兼容预算，请在右侧栏“会话设置”中选择预算并应用配置。';
+      } else if (field === 'budgetRef' && !draftModel.budgetRefs.length) {
+        configurationPendingMessage = '当前模型没有兼容预算，请在右侧栏“模型管理”中准备预算后重新选择模型。';
+      } else {
+        const detail = (first.message.startsWith('app.aiChat.') ? translate(first.message) : '格式或数值无效').replace(/[。！？]+$/, '');
+        configurationPendingMessage = `${fields[field] ?? '配置'}：${detail}。请在右侧栏“会话设置”中修改并应用配置。`;
+      }
+    }
+  } else if (dirty && !config) {
+    configurationPendingMessage = '当前模型配置不可用，请在右侧栏“会话设置”中重新选择并应用配置。';
+  }
   const [warning, setWarning] = useState<string | null>(null);
   const [aiSettingsUnsafe, setAiSettingsUnsafe] = useState(false);
   const [modelManagementUnsafe, setModelManagementUnsafe] = useState(false);
@@ -220,7 +255,30 @@ function WorkspaceChat({
     return true;
   }
 
-  useAiLeaveGuard(dirty || assistantUnsafe || modelManagementUnsafe || aiSettingsUnsafe || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave,
+  const unsafeOperation = assistantUnsafe || modelManagementUnsafe || aiSettingsUnsafe || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave;
+  const draftValidation = draftModel && draftValues ? selectedChatConfigSchema(draftModel).safeParse(draftValues) : null;
+  const canApplyDraft = !!draftModel && !!draftValidation?.success && !discovery.loading && !discovery.error && !!discovery.scope &&
+    discovery.options.some(item => modelOptionKey(item) === modelOptionKey(draftModel)) &&
+    sameScope(draftValidation.data, discovery.scope) && !unsafeOperation;
+  useConfigurationDraft({
+    group: 'legacy-ai', label: '会话模型配置', status: dirty ? 'dirty' : 'clean',
+    save: canApplyDraft ? async () => {
+      if (!writeValue(storageKey(context, 'configuration', selectedId), draftValidation.data, true)
+        || !writeValue(storageKey(context, 'recentConfiguration'), draftValidation.data, true)) {
+        setWarning('配置无法保存，请检查浏览器存储后重试。');
+        return false;
+      }
+      return applyConfiguration(draftValidation.data, draftModel);
+    } : undefined,
+    discard: () => {
+      cancel();
+      return true;
+    },
+  });
+  useConfigurationDraft({
+    group: 'legacy-ai', label: '聊天页待处理操作', status: unsafeOperation ? 'blocked' : 'clean',
+  });
+  useAiLeaveGuard(dirty || unsafeOperation,
     React.useCallback(() => setWarning('请先处理未保存的设置或草稿，并确认正在提交的操作。'), []));
 
   const guardState = useRef({
@@ -286,7 +344,12 @@ function WorkspaceChat({
 
   function chooseModel(key: string) {
     const option = options.find(item => modelOptionKey(item) === key);
-    if (!option || discovery.loading || aiSettingsUnsafe || modelManagementUnsafe) return;
+    if (!option || discovery.loading || aiSettingsUnsafe || modelManagementUnsafe || interaction.unsafeToLeave || conversations.unsafeToLeave) return;
+    if (config && option.binding.id === config.bindingId && option.binding.version === config.bindingVersion) {
+      setTab('settings');
+      layout.open('settings');
+      return;
+    }
     prepareSelectedBudget(option);
     setExternalModel(previous => ({key, revision: (previous?.revision ?? 0) + 1}));
     setTab('models');
@@ -303,20 +366,21 @@ function WorkspaceChat({
         resourceId: handoff.request.resourceId, refresh: true, revision: (previous?.revision ?? 0) + 1
       }));
       setDirtyState({id: selectedId, dirty: true});
-      setTab('models');
+      setTab('settings');
       setModelMode('catalog');
       layout.open('settings');
     });
   }
 
   function applyConfiguration(value: ChatTestConfig, option: ChatModelOption) {
-    if (!activate(value, option)) return;
+    if (!activate(value, option)) return false;
     setExternalModel(undefined);
     setAutomaticBudgetTarget(undefined);
     const pending = readModelChatHandoff(context).handoff;
     if (pending && option.resourceId === pending.request.resourceId
       && option.binding.id === pending.request.binding.id && option.binding.version === pending.request.binding.version
       && !clearModelChatHandoff(context, pending.id)) setWarning('配置已应用，但待选择记录暂无法清除。请检查浏览器存储。');
+    return true;
   }
 
   function cancel() {
@@ -350,6 +414,8 @@ function WorkspaceChat({
       key: modelOptionKey(automaticBudgetTarget), resourceId: automaticBudgetTarget.resourceId,
       revision: (previous?.revision ?? 0) + 1, refresh: true,
     }));
+    setTab('settings');
+    layout.open('settings');
   }
 
   function modelsUpdated(change: ModelChange) {
@@ -552,7 +618,49 @@ function WorkspaceChat({
         key: 'settings',
         label: '',
         icon: <Tooltip title='会话设置'><MessageOutlined aria-label="会话设置"/></Tooltip>,
+        forceRender: true,
         children: <>
+          <Flex vertical className="ainew-configuration">
+            {dirty && <Tag color="orange">有未应用更改</Tag>}
+            {cache.warning && <Alert type="warning" title={cache.warning}/>}
+            <ChatConfigurationForm
+              sharedDiscovery={discovery} key={selectedId}
+              autoApplyModelSelection
+              onModelNeedsConfiguration={() => {
+                setTab('settings');
+                layout.open('settings');
+              }}
+              requireExplicitApply={!!preparedModel.handoff || !!preparedModel.warning}
+              draftValues={formDraft?.id === selectedId ? formDraft.values : undefined}
+              initialDirty={dirty} onDraftChange={values => setFormDraft({id: selectedId, values})}
+              modelSelectionDisabled={aiSettingsUnsafe || modelManagementUnsafe || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave}
+              onModelSelect={option => {
+                setExternalModel(undefined);
+                prepareSelectedBudget(option);
+              }}
+              fixedScope={workspace.scope} restored={cache.value} applied={config}
+              invalidationRevision={editingId === selectedId ? invalidation : 0}
+              externalModel={editingId === selectedId ? externalModel : undefined}
+              applyRevision={editingId === selectedId ? applyRevision : 0}
+              cancelRevision={editingId === selectedId ? cancelRevision : 0}
+              refreshRevision={discoveryRefresh.id === selectedId ? discoveryRefresh.revision : 0}
+              onOptions={(items, error, loading) => setOptionsState({
+                id: selectedId,
+                options: items,
+                error,
+                loading
+              })}
+              onDirty={() => setDirtyState({id: selectedId, dirty: true})} onApply={applyConfiguration}
+              onRestore={activate}
+              onCancel={cancel} onReset={() => {
+              setAutomaticBudgetTarget(undefined);
+              setFormDraft(null);
+              setConfigState(null);
+              setDirtyState({id: selectedId, dirty: false});
+              removeValue(storageKey(context, 'configuration', selectedId), true);
+            }}
+              t={t} translate={translate}/>
+          </Flex>
           <Descriptions column={1} size="small" className="ainew-info" items={[
             {
               key: 'model',
@@ -653,49 +761,15 @@ function WorkspaceChat({
                     {item.budgetRefs.length ? `兼容预算 ${item.budgetRefs.length} 个` : '预算待准备'}
                   </Typography.Paragraph>
 
-                  <Button size="small" disabled={aiSettingsUnsafe || modelManagementUnsafe}
+                  <Button size="small"
+                          disabled={aiSettingsUnsafe || modelManagementUnsafe || !!interaction.unsafeToLeave || !!conversations.unsafeToLeave}
                           onClick={() => chooseModel(modelOptionKey(item))}>
                     {config && item.binding.id === config.bindingId && item.binding.version === config.bindingVersion ? '已应用 · 调整参数' : '用于此会话'}
                   </Button>
                 </Flex>
               </Card>)}
 
-            <Flex vertical className="ainew-configuration">
-              {dirty && <Tag color="orange">有未应用更改</Tag>}
-              {cache.warning && <Alert type="warning" title={cache.warning}/>}
-              <ChatConfigurationForm
-                sharedDiscovery={discovery} key={selectedId}
-                requireExplicitApply={!!preparedModel.handoff || !!preparedModel.warning}
-                draftValues={formDraft?.id === selectedId ? formDraft.values : undefined}
-                initialDirty={dirty} onDraftChange={values => setFormDraft({id: selectedId, values})}
-                modelSelectionDisabled={aiSettingsUnsafe || modelManagementUnsafe}
-                onModelSelect={option => {
-                  setExternalModel(undefined);
-                  prepareSelectedBudget(option);
-                }}
-                fixedScope={workspace.scope} restored={cache.value} applied={config}
-                invalidationRevision={editingId === selectedId ? invalidation : 0}
-                externalModel={editingId === selectedId ? externalModel : undefined}
-                applyRevision={editingId === selectedId ? applyRevision : 0}
-                cancelRevision={editingId === selectedId ? cancelRevision : 0}
-                refreshRevision={discoveryRefresh.id === selectedId ? discoveryRefresh.revision : 0}
-                onOptions={(items, error, loading) => setOptionsState({
-                  id: selectedId,
-                  options: items,
-                  error,
-                  loading
-                })}
-                onDirty={() => setDirtyState({id: selectedId, dirty: true})} onApply={applyConfiguration}
-                onRestore={activate}
-                onCancel={cancel} onReset={() => {
-                setAutomaticBudgetTarget(undefined);
-                setFormDraft(null);
-                setConfigState(null);
-                setDirtyState({id: selectedId, dirty: false});
-                removeValue(storageKey(context, 'configuration', selectedId), true);
-              }}
-                t={t} translate={translate}/>
-            </Flex>
+
           </div>
           {/* 个人模型管理，即“我可管理” Tab页 */}
           {modelManagementVisited && <div hidden={modelMode !== 'manage'}>
@@ -809,6 +883,7 @@ function WorkspaceChat({
               key={conversations.selected.conversationId} context={context} config={config}
               presentation={{
                 workArea: 'chat', publicSend, modelPlacement: 'composer',
+                configurationPendingMessage,
                 renderMaterialPicker: controls => <ChatArticlePicker {...controls} scope={context.scope}/>,
               }}
               toolbarEnd={articleOrigin?.conversationId === selectedId &&
@@ -909,7 +984,7 @@ function WorkspaceChat({
               afterApply.current = switchAction;
               setSwitchAction(null);
               layout.open('settings');
-              setTab('models');
+              setTab('settings');
               setApplyRevision(value => value + 1);
             }}>应用并切换</Button>
         </Flex>}

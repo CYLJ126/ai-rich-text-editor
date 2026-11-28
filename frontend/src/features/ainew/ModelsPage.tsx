@@ -228,9 +228,12 @@ function ModelConfiguration({userId, initialTab, hasWorkspaceMenu}: {
     ? '正在打开工作空间 AI 配置。' : '当前账号未分配工作空间配置菜单。'}/>;
 
   function openExecutionSpace(scope: WorkspaceScope, model: ModelSelection, management: WorkspaceScope, focus?: 'budget') {
-    navigation.request(() => history.push(aiLocation('workspaces', userId, {
-      scope, execution: scope, model, management, chat: intent?.chat ?? chatReturn.scope, returnTo: 'models', focus,
-    })));
+    navigation.request(() => {
+      setTargetModel(null);
+      history.push(aiLocation('workspaces', userId, {
+        scope, execution: scope, model, management, chat: intent?.chat ?? chatReturn.scope, returnTo: 'models', focus,
+      }));
+    });
   }
 
   return <ViewportPage className="personal-models-page model-configuration-page" label="空间模型管理页面">
@@ -312,20 +315,19 @@ function ExecutionSpaceDialog({tenantId, onSelect, onClose}: {
   const readPage = useCallback(async (cursor: string | null, signal: AbortSignal) =>
     (await browseTenantWorkspaces(tenantId, cursor, '', {signal})).body.data, [tenantId]);
   const directory = useConfigurationDirectory(readPage, spaceKey);
-  const [selected, setSelected] = useState<string>();
-  const target = directory.records.find(item => spaceKey(item) === selected);
   return <Modal title="选择执行空间" open footer={null} onCancel={onClose}>
     <Flex vertical gap={8}>
       <Typography.Paragraph>选择同租户的执行空间，在工作空间页核验此版本，并按需启用模型和维护预算规则。</Typography.Paragraph>
-      <Select aria-label="配置目标空间" value={target ? selected : undefined} placeholder="请选择执行空间"
+      <Select aria-label="配置目标空间" placeholder="请选择执行空间"
               loading={directory.loading} options={directory.records.map(item => ({
         value: spaceKey(item), label: `${item.name} · ${item.scope.workspaceId}`,
-      }))} onChange={setSelected}/>
+      }))} onSelect={key => {
+        const target = directory.records.find(item => spaceKey(item) === key);
+        if (target) onSelect(target.scope);
+      }}/>
       {directory.error && <Alert type="warning" title={directory.error}
                                  action={<Button onClick={directory.reload}>重新读取</Button>}/>}
       {directory.nextCursor && !directory.expired && <Button onClick={directory.more}>继续查找目标空间</Button>}
-      <Button type="primary" disabled={!target} onClick={() => target && onSelect(target.scope)}>打开此空间 AI
-        配置</Button>
     </Flex>
   </Modal>;
 }
