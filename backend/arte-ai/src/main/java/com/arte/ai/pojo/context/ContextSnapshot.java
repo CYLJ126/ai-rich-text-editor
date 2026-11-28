@@ -33,7 +33,7 @@ import java.util.stream.Stream;
  * @param contentDigest    最终规范化输入的 SHA-256 摘要，格式为 64 位小写十六进制，用于内容一致性核验，不等同于供应商协议请求正文的摘要。
  * @param createdAt        本快照的创建时间，不能为空，由服务端记录。
  * @param expiresAt        本快照作为新调用输入的有效期截止时间，不能为空且必须晚于 createdAt；过期禁止新调用；到期不代表自动删除持久化内容，也不代替当前授权检查。
- * @param preparedAction  可信 Action 准备时固定的发布版本。旧版及普通会话保持为空。
+ * @param preparedAction  通过准备凭证受理的任务在此记录固定的 Action 发布版本。
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/4 17:08 ✾
  */

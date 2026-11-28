@@ -133,7 +133,7 @@ public class AiAdmissionConfiguration {
     /**
      * 执行权威存储，同时提供 ExecutionStore、ExecutionEventStore、ExecutionOutboxStore、
      * AdmissionCatalogStore 和 BudgetService，负责受理、执行状态、事件、Outbox 及账本事务。
-     * 按配置名称取得物理数据源，使用独立 MyBatis 工厂和专用调度器，不继承旧 Mapper 插件。
+     * 按配置名称取得物理数据源，使用独立的 MyBatis 工厂和专用数据库调度器。
      */
     @Bean("aiExecutionPersistence")
     @ConditionalOnMissingBean(GenerationAdmissionStore.class)

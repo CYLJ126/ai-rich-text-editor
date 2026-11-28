@@ -34,7 +34,7 @@ public interface BusinessToolAdapter {
 
     /**
      * 接收网关核实的固定配置及当前授权；需要配置的适配器应覆盖此方法，在领域边界继续检查资源权限。
-     * 兼容旧端口仅限空配置，非空配置明确拒绝，不能悄悄忽略用户设置。
+     * 未实现配置支持的适配器仅接受空配置。收到非空配置时返回拒绝。
      */
     default Mono<ToolResult> invoke(LocalToolCall call) {
         if (call.binding().effectiveConfiguration().fields().isEmpty()) {
