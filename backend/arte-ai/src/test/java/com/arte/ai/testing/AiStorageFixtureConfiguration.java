@@ -8,8 +8,6 @@ import com.arte.ai.config.AiExecutionProperties;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.persistence.mybatis.*;
 import com.arte.ai.pojo.tool.ToolExecutionPolicy;
-import com.arte.ai.spi.auth.ToolAdmissionAccess;
-import com.arte.ai.spi.auth.ToolExecutionAccess;
 import com.arte.ai.spi.control.BudgetDefinitionProvider;
 import com.arte.ai.spi.persistence.*;
 import org.springframework.beans.factory.ListableBeanFactory;
@@ -99,7 +97,6 @@ public class AiStorageFixtureConfiguration {
 
     @TestConfiguration(proxyBeanMethods = false)
     @ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled"}, havingValue = "true")
-    @ConditionalOnBean({ToolAdmissionAccess.class, ToolExecutionAccess.class})
     static class ToolExecution {
         @Bean("aiToolOutcomeStore")
         @ConditionalOnMissingBean(ToolOutcomeRecoveryStore.class)
