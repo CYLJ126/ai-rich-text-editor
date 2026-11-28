@@ -1,9 +1,5 @@
 package com.arte.app.pojo.rbac;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
-import com.baomidou.mybatisplus.annotation.Version;
 import com.arte.app.pojo.BaseDto;
 import com.arte.core.enums.StatusEnum;
 import lombok.Data;
@@ -22,14 +18,12 @@ import java.io.Serializable;
 @Data
 @EqualsAndHashCode(callSuper = false)
 @Accessors(chain = true)
-@TableName("arte_rbac_menu_operation")
 public class MenuOperationPo extends BaseDto implements Serializable {
     @Serial
     private static final long serialVersionUID = -7271610890201934753L;
     /**
      * ID
      */
-    @TableId(value = "id", type = IdType.AUTO)
     private Integer id;
 
     /**
@@ -60,7 +54,6 @@ public class MenuOperationPo extends BaseDto implements Serializable {
     /**
      * 版本号
      */
-    @Version
     private Integer rowVersion;
 
 

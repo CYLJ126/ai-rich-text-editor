@@ -1,7 +1,6 @@
 package com.arte.app.common.enums;
 
 import cn.hutool.core.text.CharSequenceUtil;
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
@@ -31,7 +30,6 @@ public enum WebsiteInfoTypeEnum implements MyEnum<String> {
     OTHER("other", "其他"),
     ;
 
-    @EnumValue
     private final String value;
     private final String description;
 

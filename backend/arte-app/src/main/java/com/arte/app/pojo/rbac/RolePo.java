@@ -1,7 +1,5 @@
 package com.arte.app.pojo.rbac;
 
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 import com.arte.app.pojo.BaseDto;
 import com.arte.core.enums.StatusEnum;
 import lombok.Data;
@@ -18,12 +16,10 @@ import java.io.Serializable;
  */
 @EqualsAndHashCode(callSuper = true)
 @Data
-@TableName("arte_rbac_role")
 public class RolePo extends BaseDto implements Serializable {
     @Serial
     private static final long serialVersionUID = 4504625652793619384L;
 
-    @TableId
     private Integer id;
     /**
      * 角色编码

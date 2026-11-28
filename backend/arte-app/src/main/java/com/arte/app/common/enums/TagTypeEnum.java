@@ -1,6 +1,5 @@
 package com.arte.app.common.enums;
 
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
@@ -22,7 +21,6 @@ public enum TagTypeEnum implements MyEnum<String> {
     ARTICLE("article", "文章"),
     OTHER("other", "其他");
 
-    @EnumValue
     private final String value;
     private final String description;
 

@@ -2,8 +2,6 @@ package com.arte.app.pojo.rbac;
 
 import com.arte.app.pojo.BaseDto;
 import com.arte.core.enums.StatusEnum;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -21,12 +19,10 @@ import java.io.Serializable;
 @EqualsAndHashCode(callSuper = true)
 @Data
 @ToString(callSuper = true)
-@TableName("arte_rbac_user")
 public class UserPo extends BaseDto implements Serializable {
     @Serial
     private static final long serialVersionUID = -6862902259526783030L;
 
-    @TableId
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     private Long id;
 

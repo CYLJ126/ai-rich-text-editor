@@ -2,7 +2,7 @@ package com.arte.app.service.platform;
 
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformCommandMapper;
-import com.arte.app.pojo.platform.PlatformCommandDto;
+import com.arte.app.platform.persistence.entity.PlatformCommandFixtureRow;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.spi.platform.CommandReceiptStore;
@@ -27,7 +27,7 @@ import java.util.Optional;
 @TestComponent
 @Service("commandReceiptStoreService")
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-public class CommandReceiptStoreServiceImpl extends PlatformStoreSupport<PlatformCommandMapper, PlatformCommandDto> implements CommandReceiptStore {
+public class CommandReceiptStoreServiceImpl extends PlatformStoreSupport<PlatformCommandMapper, PlatformCommandFixtureRow> implements CommandReceiptStore {
 
     private final PlatformJson json;
 
@@ -71,7 +71,7 @@ public class CommandReceiptStoreServiceImpl extends PlatformStoreSupport<Platfor
         if (value.receipt().completedAt() != null) {
             PlatformTimePrecision.requireMicros(value.receipt().completedAt());
         }
-        boolean inserted = insertRecord(() -> baseMapper.insert(json.commandReceiptRow(value)));
+        boolean inserted = insertRecord(() -> baseMapper.insert(PlatformCommandFixtureRow.from(json.commandReceiptRow(value))));
         if (!inserted) {
             findCurrent(value.identity());
             Optional<StoredCommandReceipt> byId = findByOperationId(value.receipt().operationId());

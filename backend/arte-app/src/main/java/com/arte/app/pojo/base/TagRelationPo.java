@@ -1,8 +1,5 @@
 package com.arte.app.pojo.base;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 import com.arte.app.common.enums.TagTypeEnum;
 import lombok.Getter;
 import lombok.Setter;
@@ -24,7 +21,6 @@ import java.io.Serializable;
 @Setter
 @ToString
 @Accessors(chain = true)
-@TableName("arte_base_tag_relation")
 public class TagRelationPo implements Serializable {
 
     @Serial
@@ -32,7 +28,6 @@ public class TagRelationPo implements Serializable {
     /**
      * 主键
      */
-    @TableId(value = "id", type = IdType.AUTO)
     private Integer id;
 
     private TagTypeEnum tagType;

@@ -1,6 +1,5 @@
 package com.arte.app.common.enums;
 
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
@@ -21,7 +20,6 @@ public enum DwStatisticsEnum implements MyEnum<String> {
     SEMIANNUAL("semiannual", "每半年"),
     ANNUAL("annual", "每年");
 
-    @EnumValue
     private final String value;
     private final String description;
 

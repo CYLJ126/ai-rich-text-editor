@@ -1,6 +1,5 @@
 package com.arte.app.common.enums;
 
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import lombok.Getter;
 
 /**
@@ -13,7 +12,6 @@ import lombok.Getter;
 public enum DwRelationEnum {
     TARGET_WEEK("target_week", "目标与周 ID 的对应关系");
 
-    @EnumValue
     private final String value;
     private final String description;
 

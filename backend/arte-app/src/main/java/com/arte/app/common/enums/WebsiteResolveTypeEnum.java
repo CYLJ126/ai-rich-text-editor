@@ -1,6 +1,5 @@
 package com.arte.app.common.enums;
 
-import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.arte.core.enums.MyEnum;
 import lombok.Getter;
 
@@ -19,7 +18,6 @@ public enum WebsiteResolveTypeEnum implements MyEnum<String> {
     STRING("string", "解析 string 格式内容"),
     ESCAPE_STR("escape", "解析被转义的 string 格式内容");
 
-    @EnumValue
     private final String value;
     private final String description;
 

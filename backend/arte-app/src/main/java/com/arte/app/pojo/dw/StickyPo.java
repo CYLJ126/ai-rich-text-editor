@@ -1,8 +1,5 @@
 package com.arte.app.pojo.dw;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.arte.app.common.enums.DwStickyShowTypeEnum;
 import com.arte.app.pojo.BaseDto;
@@ -29,7 +26,6 @@ import java.time.LocalDate;
 @Setter
 @ToString(callSuper = true)
 @Accessors(chain = true)
-@TableName("arte_dw_sticky")
 public class StickyPo extends BaseDto implements Serializable {
 
     @Serial
@@ -38,7 +34,6 @@ public class StickyPo extends BaseDto implements Serializable {
     /**
      * 便笺id
      */
-    @TableId(value = "id", type = IdType.AUTO)
     private Integer id;
 
     /**

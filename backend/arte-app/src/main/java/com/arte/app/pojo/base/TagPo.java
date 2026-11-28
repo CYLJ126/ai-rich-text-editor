@@ -1,8 +1,5 @@
 package com.arte.app.pojo.base;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 import com.arte.app.pojo.BaseDto;
 import com.arte.core.enums.StatusEnum;
 import lombok.Getter;
@@ -24,7 +21,6 @@ import java.io.Serializable;
 @Getter
 @Setter
 @ToString
-@TableName("arte_base_tag")
 @Accessors(chain = true)
 public class TagPo extends BaseDto implements Serializable {
 
@@ -34,7 +30,6 @@ public class TagPo extends BaseDto implements Serializable {
     /**
      * 主键
      */
-    @TableId(value = "id", type = IdType.AUTO)
     private Integer id;
 
     /**

@@ -1,6 +1,5 @@
 package com.arte.app.pojo.rbac;
 
-import com.baomidou.mybatisplus.annotation.TableField;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.cache.CacheTypeInfo;
 import lombok.Data;
@@ -28,29 +27,23 @@ public class UserDto extends UserPo implements Serializable {
     /**
      * 角色信息
      */
-    @TableField(exist = false)
     private Collection<String> roles;
     /**
      * 部门信息
      */
-    @TableField(exist = false)
     private Collection<String> departments;
     /**
      * 所属组信息
      */
-    @TableField(exist = false)
     private Collection<String> groups;
     /**
      * 菜单信息
      */
-    @TableField(exist = false)
     private Collection<String> menus;
     /**
      * 权限信息
      */
-    @TableField(exist = false)
     private Collection<String> menuOperations;
 
-    @TableField(exist = false)
     private Boolean assigned;
 }

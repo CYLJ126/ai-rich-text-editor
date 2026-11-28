@@ -1,6 +1,5 @@
 package com.arte.app.pojo.rbac.theme;
 
-import com.baomidou.mybatisplus.annotation.TableField;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.experimental.Accessors;
@@ -24,6 +23,5 @@ public class UserThemeDto extends UserThemePo implements Serializable {
     /**
      * 主题颜色配置（JSON格式）
      */
-    @TableField(exist = false)
     private ThemeColorsDto themeColors;
 }

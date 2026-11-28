@@ -1,6 +1,5 @@
 package com.arte.app.pojo.rbac;
 
-import com.baomidou.mybatisplus.annotation.TableField;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.cache.CacheTypeInfo;
 import lombok.Data;
@@ -23,19 +22,15 @@ public class RoleDto extends RolePo implements Serializable {
     @Serial
     private static final long serialVersionUID = -493977304699225981L;
 
-    @TableField(exist = false)
     private Collection<String> userNames;
     /**
      * 菜单信息
      */
-    @TableField(exist = false)
     private Collection<String> menus;
     /**
      * 权限信息
      */
-    @TableField(exist = false)
     private Collection<String> menuOperations;
 
-    @TableField(exist = false)
     private Boolean assigned;
 }

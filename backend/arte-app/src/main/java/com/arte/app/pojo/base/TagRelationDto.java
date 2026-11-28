@@ -1,6 +1,5 @@
 package com.arte.app.pojo.base;
 
-import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
@@ -21,7 +20,6 @@ import java.io.Serializable;
 @Setter
 @ToString
 @Accessors(chain = true)
-@TableName("arte_base_tag_relation")
 public class TagRelationDto extends TagRelationPo implements Serializable {
 
     @Serial

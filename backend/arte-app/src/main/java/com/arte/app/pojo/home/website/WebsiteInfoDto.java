@@ -1,7 +1,6 @@
 package com.arte.app.pojo.home.website;
 
 import cn.hutool.core.text.CharSequenceUtil;
-import com.baomidou.mybatisplus.annotation.TableField;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.Setter;
@@ -37,13 +36,11 @@ public class WebsiteInfoDto extends WebsiteInfoPo implements Serializable {
     /**
      * 新闻标签名
      */
-    @TableField(exist = false)
     private String tagName;
 
     /**
      * <标题，链接>
      */
-    @TableField(exist = false)
     private List<NewsVo> newsList = new ArrayList<>();
 
     public void mapFields() {

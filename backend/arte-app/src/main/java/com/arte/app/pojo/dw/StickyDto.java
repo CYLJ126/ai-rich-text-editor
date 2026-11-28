@@ -1,6 +1,5 @@
 package com.arte.app.pojo.dw;
 
-import com.baomidou.mybatisplus.annotation.TableField;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
@@ -22,6 +21,5 @@ public class StickyDto extends StickyPo implements Serializable {
     @Serial
     private static final long serialVersionUID = 37035737851784152L;
 
-    @TableField(exist = false)
     private List<Integer> tags;
 }

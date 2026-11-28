@@ -1,7 +1,5 @@
 package com.arte.app.pojo.rbac;
 
-import com.baomidou.mybatisplus.annotation.TableField;
-import com.baomidou.mybatisplus.annotation.TableName;
 import com.arte.core.cache.CacheTypeEnum;
 import com.arte.core.cache.CacheTypeInfo;
 import lombok.Getter;
@@ -25,16 +23,13 @@ import java.util.List;
 @Setter
 @ToString
 @Accessors(chain = true)
-@TableName("arte_rbac_menu")
 @CacheTypeInfo(cacheType = CacheTypeEnum.MENU, cacheKeyType = String.class, cacheValueType = MenuDto.class)
 public class MenuDto extends MenuPo implements Serializable {
 
     @Serial
     private static final long serialVersionUID = 441634910466238629L;
 
-    @TableField(exist = false)
     List<MenuDto> children;
 
-    @TableField(exist = false)
     private Boolean assigned;
 }

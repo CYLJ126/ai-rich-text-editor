@@ -1,8 +1,5 @@
 package com.arte.app.pojo.rbac;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 import com.arte.app.pojo.BaseDto;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.enums.YesOrNoEnum;
@@ -24,7 +21,6 @@ import java.io.Serializable;
 @Setter
 @ToString
 @Accessors(chain = true)
-@TableName("arte_rbac_menu")
 public class MenuPo extends BaseDto implements Serializable {
 
     @Serial
@@ -32,7 +28,6 @@ public class MenuPo extends BaseDto implements Serializable {
     /**
      * ID
      */
-    @TableId(value = "id", type = IdType.AUTO)
     private Integer id;
 
     /**

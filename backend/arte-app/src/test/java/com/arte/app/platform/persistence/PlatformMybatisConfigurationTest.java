@@ -2,6 +2,7 @@ package com.arte.app.platform.persistence;
 
 import com.arte.app.config.MybatisPlusConfig;
 import com.arte.app.mapper.rbac.UserMapper;
+import com.arte.app.platform.persistence.entity.PlatformCommandFixtureRow;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxMapper;
 import com.arte.app.platform.persistence.mapper.PlatformTenantMapper;
 import com.arte.app.platform.persistence.mapper.PlatformWorkspacePolicyMapper;
@@ -193,7 +194,7 @@ class PlatformMybatisConfigurationTest {
             for (Class<?> entity : List.of(PlatformTenantDto.class, PlatformWorkspaceDto.class,
                     PlatformTenantMemberDto.class, PlatformWorkspaceMemberDto.class,
                     PlatformTenantPolicyDto.class, PlatformWorkspacePolicyDto.class,
-                    PlatformWorkspacePreferenceDto.class, PlatformCommandDto.class,
+                    PlatformWorkspacePreferenceDto.class, PlatformCommandFixtureRow.class,
                     PlatformOutboxDto.class, PlatformAuditSinkDto.class)) {
                 var table = TableInfoHelper.initTableInfo(new org.apache.ibatis.builder.MapperBuilderAssistant(
                         configuration, "schema-check"), entity);

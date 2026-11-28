@@ -1,8 +1,5 @@
 package com.arte.app.pojo.home.website;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
 import com.arte.app.common.enums.WebsiteResolveTypeEnum;
 import com.arte.core.enums.HttpRequestTypeEnum;
 import com.arte.core.enums.StatusEnum;
@@ -26,7 +23,6 @@ import java.io.Serializable;
 @Setter
 @ToString
 @Accessors(chain = true)
-@TableName("arte_home_website_info")
 public class WebsiteInfoPo implements Serializable {
 
     @Serial
@@ -34,7 +30,6 @@ public class WebsiteInfoPo implements Serializable {
     /**
      * ID
      */
-    @TableId(value = "id", type = IdType.AUTO)
     private Integer id;
 
     /**

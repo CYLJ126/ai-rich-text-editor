@@ -1,6 +1,5 @@
 package com.arte.app.pojo.rbac.theme;
 
-import com.baomidou.mybatisplus.annotation.TableName;
 import com.arte.app.pojo.BaseDto;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -18,7 +17,6 @@ import java.io.Serializable;
 @Data
 @EqualsAndHashCode(callSuper = false)
 @Accessors(chain = true)
-@TableName("arte_rbac_theme_config")
 public class ThemeConfigPo extends BaseDto implements Serializable {
     @Serial
     private static final long serialVersionUID = -4864080365509654293L;
