@@ -24,7 +24,7 @@ import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ai.serialization.CanonicalJson.key;
 
 /**
- * 思考保存独立提交，沿用与执行账本相同的调用、尝试行锁顺序。
+ * 思考事件测试的持久化夹具，按调用及尝试的行锁顺序提交快照。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/27 15:52 ✾

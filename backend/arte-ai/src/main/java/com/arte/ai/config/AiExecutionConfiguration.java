@@ -66,21 +66,6 @@ public class AiExecutionConfiguration {
         return new ToolObservationService(store, authorization, clock);
     }
 
-    @Bean(name = "aiThinkingScheduler", destroyMethod = "dispose")
-    @ConditionalOnBean(DataSource.class)
-    Scheduler thinkingScheduler() {
-        return Schedulers.newBoundedElastic(4, 128, "arte-ai-thinking");
-    }
-
-    @Bean
-    @ConditionalOnMissingBean(ThinkingSnapshotStore.class)
-    ThinkingSnapshotStore thinkingSnapshotStore(AiProperties properties, ListableBeanFactory beans,
-                                                ExecutionRecordCodec codec,
-                                                @Qualifier("aiThinkingScheduler") Scheduler scheduler) {
-        return new JdbcThinkingSnapshotStore(
-                beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler);
-    }
-
     @Bean("aiLiveTextNotifier")
     LiveTextNotifier liveTextNotifier() {
         return new LiveTextNotifier();
@@ -97,11 +82,12 @@ public class AiExecutionConfiguration {
                                     AiProperties admission, AiExecutionProperties execution, @Qualifier("aiClock") Clock clock,
                                     LiveTextNotifier liveText, ObjectProvider<ToolChatRunStore> runs,
                                     ObjectProvider<DispatchPreparationStore> preparations, AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
-                                    ThinkingSnapshotStore thinking, ObjectProvider<ProviderContinuationStore> continuations) {
+                                    ObjectProvider<ThinkingSnapshotStore> thinking, ObjectProvider<ProviderContinuationStore> continuations) {
         var legacy = attempts instanceof ExecutionAttemptStore.ReactiveDispatch ? null : executions.getObject();
         var dispatcher = new GenerationDispatcher(authorization, capabilities, bindings, published, policies, guard, legacy, events, outbox, snapshots, results,
                 budgets, gateway, admission, execution, clock, liveText).expiredExecutions(expired).executionLookups(lookups)
-                .executionAttempts(attempts).executionCompletions(completions).thinkingSnapshots(thinking);
+                .executionAttempts(attempts).executionCompletions(completions);
+        thinking.ifAvailable(dispatcher::thinkingSnapshots);
         var continuationStore = continuations.getIfAvailable();
         if (continuationStore != null) dispatcher.providerContinuations(continuationStore);
         var store = runs.getIfAvailable();
@@ -151,12 +137,14 @@ public class AiExecutionConfiguration {
                                  @Qualifier("aiClock") Clock clock, InvocationBudgetStatusResolver budgetStatus, LiveTextNotifier liveText,
                                  ObjectProvider<ConversationContentVisibility> visibility,
                                  ExecutionReadStore reads,
-                                 ThinkingSnapshotStore thinking,
+                                 ObjectProvider<ThinkingSnapshotStore> thinking,
                                  ObjectProvider<AssistantContextAccess> assistants, ConversationStateStore conversations,
                                  ObjectProvider<ToolChatRunStore> runs) {
-        return new DefaultExecutionEventService(authorization, lookups, events, results, notifier, clock,
+        var service = new DefaultExecutionEventService(authorization, lookups, events, results, notifier, clock,
                 budgetStatus, liveText, visibility.getIfAvailable(), reads, snapshots)
-                .thinkingSnapshots(thinking, assistants.getIfAvailable(), conversations).thinkingRuns(runs.getIfAvailable());
+                .thinkingRuns(runs.getIfAvailable());
+        thinking.ifAvailable(store -> service.thinkingSnapshots(store, assistants.getIfAvailable(), conversations));
+        return service;
     }
 
     @Bean(name = "aiWorkerScheduler", destroyMethod = "dispose")
