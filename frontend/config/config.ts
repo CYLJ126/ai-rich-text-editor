@@ -105,7 +105,7 @@ export default defineConfig({
   // routes,
   // 只为这些目录注册页面入口，排除内部组件和测试文件。
   conventionRoutes: {
-    exclude: [/^AI\/(?:ChatNew|Tools|Models|Connections|ModelPlans|ModelSharing)\/(?!index\.tsx$)/, /^Workspace\/Policies\/(?!index\.tsx$)/, /^Environment\/(?!index\.tsx$|(?:Tenants|Workspaces|Models|Tools)\/index\.tsx$)/, /^Writing\/BasicWriting\/(?!index\.tsx$)/],
+    exclude: [/^AI\/(?:Chat|Tools|Models|Connections|ModelPlans|ModelSharing)\/(?!index\.tsx$)/, /^Workspace\/Policies\/(?!index\.tsx$)/, /^Environment\/(?!index\.tsx$|(?:Tenants|Workspaces|Models|Tools)\/index\.tsx$)/, /^Writing\/BasicWriting\/(?!index\.tsx$)/],
   },
   /**
    * @name theme 主题的配置

@@ -10,9 +10,9 @@ SELECT menu.id,
 FROM arte_rbac_menu menu
          LEFT JOIN arte_rbac_menu parent ON parent.id = menu.father_id
 WHERE menu.menu_code IN ('Environment', 'EnvironmentTenants', 'EnvironmentWorkspaces', 'EnvironmentModels',
-                         'EnvironmentTools', 'aiModels', 'ChatNew')
+                         'EnvironmentTools', 'aiModels', 'Chat')
    OR menu.menu_url IN ('/Environment', '/Environment/Tenants', '/Environment/Workspaces',
-                        '/Environment/Models', '/Environment/Tools', '/AI/Models', '/AI/ChatNew',
+                        '/Environment/Models', '/Environment/Tools', '/AI/Models', '/AI/Chat',
                         '/Workspace/Policies', '/AI/ModelSharing', '/AI/Connections', '/AI/ModelPlans', '/AI/Tools')
 ORDER BY menu.menu_url, menu.menu_code, menu.id;
 
@@ -27,7 +27,7 @@ SELECT DISTINCT source, binding_type, target
 FROM arte_rbac_relation
 WHERE (binding_type IN ('role_to_menu', 'user_to_menu')
     AND target IN ('Environment', 'EnvironmentTenants', 'EnvironmentWorkspaces', 'EnvironmentModels',
-                   'EnvironmentTools', 'aiModels', 'ChatNew'))
+                   'EnvironmentTools', 'aiModels', 'Chat'))
    OR (binding_type IN ('role_to_operation', 'user_to_operation')
     AND target IN ('EnvironmentTenants:create', 'EnvironmentTenants:update'))
 ORDER BY binding_type, source, target;

@@ -9,7 +9,7 @@ import WorkspaceAiPreparation from '@/features/workspace/WorkspaceAiPreparation'
 import {getWorkspace, workspaceScopeSchema, type WorkspaceView} from '@/services/platform/workspace';
 import '@/features/aitool/tools.css';
 
-/** 与 ChatNew 共用真实工作空间及按需 AI 准备入口；不自动发布工具或执行调用。 */
+/** 与 Chat 共用真实工作空间及按需 AI 准备入口；不自动发布工具或执行调用。 */
 export default function ToolsPage() {
   const {initialState} = useModel('@@initialState');
   const userId = String(

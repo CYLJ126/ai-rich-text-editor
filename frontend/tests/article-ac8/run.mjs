@@ -184,7 +184,7 @@ try {
   await tab('会话列表');
   await until('关联会话待确认', () => has('发送待确认'));
   await byLabel('配置会话：关联验收会话');
-  await until('同会话配置', () => has('在 ChatNew 打开'));
+  await until('同会话配置', () => has('在 AI 聊天中打开'));
   await tab('会话列表');
   await byLabel('打开会话：关联验收会话');
   const hasArticleComposer = () => evaluate(`!!document.querySelector('.article-ai-sidebar textarea[aria-label="输入问题"]')?.getClientRects().length`);
@@ -273,8 +273,8 @@ try {
   checks.push('article-deep-link-restores-authorized-conversation');
   await call('Emulation.setDeviceMetricsOverride', {width: 1365, height: 900, deviceScaleFactor: 1, mobile: false});
   await tab('会话配置');
-  await click('在ChatNew打开');
-  await until('实际 ChatNew 显示来源', () => has('返回文章'));
+  await click('在AI聊天中打开');
+  await until('实际 Chat 显示来源', () => has('返回文章'));
   assert.equal(await evaluate(`(() => {
     const toolbar = document.querySelector('[aria-label="聊天操作"]');
     const back = toolbar?.querySelector('button[title="关联验收会话"]')?.getBoundingClientRect();
@@ -290,12 +290,12 @@ try {
   })()`));
   await byLabel('展开聊天操作');
   checks.push('article-return-aligned-at-end-of-chat-toolbar', 'article-return-collapses-with-chat-toolbar');
-  await until('无前端开关时 ChatNew 按后端能力启用共享输入区', () => evaluate(
+  await until('无前端开关时 Chat 按后端能力启用共享输入区', () => evaluate(
     `['助手使用方式', '工具使用方式'].every(label => document.querySelector('[aria-label="' + label + '"]'))`));
   await click('返回文章·关联验收会话');
   await until('返回文章直接恢复原会话', hasArticleComposer);
   assert.equal(state.aiSubmits, 0);
-  checks.push('same-conversation-round-trip-through-chatnew');
+  checks.push('same-conversation-round-trip-through-chat');
   state.mode = 'legacy';
   await navigate(url + '/?articleId=article-r1-demo&aiConversation=linked');
   await until('新链接在关闭时保留提示', () => has('文章工作台未启用'));
@@ -321,7 +321,7 @@ try {
     save(localStorage, 'configuration', 'conversation-r1');
     save(sessionStorage, 'article-sidebar-chat-config', 'article-r1-demo');
   })()`);
-  const chatUrl = url + '/AI/ChatNew?articleConversation=conversation-r1&tenantId=tenant-r1&workspaceId=workspace-shared';
+  const chatUrl = url + '/AI/Chat?articleConversation=conversation-r1&tenantId=tenant-r1&workspaceId=workspace-shared';
   const thinkingButton = (label, action = 'click') => until(label, () => evaluate(`(() => {
     const button = document.querySelector('button[aria-label=' + CSS.escape(${JSON.stringify(label)}) + ']');
     if (!button?.getClientRects().length || button.disabled) return false;
@@ -411,7 +411,7 @@ try {
   await navigate(chatUrl);
   const runThought = text => evaluate(`document.querySelector('.ai-tool-chat .ai-thinking')?.innerText.includes(${JSON.stringify(text)}) ?? false`);
   const runExpanded = () => evaluate(`document.querySelector('.ai-tool-chat .ai-thinking-toggle')?.getAttribute('aria-expanded')`);
-  await until('ChatNew 无思考片段时显示等待', () => runThought('正在等待模型输出'));
+  await until('Chat 无思考片段时显示等待', () => runThought('正在等待模型输出'));
   state.runThinkingStage = 1;
   await until('Run 思考断线补读', async () => state.runThinkingDropped && state.runThinkingReads > 0 && await runThought('第一轮工具前的思考。'));
   state.runThinkingStage = 2;
@@ -420,7 +420,7 @@ try {
   await until('Run 第二轮与正文预览并存', async () => await runThought('第二轮生成前的思考。') && await has('工具 Run 正文预览。'));
   state.runThinkingStage = 4;
   await until('Run 终态自动折叠', async () => await runExpanded() === 'false' && await has('工具 Run 最终正文。'));
-  checks.push('chatnew-run-thinking-reconnect-approval-terminal');
+  checks.push('chat-run-thinking-reconnect-approval-terminal');
 
   await call('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
   await navigate(url + '/?articleId=article-r1-demo&aiConversation=conversation-r1');
@@ -439,7 +439,7 @@ try {
   assert.deepEqual(pageErrors, []);
   checks.push('article-run-thinking-390px-history-and-revocation');
   const report = {
-    scope: 'Chrome / production ArticleWritingEntry, ArticleWritingPage, Tiptap and ChatNew / synthetic HTTP',
+    scope: 'Chrome / production ArticleWritingEntry, ArticleWritingPage, Tiptap and Chat / synthetic HTTP',
     revision: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),
     recordedAt: new Date().toISOString(), status: 'PASS', checks, viewport, counters: state, pageErrors
   };

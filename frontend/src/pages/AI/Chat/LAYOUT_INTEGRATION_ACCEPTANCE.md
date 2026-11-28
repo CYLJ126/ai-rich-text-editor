@@ -1,6 +1,6 @@
 # 会话列表第三阶段：布局、联调与性能记录
 
-日期：2026-10-15。页面：`/AI/ChatNew`。当前结论：布局代码、真实目录操作和分层性能基线已验证；供应商成功回复与生产容量认证未通过／未完成，不能把本记录视为全链路上线通过证明。
+日期：2026-10-15。页面：`/AI/Chat`。当前结论：布局代码、真实目录操作和分层性能基线已验证；供应商成功回复与生产容量认证未通过／未完成，不能把本记录视为全链路上线通过证明。
 
 ## 交付范围
 
@@ -26,19 +26,19 @@ scroll 不得触发续页。最终列表拥有独立且有界的滚动高度。
 
 ```sh
 cd frontend
-npm test -- src/features/ainew src/pages/AI/ChatNew src/pages/AI/Chat src/features/workspace src/services/arte-ai
+npm test -- src/features/ai src/pages/AI/Chat src/features/workspace src/services/arte-ai
 npm run tsc
 npm run build
 ```
 
-回归21个文件、343项通过。新增测试覆盖容器断点、宽度限制、折叠恢复、分隔条展开互斥、单区域切换保留同一DOM与草稿、隐藏区域焦点处理、共享空间目录、切换失败可见反馈、隐藏列表不续页。既有编辑／100条窗口／旧联调页／权限和恢复用例继续通过。
+回归 21 个文件、343 项通过。测试覆盖容器断点、宽度限制、折叠恢复、分隔条展开互斥、单区域切换时的 DOM 与草稿、隐藏区域焦点、共享空间目录、切换失败反馈及隐藏列表分页。编辑、100 条窗口、权限和恢复用例通过。
 
 全量 TypeScript 保留106项既有诊断，本次改动文件无新增诊断；不能把全量检查描述为通过。Umi生产构建通过。新增布局文件定向 Biome
 lint无警告；包含公共WorkspacePicker的检查保留其4项既有非空断言警告，未扩大修改范围。
 
 ## 真实服务联调
 
-环境为用户启动的 `http://localhost:8080/AI/ChatNew` 与 IDEA
+环境为用户启动的本机聊天页面与 IDEA
 中的12636后端，账号zhangsc、空间2，使用真实MySQL及服务端授权。8000是已有Docker前端，未用作本次真实验收；临时8137服务已关闭。没有改写用户的数据库连接配置或执行迁移。
 
 | 项目         | 观察结果                                                                                                                                    |
@@ -103,7 +103,7 @@ lint无警告；包含公共WorkspacePicker的检查保留其4项既有非空断
 在左右栏收起时显示对应边缘的半圆悬浮按钮，展开后隐藏。按钮使用 DynamicIcon 的
 MessageOutlined／SettingOutlined，带提示与键盘焦点；展开沿用同一布局状态和宽度恢复逻辑。后续移除顶部导航后的焦点规则见本文末节。
 
-定向回归 `npm test -- src/features/ainew/ChatWorkspaceLayout.test.tsx src/pages/AI/ChatNew`
+定向回归 `npm test -- src/features/ai/ChatWorkspaceLayout.test.tsx src/pages/AI/Chat`
 共3个文件、35项通过，覆盖按钮显隐、420／360px栏宽恢复、草稿和DOM保留、焦点处理。组件定向lint通过，全量TypeScript仍为相同的106项既有诊断，无新增诊断。
 
 浏览器使用前述模拟接口隔离环境：1200px容器中左右按钮均为28×56px，贴对应边缘且垂直居中；点击展开后隐藏。300px单区域模式通过右侧按钮按Enter打开设置，列表隐藏，消息草稿仍保留。整个收起／展开及容器切换期间，
@@ -114,7 +114,7 @@ MessageOutlined／SettingOutlined，带提示与键盘焦点；展开沿用同�
 ## 2026-10-15 刷新按钮位置调整
 
 刷新入口移至左栏顶部，顺序为工作空间、刷新、新建、临时、分组、收起；原页面工具区入口移除。使用与相邻工具一致的图标按钮，保留提示和加载状态，仍调用原
-`refreshFirst`。ChatNew相关2个文件、27项测试通过。模拟浏览器点击后目录窗口读取从1次增加到2次；300px容器中顶部宽度和scrollWidth均为276px，无横向溢出，页面仅有1个刷新会话列表按钮。
+`refreshFirst`。Chat相关2个文件、27项测试通过。模拟浏览器点击后目录窗口读取从1次增加到2次；300px容器中顶部宽度和scrollWidth均为276px，无横向溢出，页面仅有1个刷新会话列表按钮。
 
 ![刷新位于工作空间与新建之间（模拟接口验收）](../../../../../docs/public/assets/captures/ai-chat/sidebar-refresh-position-20261015.jpg)
 
@@ -131,7 +131,7 @@ MessageOutlined／SettingOutlined，带提示与键盘焦点；展开沿用同�
 将页面顶部的“连接已有 AI 工作空间”“平台 AI 配置”移入左栏工作空间下拉，按“管理工作空间、连接已有 AI 工作空间、平台 AI
 配置”排列。原连接Modal、平台配置Drawer及授权／未确认操作保护保持原逻辑。空间未就绪、左栏尚未挂载时，准备区域提供同一菜单，避免固定授权连接入口不可达。
 
-ChatNew相关2个测试文件、27项通过；快捷选择及目录顶部组件定向lint通过。模拟浏览器确认菜单顺序、页面顶部按钮移除，两项分别可打开原连接弹窗和平台配置界面，未提交连接或配置写入。
+Chat相关2个测试文件、27项通过；快捷选择及目录顶部组件定向lint通过。模拟浏览器确认菜单顺序、页面顶部按钮移除，两项分别可打开原连接弹窗和平台配置界面，未提交连接或配置写入。
 
 ![工作空间下拉中的连接与平台配置入口（模拟接口验收）](../../../../../docs/public/assets/captures/ai-chat/sidebar-workspace-menu-20261015.jpg)
 
@@ -142,7 +142,7 @@ ChatNew相关2个测试文件、27项通过；快捷选择及目录顶部组件�
 
 模拟浏览器确认页面与Splitter顶部均为33px（其上为隔离验收工具），没有遗留顶部栏占位，并从下拉“管理工作空间”成功打开右侧工作空间Tab。
 
-ChatNew相关2个测试文件、27项通过；既有草稿保留用例改从空间快捷入口进入管理，真实下拉联调用例继续通过。
+Chat相关2个测试文件、27项通过；既有草稿保留用例改从空间快捷入口进入管理，真实下拉联调用例继续通过。
 
 ![移除页面顶部标题工具栏（模拟接口验收）](../../../../../docs/public/assets/captures/ai-chat/sidebar-no-page-header-20261015.jpg)
 
@@ -151,7 +151,7 @@ ChatNew相关2个测试文件、27项通过；既有草稿保留用例改从空�
 页面使用 `useComponentHeight`
 ，通过页面和父容器的ResizeObserver及窗口resize测量实际顶部位置，剩余高度填至视口底部；隐藏缓存页不采用零坐标。移除旧的100／80px固定扣减和540／460px最小高度，清除三栏外框及圆角，保留内部区域分隔和控件边框。
 
-ChatNew相关2个测试文件、27项通过。模拟浏览器实测：720px视口时页面top=33、height=687、bottom=720；500px视口时height=467、bottom=500；375×420px窄窗口时工具区换行使页面top=50，bottom=420。以上document.scrollHeight均等于视口高度，没有整页纵向溢出；外层border和radius均为0px，消息草稿在尺寸变化后保持。临时视口设置已恢复，未登录真实服务。
+Chat相关2个测试文件、27项通过。模拟浏览器实测：720px视口时页面top=33、height=687、bottom=720；500px视口时height=467、bottom=500；375×420px窄窗口时工具区换行使页面top=50，bottom=420。以上document.scrollHeight均等于视口高度，没有整页纵向溢出；外层border和radius均为0px，消息草稿在尺寸变化后保持。临时视口设置已恢复，未登录真实服务。
 
 ![无外框、自适应至页面底部（模拟接口验收）](../../../../../docs/public/assets/captures/ai-chat/sidebar-adaptive-height-20261015.jpg)
 
@@ -165,7 +165,7 @@ ChatNew相关2个测试文件、27项通过。模拟浏览器实测：720px视�
 定向验证：
 
 -
-`npm test -- src/features/ainew/useConversationDirectory.test.tsx src/features/ainew/ConversationDirectoryList.test.tsx src/pages/AI/ChatNew src/services/arte-ai`
+`npm test -- src/features/ai/useConversationDirectory.test.tsx src/features/ai/ConversationDirectoryList.test.tsx src/pages/AI/Chat src/services/arte-ai`
 ：9 个文件、136 项通过。覆盖上海午夜前点击、超时后跨午夜重新挂载恢复、下一次新创建使用新日期、编辑保存等待跨午夜和旧无日期请求恢复。
 -
 `mvn -o -f backend/pom.xml -pl arte-ai -am -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 -Dtest=ConversationHttpIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false test`
@@ -185,7 +185,7 @@ ChatNew相关2个测试文件、27项通过。模拟浏览器实测：720px视�
 
 ## 2026-11-10 布局基线修复与验收
 
-本批限定 ChatNew 已确认的布局缺口、相关聊天回归及类型基线核对。保留原有工作区改动，不执行业务数据库操作、授权调整或部署。ER-6
+本批限定 Chat 已确认的布局缺口、相关聊天回归及类型基线核对。保留原有工作区改动，不执行业务数据库操作、授权调整或部署。ER-6
 的五人试用及目标环境验收仍按原记录待完成。
 
 ### 修复内容
@@ -209,7 +209,7 @@ CSS；内部以简单输入框验证尺寸、焦点和草稿，不装载整站�
 | ER-6 Chrome 回归 | 三类终态事实各 10 次，30／30 通过；终态至可发送 P95 113.2ms；无 SSE 的兜底 10055.2ms                                                         | [本轮恢复样本](../../../../tests/layout-baseline/acceptance/2026-11-10/recovery.json)                                                                                                                                                                                                                                                          |
 | TypeScript       | **全仓仍未通过**，107 项诊断；按文件和错误内容与 ER-6 留存日志比较，无新增／消除，本批文件无诊断                                             | [规范化诊断及对比](../../../../tests/layout-baseline/acceptance/2026-11-10/typecheck.json)                                                                                                                                                                                                                                                     |
 | Biome 定向 lint  | 通过，原布局测试保留 10 条非空断言警告；新增浏览器入口无警告                                                                                 | 下面命令可复验                                                                                                                                                                                                                                                                                                                                 |
-| 生产构建         | 沙箱外执行 `npm run build`，退出码 0，耗时 10.8 秒；ChatNew 及其他路由产物生成成功                                                           | [构建日志](../../../../tests/layout-baseline/acceptance/2026-11-10/build.txt)                                                                                                                                                                                                                                                                  |
+| 生产构建         | 沙箱外执行 `npm run build`，退出码 0，耗时 10.8 秒；聊天页及其他路由产物生成成功                                                           | [构建日志](../../../../tests/layout-baseline/acceptance/2026-11-10/build.txt)                                                                                                                                                                                                                                                                  |
 
 类型诊断清单是本次现状记录，不是新增诊断的豁免规则。测试日志仍包含 React `act`
 提示，本轮没有通过过滤提示、延长超时或放宽断言取得通过。首次布局浏览器尝试被沙箱禁止监听本机端口；允许本机监听后成功，模拟服务仅绑定
@@ -223,12 +223,12 @@ CSS；内部以简单输入框验证尺寸、焦点和草稿，不装载整站�
 在 `frontend` 执行：
 
 ```bash
-npm test -- src/features/ainew/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
-npm test -- src/services/arte-ai src/services/platform/budgetAccount.test.ts src/features/ainew src/pages/AI/ChatNew src/pages/AI/Chat/chatSession.test.tsx src/pages/AI/Chat/reconciliation.test.tsx src/pages/AI/Chat/configurationSelection.test.tsx --maxWorkers=2 --reporter=dot
+npm test -- src/features/ai/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
+npm test -- src/services/arte-ai src/services/platform/budgetAccount.test.ts src/features/ai src/features/ai/recovery.test.tsx src/pages/AI/Chat/configurationSelection.test.tsx --maxWorkers=2 --reporter=dot
 node tests/layout-baseline/run.mjs
 node tests/er6/run.mjs
 npm run tsc
-./node_modules/.bin/biome lint src/features/ainew/useChatLayout.ts src/features/ainew/ChatWorkspaceLayout.tsx src/features/ainew/ChatWorkspaceLayout.test.tsx tests/layout-baseline/browser.tsx tests/layout-baseline/run.mjs
+./node_modules/.bin/biome lint src/features/ai/useChatLayout.ts src/features/ai/ChatWorkspaceLayout.tsx src/features/ai/ChatWorkspaceLayout.test.tsx tests/layout-baseline/browser.tsx tests/layout-baseline/run.mjs
 npm run build
 ```
 

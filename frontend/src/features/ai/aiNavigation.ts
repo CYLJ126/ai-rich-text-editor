@@ -137,7 +137,7 @@ export function useChatReturn(userId: string, current: WorkspaceScope | undefine
       }
       const target = source ?? latest.current;
       if (!target) {
-        history.push('/AI/ChatNew');
+        history.push('/AI/Chat');
         return;
       }
       request.current?.abort();
@@ -150,7 +150,7 @@ export function useChatReturn(userId: string, current: WorkspaceScope | undefine
         if (!sameScope(body.data.scope, target) || !sameScope(latest.current, target))
           throw new Error('聊天空间已变化');
         navigation.request(() => {
-          if (!controller.signal.aborted && sameScope(latest.current, target)) history.push('/AI/ChatNew');
+          if (!controller.signal.aborted && sameScope(latest.current, target)) history.push('/AI/Chat');
         });
       }).catch(() => {
         if (!controller.signal.aborted) setError('原聊天空间不可读取或已变化，请重新确认当前使用空间。');

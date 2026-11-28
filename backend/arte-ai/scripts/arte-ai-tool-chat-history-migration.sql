@@ -1,5 +1,5 @@
 -- S4-03：已有 S4-02 库停写、备份后显式执行；新装完整基线已包含，不重复执行。
--- Turn 新写 schemaVersion=2；读取兼容 v1。所有新 AI 节点协调升级后再恢复写入，不混跑旧节点。
+-- 会话轮次快照以 schemaVersion=2 写入，保存由会话历史读取的类型化候选。
 alter table arte_ai_conversation
     add column active_kind varchar(32) not null default 'INVOCATION' comment '活动根类型；active_invocation 为该类型根 ID 的摘要';
 

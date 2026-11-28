@@ -525,7 +525,7 @@ S1～S3
 本机真实依赖联合验收均有记录；生产身份链和正式灰度尚未执行。消息权威存储及原业务事务保持原边界。
 
 S4 的输入／IME、独立结果组件、100 行窗口、Popover、双入口准备后切换、真实候选／messageId
-锚点及独立历史浏览已实现；普通详情读取补接既有归档读接口，防止下方入口绕过资格。代码、浏览器截图及复验见[第四阶段验收](frontend/src/pages/AI/ChatNew/CONVERSATION_SEARCH_S4_ACCEPTANCE.md)
+锚点及独立历史浏览已实现；普通详情读取补接既有归档读接口，防止下方入口绕过资格。代码、浏览器截图及复验见[第四阶段验收](frontend/src/pages/AI/Chat/CONVERSATION_SEARCH_S4_ACCEPTANCE.md)
 。此阶段未开放部署查询或执行迁移；搜索相关性、新鲜度、真实
 HTTP／浏览器联调和回退的本机实测见[第五阶段验收](backend/arte-ai/CONVERSATION_SEARCH_S5_ACCEPTANCE.md)；不得将本机指标外推为生产承诺。
 

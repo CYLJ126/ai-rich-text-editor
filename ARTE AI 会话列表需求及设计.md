@@ -9,7 +9,7 @@
 > 搜索增量：需求已启动，详细方案为[会话搜索设计](ARTE%20AI%20会话搜索需求及设计.md) V0.11，双入口、按消息展示、IK、groupIds
 > 空值及归档排除规则已确认；新增归档可取消及内部接口／默认空查询实现约定；S1～S5
 > 已编码并完成阶段验证；页面已接入双入口，后端查询仍默认关闭，未部署；其余数值以专项标注为准。
-> 对象：`/AI/ChatNew` 会话栏及关联的三栏布局、右栏工作空间／会话设置，以及文章入口复用的会话视图。
+> 对象：`/AI/Chat` 会话栏及关联的三栏布局、右栏工作空间／会话设置，以及文章入口复用的会话视图。
 
 ## 1. 文档职责与依据
 
@@ -66,8 +66,8 @@ ES 主存储。
 
 | 当前能力         | 证据与限制                                                                                           | 本批影响                                                                                           |
 |------------------|------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
-| 新页布局         | ChatNew 已有 Splitter，左约 260px、右约 320px，读取浏览器布局偏好，窄屏用 Drawer                     | 改为默认展开的三栏，宽度与收起状态不再由旧偏好覆盖初始要求；去除本批侧栏抽屉；窄屏自动收起右侧边栏 |
-| 共享布局         | ChatNew 的受控水平 Splitter、onResize／onCollapse、折叠前宽度引用及右侧辅助栏                        | 复用 AI 组件、状态及公开服务                                                                    |
+| 聊天布局         | 聊天页使用 Splitter 管理侧栏宽度及收起状态                                                            | 宽屏默认展开三栏，窄屏按容器宽度收起右侧栏                                      |
+| 共享布局         | Chat 的受控水平 Splitter、onResize／onCollapse、折叠前宽度引用及右侧辅助栏                        | 复用 AI 组件、状态及公开服务                                                                    |
 | DynamicIcon      | 项目实际组件为 `MyDynamicIcon`，由 `components/DynamicIcon` 导出；支持 iconName、size、color、withBg | 可别名为 DynamicIcon 使用，不新造一套图标组件                                                      |
 | 公共工作空间     | WorkspacePicker 目前把目录／设置包在 Drawer；底层共享 hook、scope 与切换保护已有                     | 复用底层逻辑，拆分紧凑选择入口与右侧 Tab 内容，不能把 Drawer 原样嵌入 Tab                          |
 | 创建／详情／历史 | 新 HTTP 已交付，创建有幂等与恢复机制                                                                 | 复用，创建标题固定为本次日期名                                                                     |
@@ -100,7 +100,7 @@ ES 主存储。
 页面移除三栏外层边框和圆角，使用 `useComponentHeight`，以页面实际顶部位置作为扣减高度，填满至视口底部；窗口尺寸或上方布局变化时重新测量。不再固定扣减
 100／80px，也不使用 540／460px 最小高度撑出整页滚动；各栏内容在自身区域内滚动。
 
-使用水平 Splitter 及三个 Panel，沿用[聊天页](frontend/src/pages/AI/ChatNew/index.tsx)的受控尺寸、onResize／onCollapse
+使用水平 Splitter 及三个 Panel，沿用[聊天页](frontend/src/pages/AI/Chat/index.tsx)的受控尺寸、onResize／onCollapse
 与展开机制，状态和数据由 AI 组件及公开服务提供。宽度基准 W 为 Splitter
 实际可用容器宽度，而非物理屏幕或含全局导航栏的浏览器总宽度；计算时扣除分割条等占用。下表优先决定初次可见区域，第
 3.5 节“右栏默认展开”仅适用于空间足够的并排模式。
@@ -261,7 +261,7 @@ S1 已完成契约、默认归档端口、ES／Redis 配置及查询原型：44 
 已补独立进度表迁移、后台扫描／校准与代际维护，见[第二阶段记录](backend/arte-ai/CONVERSATION_SEARCH_S2_ACCEPTANCE.md)。S3 已完成
 Redis 会话、搜索 HTTP、双向游标及目标附近轮次接口，见[第三阶段记录](backend/arte-ai/CONVERSATION_SEARCH_S3_ACCEPTANCE.md)
 ；不依赖同步追平。当前业务库仍未执行迁移或回填，搜索默认关闭，未创建正式索引；S4
-页面与浏览器隔离验证见[第四阶段记录](frontend/src/pages/AI/ChatNew/CONVERSATION_SEARCH_S4_ACCEPTANCE.md)。
+页面与浏览器隔离验证见[第四阶段记录](frontend/src/pages/AI/Chat/CONVERSATION_SEARCH_S4_ACCEPTANCE.md)。
 
 ### 4.3 真实置顶与普通列表（CL07、CL08）
 
@@ -550,7 +550,7 @@ ID，仅去重，不由分页偷偷重排现有置顶；其他设备变化在明
 | S5：联合验收         | 视觉、Splitter／Tabs、真实持久化、命名及置顶集成、既有聊天回归                        | 搜索仅展示验收，不宣称完成检索或 ES 接入                                         |
 
 第一阶段后端和第二阶段 S3／S4 前端列表已完成代码及隔离验证。S1 中 Splitter／Tabs 等布局、真实数据库迁移和 S5
-页面联合验收仍待实施。第二阶段范围与证据见[列表验收记录](frontend/src/pages/AI/ChatNew/CONVERSATION_DIRECTORY_ACCEPTANCE.md)
+页面联合验收仍待实施。第二阶段范围与证据见[列表验收记录](frontend/src/pages/AI/Chat/CONVERSATION_DIRECTORY_ACCEPTANCE.md)
 ，不将模拟接口或隔离 H2 测试当作生产部署完成。
 
 ### 7.2 专项验收标准（按阶段记录证据，不表示所有项均已完成）
@@ -607,10 +607,10 @@ HTTP／浏览器证据见[第五阶段记录](backend/arte-ai/CONVERSATION_SEARC
 ## 9. 资源与变更记录
 
 - 总体及平台设计：[聊天界面总文档](ARTE%20AI%20聊天界面需求及设计.md)、[顶层设计](ARTE%20顶层需求及设计.md)。
-- 现有新页：[index.tsx](frontend/src/pages/AI/ChatNew/index.tsx)、[style.css](frontend/src/pages/AI/ChatNew/style.css)。
+- 聊天页：[index.tsx](frontend/src/pages/AI/Chat/index.tsx)、[style.css](frontend/src/pages/AI/Chat/style.css)。
 -
 
-布局实现：[ChatNew/index.tsx](frontend/src/pages/AI/ChatNew/index.tsx)、[RightSidebar](frontend/src/components/RightSidebar/index.tsx)
+布局实现：[Chat/index.tsx](frontend/src/pages/AI/Chat/index.tsx)、[RightSidebar](frontend/src/components/RightSidebar/index.tsx)
 ，只复用布局／通用组件，不能复用旧接口。
 -
 图标组件：[MyDynamicIcon.tsx](frontend/src/components/DynamicIcon/MyDynamicIcon.tsx)、[iconMap.ts](frontend/src/components/DynamicIcon/iconMap.ts)。
@@ -648,7 +648,7 @@ V1.15，仅修改文档。
 2026-10-15 V1.8：完成第二阶段前端列表：名称编辑及原回执恢复、100 条窗口与锚点、限定刷新、返回数据库第 1 页；接入默认命名和真实置顶。
 20 文件 331 项回归通过，Umi 构建通过，浏览器模拟接口验证编辑／超时确认／100 条 DOM 和 Home 回第一页；全量 tsc 的 106
 项已有错误未增加。
-未执行真实数据库迁移或后端联调；第三阶段布局仍待实施。详见[前端验收记录](frontend/src/pages/AI/ChatNew/CONVERSATION_DIRECTORY_ACCEPTANCE.md)
+未执行真实数据库迁移或后端联调；第三阶段布局仍待实施。详见[前端验收记录](frontend/src/pages/AI/Chat/CONVERSATION_DIRECTORY_ACCEPTANCE.md)
 。同步总文档 V1.18。
 
 2026-10-15
@@ -656,7 +656,7 @@ V1.9：完成第三阶段Splitter、右侧Tabs、实际容器断点和顶部工�
 
 供应商真实调用超时进入UNKNOWN，不计为成功回复；真实大体量HTTP矩阵、长期堆快照和真实置顶名额竞争仍待复验。当时记录的 Avatar
 配色差异已在 V1.10
-按用户确认收敛为置顶橙色／普通绿色规则。具体数据、复验脚本、截图与限制见[第三阶段验收记录](frontend/src/pages/AI/ChatNew/LAYOUT_INTEGRATION_ACCEPTANCE.md)
+按用户确认收敛为置顶橙色／普通绿色规则。具体数据、复验脚本、截图与限制见[第三阶段验收记录](frontend/src/pages/AI/Chat/LAYOUT_INTEGRATION_ACCEPTANCE.md)
 。同步总文档V1.19。
 
 2026-10-15 V1.10：按用户确认对齐现有展示：标题与摘要相同仍独立展示；Avatar 背景置顶橙色、普通绿色，两区继续共用行组件及交互。新建请求新增可选
@@ -692,7 +692,7 @@ ES／Redis 验证完成。后续查询／扫描／页面未开放，无 MySQL �
 质量验收待完成，未执行业务库迁移或部署，见[第三阶段交付记录](backend/arte-ai/CONVERSATION_SEARCH_S3_ACCEPTANCE.md)。
 
 2026-10-16 V1.20：同步搜索专项 V0.10；S4 独立结果、输入／预览／有界分页、双入口、真实临时目录行和消息锚点已接入。159 项前端回归、43
-项后端回归及宽／窄屏浏览器隔离验证见[第四阶段验收](frontend/src/pages/AI/ChatNew/CONVERSATION_SEARCH_S4_ACCEPTANCE.md)
+项后端回归及宽／窄屏浏览器隔离验证见[第四阶段验收](frontend/src/pages/AI/Chat/CONVERSATION_SEARCH_S4_ACCEPTANCE.md)
 。后端搜索仍默认关闭，未部署或执行业务迁移；S5 真实联调及质量验收待完成。
 
 2026-10-16 V1.21：同步搜索专项 V0.11 与 S5 本机真实依赖验收，修正搜索规则至 v2
@@ -702,5 +702,5 @@ ES／Redis 验证完成。后续查询／扫描／页面未开放，无 MySQL �
 
 2026-11-10：完成上述断点实现、窄屏提示与布局回归同步，并修复小于 0.5px 的宽度变化跨断点时未切换模式的问题。AC19
 的本轮隔离真实组件、Chrome
-尺寸与拖动证据见[布局基线修复与验收](frontend/src/pages/AI/ChatNew/LAYOUT_INTEGRATION_ACCEPTANCE.md#2026-11-10-布局基线修复与验收)
+尺寸与拖动证据见[布局基线修复与验收](frontend/src/pages/AI/Chat/LAYOUT_INTEGRATION_ACCEPTANCE.md#2026-11-10-布局基线修复与验收)
 ；不替代完整应用或目标环境验收。

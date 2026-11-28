@@ -6,7 +6,7 @@
 > S5-02 已扩展收费工具映射／TOOL
 > Allocation／多币种界面与全局费率阻断，当前规则及版本要求见 [工具计费说明](TOOL_BILLING.md)。
 
-> 当前界面已由 S4-06 接入，显式后续动作、新增 API 及验证边界见 [ChatNew 工具聊天说明](TOOL_CHAT_FRONTEND.md)。下文按原批次记录后端能力。
+> 当前界面已由 S4-06 接入，显式后续动作、新增 API 及验证边界见 [Chat 工具聊天说明](TOOL_CHAT_FRONTEND.md)。下文按原批次记录后端能力。
 
 > S4-05 已将此预算基础接入真实循环和停止门闩，见 [执行说明](TOOL_CHAT_EXECUTION.md)。完整最终回答不因费用超额而丢弃，异常费用与
 > blocked 完整保留；下文保留 S4-04 批次范围。

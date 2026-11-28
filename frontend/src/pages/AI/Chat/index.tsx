@@ -1027,7 +1027,7 @@ function WorkspaceChat({
 }
 
 /** 聊天页面主组件 */
-export default function ChatNewPage() {
+export default function ChatPage() {
   const {initialState} = useModel('@@initialState');
   const userId = String(initialState?.currentUser?.id ?? initialState?.currentUser?.userid ?? '');
   const pageRef = useRef<HTMLElement>(null);
@@ -1126,7 +1126,7 @@ export default function ChatNewPage() {
       if ((event as CustomEvent).detail.userId !== userId) return;
       removeValue(fixedScopeKey);
       setLegacy(null);
-      if (new URLSearchParams(history.location?.search ?? '').has('articleConversation')) history.replace('/AI/ChatNew');
+      if (new URLSearchParams(history.location?.search ?? '').has('articleConversation')) history.replace('/AI/Chat');
     };
     window.addEventListener('arte-workspace-selected', selected);
     return () => window.removeEventListener('arte-workspace-selected', selected);
@@ -1176,7 +1176,7 @@ export default function ChatNewPage() {
     {articleView && !sameScope(current?.scope, articleView.workspace.scope) &&
       <Alert type="info" title={`正在查看关联会话所在空间 · ${articleView.workspace.name}`}
              action={<Button size="small" onClick={() => {
-               const proceed = () => history.replace('/AI/ChatNew');
+               const proceed = () => history.replace('/AI/Chat');
                if (protect.current) protect.current(proceed); else proceed();
              }}>返回当前空间</Button>}/>}
     {workspaceDetailsWarning && workspaceDetailsUnsafe && <Alert type="info" title={workspaceDetailsWarning}/>}

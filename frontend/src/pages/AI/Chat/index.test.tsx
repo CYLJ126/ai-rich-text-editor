@@ -4,7 +4,7 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import * as api from '@/services/arte-ai';
 import {registerWorkspaceGuard} from '@/features/workspace/useWorkspace';
 import type {WorkspaceView} from '@/services/platform/workspace';
-import ChatNewPage from './index';
+import ChatPage from './index';
 import messages from '@/locales/zh-CN/aiChat';
 import {readModelChatHandoff, saveModelChatHandoff} from '@/features/ai/modelUsageRecovery';
 import ConfigurationBoundary, {useConfigurationNavigation} from '@/features/configuration/ConfigurationBoundary';
@@ -271,7 +271,7 @@ async function searchReady() {
 }
 
 it('locates an old partial candidate and each output anchor while preserving search, scroll and draft across layout changes', async () => {
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   expect(screen.queryByRole('heading', {name: '我的会话'})).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: '保留聊天草稿'}});
@@ -297,7 +297,7 @@ it('locates an old partial candidate and each output anchor while preserving sea
   expect(api.turnsForChat).not.toHaveBeenCalled();
 });
 it('the lower action clears same-conversation location and adds a real temporary target without pinning or counting it', async () => {
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   vi.mocked(api.getInvocationSnapshot).mockResolvedValue(oldSnapshot());
   await searchReady();
@@ -329,7 +329,7 @@ it('keeps the current chat and results when lower preparation fails, and scrubs 
     ...searchPage,
     records: [searchHit, {...searchHit, entryKey: 'another', messageId: 'other'}]
   }));
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: '保留当前会话草稿'}});
   await searchReady();
@@ -345,7 +345,7 @@ it('keeps the current chat and results when lower preparation fails, and scrubs 
   expect(screen.getByLabelText('搜索会话')).toHaveValue('历史');
 });
 it('keeps dirty configuration protection for search navigation and releases its pending action on cancel', async () => {
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   await screen.findByText('可用余额 100 CNY');
   fireEvent.click(screen.getByRole('tab', {name: '会话设置'}));
@@ -362,7 +362,7 @@ it('keeps dirty configuration protection for search navigation and releases its 
   expect(screen.getByLabelText('搜索会话')).toHaveValue('历史');
 });
 it('disables top refresh during search, previews without requests, and exits invisible Enter to database page one', async () => {
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   const input = await searchReady();
   expect(screen.getByRole('button', {name: '刷新会话列表'})).toBeDisabled();
@@ -392,7 +392,7 @@ async function chooseConversation() {
 }
 
 it('blocks new messages and explains when the applied model version is disabled', async () => {
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: '保留这条消息'}});
   await waitFor(() => expect(screen.getByRole('button', {name: '发送'})).toBeEnabled());
@@ -414,7 +414,7 @@ function LeaveChat({onLeave}: { onLeave: () => void }) {
 
 it.each(['保存并继续', '放弃修改并继续'])('allows %s for an ordinary chat configuration draft', async action => {
   const onLeave = vi.fn();
-  render(<ConfigurationBoundary userId={state.userId}><ChatNewPage/><LeaveChat
+  render(<ConfigurationBoundary userId={state.userId}><ChatPage/><LeaveChat
     onLeave={onLeave}/></ConfigurationBoundary>);
   await chooseConversation();
   await screen.findByText('可用余额 100 CNY');
@@ -436,7 +436,7 @@ it('allows discarding an invalid draft but prevents saving it while leaving', as
       ...model, contextWindowTokens: 33000, defaults: {...model.defaults, maxInputTokens: 30000}
     }]
   }));
-  render(<ConfigurationBoundary userId={state.userId}><ChatNewPage/><LeaveChat
+  render(<ConfigurationBoundary userId={state.userId}><ChatPage/><LeaveChat
     onLeave={onLeave}/></ConfigurationBoundary>);
   await chooseConversation();
   await screen.findByText('可用余额 100 CNY');
@@ -450,7 +450,7 @@ it('allows discarding an invalid draft but prevents saving it while leaving', as
 
 it('can save the configuration after manually reloading the available models', async () => {
   const onLeave = vi.fn();
-  render(<ConfigurationBoundary userId={state.userId}><ChatNewPage/><LeaveChat
+  render(<ConfigurationBoundary userId={state.userId}><ChatPage/><LeaveChat
     onLeave={onLeave}/></ConfigurationBoundary>);
   await chooseConversation();
   await screen.findByText('可用余额 100 CNY');
@@ -463,7 +463,7 @@ it('can save the configuration after manually reloading the available models', a
 });
 
 it('registers a business view with one chat session and one shared configuration form', async () => {
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   const settings = screen.getByRole('complementary', {name: '辅助设置'});
   expect(within(settings).getAllByRole('tab')[0]).toHaveAccessibleName('会话设置');
@@ -478,7 +478,7 @@ it('registers a business view with one chat session and one shared configuration
 it('applies a selected catalog model immediately and allows sending without a second confirmation', async () => {
   const second = {...model, displayName: '另一个模型', binding: {...model.binding, id: 'second'}};
   vi.mocked(api.discoverChatOptions).mockResolvedValue(reply({modelOptions: [model, second]}));
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   fireEvent.click(screen.getByRole('tab', {name: '模型管理'}));
   const card = (await screen.findByText('另一个模型')).closest('.ai-model-card');
@@ -499,7 +499,7 @@ it('opens session settings and explains which budget is missing when model selec
     budgetRefs: ['a', 'b']
   };
   vi.mocked(api.discoverChatOptions).mockResolvedValue(reply({modelOptions: [model, second]}));
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   fireEvent.click(screen.getByRole('tab', {name: '模型管理'}));
   const card = (await screen.findByText('多预算模型')).closest('.ai-model-card');
@@ -515,7 +515,7 @@ it('identifies the conflicting generation parameter in the composer', async () =
       ...model, contextWindowTokens: 33000, defaults: {...model.defaults, maxInputTokens: 30000}
     }]
   }));
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   fireEvent.click(screen.getByRole('tab', {name: '会话设置'}));
   await screen.findByText('可用余额 100 CNY');
@@ -524,7 +524,7 @@ it('identifies the conflicting generation parameter in the composer', async () =
   await screen.findByText('最大输入 Token：输入与输出 Token 额度之和超过模型上下文窗口。请在右侧栏“会话设置”中修改并应用配置。');
 });
 it('opens personal management inside the existing right tab and refreshes without changing the applied chat', async () => {
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   expect(screen.queryByLabelText('个人管理测试入口')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('tab', {name: '模型管理'}));
@@ -537,7 +537,7 @@ it('opens personal management inside the existing right tab and refreshes withou
   expect(document.querySelectorAll('form#ai-chat-config')).toHaveLength(1);
 });
 it('restores a full pending operation after refresh and never sends automatically', async () => {
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: '原问题'}});
   await waitFor(() => expect(screen.getByRole('button', {name: '发送'})).toBeEnabled());
@@ -546,7 +546,7 @@ it('restores a full pending operation after refresh and never sends automaticall
   await screen.findByText('重试确认原提交');
   const original = vi.mocked(api.turnsForChat).mock.calls[0].slice(0, 2);
   cleanup();
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await screen.findByText('重试确认原提交');
   expect(api.turnsForChat).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByText('重试确认原提交'));
@@ -555,7 +555,7 @@ it('restores a full pending operation after refresh and never sends automaticall
 });
 it('keeps history readable when the workspace has no executable model', async () => {
   vi.mocked(api.discoverChatOptions).mockResolvedValue(reply({modelOptions: []}));
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await screen.findByText('此空间尚无可用 AI 模型或兼容预算。');
   await chooseConversation();
   await waitFor(() => expect(api.queryTurnsOfConversation).toHaveBeenCalled());
@@ -565,7 +565,7 @@ it('keeps history readable when the workspace has no executable model', async ()
 });
 it('blocks writes in an archived workspace while preserving history access', async () => {
   state.workspace = {...state.workspace!, state: 1};
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   await waitFor(() => expect(api.queryTurnsOfConversation).toHaveBeenCalled());
   fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: '草稿'}});
@@ -577,7 +577,7 @@ it('shows one access state for generic 403 and offers guidance instead of failed
   const denied = new api.AiApiError(403, {code: '200000', desc: '失败'});
   vi.mocked(api.discoverChatOptions).mockRejectedValue(denied);
   vi.mocked(api.queryConversationWindow).mockRejectedValue(denied);
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await screen.findByText('此空间的 AI 功能暂不可用');
   expect(screen.getByText(/创建工作空间不会自动开通 AI 权限/)).toBeInTheDocument();
   expect(screen.queryByText('会话列表读取失败')).not.toBeInTheDocument();
@@ -597,7 +597,7 @@ it('rechecks both reads after access is granted without creating or sending auto
   const denied = new api.AiApiError(403, {code: '200000', desc: '失败'});
   vi.mocked(api.discoverChatOptions).mockRejectedValueOnce(denied);
   vi.mocked(api.queryConversationWindow).mockRejectedValueOnce(denied);
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await screen.findByText('此空间的 AI 功能暂不可用');
   await waitFor(() => expect(api.discoverChatOptions).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByRole('button', {name: '重新检查'}));
@@ -613,7 +613,7 @@ it('offers login for 401 without suggesting configuration changes', async () => 
   const expired = new api.AiApiError(401, {code: '200000', desc: '失败'});
   vi.mocked(api.discoverChatOptions).mockRejectedValue(expired);
   vi.mocked(api.queryConversationWindow).mockRejectedValue(expired);
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await screen.findByText('登录已失效，请重新登录');
   expect(screen.getByRole('link', {name: '重新登录'})).toHaveAttribute('href', '/user/login');
   expect(screen.queryByRole('button', {name: '查看开通说明'})).not.toBeInTheDocument();
@@ -622,7 +622,7 @@ it('offers login for 401 without suggesting configuration changes', async () => 
 
 it('keeps retry available for network failure without mislabelling it as access denial', async () => {
   vi.mocked(api.queryConversationWindow).mockRejectedValueOnce(new TypeError('network'));
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await screen.findByText('会话列表暂时加载失败');
   expect(screen.queryByText('此空间的 AI 功能暂不可用')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', {name: '重试加载'}));
@@ -633,7 +633,7 @@ it('keeps retry available for network failure without mislabelling it as access 
 it('distinguishes an authorized empty space from denied access', async () => {
   vi.mocked(api.queryConversationWindow).mockResolvedValue(windowReply());
   vi.mocked(api.discoverChatOptions).mockResolvedValue(reply({modelOptions: []}));
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await screen.findByText('此空间还没有会话，可以新建一个会话开始。');
   expect(screen.getByRole('button', {name: '新建会话'})).toBeEnabled();
   expect(screen.queryByText('此空间的 AI 功能暂不可用')).not.toBeInTheDocument();
@@ -641,7 +641,7 @@ it('distinguishes an authorized empty space from denied access', async () => {
 });
 
 it('keeps the chat draft and single configuration form when collapsing regions and changing right-side tabs', async () => {
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   const composer = screen.getByLabelText('输入问题');
   fireEvent.change(composer, {target: {value: '切换布局后保留'}});
@@ -670,7 +670,7 @@ it('keeps the chat draft and single configuration form when collapsing regions a
 });
 
 it('checks newly edited configuration again after a search target has been read and before committing navigation', async () => {
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   await searchReady();
   vi.mocked(api.getInvocationSnapshot).mockResolvedValue(oldSnapshot());
@@ -701,7 +701,7 @@ it('returns from model preparation without auto-applying a unique model, then ex
   const prepared = {...model, resourceId: 'prepared-model', source: 'PERSONAL' as const};
   vi.mocked(api.discoverChatOptions).mockResolvedValue(reply({modelOptions: [prepared]}));
   saveModelChatHandoff(context, {scope, resourceId: 'prepared-model', binding: prepared.binding});
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: '准备后提问'}});
   await screen.findByRole('button', {name: '重新发现并选择此模型'});
@@ -724,7 +724,7 @@ it('returns from model preparation without auto-applying a unique model, then ex
 
 
 it('protects current workspace details when switching chat spaces and follows the supplied scope', async () => {
-  const page = render(<ChatNewPage/>);
+  const page = render(<ChatPage/>);
   await screen.findByRole('button', {name: '空间快捷选择'});
   fireEvent.click(screen.getByRole('tab', {name: '工作空间'}));
   await screen.findByRole('region', {name: '聊天空间详情'});
@@ -741,7 +741,7 @@ it('protects current workspace details when switching chat spaces and follows th
   });
   await waitFor(() => expect(proceed).toHaveBeenCalledTimes(1));
   state.workspace = {...state.workspace!, scope: {...scope, workspaceId: 'other'}};
-  page.rerender(<ChatNewPage/>);
+  page.rerender(<ChatPage/>);
   await screen.findByRole('button', {name: '空间快捷选择'});
   fireEvent.click(screen.getByRole('tab', {name: '工作空间'}));
   expect(await screen.findByText('详情：other')).toBeInTheDocument();

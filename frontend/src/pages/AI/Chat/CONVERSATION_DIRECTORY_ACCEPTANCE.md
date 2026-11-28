@@ -1,6 +1,6 @@
 # 会话列表第二阶段：前端接入与验收
 
-日期：2026-10-15。对象：`/AI/ChatNew`，不替换旧联调页的页码协议。
+日期：2026-10-15。对象为 AI 聊天会话目录，当前入口为 `/AI/Chat`。
 
 本阶段完成名称编辑闭环、真实置顶接入、100 条滚动窗口、限定刷新和返回数据库第 1 页。 三栏默认宽度／窄屏切换、去除
 Drawer、工作空间与会话设置 Tabs、Logo 和顶部完整工具区属于下一阶段。 搜索输入框仅展示和输入，不作本页筛选或实际全文检索。分组／归档／删除菜单不可执行。
@@ -54,7 +54,7 @@ UTF-16 上限意外改写。
 
 ```sh
 cd frontend
-npm test -- src/features/ainew src/pages/AI/ChatNew src/pages/AI/Chat src/features/workspace src/services/arte-ai
+npm test -- src/features/ai src/pages/AI/Chat src/features/workspace src/services/arte-ai
 ```
 
 最终回归 20 个测试文件、331 项通过（2026-10-15），含恢复到窗口外的名称草稿失焦提交。 覆盖连续浏览 1,000 个会话、置顶＋普通最多
@@ -63,7 +63,7 @@ npm test -- src/features/ainew src/pages/AI/ChatNew src/pages/AI/Chat src/featur
 新增目录 Hook 与行组件通过定向 Biome lint。全量 TypeScript 检查仍有 106 项已有错误；对照隔离的修改前源码副本，
 归一化路径后没有新增诊断，改动文件无类型错误；文章编辑器、表单及用户类型等既有错误未在本次范围内处理。
 
-Umi 生产构建已通过，包含 `AI/ChatNew/index.html`。沙箱内构建未继续输出，停止已核实属于本次任务的构建进程后，在允许本地进程通信的环境重试成功；未部署。
+Umi 生产构建已通过，包含 聊天页静态入口。沙箱内构建未继续输出，停止已核实属于本次任务的构建进程后，在允许本地进程通信的环境重试成功；未部署。
 
 ## 真实浏览器隔离验收
 

@@ -2315,7 +2315,7 @@ function EditorSession({
                         chapters={aiChapters}
                         governance={governance} automation={automation} automationAgent={automationAgent}
                         documentBytes={new TextEncoder().encode(JSON.stringify(model.json)).length}
-                        onNavigate={(proceed, description) => leave(proceed, description ?? '打开 ChatNew')}
+                        onNavigate={(proceed, description) => leave(proceed, description ?? '打开 AI 聊天')}
                         onRefreshArticle={refreshAiArticle} onAdoptionPendingChange={onAiAdoptionPendingChange}
                         onAdopt={applyAiAdoption}/>, aiSlot.target)}
     <Modal open={!!compare} title={compare?.title} width={900} onCancel={() => setCompare(undefined)}

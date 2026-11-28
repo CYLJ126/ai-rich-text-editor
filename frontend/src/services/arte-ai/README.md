@@ -19,10 +19,10 @@ S3 提供 `searchConversations`、`closeSearch`、`queryTurnsAround`，S4 已接
 `body.data.records` 与不透明游标，不使用普通页码分页包装；不带 cursor 会新建 PIT，进行中的同词请求由搜索界面合并。
 `closeSearch` 允许成功包装中的空 data。历史定位独立于原搜索 PIT，助手正文通过 `getInvocationSnapshot` 辅助函数调用既有批量
 `getInvocationSnapshots` HTTP。详见[第三阶段](../../../../backend/arte-ai/CONVERSATION_SEARCH_S3_ACCEPTANCE.md)
-和[第四阶段验收](../../pages/AI/ChatNew/CONVERSATION_SEARCH_S4_ACCEPTANCE.md)。
+和[第四阶段验收](../../pages/AI/Chat/CONVERSATION_SEARCH_S4_ACCEPTANCE.md)。
 
 本目录手写维护，通过 `@umijs/max` 的 request 复用登录 Token 和当前语言，调用 `/arte/ai/` 的 JSON POST 接口。页面位于
-`src/pages/AI/ChatNew`（旧测试入口仍位于 `src/pages/AI/Chat`）；SSE 单独使用 fetch，显式携带相同的 Bearer Token 和当前语言。
+`src/pages/AI/Chat`，通过 `/AI/Chat` 打开；SSE 单独使用 fetch，显式携带相同的 Bearer Token 和当前语言。
 
 统一从 `@/services/arte-ai` 导入。成功返回 `{ httpStatus, body }`：普通接口使用 `body.data`，分页接口使用 `body.records`、
 `body.current`、`body.size`、`body.total`；`body.code`、`body.desc` 同样保留。HTTP 202 仅表示消息已受理。
@@ -104,7 +104,7 @@ Redis 实现，前端继续使用相同 SSE/HTTP API 与 sequence 游标。
 
 S4-03：Turn 响应新增 `candidates`／`selectedCandidate`；`invocationIds` 只包含普通 Invocation。搜索命中的 `candidate` 标识回答根，
 `invocationId` 对 Run 最终回答仍是真实模型子调用 ID。S4-05 后端已提供工具聊天提交／停止与真实循环，接口及开关见
-`backend/arte-ai/TOOL_CHAT_EXECUTION.md`；S4-06 已在 `toolChat.ts` 封装提交／停止、状态／预算／独立事件／结果与动作准备。ChatNew
+`backend/arte-ai/TOOL_CHAT_EXECUTION.md`；S4-06 已在 `toolChat.ts` 封装提交／停止、状态／预算／独立事件／结果与动作准备。Chat
 按类型分流，不可把 Run ID 交给 Invocation
 查询。只读 Run API 见 [后端说明](../../../../backend/arte-ai/TOOL_CHAT_HISTORY.md)。
 

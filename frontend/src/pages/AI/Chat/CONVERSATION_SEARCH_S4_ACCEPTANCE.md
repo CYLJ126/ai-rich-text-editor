@@ -33,12 +33,12 @@ ConversationArchiveReader，生产装配使用其可替换默认空读；真实�
 
 ## 验证结果
 
-- **前端 11 个测试文件，159 项全部通过**：搜索状态／字形、定位准备与历史浏览、普通目录／恢复、布局、ChatNew 页面与工作空间、既有
+- **前端 11 个测试文件，159 项全部通过**：搜索状态／字形、定位准备与历史浏览、普通目录／恢复、布局、Chat 页面与工作空间、既有
   API／共享读取。覆盖旧关键词迟到、同词合并、空输入、100 行回收、空页、过期、撤权、候选失效、历史输出锚点、失败不切换、临时行去重、配置保护及读取期间新增配置草稿。
 - **后端 43 项全部通过**：普通详情归档资格及失败不降级、新旧会话 HTTP、搜索 HTTP、默认关闭配置及装配回归，使用 H2 隔离测试库。
-- **前端生产构建、arte-app 集成编译通过**，包含 AI/ChatNew 静态路由产物。
+- **前端生产构建、arte-app 集成编译通过**，包含聊天页静态路由产物。
 - 全量 TypeScript 检查仍有 **106 项既有错误**；与原基线按文件及诊断内容比较无新增。未声称全仓类型检查通过，也未运行全仓全部测试。
-- 本次浏览器使用真实 ChatNew／Ant Design／Markdown 组件、隔离模拟 HTTP，验证宽屏及 375px 真实视口；没有使用业务账号、真实模型或启用正式搜索索引。S3
+- 本次浏览器使用真实 Chat／Ant Design／Markdown 组件、隔离模拟 HTTP，验证宽屏及 375px 真实视口；没有使用业务账号、真实模型或启用正式搜索索引。S3
   的真实 ES／Redis／MySQL 验证见第三阶段记录，不能把本次模拟接口浏览器验收称为真实业务联调。
 
 ## 浏览器证据
@@ -65,14 +65,14 @@ ConversationArchiveReader，生产装配使用其可替换默认空读；真实�
 
 ```sh
 npx vitest run \
-  src/features/ainew/useConversationSearch.test.tsx \
-  src/features/ainew/searchNavigation.test.tsx \
-  src/features/ainew/useConversationDirectory.test.tsx \
-  src/features/ainew/ConversationDirectoryList.test.tsx \
-  src/features/ainew/recovery.test.tsx \
-  src/features/ainew/ChatWorkspaceLayout.test.tsx \
-  src/pages/AI/ChatNew/index.test.tsx \
-  src/pages/AI/ChatNew/workspaceIntegration.test.tsx \
+  src/features/ai/useConversationSearch.test.tsx \
+  src/features/ai/searchNavigation.test.tsx \
+  src/features/ai/useConversationDirectory.test.tsx \
+  src/features/ai/ConversationDirectoryList.test.tsx \
+  src/features/ai/recovery.test.tsx \
+  src/features/ai/ChatWorkspaceLayout.test.tsx \
+  src/pages/AI/Chat/index.test.tsx \
+  src/pages/AI/Chat/workspaceIntegration.test.tsx \
   src/services/arte-ai/conversation-search.test.ts \
   src/services/arte-ai/api.test.ts \
   src/services/arte-ai/sharedReads.test.ts

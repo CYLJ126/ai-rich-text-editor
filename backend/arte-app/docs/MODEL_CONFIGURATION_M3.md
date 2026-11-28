@@ -94,7 +94,7 @@ allowedActions。 聊天公开配置字段继续为 `data.modelOptions`。发布
 - 普通 MEMBER 可准备本人账户；只有模型读取权限、没有模型使用或凭据消费权限的目标空间 OWNER 仍可完成空间启用配置，不能借此执行。
 - 既有 FIXED 采用、目录隔离、独立免费工具、收费工具、模型 ACL、当前撤权和重新生成回归通过。
 
-前端 15 个文件共 149 项通过：相关契约／管理组件 13 个文件 114 项，ChatNew 主页 18 项、空间切换集成 17 项，两个较重的聊天文件分别运行。
+前端 15 个文件共 149 项通过：相关契约／管理组件 13 个文件 114 项，Chat 主页 18 项、空间切换集成 17 项，两个较重的聊天文件分别运行。
 全量 tsc 保留原有 106 条诊断，和 M2 基线逐条比较无新增或减少；本批改动文件定向 Biome lint 通过。 生产构建通过；9
 份本批文档的新增本地引用 12 处及代码块检查通过，手册原模板、主专项 M0～M2／V1.3 历史记录和 M1／M2 原说明保持原文，git diff
 --check 通过。
@@ -114,8 +114,8 @@ JAVA_HOME=$(/usr/libexec/java_home -v 21) mvn -o -pl arte-app -am -Dtest=Workspa
 
 ```shell
 npm test -- --run --maxWorkers=1 src/services/platform/workspaceAi.test.ts src/services/platform/modelUsage.test.ts src/features/ai/ModelUsagePreparationPanel.test.tsx src/services/platform/modelPlan.test.ts src/services/platform/defaultAiPolicy.test.ts src/features/ai/ModelPlanManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ai/DefaultAiTemplateEditor.test.tsx src/services/platform/model.test.ts src/features/ai/ModelManager.test.tsx src/services/platform/modelSharing.test.ts src/features/ai/ModelSharingManager.test.tsx src/pages/AI/Models/index.test.tsx src/pages/AI/Tools/index.test.tsx
-npm test -- --run --maxWorkers=1 src/pages/AI/ChatNew/index.test.tsx
-npm test -- --run --maxWorkers=1 src/pages/AI/ChatNew/workspaceIntegration.test.tsx
+npm test -- --run --maxWorkers=1 src/pages/AI/Chat/index.test.tsx
+npm test -- --run --maxWorkers=1 src/pages/AI/Chat/workspaceIntegration.test.tsx
 npm run tsc
 npm run build
 ```

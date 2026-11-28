@@ -10,8 +10,8 @@
 
 ## 页面与操作
 
-- `/AI/ChatNew` 右侧“模型管理”Tab 增加“可用模型／我可管理”，管理内容嵌入现有辅助栏。首次打开才读取管理数据，切回目录保留管理表单。
-- `/AI/Models` 提供独立页面，共用当前账号的公共空间选择器。入口不依赖空间 AI 准备、可执行模型或预算；ChatNew 准备失败页也提供此链接。
+- `/AI/Chat` 右侧“模型管理”Tab 增加“可用模型／我可管理”，管理内容嵌入现有辅助栏。首次打开才读取管理数据，切回目录保留管理表单。
+- `/AI/Models` 提供独立页面，共用当前账号的公共空间选择器。入口不依赖空间 AI 准备、可执行模型或预算；Chat 准备失败页也提供此链接。
 - 菜单“模型管理”（`aiModels`）指向 `/AI/Models`，与“AI 聊天”同级；顶部 Tab 使用“模型管理”标题。页面间采用应用内路由跳转，保留现有
   Tab 列表。
 - 已有数据库执行 [模型菜单登记脚本](../scripts/arte-ai-model-menu-dml-mysql.sql)，新装 RBAC
@@ -70,16 +70,16 @@ UI 只开放 `workspace + model:create` 及服务端逐项返回的 `model:edit/
 
 后端专项 59 项：0 失败、0 错误、1 项 MySQL 专用用例在 H2 跳过；浏览器桥 1 项正常结束。 前端相关回归 18 个文件、195 项：192 通过、3
 项既有布局测试失败。失败源于测试预期侧栏 300px 而 HEAD 实现 SIDE_MIN=350，本批未修改该布局实现。 最终受影响定向回归 4
-个文件、44 项全部通过（服务 9、管理组件 17、配置刷新 1、ChatNew 17）。生产构建通过并生成 AI/Models 与 AI/ChatNew 路由。 全项目
+个文件、44 项全部通过（服务 9、管理组件 17、配置刷新 1、Chat 17）。生产构建通过并生成 AI/Models 与 AI/Chat 路由。 全项目
 TypeScript 仍有原有 106 项错误；与本批前的诊断一致，本批文件无新增类型错误。未执行业务库 DDL、配置生产密钥或重启现有节点。
-新增管理主文件的 Biome lint 通过，管理组件、独立页及 ChatNew 的 Ant Design lint 均为 0 项问题。
+新增管理主文件的 Biome lint 通过，管理组件、独立页及 Chat 的 Ant Design lint 均为 0 项问题。
 
 ## 复现
 
 前端目录执行：
 
 ```shell
-npm test -- --maxWorkers=2 src/services/platform/model.test.ts src/features/ai/ModelManager.test.tsx src/features/ai/ChatConfigurationForm.test.tsx src/pages/AI/ChatNew/index.test.tsx
+npm test -- --maxWorkers=2 src/services/platform/model.test.ts src/features/ai/ModelManager.test.tsx src/features/ai/ChatConfigurationForm.test.tsx src/pages/AI/Chat/index.test.tsx
 npm run build
 ```
 

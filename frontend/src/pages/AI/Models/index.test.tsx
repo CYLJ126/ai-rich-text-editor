@@ -247,7 +247,7 @@ it('rechecks execution and restores the exact model on return, leaving the origi
   expect(screen.getByText('定位：v1')).toBeInTheDocument();
   expect(listWorkspaceModelOptions).toHaveBeenCalledWith(c.scope, undefined, expect.anything());
   fireEvent.click(screen.getByRole('button', {name: '返回聊天'}));
-  await waitFor(() => expect(history.push).toHaveBeenCalledWith('/AI/ChatNew'));
+  await waitFor(() => expect(history.push).toHaveBeenCalledWith('/AI/Chat'));
   expect(api.getWorkspace).toHaveBeenCalledWith(a.scope, expect.anything());
   expect(directory.select).not.toHaveBeenCalled();
 });

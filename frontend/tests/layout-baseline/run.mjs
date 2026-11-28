@@ -68,7 +68,7 @@ try {
         vite.middlewares.use((req, res, next) => {
           if (req.url !== '/') return next();
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
-          res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>ChatNew 布局基线验收</title>' +
+          res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Chat 布局基线验收</title>' +
             '<style>body{margin:0}#root{display:flex;width:1920px;height:720px}input,textarea{max-width:90%}</style>' +
             '<div id="root"></div><script type="module" src="/browser.tsx"></script></html>');
         });

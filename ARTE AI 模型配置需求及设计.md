@@ -470,7 +470,7 @@ schema，依赖顺序为公共身份／空间／ACL → 审核和模型表／规
 | 预算与状态          | A1 `DatabaseModelUsagePreparationService`、`modelUsageBudget` 改为执行空间启用＋独立规则；复用原账本命令和事务边界。                                                                                                                                              |
 | 统一前端            | 模型配置页保留三个 Tab，PersonalModelManager 收敛为 ModelManager，ModelSharingManager 去创建壳；pages/Environment/Workspaces 新增局部目标 AI 详情，拆分 WorkspaceAiSettings 的空间编辑与平台默认模板职责；聊天移除空间编辑面板。                                  |
 | 前端契约            | `services/platform/ai.ts`、model.ts、modelSharing.ts、modelUsage.ts；版本 DTO、校验、恢复 schema、调用方、fixtures、scripts 和文档同步，禁止全库替换无关 options 字段。                                                                                           |
-| 聊天及工具模型消费  | `ChatConfigurationQueryService`、模型资格／凭据门控、`ChatConfigurationForm`、ChatNew／Tool Chat 共用目录；保持 `data.modelOptions` 公开字段。                                                                                                                    |
+| 聊天及工具模型消费  | `ChatConfigurationQueryService`、模型资格／凭据门控、`ChatConfigurationForm`、Chat／Tool Chat 共用目录；保持 `data.modelOptions` 公开字段。                                                                                                                    |
 
 Java 新改逻辑使用具体类型、if／for 加花括号和简明中文 Javadoc；保持控制面接口与 app 持久化适配边界。
 

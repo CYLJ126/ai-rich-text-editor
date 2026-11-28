@@ -1,6 +1,6 @@
 # 新版 AI 页面加载性能排查与 Elasticsearch 适用范围
 
-日期：2026-10-15。范围：当前工作区 `/AI/ChatNew` 的空间初始化、会话目录／详情、消息历史、配置与相关操作。
+日期：2026-10-15。范围：当前工作区 `/AI/Chat` 的空间初始化、会话目录／详情、消息历史、配置与相关操作。
 
 本次为源码审查与仓库内已有原始测量核对，没有重新登录、采集当前页面瀑布或执行实时数据库压测，没有修改业务代码。以下代码路径可以确认，但各项在用户当前环境中的耗时占比仍须复测；不能把既有局部测量视为本次整页实测。
 
@@ -72,7 +72,7 @@ Elasticsearch 适合新增的名称／正文全文检索，可以在数据量较
 
 ### 4. 长会话先取历史首页，再取末页
 
-[useChatSession.readHistory](../../../frontend/src/features/ainew/useChatSession.ts:718) 首次复用会话详情，然后：
+[useChatSession.readHistory](../../../frontend/src/features/ai/useChatSession.ts:718) 首次复用会话详情，然后：
 
 - `queryTurnsOfConversation(page=1, size=10)` 取得 total。
 - 超过一页时计算末页，再查询末页。

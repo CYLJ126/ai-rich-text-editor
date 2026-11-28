@@ -120,7 +120,7 @@ Tab 重排、两个空间配置入口整合及宽窄屏浏览器验收仍由 M4�
 后端最终按测试类去重 218 项：216 通过、2 项 MySQL 专用场景因未提供隔离 MySQL 跳过；没有失败或错误。覆盖 25 个测试类，重命名后完成
 clean 重建，最终源码又完成定向回归。
 
-前端最终按文件去重 11 个文件、123 项全部通过：ChatNew/index 18 项、workspaceIntegration 17 项，另 9 个管理／契约文件 88
+前端最终按文件去重 11 个文件、123 项全部通过：Chat/index 18 项、workspaceIntegration 17 项，另 9 个管理／契约文件 88
 项。为处理重型用例并行争用，分别串行复跑，未调高测试超时；更新旧“发布状态检查预算”断言，另补齐重复游标及跨页修订变化的拒绝用例。重复执行不累计为额外通过数量。
 
 最终生产构建及定向 lint 通过，git diff --check 通过；7 份文档的新增本地引用／代码块检查及用户手册原模板保留核对通过。全量
@@ -148,12 +148,12 @@ mvn -o -pl arte-app -am -Dtest=ModelConfigurationM2IntegrationTest,ModelDraftInt
 platform.test.mysql 指向业务数据库。
 
 frontend 目录执行定向 Vitest、生产 build、tsc 及 lint；完整文件清单为
-modelPlan、defaultAiPolicy、ModelPlanManager、WorkspaceAiSettings、model、PersonalModelManager、modelSharing、ModelSharingManager、AI/Models、ChatNew/index、ChatNew/workspaceIntegration
+modelPlan、defaultAiPolicy、ModelPlanManager、WorkspaceAiSettings、model、PersonalModelManager、modelSharing、ModelSharingManager、AI/Models、Chat/index、Chat/workspaceIntegration
 的测试。重型聊天用例独立串行执行，避免与构建或 JVM 回归争用资源；测试超时阈值未提高。
 
 ```shell
-npm test -- --run --maxWorkers=1 src/pages/AI/ChatNew/index.test.tsx
-npm test -- --run --maxWorkers=1 src/pages/AI/ChatNew/workspaceIntegration.test.tsx
+npm test -- --run --maxWorkers=1 src/pages/AI/Chat/index.test.tsx
+npm test -- --run --maxWorkers=1 src/pages/AI/Chat/workspaceIntegration.test.tsx
 npm test -- --run --maxWorkers=1 src/services/platform/modelPlan.test.ts src/services/platform/defaultAiPolicy.test.ts src/features/ai/ModelPlanManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ai/DefaultAiTemplateEditor.test.tsx src/services/platform/model.test.ts src/features/ai/ModelManager.test.tsx src/services/platform/modelSharing.test.ts src/features/ai/ModelSharingManager.test.tsx src/pages/AI/Models/index.test.tsx
 npm run build
 npm run tsc

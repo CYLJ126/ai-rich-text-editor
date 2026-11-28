@@ -75,7 +75,7 @@ docker-compose.build.yml replaces the published images with multi-stage source b
 
 ## Existing MySQL and Elasticsearch
 
-External dependency mode starts only the backend, frontend, Redis and Draw.io. It does not create MySQL or Elasticsearch containers and does not run initialization DDL/DML. By default it reads `backend/profile/app.properties` from a source checkout and imports only its two datasource groups and Elasticsearch settings. Container secrets and storage paths remain managed by Compose.
+External dependency mode starts the backend, frontend, Redis, and Draw.io. Prepare the external MySQL database with the current initialization scripts and provide a reachable Elasticsearch instance. The backend imports `spring.r2dbc.*` and `elasticsearch.*` from `backend/profile/app.properties` in a source checkout by default. Compose manages container secrets and storage paths.
 
     .\compose-up.ps1 -External
     ./compose-up.sh --external

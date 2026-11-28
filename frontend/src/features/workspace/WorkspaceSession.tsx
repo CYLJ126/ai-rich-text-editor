@@ -1,7 +1,7 @@
 import {useEffect, useRef} from 'react';
 import {clearAccountSession} from '@/features/ai/storage';
 
-/** Covers account changes outside ChatNew as well as the explicit logout action. */
+/** Covers account changes outside Chat as well as the explicit logout action. */
 export default function WorkspaceSession({userId}: { userId: string }) {
   const previous = useRef(userId);
   useEffect(() => {

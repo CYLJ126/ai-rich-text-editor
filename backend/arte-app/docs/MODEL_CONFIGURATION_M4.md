@@ -58,7 +58,7 @@ Tab 挂载。没有新增第二份业务配置状态。
 
 ## 菜单与部署边界
 
-静态核对了既有环境及旧模型菜单脚本：环境脚本只给现有 admin 分配菜单，旧 aiModels 从 ChatNew 继承菜单关系；这不能证明其他治理角色已拥有
+静态核对了既有环境及旧模型菜单脚本：环境脚本只给现有 admin 分配菜单，旧 aiModels 从 Chat 继承菜单关系；这不能证明其他治理角色已拥有
 `EnvironmentWorkspaces`。 复用 `Environment`、`EnvironmentModels`、`EnvironmentWorkspaces`
 ，没有新菜单编码或业务动作。新装脚本只更新工作空间菜单说明，已安装环境无需为 M4 重跑 DML。
 
@@ -69,7 +69,7 @@ Tab 挂载。没有新增第二份业务配置状态。
 ## 验证结果
 
 - 16 个管理／导航／空间／配置及环境入口测试文件：150 项通过（149 项批量回归及新增执行空间读取／通知测试 1 项）。
-- ChatNew 页面及空间集成分别串行运行：18 + 17 项通过。
+- Chat 页面及空间集成分别串行运行：18 + 17 项通过。
 - 合计 **18 个文件、185 项通过**，环境入口 4 项已计入上述 150 项。
 - 前端生产构建成功。全量 tsc 保留 **106 项既有诊断、无新增诊断**；按文件及错误内容比较 M3 基线，忽略变更引起的行号偏移，未宣称全量类型检查通过。
 - 21 个核心变更文件 Biome lint 无错误，保留 5 项警告（既有 WorkspacePicker 非空断言及新增通知测试的一处非空断言）。
@@ -84,8 +84,8 @@ scope、旧深链接、菜单区别、本人准备、同页／跨标签通知、
 
 ```sh
 npm test -- src/features/ai/aiNavigation.test.ts src/features/workspace/aiConfigurationEvents.test.ts src/pages/AI/Models/index.test.tsx src/pages/Environment/Workspaces/index.test.tsx src/features/ai/WorkspaceAiUsagePanel.test.tsx src/features/ai/ModelManager.test.tsx src/features/ai/ModelSharingManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ai/DefaultAiTemplateEditor.test.tsx src/features/ai/ModelUsagePreparationPanel.test.tsx src/features/ai/modelSharingRecovery.test.ts src/features/ai/ModelPlanManager.test.tsx src/features/ai/ConnectionManager.test.tsx src/features/ai/ChatConfigurationForm.test.tsx src/features/workspace/workspace.test.tsx src/features/workspace/WorkspacePicker.test.tsx --maxWorkers=1
-npm test -- src/pages/AI/ChatNew/index.test.tsx --maxWorkers=1
-npm test -- src/pages/AI/ChatNew/workspaceIntegration.test.tsx --maxWorkers=1
+npm test -- src/pages/AI/Chat/index.test.tsx --maxWorkers=1
+npm test -- src/pages/AI/Chat/workspaceIntegration.test.tsx --maxWorkers=1
 npm test -- src/features/environment/navigation.test.tsx --maxWorkers=1
 npm run build
 npm run tsc

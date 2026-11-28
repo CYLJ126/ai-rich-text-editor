@@ -16,7 +16,7 @@ import {useChatLayout} from '@/features/ai/useChatLayout';
 import WorkspaceDetailForm from '@/features/workspace/WorkspaceDetailForm';
 import {toolChatContext as context} from '@/features/ai/toolChat.testdata';
 import type {ConversationResponse} from '@/services/arte-ai';
-import '@/pages/AI/ChatNew/style.css';
+import '@/pages/AI/Chat/style.css';
 
 const initial: ConversationResponse = {
   conversationId: 'conversation',

@@ -489,7 +489,7 @@ mvn -o -pl arte-ai -am -Dtest=ConversationExecutionPolicyTest,ConversationHttpIn
 前端从 `frontend` 执行：
 
 ```sh
-npm test -- src/services/arte-ai src/features/ai/useConversationExecutionState.test.tsx src/features/ai/recovery.test.tsx src/features/ai/AssistantWorkspace.test.tsx src/pages/AI/ChatNew/index.test.tsx src/pages/AI/ChatNew/workspaceIntegration.test.tsx --maxWorkers=2 --reporter=verbose
+npm test -- src/services/arte-ai src/features/ai/useConversationExecutionState.test.tsx src/features/ai/recovery.test.tsx src/features/ai/AssistantWorkspace.test.tsx src/pages/AI/Chat/index.test.tsx src/pages/AI/Chat/workspaceIntegration.test.tsx --maxWorkers=2 --reporter=verbose
 npm run tsc
 ```
 
@@ -605,7 +605,7 @@ TypeScript 未在本阶段修改或重测，既有记录不冒充本阶段证据
 扩展回归命令：
 
 ```bash
-npm test -- src/services/arte-ai src/features/ai src/pages/AI/ChatNew --exclude src/features/ai/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
+npm test -- src/services/arte-ai src/features/ai src/pages/AI/Chat --exclude src/features/ai/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
 ```
 
 最终恢复边界复测：
@@ -664,7 +664,7 @@ python3 -B -m unittest discover -s backend/arte-app/scripts/tests -p 'test_budge
 前端在 `frontend` 执行：
 
 ```bash
-npm test -- src/services/arte-ai src/services/platform/budgetAccount.test.ts src/features/ai src/pages/AI/ChatNew --exclude src/features/ai/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
+npm test -- src/services/arte-ai src/services/platform/budgetAccount.test.ts src/features/ai src/pages/AI/Chat --exclude src/features/ai/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
 ```
 
 上述为新建隔离 H2、MVC／公共授权事务及模拟 API 组件验证。没有执行真实供应商调用、真实账单核对、业务数据库授权或部署；未新增持久化表、历史费用修复或恢复开关。ER-6

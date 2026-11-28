@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {ConfigProvider} from 'antd';
 import ChatWorkspaceLayout from '@/features/ai/ChatWorkspaceLayout';
 import {type ChatLayout, useChatLayout} from '@/features/ai/useChatLayout';
-import '@/pages/AI/ChatNew/style.css';
+import '@/pages/AI/Chat/style.css';
 
 declare global {
   interface Window {

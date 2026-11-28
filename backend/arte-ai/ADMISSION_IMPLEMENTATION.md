@@ -22,22 +22,13 @@ DISPATCH 后， 统一启用 `arte.ai-execution.scheduling.enabled`，并使 con
 队列准入、原排队期限、取消／终态释放及同构清单门控已接入，OUTCOME_CHECK 仅保留槽位，不冒充已有业务核对。
 详见 [TOOL 实施记录 §14](TOOL_IMPLEMENTATION.md#14-s2-06分类容量与排队)。未执行业务数据库部署、真实多节点或生产性能验收。
 
-## TODO
-
-1. 后续把 arte.ai.grants 配置改到数据库配置，当前在配置文件中只是为了验证最小链路（不过配置文件也是能支持多主体的）。
-
 ## 1. 启用与装配
 
-AiAdmissionConfiguration 通过 Boot 自动配置元数据注册，只有 `arte.ai.enabled=true` 时装配。默认不启用，不修改旧 AI 包及认证链路，所有新 Bean 使用 `ai` 名称前缀。
+`AiAdmissionConfiguration` 通过 Spring Boot 自动配置注册，由 `arte.ai.enabled` 控制。持久化使用应用共享的 R2DBC 连接与响应式事务。
 
-参考 [固定配置示例](examples/ai-admission.yml)，替换为实际服务器维护的主体、稳定 ID、空间、固定能力／绑定／连接版本、SecretRef、费率和预算定义，再显式导入。示例文件不在运行时 classpath，不会自动启用或连接 example.invalid。
-
-- 持久化绑定 `data-source-bean` 指定的物理数据源，默认 appDataSource；不要填需要旧 ThreadLocal 选择目标的路由数据源。
-- 独立 SqlSessionFactory 只加载AI Mapper，不继承旧插件，不作为全局工厂注册；所有阻塞事务进入有界工作调度器。
-- 当前授权来自受信固定 grants，不从 Authentication 角色或请求体推算 subjectId。停用 grant、范围或引用不符均拒绝；这套 allowlist 不自动同步旧用户表，生产身份生命周期应接入真实 ExecutionAuthorizationResolver，当前配置授权只适用于明确维护的固定授权源。
-- 权限包括 ai:invoke、ai:conversation、ai:read；预算初始化独立要求 ai:budget:admin。固定绑定／预算资格按主体和空间限制。自定义授权解析器仍须保持配置中稳定主体及使用范围一致。
-- 未知配置字段、引用缺失、重复定义、绑定契约不一致、费率／币种／预算归属不匹配会导致启用失败，不以默认空配置冒充可用。
-- 首批只受理单条 USER 文本、TextOutput、一个 Attempt、无工具。历史、记忆、资料、目标资源、ChatProfile、追问／编辑分支和重新生成明确拒绝。
+- 授权解析器根据当前登录主体和目标工作空间核验权限。模型、连接、发布版本、费率与预算来自数据库控制面。
+- 受理在同一事务内核验当前权限与配置、记录幂等请求，并写入执行、事件与 Outbox。
+- 模型、工具与工作空间配置的部署方式见[数据库控制面](../arte-app/docs/AI_DATABASE_ONLY.md)。各类受理的参数和恢复行为见相应 HTTP 契约。
 
 ## 2. 数据库部署与预算准备
 

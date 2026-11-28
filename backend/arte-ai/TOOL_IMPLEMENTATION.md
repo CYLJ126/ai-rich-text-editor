@@ -11,7 +11,7 @@ S2-04 TOOL Worker 派发／完成、S2-05 查询／取消／本地恢复、S2-06
 S3-01—S3-05 的审批、业务写工具、自动及人工核对按 §27—§31 记录。S4-01 已完成内部固定工具集合与单轮模型协议，见 §32； S4-02 已完成
 Run 存储、检查点、步骤计划和耐久工作项，见 §33。S4-03 完成类型化候选、Run 事件／Outbox、会话占用、最终回答投影及只读查询，见
 §34；S4-04 已完成固定预算计划、子账户选择和同库附加预算约束，见 §35。S4-05 已完成真实受理、自动子调用、审批／停止／UNKNOWN 恢复与
-Run 通知消费，见 §36；S4-06 已接通 ChatNew 及显式后续动作，见 §37。模型工具能力的版本发布与空间启用补齐见 §38。
+Run 通知消费，见 §36；S4-06 已接通 Chat 及显式后续动作，见 §37。模型工具能力的版本发布与空间启用补齐见 §38。
 
 §1—§13 保留各批完成时的范围与验证记录；管理入口见 §8、派发准备见 §9、网关见 §10、可靠受理见 §11、Worker 见 §12、查询／取消及恢复见
 §13、分类容量与排队见 §14，目录与绑定页面见 §15，调用预览与结果页面见 §16，本机集成与首次使用见 §17。
@@ -2202,9 +2202,9 @@ PlatformToolChatAccessIntegrationTest、PlatformToolExecutionIntegrationTest、P
 PlatformToolOutcomeIntegrationTest、PlatformToolManagementAccessTest，以 `-pl arte-app -am` 运行。 共享／本机业务配置、业务库
 DDL／回填和应用重启均未执行；本批不声明生产开放或性能验收完成。
 
-## 37. S4-06：ChatNew 工具聊天与显式再生成（2026-10-21）
+## 37. S4-06：Chat 工具聊天与显式再生成（2026-10-21）
 
-实现说明见 [TOOL_CHAT_FRONTEND.md](TOOL_CHAT_FRONTEND.md)。本批接入 ChatNew 工具集合／Run 上限设置、可靠提交恢复、Run
+实现说明见 [TOOL_CHAT_FRONTEND.md](TOOL_CHAT_FRONTEND.md)。本批接入 Chat 工具集合／Run 上限设置、可靠提交恢复、Run
 类型化历史与搜索定位、模型真实子 ID 的文字预览、过程／预算／审批／核对与停止。普通文本入口、目录窗口与主布局保留。
 
 后端补齐 `discoverToolChat`、成功原 Run 的 `getRunActions` 和 `submitReadOnlyToolChat`。只读刷新在实际固定集合及原键重放时拒绝非
@@ -2221,12 +2221,12 @@ freshnessPolicy、原始工具结果复用、远端／付费工具尚未实现�
   `mvn -o -f backend/pom.xml -pl arte-ai -am -Dtest=ToolChatFrontendContractTest,ToolChatCommandHttpTest,ToolChatLoopTest,ToolChatRuntimeAssemblyTest,ToolChatHistoryTest,ToolChatHttpTest -Dsurefire.failIfNoSpecifiedTests=false test`
   ，实际命中的五个测试类共 **29 项通过**，无失败／错误／跳过。包含新增三项服务端边界测试和一项 HTTP 契约测试。
 - `frontend` 下
-  `vitest run src/features/ai src/features/aitool src/pages/AI/ChatNew src/services/arte-ai --maxWorkers=2`： **29
+  `vitest run src/features/ai src/features/aitool src/pages/AI/Chat src/services/arte-ai --maxWorkers=2`： **29
   个文件、295 项通过**。随后新增配置关闭／失权可退出工具模式和存储复查共三项，并对 `useToolChat`、`ToolChatSettings`、
   `recovery` 重跑 **32 项通过**；本批相关覆盖合计 **298 项**。不是另做的一次 298 项全量运行。
 - 定向 Biome lint 无错误；既有代码的非空断言警告仍在。全项目 `tsc --noEmit` 仍报告 **106 项既有错误**
   ，集中在未修改的文章编辑器、通用组件与脚本；本批修改／新增文件无类型错误。
-- `npm run build` 第一次因 Utoopack 子进程本机监听被沙箱拒绝而失败；允许本机监听后重跑成功，生成 `AI/ChatNew/index.html`
+- `npm run build` 第一次因 Utoopack 子进程本机监听被沙箱拒绝而失败；允许本机监听后重跑成功，生成 聊天页静态入口
   等产物。不是通过安装依赖或修改业务构建配置绕过。
 - 真实浏览器、固定模拟 HTTP：检查选择工具与金额、一次 RUN 提交、模型子文字预览、审批内容／期限展示、UNKNOWN
   不显示重执行、同版本停止事实、刷新后恢复原 Run、旧回答快照确认与仅准备草稿、只读刷新模式。未在浏览器完成真实审批写决定或真实业务工具执行；已有审批和后端循环测试分别覆盖其契约。
@@ -2234,7 +2234,7 @@ freshnessPolicy、原始工具结果复用、远端／付费工具尚未实现�
 隔离浏览器服务位于 `frontend/scripts/tool-chat-s406-browser`，仅监听 `127.0.0.1:5246`，请求可从 `/fixture/calls`
 读取。模拟服务不证明真实账号／RBAC、生产 MySQL／Redis、供应商工具协议、多节点或性能达标。真实环境联调和生产开放验收仍待执行；未执行任何数据库脚本、未启用业务开关、未重启正式后端。
 
-截图及 375px 几何检查记录见 [S4-06 浏览器验收](../../frontend/src/pages/AI/ChatNew/TOOL_CHAT_S4_06_ACCEPTANCE.md)。
+截图及 375px 几何检查记录见 [S4-06 浏览器验收](../../frontend/src/pages/AI/Chat/TOOL_CHAT_S4_06_ACCEPTANCE.md)。
 
 ### S4-06 配置映射修复（2026-10-21）
 
@@ -2254,7 +2254,7 @@ ToolChatProfileConfigurationTest、ToolChatRuntimeAssemblyTest，共 6 项通过
   TOOL_CALLS，指定新能力及模型固定版本，原子发布。随后须发布默认模板的模型批准名单，再由已有空间显式选择新模型；不会覆盖原空间、账户或历史快照。
 - DeepSeek 适配器按已登记 Schema 和已实现特性判断新能力版本的兼容性，不依赖启动时完整能力对象相等，不新增每轮
   SQL／凭据读取／远端探测。网关、供应商适配端口默认不宣称支持工具协议，自定义实现须显式开放。
-- 配置发现增加 toolCallsSupported；ChatNew 标记可用模型，不支持时阻止开启或发送工具聊天，已有工具选择仍能关闭。原待确认操作继续使用原请求／幂等键。
+- 配置发现增加 toolCallsSupported；Chat 标记可用模型，不支持时阻止开启或发送工具聊天，已有工具选择仍能关闭。原待确认操作继续使用原请求／幂等键。
 - 新 Run 在准备工具集合、组装历史和建立预算计划前检查当前模型与实际网关，不支持时返回 205003；保留领域快照的最终不变量检查。
 
 验证：
@@ -2263,7 +2263,7 @@ ToolChatProfileConfigurationTest、ToolChatRuntimeAssemblyTest，共 6 项通过
 JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home   mvn -o -f backend/pom.xml -pl arte-app -am   -Dtest=ToolChatFrontendContractTest,ToolChatLoopTest,ToolChatProtocolTest,ConfigurationHttpIntegrationTest,GenerationAssemblyTest,ToolChatRuntimeAssemblyTest,ToolChatCommandHttpTest,DatabaseAiControlIntegrationTest   -Dsurefire.failIfNoSpecifiedTests=false test
 
 # 在 frontend 目录运行
-npx vitest run src/features/ai src/features/aitool src/pages/AI/ChatNew src/services/arte-ai --maxWorkers=2
+npx vitest run src/features/ai src/features/aitool src/pages/AI/Chat src/services/arte-ai --maxWorkers=2
 npm run build
 ```
 
@@ -2417,7 +2417,7 @@ CHARGE、不足额未调用、越权／错账户、Run 同币种累计与跨币�
 真实超额阻断、伪造低报价、极小结果上限、账单不可覆盖、结果存储故障恢复、业务 UNKNOWN 与费用分离、快照防降级、DDL
 升级、正式宿主账户批准和撤权。 原免费 HTTP、免费工具、审批、写工具、普通模型及配置管理均纳入相邻定向回归。
 
-前端：`vitest run src/features/ai src/features/aitool src/pages/AI/ChatNew src/services/arte-ai --maxWorkers=2`
+前端：`vitest run src/features/ai src/features/aitool src/pages/AI/Chat src/services/arte-ai --maxWorkers=2`
 为 **31 文件、307 项通过**；随后收敛界面改动，重跑账户选择、设置及独立调用相关 **4 文件、22 项通过**。
 本批新增六项界面测试，覆盖明确选择、免费／错误／空间切换、多币种映射和工具／模型预算并存。
 `npm run build` 成功。全项目 `tsc --noEmit` 仍有 **106 项既有错误**，本批变更路径无类型错误；未修改无关编辑器／脚本以使全仓检查通过。

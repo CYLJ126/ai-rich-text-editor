@@ -99,7 +99,7 @@ platform.test.mysql 指向业务数据库。
 frontend 目录：
 
 ```shell
-npm test -- --run src/services/platform/modelPlan.test.ts src/services/platform/defaultAiPolicy.test.ts src/features/ai/ModelPlanManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ai/DefaultAiTemplateEditor.test.tsx src/services/platform/model.test.ts src/features/ai/ModelManager.test.tsx src/pages/AI/Models/index.test.tsx src/pages/AI/ChatNew/index.test.tsx src/pages/AI/ChatNew/workspaceIntegration.test.tsx
+npm test -- --run src/services/platform/modelPlan.test.ts src/services/platform/defaultAiPolicy.test.ts src/features/ai/ModelPlanManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ai/DefaultAiTemplateEditor.test.tsx src/services/platform/model.test.ts src/features/ai/ModelManager.test.tsx src/pages/AI/Models/index.test.tsx src/pages/AI/Chat/index.test.tsx src/pages/AI/Chat/workspaceIntegration.test.tsx
 npm run build
 npm run tsc
 ```

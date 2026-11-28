@@ -428,7 +428,7 @@ export default function ArticleAiSidebar(props: Props) {
                                                 onEnter={() => setTab('messages')}
                                                 active={active && tab === 'settings'}
                                                 onOpen={() => props.onNavigate(() =>
-                                                  history.push(`/AI/ChatNew?${new URLSearchParams({articleConversation: conversation.conversationId, ...target.scope})}`))}/>}
+                                                  history.push(`/AI/Chat?${new URLSearchParams({articleConversation: conversation.conversationId, ...target.scope})}`))}/>}
             </Flex>)}
         </ConfigProvider>
       },
@@ -497,7 +497,7 @@ function ArticleChatInfo({context, conversation, articleTitle, space, active, on
     <Typography.Text>最近活动 {new Date(conversation.updatedAt).toLocaleString('zh-CN')}</Typography.Text>
     <Typography.Text>{execution.loading ? '正在核对会话状态…' : execution.error ? '会话状态待核对' : execution.state?.activeExecution ? '有活动执行' : '无活动执行'}</Typography.Text>
     <Button type="primary" onClick={onEnter}>进入聊天</Button>
-    <Button onClick={onOpen}>在 ChatNew 打开</Button>
+    <Button onClick={onOpen}>在 AI 聊天中打开</Button>
   </Flex>;
 }
 

@@ -72,7 +72,7 @@ function Acceptance() {
     <Flex wrap gap={8} style={{padding: 12}}>
       <Button onClick={() => history.push('/Environment/Models')}>模型配置页面</Button>
       <Button onClick={() => history.push('/Environment/Workspaces?tab=ai')}>工作空间配置页面</Button>
-      <Button onClick={() => history.push('/AI/ChatNew')}>隔离聊天</Button>
+      <Button onClick={() => history.push('/AI/Chat')}>隔离聊天</Button>
       <Select aria-label="隔离测试角色" value={login} options={['alice', 'publisher', 'bob'].map(value => ({
         value,
         label: value === 'alice' ? '平台与空间负责人' : value === 'publisher' ? '普通模型发布者' : '执行空间普通用户'
@@ -94,7 +94,7 @@ function Acceptance() {
         style={{overflowWrap: 'anywhere'}}>普通用户主体：{info.subjects.bob}；发布者主体：{info.subjects.publisher}</Typography.Paragraph></Card>
     {facts && <pre style={{whiteSpace: 'pre-wrap', overflowWrap: 'anywhere'}}>{facts}</pre>}
     <div key={`${initialState.currentUser.id}-${mount}`}>
-      {location.pathname === '/Environment/Workspaces' ? <Workspaces/> : location.pathname === '/AI/ChatNew' ? <Chat/> :
+      {location.pathname === '/Environment/Workspaces' ? <Workspaces/> : location.pathname === '/AI/Chat' ? <Chat/> :
         <Models/>}
     </div>
   </ConfigProvider>;

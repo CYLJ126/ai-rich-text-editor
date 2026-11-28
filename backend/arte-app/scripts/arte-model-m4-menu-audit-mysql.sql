@@ -3,8 +3,8 @@
 -- 1. 复用既有父／子菜单；需 status=1 且 show_flag='1'，检查同码／同路径冲突。
 SELECT menu_code, menu_name, menu_url, father_id, status, show_flag
 FROM arte_rbac_menu
-WHERE menu_code IN ('Environment', 'EnvironmentWorkspaces', 'EnvironmentModels', 'aiModels', 'ChatNew')
-   OR menu_url IN ('/Environment', '/Environment/Workspaces', '/Environment/Models', '/AI/Models', '/AI/ChatNew')
+WHERE menu_code IN ('Environment', 'EnvironmentWorkspaces', 'EnvironmentModels', 'aiModels', 'Chat')
+   OR menu_url IN ('/Environment', '/Environment/Workspaces', '/Environment/Models', '/AI/Models', '/AI/Chat')
 ORDER BY menu_url, menu_code;
 
 -- 2. 原模型／聊天角色及直接用户的菜单分配：用于发现搬迁后缺失的既有入口。
@@ -23,7 +23,7 @@ SELECT DISTINCT binding.source,
                           AND workspace_menu.target = 'EnvironmentWorkspaces') AS has_workspace_menu
 FROM arte_rbac_relation binding
 WHERE binding.binding_type IN ('role_to_menu', 'user_to_menu')
-  AND binding.target IN ('EnvironmentModels', 'aiModels', 'ChatNew')
+  AND binding.target IN ('EnvironmentModels', 'aiModels', 'Chat')
 ORDER BY binding.binding_type, binding.source;
 -- 实际治理资格继续以目标空间 getConfiguration.canManage 和写入检查为准。
 -- 缺失菜单由菜单管理员按既有角色职责分配现有 Environment / EnvironmentWorkspaces。

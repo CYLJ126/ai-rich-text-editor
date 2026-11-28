@@ -7,7 +7,7 @@ import * as api from '@/services/arte-ai';
 import type {WorkspaceView} from '@/services/platform/workspace';
 import * as platform from '@/services/platform/workspace';
 import * as modelUsage from '@/services/platform/modelUsage';
-import ChatNewPage from './index';
+import ChatPage from './index';
 import WorkspaceQuickSelect from '@/features/workspace/WorkspaceQuickSelect';
 import messages from '@/locales/zh-CN/aiChat';
 import {storageKey, writeValue} from '@/features/ai/storage';
@@ -266,7 +266,7 @@ it('prepares an approved personal budget only after choosing the model and fills
 
 
 function app() {
-  return render(<><WorkspaceQuickSelect userId={state.userId}/><ChatNewPage/></>);
+  return render(<><WorkspaceQuickSelect userId={state.userId}/><ChatPage/></>);
 }
 
 async function selectFromHeader(name: string) {
@@ -378,7 +378,7 @@ it('restores the current space, original pending request and independent draft w
 
 it('returns to chat with the space selected in another module and keeps the old chat draft isolated', async () => {
   vi.mocked(api.queryConversationWindow).mockImplementation(async request => windowReply(request.scope.workspaceId === scope.workspaceId ? [conversation] : []));
-  const renderModule = (chat: boolean) => <><WorkspaceQuickSelect userId={state.userId}/>{chat ? <ChatNewPage/> :
+  const renderModule = (chat: boolean) => <><WorkspaceQuickSelect userId={state.userId}/>{chat ? <ChatPage/> :
     <main>其他模块</main>}</>;
   const view = render(renderModule(true));
   await chooseConversation();
@@ -615,7 +615,7 @@ it('opens the real workspace picker from a denied AI state and recovers in anoth
 });
 
 it('keeps workspace details separate from the quick selector and offers no management menu', async () => {
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   const reads = vi.mocked(api.queryConversationWindow).mock.calls.length;
   fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: '空间详情草稿'}});
@@ -633,7 +633,7 @@ it('keeps workspace details separate from the quick selector and offers no manag
 
 
 it('reveals a failed quick workspace selection beside the selector while retaining the current chat', async () => {
-  render(<ChatNewPage/>);
+  render(<ChatPage/>);
   await chooseConversation();
   const reads = vi.mocked(api.queryConversationWindow).mock.calls.length;
   const composer = screen.getByLabelText('输入问题');
@@ -659,8 +659,8 @@ it('opens the same article conversation and rechecks the origin before returning
       chatProfile: null,
     }
   }));
-  window.history.replaceState(null, '', `/AI/ChatNew?${new URLSearchParams({articleConversation: linked.conversationId, ...otherScope})}`);
-  render(<ChatNewPage/>);
+  window.history.replaceState(null, '', `/AI/Chat?${new URLSearchParams({articleConversation: linked.conversationId, ...otherScope})}`);
+  render(<ChatPage/>);
   const back = await screen.findByRole('button', {name: '返回文章 · 关联文章'});
   expect(api.getConversation).toHaveBeenCalledWith({
     scope: otherScope,

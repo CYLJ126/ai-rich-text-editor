@@ -186,7 +186,7 @@ mvn -o -f backend/pom.xml -pl arte-ai -am \
 
 ## 会话目录与元数据接口（2026-10-15）
 
-本节是 `/AI/ChatNew` 新会话栏的后端契约。旧
+本节是 `/AI/Chat` 新会话栏的后端契约。旧
 `createConversation/listConversations/getConversation/queryTurnsOfConversation`
 路径及页码排序保持兼容。新接口统一使用 `ResultContext<T>`（包括游标分页），失败也使用该信封。 所有路径仍以
 `/ai/conversation/` 开头，具有相同的登录、scope 解析及 owner 隔离；写入另执行真实写权限校验。 搜索、临时聊天、分组、归档、删除没有新增命令。
@@ -294,8 +294,8 @@ fallback 到第一页。 置顶迁走当前锚点时，客户端应优先传下�
 1 页，供初次、手动刷新和返回顶部使用。
 
 多个请求之间不是冻结的数据库全量快照。消息改变活动排序时，移到续页游标之前的会话可能在本轮浏览未出现；
-手动刷新第一页恢复当前顺序。前端每次窗口重读独立批次、丢弃迟到响应、按 ID 去重；这些保护已接入 `/AI/ChatNew`，
-实现范围及隔离验证见[前端列表验收记录](../../frontend/src/pages/AI/ChatNew/CONVERSATION_DIRECTORY_ACCEPTANCE.md)
+手动刷新第一页恢复当前顺序。前端每次窗口重读独立批次、丢弃迟到响应、按 ID 去重；这些保护已接入 `/AI/Chat`，
+实现范围及隔离验证见[前端列表验收记录](../../frontend/src/pages/AI/Chat/CONVERSATION_DIRECTORY_ACCEPTANCE.md)
 。真实服务联调仍待实施。
 
 ### 元数据表与历史会话

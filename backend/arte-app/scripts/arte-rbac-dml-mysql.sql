@@ -11,9 +11,6 @@ VALUES (2, 'BasicWriting', 'Basic Writing', 'SmileOutlined', '/Writing/BasicWrit
         'system', sysdate(), 'system', sysdate());
 INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description,
                             show_flag, row_version, create_by, create_time, update_by, update_time)
-        sysdate(), 'system', sysdate());
-INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description,
-                            show_flag, row_version, create_by, create_time, update_by, update_time)
 VALUES (4, 'HomePage', 'HomePage', 'HomeOutlined', '/HomePage', null, 1, 1, '首页', '1', 1, 'system', sysdate(),
         'system', sysdate());
 INSERT INTO arte_rbac_menu (id, menu_code, menu_name, icon, menu_url, father_id, order_id, status, description,
@@ -192,7 +189,6 @@ VALUES (6, 'admin', 'MenuManagement', 'role_to_menu', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time)
 VALUES (7, 'admin', 'RoleManagement', 'role_to_menu', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time)
-INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time)
 VALUES (10, 'admin', 'Writing', 'role_to_menu', 'system', sysdate());
 INSERT INTO arte_rbac_relation (id, source, target, binding_type, create_by, create_time)
 VALUES (11, 'admin', 'user:list', 'role_to_operation', 'system', sysdate());
@@ -287,13 +283,13 @@ INSERT INTO arte_rbac_user (id, user_name, status, mobile, email, password, desc
 VALUES (1, 'admin', '1', '', '', '$2a$10$XqyDPLzYsyRjNmPur/CZnOxoGZUT12xfZ1/wlhHMWBTNoOjfR0nae', null, 'system',
         'system', sysdate(), sysdate(), 0);
 
--- 新版 AI 聊天入口（已有数据库使用 20261011-ai-chat-new-menu.sql）
+-- AI 聊天菜单与默认角色授权
 INSERT INTO arte_rbac_menu (menu_code, menu_name, icon, menu_url, father_id, order_id, status, description, show_flag,
                             row_version, create_by, create_time, update_by, update_time)
-SELECT 'ChatNew',
+SELECT 'Chat',
        'AI 聊天',
        'MessageOutlined',
-       '/AI/ChatNew',
+       '/AI/Chat',
        NULL,
        7,
        1,
@@ -303,18 +299,18 @@ SELECT 'ChatNew',
        'system',
        CURRENT_TIMESTAMP,
        'system',
-       CURRENT_TIMESTAMP WHERE NOT EXISTS (SELECT 1 FROM arte_rbac_menu WHERE menu_code = 'ChatNew' OR menu_url = '/AI/ChatNew');
+       CURRENT_TIMESTAMP WHERE NOT EXISTS (SELECT 1 FROM arte_rbac_menu WHERE menu_code = 'Chat' OR menu_url = '/AI/Chat');
 
 -- 默认只给已存在的 admin 角色展示入口，其他角色通过菜单管理显式分配。
 INSERT INTO arte_rbac_relation (source, target, binding_type, create_by, create_time)
 SELECT 'admin',
-       'ChatNew',
+       'Chat',
        'role_to_menu',
        'system',
        CURRENT_TIMESTAMP WHERE EXISTS (SELECT 1 FROM arte_rbac_role WHERE role_code = 'admin')
-  AND EXISTS (SELECT 1 FROM arte_rbac_menu WHERE menu_code = 'ChatNew' AND menu_url = '/AI/ChatNew')
+  AND EXISTS (SELECT 1 FROM arte_rbac_menu WHERE menu_code = 'Chat' AND menu_url = '/AI/Chat')
   AND NOT EXISTS (SELECT 1 FROM arte_rbac_relation
-                  WHERE source = 'admin' AND target = 'ChatNew' AND binding_type = 'role_to_menu');
+                  WHERE source = 'admin' AND target = 'Chat' AND binding_type = 'role_to_menu');
 
 -- AI TOOL S1-08: 仅登记操作定义，不授予角色／用户，不创建前端菜单。
 -- 新环境执行 RBAC 基线 DML 已包含此段；已有环境执行本脚本。
@@ -459,7 +455,7 @@ SELECT 'aiModels',
 INSERT INTO arte_rbac_relation (source, target, binding_type, create_by, create_time)
 SELECT DISTINCT binding.source, 'aiModels', binding.binding_type, 'system', CURRENT_TIMESTAMP
 FROM arte_rbac_relation binding
-WHERE binding.target = 'ChatNew'
+WHERE binding.target = 'Chat'
   AND binding.binding_type IN ('role_to_menu', 'user_to_menu')
   AND EXISTS (SELECT 1
               FROM arte_rbac_menu
@@ -469,8 +465,8 @@ WHERE binding.target = 'ChatNew'
                 AND show_flag = '1')
   AND EXISTS (SELECT 1
               FROM arte_rbac_menu
-              WHERE menu_code = 'ChatNew'
-                AND menu_url = '/AI/ChatNew'
+              WHERE menu_code = 'Chat'
+                AND menu_url = '/AI/Chat'
                 AND status = 1)
   AND NOT EXISTS (SELECT 1
                   FROM arte_rbac_relation existing

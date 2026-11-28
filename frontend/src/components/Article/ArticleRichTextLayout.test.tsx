@@ -2760,9 +2760,9 @@ describe('原版文章内容页', () => {
       fireEvent.click(settingsTab);
       expect(sidebar.getByRole('textbox', {name: '会话名称'})).toHaveValue(conversation.title);
       const enter = sidebar.getByRole('button', {name: '进入聊天'});
-      const chatNew = sidebar.getByRole('button', {name: '在 ChatNew 打开'});
+      const chat = sidebar.getByRole('button', {name: '在 AI 聊天中打开'});
       expect(enter).toHaveClass('ant-btn-primary');
-      expect(enter.compareDocumentPosition(chatNew) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(enter.compareDocumentPosition(chat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       fireEvent.click(enter);
       expect(messagesTab).toHaveAttribute('aria-selected', 'true');
       const editor = (await screen.findByText('原来的正文')).closest('.tiptap') as HTMLElement & { editor: Editor };

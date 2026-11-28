@@ -16,7 +16,7 @@ Java `DispatchIntegrationTest` 另行验证，不能把此浏览器模拟器称�
 250ms 内持续可用。报告 P50／P95／最大值、全部原始样本、零自动写请求及失败原因；SSE 不可用另测真实十秒兜底。
 
 同时检查部分输出保留、整轮未进入上下文提示、复制默认保留草稿、明确替换后聚焦输入框、Shift+Enter／输入法组合期间不发送、费用抽屉真实责任／证据限制及关闭后焦点恢复。
-`browser.png` 是组件验收画面，未装载整站布局，不能用来评判 ChatNew 整体视觉布局。
+`browser.png` 是组件验收画面，未装载整站布局，不能用来评判 Chat 整体视觉布局。
 
 产物：`browser.json` 与 `browser.png`，失败时另写 `failure.json`
 。本轮留档见 [ER-6 验收记录](../../../backend/arte-ai/ER6_ACCEPTANCE.md)

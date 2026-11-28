@@ -1248,14 +1248,14 @@ export default function ArticleAiPanel(props: ArticleAiPanelProps) {
                       <Button
                         onClick={() =>
                           history.push(
-                            `/AI/ChatNew?${new URLSearchParams({
+                            `/AI/Chat?${new URLSearchParams({
                               articleConversation: conversation.conversationId,
                               ...target.scope,
                             })}`,
                           )
                         }
                       >
-                        在 ChatNew 打开
+                        在 AI 聊天中打开
                       </Button>
                     )}
                   </Space>

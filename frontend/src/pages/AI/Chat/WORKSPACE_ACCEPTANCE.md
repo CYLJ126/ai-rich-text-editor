@@ -1,6 +1,6 @@
 # 公共空间接入聊天验收（第 5 点）
 
-入口：`/AI/ChatNew`。本轮自动化复核日期：2026-10-12。
+入口：`/AI/Chat`。本轮自动化复核日期：2026-10-12。
 
 本轮验收结果：聊天与真实公共空间状态的页面集成测试共 13 项；相关 15 个文件、279 项回归全部通过，生产构建成功。全项目类型检查仍有
 106 项既有错误，本次未新增类型错误。修复了目标空间返回 403 后误锁整个目录的问题。
@@ -39,8 +39,8 @@
 在 `frontend` 运行：
 
 ```sh
-npm test -- src/pages/AI/ChatNew/workspaceIntegration.test.tsx
-npm test -- src/pages/AI/Chat src/pages/AI/ChatNew src/features/ainew src/features/workspace src/services/arte-ai src/services/platform
+npm test -- src/pages/AI/Chat/workspaceIntegration.test.tsx
+npm test -- src/pages/AI/Chat src/features/ai src/features/workspace src/services/arte-ai src/services/platform
 npm run build
 ```
 

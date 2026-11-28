@@ -78,7 +78,7 @@ HTTPS 使用 TLS 1.2/1.3，网页、接口和 WebSocket 共用同一个 Nginx �
 
 ## 使用现有 MySQL 和 Elasticsearch
 
-外部依赖模式只启动后端、前端、Redis 和 Draw.io，不会创建 MySQL、Elasticsearch 或执行初始化 DDL/DML。默认直接读取源码仓库的 `backend/profile/app.properties`，并仅使用其中的两组数据源和 Elasticsearch 配置；密钥、存储路径等容器配置仍由 Compose 管理。
+外部依赖模式启动后端、前端、Redis 和 Draw.io。请先在外部 MySQL 执行当前初始化清单，并准备可访问的 Elasticsearch。后端默认从源码仓库的 `backend/profile/app.properties` 读取 `spring.r2dbc.*` 和 `elasticsearch.*`，其余容器配置由 Compose 管理。
 
     .\compose-up.ps1 -External
     ./compose-up.sh --external

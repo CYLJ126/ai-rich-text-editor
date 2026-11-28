@@ -29,7 +29,7 @@ import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 验证跨对象身份、恢复事实、深度不可变及有界结构；不启动旧 AI、供应商或数据库。 */
+/** 以领域对象夹具验证身份一致性、恢复事实、不可变性和容量上限。 */
 public class DataContractsTest {
     private static final Instant NOW = Instant.parse("2026-10-04T12:00:00Z");
     private static final String DIGEST = "a".repeat(64);

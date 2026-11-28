@@ -103,9 +103,9 @@ p95。已发布不可变目录可按明确版本缓存，发布 head／成员权
 
 **5. 历史页面存在串行瀑布和逐条状态／结果读取，并等全部完成才展示（P1，代码已确认）**
 
-证据：[useChatSession.readHistory](/Users/cylj126/Workspace/my_project/arte_dev/frontend/src/features/ainew/useChatSession.ts:667)
+证据：[useChatSession.readHistory](/Users/cylj126/Workspace/my_project/arte_dev/frontend/src/features/ai/useChatSession.ts:667)
 顺序执行 getConversation → queryTurns → 必要时再次查询最后一页 → Promise.all 逐个
-readInvocation；[readInvocation](/Users/cylj126/Workspace/my_project/arte_dev/frontend/src/features/ainew/useChatSession.ts:362)
+readInvocation；[readInvocation](/Users/cylj126/Workspace/my_project/arte_dev/frontend/src/features/ai/useChatSession.ts:362)
 又顺序执行 status → result；`setTurns` 在 Promise.all 之后（第 715 行）。每页 10 轮，每轮可能检查选中和最新两个
 invocation。用户给出的 status 10.73 秒与 result 4.92 秒，在需要结果的路径上约为 15.65
 秒，且位于会话与轮次读取之后；这只是顺序成本示意，实际并发、缓存及锁等待会改变总耗时。
@@ -117,12 +117,12 @@ invocation。用户给出的 status 10.73 秒与 result 4.92 秒，在需要结�
 
 **6. 同一页面的多个组件重复取详情、预算和目录（P2，代码已确认，增量需按请求 trace 测量）**
 
-证据：[useConversations.select](/Users/cylj126/Workspace/my_project/arte_dev/frontend/src/features/ainew/useConversations.ts:103)
-取详情，随后聊天历史又取同一详情。配置表单的 [useSelectedBudget](/Users/cylj126/Workspace/my_project/arte_dev/frontend/src/features/ainew/useConfigurationSelection.ts:81)
+证据：[useConversations.select](/Users/cylj126/Workspace/my_project/arte_dev/frontend/src/features/ai/useConversations.ts:103)
+取详情，随后聊天历史又取同一详情。配置表单的 [useSelectedBudget](/Users/cylj126/Workspace/my_project/arte_dev/frontend/src/features/ai/useConfigurationSelection.ts:81)
 与聊天 session
-的 [loadBudget](/Users/cylj126/Workspace/my_project/arte_dev/frontend/src/features/ainew/useChatSession.ts:630)
+的 [loadBudget](/Users/cylj126/Workspace/my_project/arte_dev/frontend/src/features/ai/useChatSession.ts:630)
 各自请求相同预算。ChatConfigurationForm 按 `selectedId`
-重建：[index.tsx](/Users/cylj126/Workspace/my_project/arte_dev/frontend/src/pages/AI/ChatNew/index.tsx:314)，目录通常按
+重建：[index.tsx](/Users/cylj126/Workspace/my_project/arte_dev/frontend/src/pages/AI/Chat/index.tsx:314)，目录通常按
 workspace 而非 conversation 变化。置顶记录 effect 又对全部 pins 逐个取详情，最多 100 条（第 102
 行）。这些触发取决于页面配置、会话切换和置顶数量，不能认定当前每个请求都发生两遍。
 

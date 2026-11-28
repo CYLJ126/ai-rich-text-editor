@@ -14,4 +14,4 @@ RBAC 环境。
 - [375px 窄屏](tool-chat-acceptance/narrow.png)：实际浏览器视口 375×720；DOM 测量
   document.scrollWidth=375、clientWidth=375，聊天及消息滚动区宽度 351，无整页横向溢出；已恢复视口覆盖。
 
-自动化范围、实际环境待验项和原始工具结果复用限制见 [实施记录 §37](../../../../../backend/arte-ai/TOOL_IMPLEMENTATION.md#37-s4-06chatnew-工具聊天与显式再生成2026-10-21)。
+自动化范围、实际环境待验项和原始工具结果复用限制见 [实施记录 §37](../../../../../backend/arte-ai/TOOL_IMPLEMENTATION.md#37-s4-06chat-工具聊天与显式再生成2026-10-21)。

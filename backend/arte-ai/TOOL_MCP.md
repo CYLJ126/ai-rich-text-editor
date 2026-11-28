@@ -99,7 +99,7 @@ arte.ai-tool-mcp.allowed-origins=
 3. 离线从包含本地、HTTP、MCP 全部登记来源的 Batch 计算 `StaticToolDiscovery.manifest`，按现有分类调度规则协调池和节点
    tool-manifest；不能只开 MCP 并沿用旧清单。
 4. 有权管理员刷新静态目录、审核发布，用 `{}` → `{"status":"UP"}` 等实际示例验证；用户准备本人绑定，再预览／确认调用或选入
-   ChatNew。
+   Chat。
 5. 更改地址、协议或 Schema 须新固定版本、重新审核及更新完整清单。当前部署每来源只登记一个版本，切换前处理旧工作，不能假定历史待执行仍有实现。
 
 新增 MCP 编码：tool-definition-revision v3、tool-binding-resolution v3、tool-execution-snapshot v7、包含 MCP 的

@@ -63,7 +63,7 @@ R：[RegenerationReconciliationIntegrationTest](src/test/java/com/arte/ainew/adm
 A：[BudgetAccountAccessIntegrationTest](../arte-app/src/test/java/com/arte/app/platform/persistence/BudgetAccountAccessIntegrationTest.java)
 ，实际公共账户授权宿主；另含 ResourceAcl／DatabaseAiControl 集成组。
 -
-F：[recovery.test.tsx](../../frontend/src/features/ainew/recovery.test.tsx)、[chatSession.test.tsx](../../frontend/src/pages/AI/Chat/chatSession.test.tsx)、[管理核对组件测试](../../frontend/src/features/ainew/BudgetReconciliationManager.test.tsx)。
+F：[recovery.test.tsx](../../frontend/src/features/ai/recovery.test.tsx)、[chatSession.test.tsx](../../frontend/src/features/ai/recovery.test.tsx)、[管理核对组件测试](../../frontend/src/features/ai/BudgetReconciliationManager.test.tsx)。
 - B：[Chrome 验收入口](../../frontend/tests/er6/browser.tsx)，原始测量见上文。
 
 | 编号 | 本轮技术证据                                                                                                                                                                                | 结果与适用范围                                                                          |
@@ -112,7 +112,7 @@ F：[recovery.test.tsx](../../frontend/src/features/ainew/recovery.test.tsx)、[
 前端相关回归（在 `frontend`）：
 
 ```bash
-npm test -- src/services/arte-ai src/services/platform/budgetAccount.test.ts src/features/ainew src/pages/AI/ChatNew src/pages/AI/Chat/chatSession.test.tsx src/pages/AI/Chat/reconciliation.test.tsx src/pages/AI/Chat/configurationSelection.test.tsx --exclude src/features/ainew/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
+npm test -- src/services/arte-ai src/services/platform/budgetAccount.test.ts src/features/ai src/features/ai/recovery.test.tsx src/pages/AI/Chat/configurationSelection.test.tsx --exclude src/features/ai/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
 node tests/er6/run.mjs
 npm run tsc
 ```

@@ -10,7 +10,7 @@ A1 与原聊天链路。
 
 ## 页面流程
 
-1. 在 `/AI/Models` 或 ChatNew 的“我可管理”选择已发布精确版本，读取“聊天使用准备”。读取不初始化账户。
+1. 在 `/AI/Models` 或 Chat 的“我可管理”选择已发布精确版本，读取“聊天使用准备”。读取不初始化账户。
 2. 有当前批准规则时，由用户点击“准备此模型用于聊天”。请求只提交执行空间、资源和精确 binding，不接受额度、主体、费率或预算引用。
 3. 成功后重新查询当前状态；READY 时可点击“返回聊天并选择此版本”，返回前再次查询，保存按账号和完整空间隔离的选型意图。
 4. 聊天显示待选择提示。点击“重新发现并选择此模型”，从服务端重新发现，并同时匹配资源 ID 和精确 binding；版本不可用时提示原因，不替换成其他候选。
@@ -30,8 +30,8 @@ A1 与原聊天链路。
 ## 验证
 
 - 定向前端回归：7 个文件、77 项全部通过，覆盖服务契约、管理入口、未知结果原键恢复、confirmed
-  只重读、存储失败零写入、撤权、账号隔离、精确版本发现、禁止自动应用及 ChatNew 手动应用流程。
-- 前端生产构建通过，生成 AI/Models 与 AI/ChatNew 路由。
+  只重读、存储失败零写入、撤权、账号隔离、精确版本发现、禁止自动应用及 Chat 手动应用流程。
+- 前端生产构建通过，生成 AI/Models 与 AI/Chat 路由。
 - 全项目 TypeScript 检查仍有既有 106 项诊断，A2 修改文件无诊断；定向 Biome lint 通过。
 - 浏览器验收使用正式 PersonalModelManager、准备面板、提示和 ChatConfigurationForm，连接真实 MVC、公共授权、隔离 H2
   及回环供应商。浏览器桥采用固定测试会话；不代表生产 JWT、真实供应商、业务数据库或多节点验收。
@@ -49,7 +49,7 @@ A1 与原聊天链路。
 在 frontend 目录执行：
 
 ```shell
-npm test -- --run src/services/platform/model.test.ts src/services/platform/modelUsage.test.ts src/features/ai/ModelManager.test.tsx src/features/ai/ModelUsagePreparationPanel.test.tsx src/features/ai/ChatConfigurationForm.test.tsx src/pages/AI/Models/index.test.tsx src/pages/AI/ChatNew/index.test.tsx
+npm test -- --run src/services/platform/model.test.ts src/services/platform/modelUsage.test.ts src/features/ai/ModelManager.test.tsx src/features/ai/ModelUsagePreparationPanel.test.tsx src/features/ai/ChatConfigurationForm.test.tsx src/pages/AI/Models/index.test.tsx src/pages/AI/Chat/index.test.tsx
 npm run build
 ```
 
@@ -63,5 +63,5 @@ mvn -o -pl arte-app -am -Dtest=PersonalModelBrowserAcceptanceTest -Dsurefire.fai
 等待 arte-app/target/model-browser-ready 后，在 frontend 执行 `node scripts/model-a2-browser/server.mjs`，打开
 `http://127.0.0.1:5234`。A2 模式清空的账户和定义仅属于隔离 H2，保留已批准规则，必须通过准备入口建立预算。
 夹具可模拟提交成功后的响应丢失、组件重挂载及查看账户／准备操作／调用数量。聊天按钮调用真实受理与派发服务；页面壳和固定测试会话不替代正式
-ChatNew 路由及登录验收。 桥只监听回环地址，20 分钟自动结束，也可创建 arte-app/target/model-browser-stop
+Chat 路由及登录验收。 桥只监听回环地址，20 分钟自动结束，也可创建 arte-app/target/model-browser-stop
 提前停止。测试凭据只适用于本机模拟供应商。

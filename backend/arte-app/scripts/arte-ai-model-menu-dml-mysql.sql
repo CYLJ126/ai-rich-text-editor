@@ -26,7 +26,7 @@ SELECT 'aiModels',
 INSERT INTO arte_rbac_relation (source, target, binding_type, create_by, create_time)
 SELECT DISTINCT binding.source, 'aiModels', binding.binding_type, 'system', CURRENT_TIMESTAMP
 FROM arte_rbac_relation binding
-WHERE binding.target = 'ChatNew'
+WHERE binding.target = 'Chat'
   AND binding.binding_type IN ('role_to_menu', 'user_to_menu')
   AND EXISTS (SELECT 1
               FROM arte_rbac_menu
@@ -36,8 +36,8 @@ WHERE binding.target = 'ChatNew'
                 AND show_flag = '1')
   AND EXISTS (SELECT 1
               FROM arte_rbac_menu
-              WHERE menu_code = 'ChatNew'
-                AND menu_url = '/AI/ChatNew'
+              WHERE menu_code = 'Chat'
+                AND menu_url = '/AI/Chat'
                 AND status = 1)
   AND NOT EXISTS (SELECT 1
                   FROM arte_rbac_relation existing
