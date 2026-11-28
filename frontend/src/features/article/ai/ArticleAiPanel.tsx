@@ -20,15 +20,15 @@ import {
   DEFAULT_CHAT_CONFIG,
   modelOptionKey,
   selectedChatConfigSchema,
-} from '@/features/ainew/config';
-import MarkdownText from '@/features/ainew/MarkdownText';
-import ModelUsagePreparationPanel from '@/features/ainew/ModelUsagePreparationPanel';
-import {type BrowserContext, readValue, removeValue, storageKey, writeValue,} from '@/features/ainew/storage';
-import ToolChatRunPanel from '@/features/ainew/ToolChatRunPanel';
-import ToolChatSettings from '@/features/ainew/ToolChatSettings';
+} from '@/features/ai/config';
+import MarkdownText from '@/features/ai/MarkdownText';
+import ModelUsagePreparationPanel from '@/features/ai/ModelUsagePreparationPanel';
+import {type BrowserContext, readValue, removeValue, storageKey, writeValue,} from '@/features/ai/storage';
+import ToolChatRunPanel from '@/features/ai/ToolChatRunPanel';
+import ToolChatSettings from '@/features/ai/ToolChatSettings';
 import ArticleAutomationPanel from '@/features/article/automation/ArticleAutomationPanel';
-import {hasAvailableBudget, HISTORY_PAGE_SIZE, isActive, useChatSession,} from '@/features/ainew/useChatSession';
-import {useToolChatCommand} from '@/features/ainew/useToolChatCommand';
+import {hasAvailableBudget, HISTORY_PAGE_SIZE, isActive, useChatSession,} from '@/features/ai/useChatSession';
+import {useToolChatCommand} from '@/features/ai/useToolChatCommand';
 import {
   AiApiError,
   type AnswerCandidate,

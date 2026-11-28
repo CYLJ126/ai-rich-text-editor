@@ -4,10 +4,10 @@ import {Alert, Button, Card, ConfigProvider, Flex, Select, Typography} from 'ant
 import 'antd/dist/reset.css';
 import Models from '../../src/pages/AI/Models';
 import Workspaces from '../../src/pages/Environment/Workspaces';
-import WorkspaceAiUsagePanel from '../../src/features/ainew/WorkspaceAiUsagePanel';
-import ChatConfigurationForm from '../../src/features/ainew/ChatConfigurationForm';
+import WorkspaceAiUsagePanel from '../../src/features/ai/WorkspaceAiUsagePanel';
+import ChatConfigurationForm from '../../src/features/ai/ChatConfigurationForm';
 import {useCurrentWorkspace} from '../../src/features/workspace/useWorkspace';
-import type {ChatTestConfig} from '../../src/features/ainew/config';
+import type {ChatTestConfig} from '../../src/features/ai/config';
 import messages from '../../src/locales/zh-CN/aiChat';
 import {
   fixtureFetch,

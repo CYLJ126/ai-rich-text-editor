@@ -1,7 +1,7 @@
 import {act, renderHook, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import type {ChatTestConfig} from '@/features/ainew/config';
-import {removeValue, storageKey, writeValue} from '@/features/ainew/storage';
+import type {ChatTestConfig} from '@/features/ai/config';
+import {removeValue, storageKey, writeValue} from '@/features/ai/storage';
 import type {ArticleAiBase, ArticleAiProposal, ArticleAiSelection} from '@/services/arte-article/ai';
 import {type QuickAiEntry, useArticleQuickAi} from './useArticleQuickAi';
 import {quickResultText} from './articleQuickAi';

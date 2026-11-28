@@ -10,7 +10,7 @@ import * as modelUsage from '@/services/platform/modelUsage';
 import ChatNewPage from './index';
 import WorkspaceQuickSelect from '@/features/workspace/WorkspaceQuickSelect';
 import messages from '@/locales/zh-CN/aiChat';
-import {storageKey, writeValue} from '@/features/ainew/storage';
+import {storageKey, writeValue} from '@/features/ai/storage';
 import {workspaceStorageKey} from '@/features/workspace/useWorkspace';
 
 const state = vi.hoisted(() => ({workspace: null as WorkspaceView | null, userId: 'page-user'}));
@@ -332,7 +332,7 @@ it('uses the unified scope for discovery, conversations, history, budgets and su
 
 it('keeps the explicit FIXED connection after a failed public selection and clears it only after a successful selection', async () => {
   const fixedScope = {tenantId: 'fixed-tenant', workspaceId: 'fixed-space'};
-  writeValue(`arte.ainew.fixedScope.v1.${encodeURIComponent(JSON.stringify([state.userId]))}`, fixedScope);
+  writeValue(`arte.ai.fixedScope.v1.${encodeURIComponent(JSON.stringify([state.userId]))}`, fixedScope);
   const loadWorkspace = vi.mocked(platform.getWorkspace).getMockImplementation()!;
   vi.mocked(platform.getWorkspace).mockImplementation(async selected => {
     if (selected.workspaceId === otherScope.workspaceId) throw new api.AiApiError(403, {desc: '目标空间已不可访问'});

@@ -6,7 +6,7 @@ import {Alert, Button, Empty, Input, Row, Segmented, Spin, Typography} from 'ant
 import {type Ref, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {toast} from 'sonner';
 import {WorkspaceDropdown, type WorkspaceSelection} from '@/components/Workspace';
-import {readValue, removeValue, sameScope, storageKey, writeValue} from '@/features/ainew/storage';
+import {readValue, removeValue, sameScope, storageKey, writeValue} from '@/features/ai/storage';
 import ArticleTemplatePicker from '@/features/article/governance/ArticleTemplatePicker';
 import {useCurrentWorkspace} from '@/features/workspace/useWorkspace';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';

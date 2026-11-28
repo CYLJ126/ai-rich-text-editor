@@ -10,8 +10,8 @@ export default {
   'menu.Environment.Tools': '工具配置',
   'menu.aiTool': 'AI 工具',
   'menu.AI.Tools': 'AI 工具',
-  'menu.ChatNew': 'AI 聊天（新版）',
-  'menu.AI.ChatNew': 'AI 聊天（新版）',
+  'menu.ChatNew': 'AI 聊天',
+  'menu.AI.ChatNew': 'AI 聊天',
   'menu.aiModels': '模型管理',
   'menu.AI.Models': '模型管理',
   'menu.AI.Connections': '连接管理',
@@ -87,5 +87,4 @@ export default {
   'menu.Administration.RoleManagement': '角色管理',
   'menu.Writing': '写作管理',
   'menu.Writing.BasicWriting': '基础写作',
-  'menu.AI.Chat': 'AI 对话测试',
 };

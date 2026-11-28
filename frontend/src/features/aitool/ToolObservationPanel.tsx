@@ -14,7 +14,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import type {BrowserContext} from '@/features/ainew/storage';
+import type {BrowserContext} from '@/features/ai/storage';
 import type {InvocationState} from '@/services/arte-ai/types';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {

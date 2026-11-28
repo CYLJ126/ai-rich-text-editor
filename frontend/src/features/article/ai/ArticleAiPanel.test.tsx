@@ -1,6 +1,6 @@
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, expect, it, vi} from 'vitest';
-import {storageKey, writeValue} from '@/features/ainew/storage';
+import {storageKey, writeValue} from '@/features/ai/storage';
 import {AiApiError} from '@/services/arte-ai/request';
 import ArticleAiPanel from './ArticleAiPanel';
 
@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   settings: vi.fn(),
 }));
 vi.mock('@umijs/max', () => ({history: {push: vi.fn()}, request: vi.fn()}));
-vi.mock('@/features/ainew/MarkdownText', () => ({
+vi.mock('@/features/ai/MarkdownText', () => ({
   default: ({text}: { text: string }) => <span>{text}</span>,
 }));
 vi.mock('@/services/arte-ai', async (original) => ({

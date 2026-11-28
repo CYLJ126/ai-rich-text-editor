@@ -1,0 +1,1157 @@
+import './chatPanels.css';
+import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
+import {
+  Alert,
+  Button,
+  Descriptions,
+  Drawer,
+  Empty,
+  Flex,
+  Input,
+  Modal,
+  Select,
+  Spin,
+  Tag,
+  Tooltip,
+  Typography
+} from 'antd';
+import {
+  ArrowDownOutlined,
+  CopyOutlined,
+  DownOutlined,
+  FileSearchOutlined,
+  FormOutlined,
+  InfoCircleOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  ReloadOutlined,
+  RobotOutlined,
+  UserOutlined
+} from '@ant-design/icons';
+import dayjs from 'dayjs';
+import {
+  AiApiError,
+  type ChatMessage,
+  type ChatModelOption,
+  type ConversationResponse,
+  type ConversationTitleMetadata
+} from '@/services/arte-ai';
+import {type ChatTestConfig, DEFAULT_CHAT_CONFIG, matchesModel, modelOptionKey} from './config';
+import {type BrowserContext} from './storage';
+import {type ConfigurationRejected} from './configurationInvalidation';
+import {
+  hasAvailableBudget,
+  HISTORY_PAGE_SIZE,
+  isActive,
+  isUserStoppedGeneration,
+  useChatSession
+} from './useChatSession';
+import MarkdownText, {copyText} from './MarkdownText';
+import ReconciliationPanel from './ReconciliationPanel';
+import BudgetReconciliationManager from './BudgetReconciliationManager';
+import {useLocatedHistory} from './useLocatedHistory';
+import type {LocatedHistory} from './searchNavigation';
+import {
+  candidateKey,
+  runTerminal,
+  type ToolChatChoice,
+  type ToolChatStatus,
+  turnCandidates
+} from '@/services/arte-ai/toolChat';
+import ToolChatRunPanel, {type RunPreparation} from './ToolChatRunPanel';
+import ToolChatSettings from './ToolChatSettings';
+import {getToolBinding} from '@/services/arte-ai/tool';
+import {useToolChatCommand} from './useToolChatCommand';
+import {
+  ChatCommandFeedback,
+  ChatComposer,
+  ChatHistorySelector,
+  ChatMaterials,
+  type ChatPanelOptions,
+  ChatPreflightDetails,
+  toolBindingReference,
+  TurnSelectors,
+  useChatSelectionDirectory
+} from './ChatComposer';
+import {useChatCommands} from './useChatCommands';
+import {type ChatResultEvidence} from '@/services/arte-ai/chatCommands';
+import {useChatComposerDraft} from './chatComposerDraft';
+import ChatResultActions from './ChatResultActions';
+import {ThinkingControl} from './ThinkingControls';
+import ChatExamples from './ChatExamples';
+import {ThinkingPanel} from './ThinkingPanel';
+import {ComposerChoiceLabel, modelIconName} from './ComposerChoiceLabel';
+import {generationFailure} from './generationFailure';
+
+const messageText = (message: ChatMessage) => message.content.map(part => 'text' in part ? part.text : `[${part.modality}]`).join('\n');
+
+function MessageRow({role, children}: { role: 'user' | 'assistant'; children: React.ReactNode }) {
+  const avatar = <span className={`ai-message-avatar is-${role}`} role="img"
+                       aria-label={role === 'user' ? '用户头像' : '助手头像'}>
+    {role === 'user' ? <UserOutlined aria-hidden/> : <RobotOutlined aria-hidden/>}
+  </span>;
+  return <Flex align="flex-end" gap={8} className={`ai-message-row is-${role}`}>
+    {role === 'assistant' && avatar}
+    {children}
+    {role === 'user' && avatar}
+  </Flex>;
+}
+
+export interface ChatInteractionState {
+  pending: boolean;
+  active: boolean;
+  unsafeToLeave?: boolean
+}
+
+/** 聊天记录组件 */
+export default function BusinessChatPanel({
+                                            config,
+                                            conversation,
+                                            dirty,
+                                            context,
+                                            options,
+                                            t,
+                                            onUpdated,
+                                            onTitleUpdated,
+                                            onConfigurationRejected,
+                                            onChooseModel,
+                                            onInteraction,
+                                            onOpenToolSettings,
+                                            assistantExamples,
+                                            assistantUnavailable = false,
+                                            toolSettingsContainer,
+                                            toolSettingsActive = false,
+                                            writable = true,
+                                            location,
+                                            onReturnLatest,
+                                            onLocationInvalidated,
+                                            toolbarEnd,
+                                            presentation,
+                                          }: {
+  config: ChatTestConfig | null; conversation: ConversationResponse; dirty: boolean; context: BrowserContext;
+  options: ChatModelOption[]; t: (key: string) => string; onUpdated: (value: ConversationResponse) => void;
+  onTitleUpdated?: (conversationId: string, value: ConversationTitleMetadata) => void;
+  onConfigurationRejected: ConfigurationRejected; onChooseModel: (key: string) => void;
+  onInteraction: (state: ChatInteractionState) => void; writable?: boolean;
+  onOpenToolSettings: () => void;
+  assistantExamples?: string[];
+  assistantUnavailable?: boolean;
+  toolSettingsContainer?: HTMLElement | null;
+  toolSettingsActive?: boolean;
+  location?: LocatedHistory | null; onReturnLatest?: () => void;
+  onLocationInvalidated?: (error: unknown, target: LocatedHistory) => void;
+  toolbarEnd?: React.ReactNode;
+  presentation?: ChatPanelOptions;
+}) {
+  const assistantChat = !!conversation.chatProfile;
+  const publicSend = presentation?.publicSend === true;
+  const conversationId = conversation.conversationId;
+  const workArea = presentation?.workArea ?? 'chat';
+  const [toolSettingsOpen, setToolSettingsOpen] = useState(false);
+  const showToolSettings = () => toolSettingsContainer ? onOpenToolSettings() : setToolSettingsOpen(true);
+  const [confirmation, confirmationContext] = Modal.useModal();
+  const configurationUnavailable = presentation?.configurationUnavailableMessage;
+  const readingConfig = config ?? {...DEFAULT_CHAT_CONFIG, ...context.scope, temperature: null, topP: null};
+  const option = options.find(item => config && matchesModel(config, item));
+  const chat = useChatSession(readingConfig, conversation, onUpdated, option?.limits.maxInputBytes, onConfigurationRejected, context,
+    !!config && !configurationUnavailable && writable && (publicSend || !assistantUnavailable), writable, onTitleUpdated, undefined, !publicSend);
+  const draftState = useChatComposerDraft(context, conversationId, workArea, presentation?.initialMaterials ?? []);
+  const draft = publicSend ? draftState.draft.text : chat.draft;
+  const changeDraft = publicSend ? (text: string) => draftState.patch({text}) : chat.setDraft;
+  const [acceptedRun, setAcceptedRun] = useState<string | null>(null);
+  const thinkingModel = config ? JSON.stringify([config.bindingId, config.bindingVersion, config.capabilityId, config.capabilityVersion]) : '';
+  const previousThinkingModel = useRef('');
+  const thinkingCapability = publicSend ? option?.thinking : undefined;
+  const thinkingChoice = draftState.draft.thinking;
+  const thinkingValue = thinkingChoice?.model === thinkingModel ? thinkingChoice.value : thinkingCapability?.defaultValue;
+  const thinkingEffort = thinkingValue === 'off' ? undefined : thinkingValue;
+  const command = useChatCommands(context, conversationId, workArea, publicSend, draftState.draft.revision,
+    JSON.stringify([config, dirty, writable, conversation.state, !!location, thinkingCapability, thinkingValue, configurationUnavailable]), (receipt, revision, observeImmediately) => {
+      if (revision) draftState.syncAccepted(revision);
+      if (receipt.kind === 'INVOCATION') chat.observePublicInvocation(receipt.executionId, observeImmediately);
+      else {
+        if (observeImmediately) setAcceptedRun(receipt.executionId);
+        chat.refreshAfterExternalExecution();
+      }
+    }, chat.refreshAfterExternalExecution, presentation?.onConfigurationUnavailable);
+  const directory = useChatSelectionDirectory(context, publicSend);
+  const [settingsNotice, setSettingsNotice] = useState('');
+  const originalPublicSend = !!command.pending || command.unregistered;
+  const currentChoices = draftState.draft;
+  const effectiveTools = currentChoices.tools.mode === 'INHERIT' ? command.defaults?.settings.tools ?? [] : currentChoices.tools.values;
+  const thinkingProblem = !publicSend || !config ? ''
+    : !option && thinkingChoice ? '正在核对已应用模型的思考能力，请刷新模型配置后重试。'
+      : thinkingChoice && thinkingChoice.model !== thinkingModel ? '正在更新本轮思考设置。'
+        : (thinkingCapability || thinkingChoice) && !thinkingCapability?.options.some(item => item.value === thinkingValue)
+          ? '当前思考设置不可用，请重新选择。'
+          : thinkingEffort && effectiveTools.length && !thinkingCapability?.tools
+            ? '当前模型的思考模式不支持工具，请切换支持该能力的模型。'
+            : thinkingEffort && (config.temperature != null || config.topP != null)
+              ? '开启思考时，请将温度和 Top P 恢复为模型默认，或关闭思考。'
+              : thinkingEffort && thinkingCapability && config.maxOutputTokens > thinkingCapability.maxOutputTokens
+                ? `思考模式的输出上限为 ${thinkingCapability.maxOutputTokens} tokens，请调整配置或关闭思考。` : '';
+  useEffect(() => {
+    if (!publicSend || dirty || !option) return;
+    const staleChoice = thinkingChoice && thinkingChoice.model !== thinkingModel;
+    const switched = previousThinkingModel.current && previousThinkingModel.current !== thinkingModel;
+    previousThinkingModel.current = thinkingModel;
+    if (!staleChoice && !switched) return;
+    if (staleChoice) draftState.patch({thinking: undefined});
+  }, [publicSend, dirty, option, thinkingChoice, thinkingModel, thinkingCapability]);
+  const toolChoices = effectiveTools.length ? {
+    maxModelRounds: 8,
+    maxToolCalls: 16,
+    maxConcurrentTools: 2,
+    budgetLimits: [{currency: chat.budget?.currency ?? 'CNY', amount: ''}],
+    ...currentChoices.toolSettings,
+    toolBindingIds: effectiveTools.map(ref => ref.id),
+  } : null;
+  const located = useLocatedHistory(location, conversation, context.scope, (error, target) => onLocationInvalidated?.(error, target));
+  const [toolChoice, setToolChoice] = useState<ToolChatChoice | null>(null);
+  const [runContentRevision, setRunContentRevision] = useState(0);
+  const [runStates, setRunStates] = useState<Record<string, { status: ToolChatStatus | null; error?: unknown }>>({});
+  const toolCommand = useToolChatCommand(context, conversation.conversationId, (_id, text) => {
+    chat.setDraft(previous => previous.trim() === text ? '' : previous);
+    chat.refreshAfterExternalExecution();
+  });
+  const runGateIds = [...new Set([...chat.turns.flatMap(turn => {
+    const latest = turnCandidates(turn).at(-1);
+    return latest?.kind === 'TOOL_CHAT_RUN' ? [latest.executionId] : [];
+  }), ...Object.entries(runStates).flatMap(([id, value]) => value.status && !runTerminal(value.status.state) ? [id] : []),
+    ...(acceptedRun ? [acceptedRun] : []),
+    ...(chat.executionState?.activeExecution?.kind === 'RUN' ? [chat.executionState.activeExecution.executionId] : []),
+    ...(toolCommand.stop ? [toolCommand.stop.runId] : []), ...(toolCommand.saved?.acceptedId ? [toolCommand.saved.acceptedId] : [])])];
+  const runBusy = runGateIds.some(id => !runStates[id]?.status || !!runStates[id].error || !runTerminal(runStates[id].status?.state ?? 'ACCEPTED'));
+  const toolPending = !!toolCommand.saved && !toolCommand.saved.acceptedId;
+  const toolBlocked = toolCommand.blocked || toolCommand.storageError || toolCommand.busy || toolPending || runBusy || !!toolCommand.stop;
+  const toolModelUnsupported = publicSend
+    ? effectiveTools.length > 0 && option?.toolCallsSupported === false
+    : !!toolChoice && option?.toolCallsSupported !== true;
+  const currentToolChoice = publicSend ? toolChoices : toolChoice;
+  const toolChoiceInvalid = !!currentToolChoice && (!currentToolChoice.toolBindingIds.length || !chat.budget ||
+    !currentToolChoice.budgetLimits.some(b => b.currency === chat.budget?.currency) ||
+    currentToolChoice.budgetLimits.some(b => !/^[0-9]{1,18}(\.[0-9]{1,18})?$/.test(b.amount)));
+  const incompleteSelection = publicSend && [currentChoices.assistant, currentChoices.tools].some(value => value.mode === 'OVERRIDE' && !value.values.length);
+  const incompatibleMaterials = publicSend && effectiveTools.length > 0 && (currentChoices.materials.length > 0 || !!currentChoices.rewriteSource);
+
+  function sendMessage() {
+    if (configurationUnavailable) return;
+    if (publicSend) {
+      if (!config || !chat.executionState || thinkingProblem || !draftState.persist()) return;
+      void command.start({
+        conversationId,
+        conversationVersion: chat.executionState.version,
+        text: draft.trim(),
+        binding: {type: 'binding', id: config.bindingId, version: config.bindingVersion},
+        capability: {type: 'capability', id: config.capabilityId, version: config.capabilityVersion},
+        modelBudgetRef: config.budgetRef,
+        maxInputTokens: config.maxInputTokens,
+        generation: {
+          maxOutputTokens: config.maxOutputTokens,
+          temperature: config.temperature,
+          topP: config.topP,
+          stopSequences: [],
+          ...(thinkingEffort ? {thinkingEffort} : {}),
+        },
+        timeoutSeconds: config.timeoutSeconds,
+        assistant: currentChoices.assistant,
+        tools: currentChoices.tools,
+        resources: currentChoices.materials.map(material => material.selection),
+        historyMode: currentChoices.historyMode,
+        ...(currentChoices.rewriteSource ? {rewriteSource: currentChoices.rewriteSource} : {}),
+        ...(toolChoices ? {
+          toolLimits: {
+            timeout: `PT${config.timeoutSeconds}S`, maxModelRounds: toolChoices.maxModelRounds,
+            maxToolCalls: toolChoices.maxToolCalls, maxConcurrentTools: toolChoices.maxConcurrentTools
+          },
+          runBudgets: toolChoices.budgetLimits,
+          ...(toolChoices.readOnly ? {readOnlyTools: true} : {}),
+          toolBudgetRefs: Object.fromEntries(Object.entries(toolChoices.toolBudgetRefs ?? {}).filter(([id]) => toolChoices.toolBindingIds.includes(id))),
+        } : {}),
+      }, currentChoices.revision);
+      return;
+    }
+    if (assistantChat || !toolChoice) {
+      void chat.send();
+      return;
+    }
+    if (!chat.executionState || chat.unresolved || chat.recoveryBlocked || chat.historyLoading || chat.historyError) return;
+    if (!config || !chat.budget || toolBlocked || toolChoiceInvalid || toolModelUnsupported) return;
+    void toolCommand.send({
+      scope: context.scope,
+      conversationId: conversation.conversationId,
+      expectedVersion: chat.executionState.version,
+      text: chat.draft.trim(),
+      binding: {type: 'binding', id: config.bindingId, version: config.bindingVersion},
+      capability: {type: 'capability', id: config.capabilityId, version: config.capabilityVersion},
+      modelBudgetRef: config.budgetRef,
+      maxInputTokens: config.maxInputTokens,
+      generationOptions: {
+        maxOutputTokens: config.maxOutputTokens,
+        temperature: config.temperature,
+        topP: config.topP,
+        stopSequences: []
+      },
+      timeoutSeconds: config.timeoutSeconds,
+      toolBindingIds: toolChoice.toolBindingIds,
+      ...(toolChoice.toolBudgetRefs ? {toolBudgetRefs: toolChoice.toolBudgetRefs} : {}),
+      maxModelRounds: toolChoice.maxModelRounds,
+      maxToolCalls: toolChoice.maxToolCalls,
+      maxConcurrentTools: toolChoice.maxConcurrentTools,
+      budgetLimits: toolChoice.budgetLimits
+    }, !!toolChoice.readOnly);
+  }
+
+  function prepareRun(value: RunPreparation) {
+    if (value.kind === 'rewrite') {
+      setToolChoice(null);
+      chat.setDraft(`请只改写以下历史回答，保留事实并改善表达。不调用工具、不读取最新数据。旧回答生成于 ${value.actions.answeredAt}，本次未核实来源时效。\n原问题：${value.actions.text}\n历史回答：\n${value.answer}`);
+    } else if (publicSend) {
+      // A refresh starts a new draft. Binding revisions and the read-only guarantee are checked again at admission.
+      const startRevision = currentChoices.revision;
+      void Promise.all(value.actions.readOnlyBindingIds.map(async id => {
+        const response = await getToolBinding(context.scope, id);
+        const binding = response.body.data.binding;
+        if (!binding.enabled || binding.bindingId !== id) throw new Error('Tool no longer available');
+        return toolBindingReference(binding);
+      })).then(refs => {
+        if (!draftState.isCurrent(startRevision)) return;
+        draftState.patch({
+          text: value.actions.text,
+          tools: {mode: 'OVERRIDE', values: refs},
+          materials: [], rewriteSource: undefined, historyMode: 'EXCLUDE_MANAGED',
+          toolSettings: {
+            toolBindingIds: refs.map(ref => ref.id),
+            readOnly: true,
+            maxModelRounds: 8,
+            maxToolCalls: 16,
+            maxConcurrentTools: 2,
+            budgetLimits: [{currency: chat.budget?.currency ?? 'CNY', amount: ''}],
+          },
+        });
+        requestAnimationFrame(() => composer.current?.focus({cursor: 'end'}));
+      }).catch(() => {
+        if (draftState.isCurrent(startRevision)) setSettingsNotice('旧回答中的部分只读工具已失效，请调整工具后准备新消息。');
+      });
+    } else {
+      setToolChoice({
+        toolBindingIds: value.actions.readOnlyBindingIds,
+        readOnly: true,
+        maxModelRounds: 8,
+        maxToolCalls: 16,
+        maxConcurrentTools: 2,
+        budgetLimits: [{currency: chat.budget?.currency ?? 'CNY', amount: '1.00'}]
+      });
+      chat.setDraft(value.actions.text);
+    }
+  }
+
+  function prepareRewrite(evidence: ChatResultEvidence) {
+    const fill = () => {
+      draftState.patch({
+        text: '请仅改写所选历史回答，保留事实并改善表达。',
+        rewriteSource: {query: evidence.query, expectedResult: evidence.result},
+        historyMode: 'NONE',
+        materials: [],
+        assistant: {mode: 'NONE', values: []},
+        tools: {mode: 'NONE', values: []},
+        toolSettings: undefined,
+      });
+      requestAnimationFrame(() => composer.current?.focus({cursor: 'end'}));
+    };
+    if (draft.trim() || currentChoices.materials.length || currentChoices.rewriteSource) confirmation.confirm({
+      title: '使用所选历史回答准备改写？', content: '将替换当前草稿和资料选择。发送后按原回答快照改写。',
+      okText: '替换草稿', cancelText: '保留草稿', focusable: {autoFocusButton: 'cancel'}, onOk: fill,
+    });
+    else fill();
+  }
+
+  function renderEvidence(turnId: string, candidate: import('@/services/arte-ai').AnswerCandidate, canRewrite: boolean) {
+    if (!publicSend) return null;
+    const query = {conversationId, turnId, candidate};
+    const extension = presentation?.resultActions;
+    return <ChatResultActions key={candidateKey(candidate)} context={context} candidate={query} extension={extension}
+                              toolName={directory.toolName}
+                              onRewrite={canRewrite ? prepareRewrite : undefined}
+                              rewriteDisabled={!writable || located.active || originalPublicSend}/>;
+  }
+
+  function renderRun(id: string, allowActions = true) {
+    return <ToolChatRunPanel key={id} context={context} runId={id} allowActions={allowActions}
+                             onContent={() => setRunContentRevision(n => n + 1)}
+                             onStatus={(status, error) => {
+                               if (status) toolCommand.observed(status);
+                               setRunStates(previous => {
+                                 const old = previous[id];
+                                 if (old?.status?.version === status?.version && old?.status?.cancellationRequested === status?.cancellationRequested && old?.error === error) return previous;
+                                 return {...previous, [id]: {status, error}};
+                               });
+                             }} onSettled={() => {
+      if (acceptedRun === id) setAcceptedRun(null);
+      if (allowActions || acceptedRun === id || toolCommand.saved?.acceptedId === id) chat.refreshAfterExternalExecution();
+    }}
+                             onStop={() => void toolCommand.cancel(id)} stopPending={toolCommand.stop?.runId === id}
+                             disabled={!writable || dirty || toolBlocked || chat.activeIds.length > 0 || !!chat.pending || !!chat.pendingRegeneration}
+                             onPrepare={prepareRun} sharedEvidenceActions={publicSend}/>;
+  }
+  const [viewed, setViewed] = useState<Record<string, string>>({});
+  const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
+
+  function renderThinking(id: string, active: boolean, answerStarted: boolean) {
+    const key = JSON.stringify([context.userId, context.scope.tenantId, context.scope.workspaceId, id]);
+    return <ThinkingPanel key={key} id={id} scope={context.scope} active={active} answerStarted={answerStarted}
+                          opened={expandedThinking[key]}
+                          onToggle={open => setExpandedThinking(previous => ({...previous, [key]: open}))}/>;
+  }
+  const [expandedEvidence, setExpandedEvidence] = useState<Record<string, boolean>>({});
+  const [expandedPreviews, setExpandedPreviews] = useState<Record<string, boolean>>({});
+  const [expandedDetails, setExpandedDetails] = useState<Record<string, boolean>>({});
+  const [olderCache, setOlderCache] = useState<{
+    version: number;
+    turns: typeof chat.turns
+  }>({version: conversation.version, turns: []});
+  const olderTurns = olderCache.version === conversation.version ? olderCache.turns : [];
+  const [notice, setNotice] = useState('');
+  const [fees, setFees] = useState(false);
+  const [toolsExpanded, setToolsExpanded] = useState(true);
+  const [unsafeReconciliation, setUnsafeReconciliation] = useState(false);
+  const [unsafeManagedReconciliation, setUnsafeManagedReconciliation] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  const messageContent = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const lastScrollTop = useRef(0);
+  const anchor = useRef<{ height: number; top: number } | null>(null);
+  const [showBottomButton, setShowBottomButton] = useState(false);
+  const lastVersion = useRef(conversation.version);
+  const composer = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
+  const [pendingFees, setPendingFees] = useState({budgetRef: '', count: 0});
+
+  function copyQuestion(text: string) {
+    const fill = () => {
+      changeDraft(text);
+      setNotice(t('recovery.copyPrepared'));
+      requestAnimationFrame(() => composer.current?.focus({cursor: 'end'}));
+    };
+    if (draft.trim()) confirmation.confirm({
+      title: t('recovery.replaceDraft'),
+      content: t('recovery.copyHelp'),
+      okText: t('recovery.replace'),
+      cancelText: t('recovery.keepDraft'),
+      focusable: {autoFocusButton: 'cancel'},
+      onOk: fill
+    });
+    else fill();
+  }
+  const available = !!chat.budget && hasAvailableBudget(chat.budget.available);
+  const pending = !!chat.pending || !!chat.pendingRegeneration;
+  const sendConfigurationReady = writable && !dirty && !!config && !located.active && conversation.state === 'ACTIVE';
+  const executionBusy = chat.submitting || pending || chat.activeIds.length > 0 || chat.unresolved || toolBlocked;
+  const historyUnavailable = chat.recoveryBlocked || chat.historyLoading || !!chat.historyError;
+  const publicBlocked = command.available && (originalPublicSend || command.busy || command.storageError);
+  const draftBlocked = publicSend && (!command.ready || draftState.storageError || incompatibleMaterials || incompleteSelection || !!thinkingProblem);
+  const blocked = (!publicSend && assistantUnavailable) || executionBusy || historyUnavailable || publicBlocked || draftBlocked ||
+    toolChoiceInvalid || toolModelUnsupported || !config || !!configurationUnavailable || !writable || dirty || conversation.state !== 'ACTIVE' ||
+    chat.budgetLoading || !!chat.budgetError || !available;
+  const regenerationBlocked = publicBlocked || (!publicSend && assistantUnavailable) || executionBusy ||
+    historyUnavailable || !!configurationUnavailable || !writable || dirty || conversation.state !== 'ACTIVE';
+  const tooLarge = !!option && new TextEncoder().encode(draft.trim()).length > option.limits.maxInputBytes;
+
+  useEffect(() => {
+    onInteraction({
+      pending: originalPublicSend || toolPending || toolCommand.busy || !!toolCommand.stop || pending || !!chat.pendingStop || chat.submitting || chat.stopping,
+      active: runBusy || chat.activeIds.length > 0,
+      unsafeToLeave: command.storageError || (chat.recoveryBlocked && !chat.recoveryIsolated) || toolCommand.storageError || unsafeReconciliation || unsafeManagedReconciliation || (!!chat.storageWarning && (pending || !!chat.pendingStop))
+    });
+  }, [originalPublicSend, command.storageError, pending, chat.pendingStop, chat.submitting, chat.stopping, chat.activeIds.length, chat.storageWarning, unsafeReconciliation, unsafeManagedReconciliation, toolPending, toolCommand.busy, toolCommand.stop, toolCommand.storageError, runBusy, chat.recoveryBlocked, chat.recoveryIsolated]);
+
+  const allTurns = located.active ? located.turns : [...new Map([...olderTurns, ...chat.turns].map(turn => [turn.turnId, turn])).values()].sort((a, b) => a.sequence - b.sequence);
+  const showExamples = writable && chat.historyLoaded && !chat.historyError && !located.active &&
+    chat.total === 0 && allTurns.length === 0 && !pending && !originalPublicSend && !toolPending &&
+    !chat.submitting && !chat.recoveryBlocked && !chat.invocationId && !chat.executionState?.activeExecution &&
+    !chat.activeIds.length && !acceptedRun && !toolCommand.saved?.acceptedId;
+  const visibleViews = located.active ? located.views : chat.invocations;
+  const streamFollowing = !located.active && !chat.historyLoading
+    && chat.page === Math.max(1, Math.ceil(chat.total / HISTORY_PAGE_SIZE))
+    && (chat.activeIds.length > 0 || runBusy);
+  const locatedAnchor = useRef<{ id: string; offset: number } | null>(null);
+  const positioned = useRef<string | null>(null);
+  const [highlight, setHighlight] = useState<string | null>(null);
+
+  function alignBottom(node: HTMLDivElement) {
+    node.scrollTop = node.scrollHeight;
+    lastScrollTop.current = node.scrollTop;
+  }
+
+  function updateBottomButton(node: HTMLDivElement) {
+    setShowBottomButton(node.scrollHeight - node.scrollTop - node.clientHeight > 8);
+  }
+
+  function captureLocatedAnchor() {
+    const node = scroll.current;
+    if (!node) return;
+    const top = node.getBoundingClientRect().top;
+    const turn = [...node.querySelectorAll<HTMLElement>('[data-turn-id]')].find(value => value.getBoundingClientRect().bottom > top);
+    if (turn) {
+      locatedAnchor.current = {id: turn.dataset.turnId!, offset: turn.getBoundingClientRect().top - top};
+      located.anchor(turn.dataset.turnId!);
+    }
+  }
+
+  useLayoutEffect(() => {
+    const node = scroll.current;
+    if (!node || !located.active || !location) return;
+    following.current = false;
+    if (positioned.current !== location.id) {
+      const target = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(value => value.dataset.messageId === location.messageId);
+      if (target) {
+        node.scrollTop += target.getBoundingClientRect().top - node.getBoundingClientRect().top - 20;
+        positioned.current = location.id;
+        setHighlight(location.messageId);
+        captureLocatedAnchor();
+      }
+    } else if (locatedAnchor.current) {
+      const saved = locatedAnchor.current;
+      const turn = [...node.querySelectorAll<HTMLElement>('[data-turn-id]')].find(value => value.dataset.turnId === saved.id);
+      if (turn) node.scrollTop += turn.getBoundingClientRect().top - node.getBoundingClientRect().top - saved.offset;
+    }
+  }, [location?.id, located.revision, located.active, runContentRevision]);
+
+  useEffect(() => {
+    if (!highlight) return;
+    const timer = setTimeout(() => setHighlight(null), 2400);
+    return () => clearTimeout(timer);
+  }, [highlight, location?.id]);
+  const wasLocated = useRef(located.active);
+
+  useEffect(() => {
+    if (wasLocated.current && !located.active) {
+      following.current = true;
+      positioned.current = null;
+      setHighlight(null);
+      void chat.loadHistory();
+    }
+    wasLocated.current = located.active;
+  }, [located.active]);
+
+  useEffect(() => {
+    if (lastVersion.current !== conversation.version) {
+      lastVersion.current = conversation.version;
+      setOlderCache({version: conversation.version, turns: []});
+      anchor.current = null;
+    }
+  }, [conversation.version]);
+
+  useLayoutEffect(() => {
+    const node = scroll.current;
+    if (!node) return;
+    if (located.active) {
+      setShowBottomButton(false);
+      return;
+    }
+    if (anchor.current && !chat.historyLoading) {
+      node.scrollTop = anchor.current.top + node.scrollHeight - anchor.current.height;
+      lastScrollTop.current = node.scrollTop;
+      anchor.current = null;
+    } else if (streamFollowing || following.current) {
+      following.current = true;
+      alignBottom(node);
+    }
+    updateBottomButton(node);
+  }, [chat.turns, chat.invocations, chat.historyLoading, runStates, runContentRevision, located.active, streamFollowing]);
+
+  // Markdown 后续排版、图片加载及可视区域伸缩也会改变底部，合并到下一帧校准。
+  useLayoutEffect(() => {
+    const node = scroll.current, content = messageContent.current;
+    if (!node || !content || located.active) return;
+    let frame: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        if (node.clientHeight <= 0 || anchor.current) return;
+        if (streamFollowing || following.current) {
+          following.current = true;
+          alignBottom(node);
+        }
+        updateBottomButton(node);
+      });
+    });
+    observer.observe(node);
+    observer.observe(content);
+    return () => {
+      observer.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [located.active, streamFollowing]);
+
+  const error = (failure: unknown, retry?: () => void) => failure ?
+    <Alert type="error" title={failure instanceof AiApiError ? failure.message : '读取失败，请重试。'}
+           action={retry && <Button onClick={retry}>重试</Button>}/> : null;
+  const hasPendingFees = pendingFees.budgetRef === config?.budgetRef && pendingFees.count > 0;
+  const reason = !writable ? '此空间当前只读，不能创建新调用。' : chat.recoveryBlocked ? t('recovery.damaged')
+    : originalPublicSend ? '原消息待确认。'
+      : configurationUnavailable ? configurationUnavailable
+      : draftState.storageError && publicSend ? '草稿保存失败，请检查浏览器存储。'
+        : incompleteSelection ? '请选择本轮指定的助手或工具。'
+          : publicSend && !command.ready ? '正在核对会话配置与原发送。'
+            : publicSend && located.active ? '返回最新聊天后可发送新消息。'
+              : incompatibleMaterials ? '本轮包含固定资料，请将工具设为仅本轮不使用。'
+    : pending || toolPending ? t('recovery.confirmOriginal')
+      : chat.executionLoading || chat.executionError || !chat.executionState ? t('recovery.occupancyUnknown')
+        : chat.executionState.activeExecution || chat.activeIds.length || runBusy ? t('recovery.busy')
+          : toolModelUnsupported ? '当前模型不支持工具调用，请选择支持工具调用的模型，或关闭工具。'
+            : toolChoiceInvalid ? '请选择工具并填写模型及工具所需币种的本次费用上限。'
+                          : dirty && presentation?.configurationPendingMessage ? presentation.configurationPendingMessage
+                            : !config ? (presentation?.modelPlacement === 'host' ? '' : '请选择模型和兼容预算。')
+                              : dirty ? '请完成配置后再发送。'
+                                : thinkingProblem ? thinkingProblem
+                : chat.historyLoading ? '正在恢复历史…' : chat.historyError ? '历史读取失败，请刷新状态。'
+                  : chat.budgetLoading ? '正在刷新预算…' : chat.budgetError ? '预算读取失败，请刷新状态。'
+                    : !available ? hasPendingFees ? t('recovery.insufficientWithPending')
+                      : chat.budget && hasAvailableBudget(chat.budget.held) ? `${t('recovery.insufficientHeld')} (${chat.budget.held} ${chat.budget.currency})`
+                        : '预算余额未知或不足，请刷新预算。' : '';
+
+  // Normal refresh progress is already shown in the history toolbar/list. Do not
+  // display it in the composer on every polling cycle.
+  const transientReason = reason === '正在恢复历史…' || reason === '正在刷新预算…' ||
+    reason === t('recovery.busy') ||
+    (reason === t('recovery.occupancyUnknown') && !chat.executionError && (chat.executionLoading || !chat.executionState)) ||
+    (reason === '正在核对会话配置与原发送。' && !command.problem && !command.storageError);
+  const statusReason = tooLarge ? '本轮文本超过模型输入字节上限。' : transientReason ? '' : reason;
+  const primaryStatus = chat.recoveryBlocked ? t('recovery.damaged') : originalPublicSend ? '原消息待确认。' :
+    command.available && command.storageError ? '原发送记录无法安全读写。请检查浏览器存储。' : statusReason;
+  const statusItems = [
+    statusReason,
+    command.available && command.storageError && '原发送记录无法安全读写。请检查浏览器存储。',
+    command.available && command.problem,
+    command.available && command.lastReceipt?.state === 'NOT_ACCEPTED' && '已确认原消息未受理，草稿仍可编辑。',
+    command.available && (command.pending || command.unregistered) && '原消息待确认。',
+    publicSend && draftState.storageError && '草稿暂时无法保存，请检查浏览器存储。',
+    toolCommand.storageError && '工具聊天恢复记录无法安全保存或读取。',
+    toolCommand.error != null && '工具聊天请求未能确认。',
+    toolPending && '工具聊天提交待确认。',
+    !!toolCommand.stop && '工具聊天停止请求待确认。',
+    notice,
+    settingsNotice,
+    chat.recoveryBlocked && t('recovery.damaged'),
+    chat.storageWarning,
+    !!chat.submitError && '提交请求失败，请查看详情。',
+    !!chat.stopError && '停止请求失败，请查看详情。',
+    !!chat.pendingStop && '原停止请求待确认。',
+    !!chat.pollError && '执行状态读取失败，请查看详情。',
+    chat.pollPaused && '执行观察已暂停。',
+    pending && t('recovery.confirmOriginal'),
+    chat.historyError && '历史读取失败，请刷新状态。',
+    chat.budgetError && '预算读取失败，请刷新状态。',
+    incompleteSelection && '请选择本轮指定的助手或工具。',
+    incompatibleMaterials && '本轮包含固定资料，请将工具设为仅本轮不使用。',
+    toolModelUnsupported && '当前模型不支持工具调用，请选择支持工具调用的模型，或关闭工具。',
+    toolChoiceInvalid && '请选择工具并填写模型及工具所需币种的本次费用上限。',
+    thinkingProblem,
+    tooLarge && '本轮文本超过模型输入字节上限。',
+  ].filter((value): value is string => typeof value === 'string' && !!value);
+  const displayedStatus = primaryStatus || statusItems[0] || '';
+  const hasStatusDetails = Boolean(
+    command.available && (command.storageError ||
+      (command.problem && (!command.ready || (writable && effectiveTools.length > 0 && command.correction))) ||
+      command.lastReceipt?.state === 'NOT_ACCEPTED' || ((command.pending || command.unregistered) && !command.busy)) ||
+    publicSend && draftState.storageError || toolCommand.storageError || toolCommand.error != null ||
+    toolPending || toolCommand.stop || settingsNotice || chat.recoveryBlocked || chat.submitError || chat.stopError ||
+    chat.pendingStop || chat.pollError || chat.pollPaused || pending
+  );
+
+  const current = chat.invocationId ? chat.invocations[chat.invocationId] : undefined;
+
+  return <Flex component="section" vertical className="ai-chat" aria-label="聊天内容">
+    {confirmationContext}
+    {located.active && <Alert type="info" title="正在浏览定位的历史消息" action={<Button onClick={() => {
+      located.dismiss();
+      onReturnLatest?.();
+    }}>返回最新聊天</Button>}/>}
+
+    <Flex vertical className="ai-history-panel">
+      <Flex align="flex-start" gap={8} className={`ai-chat-tools${toolsExpanded ? '' : ' is-collapsed'}`}
+            role="toolbar" aria-label="聊天操作">
+        <Button type="text" aria-label={toolsExpanded ? '收起聊天操作' : '展开聊天操作'}
+                title={toolsExpanded ? '收起聊天操作' : '展开聊天操作'} aria-expanded={toolsExpanded}
+                icon={toolsExpanded ? <MenuFoldOutlined/> : <MenuUnfoldOutlined/>}
+                onClick={() => setToolsExpanded(value => !value)}/>
+        {toolsExpanded && <Flex align="center" gap={8} wrap className="ai-chat-tools-actions">
+      <Button loading={located.active ? located.loading : chat.historyLoading} onClick={() => {
+        if (located.active) {
+          captureLocatedAnchor();
+          void located.rebuild();
+          return;
+        }
+        setOlderCache({version: conversation.version, turns: []});
+        void chat.loadHistory();
+      }}>刷新历史</Button>
+      <Button loading={chat.executionLoading} onClick={chat.resume}>{t('recovery.refresh')}</Button>
+      <Button onClick={() => setFees(true)}>查看费用</Button>
+      <Typography.Text>{chat.budget ? `可用余额 ${chat.budget.available} ${chat.budget.currency}` : '可用余额待查询'}</Typography.Text>
+        </Flex>}
+        {toolsExpanded && toolbarEnd && <div className="ai-chat-tools-end">{toolbarEnd}</div>}
+    </Flex>
+
+    {/* 消息记录列表 */}
+    <Flex vertical ref={scroll} className="ai-messages" aria-label="消息历史" onScroll={() => {
+      const node = scroll.current!;
+      if (node.clientHeight <= 0) return;
+      const movingUp = node.scrollTop < lastScrollTop.current - 1;
+      lastScrollTop.current = node.scrollTop;
+      if (located.active) {
+        following.current = false;
+        setShowBottomButton(false);
+        captureLocatedAnchor();
+        return;
+      }
+      if (streamFollowing && !anchor.current) {
+        following.current = true;
+        alignBottom(node);
+      } else if (node.scrollHeight - node.scrollTop - node.clientHeight <= 8) {
+        following.current = true;
+      } else if (movingUp) following.current = false;
+      updateBottomButton(node);
+    }}>
+      <Flex vertical ref={messageContent} className="ai-message-content">
+      {located.active && located.before && <Button loading={located.loading} onClick={() => {
+        captureLocatedAnchor();
+        void located.load('before');
+      }}>加载定位历史的较早消息</Button>}
+      {located.active && error(located.error, () => {
+        captureLocatedAnchor();
+        void located.rebuild();
+      })}
+      {!located.active && chat.page > 1 && <Button disabled={chat.historyLoading} onClick={() => {
+        setOlderCache({version: conversation.version, turns: allTurns.slice(0, 90)});
+        if (scroll.current) anchor.current = {height: scroll.current.scrollHeight, top: scroll.current.scrollTop};
+        following.current = false;
+        void chat.loadHistory(chat.page - 1);
+      }}>加载较早消息</Button>}
+      {!located.active && error(chat.historyError, () => void chat.loadHistory())}
+      {(located.active ? located.loading : chat.historyLoading) &&
+        <Flex align="center" gap={8} role="status" className="ai-loading">
+          <Spin size="small"/><Typography.Text>正在读取历史…</Typography.Text>
+        </Flex>}
+      {!chat.historyLoading && !chat.historyError && !allTurns.length && <Empty description="开始你的第一个问题"/>}
+      {allTurns.map(turn => {
+        const candidates = turnCandidates(turn);
+        const latestCandidate = candidates.at(-1);
+        const latestRun = latestCandidate?.kind === 'TOOL_CHAT_RUN' ? latestCandidate : null;
+        const selected = turn.selectedCandidate ?? candidates.find(c => c.executionId === turn.selectedInvocationId) ?? latestCandidate;
+        const viewedKey = viewed[turn.turnId] ?? (located.active && located.viewed[turn.turnId] ? `INVOCATION:${located.viewed[turn.turnId]}` : undefined);
+        const latestStatus = latestCandidate?.kind === 'INVOCATION' ? visibleViews[latestCandidate.executionId]?.status : undefined;
+        const activeCandidate = latestRun && !runTerminal(runStates[latestRun.executionId]?.status?.state ?? 'ACCEPTED')
+          ? latestRun : latestStatus && isActive(latestStatus) ? latestCandidate : selected;
+        const candidate = candidates.find(c => candidateKey(c) === viewedKey || c.executionId === viewedKey)
+          ?? (located.active && location?.turnId === turn.turnId && location.candidate ? location.candidate : activeCandidate);
+        const runCandidate = candidate?.kind === 'TOOL_CHAT_RUN' ? candidate : null;
+        const latestId = turn.invocationIds.at(-1);
+        const latest = latestId ? visibleViews[latestId]?.status : undefined;
+        const id = (located.active ? located.viewed[turn.turnId] : candidate?.kind === 'INVOCATION' ? candidate.executionId : undefined) ?? (latest && isActive(latest) ? latestId : turn.selectedInvocationId ?? latestId);
+        const invocation = id ? visibleViews[id] : undefined;
+        const result = invocation?.result?.kind === 'GENERATION' ? invocation.result.result.value : null;
+        const text = result ? result.outputs.map(messageText).join('\n\n') : invocation?.streamText ?? '';
+        const thinkingUsedOutputLimit = invocation?.status?.thinkingEnabled === true && result?.finishReason === 'LENGTH'
+          && result.model.providerId === 'qwen' && result.model.modelId === 'qwen4-max' && !text.trim();
+        const failureMessage = thinkingUsedOutputLimit ? null : generationFailure(invocation?.status, result);
+        const answeredAt = invocation?.status?.acceptedAt;
+        const detailsExpanded = !!expandedDetails[turn.turnId];
+        const detailsLabel = detailsExpanded ? '收起执行详情' : '展开执行详情';
+        const detailsId = `ai-execution-${turn.turnId}`;
+        const previewKey = candidate ? `${candidate.kind}:${candidate.executionId}` : '';
+        const preview = command.previews[previewKey];
+        const regenerate = !located.active && turn.sequence === chat.total && latest?.kind === 'GENERATION' && !isActive(latest) && latest.blocksConversation === false;
+        const selectedView = selected?.kind === 'INVOCATION' ? visibleViews[selected.executionId] : undefined;
+        const adopted = selectedView?.status?.state === 'SUCCEEDED' && selectedView.result?.kind === 'GENERATION' && selectedView.result.result.value.complete;
+        const skippedTurn = selectedView?.status && !isActive(selectedView.status) && selectedView.status.state !== 'SUCCEEDED' && selectedView.status.blocksConversation === false;
+        const skippedCandidate = invocation?.status && !isActive(invocation.status) && invocation.status.state !== 'SUCCEEDED' && invocation.status.blocksConversation === false;
+        const plainQuestion = candidates.every(candidate => candidate.kind === 'INVOCATION') && turn.userMessage.content.every(part => 'text' in part)
+          && turn.userMessage.toolCalls.length === 0 && !turn.userMessage.toolCallId
+          && !!invocation?.status && invocation.status.kind === 'GENERATION';
+        const waitingForReply = !invocation?.status ? chat.historyLoading : isActive(invocation.status);
+
+        return <Flex component="article" vertical className="ai-turn" key={turn.turnId} data-turn-id={turn.turnId}>
+          <MessageRow role="user">
+            <Flex vertical
+                  className={`ai-user${highlight === turn.userMessage.messageId ? ' is-search-target' : ''}`}
+                  data-message-id={turn.userMessage.messageId}>
+              <Typography.Paragraph>{messageText(turn.userMessage)}</Typography.Paragraph></Flex>
+          </MessageRow>
+          <MessageRow role="assistant">
+          <Flex vertical className="ai-answer">
+            <Flex align="center" gap={8} wrap className="ai-answer-heading"><Typography.Text
+              strong>助手</Typography.Text>
+              {invocation?.status &&
+                <Tag>{t(isUserStoppedGeneration(invocation.status) ? 'stoppedGeneration' : `execution.${invocation.status.state}`)}</Tag>}
+              {result && !result.complete && <Tag color="orange">部分回复</Tag>}
+              {candidates.length > 1 && <Select aria-label={`浏览第 ${turn.sequence} 轮候选回复`}
+                                                value={candidate ? candidateKey(candidate) : id}
+                                                options={candidates.map((candidate, index) => ({
+                                                  value: candidateKey(candidate),
+                                                  label: `回复 ${index + 1}${candidate.executionId === selected?.executionId && adopted ? ' · 后续上下文采用' : ''}`
+                                                        }))} onChange={candidate => {
+                if (located.active) {
+                  const chosen = candidates.find(c => candidateKey(c) === candidate);
+                  if (chosen?.kind === 'INVOCATION') void located.choose(turn.turnId, chosen.executionId);
+                  else setViewed(previous => ({...previous, [turn.turnId]: candidate}));
+                  return;
+                }
+                setViewed(previous => ({...previous, [turn.turnId]: candidate}));
+                const chosen = candidates.find(c => candidateKey(c) === candidate);
+                if (chosen?.kind === 'INVOCATION') void chat.inspectCandidate(chosen.executionId);
+              }}/>}
+            </Flex>
+            {runCandidate ? <>
+              {renderRun(runCandidate.executionId, !located.active && turn.sequence === chat.total)}
+              <Flex align="center" gap={4}>
+                {preview && <Tooltip title="预检详情"><Button type="text" size="small" aria-label="预检详情"
+                                                              aria-expanded={!!expandedPreviews[previewKey]}
+                                                              icon={<InfoCircleOutlined/>}
+                                                              onClick={() => setExpandedPreviews(previous => ({
+                                                                ...previous,
+                                                                [previewKey]: !previous[previewKey]
+                                                              }))}/></Tooltip>}
+                {publicSend && runStates[runCandidate.executionId]?.status?.state === 'SUCCEEDED' &&
+                  <Tooltip title="查看回答来源与可用操作">
+                    <Button type="text" size="small" aria-label="查看回答来源与可用操作"
+                            aria-expanded={!!expandedEvidence[previewKey]} icon={<FileSearchOutlined/>}
+                            onClick={() => setExpandedEvidence(previous => ({
+                              ...previous,
+                              [previewKey]: !previous[previewKey]
+                            }))}/>
+                  </Tooltip>}
+              </Flex>
+              {preview && expandedPreviews[previewKey] &&
+                <ChatPreflightDetails effective={preview} directory={directory}/>}
+              {expandedEvidence[previewKey] && runStates[runCandidate.executionId]?.status?.state === 'SUCCEEDED' && renderEvidence(turn.turnId, runCandidate, true)}
+            </> : <>
+              {failureMessage && <Alert type="warning" showIcon title={failureMessage}/>}
+              {id && invocation?.status?.thinkingEnabled && renderThinking(id, isActive(invocation.status), !!text)}
+            {result ? result.outputs.map(message => <div key={message.messageId} data-message-id={message.messageId}
+                                                         className={highlight === message.messageId ? 'is-search-target' : undefined}>
+              <MarkdownText text={messageText(message)} invocationId={id}/></div>) : text ?
+              <MarkdownText text={text} streaming invocationId={id}/> :
+              <Flex align="center" gap={8} className="ai-reply-placeholder"
+                    role={waitingForReply ? 'status' : undefined}>
+                {waitingForReply && <Spin size="small"/>}
+                <Typography.Text>{!invocation?.status && chat.historyLoading ? '正在读取回复…' : waitingForReply ? '等待模型回复…' : '暂无可用回复'}</Typography.Text>
+              </Flex>}
+              {thinkingUsedOutputLimit && <Typography.Paragraph type="warning" role="status">
+                {t('recovery.qwenThinkingOutputLimit')}
+              </Typography.Paragraph>}
+            {!result && text && <Typography.Paragraph type="secondary"
+                                                      className="ai-muted">流式预览；最终结果以服务器记录为准。</Typography.Paragraph>}
+              {!failureMessage && invocation?.status?.state === 'UNKNOWN' && invocation.status.blocksConversation === false &&
+                <Typography.Paragraph role="status">
+                  {t('recovery.unknown')}{!blocked && ` ${t('recovery.canContinue')}`}
+                </Typography.Paragraph>}
+              {skippedTurn ? <Typography.Paragraph>{t('recovery.turnSkipped')}</Typography.Paragraph>
+                : skippedCandidate && <Typography.Paragraph>{t('recovery.candidateSkipped')}</Typography.Paragraph>}
+            {error(invocation?.error, () => id && void chat.inspectCandidate(id))}
+              <Flex align="center" gap={12} className="ai-answer-actions">
+                <Flex align="center" gap={4} className="ai-answer-action-icons">
+                  {text && <Tooltip title="复制回答"><Button type="text" size="small" aria-label="复制回答"
+                                                             icon={<CopyOutlined/>}
+                                                             onClick={() => void copyText(text, setNotice)}/></Tooltip>}
+                  {plainQuestion && <Tooltip title={t('recovery.copyQuestion')}>
+                    <Button type="text" size="small" aria-label={t('recovery.copyQuestion')} icon={<FormOutlined/>}
+                            onClick={() => copyQuestion(messageText(turn.userMessage))}/></Tooltip>}
+                  {regenerate && <Tooltip title="重新生成">
+                    <Button type="text" size="small" aria-label="重新生成" icon={<ReloadOutlined/>}
+                            disabled={regenerationBlocked}
+                            onClick={() => {
+                setViewed(previous => {
+                  const next = {...previous};
+                  delete next[turn.turnId];
+                  return next;
+                });
+                void chat.regenerate(latestId);
+                            }}/></Tooltip>}
+                  {preview && candidate?.executionId === id &&
+                    <Tooltip title="预检详情"><Button type="text" size="small" aria-label="预检详情"
+                                                      aria-expanded={!!expandedPreviews[previewKey]}
+                                                      icon={<InfoCircleOutlined/>}
+                                                      onClick={() => setExpandedPreviews(previous => ({
+                                                        ...previous,
+                                                        [previewKey]: !previous[previewKey]
+                                                      }))}/></Tooltip>}
+                  {publicSend && candidate?.kind === 'INVOCATION' && candidate.executionId === id && result?.complete && invocation?.status?.state === 'SUCCEEDED' &&
+                    <Tooltip title="查看回答来源与可用操作"><Button type="text" size="small"
+                                                                    aria-label="查看回答来源与可用操作"
+                                                                    aria-expanded={!!expandedEvidence[previewKey]}
+                                                                    icon={<FileSearchOutlined/>}
+                                                                    onClick={() => setExpandedEvidence(previous => ({
+                                                                      ...previous,
+                                                                      [previewKey]: !previous[previewKey]
+                                                                    }))}/></Tooltip>}
+                  <Tooltip title={detailsLabel}>
+                    <Button type="text" size="small" aria-label={detailsLabel} aria-expanded={detailsExpanded}
+                            aria-controls={detailsId} icon={<DownOutlined rotate={detailsExpanded ? 180 : 0}/>}
+                            onClick={() => setExpandedDetails(previous => ({
+                              ...previous,
+                              [turn.turnId]: !previous[turn.turnId]
+                            }))}/>
+                  </Tooltip>
+                </Flex>
+                <div className="ai-answer-metadata" aria-label="消息生成信息">
+                  <span>输入 {result?.usage.inputTokens ?? '—'} tokens</span>
+                  <span>输出 {result?.usage.outputTokens ?? '—'} tokens</span>
+                  <span className="ai-answer-model"
+                        title={result ? `${result.model.providerId} / ${result.model.modelId}${result.model.revision ? `@${result.model.revision}` : ''}` : '远端模型待返回'}>
+                  {result?.model.modelId ?? '模型待返回'}
+                </span>
+                  {answeredAt && <time dateTime={answeredAt} title={dayjs(answeredAt).format('YYYY-MM-DD HH:mm:ss')}>
+                    {dayjs(answeredAt).format('HH:mm')}
+                  </time>}
+                </div>
+              </Flex>
+              {preview && candidate?.executionId === id && expandedPreviews[previewKey] &&
+                <ChatPreflightDetails effective={preview} directory={directory}/>}
+              {expandedEvidence[previewKey] && candidate?.kind === 'INVOCATION' && candidate.executionId === id && result?.complete &&
+                invocation?.status?.state === 'SUCCEEDED' && renderEvidence(turn.turnId, candidate, true)}
+              <div id={detailsId} className="ai-execution-details" hidden={!detailsExpanded}>
+                {detailsExpanded && <>
+                            <Typography.Paragraph>{t('recovery.copyHelp')}</Typography.Paragraph>
+                            <Descriptions column={1} size="small" className="ai-info" items={[
+                              {key: 'invocation', label: '调用', children: id ?? '未知'},
+                              ...(result ? [
+                                {
+                                  key: 'tokens',
+                                  label: 'Token',
+                                  children: `${result.usage.inputTokens ?? '未知'} / ${result.usage.outputTokens ?? '未知'}`
+                                },
+                                {key: 'finish', label: '结束原因', children: result.finishReason},
+                                {
+                                  key: 'model',
+                                  label: '实际模型',
+                                  children: `${result.model.providerId} / ${result.model.modelId}${result.model.revision ? `@${result.model.revision}` : ''}`
+                                },
+                              ] : []),
+                              ...(invocation?.status?.error ? [{
+                                key: 'error',
+                                label: '错误',
+                                children: `${invocation.status.error.code} · ${invocation.status.error.phase} · ${invocation.status.error.correlationId}`
+                              }] : []),
+                            ]}/></>}
+              </div>
+            </>}
+            {latestRun && latestRun.executionId !== runCandidate?.executionId &&
+              <div hidden>{renderRun(latestRun.executionId, false)}</div>}
+          </Flex>
+          </MessageRow>
+        </Flex>;
+      })}
+      {toolCommand.saved?.acceptedId && !allTurns.some(turn => turnCandidates(turn).some(c => c.kind === 'TOOL_CHAT_RUN' && c.executionId === toolCommand.saved?.acceptedId)) &&
+        <MessageRow role="assistant">
+          <div className="ai-answer">{renderRun(toolCommand.saved.acceptedId, false)}</div>
+        </MessageRow>}
+      {runGateIds.filter(id => id !== toolCommand.saved?.acceptedId && !allTurns.some(turn => turnCandidates(turn).some(c => c.kind === 'TOOL_CHAT_RUN' && c.executionId === id))).map(id =>
+        <div hidden key={id}>{renderRun(id, false)}</div>)}
+      {located.active && located.after && <Button loading={located.loading} onClick={() => {
+        captureLocatedAnchor();
+        void located.load('after');
+      }}>加载定位历史的较晚消息</Button>}
+        {!located.active && chat.invocationId && (current?.streamText || current?.status?.thinkingEnabled) &&
+          !allTurns.some(turn => chat.invocationId && turn.invocationIds.includes(chat.invocationId)) &&
+        <MessageRow role="assistant"><Flex component="article" vertical className="ai-answer"><Typography.Text
+          strong>助手 · 生成中</Typography.Text>
+          {current.status?.thinkingEnabled && renderThinking(chat.invocationId, isActive(current.status), !!current.streamText)}
+          {current.streamText ? <MarkdownText text={current.streamText} invocationId={chat.invocationId} streaming/> :
+            <Typography.Text role="status" type="secondary">等待模型回复…</Typography.Text>}
+        </Flex></MessageRow>}
+    </Flex>
+    </Flex>
+      {!located.active && showBottomButton && <Tooltip title="回到底部">
+        <Button className="ai-follow ai-scroll-button" shape="circle" aria-label="回到底部"
+                icon={<ArrowDownOutlined style={{fontSize: 14}}/>} onClick={() => {
+          following.current = true;
+          if (scroll.current) alignBottom(scroll.current);
+          setShowBottomButton(false);
+        }}/>
+      </Tooltip>}
+    </Flex>
+    <ChatComposer inputRef={composer} value={draft} onChange={changeDraft} onSend={sendMessage}
+                  scrollActions={presentation?.scrollComposerActions}
+                  blocked={blocked || tooLarge || (publicSend && !sendConfigurationReady)}
+                  busy={chat.submitting || toolCommand.busy || command.busy}
+                  reason={primaryStatus} statusItems={statusItems} hasStatusDetails={hasStatusDetails}
+                  statusAction={displayedStatus === '历史读取失败，请刷新状态。' ?
+                    <Button type="link" size="small" onClick={() => void chat.loadHistory()}>重试</Button> :
+                    displayedStatus === '预算读取失败，请刷新状态。' ?
+                      <Button type="link" size="small" onClick={() => void chat.loadBudget()}>重试</Button> : undefined}
+                  recovery={originalPublicSend ? <Button type="primary" loading={command.busy}
+                                                         onClick={() => void command.recover('check')}>核对原发送</Button> : undefined}
+                  stop={chat.activeIds.length > 0 &&
+                    <Button loading={chat.stopping} disabled={chat.stopRequested === chat.activeIds[0]}
+                            onClick={() => void chat.stop(chat.activeIds[0])}>{chat.stopRequested ? '正在请求停止' : '停止生成'}</Button>}
+                  beforeInput={publicSend &&
+                    <ChatMaterials state={draftState} picker={presentation?.renderMaterialPicker}
+                                   disabled={!writable}/>}
+                  historyControl={publicSend && <ChatHistorySelector state={draftState} disabled={!writable}/>}
+                  exampleAction={showExamples &&
+                    <ChatExamples assistantExamples={assistantUnavailable ? undefined : assistantExamples}
+                                  disabled={!!draft.trim() || pending || chat.activeIds.length > 0}
+                                  onSelect={value => {
+                                    changeDraft(value);
+                                    requestAnimationFrame(() => composer.current?.focus({cursor: 'end'}));
+                                  }}/>}
+                  statusDetails={<>
+                    {command.available && <ChatCommandFeedback command={command} writable={writable}
+                                                               eligibleToContinue={publicSend || originalPublicSend}
+                                                               correction={writable && effectiveTools.length > 0 && (command.correction === 'tool-history'
+                                                                 ? <Flex wrap gap={6}>
+                                                                   <Button size="small"
+                                                                           onClick={() => draftState.patch({
+                                                                             tools: {
+                                                                               mode: 'NONE',
+                                                                               values: []
+                                                                             }
+                                                                           })}>本轮停用工具</Button>
+                                                                   {currentChoices.historyMode === 'DEFAULT' &&
+                                                                     <Button size="small"
+                                                                             onClick={() => draftState.patch({historyMode: 'EXCLUDE_MANAGED'})}>排除含受管资料的历史</Button>}
+                                                                   {currentChoices.historyMode !== 'NONE' &&
+                                                                     <Button size="small"
+                                                                             onClick={() => draftState.patch({historyMode: 'NONE'})}>本轮不使用历史</Button>}
+                                                                 </Flex>
+                                                                 : command.correction === 'tool-settings' ?
+                                                                   <Button size="small"
+                                                                           onClick={showToolSettings}>查看工具费用与限制</Button> : null)}/>}
+                    {publicSend && draftState.storageError &&
+                      <Alert type="warning" title="草稿暂时无法保存，请检查浏览器存储。"
+                             action={<Button size="small" onClick={draftState.persist}>重新保存</Button>}/>}
+      {toolCommand.storageError &&
+        <Alert type="warning" title="工具聊天恢复记录无法安全保存或读取，请保留页面并检查浏览器存储。"
+               action={!toolCommand.blocked &&
+                 <Button onClick={toolCommand.recheckStorage}>重新检查恢复存储</Button>}/>}
+      {toolCommand.error != null && <Alert type="warning" title="工具聊天请求未能确认"
+                                           description={toolCommand.error instanceof AiApiError && toolCommand.error.code === '205003'
+                                             ? '当前模型或网关不支持工具调用，请选择支持工具调用的模型后重新发送。'
+                                             : toolCommand.error instanceof Error ? toolCommand.error.message : '请确认原请求。'}/>}
+      {toolPending && <Button loading={toolCommand.busy} disabled={toolCommand.blocked || !writable}
+                              onClick={() => void toolCommand.send()}>继续确认原工具聊天提交</Button>}
+      {toolCommand.stop &&
+        <Button loading={toolCommand.busy} disabled={toolCommand.blocked} onClick={() => void toolCommand.cancel()}>继续确认原
+          Run 停止请求</Button>}
+      {notice && <Typography.Paragraph role="status">{notice}</Typography.Paragraph>}
+                    {settingsNotice &&
+                      <Alert type="warning" title={settingsNotice} closable={{onClose: () => setSettingsNotice('')}}/>}
+      {chat.recoveryBlocked && <Alert type="warning" title={t('recovery.damaged')}
+                                      description={<>
+                                        <Typography.Paragraph>{chat.recoveryIds.length ? t('recovery.knownId') : t('recovery.unrecoverable')}</Typography.Paragraph>
+                                        <Typography.Paragraph>{chat.recoveryDiagnostic}</Typography.Paragraph>
+                                        {chat.recoveryIsolated &&
+                                          <Typography.Paragraph>{t('recovery.isolated')}</Typography.Paragraph>}
+                                        <Button
+                                          onClick={() => void copyText(draft, setNotice)}>{t('recovery.saveDraft')}</Button>
+                                        <Button onClick={() => confirmation.confirm({
+                                          title: t('recovery.leave'),
+                                          content: t('recovery.leaveWarning'),
+                                          okText: t('recovery.isolate'),
+                                          cancelText: t('recovery.stay'),
+                                          focusable: {autoFocusButton: 'cancel'},
+                                          onOk: chat.isolateRecovery
+                                        })}>{t('recovery.leave')}</Button></>}/>}
+      {chat.storageWarning && <Alert type="warning" title={chat.storageWarning}/>}
+      {error(chat.submitError)}{error(chat.stopError, chat.retryStop)}
+      {chat.pendingStop && !chat.stopError && <Button loading={chat.stopping}
+                                                      onClick={chat.retryStop}>重试确认原停止请求</Button>}{error(chat.pollError, chat.resume)}
+      {chat.pollPaused && <Button onClick={chat.resume}>恢复执行观察</Button>}
+      {pending && <Alert type="warning" title={t('recovery.confirmOriginal')}
+                         description="确认时保持原请求和幂等键；当前模型选择不会改写原请求。"/>}
+      {chat.pending && <Button loading={chat.submitting} disabled={chat.recoveryBlocked || !writable}
+                               onClick={() => void chat.send()}>重试确认原提交</Button>}
+      {chat.pendingRegeneration && <Button loading={chat.submitting} disabled={chat.recoveryBlocked || !writable}
+                                           onClick={() => void chat.regenerate()}>重试确认原重新生成</Button>}
+                  </>} controls={<>
+      {publicSend ? <TurnSelectors state={draftState} defaults={command.defaults?.settings} directory={directory}
+                                   disabled={!writable || !!currentChoices.rewriteSource}
+                                   onToolsSettings={showToolSettings}/> :
+        !assistantChat && <Button className="ai-composer-control" size="small" color="default" variant="outlined"
+                                  disabled={toolBlocked || pending || chat.activeIds.length > 0 || !writable}
+                                  onClick={onOpenToolSettings}>{toolChoice ? `工具已开启 · ${toolChoice.toolBindingIds.length} 项` : '工具设置'}</Button>}
+    </>} compactPrimary={publicSend &&
+      <TurnSelectors part="assistant" state={draftState} defaults={command.defaults?.settings} directory={directory}
+                     disabled={!writable || !!currentChoices.rewriteSource} onToolsSettings={showToolSettings}/>}
+                  compactControls={publicSend ?
+                    <TurnSelectors part="tools"
+                                   state={draftState} defaults={command.defaults?.settings} directory={directory}
+                                   disabled={!writable || !!currentChoices.rewriteSource}
+                                   onToolsSettings={showToolSettings}/> : undefined}
+                  overflowActive={effectiveTools.length > 0 || !!thinkingEffort}
+                  modelControl={<Select className={`ai-composer-select${config ? ' ai-composer-choice' : ''}`}
+                                        size="small" variant="outlined" suffixIcon={null} aria-label="当前发送模型"
+                                        placeholder="选择模型"
+                                        popupMatchSelectWidth={false}
+                                        virtual={false}
+                                        classNames={{popup: {root: 'ai-model-popup'}}}
+                                        labelRender={({label}) => <ComposerChoiceLabel
+                                          icon={modelIconName(option?.displayName)}
+                                          title={option?.displayName}>{option?.displayName ?? label}</ComposerChoiceLabel>}
+                                        value={config ? modelOptionKey({
+          binding: {
+            type: 'binding',
+            id: config.bindingId,
+            version: config.bindingVersion
+          }
+        }) : undefined} options={options.map(item => ({
+          value: modelOptionKey(item),
+          label: `${item.displayName} · ${item.binding.id}@${item.binding.version}${item.toolCallsSupported ? ' · 支持工具调用' : ''}`
+                  }))} onChange={onChooseModel}/>} modelActions={thinkingCapability &&
+      <ThinkingControl key={thinkingModel} capability={thinkingCapability}
+                                                              value={thinkingValue ?? thinkingCapability.defaultValue}
+                                                              disabled={!writable || dirty}
+                                                              onChange={value => {
+                                                                draftState.patch({
+                                                                  thinking: {
+                                                                    model: thinkingModel,
+                                                                    value
+                                                                  }
+                                                                });
+                                                              }}/>}/>
+    {(publicSend || !assistantChat) && toolSettingsContainer && createPortal(
+      <ToolChatSettings context={context} active={toolSettingsActive} value={publicSend ? toolChoices : toolChoice}
+                        onChange={publicSend ? value => draftState.patch({toolSettings: value ?? undefined}) : setToolChoice}
+                        fixedSelection={publicSend}
+                        disabled={publicSend ? !writable : toolBlocked || pending || chat.activeIds.length > 0 || !writable}
+                        currency={chat.budget?.currency} modelSupportsTools={option?.toolCallsSupported === true}/>,
+      toolSettingsContainer,
+    )}
+    {publicSend && !toolSettingsContainer && <Drawer title="本轮工具费用与限制" open={toolSettingsOpen}
+                                                     onClose={() => setToolSettingsOpen(false)}>
+      <ToolChatSettings context={context} active={toolSettingsOpen} value={toolChoices} fixedSelection
+                        onChange={value => draftState.patch({toolSettings: value ?? undefined})}
+                        disabled={!writable}
+                        currency={chat.budget?.currency} modelSupportsTools={option?.toolCallsSupported === true}/>
+    </Drawer>}
+    <Drawer title="预算与费用" open={fees} forceRender onClose={() => setFees(false)}>
+      {config ? <><Button loading={chat.budgetLoading} onClick={() => void chat.loadBudget()}>刷新余额</Button>
+        {chat.budget && <Descriptions column={1} size="small" className="ai-info ai-budget-info" items={[
+          {key: 'available', label: '可用余额', children: `${chat.budget.available} ${chat.budget.currency}`},
+          {key: 'limit', label: '额度', children: chat.budget.limit},
+          {key: 'held', label: '预留', children: chat.budget.held},
+          {key: 'charged', label: '已扣', children: chat.budget.charged},
+        ]}/>}
+        {error(chat.budgetError, () => void chat.loadBudget())}
+        {chat.budget?.reconciliationHandling &&
+          <Alert type="info" title={t(`reconciliation.handling.${chat.budget.reconciliationHandling.status}`)}
+                 description={<>{chat.budget.reconciliationHandling.responsible && <Typography.Paragraph>
+                   {chat.budget.reconciliationHandling.responsible.displayName ?? chat.budget.reconciliationHandling.responsible.subjectId}
+                 </Typography.Paragraph>}<Typography.Paragraph>{t('reconciliation.evidenceUnavailable')}</Typography.Paragraph>
+                   <Typography.Text copyable>{chat.budget.accountRef.resourceId}</Typography.Text></>}/>}
+        <ReconciliationPanel key={config.budgetRef} context={context} config={config} t={t} writable={writable}
+                             onUnsafeToLeave={setUnsafeReconciliation}
+                             onPendingCount={count => setPendingFees({budgetRef: config.budgetRef, count})}
+                             onConfirmed={chat.refreshAfterReconciliation}/>
+      </> : <Typography.Paragraph>选择兼容预算后可查看费用。</Typography.Paragraph>}
+      <BudgetReconciliationManager context={context} config={readingConfig} t={t}
+                                   onUnsafeToLeave={setUnsafeManagedReconciliation}
+                                   onChanged={() => {
+                                     void chat.loadBudget(true);
+                                   }}/>
+      <Typography.Paragraph>单次最终费用未由状态接口提供，不能用余额差推算。未知费用不会补零。</Typography.Paragraph>
+    </Drawer>
+  </Flex>;
+}

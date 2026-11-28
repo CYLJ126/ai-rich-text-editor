@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {AiApiError} from '@/services/arte-ai';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {type ToolBindingCommand, type ToolWritePath, writeToolBinding,} from '@/services/arte-ai/tool';
-import {type BrowserContext, readValue, removeValue, storageKey, writeValue,} from '@/features/ainew/storage';
+import {type BrowserContext, readValue, removeValue, storageKey, writeValue,} from '@/features/ai/storage';
 
 const pendingSchema = z.object({
   key: z.string().min(1).max(256),

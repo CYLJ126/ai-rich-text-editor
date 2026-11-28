@@ -1,7 +1,7 @@
 import React, {useEffect} from 'react';
 import {history, useModel} from '@umijs/max';
 import {Alert, Button, Typography} from 'antd';
-import {useAiRoute} from '@/features/ainew/aiNavigation';
+import {useAiRoute} from '@/features/ai/aiNavigation';
 import {
   readConfigurationLocation,
   workspaceConfigurationLocation

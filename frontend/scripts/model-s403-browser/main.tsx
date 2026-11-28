@@ -2,7 +2,7 @@ import React, {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Alert, Button, ConfigProvider, Flex, Typography} from 'antd';
 import 'antd/dist/reset.css';
-import ModelManager from '../../src/features/ainew/ModelManager';
+import ModelManager from '../../src/features/ai/ModelManager';
 import type {ChatModelOption} from '../../src/services/arte-ai/types';
 
 const context = await fetch('/fixture/info').then(value => value.json());

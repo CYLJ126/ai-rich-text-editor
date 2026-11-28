@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Alert, Button, Card, Flex, Input, List, Space, Typography} from 'antd';
-import type {BrowserContext} from '@/features/ainew/storage';
+import type {BrowserContext} from '@/features/ai/storage';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {type ApprovalSummary, listPendingApprovals} from '@/services/arte-ai/toolApproval';
 import ToolApprovalPanel from './ToolApprovalPanel';

@@ -3,7 +3,7 @@ import {AiApiError, getInvocationResult, getInvocationStatus,} from '@/services/
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {cancelToolInvocation, invokeTool, type ToolResult,} from '@/services/arte-ai/toolInvocation';
 import type {InvocationResultResponse, InvocationStatusResponse,} from '@/services/arte-ai/types';
-import {type BrowserContext, readValue, removeValue, storageKey, writeValue,} from '@/features/ainew/storage';
+import {type BrowserContext, readValue, removeValue, storageKey, writeValue,} from '@/features/ai/storage';
 import {toolFailure} from './useToolCommand';
 
 export function toolInvocationFailure(error: unknown, phase: 'request' | 'submission' | 'confirmation' = 'request'): string {

@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Alert, Button, Card, Flex, Input, List, Space} from 'antd';
-import type {BrowserContext} from '@/features/ainew/storage';
+import type {BrowserContext} from '@/features/ai/storage';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {listToolReconciliations, type ToolReviewDetail,} from '@/services/arte-ai/toolReconciliation';
 import ToolReconciliationPanel from './ToolReconciliationPanel';

@@ -1,7 +1,7 @@
 import {Alert, Button, Flex, Popover, Select} from 'antd';
 import {PlusOutlined} from '@ant-design/icons';
 import {type ReactNode, useEffect, useState} from 'react';
-import type {ComposerMaterial} from '@/features/ainew/chatComposerDraft';
+import type {ComposerMaterial} from '@/features/ai/chatComposerDraft';
 import type {ArticleAiBase} from '@/services/arte-article/ai';
 import {type ArticleSummary, type ArticleTarget, listWritingArticles} from '@/services/arte-article/writing';
 import type {CapturedRange} from './ArticleAiPanel';
@@ -104,7 +104,7 @@ export default function ArticleChatMaterials({
   return <>
     {children}
     <Popover open={open} onOpenChange={setOpen} trigger="click" placement="topLeft"
-             content={<Flex vertical gap={8} className="ainew-material-picker">
+             content={<Flex vertical gap={8} className="ai-material-picker">
       <Select size="small" aria-label="添加本次资料" placeholder="添加本次资料" allowClear value={kind}
               disabled={disabled || materials.length >= 16}
               options={[
@@ -142,7 +142,7 @@ export default function ArticleChatMaterials({
         <Button size="small" disabled={disabled} onClick={() => onChange([])}>清除本轮资料</Button>}
                {error && <Alert type="warning" title={error}/>}
              </Flex>}>
-      <Button className="ainew-material-add" shape="circle" type="text" aria-label="添加资料" disabled={disabled}
+      <Button className="ai-material-add" shape="circle" type="text" aria-label="添加资料" disabled={disabled}
               icon={<PlusOutlined/>}/>
     </Popover>
   </>;

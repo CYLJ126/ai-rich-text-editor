@@ -21,7 +21,7 @@ import {DownOutlined, SearchOutlined, UpOutlined} from '@ant-design/icons';
 import {z} from 'zod';
 import MasterDetailLayout from '@/components/MasterDetailLayout';
 import ViewportPage from '@/components/MasterDetailLayout/ViewportPage';
-import {readValue, removeValue, storageKey, writeValue} from '@/features/ainew/storage';
+import {readValue, removeValue, storageKey, writeValue} from '@/features/ai/storage';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {
   ACTION_CONFIGURATION_CHANGED,

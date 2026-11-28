@@ -4,7 +4,7 @@ import {type ReactNode, useEffect, useRef, useState} from 'react';
 import {CloseOutlined} from '@ant-design/icons';
 import {type ChatModelOption, discoverChatOptions, getInvocationSnapshot} from '@/services/arte-ai';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
-import {modelOptionKey} from '@/features/ainew/config';
+import {modelOptionKey} from '@/features/ai/config';
 import {articleRandomId} from '@/services/arte-article/browserCrypto';
 import {type ArticleSummary, getWritingRevision, listWritingArticles} from '@/services/arte-article/writing';
 import type {ResourceRef} from '@/services/arte-ai/types';

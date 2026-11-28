@@ -17,7 +17,7 @@ import WorkspacePolicyPane from './WorkspacePolicyPane';
 import WorkspaceTagsPanel from './WorkspaceTagsPanel';
 import {confirmedWorkspaceVersion, type WorkspaceVersionChange} from './workspaceVersionChange';
 import {notifyAiConfiguration, subscribeAiConfiguration} from './aiConfigurationEvents';
-import {sameScope} from '@/features/ainew/storage';
+import {sameScope} from '@/features/ai/storage';
 import {useWorkspaceManagement} from './useWorkspace';
 import {AiApiError} from '@/services/arte-ai/request';
 import {MembershipPanel, useMembershipCapabilities, useMembershipTarget} from './MembershipPanel';

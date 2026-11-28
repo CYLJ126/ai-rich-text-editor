@@ -11,7 +11,7 @@ import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
 import {Button, Input} from 'antd';
 import {type ReactNode, useCallback, useEffect, useRef, useState} from 'react';
 import type {WorkspaceSelection} from '@/components/Workspace';
-import {sameScope} from '@/features/ainew/storage';
+import {sameScope} from '@/features/ai/storage';
 import {useWorkspaceDirectory} from '@/features/workspace/useWorkspace';
 import {AiApiError} from '@/services/arte-ai/request';
 import {readAddress} from '@/services/arte-article/collaboration';

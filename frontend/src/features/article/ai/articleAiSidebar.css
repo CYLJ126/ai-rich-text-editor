@@ -50,8 +50,8 @@
 }
 
 .article-ai-scroll,
-.article-ai-fill .ainew-messages,
-.article-ai-fill .ainew-directory-scroll {
+.article-ai-fill .ai-messages,
+.article-ai-fill .ai-directory-scroll {
   overscroll-behavior-y: contain;
 }
 
@@ -104,20 +104,20 @@
   width: 100%;
 }
 
-.article-ai-fill .ainew-directory {
+.article-ai-fill .ai-directory {
   height: 100%;
 }
 
-.article-ai-settings .ainew-chat-defaults-actions > .ant-btn {
+.article-ai-settings .ai-chat-defaults-actions > .ant-btn {
   flex: 1 0 auto;
 }
 
 .article-ai-settings-details,
-.article-ai-settings .ainew-chat-defaults-scope {
+.article-ai-settings .ai-chat-defaults-scope {
   margin-top: 8px;
 }
 
-.article-ai-settings .ainew-chat-defaults-scope {
+.article-ai-settings .ai-chat-defaults-scope {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -125,13 +125,13 @@
 }
 
 @container (max-width: 440px) {
-  .article-ai-fill .ainew-messages,
-  .article-ai-fill .ainew-composer {
+  .article-ai-fill .ai-messages,
+  .article-ai-fill .ai-composer {
     padding: 8px;
   }
 
-  .article-ai-fill .ainew-composer {
-    --ainew-composer-padding: 8px;
+  .article-ai-fill .ai-composer {
+    --ai-composer-padding: 8px;
   }
 }
 

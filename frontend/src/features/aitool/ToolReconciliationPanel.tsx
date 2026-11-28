@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Alert, Button, Card, Collapse, Descriptions, Flex, Input, Modal, Space, Typography,} from 'antd';
 import {z} from 'zod';
-import {type BrowserContext, readValue, removeValue, storageKey, writeValue,} from '@/features/ainew/storage';
+import {type BrowserContext, readValue, removeValue, storageKey, writeValue,} from '@/features/ai/storage';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {AiApiError} from '@/services/arte-ai';
 import {

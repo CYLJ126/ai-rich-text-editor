@@ -1,0 +1,81 @@
+import './chatPanels.css';
+import React, {useRef, useState} from 'react';
+import {Button, Flex, Input} from 'antd';
+import {MyDynamicIcon as DynamicIcon} from '@/components/DynamicIcon';
+import type {ConversationDirectory} from './useConversationDirectory';
+import ConversationDirectoryList, {type DirectoryPresentation} from './ConversationDirectoryList';
+import type {ConversationSearch} from './useConversationSearch';
+import type {ConversationSearchItem} from '@/services/arte-ai';
+import ConversationSearchResults from './ConversationSearchResults';
+
+type DirectorySearchInput = Pick<ConversationSearch, 'active' | 'input' | 'change' | 'composition' | 'submit' | 'exit' | 'error'>;
+
+export default function ConversationDirectorySidebar({
+                                                       directory,
+                                                       writable,
+                                                       readBlocked,
+                                                       onOpen,
+                                                       onCreate,
+                                                       header,
+                                                       search: controller,
+                                                       onSearchOpen,
+                                                       presentation,
+                                                       titleSearch,
+                                                       createBesideSearch = false,
+                                                     }: {
+  directory: ConversationDirectory; writable: boolean; readBlocked: boolean;
+  onOpen: (id: string) => void; onCreate: () => void; header?: React.ReactNode;
+  presentation?: DirectoryPresentation;
+  createBesideSearch?: boolean;
+  titleSearch?: DirectorySearchInput & { results: ConversationDirectory };
+  search?: ConversationSearch; onSearchOpen?: (row: ConversationSearchItem, mode: 'message' | 'conversation') => void;
+}) {
+  const [search, setSearch] = useState('');
+  const input = controller ?? titleSearch;
+  const composing = useRef(false);
+  const createLabel = directory.hasPendingCreate ? '确认原创建操作' : '新建会话';
+  const searchInput = <Input aria-label="搜索会话"
+                             placeholder={controller ? '搜索会话或消息' : titleSearch ? '搜索会话标题' : '搜索（暂未开放）'}
+                             value={input?.input ?? search} disabled={readBlocked} allowClear
+                             prefix={<DynamicIcon iconName="SearchOutlined"/>}
+                             onChange={event => input ? input.change(event.target.value) : setSearch(event.target.value)}
+                             onClear={() => {
+                               if (input) void input.exit();
+                             }}
+                             onCompositionStart={() => {
+                               composing.current = true;
+                               input?.composition(true);
+                             }}
+                             onCompositionEnd={event => {
+                               composing.current = false;
+                               input?.composition(false, event.currentTarget.value);
+                             }}
+                             onKeyDown={event => {
+                               if (event.key === 'Enter' && !composing.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                                 event.preventDefault();
+                                 void input?.submit();
+                               }
+                             }}/>;
+
+  return <Flex component="aside" vertical gap={12} className="ai-sidebar ai-directory" aria-label="会话列表">
+    <Flex vertical gap={12} className="ai-directory-top">
+      {createBesideSearch ? <Flex align="center" gap={8}>
+        {searchInput}
+        <Button aria-label={createLabel} title={createLabel} disabled={readBlocked || !writable || directory.creating}
+                loading={directory.creating} onClick={onCreate} icon={<DynamicIcon iconName="PlusOutlined"/>}/>
+      </Flex> : <>
+        {header ?? <Button block type="primary" disabled={readBlocked || !writable || directory.creating}
+                           loading={directory.creating} onClick={onCreate}>{createLabel}</Button>}
+        {searchInput}
+      </>}
+    </Flex>
+    {!readBlocked && controller?.active ?
+      <ConversationSearchResults search={controller} onOpen={onSearchOpen ?? (() => {
+      })}/>
+      :
+      <ConversationDirectoryList key={titleSearch?.active ? 'title-search' : 'directory'}
+                                 directory={titleSearch?.active ? titleSearch.results : directory} writable={writable}
+                                 readBlocked={readBlocked} onOpen={onOpen} presentation={presentation}/>}
+    {!controller?.active && input?.error && <p role="alert">{input.error}</p>}
+  </Flex>;
+}

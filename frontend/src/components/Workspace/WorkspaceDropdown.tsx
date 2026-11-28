@@ -2,7 +2,7 @@ import {CheckOutlined, CloseCircleFilled, DownOutlined} from '@ant-design/icons'
 import {history} from '@umijs/max';
 import {Alert, Button, Dropdown, Flex, Form, Input, type MenuProps, Modal, Tooltip, Typography} from 'antd';
 import {type ReactNode, useCallback, useEffect, useId, useRef, useState} from 'react';
-import {chatScopeSchema} from '@/features/ainew/config';
+import {chatScopeSchema} from '@/features/ai/config';
 import {workspaceConfigurationLocation} from '@/features/configuration/configurationLocation';
 import {protectWorkspaceChange, useWorkspaceDirectory} from '@/features/workspace/useWorkspace';
 import {workspaceOwnership} from '@/features/workspace/workspaceIdentity';

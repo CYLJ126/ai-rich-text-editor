@@ -1,5 +1,5 @@
-import type {ChatTestConfig} from '@/features/ainew/config';
-import {isActive} from '@/features/ainew/useChatSession';
+import type {ChatTestConfig} from '@/features/ai/config';
+import {isActive} from '@/features/ai/useChatSession';
 import {getConversation, getInvocationSnapshot, watchInvocation} from '@/services/arte-ai';
 import {getChatCommandStatus, getChatDefaults, preflightChat, sendChatCommand} from '@/services/arte-ai/chatCommands';
 import {AiApiError} from '@/services/arte-ai/request';

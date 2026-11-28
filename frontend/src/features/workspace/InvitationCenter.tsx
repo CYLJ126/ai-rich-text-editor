@@ -60,7 +60,7 @@ export default function InvitationCenter({userId}: { userId: string }) {
   return <>
     <Tooltip title="我的邀请">
       <Badge count={count} size="small" offset={[-3, 4]}>
-        <Button className="ainew-invitation-button" type="text"
+        <Button className="ai-invitation-button" type="text"
                 aria-label={count ? `我的邀请，${count} 条待处理` : '我的邀请'}
                 icon={<TeamOutlined/>} onClick={() => setOpen(true)}/>
       </Badge>

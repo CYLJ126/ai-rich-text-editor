@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {chatConfigSchema, type ChatTestConfig} from '@/features/ainew/config';
-import {type BrowserContext, readValue, sameScope, storageKey} from '@/features/ainew/storage';
+import {chatConfigSchema, type ChatTestConfig} from '@/features/ai/config';
+import {type BrowserContext, readValue, sameScope, storageKey} from '@/features/ai/storage';
 import {cancelInvocation, type ChatModelOption, discoverChatOptions} from '@/services/arte-ai';
 import {getChatCommandStatus} from '@/services/arte-ai/chatCommands';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';

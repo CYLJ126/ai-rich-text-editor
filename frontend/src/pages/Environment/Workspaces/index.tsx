@@ -15,7 +15,7 @@ import ConfigurationBoundary, {
   useConfigurationFallback,
   useConfigurationNavigation
 } from '@/features/configuration/ConfigurationBoundary';
-import {sameScope} from '@/features/ainew/storage';
+import {sameScope} from '@/features/ai/storage';
 import {
   type AiIntent,
   aiLocation,
@@ -23,14 +23,14 @@ import {
   useAiRoute,
   useChatReturn,
   verifyAiModel
-} from '@/features/ainew/aiNavigation';
+} from '@/features/ai/aiNavigation';
 import {getManagedModel} from '@/services/platform/model';
 import type {AiModel} from '@/services/platform/ai';
 import type {WorkspaceTab} from '@/features/configuration/configurationLocation';
 import {configurationReadError, useConfigurationDirectory} from '@/features/configuration/useConfigurationDirectory';
 import {MembershipSession, useMembershipSession} from '@/features/workspace/MembershipSession';
 import {MembershipInbox} from '@/features/workspace/MembershipPanel';
-import '@/features/ainew/personalModels.css';
+import '@/features/ai/personalModels.css';
 import './index.css';
 
 const keyOf = (scope: WorkspaceScope) => JSON.stringify([scope.tenantId, scope.workspaceId]);

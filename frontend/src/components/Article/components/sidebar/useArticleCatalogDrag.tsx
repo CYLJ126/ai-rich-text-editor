@@ -1,6 +1,6 @@
 import {Modal} from 'antd';
 import {type DragEvent, useRef, useState} from 'react';
-import {sameScope} from '@/features/ainew/storage';
+import {sameScope} from '@/features/ai/storage';
 import type {ArticleScope} from '@/services/arte-article/contract';
 import {type Folder, getJoinPreview, getPosition, type Position, resource} from '@/services/arte-article/organization';
 import type {ArticleSummary, ArticleTarget} from '@/services/arte-article/writing';

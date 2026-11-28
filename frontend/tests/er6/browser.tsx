@@ -2,8 +2,8 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {fireEvent, getByRole, queryByRole, waitFor} from '@testing-library/dom';
-import BusinessChatPanel from '@/features/ainew/BusinessChatPanel';
-import {chatConfigSchema, DEFAULT_CHAT_CONFIG} from '@/features/ainew/config';
+import BusinessChatPanel from '@/features/ai/BusinessChatPanel';
+import {chatConfigSchema, DEFAULT_CHAT_CONFIG} from '@/features/ai/config';
 import locale from '@/locales/zh-CN/aiChat';
 
 declare global {

@@ -1,4 +1,4 @@
-import {useConfigurationDiscovery} from '@/features/ainew/useConfigurationSelection';
+import {useConfigurationDiscovery} from '@/features/ai/useConfigurationSelection';
 import type {ModelUsageRequest} from '@/services/platform/modelUsage';
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {history, useIntl, useModel} from '@umijs/max';
@@ -29,7 +29,7 @@ import {
   MessageOutlined,
   RobotOutlined
 } from '@ant-design/icons';
-import {aiReadAccessIssue} from '@/features/ainew/accessFeedback';
+import {aiReadAccessIssue} from '@/features/ai/accessFeedback';
 import type {AiScope, ChatModelOption} from '@/services/arte-ai';
 import {
   AiApiError,
@@ -41,24 +41,24 @@ import messages from '@/locales/zh-CN/aiChat';
 import WorkspaceDetailForm from '@/features/workspace/WorkspaceDetailForm';
 import WorkspaceQuickSelect from '@/features/workspace/WorkspaceQuickSelect';
 import WorkspaceAiPreparation from '@/features/workspace/WorkspaceAiPreparation';
-import WorkspaceAiUsagePanel from '@/features/ainew/WorkspaceAiUsagePanel';
-import {aiLocation, useAiLeaveGuard, useAiRoute} from '@/features/ainew/aiNavigation';
+import WorkspaceAiUsagePanel from '@/features/ai/WorkspaceAiUsagePanel';
+import {aiLocation, useAiLeaveGuard, useAiRoute} from '@/features/ai/aiNavigation';
 import {subscribeAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
-import ModelManager from '@/features/ainew/ModelManager';
-import PreparedModelNotice, {useModelChatHandoff} from '@/features/ainew/PreparedModelNotice';
-import {clearModelChatHandoff, type ModelChatHandoff, readModelChatHandoff} from '@/features/ainew/modelUsageRecovery';
-import type {ModelChange} from '@/features/ainew/useModelManagement';
+import ModelManager from '@/features/ai/ModelManager';
+import PreparedModelNotice, {useModelChatHandoff} from '@/features/ai/PreparedModelNotice';
+import {clearModelChatHandoff, type ModelChatHandoff, readModelChatHandoff} from '@/features/ai/modelUsageRecovery';
+import type {ModelChange} from '@/features/ai/useModelManagement';
 import {registerWorkspaceGuard, useCurrentWorkspace} from '@/features/workspace/useWorkspace';
 import {getWorkspace, type WorkspaceView} from '@/services/platform/workspace';
 import {getWorkspaceAi} from '@/services/platform/ai';
 import {type ArticleAiLink, articleConversationOrigin} from '@/services/arte-article/ai';
-import ChatConfigurationForm, {type ConfigurationDraft} from '@/features/ainew/ChatConfigurationForm';
-import ChatConversationDefaults from '@/features/ainew/ChatConversationDefaults';
-import BusinessChatPanel, {type ChatInteractionState} from '@/features/ainew/BusinessChatPanel';
-import ChatArticlePicker from '@/features/ainew/ChatArticlePicker';
-import AssistantWorkspace from '@/features/ainew/AssistantWorkspace';
-import {useAssistantRead} from '@/features/ainew/assistantState';
+import ChatConfigurationForm, {type ConfigurationDraft} from '@/features/ai/ChatConfigurationForm';
+import ChatConversationDefaults from '@/features/ai/ChatConversationDefaults';
+import BusinessChatPanel, {type ChatInteractionState} from '@/features/ai/BusinessChatPanel';
+import ChatArticlePicker from '@/features/ai/ChatArticlePicker';
+import AssistantWorkspace from '@/features/ai/AssistantWorkspace';
+import {useAssistantRead} from '@/features/ai/assistantState';
 import {type AssistantSummary, getConversationAssistant} from '@/services/arte-ai/assistant';
 import {
   chatConfigSchema,
@@ -67,21 +67,21 @@ import {
   matchesModel,
   modelOptionKey,
   selectedChatConfigSchema
-} from '@/features/ainew/config';
-import {useConversationDirectory} from '@/features/ainew/useConversationDirectory';
+} from '@/features/ai/config';
+import {useConversationDirectory} from '@/features/ai/useConversationDirectory';
 import {
   type SearchInvalidation,
   SearchNavigationCancelled,
   SearchTargetUnavailable,
   useConversationSearch
-} from '@/features/ainew/useConversationSearch';
-import {currentConversation, type LocatedHistory, locateSearchMessage} from '@/features/ainew/searchNavigation';
-import ConversationDirectorySidebar from '@/features/ainew/ConversationDirectorySidebar';
-import ConversationDirectoryHeader from '@/features/ainew/ConversationDirectoryHeader';
-import ChatWorkspaceLayout from '@/features/ainew/ChatWorkspaceLayout';
-import {useChatLayout} from '@/features/ainew/useChatLayout';
+} from '@/features/ai/useConversationSearch';
+import {currentConversation, type LocatedHistory, locateSearchMessage} from '@/features/ai/searchNavigation';
+import ConversationDirectorySidebar from '@/features/ai/ConversationDirectorySidebar';
+import ConversationDirectoryHeader from '@/features/ai/ConversationDirectoryHeader';
+import ChatWorkspaceLayout from '@/features/ai/ChatWorkspaceLayout';
+import {useChatLayout} from '@/features/ai/useChatLayout';
 import {useComponentHeight} from '@/utils/useDynamicHeight';
-import type {ConfigurationRejected} from '@/features/ainew/configurationInvalidation';
+import type {ConfigurationRejected} from '@/features/ai/configurationInvalidation';
 import {
   type BrowserContext,
   clearAccountSession,
@@ -90,7 +90,7 @@ import {
   sameScope,
   storageKey,
   writeValue
-} from '@/features/ainew/storage';
+} from '@/features/ai/storage';
 import './style.css';
 
 function WorkspaceChat({
@@ -636,18 +636,18 @@ function WorkspaceChat({
     })}/>;
 
   // 右侧辅助栏
-  const editor = <Flex component="aside" vertical className="ainew-settings" aria-label="辅助设置">
+  const editor = <Flex component="aside" vertical className="ai-settings" aria-label="辅助设置">
     {/* 右侧辅助栏 */}
-    <Tabs className={`ainew-settings-tabs${tab === 'workspace' ? ' is-workspace' : ''}`} size="small" tabBarGutter={0}
+    <Tabs className={`ai-settings-tabs${tab === 'workspace' ? ' is-workspace' : ''}`} size="small" tabBarGutter={0}
           activeKey={tab} onChange={setTab} destroyOnHidden={false} items={[
       {
         key: 'settings',
-        className: 'ainew-session-pane',
+        className: 'ai-session-pane',
         label: '',
         icon: <Tooltip title='会话设置'><MessageOutlined aria-label="会话设置"/></Tooltip>,
         forceRender: true,
         children: <>
-          <Flex vertical className="ainew-configuration">
+          <Flex vertical className="ai-configuration">
             {dirty && <Tag color="orange">有未应用更改</Tag>}
             {cache.warning && <Alert type="warning" title={cache.warning}/>}
             <ChatConfigurationForm
@@ -688,7 +688,7 @@ function WorkspaceChat({
             }}
               t={t} translate={translate}/>
           </Flex>
-          <Descriptions column={1} size="small" className="ainew-info" items={[
+          <Descriptions column={1} size="small" className="ai-info" items={[
             {
               key: 'model',
               label: '当前',
@@ -701,11 +701,11 @@ function WorkspaceChat({
             conversationId={conversations.selected.conversationId}
             writable={workspace.state === 0 || workspace.state === null}
             active={layout.visible.settings && tab === 'settings'}/>}
-          {conversations.selected && <Collapse ghost size="small" className="ainew-info-collapse"
+          {conversations.selected && <Collapse ghost size="small" className="ai-info-collapse"
                                                styles={{header: {padding: '8px 0'}, body: {padding: '0 0 8px'}}}
                                                items={[{
                                                  key: 'conversation', label: '会话信息', children:
-                                                   <Descriptions column={1} size="small" className="ainew-info" items={[
+                                                   <Descriptions column={1} size="small" className="ai-info" items={[
                                                      {
                                                        key: 'id',
                                                        label: '会话',
@@ -731,7 +731,7 @@ function WorkspaceChat({
       },
       {
         key: 'workspace',
-        className: 'ainew-workspace-pane',
+        className: 'ai-workspace-pane',
         label: '',
         icon: <Tooltip title='工作空间'><HomeOutlined aria-label="工作空间"/></Tooltip>,
         forceRender: true,
@@ -740,10 +740,10 @@ function WorkspaceChat({
       {
         key: 'models',
         label: '',
-        className: 'ainew-models-pane tiny-scrollbar-scope',
+        className: 'ai-models-pane tiny-scrollbar-scope',
         icon: <Tooltip title='模型管理'><AppstoreOutlined aria-label="模型管理"/></Tooltip>,
         forceRender: true,
-        children: <ConfigProvider select={{classNames: {popup: {root: 'ainew-models-popup tiny-scrollbar-scope'}}}}>
+        children: <ConfigProvider select={{classNames: {popup: {root: 'ai-models-popup tiny-scrollbar-scope'}}}}>
           <Segmented block aria-label="模型视图" value={modelMode} disabled={aiSettingsUnsafe || modelManagementUnsafe}
                      options={[{label: '可用模型', value: 'catalog'}, {label: '我可管理', value: 'manage'}]}
                      onChange={value => {
@@ -751,7 +751,7 @@ function WorkspaceChat({
                        if (value === 'manage') setModelManagementVisited(true);
                      }}/>
           {/* 可用模型 Tab页 */}
-          <div hidden={modelMode !== 'catalog'} className="ainew-model-catalog">
+          <div hidden={modelMode !== 'catalog'} className="ai-model-catalog">
             <Typography.Paragraph>当前可用目录；可在“我可管理”中维护个人／租户模型。</Typography.Paragraph>
             <WorkspaceAiUsagePanel context={context}
                                    automaticTarget={automaticBudgetTarget}
@@ -762,7 +762,7 @@ function WorkspaceChat({
                                    onNavigate={proceed => guard(proceed)}/>
 
             {!options.length && (optionsState?.loading
-              ? <Flex align="center" gap={8} role="status" className="ainew-loading">
+              ? <Flex align="center" gap={8} role="status" className="ai-loading">
                 <Spin size="small"/>
                 <Typography.Text>正在加载可用模型…</Typography.Text>
               </Flex>
@@ -773,14 +773,14 @@ function WorkspaceChat({
 
             {options.map(item =>
               <Card
-                size="small" className="ainew-model-card" key={modelOptionKey(item)} styles={{body: {padding: 12}}}>
+                size="small" className="ai-model-card" key={modelOptionKey(item)} styles={{body: {padding: 12}}}>
                 <Flex vertical gap={8} align="flex-start">
                   <Tag>{item.source === 'PERSONAL' ? '个人凭据发布' : item.source ? '平台目录发布' : '既有目录'}</Tag>
                   <Typography.Text strong>{item.displayName}</Typography.Text>
-                  <Typography.Paragraph type="secondary" className="ainew-muted">文本／流式
+                  <Typography.Paragraph type="secondary" className="ai-muted">文本／流式
                     · {item.binding.id}@{item.binding.version}
                   </Typography.Paragraph>
-                  <Typography.Paragraph type="secondary" className="ainew-muted">
+                  <Typography.Paragraph type="secondary" className="ai-muted">
                     窗口 {item.contextWindowTokens} Token ·
                     输出上限 {item.limits.maxOutputTokens} ·
                     {item.budgetRefs.length ? `兼容预算 ${item.budgetRefs.length} 个` : '预算待准备'}
@@ -855,7 +855,7 @@ function WorkspaceChat({
   </Flex>;
 
   // 中间栏：消息列表 + 输入框
-  const content = <Flex component="section" vertical className="ainew-main">
+  const content = <Flex component="section" vertical className="ai-main">
     {assistantUnavailable && <Alert type="warning"
                                     title={assistantIdentity.value?.disabled ? '此助手已停用。' : '当前账号已失去此助手的使用资格。'}
                                     description={publicSend
@@ -892,14 +892,14 @@ function WorkspaceChat({
                  }}>查看模型设置</Button>}/>}
     {(workspace.state !== 0 && workspace.state !== null) && <Alert type="info" title="当前空间只读，历史仍按授权读取。"/>}
     {readBlocked && !conversations.selected ?
-      <Flex vertical align="center" justify="center" gap={16} className="ainew-empty" aria-label="AI 访问提示">
-        <Result className="ainew-access-state" icon={<LockOutlined/>}
+      <Flex vertical align="center" justify="center" gap={16} className="ai-empty" aria-label="AI 访问提示">
+        <Result className="ai-access-state" icon={<LockOutlined/>}
                 title={listAccessIssue === 'login' ? '登录已失效，请重新登录' : '此空间的 AI 功能暂不可用'}
                 subTitle={listAccessIssue === 'login' ? '重新登录后，可以继续检查当前空间的会话和 AI 使用权限。'
                   : `当前账号暂时无法访问「${workspace.name}」的 AI 功能。创建工作空间不会自动开通 AI 权限，请联系管理员确认。`}
                 extra={accessActions}/>
       </Flex> : conversations.detailLoading ?
-        <Flex vertical align="center" justify="center" gap={16} className="ainew-empty" role="status">
+        <Flex vertical align="center" justify="center" gap={16} className="ai-empty" role="status">
           <Spin size="small"/><Typography.Text>正在读取会话…</Typography.Text>
         </Flex> : conversations.detailError ?
           <Alert type="error" title="会话详情读取失败" action={<Button
@@ -940,13 +940,13 @@ function WorkspaceChat({
               toolSettingsActive={layout.visible.settings && tab === 'ai-tool'}
               writable={workspace.state === 0 || workspace.state === null}/>
             : conversations.listLoading ?
-              <Flex vertical align="center" justify="center" gap={16} className="ainew-empty" role="status">
+              <Flex vertical align="center" justify="center" gap={16} className="ai-empty" role="status">
                 <Spin size="small"/><Typography.Text>正在读取会话列表…</Typography.Text></Flex>
               : conversations.listError ?
-                <Flex vertical align="center" justify="center" gap={16} className="ainew-empty">
+                <Flex vertical align="center" justify="center" gap={16} className="ai-empty">
                   <Empty description="暂时无法加载会话，请稍后重试。"/>
                 </Flex>
-                : <Flex vertical align="center" justify="center" gap={16} className="ainew-empty">
+                : <Flex vertical align="center" justify="center" gap={16} className="ai-empty">
                   <Empty description={search.active ? '从搜索结果打开会话或查看命中消息。' : conversations.total === 0
                     ? '此空间还没有会话，可以新建一个会话开始。' : '选择一个会话继续聊天。'}/>
                   <Button
@@ -957,7 +957,7 @@ function WorkspaceChat({
                 </Flex>}
   </Flex>;
 
-  return <Flex vertical className="ainew-workspace">
+  return <Flex vertical className="ai-workspace">
     {/* 页面完整布局 */}
     <ChatWorkspaceLayout layout={layout} list={list} settings={editor}>
       {content}
@@ -967,18 +967,18 @@ function WorkspaceChat({
            footer={<Button onClick={() => setAccessHelpOpen(false)}>知道了</Button>}>
       <Typography.Paragraph>创建工作空间后，AI 使用权限需要单独开通。空间负责人身份也不代表已获得 AI
         使用权限。</Typography.Paragraph>
-      <Typography className="ainew-access-instructions">
+      <Typography className="ai-access-instructions">
         <ol>
           <li>联系管理员，确认当前账号在此空间的 AI 使用权限与会话访问权限。</li>
           <li>由管理员检查此空间是否已配置可用模型和预算。</li>
           <li>开通后点击“重新检查”；也可从顶部选择已有 AI 权限的工作空间。</li>
         </ol>
       </Typography>
-      <Collapse ghost size="small" className="ainew-info-collapse"
+      <Collapse ghost size="small" className="ai-info-collapse"
                 styles={{header: {padding: '8px 0'}, body: {padding: '0 0 8px'}}}
                 items={[{
                   key: 'support', label: '提供给管理员的空间信息', children:
-                    <Descriptions column={1} size="small" className="ainew-info" items={[
+                    <Descriptions column={1} size="small" className="ai-info" items={[
                       {key: 'name', label: '空间', children: workspace.name},
                       {key: 'tenant', label: '租户标识', children: workspace.scope.tenantId},
                       {key: 'workspace', label: '空间标识', children: workspace.scope.workspaceId},
@@ -1068,7 +1068,7 @@ export default function ChatNewPage() {
     if (!workspaceDetailsUnsafe) setWorkspaceDetailsWarning('');
   }, [workspaceDetailsUnsafe]);
   const aiPreparationRevision = 0;
-  const fixedScopeKey = `arte.ainew.fixedScope.v1.${encodeURIComponent(JSON.stringify([userId]))}`;
+  const fixedScopeKey = `arte.ai.fixedScope.v1.${encodeURIComponent(JSON.stringify([userId]))}`;
   const [legacy, setLegacy] = useState<{ userId: string; scope: AiScope } | null>(() => {
     const candidate = readValue<AiScope>(fixedScopeKey).value;
     const parsed = chatScopeSchema.safeParse(candidate);
@@ -1155,7 +1155,7 @@ export default function ChatNewPage() {
     : <Alert type="info" title="请选择公共工作空间后查看和编辑详情。"/>;
   // 空间尚未就绪时列表未挂载，保留同一菜单作为连接固定授权空间的入口。
   const workspaceFallback = <>
-    <Flex className="ainew-bootstrap-workspace">
+    <Flex className="ai-bootstrap-workspace">
       {/* 工作空间下拉 */}
       <WorkspaceQuickSelect
         userId={userId}
@@ -1170,8 +1170,8 @@ export default function ChatNewPage() {
     {workspaceDetails}
     {workspace && <Button onClick={openModelConfiguration}>管理当前空间模型</Button>}
   </>;
-  return <Flex component="main" vertical gap={12} ref={pageRef} className="ainew-page" style={{height: pageHeight}}
-               aria-label="AI 聊天（新版）">
+  return <Flex component="main" vertical gap={12} ref={pageRef} className="ai-page" style={{height: pageHeight}}
+               aria-label="AI 聊天">
     {articleLinkError && <Alert type="warning" title={articleLinkError}/>}
     {articleView && !sameScope(current?.scope, articleView.workspace.scope) &&
       <Alert type="info" title={`正在查看关联会话所在空间 · ${articleView.workspace.name}`}
@@ -1182,7 +1182,7 @@ export default function ChatNewPage() {
     {workspaceDetailsWarning && workspaceDetailsUnsafe && <Alert type="info" title={workspaceDetailsWarning}/>}
     {catalogUnsafe && <Alert type="warning" title="平台配置操作尚未可靠保存，请确认原操作后再切换空间。"/>}
     {legacy?.userId === userId && <Alert type="info" title="当前使用手动指定的已有 AI scope" description={<>
-      <Descriptions column={1} size="small" className="ainew-info" items={[
+      <Descriptions column={1} size="small" className="ai-info" items={[
         {key: 'tenant', label: '租户', children: legacy.scope.tenantId},
         {key: 'workspace', label: '空间', children: legacy.scope.workspaceId},
       ]}/>
@@ -1205,7 +1205,7 @@ export default function ChatNewPage() {
         }}
           workspaceManager={workspaceDetails}/>
       </WorkspaceAiPreparation>
-      : <Flex vertical className="ainew-bootstrap">
+      : <Flex vertical className="ai-bootstrap">
         <Typography.Paragraph>请选择或初始化个人默认空间；也可连接当前账号已有的合法 AI 工作空间。</Typography.Paragraph>
         {workspaceFallback}
       </Flex>}

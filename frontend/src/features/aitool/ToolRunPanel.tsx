@@ -16,7 +16,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import type {BrowserContext} from '@/features/ainew/storage';
+import type {BrowserContext} from '@/features/ai/storage';
 import {getTool, getToolBinding, type ActiveToolBinding, type ToolBinding, type ToolSchema,} from '@/services/arte-ai/tool';
 import {
   confirmedToolRequest,

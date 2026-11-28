@@ -1,6 +1,6 @@
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {beforeEach, expect, it, vi} from 'vitest';
-import {DEFAULT_CHAT_CONFIG} from '@/features/ainew/config';
+import {DEFAULT_CHAT_CONFIG} from '@/features/ai/config';
 import type {AutomationRun} from '@/services/arte-article/automation';
 import ArticleAutomationPanel from './ArticleAutomationPanel';
 

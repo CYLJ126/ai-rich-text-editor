@@ -197,9 +197,9 @@ try {
     const sidebar = document.querySelector('.article-ai-sidebar');
     const model = sidebar.querySelector('.article-ai-model').getBoundingClientRect();
     const tabs = sidebar.querySelector('[role=tablist]').getBoundingClientRect();
-    const messages = sidebar.querySelector('.ainew-messages');
+    const messages = sidebar.querySelector('.ai-messages');
     const list = messages.getBoundingClientRect();
-    const composer = sidebar.querySelector('.ainew-composer').getBoundingClientRect();
+    const composer = sidebar.querySelector('.ai-composer').getBoundingClientRect();
     const drawer = sidebar.closest('.ant-drawer-body');
     const outerScroll = [];
     for (let node = messages.parentElement; node; node = node.parentElement) outerScroll.push(node.scrollTop);
@@ -215,7 +215,7 @@ try {
   const checkChatScroll = async () => {
     await until('消息历史可滚动', async () => (await chatLayout()).scrollRange > 700);
     await evaluate(`(() => {
-      const messages = document.querySelector('.article-ai-sidebar .ainew-messages');
+      const messages = document.querySelector('.article-ai-sidebar .ai-messages');
       messages.scrollTop = messages.scrollHeight;
     })()`);
     const before = await chatLayout();
@@ -231,8 +231,8 @@ try {
   await checkChatScroll();
   checks.push('article-ai-desktop-scrolls-only-messages');
   const composerRows = () => evaluate(`(() => {
-    const composer = document.querySelector('.article-ai-sidebar .ainew-composer');
-    const rows = Array.from(composer.querySelectorAll('.ainew-compose-row'), row => {
+    const composer = document.querySelector('.article-ai-sidebar .ai-composer');
+    const rows = Array.from(composer.querySelectorAll('.ai-compose-row'), row => {
       const rect = row.getBoundingClientRect();
       const controls = Array.from(row.children, control => control.getBoundingClientRect());
       const centers = controls.map(control => control.top + control.height / 2);
@@ -315,7 +315,7 @@ try {
     const config = {tenantId: 'tenant-r1', workspaceId: 'workspace-shared', bindingId: 'deepseek', bindingVersion: 'v1',
       capabilityId: 'text', capabilityVersion: 'v1', budgetRef: 'budget', maxInputTokens: 4096, maxOutputTokens: 512,
       timeoutSeconds: 60, temperature: null, topP: null};
-    const save = (store, kind, target) => store.setItem('arte.ainew.' + kind + '.v1.' +
+    const save = (store, kind, target) => store.setItem('arte.ai.' + kind + '.v1.' +
       encodeURIComponent(JSON.stringify(['writer', config.tenantId, config.workspaceId, target])),
       JSON.stringify({schemaVersion: 1, value: config}));
     save(localStorage, 'configuration', 'conversation-r1');
@@ -349,9 +349,9 @@ try {
   await byLabel('发送');
   await until('本轮思考强度固定到预检与发送', () => state.preflightEffort === 'low' && state.sentEffort === 'low');
   await until('无思考片段时等待', () => has('等待模型回复…'));
-  assert.equal(await evaluate('!!document.querySelector(".ainew-thinking")'), false);
+  assert.equal(await evaluate('!!document.querySelector(".ai-thinking")'), false);
   state.thinkingStage = 1;
-  const thoughtExpanded = () => evaluate(`document.querySelector('.ainew-thinking-toggle')?.getAttribute('aria-expanded')`);
+  const thoughtExpanded = () => evaluate(`document.querySelector('.ai-thinking-toggle')?.getAttribute('aria-expanded')`);
   await until('正文前思考展开、断线补读', async () => state.thinkingDisconnected &&
     (state.thinkingReads > 0 || state.thinkingConnections > state.thinkingDisconnected) &&
     await thoughtExpanded() === 'true' && await has('独立思考😀。'));
@@ -359,8 +359,8 @@ try {
   state.thinkingStage = 2;
   await until('正文独立流式展示', () => has('独立正文已生成。'));
   assert.equal(await thoughtExpanded(), 'true');
-  assert.equal(await evaluate(`!!(document.querySelector('.ainew-thinking').compareDocumentPosition(
-    document.querySelector('.ainew-thinking + div')) & Node.DOCUMENT_POSITION_FOLLOWING)`), true);
+  assert.equal(await evaluate(`!!(document.querySelector('.ai-thinking').compareDocumentPosition(
+    document.querySelector('.ai-thinking + div')) & Node.DOCUMENT_POSITION_FOLLOWING)`), true);
   state.thinkingStage = 3;
   await until('终态自动折叠并清理本轮选择', async () => await thoughtExpanded() === 'false' &&
     await evaluate(`!!document.querySelector('button[aria-label="思考：关闭"]')`));
@@ -370,11 +370,11 @@ try {
 
   await navigate(chatUrl);
   await until('刷新后历史默认折叠', async () => await thoughtExpanded() === 'false');
-  await evaluate(`document.querySelector('.ainew-thinking-toggle').click()`);
+  await evaluate(`document.querySelector('.ai-thinking-toggle').click()`);
   await until('按需展开已授权历史', () => has('独立思考😀。'));
   state.thinkingDenied = true;
   await evaluate(`window.dispatchEvent(new Event('focus'))`);
-  await until('权限撤销清除思考', () => evaluate('!document.querySelector(".ainew-thinking")'));
+  await until('权限撤销清除思考', () => evaluate('!document.querySelector(".ai-thinking")'));
   assert.equal(await has('独立正文已生成。'), true);
   state.thinkingDenied = false;
   checks.push('thinking-history-reload-and-revocation');
@@ -390,7 +390,7 @@ try {
     const thoughtRect = thought.getBoundingClientRect();
     return thoughtRect.width > 0 && thoughtRect.left >= 0 && thoughtRect.right <= rect.left &&
       rect.width > 0 && rect.right <= innerWidth &&
-      !button.closest('.ainew-compose-scroll') && !thought.closest('.ainew-compose-scroll');
+      !button.closest('.ai-compose-scroll') && !thought.closest('.ai-compose-scroll');
   })()`));
   await thinkingButton('思考：关闭');
   await until('文章窄屏菜单没有裁切', () => evaluate(`(() => {
@@ -409,8 +409,8 @@ try {
   state.runThinkingStage = 0;
   await call('Emulation.setDeviceMetricsOverride', {width: 1365, height: 900, deviceScaleFactor: 1, mobile: false});
   await navigate(chatUrl);
-  const runThought = text => evaluate(`document.querySelector('.ainew-tool-chat .ainew-thinking')?.innerText.includes(${JSON.stringify(text)}) ?? false`);
-  const runExpanded = () => evaluate(`document.querySelector('.ainew-tool-chat .ainew-thinking-toggle')?.getAttribute('aria-expanded')`);
+  const runThought = text => evaluate(`document.querySelector('.ai-tool-chat .ai-thinking')?.innerText.includes(${JSON.stringify(text)}) ?? false`);
+  const runExpanded = () => evaluate(`document.querySelector('.ai-tool-chat .ai-thinking-toggle')?.getAttribute('aria-expanded')`);
   await until('ChatNew 无思考片段时显示等待', () => runThought('正在等待模型输出'));
   state.runThinkingStage = 1;
   await until('Run 思考断线补读', async () => state.runThinkingDropped && state.runThinkingReads > 0 && await runThought('第一轮工具前的思考。'));
@@ -425,10 +425,10 @@ try {
   await call('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
   await navigate(url + '/?articleId=article-r1-demo&aiConversation=conversation-r1');
   await until('文章侧栏读取 Run 终态', async () => await hasArticleComposer() && await runExpanded() === 'false');
-  await evaluate(`document.querySelector('.article-ai-sidebar .ainew-tool-chat .ainew-thinking-toggle').click()`);
+  await evaluate(`document.querySelector('.article-ai-sidebar .ai-tool-chat .ai-thinking-toggle').click()`);
   await until('文章侧栏展开两轮原始展示快照', async () => await runThought('第一轮工具前的思考。') && await runThought('第二轮生成前的思考。'));
   assert.equal(await evaluate(`(() => {
-    const region = document.querySelector('.article-ai-sidebar .ainew-thinking-body');
+    const region = document.querySelector('.article-ai-sidebar .ai-thinking-body');
     return region.getBoundingClientRect().right <= innerWidth && region.tabIndex === 0;
   })()`), true);
   state.thinkingDenied = true;

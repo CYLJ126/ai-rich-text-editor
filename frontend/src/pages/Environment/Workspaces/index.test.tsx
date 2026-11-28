@@ -6,7 +6,7 @@ import {ConfigProvider} from 'antd';
 import {getWorkspace} from '@/services/platform/workspace';
 import {getManagedModel} from '@/services/platform/model';
 import {listWorkspaceModelOptions} from '@/services/platform/ai';
-import {aiLocation, parseAiIntent} from '@/features/ainew/aiNavigation';
+import {aiLocation, parseAiIntent} from '@/features/ai/aiNavigation';
 import {browseAccessibleTenants} from '@/services/platform/tenant';
 import {retainWorkspaceSelection} from '@/features/workspace/useWorkspace';
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';

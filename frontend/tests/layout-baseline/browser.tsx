@@ -1,8 +1,8 @@
 import React, {useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ConfigProvider} from 'antd';
-import ChatWorkspaceLayout from '@/features/ainew/ChatWorkspaceLayout';
-import {type ChatLayout, useChatLayout} from '@/features/ainew/useChatLayout';
+import ChatWorkspaceLayout from '@/features/ai/ChatWorkspaceLayout';
+import {type ChatLayout, useChatLayout} from '@/features/ai/useChatLayout';
 import '@/pages/AI/ChatNew/style.css';
 
 declare global {

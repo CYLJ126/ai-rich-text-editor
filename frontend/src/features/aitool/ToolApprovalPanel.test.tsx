@@ -2,7 +2,7 @@ import React from 'react';
 import {act, cleanup, fireEvent, render as baseRender, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {decideToolApproval, getToolApproval, type ToolApprovalDetail} from '@/services/arte-ai/toolApproval';
-import {readValue, storageKey, writeValue} from '@/features/ainew/storage';
+import {readValue, storageKey, writeValue} from '@/features/ai/storage';
 import ToolApprovalPanel from './ToolApprovalPanel';
 import {ConfigProvider} from 'antd';
 

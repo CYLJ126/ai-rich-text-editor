@@ -1,7 +1,7 @@
 import {Alert, Button, Flex, Input, Select, Typography} from 'antd';
 import {useEffect, useMemo, useState} from 'react';
 import {type ChatModelOption, discoverChatOptions} from '@/services/arte-ai';
-import {modelOptionKey} from '@/features/ainew/config';
+import {modelOptionKey} from '@/features/ai/config';
 import type {ArticleDetail} from '@/services/arte-article/writing';
 import {getWorkspace} from '@/services/platform/workspace';
 import {i18nText} from '@/utils/i18n';

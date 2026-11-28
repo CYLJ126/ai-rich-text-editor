@@ -6,7 +6,7 @@ import './WorkspaceQuickSelect.css';
 export default function WorkspaceQuickSelect({
   onPlatformConfig, ...props
 }: Omit<WorkspaceDropdownProps, 'children' | 'className' | 'configuration'> & {onPlatformConfig?: () => void}) {
-  return <div className="ainew-workspace-picker">
+  return <div className="ai-workspace-picker">
     <WorkspaceDropdown {...props}
                        configuration={onPlatformConfig ? {
                          label: '平台 AI 配置',

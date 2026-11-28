@@ -4,7 +4,7 @@ import {Editor, type JSONContent} from '@tiptap/core';
 import {request} from '@umijs/max';
 import {App, ConfigProvider} from 'antd';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {storageKey, writeValue} from '@/features/ainew/storage';
+import {storageKey, writeValue} from '@/features/ai/storage';
 import ArticleWritingPage from '@/pages/Writing/BasicWriting/ArticleWritingPage';
 import {type ChatModelOption, discoverChatOptions} from '@/services/arte-ai';
 import {AiApiError} from '@/services/arte-ai/request';

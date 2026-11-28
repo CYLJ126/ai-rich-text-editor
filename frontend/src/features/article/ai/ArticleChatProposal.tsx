@@ -16,7 +16,7 @@ import {
 } from '@/services/arte-article/ai';
 import type {ArticleTarget} from '@/services/arte-article/writing';
 import {sameArticleBase} from '@/services/arte-article/contract';
-import {type BrowserContext, readValue, removeValue, storageKey, writeValue} from '@/features/ainew/storage';
+import {type BrowserContext, readValue, removeValue, storageKey, writeValue} from '@/features/ai/storage';
 import type {CapturedRange} from './ArticleAiPanel';
 
 const actionLabels: Record<ArticleChatAction, string> = {

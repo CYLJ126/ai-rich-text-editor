@@ -1,5 +1,5 @@
-import ReconciliationPanel from '@/features/ainew/ReconciliationPanel';
-import {DEFAULT_CHAT_CONFIG} from '@/features/ainew/config';
+import ReconciliationPanel from '@/features/ai/ReconciliationPanel';
+import {DEFAULT_CHAT_CONFIG} from '@/features/ai/config';
 import messages from '@/locales/zh-CN/aiChat';
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';

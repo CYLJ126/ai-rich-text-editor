@@ -8,7 +8,7 @@ import {
   invokeTool,
   toolInvocationRequest,
 } from '@/services/arte-ai/toolInvocation';
-import {storageKey, writeValue} from '@/features/ainew/storage';
+import {storageKey, writeValue} from '@/features/ai/storage';
 import {useToolInvocation} from './useToolInvocation';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));

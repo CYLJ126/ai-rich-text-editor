@@ -10,11 +10,11 @@ import {
   MessageOutlined,
   RobotOutlined
 } from '@ant-design/icons';
-import BusinessChatPanel from '@/features/ainew/BusinessChatPanel';
-import ChatWorkspaceLayout from '@/features/ainew/ChatWorkspaceLayout';
-import {useChatLayout} from '@/features/ainew/useChatLayout';
+import BusinessChatPanel from '@/features/ai/BusinessChatPanel';
+import ChatWorkspaceLayout from '@/features/ai/ChatWorkspaceLayout';
+import {useChatLayout} from '@/features/ai/useChatLayout';
 import WorkspaceDetailForm from '@/features/workspace/WorkspaceDetailForm';
-import {toolChatContext as context} from '@/features/ainew/toolChat.testdata';
+import {toolChatContext as context} from '@/features/ai/toolChat.testdata';
 import type {ConversationResponse} from '@/services/arte-ai';
 import '@/pages/AI/ChatNew/style.css';
 
@@ -95,19 +95,19 @@ function App() {
             切换测试空间
           </Button>
         </Flex>
-        <div className="ainew-workspace">
+        <div className="ai-workspace">
           <ChatWorkspaceLayout layout={layout} list={<Typography.Text>测试会话列表</Typography.Text>}
-                               settings={<Flex vertical className="ainew-settings">
+                               settings={<Flex vertical className="ai-settings">
                                  <Flex justify="space-between">
                                    <Typography.Text strong>设置与管理</Typography.Text>
                                    <Button onClick={() => layout.close('settings')}>收起侧栏</Button>
                                  </Flex>
-                                 <Tabs className={`ainew-settings-tabs${tab === 'workspace' ? ' is-workspace' : ''}`}
+                                 <Tabs className={`ai-settings-tabs${tab === 'workspace' ? ' is-workspace' : ''}`}
                                        tabBarGutter={0}
                                        activeKey={tab} onChange={setTab} destroyOnHidden={false} items={[
                                    {
                                      key: 'workspace',
-                                     className: 'ainew-workspace-pane',
+                                     className: 'ai-workspace-pane',
                                      label: '',
                                      icon: <Tooltip title="工作空间"><HomeOutlined aria-label="工作空间"/></Tooltip>,
                                      forceRender: true,
@@ -152,7 +152,7 @@ function App() {
                                    },
                                  ]}/>
                                </Flex>}>
-            <Flex vertical className="ainew-main">
+            <Flex vertical className="ai-main">
               <BusinessChatPanel
                 key={workspace}
                 context={{

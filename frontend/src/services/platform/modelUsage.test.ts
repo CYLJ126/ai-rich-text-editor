@@ -7,8 +7,8 @@ import {
   readModelUsageOperation,
   saveModelChatHandoff,
   saveModelUsageOperation
-} from '@/features/ainew/modelUsageRecovery';
-import {storageKey} from '@/features/ainew/storage';
+} from '@/features/ai/modelUsageRecovery';
+import {storageKey} from '@/features/ai/storage';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 const scope = {tenantId: 'tenant', workspaceId: 'space'};

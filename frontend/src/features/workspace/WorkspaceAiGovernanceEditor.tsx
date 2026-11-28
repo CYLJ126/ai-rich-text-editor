@@ -17,7 +17,7 @@ import {
 } from '@/services/platform/ai';
 import {AiApiError} from '@/services/arte-ai';
 import type {WorkspaceScope} from '@/services/platform/workspace';
-import {type BrowserContext, readOperation, sameScope, saveOperation} from '@/features/ainew/storage';
+import {type BrowserContext, readOperation, sameScope, saveOperation} from '@/features/ai/storage';
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
 import {confirmedWorkspaceVersion, type WorkspaceVersionChange} from './workspaceVersionChange';
 

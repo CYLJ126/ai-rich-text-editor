@@ -10,7 +10,7 @@ import * as coordination from '@/features/workspace/useWorkspace';
 import * as api from '@/services/platform/workspace';
 import {getConfigurationCapabilities, listWorkspaceModelOptions, type ModelSelection} from '@/services/platform/ai';
 import {getEgressPolicy, updateEgressPolicy} from '@/services/platform/modelEgress';
-import {aiLocation, parseAiIntent} from '@/features/ainew/aiNavigation';
+import {aiLocation, parseAiIntent} from '@/features/ai/aiNavigation';
 
 vi.mock('@umijs/max', () => ({
   history: {
@@ -37,8 +37,8 @@ vi.mock('@/services/platform/modelEgress', async original => ({
   ...await original<typeof import('@/services/platform/modelEgress')>(),
   getEgressPolicy: vi.fn(), updateEgressPolicy: vi.fn(),
 }));
-vi.mock('@/features/ainew/ModelManager', async original => ({
-  ...await original<typeof import('@/features/ainew/ModelManager')>(),
+vi.mock('@/features/ai/ModelManager', async original => ({
+  ...await original<typeof import('@/features/ai/ModelManager')>(),
   default: ({context, executionScope, initialModel, scopeFilter, onConfigureWorkspace, onUnsafeChange}: EditorProps) =>
     <>{scopeFilter}<Editor name="模型草稿" onUnsafeChange={onUnsafeChange}/>
       <span>管理：{context?.scope.workspaceId}</span>
@@ -47,15 +47,15 @@ vi.mock('@/features/ainew/ModelManager', async original => ({
       {onConfigureWorkspace &&
         <button type="button" onClick={() => onConfigureWorkspace(exact)}>选择执行空间</button>}</>,
 }));
-vi.mock('@/features/ainew/ConnectionManager', () => ({
+vi.mock('@/features/ai/ConnectionManager', () => ({
   default: ({onUnsafeChange}: EditorProps) => <Editor name="连接草稿" onUnsafeChange={onUnsafeChange}/>,
 }));
-vi.mock('@/features/ainew/ModelPlanManager', () => ({
+vi.mock('@/features/ai/ModelPlanManager', () => ({
   default: ({onUnsafeChange, onOpenTemplate}: EditorProps & { onOpenTemplate?: () => void }) =>
     <>{onOpenTemplate && <button type="button" onClick={onOpenTemplate}>平台默认 AI 模板</button>}
       <Editor name="费率草稿" onUnsafeChange={onUnsafeChange}/></>,
 }));
-vi.mock('@/features/ainew/DefaultAiTemplateEditor', () => ({
+vi.mock('@/features/ai/DefaultAiTemplateEditor', () => ({
   default: ({onUnsafeChange}: EditorProps) => <Editor name="默认模板" onUnsafeChange={onUnsafeChange}/>,
 }));
 

@@ -6,7 +6,7 @@ import {registerWorkspaceGuard} from '@/features/workspace/useWorkspace';
 import type {WorkspaceView} from '@/services/platform/workspace';
 import ChatNewPage from './index';
 import messages from '@/locales/zh-CN/aiChat';
-import {readModelChatHandoff, saveModelChatHandoff} from '@/features/ainew/modelUsageRecovery';
+import {readModelChatHandoff, saveModelChatHandoff} from '@/features/ai/modelUsageRecovery';
 import ConfigurationBoundary, {useConfigurationNavigation} from '@/features/configuration/ConfigurationBoundary';
 import {getWorkspaceAi, type WorkspaceAiView} from '@/services/platform/ai';
 import {notifyAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
@@ -39,7 +39,7 @@ vi.mock('@/features/workspace/WorkspaceDetailForm', () => ({
     <button onClick={() => onUnsafeChange(false)}>放弃空间详情修改</button>
   </section>
 }));
-vi.mock('@/features/ainew/ModelManager', () => ({
+vi.mock('@/features/ai/ModelManager', () => ({
   default: ({onUpdated}: { onUpdated: (change: { kind: string; resourceId: string }) => void }) =>
     <section aria-label="个人管理测试入口">
       <button onClick={() => onUpdated({kind: 'publish', resourceId: 'personal'})}>确认个人发布</button>
@@ -337,10 +337,10 @@ it('keeps the current chat and results when lower preparation fails, and scrubs 
   fireEvent.click(screen.getAllByRole('button', {name: '打开会话并退出搜索：搜索中的会话'})[0]);
   await screen.findByText(/读取暂时失败/);
   expect(screen.getByLabelText('输入问题')).toHaveValue('保留当前会话草稿');
-  expect(document.querySelectorAll('.ainew-search-row')).toHaveLength(2);
+  expect(document.querySelectorAll('.ai-search-row')).toHaveLength(2);
   vi.mocked(api.getConversation).mockRejectedValueOnce(new api.AiApiError(404, {code: '205016'}));
   fireEvent.click(screen.getAllByRole('button', {name: '打开会话并退出搜索：搜索中的会话'})[0]);
-  await waitFor(() => expect(document.querySelectorAll('.ainew-search-row.is-unavailable')).toHaveLength(2));
+  await waitFor(() => expect(document.querySelectorAll('.ai-search-row.is-unavailable')).toHaveLength(2));
   expect(screen.queryByText('搜索中的会话')).not.toBeInTheDocument();
   expect(screen.getByLabelText('搜索会话')).toHaveValue('历史');
 });
@@ -370,9 +370,9 @@ it('disables top refresh during search, previews without requests, and exits inv
   const preview = screen.getByRole('button', {name: '预览命中内容：搜索中的会话'});
   fireEvent.focus(preview);
   fireEvent.click(preview);
-  await waitFor(() => expect(document.querySelector('.ainew-search-preview')).not.toBeNull());
+  await waitFor(() => expect(document.querySelector('.ai-search-preview')).not.toBeNull());
   fireEvent.keyDown(document, {key: 'Escape'});
-  await waitFor(() => expect(document.querySelector('.ainew-search-preview')).toBeNull());
+  await waitFor(() => expect(document.querySelector('.ai-search-preview')).toBeNull());
   expect(api.searchConversations).toHaveBeenCalledTimes(calls);
   const reads = vi.mocked(api.queryConversationWindow).mock.calls.length;
   fireEvent.change(input, {target: {value: '\u200b\u00a0'}});
@@ -472,7 +472,7 @@ it('registers a business view with one chat session and one shared configuration
   expect(screen.queryByRole('button', {name: '收起设置侧栏'})).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: '你好'}});
   await waitFor(() => expect(screen.getByRole('button', {name: '发送'})).toBeEnabled());
-  expect(document.querySelectorAll('.ainew-chat')).toHaveLength(1);
+  expect(document.querySelectorAll('.ai-chat')).toHaveLength(1);
   expect(document.querySelectorAll('form#ai-chat-config')).toHaveLength(1);
 });
 it('applies a selected catalog model immediately and allows sending without a second confirmation', async () => {
@@ -481,7 +481,7 @@ it('applies a selected catalog model immediately and allows sending without a se
   render(<ChatNewPage/>);
   await chooseConversation();
   fireEvent.click(screen.getByRole('tab', {name: '模型管理'}));
-  const card = (await screen.findByText('另一个模型')).closest('.ainew-model-card');
+  const card = (await screen.findByText('另一个模型')).closest('.ai-model-card');
   expect(card).not.toBeNull();
   fireEvent.click(within(card as HTMLElement).getByRole('button', {name: '用于此会话'}));
   await waitFor(() => expect(within(card as HTMLElement).getByRole('button', {name: '已应用 · 调整参数'})).toBeInTheDocument());
@@ -502,7 +502,7 @@ it('opens session settings and explains which budget is missing when model selec
   render(<ChatNewPage/>);
   await chooseConversation();
   fireEvent.click(screen.getByRole('tab', {name: '模型管理'}));
-  const card = (await screen.findByText('多预算模型')).closest('.ainew-model-card');
+  const card = (await screen.findByText('多预算模型')).closest('.ai-model-card');
   fireEvent.click(within(card as HTMLElement).getByRole('button', {name: '用于此会话'}));
   await screen.findByText('存在多个兼容预算，请在右侧栏“会话设置”中选择预算并应用配置。');
   expect(screen.getByRole('tab', {name: '会话设置'})).toHaveAttribute('aria-selected', 'true');

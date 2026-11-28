@@ -46,7 +46,7 @@ async function evaluate(expression) {
 
 const snapshot = () => evaluate(`(() => {
   const {layout, mounts, unmounts} = window.layoutBaseline;
-  const root = document.querySelector('.ainew-layout');
+  const root = document.querySelector('.ai-layout');
   return {width: root.getBoundingClientRect().width, mode: layout.mode, mounts, unmounts,
     panels: [...root.querySelectorAll('.ant-splitter-panel')].map(el => el.getBoundingClientRect().width),
     visible: layout.visible, notice: root.querySelector('[role=status]')?.textContent ?? null,
@@ -183,7 +183,7 @@ try {
   const screenshot = await command('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false});
   await writeFile(join(output, 'layout.png'), Buffer.from(screenshot.data, 'base64'));
   const sourceHashes = {};
-  for (const file of ['src/features/ainew/useChatLayout.ts', 'src/features/ainew/ChatWorkspaceLayout.tsx',
+  for (const file of ['src/features/ai/useChatLayout.ts', 'src/features/ai/ChatWorkspaceLayout.tsx',
     'tests/layout-baseline/browser.tsx', 'tests/layout-baseline/run.mjs']) {
     sourceHashes[file] = createHash('sha256').update(await readFile(resolve(frontend, file))).digest('hex');
   }

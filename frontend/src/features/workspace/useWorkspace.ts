@@ -10,9 +10,9 @@ import {
   STORAGE_WARNING,
   workspaceStorageKey,
   writeValue
-} from '@/features/ainew/storage';
+} from '@/features/ai/storage';
 
-export {workspaceStorageKey} from '@/features/ainew/storage';
+export {workspaceStorageKey} from '@/features/ai/storage';
 const key = z.string().min(1).max(256).refine(value => value.trim() === value && Array.from(value).every(character => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127));
 const pendingSchema = z.discriminatedUnion('kind', [
   z.object({kind: z.literal('initialize'), key, operationId: key.optional()}),

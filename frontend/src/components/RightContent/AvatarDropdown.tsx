@@ -5,7 +5,7 @@ import type {MenuProps} from 'antd';
 import {Spin} from 'antd';
 import React, {startTransition, useState} from 'react';
 import {logout} from '@/services/ant-design-pro/base';
-import {clearAccountSession} from '@/features/ainew/storage';
+import {clearAccountSession} from '@/features/ai/storage';
 import HeaderDropdown from '../HeaderDropdown';
 import ChangePasswordModal from "@/pages/account/settings/components/ChangePasswordModal";
 

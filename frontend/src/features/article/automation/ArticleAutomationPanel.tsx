@@ -1,8 +1,8 @@
 import ArticleTooltip from '@/components/Article/components/ArticleTooltip';
 import {Alert, Button, Drawer, Input, Select, Space, Tag} from 'antd';
 import {useEffect, useRef, useState} from 'react';
-import type {ChatTestConfig} from '@/features/ainew/config';
-import {readValue, removeValue, storageKey, writeValue,} from '@/features/ainew/storage';
+import type {ChatTestConfig} from '@/features/ai/config';
+import {readValue, removeValue, storageKey, writeValue,} from '@/features/ai/storage';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
 import {
   type ArticleReference,

@@ -10,8 +10,8 @@ export default {
   'menu.Environment.Tools': 'Tool Configuration',
   'menu.aiTool': 'AI Tools',
   'menu.AI.Tools': 'AI Tools',
-  'menu.ChatNew': 'AI Chat (New)',
-  'menu.AI.ChatNew': 'AI Chat (New)',
+  'menu.ChatNew': 'AI Chat',
+  'menu.AI.ChatNew': 'AI Chat',
   'menu.aiModels': 'Model Management',
   'menu.AI.Models': 'Model Management',
   'menu.HomePage': 'Home Page',
@@ -83,5 +83,4 @@ export default {
   'menu.Administration.RoleManagement': 'Role Management',
   'menu.Writing': 'Writing Management',
   'menu.Writing.BasicWriting': 'Basic Writing',
-  'menu.AI.Chat': 'AI Chat Test',
 };

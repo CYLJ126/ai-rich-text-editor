@@ -7,7 +7,7 @@ import {getTool, getToolBinding} from '@/services/arte-ai/tool';
 import {invokeTool, previewToolInvocation,} from '@/services/arte-ai/toolInvocation';
 import {getInvocationResult, getInvocationStatus} from '@/services/arte-ai';
 import {AiApiError} from '@/services/arte-ai/request';
-import {storageKey, writeValue} from '@/features/ainew/storage';
+import {storageKey, writeValue} from '@/features/ai/storage';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-ai/tool', async (original) => ({

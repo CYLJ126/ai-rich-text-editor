@@ -3,7 +3,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AiApiError} from '@/services/arte-ai/request';
 import {writeToolBinding} from '@/services/arte-ai/tool';
 import {useToolCommand} from './useToolCommand';
-import {storageKey} from '@/features/ainew/storage';
+import {storageKey} from '@/features/ai/storage';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/arte-ai/tool', async (original) => ({

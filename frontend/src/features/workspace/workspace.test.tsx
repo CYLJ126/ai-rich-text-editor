@@ -11,7 +11,7 @@ import {
   workspaceStorageKey
 } from './useWorkspace';
 import {AiApiError} from '@/services/arte-ai';
-import {writeValue} from '@/features/ainew/storage';
+import {writeValue} from '@/features/ai/storage';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 vi.mock('@/services/platform/workspace', async original => ({
@@ -270,7 +270,7 @@ it('restores an uncertain workspace command using the original request and key',
     key: 'original-key',
     request: {tenantId: 'tenant', name: 'original', description: 'description'}
   };
-  writeValue(`arte.ainew.workspaceOperation.v1.${encodeURIComponent(JSON.stringify([userId]))}`, original);
+  writeValue(`arte.ai.workspaceOperation.v1.${encodeURIComponent(JSON.stringify([userId]))}`, original);
   vi.mocked(api.createWorkspace).mockRejectedValue(new TypeError('network'));
   const hook = renderHook(() => useWorkspaceDirectory(userId));
   await act(async () => {

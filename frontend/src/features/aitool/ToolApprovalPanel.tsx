@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, Button, Card, Descriptions, Flex, Modal, Space, Typography} from 'antd';
-import type {BrowserContext} from '@/features/ainew/storage';
-import {readValue, removeValue, storageKey, writeValue} from '@/features/ainew/storage';
+import type {BrowserContext} from '@/features/ai/storage';
+import {readValue, removeValue, storageKey, writeValue} from '@/features/ai/storage';
 import {currentAiCredential} from '@/services/arte-ai/request';
 import {
   type ApprovalDecision,

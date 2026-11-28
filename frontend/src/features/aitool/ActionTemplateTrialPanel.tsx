@@ -1,8 +1,8 @@
 import {Alert, Button, Card, Checkbox, Flex, Input, Select, Typography} from 'antd';
 import {useEffect, useRef, useState} from 'react';
 import {z} from 'zod';
-import {modelOptionKey} from '@/features/ainew/config';
-import {readValue, storageKey, writeValue} from '@/features/ainew/storage';
+import {modelOptionKey} from '@/features/ai/config';
+import {readValue, storageKey, writeValue} from '@/features/ai/storage';
 import type {ActionConfiguration, ActionOverride, PersonalMessageTemplate, TemplateIssue} from '@/services/arte-ai/actionConfiguration';
 import {
   listTrialSamples, previewTemplateTrial, submitTemplateTrial, templateTrialReceipt, templateTrialResult,

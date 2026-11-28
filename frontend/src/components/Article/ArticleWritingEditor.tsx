@@ -39,9 +39,9 @@ import {type QuickSelectionTask, quickTaskLabels} from '@/features/article/ai/ar
 import {translationLanguage} from '@/features/article/ai/articleAiPreferences';
 import {type QuickAiEntry, useArticleQuickAi} from '@/features/article/ai/useArticleQuickAi';
 import ArticleAiPanel, {type CapturedRange} from '@/features/article/ai/ArticleAiPanel';
-import {type ChatTestConfig} from '@/features/ainew/config';
+import {type ChatTestConfig} from '@/features/ai/config';
 import {AiApiError, currentAiCredential} from '@/services/arte-ai/request';
-import {readValue, storageKey, writeValue} from '@/features/ainew/storage';
+import {readValue, storageKey, writeValue} from '@/features/ai/storage';
 import type {ArticleAiAdopted, ArticleAiBase} from '@/services/arte-article/ai';
 import {
   ArticleDiscussionDrawer,

@@ -1,4 +1,4 @@
-.ainew-page {
+.ai-page {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -9,7 +9,7 @@
   overflow: hidden;
 }
 
-.ainew-layout {
+.ai-layout {
   min-height: 0;
   flex: 1;
   overflow: hidden;
@@ -17,13 +17,13 @@
   position: relative;
 }
 
-.ainew-compact {
+.ai-compact {
   display: none;
   min-height: 0;
   flex: 1;
 }
 
-.ainew-sidebar {
+.ai-sidebar {
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -32,7 +32,7 @@
   overflow: auto;
 }
 
-.ainew-main {
+.ai-main {
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -40,7 +40,7 @@
   min-width: 0;
 }
 
-.ainew-conversations {
+.ai-conversations {
   list-style: none;
   padding: 0;
   margin: 0;
@@ -48,25 +48,25 @@
   flex: 1;
 }
 
-.ainew-conversations li {
+.ai-conversations li {
   padding: 8px 0;
   border-bottom: 1px solid var(--ant-color-border);
 }
 
-.ainew-conversations .ant-btn {
+.ai-conversations .ant-btn {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   justify-content: flex-start;
 }
 
-.ainew-conversation-row {
+.ai-conversation-row {
   font-size: 11px;
   color: var(--ant-color-text-secondary);
   justify-content: space-between;
 }
 
-.ainew-settings.ant-flex {
+.ai-settings.ant-flex {
   box-sizing: border-box;
   padding: 0 12px 0 12px;
   overflow: hidden;
@@ -74,67 +74,67 @@
   min-width: 0;
 }
 
-.ainew-settings > * {
+.ai-settings > * {
   flex-shrink: 0;
 }
 
 /* 工作空间内容独立滚动，保留 Tab 导航，不显示滚动条。 */
-.ainew-settings-tabs.is-workspace.ant-tabs {
+.ai-settings-tabs.is-workspace.ant-tabs {
   flex: 1 1 0;
   min-height: 0;
 }
 
-.ainew-settings-tabs.is-workspace > .ant-tabs-body-holder {
+.ai-settings-tabs.is-workspace > .ant-tabs-body-holder {
   overflow: hidden;
 }
 
-.ainew-settings-tabs.is-workspace > .ant-tabs-body-holder > .ant-tabs-body {
+.ai-settings-tabs.is-workspace > .ant-tabs-body-holder > .ant-tabs-body {
   height: 100%;
 }
 
-.ainew-settings-tabs .ainew-workspace-pane {
+.ai-settings-tabs .ai-workspace-pane {
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
 }
 
-.ainew-settings-tabs .ainew-workspace-pane::-webkit-scrollbar {
+.ai-settings-tabs .ai-workspace-pane::-webkit-scrollbar {
   display: none;
 }
 
-.ainew-configuration {
+.ai-configuration {
   min-width: 0;
 }
 
 /* 配置表单保持挂载；显式隐藏，避免 Flex 的 display 覆盖 hidden。 */
-.ainew-configuration.ant-flex[hidden] {
+.ai-configuration.ant-flex[hidden] {
   display: none;
 }
 
-.ainew-configuration > .ant-tag {
+.ai-configuration > .ant-tag {
   align-self: flex-start;
 }
 
-.ainew-info .ant-descriptions-item-content {
+.ai-info .ant-descriptions-item-content {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.ainew-info .ant-descriptions-item-label {
+.ai-info .ant-descriptions-item-label {
   white-space: nowrap;
 }
 
-.ainew-loading {
+.ai-loading {
   margin-bottom: 12px;
 }
 
-.ainew-main > .ant-alert,
-.ainew-conversation-header {
+.ai-main > .ant-alert,
+.ai-conversation-header {
   flex-shrink: 0;
 }
 
-.ainew-workspace {
+.ai-workspace {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -143,7 +143,7 @@
   background: var(--ant-color-bg-container);
 }
 
-.ainew-workspace-shell {
+.ai-workspace-shell {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -152,47 +152,47 @@
   gap: 8px;
 }
 
-.ainew-directory-header, .ainew-directory-tools {
+.ai-directory-header, .ai-directory-tools {
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
 }
 
-.ainew-region {
+.ai-region {
   height: 100%;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
-.ainew-region[hidden] {
+.ai-region[hidden] {
   display: none;
 }
 
-.ainew-region-side {
+.ai-region-side {
   display: flex;
   flex-direction: column;
 }
 
-.ainew-region-body {
+.ai-region-body {
   flex: 1;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
 }
 
-.ainew-return-chat {
+.ai-return-chat {
   flex: none;
   padding: 4px 8px;
   border-bottom: 1px solid var(--ant-color-border-secondary, var(--ant-color-border));
 }
 
-.ainew-splitter > .ant-splitter-panel {
+.ai-splitter > .ant-splitter-panel {
   overflow: hidden;
 }
 
-.ainew-edge-expand.ant-btn {
+.ai-edge-expand.ant-btn {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
@@ -206,40 +206,40 @@
   box-shadow: var(--ant-box-shadow-secondary, 0 4px 14px #0002);
 }
 
-.ainew-edge-expand.ant-btn.is-left {
+.ai-edge-expand.ant-btn.is-left {
   left: 0;
   border-left: 0;
   border-radius: 0 28px 28px 0;
 }
 
-.ainew-edge-expand.ant-btn.is-right {
+.ai-edge-expand.ant-btn.is-right {
   right: 0;
   border-right: 0;
   border-radius: 28px 0 0 28px;
 }
 
-.ainew-edge-expand.ant-btn:hover {
+.ai-edge-expand.ant-btn:hover {
   color: var(--ant-color-primary);
   background: var(--ant-color-fill-tertiary);
 }
 
-.ainew-edge-expand.ant-btn:focus-visible {
+.ai-edge-expand.ant-btn:focus-visible {
   outline: 2px solid var(--ant-color-primary);
   outline-offset: -3px;
 }
 
-.ainew-bootstrap,
-.ainew-bootstrap.ant-flex {
+.ai-bootstrap,
+.ai-bootstrap.ant-flex {
   min-height: 0;
   overflow: auto;
   padding: 12px;
 }
 
-.ainew-bootstrap.ant-flex > * {
+.ai-bootstrap.ant-flex > * {
   flex-shrink: 0;
 }
 
-.ainew-bootstrap-workspace.ant-flex {
+.ai-bootstrap-workspace.ant-flex {
   display: flex;
   max-width: 300px;
   margin-bottom: 12px;
@@ -270,7 +270,7 @@
   white-space: normal;
 }
 
-.ainew-width-notice {
+.ai-width-notice {
   position: absolute;
   inset: 0;
   margin: 0;
@@ -279,187 +279,187 @@
   z-index: 5;
 }
 
-.ainew-directory-header {
+.ai-directory-header {
   flex-wrap: wrap;
   gap: 0;
 }
 
-.ainew-directory-header > .ainew-workspace-picker {
+.ai-directory-header > .ai-workspace-picker {
   flex: 1 1 8rem;
 }
 
-.ainew-directory-tools {
+.ai-directory-tools {
   gap: 0;
   flex: none;
 }
 
-.ainew-directory-tools .ant-btn {
+.ai-directory-tools .ant-btn {
   width: 28px;
   padding-inline: 0;
   flex: 0 0 28px;
 }
 
-.ainew-directory-tools .ant-btn .anticon {
+.ai-directory-tools .ant-btn .anticon {
   opacity: 0.7;
   transition: opacity 0.15s;
 }
 
-.ainew-directory-tools .ant-btn:not(:disabled):hover .anticon,
-.ainew-directory-tools .ant-btn:focus-visible .anticon {
+.ai-directory-tools .ant-btn:not(:disabled):hover .anticon,
+.ai-directory-tools .ant-btn:focus-visible .anticon {
   opacity: 1;
 }
 
-.ainew-settings .ant-tabs-nav {
+.ai-settings .ant-tabs-nav {
   max-width: 100%;
 }
 
-.ainew-settings-tabs.ant-tabs {
+.ai-settings-tabs.ant-tabs {
   flex: 1 1 0;
   min-height: 0;
 }
 
-.ainew-settings-tabs > .ant-tabs-body-holder {
+.ai-settings-tabs > .ant-tabs-body-holder {
   overflow: hidden;
 }
 
-.ainew-settings-tabs > .ant-tabs-body-holder > .ant-tabs-body {
+.ai-settings-tabs > .ant-tabs-body-holder > .ant-tabs-body {
   height: 100%;
 }
 
 /* The page already tracks the viewport height; the active pane fills the
    remaining height below the tabs and owns its scrolling. */
-.ainew-settings-tabs .ainew-session-pane {
+.ai-settings-tabs .ai-session-pane {
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
 }
 
-.ainew-settings-tabs .ainew-session-pane::-webkit-scrollbar {
+.ai-settings-tabs .ai-session-pane::-webkit-scrollbar {
   display: none;
 }
 
-.ainew-session-pane .ant-btn,
-.ainew-session-pane input.ant-input,
-.ainew-session-pane .ant-input-number,
-.ainew-session-pane .ant-select-single {
+.ai-session-pane .ant-btn,
+.ai-session-pane input.ant-input,
+.ai-session-pane .ant-input-number,
+.ai-session-pane .ant-select-single {
   height: 26px;
 }
 
-.ainew-session-pane .ant-select-single .ant-select-selector {
+.ai-session-pane .ant-select-single .ant-select-selector {
   height: 26px !important;
 }
 
-.ainew-session-pane .ant-input-number-input {
+.ai-session-pane .ant-input-number-input {
   height: 24px;
 }
 
-.ainew-session-pane .ant-form-item {
+.ai-session-pane .ant-form-item {
   margin-bottom: 8px;
 }
 
-.ainew-session-pane .ant-form-item .ant-form-item-label {
+.ai-session-pane .ant-form-item .ant-form-item-label {
   padding-bottom: 4px;
 }
 
-.ainew-session-pane .ai-chat-configuration-actions {
+.ai-session-pane .ai-chat-configuration-actions {
   flex-wrap: nowrap;
   margin-block-end: 8px;
 }
 
-.ainew-session-pane .ai-chat-configuration-actions > .ant-btn {
+.ai-session-pane .ai-chat-configuration-actions > .ant-btn {
   flex: 1 1 0;
   min-width: 0;
   padding-inline: 4px;
 }
 
-.ainew-session-pane .ai-chat-configuration-form > .mb-3,
-.ainew-session-pane .ai-chat-configuration-form .ant-collapse-content .mb-3,
-.ainew-session-pane .ai-configuration-budget,
-.ainew-session-pane .ainew-info,
-.ainew-session-pane > .ant-btn,
-.ainew-session-pane > .ant-typography,
-.ainew-session-pane .ainew-configuration > .ant-tag,
-.ainew-session-pane .ainew-configuration > .ant-alert {
+.ai-session-pane .ai-chat-configuration-form > .mb-3,
+.ai-session-pane .ai-chat-configuration-form .ant-collapse-content .mb-3,
+.ai-session-pane .ai-configuration-budget,
+.ai-session-pane .ai-info,
+.ai-session-pane > .ant-btn,
+.ai-session-pane > .ant-typography,
+.ai-session-pane .ai-configuration > .ant-tag,
+.ai-session-pane .ai-configuration > .ant-alert {
   margin-bottom: 8px;
 }
 
-.ainew-session-pane .ai-chat-configuration-form > .ant-alert,
-.ainew-session-pane .ai-chat-configuration-form .ai-management-muted.ant-typography,
-.ainew-session-pane h2.ai-management-title.ant-typography {
+.ai-session-pane .ai-chat-configuration-form > .ant-alert,
+.ai-session-pane .ai-chat-configuration-form .ai-management-muted.ant-typography,
+.ai-session-pane h2.ai-management-title.ant-typography {
   margin-bottom: 8px;
 }
 
-.ainew-session-pane .ant-collapse > .ant-collapse-item > .ant-collapse-header {
+.ai-session-pane .ant-collapse > .ant-collapse-item > .ant-collapse-header {
   min-height: 26px;
   padding: 4px 8px;
   align-items: center;
 }
 
-.ainew-session-pane .ant-collapse .ant-collapse-content > .ant-collapse-content-box {
+.ai-session-pane .ant-collapse .ant-collapse-content > .ant-collapse-content-box {
   padding: 8px;
 }
 
-.ainew-settings-tabs .ainew-models-pane {
+.ai-settings-tabs .ai-models-pane {
   height: 100%;
   overflow-y: auto;
   scrollbar-width: none;
 }
 
-.ainew-settings-tabs .ainew-models-pane::-webkit-scrollbar {
+.ai-settings-tabs .ai-models-pane::-webkit-scrollbar {
   display: none;
 }
 
 /* 模型面板的横向滚动条使用 tiny 样式，竖向滚动仍可用但不显示滚动条。 */
-.ainew-models-pane :where(*)::-webkit-scrollbar:vertical,
-.ainew-models-popup :where(*)::-webkit-scrollbar:vertical {
+.ai-models-pane :where(*)::-webkit-scrollbar:vertical,
+.ai-models-popup :where(*)::-webkit-scrollbar:vertical {
   display: none;
   width: 0;
 }
 
-.ainew-models-popup .ant-select-dropdown-list-holder {
+.ai-models-popup .ant-select-dropdown-list-holder {
   scrollbar-width: none;
 }
 
-.ainew-models-popup .ant-select-dropdown-list-scrollbar-vertical {
+.ai-models-popup .ant-select-dropdown-list-scrollbar-vertical {
   display: none !important;
 }
 
-.ainew-models-popup .ant-select-dropdown-list-scrollbar-horizontal .ant-select-dropdown-list-scrollbar-thumb {
+.ai-models-popup .ant-select-dropdown-list-scrollbar-horizontal .ant-select-dropdown-list-scrollbar-thumb {
   background: var(--tiny-scrollbar-color) !important;
   border: 1px solid transparent;
   border-radius: 8px !important;
   background-clip: padding-box !important;
 }
 
-.ainew-models-pane > .ant-segmented {
+.ai-models-pane > .ant-segmented {
   margin-bottom: 8px;
 }
 
-.ainew-model-catalog:not([hidden]) {
+.ai-model-catalog:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.ainew-model-catalog > .ant-typography {
+.ai-model-catalog > .ant-typography {
   margin-bottom: 0;
 }
 
 /* 侧栏主标签等宽分配，图标尺寸与间距不影响内容区内的其他 Tabs。 */
-.ainew-settings-tabs > .ant-tabs-nav .ant-tabs-nav-list {
+.ai-settings-tabs > .ant-tabs-nav .ant-tabs-nav-list {
   flex: 1;
   width: 100%;
 }
 
-.ainew-settings-tabs > .ant-tabs-nav .ant-tabs-tab {
+.ai-settings-tabs > .ant-tabs-nav .ant-tabs-tab {
   flex: 1 1 0;
   min-width: 0;
   justify-content: center;
   padding: 8px 0;
 }
 
-.ainew-settings-tabs > .ant-tabs-nav .ant-tabs-tab-btn {
+.ai-settings-tabs > .ant-tabs-nav .ant-tabs-tab-btn {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -467,21 +467,21 @@
   line-height: 1;
 }
 
-.ainew-settings-tabs > .ant-tabs-nav .ant-tabs-tab-icon {
+.ai-settings-tabs > .ant-tabs-nav .ant-tabs-tab-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   margin-inline-end: 0;
 }
 
-.ainew-settings-tabs > .ant-tabs-nav .anticon {
+.ai-settings-tabs > .ant-tabs-nav .anticon {
   width: 16px;
   height: 16px;
   margin: 0;
   font-size: 16px;
 }
 
-.ainew-model-card.ant-card {
+.ai-model-card.ant-card {
   margin-bottom: 0;
   min-width: 0;
   border: 1px solid var(--ant-color-border);
@@ -489,39 +489,39 @@
   overflow-wrap: anywhere;
 }
 
-.ainew-model-card .ant-typography {
+.ai-model-card .ant-typography {
   margin: 0;
 }
 
-.ainew-settings .ant-typography {
+.ai-settings .ant-typography {
   font-family: inherit;
 }
 
-.ainew-access-instructions ol {
+.ai-access-instructions ol {
   margin: 0 0 12px;
   padding-inline-start: 24px;
   list-style: decimal;
 }
 
-.ainew-list-toggle {
+.ai-list-toggle {
   display: none;
 }
 
 @media (max-width: 1279px) {
-  .ainew-list-toggle {
+  .ai-list-toggle {
     display: inline-flex;
   }
 }
 
-.ainew-access-state {
+.ai-access-state {
   max-width: 680px;
   padding: 32px 24px;
 }
 
-.ainew-access-state .ant-result-icon {
+.ai-access-state .ant-result-icon {
   color: var(--ant-color-text-secondary);
 }
 
-.ainew-support-id {
+.ai-support-id {
   overflow-wrap: anywhere;
 }

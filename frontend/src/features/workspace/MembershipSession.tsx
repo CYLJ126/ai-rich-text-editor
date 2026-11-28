@@ -35,7 +35,7 @@ const Context = createContext<Session | null>(null);
 export const useMembershipSession = () => useContext(Context);
 
 export function MembershipSession({userId, children}: { userId: string; children: React.ReactNode }) {
-  const storage = `arte.ainew.membership.v1.${encodeURIComponent(JSON.stringify([userId]))}`;
+  const storage = `arte.ai.membership.v1.${encodeURIComponent(JSON.stringify([userId]))}`;
   const [restored] = useState(() => {
     try {
       const value = sessionStorage.getItem(storage);

@@ -3,9 +3,9 @@ import {Alert, Button, Flex, Spin, Typography} from 'antd';
 import {AiApiError} from '@/services/arte-ai';
 import {getWorkspaceAi} from '@/services/platform/ai';
 import type {WorkspaceScope} from '@/services/platform/workspace';
-import type {BrowserContext} from '@/features/ainew/storage';
+import type {BrowserContext} from '@/features/ai/storage';
 import {history} from '@umijs/max';
-import {aiLocation} from '@/features/ainew/aiNavigation';
+import {aiLocation} from '@/features/ai/aiNavigation';
 import '../aiManagement.css';
 
 /** 只读确认目标空间可访问，禁止页面读取自动创建配置或本人预算。 */
@@ -62,5 +62,5 @@ export default function WorkspaceAiPreparation({
                                     onClick={onOpenModels ?? (() => history.push(aiLocation('models', context.userId, {})))}>打开模型配置</Button>}/>
       : <Alert type="info" title={error}
                action={<Button onClick={() => setRevision(value => value + 1)}>重新检查</Button>}/>;
-  return <Flex vertical gap={12} className="ainew-bootstrap ai-preparation-panel">{status}{fallback}</Flex>;
+  return <Flex vertical gap={12} className="ai-bootstrap ai-preparation-panel">{status}{fallback}</Flex>;
 }

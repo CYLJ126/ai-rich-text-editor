@@ -3,7 +3,7 @@ import {history, useModel} from '@umijs/max';
 import {Alert, Button, Card, Descriptions, Flex, Input, Select, Tabs, Typography} from 'antd';
 import MasterDetailLayout from '@/components/MasterDetailLayout';
 import ViewportPage from '@/components/MasterDetailLayout/ViewportPage';
-import {useAiRoute} from '@/features/ainew/aiNavigation';
+import {useAiRoute} from '@/features/ai/aiNavigation';
 import {AiApiError} from '@/services/arte-ai/request';
 import ConfigurationBoundary, {useConfigurationNavigation} from '@/features/configuration/ConfigurationBoundary';
 import ConfigurationTarget from '@/features/configuration/ConfigurationTarget';

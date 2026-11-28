@@ -1,5 +1,5 @@
 import type {WorkspaceScope} from '@/services/platform/workspace';
-import {sameScope} from '@/features/ainew/storage';
+import {sameScope} from '@/features/ai/storage';
 
 const channel = 'arte-ai-configuration-changed';
 const key = 'arte.ai.configuration.revision';

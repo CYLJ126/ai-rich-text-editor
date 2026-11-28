@@ -1,7 +1,7 @@
 import {beforeEach, expect, it, vi} from 'vitest';
 import {request} from '@umijs/max';
 import * as api from './model';
-import {readModelCommand, saveModelCommand} from '@/features/ainew/modelManagementState';
+import {readModelCommand, saveModelCommand} from '@/features/ai/modelManagementState';
 
 vi.mock('@umijs/max', () => ({request: vi.fn()}));
 const scope = {tenantId: 'tenant', workspaceId: 'space'};

@@ -1,0 +1,545 @@
+import React, {useEffect, useRef, useState} from 'react';
+import {Alert, Button, Checkbox, Flex, Input, Modal, Popover, Select, Typography} from 'antd';
+import {DownOutlined, EllipsisOutlined, ExclamationCircleOutlined, UpOutlined} from '@ant-design/icons';
+import {
+  type ChatDefaultSettings,
+  type ChatPreview,
+  type ChatResultCandidate,
+  type ChatResultEvidence,
+  type HistoryMode,
+} from '@/services/arte-ai/chatCommands';
+import {type AssistantSummary, listUsableAssistants} from '@/services/arte-ai/assistant';
+import {listToolBindings, type ToolBinding} from '@/services/arte-ai/tool';
+import {currentAiCredential} from '@/services/arte-ai/request';
+import type {DefinitionRef} from '@/services/arte-ai';
+import type {ComposerMaterial, useChatComposerDraft} from './chatComposerDraft';
+import type {useChatCommands} from './useChatCommands';
+import type {BrowserContext} from './storage';
+import {ComposerChoiceLabel} from './ComposerChoiceLabel';
+
+export interface ChatPanelOptions {
+  /** The host's stable workspace identifier. Remount the panel on identity changes. */
+  workArea: string;
+  publicSend: boolean;
+  modelPlacement?: 'composer' | 'host';
+  scrollComposerActions?: boolean;
+  configurationPendingMessage?: string;
+  configurationUnavailableMessage?: string;
+  onConfigurationUnavailable?: () => void;
+  initialMaterials?: ComposerMaterial[];
+  renderMaterialPicker?: (controls: {
+    materials: ComposerMaterial[];
+    onChange: (materials: ComposerMaterial[]) => void;
+    disabled: boolean;
+    children: React.ReactNode;
+  }) => React.ReactNode;
+  resultActions?: {
+    canShow: (candidate: ChatResultCandidate) => boolean;
+    render: (evidence: ChatResultEvidence) => React.ReactNode;
+  };
+}
+
+const historyOptions: { value: HistoryMode; label: string }[] = [
+  {value: 'DEFAULT', label: '使用会话历史'},
+  {value: 'EXCLUDE_MANAGED', label: '排除含受管资料的历史'},
+  {value: 'NONE', label: '本轮不使用历史'},
+];
+
+export const referenceKey = (ref: Pick<DefinitionRef, 'id' | 'version'>) => JSON.stringify([ref.id, ref.version]);
+export const toolBindingReference = (item: ToolBinding): DefinitionRef<'binding'> => ({
+  type: 'binding',
+  id: item.bindingId,
+  version: 'r' + item.version
+});
+
+export function useChatSelectionDirectory(context: BrowserContext, enabled: boolean) {
+  const [open, setOpen] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [assistants, setAssistants] = useState<AssistantSummary[]>([]);
+  const [tools, setTools] = useState<ToolBinding[]>([]);
+  const [issue, setIssue] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!enabled || !open) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    const credential = currentAiCredential();
+    const current = () => !signal.aborted && credential === currentAiCredential();
+    setIssue('');
+    setLoading(true);
+    const load = async () => {
+      const types = await Promise.allSettled([
+        (async () => {
+          let cursor: string | null = null;
+          const results = new Map<string, AssistantSummary>();
+          do {
+            const page = await listUsableAssistants({scope: context.scope, cursor, limit: 50}, {signal});
+            if (!current()) return;
+            for (const item of page.items) results.set(referenceKey(item.chatProfile), item);
+            if (cursor && cursor === page.nextCursor) throw new Error('Invalid assistant cursor');
+            cursor = page.nextCursor;
+          } while (cursor);
+          setAssistants([...results.values()]);
+        })(),
+        (async () => {
+          let cursor: string | null = null;
+          const results = new Map<string, ToolBinding>();
+          do {
+            const {body: {data: page}} = await listToolBindings(context.scope, cursor, {signal});
+            if (!current()) return;
+            for (const item of page.records) if (item.enabled) results.set(referenceKey(toolBindingReference(item)), item);
+            if (cursor && cursor === page.nextCursor) throw new Error('Invalid tool cursor');
+            cursor = page.exhausted ? null : page.nextCursor;
+          } while (cursor);
+          setTools([...results.values()]);
+        })(),
+      ]);
+      if (current()) {
+        if (types.some(result => result.status === 'rejected')) setIssue('部分助手或工具目录读取失败，可重新读取或调整本轮选择。');
+        setLoading(false);
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [context.userId, context.scope.tenantId, context.scope.workspaceId, enabled, open, revision]);
+
+  return {
+    assistants, tools, loading, issue,
+    open: () => setOpen(true),
+    retry: () => setRevision(value => value + 1),
+    assistantName: (ref: DefinitionRef) => assistants.find(item => referenceKey(item.chatProfile) === referenceKey(ref))?.displayName ?? `${ref.id}@${ref.version}`,
+    toolName: (ref: DefinitionRef) => tools.find(item => referenceKey(toolBindingReference(item)) === referenceKey(ref))?.name ?? `${ref.id}@${ref.version}`,
+  };
+}
+
+export function ChatComposer({
+                               inputRef,
+                               value,
+                               onChange,
+                               blocked,
+                               busy,
+                               reason,
+                               onSend,
+                               beforeInput,
+                               statusItems = [],
+                               statusDetails,
+                               hasStatusDetails = false,
+                               statusAction,
+                               exampleAction,
+                               historyControl,
+                               controls,
+                               compactControls,
+                               compactPrimary,
+                               overflowActive,
+                               modelControl,
+                               modelActions,
+                               stop,
+                               recovery,
+                               scrollActions = false,
+                             }: {
+  inputRef: React.Ref<React.ComponentRef<typeof Input.TextArea>>;
+  value: string;
+  onChange: (value: string) => void;
+  blocked: boolean;
+  busy: boolean;
+  reason: string;
+  onSend: () => void;
+  beforeInput?: React.ReactNode;
+  statusItems?: string[];
+  statusDetails?: React.ReactNode;
+  hasStatusDetails?: boolean;
+  statusAction?: React.ReactNode;
+  exampleAction?: React.ReactNode;
+  historyControl?: React.ReactNode;
+  controls?: React.ReactNode;
+  compactControls?: React.ReactNode;
+  compactPrimary?: React.ReactNode;
+  overflowActive?: boolean;
+  modelControl?: React.ReactNode;
+  modelActions?: React.ReactNode;
+  stop?: React.ReactNode;
+  recovery?: React.ReactNode;
+  scrollActions?: boolean;
+}) {
+  const composing = useRef(false);
+  const container = useRef<HTMLDivElement>(null);
+  const textAreaContainer = useRef<HTMLDivElement>(null);
+  const statusContainer = useRef<HTMLDivElement>(null);
+  const expandButton = useRef<HTMLButtonElement>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const [compact, setCompact] = useState(scrollActions);
+  const [composerWidth, setComposerWidth] = useState<number>();
+  const [maxInputHeight, setMaxInputHeight] = useState<number>();
+  const [statusOpen, setStatusOpen] = useState(false);
+  const statusDetailsId = React.useId();
+  const composerId = React.useId();
+  useEffect(() => {
+    if (collapsed) expandButton.current?.focus();
+  }, [collapsed]);
+  useEffect(() => {
+    const node = container.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(entries => {
+      const width = entries[0].contentRect.width;
+      setComposerWidth(width);
+      setCompact(width < 700);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    const node = container.current;
+    const chat = node?.closest<HTMLElement>('.ai-chat');
+    const textArea = textAreaContainer.current;
+    if (!node || !chat || !textArea || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      if (!chat.clientHeight) return;
+      const styles = getComputedStyle(node);
+      const margins = (parseFloat(styles.marginTop) || 0) + (parseFloat(styles.marginBottom) || 0);
+      const otherHeight = node.offsetHeight - textArea.offsetHeight + margins;
+      setMaxInputHeight(Math.max(48, Math.floor(chat.clientHeight * 0.4 - otherHeight)));
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(chat);
+    observer.observe(node);
+    update();
+    return () => observer.disconnect();
+  }, []);
+  const messages = [...new Set([reason, ...statusItems].filter(Boolean))];
+  const tight = compact && composerWidth !== undefined && composerWidth < 520;
+  const hideExample = tight && composerWidth !== undefined && composerWidth < 280;
+  const expandable = messages.length > 1 || hasStatusDetails;
+  useEffect(() => {
+    if (!messages.length || !expandable) setStatusOpen(false);
+  }, [messages.length, expandable]);
+  useEffect(() => {
+    if (!statusOpen) return;
+    const closeOutside = (event: MouseEvent) => {
+      if (event.target instanceof Node && !statusContainer.current?.contains(event.target)) setStatusOpen(false);
+    };
+    document.addEventListener('click', closeOutside, true);
+    return () => document.removeEventListener('click', closeOutside, true);
+  }, [statusOpen]);
+  return <>
+    {collapsed && <div className="ai-composer-collapsed">
+      <Button ref={expandButton} shape="circle" className="ai-scroll-button ai-composer-expand"
+              aria-label="展开输入区"
+              title={messages.length ? `展开输入区 · ${messages[0]}` : '展开输入区'}
+              aria-description={messages.length ? `有待查看的提示：${messages[0]}` : undefined}
+              aria-expanded={false} aria-controls={composerId} icon={<UpOutlined style={{fontSize: 14}}/>}
+              onClick={() => {
+                setCollapsed(false);
+                requestAnimationFrame(() => textAreaContainer.current?.querySelector('textarea')?.focus());
+              }}/>
+      {messages.length > 0 && <span className="ai-composer-collapsed-indicator" aria-hidden="true"/>}
+      {stop && <div className="ai-composer-collapsed-stop">{stop}</div>}
+    </div>}
+    <Flex ref={container} id={composerId} hidden={collapsed} vertical gap={8} className="ai-composer">
+    {messages.length > 0 && <div ref={statusContainer} className="ai-composer-status" onKeyDown={event => {
+      if (event.key === 'Escape') setStatusOpen(false);
+    }}>
+      <div className="ai-composer-status-summary" role="status">
+        <ExclamationCircleOutlined aria-hidden/>
+        <span className="ai-composer-status-text" title={messages[0]}>{messages[0]}</span>
+        {statusAction}
+        {expandable && <Button type="link" size="small"
+                               aria-expanded={statusOpen} aria-controls={statusDetailsId}
+                               onClick={() => setStatusOpen(value => !value)}>{messages.length > 1 ? `还有 ${messages.length - 1} 项` : '查看详情'}</Button>}
+      </div>
+      <div id={statusDetailsId} className="ai-composer-status-details tiny-scrollbar" hidden={!statusOpen}>
+        {statusOpen && <Typography.Paragraph>{messages[0]}</Typography.Paragraph>}
+        {messages.slice(1).map(message => <Typography.Paragraph key={message}>{message}</Typography.Paragraph>)}
+        {statusDetails}
+      </div>
+    </div>}
+    {beforeInput}
+    <div ref={textAreaContainer} className="ai-composer-text">
+    <Input.TextArea ref={inputRef} aria-label="输入问题" placeholder="输入问题，Enter 发送，Shift+Enter 换行"
+                    className="ai-composer-input tiny-scrollbar" autoSize={{minRows: 2}}
+                    style={{maxHeight: maxInputHeight}} maxLength={1_000_000}
+                    value={value} onChange={event => {
+      setStatusOpen(false);
+      onChange(event.target.value);
+    }}
+                    onCompositionStart={() => {
+                      composing.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composing.current = false;
+                    }}
+                    onKeyDown={event => {
+                      if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || composing.current || event.keyCode === 229) return;
+                      event.preventDefault();
+                      if (!blocked && value.trim()) onSend();
+                    }}/>
+      {scrollActions && <div className="ai-composer-enter">{stop || recovery ||
+        <Button type="text" aria-label="发送" title="Enter 发送，Shift + Enter 换行" loading={busy}
+                disabled={blocked || !value.trim()} onClick={onSend}>Enter ↵</Button>}</div>}
+    </div>
+    <Flex align="center" gap={8} className="ai-compose-actions">
+      <Button type="text" className="ai-composer-collapse" aria-label="收起输入区" title="收起输入区"
+              aria-expanded aria-controls={composerId} icon={<DownOutlined/>} onClick={() => {
+        setStatusOpen(false);
+        setCollapsed(true);
+      }}/>
+      {!hideExample && exampleAction}
+      {historyControl}
+      {compact ? <>
+        {!tight && <div className="ai-compact-primary">{compactPrimary}</div>}
+        {!tight && <div className="ai-compact-model">{modelControl}</div>}
+        <Popover trigger="click" placement="topLeft" content={<Flex vertical gap={8}
+                                                                    className="ai-compose-overflow">{hideExample && exampleAction}{tight && <>{compactPrimary}{modelControl}</>}{compactControls ?? controls}{modelActions}</Flex>}>
+          <Button aria-label={overflowActive ? '更多配置，有已启用的配置' : '更多配置'} shape="circle" size="small"
+                  color="default" variant="outlined"
+                  className={`ai-composer-control${overflowActive ? ' ai-overflow-active' : ''}`}
+                  icon={<EllipsisOutlined/>}/>
+        </Popover></> : <div className="ai-compose-controls">{controls}{modelControl}{modelActions}</div>}
+      {!scrollActions && <div className="ai-compose-send">{stop || recovery ||
+        <Button aria-label="发送" type="primary" shape="circle"
+                icon={<svg className="ai-send-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="currentColor" d="M3 3.6 21 12 3 20.4l2.3-7 9.1-1.4-9.1-1.4L3 3.6Z"/>
+                </svg>} loading={busy}
+                disabled={blocked || !value.trim()} onClick={onSend}/>}</div>}
+    </Flex>
+    </Flex></>;
+}
+
+export function TurnSelectors({state, defaults, disabled, directory, onToolsSettings, part = 'all'}: {
+  state: ReturnType<typeof useChatComposerDraft>;
+  defaults: ChatDefaultSettings | undefined;
+  disabled: boolean;
+  directory: ReturnType<typeof useChatSelectionDirectory>;
+  onToolsSettings: () => void;
+  part?: 'all' | 'assistant' | 'tools';
+}) {
+  const {draft, patch} = state;
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const assistantRefs = draft.assistant.mode === 'INHERIT' ? [defaults?.assistant].filter(ref => ref != null) : draft.assistant.values;
+  const toolRefs = draft.tools.mode === 'INHERIT' ? defaults?.tools ?? [] : draft.tools.values;
+  const assistants = [...new Map([...draft.assistant.values, ...directory.assistants.map(item => item.chatProfile)]
+    .map(ref => [referenceKey(ref), ref])).values()];
+  const tools = [...new Map([...toolRefs, ...draft.tools.values, ...directory.tools.map(toolBindingReference)]
+    .map(ref => [referenceKey(ref), ref])).values()];
+  const assistantValue = draft.assistant.mode === 'INHERIT' ? 'mode:inherit' : draft.assistant.mode === 'NONE' ? 'mode:none' :
+    draft.assistant.values[0] ? `ref:${referenceKey(draft.assistant.values[0])}` : undefined;
+  const assistantLabel = draft.assistant.mode === 'INHERIT' ? '助手 · 沿用' : draft.assistant.mode === 'NONE' ? '助手 · 不使用' :
+    `助手 · ${draft.assistant.values[0] ? directory.assistantName(draft.assistant.values[0]) : '请选择'}`;
+  const toolLabel = draft.tools.mode === 'INHERIT' ? '工具 · 沿用' : draft.tools.mode === 'NONE' ? '工具 · 不使用' :
+    `工具 · ${toolRefs.map(directory.toolName).join('、') || '请选择'}`;
+  const toolActive = draft.tools.mode !== 'NONE' && toolRefs.length > 0;
+
+  function chooseTool(ref: DefinitionRef<'binding'>, checked: boolean) {
+    const values = checked ? [...toolRefs.filter(item => referenceKey(item) !== referenceKey(ref)), ref]
+      : toolRefs.filter(item => referenceKey(item) !== referenceKey(ref));
+    patch({tools: values.length ? {mode: 'OVERRIDE', values} : {mode: 'NONE', values: []}, toolSettings: undefined});
+  }
+  return <>
+    {part !== 'tools' && <Select
+      className={`ai-composer-select${draft.assistant.mode !== 'NONE' && assistantRefs.length ? ' ai-composer-choice' : ' ai-composer-empty'}`}
+      size="small" variant="outlined" suffixIcon={null} aria-label="助手使用方式" placeholder="助手 · 请选择"
+      value={assistantValue}
+      loading={directory.loading} disabled={disabled} popupMatchSelectWidth={false}
+      options={[
+        {
+          label: '会话配置',
+          options: [{value: 'mode:inherit', label: '沿用会话配置'}, {value: 'mode:none', label: '不使用助手'}]
+        },
+        {
+          label: '选择助手',
+          options: assistants.map(ref => ({value: `ref:${referenceKey(ref)}`, label: directory.assistantName(ref)}))
+        },
+      ]}
+      labelRender={() => <ComposerChoiceLabel icon="RobotOutlined"
+                                              title={draft.assistant.mode === 'INHERIT' && assistantRefs.length ? `沿用 · ${directory.assistantName(assistantRefs[0])}` : assistantLabel}>{assistantLabel}</ComposerChoiceLabel>}
+      popupRender={menu => <>{menu}{directory.issue &&
+        <Button size="small" onClick={directory.retry}>重读助手及工具目录</Button>}</>}
+      onOpenChange={open => {
+        if (open) directory.open();
+      }}
+      onChange={value => {
+        if (value === 'mode:inherit' || value === 'mode:none') {
+          patch({assistant: {mode: value === 'mode:inherit' ? 'INHERIT' : 'NONE', values: []}});
+        } else {
+          const ref = assistants.find(item => `ref:${referenceKey(item)}` === value);
+          if (ref) patch({assistant: {mode: 'OVERRIDE', values: [ref]}});
+        }
+      }}/>}
+    {part !== 'assistant' && <Popover open={toolsOpen && !disabled} trigger="click" placement="topLeft"
+                                      onOpenChange={open => {
+                                        setToolsOpen(open);
+                                        if (open) directory.open();
+                                      }} content={<Flex vertical gap={8} role="dialog" aria-label="工具选择"
+                                                        className="ai-tool-picker">
+      <Button size="small" type={draft.tools.mode === 'INHERIT' ? 'primary' : 'text'}
+              onClick={() => {
+                patch({tools: {mode: 'INHERIT', values: []}, toolSettings: undefined});
+                setToolsOpen(false);
+              }}>沿用会话配置</Button>
+      <Button size="small" type={draft.tools.mode === 'NONE' ? 'primary' : 'text'}
+              onClick={() => {
+                patch({tools: {mode: 'NONE', values: []}, toolSettings: undefined});
+                setToolsOpen(false);
+              }}>不使用工具</Button>
+      <Typography.Text type="secondary">选择工具（可多选）</Typography.Text>
+      {directory.loading && <Typography.Text type="secondary" role="status">正在读取工具…</Typography.Text>}
+      {!directory.loading && !tools.length && <Typography.Text type="secondary">暂无可用工具</Typography.Text>}
+      <Flex vertical gap={6} className="ai-tool-picker-list tiny-scrollbar">
+        {tools.map(ref => <Checkbox key={referenceKey(ref)}
+                                    checked={toolRefs.some(item => referenceKey(item) === referenceKey(ref))}
+                                    onChange={event => chooseTool(ref, event.target.checked)}>{directory.toolName(ref)}</Checkbox>)}
+      </Flex>
+      {directory.issue && <Button size="small" onClick={directory.retry}>重读助手及工具目录</Button>}
+      {toolRefs.length > 0 && <Button size="small" onClick={() => {
+        setToolsOpen(false);
+        onToolsSettings();
+      }}>工具费用与限制</Button>}
+    </Flex>}>
+      <Button size="small" color="default" variant="outlined" disabled={disabled} aria-label="工具使用方式"
+              aria-description={toolLabel} aria-haspopup="dialog" aria-expanded={toolsOpen && !disabled}
+              className={`ai-composer-control ai-tool-selector${toolActive ? ' ai-tool-selector-active' : ''}`}
+              title={draft.tools.mode === 'INHERIT' && toolRefs.length ? `沿用 · ${toolRefs.map(directory.toolName).join('、')}` : toolLabel}>
+        <ComposerChoiceLabel icon="ToolOutlined">{toolLabel}</ComposerChoiceLabel>
+      </Button>
+    </Popover>}
+  </>;
+}
+
+export function ChatMaterials({state, picker, disabled}: {
+  state: ReturnType<typeof useChatComposerDraft>;
+  picker: ChatPanelOptions['renderMaterialPicker'];
+  disabled: boolean;
+}) {
+  const {draft, patch} = state;
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [capacity, setCapacity] = useState(1);
+  useEffect(() => {
+    if (!rowRef.current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setCapacity(entry.contentRect.width < 500 ? 1 : Math.max(0, Math.floor((entry.contentRect.width - 80) / 180))));
+    observer.observe(rowRef.current);
+    return () => observer.disconnect();
+  }, []);
+  const materialButton = (material: ComposerMaterial, index: number) => <Button key={JSON.stringify(material.selection)}
+                                                                                size="small"
+                                                                                className="ai-material-chip"
+                                                                                disabled={disabled}
+                                                                                title={`${material.label} · ${material.selection.version}`}
+                                                                                aria-label={`移除资料：${material.label}`}
+                                                                                onClick={() => patch({materials: draft.materials.filter((_, i) => i !== index)})}>{material.label} ×</Button>;
+  const controls = <>
+    {draft.materials.slice(0, capacity).map(materialButton)}
+    {draft.materials.length > capacity &&
+      <Popover trigger="click" content={<Flex vertical gap={6}>{draft.materials.map(materialButton)}</Flex>}>
+        <Button className="ai-material-overflow" size="small">+{draft.materials.length - capacity} 项</Button>
+      </Popover>}
+    {draft.rewriteSource &&
+      <Button className="ai-material-overflow" size="small" disabled={disabled} onClick={() => patch({
+      rewriteSource: undefined,
+      historyMode: 'DEFAULT',
+      tools: {mode: 'INHERIT', values: []},
+      assistant: {mode: 'INHERIT', values: []},
+    })}>移除历史回答来源</Button>}
+  </>;
+  const hasMaterials = draft.materials.length > 0 || !!draft.rewriteSource;
+  if (!hasMaterials && !picker) return null;
+  return <div ref={rowRef} className={`ai-materials${hasMaterials ? '' : ' is-empty'}`}>{picker ? picker({
+    materials: draft.materials,
+    onChange: materials => patch({materials, rewriteSource: undefined}),
+    disabled,
+    children: controls,
+  }) : controls}</div>;
+}
+
+export function ChatHistorySelector({state, disabled}: {
+  state: ReturnType<typeof useChatComposerDraft>;
+  disabled: boolean;
+}) {
+  const {draft, patch} = state;
+  const nonDefault = draft.historyMode !== 'DEFAULT';
+  const label = draft.historyMode === 'DEFAULT' ? '使用会话历史' :
+    draft.historyMode === 'NONE' ? '不使用历史' : '排除受管资料历史';
+  const fullLabel = historyOptions.find(option => option.value === draft.historyMode)?.label ?? label;
+  return <div className={`ai-history-control${nonDefault ? ' is-nondefault' : ''}`}>
+    <Select className={`ai-composer-select${nonDefault ? ' ai-history-modified' : ''}`} size="small"
+            variant="outlined" suffixIcon={null} aria-label="历史资料使用方式" aria-description={fullLabel}
+            value={draft.historyMode} options={historyOptions} popupMatchSelectWidth={220}
+            labelRender={() => <ComposerChoiceLabel icon="ClockCircleOutlined"
+                                                    title={fullLabel}>{label}</ComposerChoiceLabel>}
+            disabled={disabled || !!draft.rewriteSource} onChange={historyMode => patch({historyMode})}/>
+  </div>;
+}
+
+export function ChatCommandFeedback({
+                                      command,
+                                      writable,
+                                      eligibleToContinue,
+                                      correction
+                                    }: {
+  command: ReturnType<typeof useChatCommands>;
+  writable: boolean;
+  eligibleToContinue: boolean;
+  correction?: React.ReactNode;
+}) {
+  const {pending, unregistered, storageError, lastReceipt, problem} = command;
+  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  return <>
+    {storageError && <Alert type="warning" title="原发送记录无法安全读写。请检查浏览器存储。"
+                            action={<Button onClick={command.retryStorage}>重新检查</Button>}/>}
+    {problem && <Alert type="warning" title={problem} description={correction}
+                       action={!command.ready && <Button onClick={() => void command.reload()}>重试</Button>}/>}
+    {lastReceipt?.state === 'NOT_ACCEPTED' && <Alert type="info" title="已确认原消息未受理，草稿仍可编辑。"
+                                                     description={lastReceipt.reason === 'WITHDRAWN' ? '已撤回。' : lastReceipt.reason === 'AI_DEADLINE_EXCEEDED' ? '原请求已过期。' : lastReceipt.reason}/>}
+    {(pending || unregistered) && !command.busy && <Flex align="center" wrap gap={8} role="status">
+      <Typography.Text
+        type="secondary">{pending ? '原发送尚未完成，可继续或撤回。' : '原发送状态尚未确认，请核对或继续。'}</Typography.Text>
+      <Button size="small" disabled={!writable || !eligibleToContinue}
+              onClick={() => void command.recover('continue')}>继续原发送</Button>
+      {pending &&
+        <Button size="small" disabled={!writable} onClick={() => setConfirmWithdraw(true)}>撤回原发送</Button>}
+    </Flex>}
+    <Modal title="撤回待确认的发送？" open={confirmWithdraw && !!pending} okText="撤回原发送" cancelText="返回"
+           onCancel={() => setConfirmWithdraw(false)} onOk={() => {
+      setConfirmWithdraw(false);
+      void command.recover('withdraw');
+    }}>
+      如果原消息此时已受理，将显示原执行并保留观察入口。
+    </Modal>
+  </>;
+}
+
+export function ChatPreflightDetails({effective, directory}: {
+  effective: ChatPreview;
+  directory: ReturnType<typeof useChatSelectionDirectory>;
+}) {
+  const fees = (plan: ChatPreview) => plan.fees.map(fee => `${fee.amount} ${fee.currency}`).join('、') || '无';
+  return <>
+    <div>
+      <div>预检 · 费用上限 {fees(effective)}</div>
+      <div>助手 {effective.effective.assistant ? directory.assistantName(effective.effective.assistant) : '无'}</div>
+      <div>工具 {effective.effective.tools.map(directory.toolName).join('、') || '无'}</div>
+      <div>账户 {effective.accountRefs.join('、')}</div>
+      <div>选入 {effective.historyTurnIds.length} 轮历史 ·
+        输入 {effective.inputTokens}/{effective.maxInputTokens} tokens ·
+        输出上限 {effective.maxOutputTokens} tokens
+      </div>
+      {!!effective.materials?.excludedHistory &&
+        <div>略过 {effective.materials.excludedHistory} 轮含受管资料的历史。</div>}
+      {effective.materials?.historyEvidenceIncomplete &&
+        <Alert type="warning" title="部分历史的资料证据不完整"/>}
+      {effective.materials?.coverage.map(item => <details key={JSON.stringify(item.reference)}>
+        <summary>{item.reference.resourceId}
+          {' · '}{item.reference.version} · 选入 {item.includedCharacters} 字符
+          {item.omittedCharacters > 0 && ` · 省略 ${item.omittedCharacters} 字符`}</summary>
+        {item.previewText && <Typography.Paragraph>{item.previewText}</Typography.Paragraph>}
+      </details>)}
+      {!!effective.materials?.included.length && <details>
+        <summary>实际引用 · {effective.materials.included.length} 项</summary>
+        {effective.materials.included.map(source => <div key={source.citationId}>
+          {source.resource.resourceId} · {source.resource.version}{source.resource.rangeRef && ` · ${source.resource.rangeRef}`}
+        </div>)}
+      </details>}
+      {!!effective.materials?.truncations.length && <Alert type="warning" title="部分资料被裁剪"
+                                                           description={effective.materials.truncations.map(item => `${item.selectionId} · 省略 ${item.omittedCharacters} 字符`).join('、')}/>}
+    </div>
+  </>;
+}
