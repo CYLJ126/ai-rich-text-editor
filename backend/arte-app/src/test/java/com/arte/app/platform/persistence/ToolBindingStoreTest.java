@@ -1,4 +1,4 @@
-package com.arte.ai.tool.binding;
+package com.arte.app.platform.persistence;
 
 import com.arte.ai.application.tool.binding.ToolBindingService;
 import com.arte.ai.application.tool.discovery.StaticToolDiscovery;
@@ -7,9 +7,13 @@ import com.arte.ai.application.tool.release.StaticToolPublicationValidator;
 import com.arte.ai.application.tool.release.ToolReleaseService;
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ai.persistence.mybatis.MybatisToolBindingStore;
-import com.arte.ai.persistence.mybatis.MybatisToolCatalogStore;
-import com.arte.ai.persistence.mybatis.MybatisToolReleaseStore;
+import com.arte.ai.config.AiProperties;
+import com.arte.app.platform.ai.R2dbcToolBindingCurrentReader;
+import com.arte.app.platform.ai.R2dbcToolBindingStore;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryMetadata;
+import com.arte.app.platform.ai.R2dbcToolCatalogStore;
+import com.arte.app.platform.ai.R2dbcToolReleaseStore;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.ai.pojo.tool.*;
@@ -28,15 +32,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 import java.net.URI;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Connection;
 import java.time.*;
 import java.util.*;
@@ -50,7 +51,7 @@ import static com.arte.ai.tool.discovery.LocalToolFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 真实隔离 MyBatis/H2 事务：不连接开发库，不调用工具。
+ * 真实隔离 R2DBC/H2 事务：不连接开发库，不调用工具。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/18 10:41
@@ -81,9 +82,10 @@ public class ToolBindingStoreTest {
     private JdbcTemplate jdbc;
     private Connection ddl;
     private Scheduler scheduler;
-    private MybatisToolCatalogStore catalog;
-    private MybatisToolReleaseStore releases;
-    private MybatisToolBindingStore first, second;
+    private AiR2dbcTestDatabase database;
+    private R2dbcToolCatalogStore catalog;
+    private R2dbcToolReleaseStore releases;
+    private R2dbcToolBindingStore first, second;
 
     @BeforeEach
     public void setup() throws Exception {
@@ -97,8 +99,9 @@ public class ToolBindingStoreTest {
         jdbc.execute("DROP TABLE arte_ai_tool_binding");
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-tool-binding-migration.sql")).populate(ddl);
         scheduler = Schedulers.newBoundedElastic(6, 64, "tool-binding-test");
-        catalog = new MybatisToolCatalogStore(ds, codec, scheduler, clock);
-        releases = new MybatisToolReleaseStore(ds, codec, scheduler, clock);
+        database = AiR2dbcTestDatabase.connect(ds);
+        catalog = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, clock);
+        releases = new R2dbcToolReleaseStore(database.client(), database.transactions(), catalog, codec, clock);
         first = store(limits);
         second = store(limits);
     }
@@ -111,20 +114,25 @@ public class ToolBindingStoreTest {
     }
 
     @Test
-    public void constructsWithoutSqlAndRequiresOnePhysicalDataSource() {
-        var forbidden = new DelegatingDataSource(ds) {
-            public Connection getConnection() {
+    public void constructsWithoutOpeningConnection() {
+        var forbidden = new ConnectionFactory() {
+            @Override
+            public Mono<io.r2dbc.spi.Connection> create() {
                 throw new AssertionError("No startup SQL");
             }
 
-            public Connection getConnection(String a, String b) {
-                return getConnection();
+            @Override
+            public ConnectionFactoryMetadata getMetadata() {
+                return database.client().getConnectionFactory().getMetadata();
             }
         };
-        var c = new MybatisToolCatalogStore(forbidden, codec, scheduler, clock);
-        var r = new MybatisToolReleaseStore(forbidden, codec, scheduler, clock);
-        assertNotNull(new MybatisToolBindingStore(forbidden, codec, scheduler, clock, limits, c, r));
-        assertThrows(IllegalArgumentException.class, () -> new MybatisToolBindingStore(forbidden, codec, scheduler, clock, limits, catalog, releases));
+        var guarded = AiR2dbcTestDatabase.connect(forbidden);
+        var guardedCatalog = new R2dbcToolCatalogStore(guarded.client(), guarded.transactions(), codec, clock);
+        var guardedReleases = new R2dbcToolReleaseStore(guarded.client(), guarded.transactions(), guardedCatalog, codec, clock);
+        var current = new R2dbcToolBindingCurrentReader(guarded.client(), guarded.transactions(), codec, guardedCatalog,
+                guardedReleases, clock, properties(limits), scheduler);
+        assertNotNull(new R2dbcToolBindingStore(guarded.client(), guarded.transactions(), codec, current,
+                guardedCatalog, guardedReleases, clock));
         assertEquals(0, count("binding"));
     }
 
@@ -528,8 +536,8 @@ public class ToolBindingStoreTest {
         roundTrip(plan, ToolBindingResolution.class);
         assertEquals(plan.definition(), plan.resolvedBinding().definition());
         assertNull(plan.resolvedBinding().rate());
-        assertThrows(IllegalArgumentException.class, () -> first.fixed(owner, one.revision()));
-        assertThrows(IllegalArgumentException.class, () -> first.revision(owner, plan.definition()));
+        assertThrows(IllegalArgumentException.class, () -> first.fixed(owner, one.revision()).block(WAIT));
+        assertThrows(IllegalArgumentException.class, () -> first.revision(owner, plan.definition()).block(WAIT));
     }
 
     @Test
@@ -613,13 +621,21 @@ public class ToolBindingStoreTest {
 
     @Test
     public void baselineAndIncrementalBindingDdlAreIdentical() throws Exception {
-        var baseline = Files.readString(Path.of("scripts/arte-ai-ddl-mysql.sql"));
-        var incremental = Files.readString(Path.of("scripts/arte-ai-tool-binding-migration.sql"));
+        var baseline = new ClassPathResource("arte-ai-ddl-mysql.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        var incremental = new ClassPathResource("arte-ai-tool-binding-migration.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         assertEquals(incremental.substring(incremental.indexOf("create table ")).trim(), baseline.substring(baseline.indexOf("create table arte_ai_tool_binding\n"), baseline.indexOf("-- AI TOOL S1-08")).trim());
     }
 
-    private MybatisToolBindingStore store(ToolExecutionPolicy policy) {
-        return new MybatisToolBindingStore(ds, codec, scheduler, clock, policy, catalog, releases);
+    private R2dbcToolBindingStore store(ToolExecutionPolicy policy) {
+        var reader = new R2dbcToolBindingCurrentReader(database.client(), database.transactions(), codec, catalog,
+                releases, clock, properties(policy), scheduler);
+        return new R2dbcToolBindingStore(database.client(), database.transactions(), codec, reader, catalog, releases, clock);
+    }
+
+    private static AiProperties properties(ToolExecutionPolicy policy) {
+        var limits = new AiProperties.Limits(Math.toIntExact(policy.maxInputBytes()), 4096, policy.maxOutputBytes(),
+                policy.timeout(), Duration.ofHours(1));
+        return new AiProperties(true, "appDataSource", "release", null, limits);
     }
 
     private record Node(StaticToolRegistry registry, StaticToolDiscovery discovery, ToolReleaseService release,

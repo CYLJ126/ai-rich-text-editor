@@ -8,13 +8,13 @@ import com.arte.ai.application.tool.release.StaticToolPublicationValidator;
 import com.arte.ai.application.tool.release.ToolReleaseService;
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ai.persistence.mybatis.MybatisToolBindingStore;
-import com.arte.ai.persistence.mybatis.MybatisToolCatalogStore;
+import com.arte.ai.config.AiProperties;
+import com.arte.app.platform.ai.R2dbcToolBindingCurrentReader;
+import com.arte.app.platform.ai.R2dbcToolBindingStore;
 import com.arte.app.platform.ai.R2dbcToolCatalogStore;
 import com.arte.app.platform.ai.R2dbcToolDiscoveryManagementStore;
 import com.arte.app.platform.ai.R2dbcToolReleaseStore;
 import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
-import com.arte.ai.persistence.mybatis.MybatisToolReleaseStore;
 import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.ai.pojo.tool.ToolExecutionPolicy;
 import com.arte.ai.pojo.tool.ToolRelease;
@@ -89,7 +89,7 @@ public class ToolManagementHttpTest {
     private R2dbcToolCatalogStore catalog;
     private AiR2dbcTestDatabase database;
     private R2dbcToolReleaseStore releases;
-    private MybatisToolBindingStore bindings;
+    private R2dbcToolBindingStore bindings;
     private R2dbcToolDiscoveryManagementStore discoveryStore;
     private StaticToolDiscovery discovery;
     private ToolManagementService service;
@@ -125,10 +125,11 @@ public class ToolManagementHttpTest {
         var codec = new JacksonExecutionRecordCodec();
         database = AiR2dbcTestDatabase.connect(ds);
         catalog = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, clock);
-        var jdbcCatalog = new MybatisToolCatalogStore(ds, codec, scheduler, clock);
         releases = new R2dbcToolReleaseStore(database.client(), database.transactions(), catalog, codec, clock);
-        var jdbcReleases = new MybatisToolReleaseStore(ds, codec, scheduler, clock);
-        bindings = new MybatisToolBindingStore(ds, codec, scheduler, clock, new ToolExecutionPolicy(Duration.ofSeconds(60), 10, Duration.ZERO, 100_000, 100_000, ToolExecutionPolicy.ApprovalMode.NONE), jdbcCatalog, jdbcReleases);
+        var config = new AiProperties(true, "appDataSource", "release", null,
+                new AiProperties.Limits(100_000, 4096, 100_000, Duration.ofSeconds(60), Duration.ofHours(1)));
+        var reader = new R2dbcToolBindingCurrentReader(database.client(), database.transactions(), codec, catalog, releases, clock, config, scheduler);
+        bindings = new R2dbcToolBindingStore(database.client(), database.transactions(), codec, reader, catalog, releases, clock);
         discoveryStore = new R2dbcToolDiscoveryManagementStore(database.client(), database.transactions(), catalog, codec, clock);
         registry = new StaticToolRegistry(List.of(new StaticToolRegistry.Registration(v1.provider(), () -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
@@ -690,10 +691,7 @@ public class ToolManagementHttpTest {
                     }
 
                     public void requireInCurrentTransaction(Set<String> required) {
-                        assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-                        assertTrue(TransactionSynchronizationManager.hasResource(ds));
-                        assertFalse(Schedulers.isInNonBlockingThread());
-                        requireCurrentQualification();
+                        throw new AssertionError("Binding authorization must use the reactive transaction");
                     }
 
                     @Override

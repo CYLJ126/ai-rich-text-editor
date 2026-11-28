@@ -63,7 +63,7 @@ public class ToolBindingConstraintsTest {
         assertNotEquals(ToolCatalogDigests.configuration(value), ToolCatalogDigests.configuration(object("a", text("中文"))));
     }
 
-    static ToolExecutionPolicy policy(int timeout, int attempts, int backoff, long in, long out, ToolExecutionPolicy.ApprovalMode approval) {
+    public static ToolExecutionPolicy policy(int timeout, int attempts, int backoff, long in, long out, ToolExecutionPolicy.ApprovalMode approval) {
         return new ToolExecutionPolicy(Duration.ofSeconds(timeout), attempts, Duration.ofSeconds(backoff), in, out, approval);
     }
 }
