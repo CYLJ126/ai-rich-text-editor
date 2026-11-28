@@ -1,7 +1,7 @@
 package com.arte.app.web.platform;
 
-import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.control.ModelRouteKey;
+import com.arte.ai.pojo.control.ConnectionDefinition;
+import com.arte.ai.pojo.control.ModelRouteKey;
 import com.arte.app.platform.ai.AiControlData.CatalogView;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.reference.DefinitionRef;

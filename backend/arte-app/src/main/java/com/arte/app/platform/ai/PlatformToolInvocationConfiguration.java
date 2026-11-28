@@ -1,7 +1,7 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.spi.auth.ToolInvocationAccess;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.spi.auth.ToolInvocationAccess;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
@@ -41,8 +41,8 @@ public class PlatformToolInvocationConfiguration {
     ToolInvocationAccess toolInvocationAccess(ObjectProvider<RbacIdentityProvider> identities,
                                               @Qualifier("appDataSource") ObjectProvider<DataSource> source,
                                               @Qualifier("platformTransactionRunner") ObjectProvider<JdbcTransactionRunner> transactions,
-                                              ObjectProvider<WorkspaceWriteGuard> guard, NewAiProperties properties,
-                                              @Qualifier("newAiPersistenceScheduler") ObjectProvider<Scheduler> scheduler, @Qualifier("newAiClock") Clock clock,
+                                              ObjectProvider<WorkspaceWriteGuard> guard, AiProperties properties,
+                                              @Qualifier("aiPersistenceScheduler") ObjectProvider<Scheduler> scheduler, @Qualifier("aiClock") Clock clock,
                                               Environment environment, ObjectProvider<DatabaseClient> database, ObjectProvider<PublicTransactionRunner> reactive,
                                               ObjectProvider<R2dbcRbacIdentityService> currentIdentities, ObjectProvider<PlatformJson> json) {
         for (var module : java.util.List.of("identity", "persistence", "workspace"))

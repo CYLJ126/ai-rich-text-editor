@@ -1,13 +1,13 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.control.BudgetAccountQueryService;
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ainew.pojo.budget.BudgetCommands;
-import com.arte.ainew.pojo.budget.Money;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.control.BudgetAccountQueryService;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
+import com.arte.ai.pojo.budget.BudgetCommands;
+import com.arte.ai.pojo.budget.Money;
 import com.arte.app.platform.ai.PlatformBudgetAccountAccess;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;

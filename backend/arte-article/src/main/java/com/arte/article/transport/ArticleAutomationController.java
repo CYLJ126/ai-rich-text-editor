@@ -1,13 +1,13 @@
 package com.arte.article.transport;
 
-import com.arte.ainew.api.control.SkillRegistry;
-import com.arte.ainew.api.orchestrator.AgentRuntime;
-import com.arte.ainew.api.orchestrator.WorkflowRuntime;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.automation.Automation;
-import com.arte.ainew.pojo.automation.WritingSkill;
-import com.arte.ainew.pojo.budget.Money;
+import com.arte.ai.api.control.SkillRegistry;
+import com.arte.ai.api.orchestrator.AgentRuntime;
+import com.arte.ai.api.orchestrator.WorkflowRuntime;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.automation.Automation;
+import com.arte.ai.pojo.automation.WritingSkill;
+import com.arte.ai.pojo.budget.Money;
 import com.arte.article.application.ArticleAiExecutionContext;
 import com.arte.article.application.ArticleAiExecutionContext.Operation;
 import com.arte.article.application.ArticleAutomationDrafts;

@@ -1,6 +1,6 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiProperties;
+import com.arte.ai.config.AiProperties;
 import com.arte.app.platform.persistence.PlatformJson;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
@@ -26,11 +26,11 @@ public final class DatabaseAiControlStartupSafety implements SmartInitializingSi
     private final ObjectProvider<DatabaseAiControlService> legacy;
     private final ObjectProvider<DatabaseClient> databases;
     private final PlatformJson json;
-    private final NewAiProperties properties;
+    private final AiProperties properties;
     private final Environment environment;
 
     public DatabaseAiControlStartupSafety(ObjectProvider<DatabaseAiControlService> legacy, ObjectProvider<DatabaseClient> databases,
-                                          PlatformJson json, NewAiProperties properties, Environment environment) {
+                                          PlatformJson json, AiProperties properties, Environment environment) {
         this.legacy = legacy;
         this.databases = databases;
         this.json = json;

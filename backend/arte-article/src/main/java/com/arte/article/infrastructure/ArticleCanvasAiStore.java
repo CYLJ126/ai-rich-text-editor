@@ -1,6 +1,6 @@
 package com.arte.article.infrastructure;
 
-import com.arte.ainew.api.entry.PreparedActionService;
+import com.arte.ai.api.entry.PreparedActionService;
 import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.contract.ArticleCanvasAi.Turn;
 import com.arte.core.pojo.reference.ResourceVersionRef;

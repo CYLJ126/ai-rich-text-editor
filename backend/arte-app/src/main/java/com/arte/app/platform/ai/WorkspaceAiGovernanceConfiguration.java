@@ -1,11 +1,11 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.infrastructure.http.GenerationException;
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.pojo.control.AiEntitlement;
-import com.arte.ainew.pojo.model.ModelAccessCandidate;
-import com.arte.ainew.spi.model.ModelAclAccess;
+import com.arte.ai.infrastructure.http.GenerationException;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.pojo.control.AiEntitlement;
+import com.arte.ai.pojo.model.ModelAccessCandidate;
+import com.arte.ai.spi.model.ModelAclAccess;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
@@ -57,7 +57,7 @@ public class WorkspaceAiGovernanceConfiguration {
         };
     }
 
-    @Bean("newAiModelEgressPolicy")
+    @Bean("aiModelEgressPolicy")
     HttpEgressPolicy modelEgressPolicy(DatabaseClient database, PlatformJson json) {
         return new HttpEgressPolicy(
                 () -> { throw GenerationException.transientBeforeSend("EGRESS_POLICY_UNAVAILABLE"); },

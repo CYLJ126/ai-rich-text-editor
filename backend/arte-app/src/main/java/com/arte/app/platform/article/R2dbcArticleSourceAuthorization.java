@@ -1,9 +1,9 @@
 package com.arte.app.platform.article;
 
-import com.arte.ainew.application.context.ResourceContexts;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.pojo.context.ResourceSelection;
-import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
+import com.arte.ai.application.context.ResourceContexts;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.pojo.context.ResourceSelection;
+import com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;

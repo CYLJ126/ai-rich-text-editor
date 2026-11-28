@@ -1,14 +1,14 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.model.ModelDraftService;
-import com.arte.ainew.api.model.ModelResourceService;
-import com.arte.ainew.api.model.ModelUsagePreparationService;
-import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ainew.pojo.budget.BudgetCommands;
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.model.ModelResourceCommands;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
-import com.arte.ainew.pojo.model.ModelUsagePreparation;
+import com.arte.ai.api.model.ModelDraftService;
+import com.arte.ai.api.model.ModelResourceService;
+import com.arte.ai.api.model.ModelUsagePreparationService;
+import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
+import com.arte.ai.pojo.budget.BudgetCommands;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.model.ModelResourceCommands;
+import com.arte.ai.pojo.model.ModelResourceVersion;
+import com.arte.ai.pojo.model.ModelUsagePreparation;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseModelUsagePreparationService;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
@@ -361,11 +361,11 @@ class ModelUsagePreparationIntegrationTest {
             removeAccounts();
             var result = run(c, "prepare-for-chat").value();
             var execution = f.f.execution(c, "discover-prepared");
-            var option = c.getBean(com.arte.ainew.application.control.ChatConfigurationQueryService.class).discover(execution)
+            var option = c.getBean(com.arte.ai.application.control.ChatConfigurationQueryService.class).discover(execution)
                     .block(PersonalModelPublicationIntegrationTest.WAIT).options().stream()
                     .filter(value -> value.binding().equals(binding())).findFirst().orElseThrow();
             assertEquals(result.budgetRefs(), option.budgetRefs());
-            assertEquals(com.arte.ainew.pojo.execution.Invocation.State.ACCEPTED, f.accept(c, version, 128).state());
+            assertEquals(com.arte.ai.pojo.execution.Invocation.State.ACCEPTED, f.accept(c, version, 128).state());
             String reserved = jdbc().queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class);
             run(c, "prepare-for-chat-again");
             assertEquals(reserved, jdbc().queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class));

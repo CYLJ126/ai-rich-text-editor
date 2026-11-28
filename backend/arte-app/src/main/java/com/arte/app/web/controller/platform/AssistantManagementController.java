@@ -1,8 +1,8 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.ainew.api.control.AssistantManager;
-import com.arte.ainew.application.assistant.DefaultAssistantManager;
-import com.arte.ainew.pojo.assistant.Assistants.*;
+import com.arte.ai.api.control.AssistantManager;
+import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.pojo.assistant.Assistants.*;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.assistant.R2dbcAssistantManagement;
 import com.arte.app.web.platform.PlatformHttpContext;

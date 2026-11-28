@@ -1,6 +1,6 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.application.execution.InvocationDispatchWorker;
+import com.arte.ai.application.execution.InvocationDispatchWorker;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 

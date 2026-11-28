@@ -95,7 +95,7 @@ final class ArticleAiDocument {
         return appendWithNodeIds(canonical, fragment, ArticleAiDocument::nodeId);
     }
 
-    static String outlineText(com.arte.ainew.api.entry.PreparedActionService.WritingOutline outline) {
+    static String outlineText(com.arte.ai.api.entry.PreparedActionService.WritingOutline outline) {
         var text = new StringBuilder();
         for (var section : outline.sections()) {
             if (!text.isEmpty()) text.append('\n').append('\n');

@@ -1,7 +1,7 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.model.ModelSelection;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.model.ModelSelection;
 import com.arte.app.platform.ai.AiControlData.*;
 import com.arte.app.platform.ai.*;
 import com.arte.app.platform.identity.RbacIdentityProvider;

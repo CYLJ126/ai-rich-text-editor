@@ -1,6 +1,6 @@
 package com.arte.article.configuration;
 
-import com.arte.ainew.spi.gateway.LocalEmbeddingModel;
+import com.arte.ai.spi.gateway.LocalEmbeddingModel;
 import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.application.ArticleSemanticProjection;
 import com.arte.article.application.ArticleAiRetrievalProvider;

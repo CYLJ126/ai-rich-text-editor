@@ -1,14 +1,14 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.control.ControlConfiguration;
-import com.arte.ainew.pojo.control.ResolvedBinding;
-import com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind;
-import com.arte.ainew.pojo.model.ModelSelection;
-import com.arte.ainew.pojo.model.ReviewedModelPlan;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.control.ConnectionDefinition;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.control.ResolvedBinding;
+import com.arte.ai.pojo.model.ModelResourceCommands.ModelKind;
+import com.arte.ai.pojo.model.ModelSelection;
+import com.arte.ai.pojo.model.ReviewedModelPlan;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
 
@@ -159,7 +159,7 @@ public final class AiControlData {
                     new Preset(false, List.of(), List.of()));
         }
 
-        public ControlConfiguration properties(NewAiProperties infrastructure, List<ControlConfiguration.Grant> grants, List<ControlConfiguration.Budget> budgets) {
+        public ControlConfiguration properties(AiProperties infrastructure, List<ControlConfiguration.Grant> grants, List<ControlConfiguration.Budget> budgets) {
             return new ControlConfiguration(false, infrastructure.releaseRef(),
                     infrastructure.limits(), grants, capabilities, bindings, connections.stream().map(c ->
                     effectiveConnection(c)).toList(), rates, budgets);

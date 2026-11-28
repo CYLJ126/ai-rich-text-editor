@@ -1,6 +1,6 @@
 package com.arte.article.application;
 
-import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
+import com.arte.ai.spi.adapter.ResourceRetrievalProvider;
 import com.arte.article.contract.ArticleCollaboration;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch;

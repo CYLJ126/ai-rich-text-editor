@@ -1,16 +1,16 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.tool.outcome.ToolOutcomeQueryRegistry;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.execution.Attempt;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.tool.ToolOutcomeCheck.Case;
-import com.arte.ainew.pojo.tool.ToolOutcomeCheck.Claim;
-import com.arte.ainew.pojo.tool.ToolOutcomeCheck.State;
-import com.arte.ainew.spi.persistence.ToolOutcomeClaimStore;
+import com.arte.ai.application.tool.outcome.ToolOutcomeQueryRegistry;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.execution.Attempt;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.tool.ToolOutcomeCheck.Case;
+import com.arte.ai.pojo.tool.ToolOutcomeCheck.Claim;
+import com.arte.ai.pojo.tool.ToolOutcomeCheck.State;
+import com.arte.ai.spi.persistence.ToolOutcomeClaimStore;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService.Rejected;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -28,13 +28,13 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.util.List;
 
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.INVALID_STATE;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.LEASE_LOST;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
-import static com.arte.ainew.pojo.tool.ToolOutcomeCheck.DELAYS;
-import static com.arte.ainew.pojo.tool.ToolOutcomeCheck.LEASE;
-import static com.arte.ainew.pojo.tool.ToolOutcomeCheck.QUERY_TIMEOUT;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.LEASE_LOST;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.NOT_FOUND;
+import static com.arte.ai.pojo.tool.ToolOutcomeCheck.DELAYS;
+import static com.arte.ai.pojo.tool.ToolOutcomeCheck.LEASE;
+import static com.arte.ai.pojo.tool.ToolOutcomeCheck.QUERY_TIMEOUT;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
@@ -61,7 +61,7 @@ public final class R2dbcToolOutcomeClaimStore implements ToolOutcomeClaimStore {
 
     public R2dbcToolOutcomeClaimStore(DatabaseClient database, PublicTransactionRunner transactions, R2dbcBudgetSettlementService executions,
                                       R2dbcExecutionOutboxStore outbox, R2dbcToolOutcomeRegistration snapshots,
-                                      ToolOutcomeQueryRegistry registry, NewAiExecutionProperties properties) {
+                                      ToolOutcomeQueryRegistry registry, AiExecutionProperties properties) {
         this.database = database;
         this.transactions = transactions;
         this.executions = executions;

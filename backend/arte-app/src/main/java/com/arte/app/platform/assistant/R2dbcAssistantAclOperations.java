@@ -1,6 +1,6 @@
 package com.arte.app.platform.assistant;
 
-import com.arte.ainew.pojo.assistant.Assistants.State;
+import com.arte.ai.pojo.assistant.Assistants.State;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;

@@ -1,7 +1,7 @@
 package com.arte.app.service.platform;
 
-import com.arte.ainew.pojo.model.ModelAclScope;
-import com.arte.ainew.spi.model.ModelAclScopeStore;
+import com.arte.ai.pojo.model.ModelAclScope;
+import com.arte.ai.spi.model.ModelAclScopeStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformModelAclScopeMapper;
 import com.arte.app.pojo.platform.PlatformModelAclScopeDto;

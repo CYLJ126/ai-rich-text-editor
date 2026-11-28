@@ -1,13 +1,13 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.control.BudgetAccountQueryService;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ainew.pojo.budget.BudgetCommands;
-import com.arte.ainew.pojo.budget.Reconciliation;
-import com.arte.ainew.spi.auth.BudgetReconciliationAccess;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.control.BudgetAccountQueryService;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
+import com.arte.ai.pojo.budget.BudgetCommands;
+import com.arte.ai.pojo.budget.Reconciliation;
+import com.arte.ai.spi.auth.BudgetReconciliationAccess;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.core.api.access.AuthorizationService;

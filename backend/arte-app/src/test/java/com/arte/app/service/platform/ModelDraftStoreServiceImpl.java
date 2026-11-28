@@ -1,9 +1,9 @@
 package com.arte.app.service.platform;
 
-import com.arte.ainew.pojo.model.ModelDrafts.Credential;
-import com.arte.ainew.pojo.model.ModelDrafts.Draft;
-import com.arte.ainew.pojo.model.ModelDrafts.Validation;
-import com.arte.ainew.spi.model.ModelDraftStore;
+import com.arte.ai.pojo.model.ModelDrafts.Credential;
+import com.arte.ai.pojo.model.ModelDrafts.Draft;
+import com.arte.ai.pojo.model.ModelDrafts.Validation;
+import com.arte.ai.spi.model.ModelDraftStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformModelDraftMapper;
 import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;

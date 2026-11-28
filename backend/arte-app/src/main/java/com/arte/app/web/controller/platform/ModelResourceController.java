@@ -1,10 +1,10 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.ainew.api.model.ModelAclMigrationService;
-import com.arte.ainew.api.model.ModelResourceService;
-import com.arte.ainew.pojo.control.AiEntitlement;
-import com.arte.ainew.pojo.model.ModelPublication;
-import com.arte.ainew.pojo.model.ModelResourceCommands;
+import com.arte.ai.api.model.ModelAclMigrationService;
+import com.arte.ai.api.model.ModelResourceService;
+import com.arte.ai.pojo.control.AiEntitlement;
+import com.arte.ai.pojo.model.ModelPublication;
+import com.arte.ai.pojo.model.ModelResourceCommands;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.ModelResourcePayload;

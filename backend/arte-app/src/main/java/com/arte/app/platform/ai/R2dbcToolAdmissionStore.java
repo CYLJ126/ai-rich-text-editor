@@ -1,23 +1,23 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.execution.LocalDispatchNotifier;
-import com.arte.ainew.application.support.ToolObservation;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.execution.ExecutionPayload;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.pojo.tool.ToolApproval;
-import com.arte.ainew.pojo.tool.ToolBindingResult;
-import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
-import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
-import com.arte.ainew.pojo.tool.ToolObservationMetadata;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ReactiveToolAdmissionStore;
-import com.arte.ainew.spi.persistence.ToolAdmissionStore.Accepted;
-import com.arte.ainew.spi.persistence.ToolAdmissionStore.DeadlineExceeded;
+import com.arte.ai.application.execution.LocalDispatchNotifier;
+import com.arte.ai.application.support.ToolObservation;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.execution.ExecutionPayload;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.pojo.tool.ToolApproval;
+import com.arte.ai.pojo.tool.ToolBindingResult;
+import com.arte.ai.pojo.tool.ToolExecutionPolicy;
+import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
+import com.arte.ai.pojo.tool.ToolObservationMetadata;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ReactiveToolAdmissionStore;
+import com.arte.ai.spi.persistence.ToolAdmissionStore.Accepted;
+import com.arte.ai.spi.persistence.ToolAdmissionStore.DeadlineExceeded;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -41,9 +41,9 @@ import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
-import static com.arte.ainew.application.support.ToolObservation.Stage.*;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.application.support.ToolObservation.Stage.*;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
@@ -74,7 +74,7 @@ public final class R2dbcToolAdmissionStore implements ReactiveToolAdmissionStore
                                    R2dbcExecutionReadStore reads, R2dbcToolBindingCurrentReader bindings, R2dbcToolApprovalReadStore approvals,
                                    R2dbcBudgetSettlementService executions,
                                    R2dbcExecutionOutboxStore outbox, R2dbcToolDispatchPreparation preparation, LocalDispatchNotifier dispatch,
-                                   @Qualifier("newAiPersistenceScheduler") Scheduler metadata, @Qualifier("newAiClock") Clock clock) {
+                                   @Qualifier("aiPersistenceScheduler") Scheduler metadata, @Qualifier("aiClock") Clock clock) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;

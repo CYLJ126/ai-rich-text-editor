@@ -1,17 +1,17 @@
 package com.arte.article.configuration;
 
-import com.arte.ainew.api.context.ContextService;
-import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.control.SkillRegistry;
-import com.arte.ainew.api.conversation.ConversationService;
-import com.arte.ainew.api.entry.*;
-import com.arte.ainew.api.execution.ExecutionControl;
-import com.arte.ainew.api.execution.ExecutionEventService;
-import com.arte.ainew.api.orchestrator.AgentRuntime;
-import com.arte.ainew.api.orchestrator.WorkflowRuntime;
-import com.arte.ainew.application.entry.ChatCommandService;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.spi.auth.ToolManagementAccess;
+import com.arte.ai.api.context.ContextService;
+import com.arte.ai.api.control.BindingManager;
+import com.arte.ai.api.control.SkillRegistry;
+import com.arte.ai.api.conversation.ConversationService;
+import com.arte.ai.api.entry.*;
+import com.arte.ai.api.execution.ExecutionControl;
+import com.arte.ai.api.execution.ExecutionEventService;
+import com.arte.ai.api.orchestrator.AgentRuntime;
+import com.arte.ai.api.orchestrator.WorkflowRuntime;
+import com.arte.ai.application.entry.ChatCommandService;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.spi.auth.ToolManagementAccess;
 import com.arte.article.application.*;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.spi.ArticleActorResolver;
@@ -34,9 +34,9 @@ import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 
-import static com.arte.ainew.api.entry.ActionPresetDefinition.Kind.*;
-import static com.arte.ainew.api.entry.ActionMessageTemplate.Encoding.JSON;
-import static com.arte.ainew.api.entry.ActionMessageTemplate.RequiredWhen.*;
+import static com.arte.ai.api.entry.ActionPresetDefinition.Kind.*;
+import static com.arte.ai.api.entry.ActionMessageTemplate.Encoding.JSON;
+import static com.arte.ai.api.entry.ActionMessageTemplate.RequiredWhen.*;
 
 /**
  * 装配文章 AI 上下文、提案采纳和写作自动化。
@@ -105,8 +105,8 @@ class ArticleAiConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-action", name = "enabled", havingValue = "true")
-    com.arte.ainew.api.entry.ActionTemplateSample articleContinuationSample() {
-        return new com.arte.ainew.api.entry.ActionTemplateSample("continue", "calligraphy-v1", "中国书法历史", "1",
+    com.arte.ai.api.entry.ActionTemplateSample articleContinuationSample() {
+        return new com.arte.ai.api.entry.ActionTemplateSample("continue", "calligraphy-v1", "中国书法历史", "1",
                 "书法的生命力在于流动与生长。真正的传承，是在敬畏传统的同时，让笔墨回应时代的呼吸。",
                 "书法从书斋走向公共空间，成为文化表达的一种方式。",
                 "今天的观者也可以通过展览和数字媒介接触不同风格的书法。");
@@ -150,7 +150,7 @@ class ArticleAiConfiguration {
     ArticleAiService articleAiService(ArticleAiService.ReactiveOperations operations, ArticleAiExecutionContext contexts,
                                       ConversationService conversations, ChatService chat, AiActionService actions, BindingManager bindings,
                                       ExecutionReceiptService receipts, ExecutionControl execution, ExecutionEventService events,
-                                      ContextService snapshots, NewAiProperties properties, ObjectProvider<PreparedActionService> prepared,
+                                      ContextService snapshots, AiProperties properties, ObjectProvider<PreparedActionService> prepared,
                                       ArticleAiContextAdapter sources) {
         var service = new ArticleAiService(operations, contexts, conversations, chat, actions, bindings, receipts, execution,
                 events, snapshots, properties, Clock.systemUTC());
@@ -184,9 +184,9 @@ class ArticleAiConfiguration {
     @ConditionalOnProperty(name = {"arte.article.automation.enabled", "arte.ai-new.automation.enabled"}, havingValue = "true")
     ArticleAutomationController articleAutomationController(WorkflowRuntime workflow, ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
                                                             ArticleAiExecutionContext contexts, ArticleActorResolver actors,
-                                                            @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
+                                                            @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
                                                             ArticleWritingQueries queries, ArticleAutomationDrafts.ReactiveWrite draftWrites,
-                                                            NewAiProperties properties) {
+                                                            AiProperties properties) {
         return new ArticleAutomationController(queries, workflow, agents, skills, contexts, actors, scheduler,
                 new ArticleAutomationDrafts(draftWrites), properties.releaseRef());
     }

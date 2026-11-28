@@ -1,13 +1,13 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.execution.Attempt;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.OutboxMessage;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ToolRecoveryStore;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.execution.Attempt;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.OutboxMessage;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ToolRecoveryStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
@@ -19,11 +19,11 @@ import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.INVALID_STATE;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.LEASE_LOST;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.VERSION_CONFLICT;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.LEASE_LOST;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.NOT_FOUND;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.VERSION_CONFLICT;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;

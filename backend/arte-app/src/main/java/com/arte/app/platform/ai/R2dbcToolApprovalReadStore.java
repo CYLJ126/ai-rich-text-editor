@@ -1,12 +1,12 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.execution.GatewayCall;
-import com.arte.ainew.pojo.tool.ToolApproval;
-import com.arte.ainew.pojo.tool.ToolInvocation;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ToolApprovalReadStore;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.execution.GatewayCall;
+import com.arte.ai.pojo.tool.ToolApproval;
+import com.arte.ai.pojo.tool.ToolInvocation;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ToolApprovalReadStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import io.r2dbc.spi.Row;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -15,7 +15,7 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.serialization.CanonicalJson.key;
 
 /**
  * 按调用归属或审批参与者索引响应式读取审批，保留字节完整性和待办游标。

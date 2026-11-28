@@ -1,6 +1,6 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiProperties;
+import com.arte.ai.config.AiProperties;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -34,8 +34,8 @@ public class PlatformToolManagementConfiguration {
                                               @Qualifier("platformTransactionRunner") ObjectProvider<JdbcTransactionRunner> transactions,
                                               ObjectProvider<WorkspaceWriteGuard> guard,
                                               @Qualifier("platformAuthorizationService") ObjectProvider<AuthorizationService> authorization,
-                                              ObjectProvider<PlatformAiControlMapper> configuration, ObjectProvider<PlatformJson> json, NewAiProperties properties,
-                                              @Qualifier("newAiPersistenceScheduler") ObjectProvider<Scheduler> scheduler, @Qualifier("newAiClock") Clock clock,
+                                              ObjectProvider<PlatformAiControlMapper> configuration, ObjectProvider<PlatformJson> json, AiProperties properties,
+                                              @Qualifier("aiPersistenceScheduler") ObjectProvider<Scheduler> scheduler, @Qualifier("aiClock") Clock clock,
                                               Environment environment, ObjectProvider<R2dbcToolUseAuthorization> reactive) {
         for (var module : java.util.List.of("identity", "persistence", "workspace"))
             if (!environment.getProperty("arte.platform." + module + ".enabled", Boolean.class, false))

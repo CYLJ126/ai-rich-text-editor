@@ -1,9 +1,9 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.application.model.DefaultModelSharingService;
-import com.arte.ainew.spi.model.ModelDraftStore;
-import com.arte.ainew.spi.model.ModelResourceStore;
-import com.arte.ainew.spi.model.ModelSharingStore;
+import com.arte.ai.application.model.DefaultModelSharingService;
+import com.arte.ai.spi.model.ModelDraftStore;
+import com.arte.ai.spi.model.ModelResourceStore;
+import com.arte.ai.spi.model.ModelSharingStore;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.controller.platform.ModelSharingController;

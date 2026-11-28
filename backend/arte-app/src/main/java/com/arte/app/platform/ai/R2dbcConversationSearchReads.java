@@ -1,15 +1,15 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.search.ConversationSearchEvidence;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.pojo.conversation.Turn;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.tool.ToolChatLink;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.search.ConversationSearchIndex;
-import com.arte.ainew.spi.search.ConversationSearchReads;
+import com.arte.ai.application.search.ConversationSearchEvidence;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.pojo.conversation.Turn;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.tool.ToolChatLink;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.search.ConversationSearchIndex;
+import com.arte.ai.spi.search.ConversationSearchReads;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -28,7 +28,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.serialization.CanonicalJson.key;
 
 /**
  * 在响应式数据库快照回查会话检索命中与定位窗口。

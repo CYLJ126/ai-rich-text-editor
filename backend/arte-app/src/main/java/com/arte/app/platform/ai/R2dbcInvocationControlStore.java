@@ -1,14 +1,14 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.common.execution.ExecutionError;
-import com.arte.ainew.pojo.execution.Attempt;
-import com.arte.ainew.pojo.execution.ControlReceipt;
-import com.arte.ainew.pojo.execution.ExecutionControlRequest;
-import com.arte.ainew.pojo.execution.ExecutionPayload;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.InvocationControlStore;
+import com.arte.ai.common.execution.ExecutionError;
+import com.arte.ai.pojo.execution.Attempt;
+import com.arte.ai.pojo.execution.ControlReceipt;
+import com.arte.ai.pojo.execution.ExecutionControlRequest;
+import com.arte.ai.pojo.execution.ExecutionPayload;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.InvocationControlStore;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -22,8 +22,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 
 /**

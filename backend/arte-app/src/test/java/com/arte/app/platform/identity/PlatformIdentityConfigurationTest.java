@@ -1,6 +1,6 @@
 package com.arte.app.platform.identity;
 
-import com.arte.ainew.spi.auth.ExecutionAuthorizationResolver;
+import com.arte.ai.spi.auth.ExecutionAuthorizationResolver;
 import com.arte.core.spi.platform.IdentityProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;

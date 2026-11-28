@@ -1,7 +1,7 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.pojo.model.ModelResourceVersion;
-import com.arte.ainew.serialization.ResolvedBindingJson;
+import com.arte.ai.pojo.model.ModelResourceVersion;
+import com.arte.ai.serialization.ResolvedBindingJson;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.pojo.platform.PlatformCommandDto;
 import com.arte.article.application.ArticleAiAdoptionService;
@@ -109,20 +109,20 @@ public final class PlatformJson {
                     Map.entry("resource:access:v1", com.arte.core.pojo.access.ResourceAccessViews.AccessView.class),
                     Map.entry("resource:grant:v1", com.arte.core.pojo.access.ResourceAccessViews.GrantResult.class),
                     Map.entry("resource:void:v1", Void.class),
-                    Map.entry("model:usage:preparation:v1", com.arte.ainew.pojo.model.ModelUsagePreparation.class),
-                    Map.entry(com.arte.ainew.application.assistant.DefaultAssistantManager.RECEIPT_SCHEMA,
-                            com.arte.ainew.pojo.assistant.Assistants.Receipt.class),
-                    Map.entry("model:resource:v1", com.arte.ainew.pojo.model.ModelResource.class),
-                    Map.entry("model:resource:v2", com.arte.ainew.pojo.model.ModelResource.class),
-                    Map.entry("model:sharing:v1", com.arte.ainew.pojo.model.ModelSharingPolicy.class),
-                    Map.entry("model:version:v1", com.arte.ainew.pojo.model.ModelResourceVersion.class),
-                    Map.entry("model:version:v2", com.arte.ainew.pojo.model.ModelResourceVersion.class),
-                    Map.entry("model:draft:v1", com.arte.ainew.pojo.model.ModelDrafts.Draft.class),
-                    Map.entry("model:draft:v2", com.arte.ainew.pojo.model.ModelDrafts.Draft.class),
+                    Map.entry("model:usage:preparation:v1", com.arte.ai.pojo.model.ModelUsagePreparation.class),
+                    Map.entry(com.arte.ai.application.assistant.DefaultAssistantManager.RECEIPT_SCHEMA,
+                            com.arte.ai.pojo.assistant.Assistants.Receipt.class),
+                    Map.entry("model:resource:v1", com.arte.ai.pojo.model.ModelResource.class),
+                    Map.entry("model:resource:v2", com.arte.ai.pojo.model.ModelResource.class),
+                    Map.entry("model:sharing:v1", com.arte.ai.pojo.model.ModelSharingPolicy.class),
+                    Map.entry("model:version:v1", com.arte.ai.pojo.model.ModelResourceVersion.class),
+                    Map.entry("model:version:v2", com.arte.ai.pojo.model.ModelResourceVersion.class),
+                    Map.entry("model:draft:v1", com.arte.ai.pojo.model.ModelDrafts.Draft.class),
+                    Map.entry("model:draft:v2", com.arte.ai.pojo.model.ModelDrafts.Draft.class),
                     Map.entry("model:create-draft:v1", com.arte.app.platform.ai.R2dbcModelAclOperations.InitialDraft.class),
-                    Map.entry("model:credential:view:v1", com.arte.ainew.pojo.model.ModelDrafts.CredentialView.class),
-                    Map.entry("model:validation:v1", com.arte.ainew.pojo.model.ModelDrafts.Validation.class),
-                    Map.entry("model:acl:scope:v1", com.arte.ainew.pojo.model.ModelAclScope.class));
+                    Map.entry("model:credential:view:v1", com.arte.ai.pojo.model.ModelDrafts.CredentialView.class),
+                    Map.entry("model:validation:v1", com.arte.ai.pojo.model.ModelDrafts.Validation.class),
+                    Map.entry("model:acl:scope:v1", com.arte.ai.pojo.model.ModelAclScope.class));
 
     public String write(Object value) {
         return mapper.writeValueAsString(value);

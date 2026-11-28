@@ -1,12 +1,12 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.pojo.tool.ToolApproval;
-import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
-import com.arte.ainew.spi.auth.ToolManagementAccess;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.pojo.tool.ToolApproval;
+import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
+import com.arte.ai.spi.auth.ToolManagementAccess;
+import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
@@ -59,7 +59,7 @@ public final class R2dbcToolUseAuthorization {
     private final Clock clock;
 
     public R2dbcToolUseAuthorization(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
-                                      PlatformJson json, @Qualifier("newAiClock") Clock clock) {
+                                      PlatformJson json, @Qualifier("aiClock") Clock clock) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;

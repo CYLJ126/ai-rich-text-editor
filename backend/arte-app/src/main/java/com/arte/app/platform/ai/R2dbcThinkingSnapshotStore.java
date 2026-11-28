@@ -1,13 +1,13 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.pojo.execution.Attempt;
-import com.arte.ainew.pojo.execution.ExecutionCommands.Guard;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.pojo.thinking.ThinkingContracts.Snapshot;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ThinkingSnapshotStore;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.pojo.execution.Attempt;
+import com.arte.ai.pojo.execution.ExecutionCommands.Guard;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.pojo.thinking.ThinkingContracts.Snapshot;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ThinkingSnapshotStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
@@ -18,8 +18,8 @@ import org.springframework.transaction.reactive.TransactionalOperator;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
 import reactor.core.publisher.Mono;
 
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 

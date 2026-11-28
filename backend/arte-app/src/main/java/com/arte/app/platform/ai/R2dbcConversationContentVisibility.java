@@ -1,17 +1,17 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.search.SearchFailure;
-import com.arte.ainew.pojo.conversation.AnswerCandidate;
-import com.arte.ainew.pojo.conversation.Conversation;
-import com.arte.ainew.pojo.conversation.Turn;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.tool.ToolChatLink;
-import com.arte.ainew.pojo.tool.ToolChatRun;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.conversation.ConversationArchiveReader;
-import com.arte.ainew.spi.conversation.ConversationContentVisibility;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.search.SearchFailure;
+import com.arte.ai.pojo.conversation.AnswerCandidate;
+import com.arte.ai.pojo.conversation.Conversation;
+import com.arte.ai.pojo.conversation.Turn;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.tool.ToolChatLink;
+import com.arte.ai.pojo.tool.ToolChatRun;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.conversation.ConversationArchiveReader;
+import com.arte.ai.spi.conversation.ConversationContentVisibility;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -27,7 +27,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.serialization.CanonicalJson.key;
 
 /**
  * 响应式回查会话和工具 Run 最终回答的当前可见性。

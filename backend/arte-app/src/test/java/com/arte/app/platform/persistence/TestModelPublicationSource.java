@@ -1,10 +1,10 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.pojo.control.ControlConfiguration;
-import com.arte.ainew.pojo.control.PublishedAiDefinitions;
-import com.arte.ainew.pojo.control.RateDefinition;
-import com.arte.ainew.pojo.model.ModelPublication;
-import com.arte.ainew.spi.model.ModelPublicationSource;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.control.PublishedAiDefinitions;
+import com.arte.ai.pojo.control.RateDefinition;
+import com.arte.ai.pojo.model.ModelPublication;
+import com.arte.ai.spi.model.ModelPublicationSource;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;

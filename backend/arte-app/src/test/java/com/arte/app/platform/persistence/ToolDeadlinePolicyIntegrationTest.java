@@ -1,12 +1,12 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.application.execution.InvocationDispatchWorker;
-import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.persistence.mybatis.ExecutionSqlSessionFactory;
-import com.arte.ainew.persistence.mybatis.MybatisToolAdmissionStore;
-import com.arte.ainew.persistence.mybatis.mapper.SystemMapper;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ai.application.execution.InvocationDispatchWorker;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.persistence.mybatis.ExecutionSqlSessionFactory;
+import com.arte.ai.persistence.mybatis.MybatisToolAdmissionStore;
+import com.arte.ai.persistence.mybatis.mapper.SystemMapper;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.spi.persistence.ExecutionStore;
 import com.arte.app.platform.ai.tool.LocalTextTools;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.junit.jupiter.api.Test;
@@ -68,7 +68,7 @@ class ToolDeadlinePolicyIntegrationTest {
                 rig.publish(client);
                 String binding = rig.prepare(client);
                 var owner = new ExecutionOwner(rig.scope.tenantId(), rig.scope.workspaceId(), rig.base.f.actor.principal().subjectId());
-                var policy = c.getBean(NewAiExecutionProperties.class).scheduling();
+                var policy = c.getBean(AiExecutionProperties.class).scheduling();
                 assertEquals(Duration.ofSeconds(30), rig.tools.revision().tool().defaultPolicy().timeout());
                 assertEquals("v1", LocalTextTools.TOOL.version());
                 assertEquals(rig.tools.manifest(), policy.toolManifest());

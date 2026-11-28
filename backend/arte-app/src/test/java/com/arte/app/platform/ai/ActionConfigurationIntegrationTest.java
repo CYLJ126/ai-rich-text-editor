@@ -1,16 +1,16 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.api.entry.ActionConfigurations.Activate;
-import com.arte.ainew.api.entry.ActionConfigurations.Save;
-import com.arte.ainew.api.entry.ActionConfigurations.Selection;
-import com.arte.ainew.api.entry.ActionPresetDefinition;
-import com.arte.ainew.api.entry.ActionMessageTemplate;
-import com.arte.ainew.application.entry.ActionConfigurationService;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.persistence.jdbc.JdbcActionConfigurationStore;
-import com.arte.ainew.spi.auth.ActionConfigurationAccess.Session;
-import com.arte.ainew.web.ConversationExceptionHandler;
-import com.arte.ainew.web.controller.NewAiActionConfigurationController;
+import com.arte.ai.api.entry.ActionConfigurations.Activate;
+import com.arte.ai.api.entry.ActionConfigurations.Save;
+import com.arte.ai.api.entry.ActionConfigurations.Selection;
+import com.arte.ai.api.entry.ActionPresetDefinition;
+import com.arte.ai.api.entry.ActionMessageTemplate;
+import com.arte.ai.application.entry.ActionConfigurationService;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.persistence.jdbc.JdbcActionConfigurationStore;
+import com.arte.ai.spi.auth.ActionConfigurationAccess.Session;
+import com.arte.ai.web.ConversationExceptionHandler;
+import com.arte.ai.web.controller.AiActionConfigurationController;
 import com.arte.app.platform.persistence.JdbcPublicTransactionRunner;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -176,7 +176,7 @@ class ActionConfigurationIntegrationTest {
 
     private WebTestClient client(String subject) {
         Authentication principal = UsernamePasswordAuthenticationToken.authenticated(subject, null, List.of());
-        return WebTestClient.bindToController(new NewAiActionConfigurationController(service, authentication -> owner(authentication.getName())))
+        return WebTestClient.bindToController(new AiActionConfigurationController(service, authentication -> owner(authentication.getName())))
                 .controllerAdvice(new ConversationExceptionHandler())
                 .webFilter((exchange, chain) -> chain.filter(exchange.mutate().principal(Mono.just(principal)).build()))
                 .configureClient().responseTimeout(WAIT).build();

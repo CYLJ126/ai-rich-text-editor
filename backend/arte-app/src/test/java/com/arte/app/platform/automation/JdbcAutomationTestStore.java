@@ -1,9 +1,9 @@
 package com.arte.app.platform.automation;
 
-import com.arte.ainew.pojo.automation.Automation.Run;
-import com.arte.ainew.pojo.automation.WritingSkill;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.persistence.AutomationStateStore;
+import com.arte.ai.pojo.automation.Automation.Run;
+import com.arte.ai.pojo.automation.WritingSkill;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.persistence.AutomationStateStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.springframework.dao.DuplicateKeyException;

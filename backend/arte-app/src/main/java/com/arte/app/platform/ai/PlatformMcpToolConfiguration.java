@@ -1,10 +1,10 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.api.control.ConnectionManager;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.config.NewAiHttpProperties;
-import com.arte.ainew.infrastructure.http.*;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
+import com.arte.ai.api.control.ConnectionManager;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.config.AiHttpProperties;
+import com.arte.ai.infrastructure.http.*;
+import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.app.platform.ai.tool.McpHealthToolProperties;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -26,18 +26,18 @@ import java.util.Map;
  * @since 2026/10/21 12:50 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({McpHealthToolProperties.class, NewAiHttpProperties.class})
+@EnableConfigurationProperties({McpHealthToolProperties.class, AiHttpProperties.class})
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-tool-mcp.enabled"}, havingValue = "true")
 public class PlatformMcpToolConfiguration {
 
     private static ConnectionDefinition connection(McpHealthToolProperties properties) {
-        return new ConnectionDefinition(new DefinitionRef("connection", "arte-mcp-health", properties.version()), "arte-mcp-health", com.arte.ainew.pojo.tool.ToolDefinitionRevision.MCP_PROTOCOL,
+        return new ConnectionDefinition(new DefinitionRef("connection", "arte-mcp-health", properties.version()), "arte-mcp-health", com.arte.ai.pojo.tool.ToolDefinitionRevision.MCP_PROTOCOL,
                 properties.endpoint(), null, ConnectionDefinition.State.ENABLED, Duration.ofSeconds(3), Duration.ofSeconds(5), 65536);
     }
 
-    @Bean(name = "newAiToolMcpRuntime", destroyMethod = "close")
-    HttpConnectionRuntime runtime(McpHealthToolProperties properties, NewAiHttpProperties http, PlatformToolManagementAccess platform,
-                                  AdmissionAuthorization authorization, @Qualifier("newAiClock") Clock clock) {
+    @Bean(name = "aiToolMcpRuntime", destroyMethod = "close")
+    HttpConnectionRuntime runtime(McpHealthToolProperties properties, AiHttpProperties http, PlatformToolManagementAccess platform,
+                                  AdmissionAuthorization authorization, @Qualifier("aiClock") Clock clock) {
         var health = connection(properties);
         var bing = ModelScopeBingToolAdapter.connectionDefinition();
         var definitions = Map.of(health.definition(), health, bing.definition(), bing);
@@ -52,12 +52,12 @@ public class PlatformMcpToolConfiguration {
     }
 
     @Bean
-    McpHealthToolAdapter mcpHealthTool(McpHealthToolProperties properties, @Qualifier("newAiToolMcpRuntime") HttpConnectionRuntime runtime) {
+    McpHealthToolAdapter mcpHealthTool(McpHealthToolProperties properties, @Qualifier("aiToolMcpRuntime") HttpConnectionRuntime runtime) {
         return new McpHealthToolAdapter(connection(properties), new McpStreamableHttpTransport(runtime));
     }
 
     @Bean
-    ModelScopeBingToolAdapter modelScopeBingToolAdapter(@Qualifier("newAiToolMcpRuntime") HttpConnectionRuntime runtime) {
+    ModelScopeBingToolAdapter modelScopeBingToolAdapter(@Qualifier("aiToolMcpRuntime") HttpConnectionRuntime runtime) {
         return new ModelScopeBingToolAdapter(runtime);
     }
 }

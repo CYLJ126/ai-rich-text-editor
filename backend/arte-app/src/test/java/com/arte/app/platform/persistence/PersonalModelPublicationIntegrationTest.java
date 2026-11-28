@@ -1,48 +1,48 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.control.CapabilityCatalog;
-import com.arte.ainew.api.entry.ChatService;
-import com.arte.ainew.api.model.ModelDraftService;
-import com.arte.ainew.api.model.ModelPublicationService;
-import com.arte.ainew.api.model.ModelResourceService;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.control.ChatConfigurationQueryService;
-import com.arte.ainew.application.execution.GenerationDispatcher;
-import com.arte.ainew.application.gateway.DefaultModelGateway;
-import com.arte.ainew.common.execution.*;
-import com.arte.ainew.config.NewAiAdmissionConfiguration;
-import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.config.NewAiGenerationConfiguration;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.context.ExecutionRuntimeContext;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
-import com.arte.ainew.pojo.budget.BudgetCommands;
-import com.arte.ainew.pojo.context.ContextBudget;
-import com.arte.ainew.pojo.context.ContextRequest;
-import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.pojo.control.AiEntitlement;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.control.ChatConfigurationOptions;
-import com.arte.ainew.pojo.control.ControlConfiguration;
-import com.arte.ainew.pojo.entry.EntryRequests;
-import com.arte.ainew.pojo.execution.ExecutionOptions;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.OutboxMessage;
-import com.arte.ainew.pojo.generation.ChatMessage;
-import com.arte.ainew.pojo.generation.GenerationOptions;
-import com.arte.ainew.pojo.model.ModelDrafts.Probe;
-import com.arte.ainew.pojo.model.ModelDrafts.ProbeResult;
-import com.arte.ainew.pojo.model.ModelDrafts.Settings;
-import com.arte.ainew.pojo.model.ModelDrafts.ValidationState;
-import com.arte.ainew.pojo.model.*;
-import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
-import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
-import com.arte.ainew.spi.control.AiResourceEntitlementService;
-import com.arte.ainew.spi.control.PublishedAiCatalog;
-import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
-import com.arte.ainew.spi.model.ModelConnectionValidator;
+import com.arte.ai.api.control.BindingManager;
+import com.arte.ai.api.control.CapabilityCatalog;
+import com.arte.ai.api.entry.ChatService;
+import com.arte.ai.api.model.ModelDraftService;
+import com.arte.ai.api.model.ModelPublicationService;
+import com.arte.ai.api.model.ModelResourceService;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.control.ChatConfigurationQueryService;
+import com.arte.ai.application.execution.GenerationDispatcher;
+import com.arte.ai.application.gateway.DefaultModelGateway;
+import com.arte.ai.common.execution.*;
+import com.arte.ai.config.AiAdmissionConfiguration;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.config.AiGenerationConfiguration;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.context.ExecutionRuntimeContext;
+import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
+import com.arte.ai.pojo.budget.BudgetCommands;
+import com.arte.ai.pojo.context.ContextBudget;
+import com.arte.ai.pojo.context.ContextRequest;
+import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.control.AiEntitlement;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.control.ChatConfigurationOptions;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.entry.EntryRequests;
+import com.arte.ai.pojo.execution.ExecutionOptions;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.OutboxMessage;
+import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationOptions;
+import com.arte.ai.pojo.model.ModelDrafts.Probe;
+import com.arte.ai.pojo.model.ModelDrafts.ProbeResult;
+import com.arte.ai.pojo.model.ModelDrafts.Settings;
+import com.arte.ai.pojo.model.ModelDrafts.ValidationState;
+import com.arte.ai.pojo.model.*;
+import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ai.spi.control.AiExecutionPolicyProvider;
+import com.arte.ai.spi.control.AiResourceEntitlementService;
+import com.arte.ai.spi.control.PublishedAiCatalog;
+import com.arte.ai.spi.credential.ConnectionCredentialResolver;
+import com.arte.ai.spi.model.ModelConnectionValidator;
 import com.arte.app.platform.ai.*;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.PlatformIdentityConfiguration;
@@ -127,15 +127,15 @@ class PersonalModelPublicationIntegrationTest {
     void useLoopbackSeed(String origin, boolean tools) {
         var seed = f.f.seed();
         var old = seed.connections().getFirst();
-        var connection = new com.arte.ainew.pojo.control.ConnectionDefinition(old.definition(), old.providerId(), old.protocol(),
+        var connection = new com.arte.ai.pojo.control.ConnectionDefinition(old.definition(), old.providerId(), old.protocol(),
                 java.net.URI.create(origin + "/v1"), old.credential(), old.state(), old.connectTimeout(), old.responseTimeout(), old.maxResponseBytes());
         var previous = seed.capabilities().getFirst();
         var features = new java.util.HashSet<>(previous.features());
-        if (tools) features.add(com.arte.ainew.pojo.control.CapabilityDescriptor.Feature.TOOL_CALLS);
-        var capability = new com.arte.ainew.pojo.control.CapabilityDescriptor(previous.definition(), previous.kind(), previous.inputSchema(), previous.outputSchema(),
+        if (tools) features.add(com.arte.ai.pojo.control.CapabilityDescriptor.Feature.TOOL_CALLS);
+        var capability = new com.arte.ai.pojo.control.CapabilityDescriptor(previous.definition(), previous.kind(), previous.inputSchema(), previous.outputSchema(),
                 features, previous.sideEffect(), previous.availability());
         var oldBinding = seed.bindings().getFirst();
-        var binding = new com.arte.ainew.pojo.control.ResolvedBinding(oldBinding.definition(), capability, oldBinding.target(), oldBinding.contextWindowTokens(), oldBinding.rate());
+        var binding = new com.arte.ai.pojo.control.ResolvedBinding(oldBinding.definition(), capability, oldBinding.target(), oldBinding.contextWindowTokens(), oldBinding.rate());
         runtimeSeed = new ControlConfiguration(seed.enabled(), seed.releaseRef(), seed.limits(), seed.grants(), List.of(capability),
                 List.of(binding), List.of(connection), seed.rates(), seed.budgets());
     }
@@ -148,9 +148,9 @@ class PersonalModelPublicationIntegrationTest {
         ApplicationContextRunner base = PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner()).withUserConfiguration(
                         PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class,
                         PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class,
-                        DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class, NewAiAdmissionConfiguration.class,
+                        DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class, AiAdmissionConfiguration.class,
                         PlatformModelResourceConfiguration.class, PlatformModelAclConfiguration.class, JdbcModelManagementFixture.class)
-                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(NewAiGenerationConfiguration.class))
+                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(AiGenerationConfiguration.class))
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai-new-generation.enabled=true")
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.f.f.source)
@@ -407,7 +407,7 @@ class PersonalModelPublicationIntegrationTest {
             assertNull(c.getStartupFailure());
             prepare(c);
             PlatformAuthenticatedExecutor executor = new PlatformAuthenticatedExecutor(c.getBean(com.arte.app.platform.identity.RbacIdentityProvider.class),
-                    new PlatformPersistenceExecutor(c.getBean("newAiPersistenceScheduler", reactor.core.scheduler.Scheduler.class), f.f.f.tx));
+                    new PlatformPersistenceExecutor(c.getBean("aiPersistenceScheduler", reactor.core.scheduler.Scheduler.class), f.f.f.tx));
             ModelPublicationController controller = new ModelPublicationController(executor, c.getBean(ModelPublicationService.class));
             String scopeJson = f.f.f.json.write(f.scope);
             String body = "{\"scope\":" + scopeJson + ",\"resourceId\":\"" + model.resource().resourceId() + "\"}";
@@ -454,7 +454,7 @@ class PersonalModelPublicationIntegrationTest {
             java.util.concurrent.atomic.AtomicReference<ModelResourceVersion> published = new java.util.concurrent.atomic.AtomicReference<>();
             runner.run(c -> {
                 assertNull(c.getStartupFailure());
-                NewAiProperties infrastructure = c.getBean(NewAiProperties.class);
+                AiProperties infrastructure = c.getBean(AiProperties.class);
 
 
                 DatabaseAiControlService db = c.getBean(DatabaseAiControlService.class);
@@ -465,7 +465,7 @@ class PersonalModelPublicationIntegrationTest {
                 db.setConnectionVersionEnabled(f.f.f.actor, f.f.meta("independent-enable"), 1, connection, true);
                 AiControlData.Catalog reviewed = db.publishModelPlan(f.f.f.actor, f.f.meta("independent-plan"), 2,
                         new ReviewedModelSettings("independent", connection, "independent-model", 65536, "CNY", "1", "2", true, true)).value().catalog();
-                com.arte.ainew.pojo.model.ReviewedModelPlan plan = reviewed.reviewedPlans().getFirst();
+                com.arte.ai.pojo.model.ReviewedModelPlan plan = reviewed.reviewedPlans().getFirst();
                 // 预算审批是独立、显式操作；方案发布不分配预算。
                 assertTrue(reviewed.defaults().budgets().isEmpty());
                 db.updateDefaultAiPolicy(f.f.f.actor, f.f.meta("independent-budget"), 3, true,
@@ -494,8 +494,8 @@ class PersonalModelPublicationIntegrationTest {
                 MybatisPayloadPersistence payloads = c.getBean(MybatisPayloadPersistence.class);
                 GenerationDispatcher dispatcher = new GenerationDispatcher(c.getBean(AdmissionAuthorization.class), c.getBean(CapabilityCatalog.class), c.getBean(BindingManager.class),
                         c.getBean(PublishedAiCatalog.class), c.getBean(AiExecutionPolicyProvider.class), c.getBean(AiAdmissionAuthorizationGuard.class), executions, executions, executions, payloads, payloads, executions,
-                        c.getBean(com.arte.ainew.spi.gateway.ModelGateway.class), infrastructure,
-                        new NewAiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
+                        c.getBean(com.arte.ai.spi.gateway.ModelGateway.class), infrastructure,
+                        new AiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
                 OutboxMessage message = executions.claim(OutboxMessage.Kind.DISPATCH, "independent-worker", Duration.ofSeconds(60), 1).block(WAIT).getFirst();
                 dispatcher.dispatch(message, ExecutionRuntimeContext.start(accepted.request().context())).block(WAIT);
                 Invocation complete = executions.find(message.owner(), message.invocationId()).block(WAIT);
@@ -504,7 +504,7 @@ class PersonalModelPublicationIntegrationTest {
                 assertEquals(1L, f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_settlement WHERE evidence_kind='PROVIDER_BILL'", Long.class));
                 assertTrue(f.f.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_settlement", String.class).contains("SETTLED"));
 
-                String conversation = c.getBean(com.arte.ainew.api.conversation.ConversationService.class)
+                String conversation = c.getBean(com.arte.ai.api.conversation.ConversationService.class)
                         .create("出口撤销验证", null, List.of(), f.f.execution(db, f.scope,
                                 Set.of(AdmissionAuthorization.CONVERSATION), "egress-conversation")).block(WAIT).conversationId();
                 Invocation pending = accept(c, version, 128, conversation);
@@ -585,13 +585,13 @@ class PersonalModelPublicationIntegrationTest {
                 MybatisExecutionPersistence executions = c.getBean(MybatisExecutionPersistence.class);
                 MybatisPayloadPersistence payloads = c.getBean(MybatisPayloadPersistence.class);
                 {
-                    com.arte.ainew.spi.gateway.ModelGateway gateway = c.getBean(com.arte.ainew.spi.gateway.ModelGateway.class);
+                    com.arte.ai.spi.gateway.ModelGateway gateway = c.getBean(com.arte.ai.spi.gateway.ModelGateway.class);
                     assertInstanceOf(DefaultModelGateway.class, gateway);
                     assertEquals(1, c.getBeansOfType(ConnectionCredentialResolver.class).size());
                     assertInstanceOf(ModelPublicationCredentialResolver.class, c.getBean(ConnectionCredentialResolver.class));
                     GenerationDispatcher dispatcher = new GenerationDispatcher(c.getBean(AdmissionAuthorization.class), c.getBean(CapabilityCatalog.class), c.getBean(BindingManager.class),
                             c.getBean(PublishedAiCatalog.class), c.getBean(AiExecutionPolicyProvider.class), c.getBean(AiAdmissionAuthorizationGuard.class), executions, executions, executions, payloads, payloads, executions,
-                            gateway, c.getBean(NewAiProperties.class), new NewAiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
+                            gateway, c.getBean(AiProperties.class), new AiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
                     OutboxMessage message = executions.claim(OutboxMessage.Kind.DISPATCH, "personal-test-worker", Duration.ofSeconds(60), 1).block(WAIT).getFirst();
                     dispatcher.dispatch(message, ExecutionRuntimeContext.start(accepted.request().context())).block(WAIT);
                     Invocation complete = executions.find(message.owner(), message.invocationId()).block(WAIT);
@@ -610,10 +610,10 @@ class PersonalModelPublicationIntegrationTest {
                         assertTrue(settlement.contains("SETTLED"));
                     }
                     if ("RULE".equals(governanceChange)) {
-                        assertEquals("BUDGET_RULE_NOT_CONFIGURED", c.getBean(com.arte.ainew.api.model.ModelUsagePreparationService.class)
+                        assertEquals("BUDGET_RULE_NOT_CONFIGURED", c.getBean(com.arte.ai.api.model.ModelUsagePreparationService.class)
                                 .status(f.f.f.actor, f.scope, model.resource(), version.publication().binding().definition()).reason());
                         assertThrows(RuntimeException.class, () -> accept(c, version, 128));
-                        BudgetCommands.Account account = new com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec().decode(
+                        BudgetCommands.Account account = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec().decode(
                                 f.f.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class), BudgetCommands.Account.class);
                         assertTrue(account.charged().amount().signum() > 0);
                         assertEquals(0, account.held().amount().signum());
@@ -623,10 +623,10 @@ class PersonalModelPublicationIntegrationTest {
                         validate(c, 2, 1, true);
                         ModelResourceVersion next = publishSelectedFixture(c, "version-switch", 1, 2, 1);
                         assertNotEquals(version.publication().binding().definition(), next.publication().binding().definition());
-                        assertEquals("MODEL_VERSION_NOT_ENABLED", c.getBean(com.arte.ainew.api.model.ModelUsagePreparationService.class)
+                        assertEquals("MODEL_VERSION_NOT_ENABLED", c.getBean(com.arte.ai.api.model.ModelUsagePreparationService.class)
                                 .status(f.f.f.actor, f.scope, model.resource(), version.publication().binding().definition()).reason());
                         ExecutionContext retry = f.execution(c, "regenerate-old-version");
-                        long conversationVersion = c.getBean(com.arte.ainew.api.conversation.ConversationService.class)
+                        long conversationVersion = c.getBean(com.arte.ai.api.conversation.ConversationService.class)
                                 .find(accepted.conversation().conversationId(), retry).block(WAIT).version();
                         EntryRequests.Regenerate regeneration = new EntryRequests.Regenerate(accepted.request().context().executionId(), conversationVersion,
                                 new ExecutionOptions(retry.deadline(), 1, 4096, 0, 0, Duration.ofSeconds(60)));
@@ -635,49 +635,49 @@ class PersonalModelPublicationIntegrationTest {
                         assertEquals(1, calls.get());
                     }
                     if ("CHILD".equals(governanceChange)) {
-                        com.arte.ainew.pojo.context.ContextSnapshot snapshot = payloads.find(message.owner(), accepted.contextSnapshotId()).block(WAIT);
+                        com.arte.ai.pojo.context.ContextSnapshot snapshot = payloads.find(message.owner(), accepted.contextSnapshotId()).block(WAIT);
                         com.arte.app.platform.ai.tool.LocalTextTools local = new com.arte.app.platform.ai.tool.LocalTextTools(Clock.systemUTC());
-                        com.arte.ainew.pojo.tool.ToolDefinitionRevision tool = local.definitions().tools().getFirst();
+                        com.arte.ai.pojo.tool.ToolDefinitionRevision tool = local.definitions().tools().getFirst();
                         com.arte.core.pojo.value.StructuredValue.ObjectValue configuration = new com.arte.core.pojo.value.StructuredValue.ObjectValue(Map.of());
-                        com.arte.ainew.pojo.tool.ToolBindingResolution resolution = new com.arte.ainew.pojo.tool.ToolBindingResolution(
+                        com.arte.ai.pojo.tool.ToolBindingResolution resolution = new com.arte.ai.pojo.tool.ToolBindingResolution(
                                 new DefinitionRef("binding", "m3-child-tool", "p1-" + "1".repeat(64)), new DefinitionRef("binding", "m3-child-tool", "r1"), message.owner(),
-                                tool, tool.tool().checksum(), configuration, com.arte.ainew.serialization.ToolCatalogDigests.configuration(configuration),
+                                tool, tool.tool().checksum(), configuration, com.arte.ai.serialization.ToolCatalogDigests.configuration(configuration),
                                 tool.tool().defaultPolicy(), Set.of(), Map.of());
-                        com.arte.ainew.pojo.tool.ToolSchemaDefinition schema = local.definitions().schemas().stream().filter(value -> value.definition().equals(tool.tool().inputSchema())).findFirst().orElseThrow();
-                        com.arte.ainew.pojo.tool.ToolSetSnapshot tools = new com.arte.ainew.pojo.tool.ToolSetSnapshot(message.owner(),
-                                List.of(new com.arte.ainew.pojo.tool.ToolSetSnapshot.Entry("tool_0", resolution, resolution.effectivePolicy(), schema)));
-                        snapshot = com.arte.ainew.application.tool.chat.ToolChatInputs.snapshot(UUID.randomUUID().toString(), snapshot, snapshot.messages(), tools,
-                                Clock.systemUTC().instant(), c.getBean(NewAiProperties.class).limits());
+                        com.arte.ai.pojo.tool.ToolSchemaDefinition schema = local.definitions().schemas().stream().filter(value -> value.definition().equals(tool.tool().inputSchema())).findFirst().orElseThrow();
+                        com.arte.ai.pojo.tool.ToolSetSnapshot tools = new com.arte.ai.pojo.tool.ToolSetSnapshot(message.owner(),
+                                List.of(new com.arte.ai.pojo.tool.ToolSetSnapshot.Entry("tool_0", resolution, resolution.effectivePolicy(), schema)));
+                        snapshot = com.arte.ai.application.tool.chat.ToolChatInputs.snapshot(UUID.randomUUID().toString(), snapshot, snapshot.messages(), tools,
+                                Clock.systemUTC().instant(), c.getBean(AiProperties.class).limits());
                         ExecutionContext original = accepted.request().context();
                         ExecutionContext root = new ExecutionContext("m3-tool-chat-run", original.traceId(), original.authorization(), original.deadline(),
                                 null, null, original.releaseRef(), "m3-run");
-                        com.arte.ainew.pojo.tool.ToolChatBudgetPlan plan = new com.arte.ainew.pojo.tool.ToolChatBudgetPlan(List.of(f.f.money("1")), List.of(
-                                new com.arte.ainew.pojo.tool.ToolChatBudgetPlan.Selection(version.publication().binding().definition(), version.publication().binding().capability().definition(),
-                                        CapabilityDescriptor.Kind.GENERATION, com.arte.ainew.spi.persistence.DispatchPreparationStore.BillingMode.CHARGE, original.budgetRef(),
-                                        version.publication().rate().definition(), new com.arte.ainew.pojo.tool.ToolChatBudgetPlan.ModelPrice(version.publication().rate().inputPerMillion(), version.publication().rate().outputPerMillion())),
-                                new com.arte.ainew.pojo.tool.ToolChatBudgetPlan.Selection(resolution.definition(), tool.tool().capability(), CapabilityDescriptor.Kind.TOOL,
-                                        com.arte.ainew.spi.persistence.DispatchPreparationStore.BillingMode.FREE, null, null, null)));
-                        com.arte.ainew.persistence.mybatis.MybatisToolChatRunStore runs = new com.arte.ainew.persistence.mybatis.MybatisToolChatRunStore(f.f.f.source,
-                                new com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec(), c.getBean("newAiPersistenceScheduler", reactor.core.scheduler.Scheduler.class));
-                        com.arte.ainew.pojo.tool.ToolChatRunSnapshot fixed = new com.arte.ainew.pojo.tool.ToolChatRunSnapshot(root, snapshot, version.publication().binding(),
+                        com.arte.ai.pojo.tool.ToolChatBudgetPlan plan = new com.arte.ai.pojo.tool.ToolChatBudgetPlan(List.of(f.f.money("1")), List.of(
+                                new com.arte.ai.pojo.tool.ToolChatBudgetPlan.Selection(version.publication().binding().definition(), version.publication().binding().capability().definition(),
+                                        CapabilityDescriptor.Kind.GENERATION, com.arte.ai.spi.persistence.DispatchPreparationStore.BillingMode.CHARGE, original.budgetRef(),
+                                        version.publication().rate().definition(), new com.arte.ai.pojo.tool.ToolChatBudgetPlan.ModelPrice(version.publication().rate().inputPerMillion(), version.publication().rate().outputPerMillion())),
+                                new com.arte.ai.pojo.tool.ToolChatBudgetPlan.Selection(resolution.definition(), tool.tool().capability(), CapabilityDescriptor.Kind.TOOL,
+                                        com.arte.ai.spi.persistence.DispatchPreparationStore.BillingMode.FREE, null, null, null)));
+                        com.arte.ai.persistence.mybatis.MybatisToolChatRunStore runs = new com.arte.ai.persistence.mybatis.MybatisToolChatRunStore(f.f.f.source,
+                                new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec(), c.getBean("aiPersistenceScheduler", reactor.core.scheduler.Scheduler.class));
+                        com.arte.ai.pojo.tool.ToolChatRunSnapshot fixed = new com.arte.ai.pojo.tool.ToolChatRunSnapshot(root, snapshot, version.publication().binding(),
                                 new GenerationOptions(128, null, null, List.of()), tools,
-                                new com.arte.ainew.pojo.tool.ToolChatRunSnapshot.Limits(Duration.ofSeconds(60), 2, 2, 1), Clock.systemUTC().instant(), plan);
+                                new com.arte.ai.pojo.tool.ToolChatRunSnapshot.Limits(Duration.ofSeconds(60), 2, 2, 1), Clock.systemUTC().instant(), plan);
                         assertTrue(runs.accept(fixed, value -> {
                         }).block(WAIT).successful());
-                        com.arte.ainew.pojo.tool.ToolChatCommands.Lease lease = runs.claim("m3-run-worker", 1, Duration.ofSeconds(60)).block(WAIT).getFirst();
-                        com.arte.ainew.pojo.tool.ToolChatStep step = runs.advance(new com.arte.ainew.pojo.tool.ToolChatCommands.Advance(lease, 0, "m3-plan-model",
-                                com.arte.ainew.pojo.tool.ToolChatRun.State.RUNNING, com.arte.ainew.pojo.tool.ToolChatRun.Phase.WAITING_MODEL, 0,
-                                List.of(new com.arte.ainew.pojo.tool.ToolChatStep.Plan(0, new com.arte.ainew.pojo.tool.ToolChatStep.Model(snapshot))), Clock.systemUTC().instant(), null, null), value -> {
+                        com.arte.ai.pojo.tool.ToolChatCommands.Lease lease = runs.claim("m3-run-worker", 1, Duration.ofSeconds(60)).block(WAIT).getFirst();
+                        com.arte.ai.pojo.tool.ToolChatStep step = runs.advance(new com.arte.ai.pojo.tool.ToolChatCommands.Advance(lease, 0, "m3-plan-model",
+                                com.arte.ai.pojo.tool.ToolChatRun.State.RUNNING, com.arte.ai.pojo.tool.ToolChatRun.Phase.WAITING_MODEL, 0,
+                                List.of(new com.arte.ai.pojo.tool.ToolChatStep.Plan(0, new com.arte.ai.pojo.tool.ToolChatStep.Model(snapshot))), Clock.systemUTC().instant(), null, null), value -> {
                         }).block(WAIT).value().steps().getFirst();
-                        com.arte.ainew.application.tool.chat.ToolChatBudgetSelector selector = new com.arte.ainew.application.tool.chat.ToolChatBudgetSelector(runs,
+                        com.arte.ai.application.tool.chat.ToolChatBudgetSelector selector = new com.arte.ai.application.tool.chat.ToolChatBudgetSelector(runs,
                                 c.getBean(AdmissionAuthorization.class), c.getBean(AiResourceEntitlementService.class), c.getBean(PublishedAiCatalog.class),
-                                c.getBean(com.arte.ainew.spi.control.BudgetDefinitionProvider.class), c.getBean(com.arte.ainew.api.execution.BudgetService.class), null, Clock.systemUTC());
+                                c.getBean(com.arte.ai.spi.control.BudgetDefinitionProvider.class), c.getBean(com.arte.ai.api.execution.BudgetService.class), null, Clock.systemUTC());
                         ExecutionContext childContext = selector.child(root.executionId(), step.childExecutionId(), Set.of(AdmissionAuthorization.INVOKE), original.deadline(), root).block(WAIT);
-                        com.arte.ainew.pojo.execution.InvocationRequest<com.arte.ainew.pojo.generation.GenerationRequest> childRequest = new com.arte.ainew.pojo.execution.InvocationRequest<>(
-                                accepted.request().capability(), accepted.request().binding(), accepted.request().kind(), new com.arte.ainew.pojo.generation.GenerationRequest(snapshot.messages(), new GenerationOptions(128, null, null, List.of()), tools.descriptions(), new com.arte.ainew.pojo.generation.GenerationRequest.TextOutput()),
+                        com.arte.ai.pojo.execution.InvocationRequest<com.arte.ai.pojo.generation.GenerationRequest> childRequest = new com.arte.ai.pojo.execution.InvocationRequest<>(
+                                accepted.request().capability(), accepted.request().binding(), accepted.request().kind(), new com.arte.ai.pojo.generation.GenerationRequest(snapshot.messages(), new GenerationOptions(128, null, null, List.of()), tools.descriptions(), new com.arte.ai.pojo.generation.GenerationRequest.TextOutput()),
                                 new ExecutionOptions(childContext.deadline(), 1, 4096, 1, 1, Duration.ofSeconds(60)), childContext);
-                        AcceptedExecution child = c.getBean(com.arte.ainew.api.execution.InvocationCoordinator.class).submit(
-                                new com.arte.ainew.pojo.execution.InvocationSubmission<>(childRequest, snapshot, null, null, null)).block(WAIT);
+                        AcceptedExecution child = c.getBean(com.arte.ai.api.execution.InvocationCoordinator.class).submit(
+                                new com.arte.ai.pojo.execution.InvocationSubmission<>(childRequest, snapshot, null, null, null)).block(WAIT);
                         Invocation childInvocation = executions.find(message.owner(), child.executionId()).block(WAIT);
                         assertEquals("m3-tool-chat-run", childInvocation.request().context().parentExecutionId());
                         com.arte.app.platform.ai.AiControlData.BudgetRulesView rules = governance.getRules(f.f.f.actor, f.scope);

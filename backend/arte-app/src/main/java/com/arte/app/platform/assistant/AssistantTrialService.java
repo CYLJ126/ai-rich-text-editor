@@ -1,31 +1,31 @@
 package com.arte.app.platform.assistant;
 
-import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.execution.InvocationCoordinator;
-import com.arte.ainew.application.assistant.DefaultAssistantManager;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.context.TextContextService;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.common.execution.AcceptedExecution;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
-import com.arte.ainew.pojo.assistant.Assistants.Draft;
-import com.arte.ainew.pojo.assistant.Assistants.Trial;
-import com.arte.ainew.pojo.context.AssistantSource;
-import com.arte.ainew.pojo.context.ContextBudget;
-import com.arte.ainew.pojo.context.ContextRequest;
-import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.pojo.execution.*;
-import com.arte.ainew.pojo.generation.ChatMessage;
-import com.arte.ainew.pojo.generation.GenerationOptions;
-import com.arte.ainew.pojo.generation.GenerationRequest;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.assistant.AssistantContextAccess.Prompt;
+import com.arte.ai.api.control.BindingManager;
+import com.arte.ai.api.execution.InvocationCoordinator;
+import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.context.TextContextService;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
+import com.arte.ai.pojo.assistant.Assistants.Draft;
+import com.arte.ai.pojo.assistant.Assistants.Trial;
+import com.arte.ai.pojo.context.AssistantSource;
+import com.arte.ai.pojo.context.ContextBudget;
+import com.arte.ai.pojo.context.ContextRequest;
+import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.execution.*;
+import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationOptions;
+import com.arte.ai.pojo.generation.GenerationRequest;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.assistant.AssistantContextAccess.Prompt;
 import com.arte.app.platform.persistence.JdbcAssistantStore;
 import com.arte.app.platform.persistence.PlatformPersistenceExecutor;
 import com.arte.core.enums.ResultCodeEnum;
@@ -82,22 +82,22 @@ public final class AssistantTrialService {
     private final BindingManager bindings;
     private final InvocationCoordinator coordinator;
     private final AdmissionAuthorization admissionAuthorization;
-    private final NewAiProperties properties;
-    private final NewAiExecutionProperties execution;
+    private final AiProperties properties;
+    private final AiExecutionProperties execution;
     private final R2dbcAssistantTrialStore reactive;
 
     public AssistantTrialService(JdbcAssistantStore store, PlatformAssistantExecutionAccess access,
                                  PlatformPersistenceExecutor executor, MybatisPayloadPersistence payloads, MybatisExecutionPersistence executions,
                                  TextContextService contexts, BindingManager bindings, InvocationCoordinator coordinator,
                                  AdmissionAuthorization admissionAuthorization,
-                                 NewAiProperties properties, NewAiExecutionProperties execution) {
+                                 AiProperties properties, AiExecutionProperties execution) {
         this(store, access, executor, payloads, executions, contexts, bindings, coordinator,
                 admissionAuthorization, properties, execution, null);
     }
 
     AssistantTrialService(R2dbcAssistantTrialStore reactive, TextContextService contexts, BindingManager bindings,
                           InvocationCoordinator coordinator, AdmissionAuthorization admissionAuthorization,
-                          NewAiProperties properties, NewAiExecutionProperties execution) {
+                          AiProperties properties, AiExecutionProperties execution) {
         this(null, null, null, null, null, contexts, bindings, coordinator,
                 admissionAuthorization, properties, execution, reactive);
     }
@@ -105,8 +105,8 @@ public final class AssistantTrialService {
     private AssistantTrialService(JdbcAssistantStore store, PlatformAssistantExecutionAccess access,
                                   PlatformPersistenceExecutor executor, MybatisPayloadPersistence payloads, MybatisExecutionPersistence executions,
                                   TextContextService contexts, BindingManager bindings, InvocationCoordinator coordinator,
-                                  AdmissionAuthorization admissionAuthorization, NewAiProperties properties,
-                                  NewAiExecutionProperties execution, R2dbcAssistantTrialStore reactive) {
+                                  AdmissionAuthorization admissionAuthorization, AiProperties properties,
+                                  AiExecutionProperties execution, R2dbcAssistantTrialStore reactive) {
         this.store = store;
         this.access = access;
         this.executor = executor;

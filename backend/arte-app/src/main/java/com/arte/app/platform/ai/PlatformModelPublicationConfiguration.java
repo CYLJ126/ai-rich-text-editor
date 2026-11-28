@@ -1,9 +1,9 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiGenerationProperties;
-import com.arte.ainew.infrastructure.http.EnvironmentCredentialResolver;
-import com.arte.ainew.spi.model.ModelCredentialCipher;
-import com.arte.ainew.spi.persistence.ExecutionReadStore;
+import com.arte.ai.config.AiGenerationProperties;
+import com.arte.ai.infrastructure.http.EnvironmentCredentialResolver;
+import com.arte.ai.spi.model.ModelCredentialCipher;
+import com.arte.ai.spi.persistence.ExecutionReadStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -24,13 +24,13 @@ import java.time.Clock;
  * @since 2026/10/31 20:55 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(NewAiGenerationProperties.class)
+@EnableConfigurationProperties(AiGenerationProperties.class)
 @ConditionalOnProperty(prefix = "arte.ai-new-model-publication", name = "enabled", havingValue = "true")
 public class PlatformModelPublicationConfiguration {
 
     @Bean
     @ConditionalOnBean(R2dbcModelPublicationCommands.class)
-    ModelPublicationCredentialResolver modelPublicationCredentialResolver(NewAiGenerationProperties generation, ExecutionReadStore executions,
+    ModelPublicationCredentialResolver modelPublicationCredentialResolver(AiGenerationProperties generation, ExecutionReadStore executions,
                                                                           ModelCredentialCipher cipher,
                                                                           ObjectProvider<R2dbcGenerationDispatchAuthorization> authority,
                                                                           PublicTransactionRunner transactions,

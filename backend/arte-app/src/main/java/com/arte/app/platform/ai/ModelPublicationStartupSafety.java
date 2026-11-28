@@ -1,10 +1,10 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.spi.control.AiResourceEntitlementService;
-import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
-import com.arte.ainew.spi.model.ModelAclAccess;
-import com.arte.ainew.spi.model.ModelPublicationRuntime;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.spi.control.AiResourceEntitlementService;
+import com.arte.ai.spi.credential.ConnectionCredentialResolver;
+import com.arte.ai.spi.model.ModelAclAccess;
+import com.arte.ai.spi.model.ModelPublicationRuntime;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -29,7 +29,7 @@ import java.util.concurrent.TimeoutException;
 public final class ModelPublicationStartupSafety implements SmartInitializingSingleton {
 
     private final DatabaseClient database;
-    private final NewAiProperties properties;
+    private final AiProperties properties;
     private final ObjectProvider<ModelPublicationRuntime> runtime;
     private final ObjectProvider<R2dbcModelPublicationCommands> reactivePublications;
     private final ObjectProvider<R2dbcGenerationDispatchAuthorization> reactiveAuthority;
@@ -38,7 +38,7 @@ public final class ModelPublicationStartupSafety implements SmartInitializingSin
     private final ObjectProvider<AiResourceEntitlementService> entitlements;
     private final ObjectProvider<ConnectionCredentialResolver> credentials;
 
-    public ModelPublicationStartupSafety(DatabaseClient database, NewAiProperties properties,
+    public ModelPublicationStartupSafety(DatabaseClient database, AiProperties properties,
                                          ObjectProvider<ModelPublicationRuntime> runtime, ObjectProvider<ModelAclAccess> acl,
                                          ObjectProvider<AiResourceEntitlementService> entitlements, ObjectProvider<ConnectionCredentialResolver> credentials,
                                          ObjectProvider<R2dbcModelPublicationCommands> reactivePublications,

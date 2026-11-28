@@ -1,7 +1,7 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.ModelDraftChecks;
-import com.arte.ainew.pojo.model.ModelDrafts.Credential;
+import com.arte.ai.application.model.ModelDraftChecks;
+import com.arte.ai.pojo.model.ModelDrafts.Credential;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;

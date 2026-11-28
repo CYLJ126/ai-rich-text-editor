@@ -1,31 +1,31 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.control.CapabilityCatalog;
-import com.arte.ainew.api.model.*;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.control.BudgetAccountQueryService;
-import com.arte.ainew.application.control.ChatConfigurationQueryService;
-import com.arte.ainew.application.execution.GenerationDispatcher;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.context.ExecutionContextFactory;
-import com.arte.ainew.context.ExecutionRuntimeContext;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.OutboxMessage;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
-import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
-import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
-import com.arte.ainew.spi.control.PublishedAiCatalog;
-import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.model.ModelConnectionValidator;
-import com.arte.ainew.spi.model.ModelResourceStore;
-import com.arte.ainew.web.NewAiHttpContext;
-import com.arte.ainew.web.controller.NewAiBudgetController;
-import com.arte.ainew.web.controller.NewAiConfigurationController;
+import com.arte.ai.api.control.BindingManager;
+import com.arte.ai.api.control.CapabilityCatalog;
+import com.arte.ai.api.model.*;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.control.BudgetAccountQueryService;
+import com.arte.ai.application.control.ChatConfigurationQueryService;
+import com.arte.ai.application.execution.GenerationDispatcher;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.context.ExecutionContextFactory;
+import com.arte.ai.context.ExecutionRuntimeContext;
+import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.OutboxMessage;
+import com.arte.ai.pojo.model.ModelResourceVersion;
+import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ai.spi.control.AiExecutionPolicyProvider;
+import com.arte.ai.spi.control.PublishedAiCatalog;
+import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.model.ModelConnectionValidator;
+import com.arte.ai.spi.model.ModelResourceStore;
+import com.arte.ai.web.AiHttpContext;
+import com.arte.ai.web.controller.AiBudgetController;
+import com.arte.ai.web.controller.AiConfigurationController;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
@@ -86,17 +86,17 @@ class PersonalModelBrowserAcceptanceTest {
                     f.f.f.f.jdbc.update("DELETE FROM arte_ai_budget_definition");
                 }
                 PlatformAuthenticatedExecutor executor = new PlatformAuthenticatedExecutor(c.getBean(RbacIdentityProvider.class),
-                        new PlatformPersistenceExecutor(c.getBean("newAiPersistenceScheduler", Scheduler.class), f.f.f.f.tx));
+                        new PlatformPersistenceExecutor(c.getBean("aiPersistenceScheduler", Scheduler.class), f.f.f.f.tx));
                 DefaultWorkspaceServices services = c.getBean(DefaultWorkspaceServices.class);
-                NewAiHttpContext aiHttp = new NewAiHttpContext(c.getBean(ExecutionContextFactory.class), c.getBean(NewAiProperties.class));
+                AiHttpContext aiHttp = new AiHttpContext(c.getBean(ExecutionContextFactory.class), c.getBean(AiProperties.class));
                 try (ManagementHttpHarness http = new ManagementHttpHarness(
                         new ModelResourceController(executor, c.getBean(ModelResourceService.class), c.getBean(ModelAclMigrationService.class)),
                         new ModelDraftController(executor, c.getBean(ModelDraftService.class), c.getBean(ModelConnectionValidator.class), c.getBean(ModelResourceService.class)),
                         new ModelPublicationController(executor, c.getBean(ModelPublicationService.class)),
-                        new ReviewedModelPlanController(executor, c.getBean(com.arte.ainew.api.model.ModelDraftService.class)),
+                        new ReviewedModelPlanController(executor, c.getBean(com.arte.ai.api.model.ModelDraftService.class)),
                         JdbcModelManagementFixture.usageController(executor, c.getBean(ModelUsagePreparationService.class)),
-                        new NewAiConfigurationController(c.getBean(ChatConfigurationQueryService.class), aiHttp, c.getBean(NewAiProperties.class)),
-                        new NewAiBudgetController(c.getBean(BudgetAccountQueryService.class), aiHttp, c.getBean(NewAiProperties.class)),
+                        new AiConfigurationController(c.getBean(ChatConfigurationQueryService.class), aiHttp, c.getBean(AiProperties.class)),
+                        new AiBudgetController(c.getBean(BudgetAccountQueryService.class), aiHttp, c.getBean(AiProperties.class)),
                         new ResourceAccessController(executor, services.resources(), c.getBean("platformAuthorizationService", AuthorizationService.class)),
                         new WorkspaceAccessController(
                                         PlatformServiceTestFactory.workspaceAccessFixture(executor, services.authorization())))) {
@@ -127,7 +127,7 @@ class PersonalModelBrowserAcceptanceTest {
                                 MybatisPayloadPersistence payloads = c.getBean(MybatisPayloadPersistence.class);
                                 GenerationDispatcher dispatcher = new GenerationDispatcher(c.getBean(AdmissionAuthorization.class), c.getBean(CapabilityCatalog.class), c.getBean(BindingManager.class),
                                         c.getBean(PublishedAiCatalog.class), c.getBean(AiExecutionPolicyProvider.class), c.getBean(AiAdmissionAuthorizationGuard.class), executions, executions, executions, payloads, payloads, executions,
-                                        c.getBean(ModelGateway.class), c.getBean(NewAiProperties.class), new NewAiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
+                                        c.getBean(ModelGateway.class), c.getBean(AiProperties.class), new AiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
                                 OutboxMessage message = executions.claim(OutboxMessage.Kind.DISPATCH, "browser-worker", Duration.ofSeconds(60), 1).block(Duration.ofSeconds(15)).getFirst();
                                 dispatcher.dispatch(message, ExecutionRuntimeContext.start(accepted.request().context())).block(Duration.ofSeconds(20));
                                 Invocation complete = executions.find(ExecutionOwners.from(accepted.request().context()), accepted.request().context().executionId()).block(Duration.ofSeconds(15));

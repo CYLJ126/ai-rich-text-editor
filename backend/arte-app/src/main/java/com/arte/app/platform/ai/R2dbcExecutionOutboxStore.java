@@ -1,25 +1,25 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.execution.DispatchClaimOrder;
-import com.arte.ainew.application.execution.DispatchSchedulingException;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.common.execution.ExecutionError;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.config.NewAiExecutionProperties.DispatchLimits;
-import com.arte.ainew.config.NewAiSchedulingProperties;
-import com.arte.ainew.pojo.execution.Attempt;
-import com.arte.ainew.pojo.execution.DispatchPlan;
-import com.arte.ainew.pojo.execution.ExecutionPayload;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.OutboxMessage;
-import com.arte.ainew.pojo.execution.OutboxMessage.WorkClass;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.persistence.DispatchLimitStore;
-import com.arte.ainew.spi.persistence.DispatchSchedulingStore;
-import com.arte.ainew.spi.persistence.ExecutionOutboxStore;
+import com.arte.ai.application.execution.DispatchClaimOrder;
+import com.arte.ai.application.execution.DispatchSchedulingException;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.common.execution.ExecutionError;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.config.AiExecutionProperties.DispatchLimits;
+import com.arte.ai.config.AiSchedulingProperties;
+import com.arte.ai.pojo.execution.Attempt;
+import com.arte.ai.pojo.execution.DispatchPlan;
+import com.arte.ai.pojo.execution.ExecutionPayload;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.OutboxMessage;
+import com.arte.ai.pojo.execution.OutboxMessage.WorkClass;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.persistence.DispatchLimitStore;
+import com.arte.ai.spi.persistence.DispatchSchedulingStore;
+import com.arte.ai.spi.persistence.ExecutionOutboxStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
@@ -39,16 +39,16 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.BiFunction;
 
-import static com.arte.ainew.application.execution.DispatchSchedulingException.Reason.NODE_NOT_READY;
-import static com.arte.ainew.application.execution.DispatchSchedulingException.Reason.PLAN_REQUIRED;
-import static com.arte.ainew.application.execution.DispatchSchedulingException.Reason.QUEUE_FULL;
-import static com.arte.ainew.application.execution.DispatchSchedulingException.Reason.UNAVAILABLE;
-import static com.arte.ainew.pojo.execution.ExecutionCommands.validLease;
-import static com.arte.ainew.pojo.execution.OutboxMessage.Kind.DISPATCH;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.INVALID_STATE;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.LEASE_LOST;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.application.execution.DispatchSchedulingException.Reason.NODE_NOT_READY;
+import static com.arte.ai.application.execution.DispatchSchedulingException.Reason.PLAN_REQUIRED;
+import static com.arte.ai.application.execution.DispatchSchedulingException.Reason.QUEUE_FULL;
+import static com.arte.ai.application.execution.DispatchSchedulingException.Reason.UNAVAILABLE;
+import static com.arte.ai.pojo.execution.ExecutionCommands.validLease;
+import static com.arte.ai.pojo.execution.OutboxMessage.Kind.DISPATCH;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.LEASE_LOST;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.NOT_FOUND;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 
 /**
@@ -66,11 +66,11 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
     private final R2dbcBudgetSettlementService executions;
-    private final NewAiSchedulingProperties scheduling;
+    private final AiSchedulingProperties scheduling;
     private final String policyDigest;
 
     public R2dbcExecutionOutboxStore(DatabaseClient database, PublicTransactionRunner transactions,
-                                     R2dbcBudgetSettlementService executions, NewAiExecutionProperties properties) {
+                                     R2dbcBudgetSettlementService executions, AiExecutionProperties properties) {
         this.database = database;
         this.transactions = transactions;
         this.executions = executions;

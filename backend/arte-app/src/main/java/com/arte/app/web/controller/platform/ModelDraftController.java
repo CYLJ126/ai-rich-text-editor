@@ -1,13 +1,13 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.ainew.api.model.ModelDraftService;
-import com.arte.ainew.api.model.ModelResourceService;
-import com.arte.ainew.pojo.model.ModelDrafts.*;
-import com.arte.ainew.pojo.model.ModelListFilter;
-import com.arte.ainew.pojo.model.ModelResourceCommands;
-import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.model.ModelConnectionValidator;
-import com.arte.ainew.spi.model.ModelCredentialCipher;
+import com.arte.ai.api.model.ModelDraftService;
+import com.arte.ai.api.model.ModelResourceService;
+import com.arte.ai.pojo.model.ModelDrafts.*;
+import com.arte.ai.pojo.model.ModelListFilter;
+import com.arte.ai.pojo.model.ModelResourceCommands;
+import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.model.ModelConnectionValidator;
+import com.arte.ai.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.ai.R2dbcModelValidationService;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;

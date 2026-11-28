@@ -1,9 +1,9 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.PreparedActionTicketStore;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.PreparedActionTicketStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -18,8 +18,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 
-import static com.arte.ainew.spi.persistence.PreparedActionTicketStore.ownerHash;
-import static com.arte.ainew.spi.persistence.PreparedActionTicketStore.operationHash;
+import static com.arte.ai.spi.persistence.PreparedActionTicketStore.ownerHash;
+import static com.arte.ai.spi.persistence.PreparedActionTicketStore.operationHash;
 import static com.arte.core.enums.ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID;
 import static com.arte.core.enums.ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT;
 
@@ -39,7 +39,7 @@ public final class R2dbcPreparedActionTicketStore implements PreparedActionTicke
     private final Clock clock;
 
     public R2dbcPreparedActionTicketStore(DatabaseClient database, PublicTransactionRunner transactions,
-                                          ExecutionRecordCodec codec, @Qualifier("newAiClock") Clock clock) {
+                                          ExecutionRecordCodec codec, @Qualifier("aiClock") Clock clock) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;

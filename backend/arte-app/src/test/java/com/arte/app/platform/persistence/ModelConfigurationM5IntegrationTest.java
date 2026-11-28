@@ -1,10 +1,10 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.model.ModelAclMigrationService;
-import com.arte.ainew.api.model.ModelPublicationService;
-import com.arte.ainew.api.model.ModelResourceService;
-import com.arte.ainew.pojo.model.ModelResourceCommands;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
+import com.arte.ai.api.model.ModelAclMigrationService;
+import com.arte.ai.api.model.ModelPublicationService;
+import com.arte.ai.api.model.ModelResourceService;
+import com.arte.ai.pojo.model.ModelResourceCommands;
+import com.arte.ai.pojo.model.ModelResourceVersion;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
@@ -58,7 +58,7 @@ class ModelConfigurationM5IntegrationTest {
                 assertEquals(resources, fixture.f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_model_resource", Integer.class));
                 assertEquals(receipts, fixture.f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_platform_command", Integer.class));
                 PlatformAuthenticatedExecutor executor = new PlatformAuthenticatedExecutor(context.getBean(RbacIdentityProvider.class),
-                        new PlatformPersistenceExecutor(context.getBean("newAiPersistenceScheduler", Scheduler.class), fixture.f.f.f.f.tx));
+                        new PlatformPersistenceExecutor(context.getBean("aiPersistenceScheduler", Scheduler.class), fixture.f.f.f.f.tx));
                 try (ManagementHttpHarness http = new ManagementHttpHarness(new ModelResourceController(executor, models,
                         context.getBean(ModelAclMigrationService.class)))) {
                     Authentication auth = ManagementHttpHarness.login(fixture.f.f.f.f.jdbc, 1, "alice");

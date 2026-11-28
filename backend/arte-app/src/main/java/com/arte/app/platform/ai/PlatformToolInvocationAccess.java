@@ -1,12 +1,12 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.spi.auth.ToolInvocationAccess;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.spi.auth.ToolInvocationAccess;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;

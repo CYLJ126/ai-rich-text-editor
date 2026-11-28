@@ -1,7 +1,7 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.ainew.pojo.model.ModelUsageChecks;
-import com.arte.ainew.pojo.model.ModelUsagePreparation;
+import com.arte.ai.pojo.model.ModelUsageChecks;
+import com.arte.ai.pojo.model.ModelUsagePreparation;
 import com.arte.app.platform.ai.R2dbcModelUsagePreparation;
 import com.arte.app.web.platform.ModelResourcePayload;
 import com.arte.app.web.platform.ModelUsagePreparationPayload.Request;

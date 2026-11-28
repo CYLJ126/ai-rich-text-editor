@@ -1,12 +1,12 @@
 package com.arte.app.platform.assistant;
 
-import com.arte.ainew.application.assistant.DefaultAssistantManager;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.pojo.assistant.Assistants.Content;
-import com.arte.ainew.pojo.assistant.Assistants.State;
-import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.spi.persistence.ContextSnapshotReader;
+import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.pojo.assistant.Assistants.Content;
+import com.arte.ai.pojo.assistant.Assistants.State;
+import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.spi.persistence.ContextSnapshotReader;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;

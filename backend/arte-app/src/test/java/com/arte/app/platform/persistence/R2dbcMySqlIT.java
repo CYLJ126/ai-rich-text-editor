@@ -1,81 +1,81 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.control.CapabilityCatalog;
-import com.arte.ainew.api.control.ConnectionManager;
-import com.arte.ainew.api.entry.AiActionDefinition;
-import com.arte.ainew.api.entry.AiActionService;
-import com.arte.ainew.api.entry.ChatResultEvidenceService;
-import com.arte.ainew.api.entry.ExecutionReceiptService;
-import com.arte.ainew.application.assistant.DefaultAssistantManager;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.automation.DefaultAutomationRuntime;
-import com.arte.ainew.application.automation.DefaultSkillRegistry;
-import com.arte.ainew.application.control.BudgetAccountQueryService;
-import com.arte.ainew.application.conversation.DefaultConversationService;
-import com.arte.ainew.application.entry.DefaultExecutionReceiptService;
-import com.arte.ainew.application.execution.DefaultExecutionEventService;
-import com.arte.ainew.application.execution.DispatchSchedulingException;
-import com.arte.ainew.application.execution.LocalDispatchNotifier;
-import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
-import com.arte.ainew.application.gateway.DefaultModelGateway;
-import com.arte.ainew.application.model.DefaultModelPublicationService;
-import com.arte.ainew.application.model.ModelDraftChecks;
-import com.arte.ainew.application.model.ReviewedModelPlanChecks;
-import com.arte.ainew.application.search.ConversationSearchSyncWorker;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.application.support.TextInputs;
-import com.arte.ainew.application.tool.outcome.ToolOutcomeQueryRegistry;
-import com.arte.ainew.common.execution.*;
-import com.arte.ainew.config.*;
-import com.arte.ainew.context.ExecutionRuntimeContext;
-import com.arte.ainew.infrastructure.control.ConfigurationAiResourceEntitlementService;
-import com.arte.ainew.infrastructure.http.*;
-import com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
-import com.arte.ainew.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
-import com.arte.ainew.infrastructure.provider.qwen.QwenWire;
-import com.arte.ainew.infrastructure.search.ConversationSearchBootstrap;
-import com.arte.ainew.infrastructure.search.ElasticsearchConversationSearchIndex;
-import com.arte.ainew.infrastructure.search.ElasticsearchConversationSearchWriter;
-import com.arte.ainew.infrastructure.search.SearchIndexSchema;
-import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
-import com.arte.ainew.pojo.assistant.Assistants.Content;
-import com.arte.ainew.pojo.assistant.Assistants.Draft;
-import com.arte.ainew.pojo.automation.Automation;
-import com.arte.ainew.pojo.automation.WritingSkill;
-import com.arte.ainew.pojo.budget.*;
-import com.arte.ainew.pojo.context.*;
-import com.arte.ainew.pojo.control.*;
-import com.arte.ainew.pojo.conversation.*;
-import com.arte.ainew.pojo.entry.ChatCommands;
-import com.arte.ainew.pojo.execution.*;
-import com.arte.ainew.pojo.generation.*;
-import com.arte.ainew.pojo.model.*;
-import com.arte.ainew.pojo.search.ConversationSearch;
-import com.arte.ainew.pojo.search.SearchIndexRecord;
-import com.arte.ainew.pojo.search.SearchSync;
-import com.arte.ainew.pojo.thinking.ThinkingContracts;
-import com.arte.ainew.pojo.tool.*;
-import com.arte.ainew.serialization.*;
-import com.arte.ainew.spi.adapter.GenerationRoute;
-import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
-import com.arte.ainew.spi.adapter.ToolOutcomeQueryAdapter;
-import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
-import com.arte.ainew.spi.auth.AiControlConfigurationSource;
-import com.arte.ainew.spi.auth.ToolInvocationAccess;
-import com.arte.ainew.spi.auth.ToolManagementAccess;
-import com.arte.ainew.spi.control.AiResourceEntitlementService;
-import com.arte.ainew.spi.credential.ConnectionCredentialResolver;
-import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.model.ModelAclAccess;
-import com.arte.ainew.spi.model.ModelCredentialCipher;
-import com.arte.ainew.spi.model.ModelPublicationRuntime;
-import com.arte.ainew.spi.persistence.*;
-import com.arte.ainew.spi.search.ConversationSearchIndex;
-import com.arte.ainew.spi.search.ConversationSearchReads;
-import com.arte.ainew.spi.search.ConversationSearchWriter;
+import com.arte.ai.api.control.BindingManager;
+import com.arte.ai.api.control.CapabilityCatalog;
+import com.arte.ai.api.control.ConnectionManager;
+import com.arte.ai.api.entry.AiActionDefinition;
+import com.arte.ai.api.entry.AiActionService;
+import com.arte.ai.api.entry.ChatResultEvidenceService;
+import com.arte.ai.api.entry.ExecutionReceiptService;
+import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.automation.DefaultAutomationRuntime;
+import com.arte.ai.application.automation.DefaultSkillRegistry;
+import com.arte.ai.application.control.BudgetAccountQueryService;
+import com.arte.ai.application.conversation.DefaultConversationService;
+import com.arte.ai.application.entry.DefaultExecutionReceiptService;
+import com.arte.ai.application.execution.DefaultExecutionEventService;
+import com.arte.ai.application.execution.DispatchSchedulingException;
+import com.arte.ai.application.execution.LocalDispatchNotifier;
+import com.arte.ai.application.execution.LocalExecutionEventNotifier;
+import com.arte.ai.application.gateway.DefaultModelGateway;
+import com.arte.ai.application.model.DefaultModelPublicationService;
+import com.arte.ai.application.model.ModelDraftChecks;
+import com.arte.ai.application.model.ReviewedModelPlanChecks;
+import com.arte.ai.application.search.ConversationSearchSyncWorker;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.application.support.TextInputs;
+import com.arte.ai.application.tool.outcome.ToolOutcomeQueryRegistry;
+import com.arte.ai.common.execution.*;
+import com.arte.ai.config.*;
+import com.arte.ai.context.ExecutionRuntimeContext;
+import com.arte.ai.infrastructure.control.ConfigurationAiResourceEntitlementService;
+import com.arte.ai.infrastructure.http.*;
+import com.arte.ai.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter;
+import com.arte.ai.infrastructure.provider.qwen.QwenGenerationProviderAdapter;
+import com.arte.ai.infrastructure.provider.qwen.QwenWire;
+import com.arte.ai.infrastructure.search.ConversationSearchBootstrap;
+import com.arte.ai.infrastructure.search.ElasticsearchConversationSearchIndex;
+import com.arte.ai.infrastructure.search.ElasticsearchConversationSearchWriter;
+import com.arte.ai.infrastructure.search.SearchIndexSchema;
+import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
+import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
+import com.arte.ai.pojo.assistant.Assistants.Content;
+import com.arte.ai.pojo.assistant.Assistants.Draft;
+import com.arte.ai.pojo.automation.Automation;
+import com.arte.ai.pojo.automation.WritingSkill;
+import com.arte.ai.pojo.budget.*;
+import com.arte.ai.pojo.context.*;
+import com.arte.ai.pojo.control.*;
+import com.arte.ai.pojo.conversation.*;
+import com.arte.ai.pojo.entry.ChatCommands;
+import com.arte.ai.pojo.execution.*;
+import com.arte.ai.pojo.generation.*;
+import com.arte.ai.pojo.model.*;
+import com.arte.ai.pojo.search.ConversationSearch;
+import com.arte.ai.pojo.search.SearchIndexRecord;
+import com.arte.ai.pojo.search.SearchSync;
+import com.arte.ai.pojo.thinking.ThinkingContracts;
+import com.arte.ai.pojo.tool.*;
+import com.arte.ai.serialization.*;
+import com.arte.ai.spi.adapter.GenerationRoute;
+import com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose;
+import com.arte.ai.spi.adapter.ToolOutcomeQueryAdapter;
+import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ai.spi.auth.AiControlConfigurationSource;
+import com.arte.ai.spi.auth.ToolInvocationAccess;
+import com.arte.ai.spi.auth.ToolManagementAccess;
+import com.arte.ai.spi.control.AiResourceEntitlementService;
+import com.arte.ai.spi.credential.ConnectionCredentialResolver;
+import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.model.ModelAclAccess;
+import com.arte.ai.spi.model.ModelCredentialCipher;
+import com.arte.ai.spi.model.ModelPublicationRuntime;
+import com.arte.ai.spi.persistence.*;
+import com.arte.ai.spi.search.ConversationSearchIndex;
+import com.arte.ai.spi.search.ConversationSearchReads;
+import com.arte.ai.spi.search.ConversationSearchWriter;
 import com.arte.app.common.constant.WebsiteNewsParamHandler;
 import com.arte.app.config.DataSourceConfig;
 import com.arte.app.config.ElasticsearchConfig;
@@ -5419,7 +5419,7 @@ class R2dbcMySqlIT {
             var expires = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS).plusSeconds(600);
             var draft = new com.arte.article.infrastructure.ArticleCanvasAiStore.Material(id, subject, ACTOR, request, reference, input,
                     digest, digest, input, digest, List.of(), List.of(), List.of(), RUN + "-canvas-execution", RUN, expires, expires, null);
-            var preview = new com.arte.ainew.api.entry.PreparedActionService.Preview(RUN + "-canvas-prepare", expires.minusSeconds(10), null,
+            var preview = new com.arte.ai.api.entry.PreparedActionService.Preview(RUN + "-canvas-prepare", expires.minusSeconds(10), null,
                     digest, List.of(), List.of(), 10, null);
             var prepared = new com.arte.article.infrastructure.ArticleCanvasAiStore.Material(id, subject, ACTOR, request, reference, input,
                     digest, digest, input, digest, List.of(), List.of(), List.of(), draft.preparedExecutionId(), RUN, expires, preview.expiresAt(), preview);
@@ -5627,12 +5627,12 @@ class R2dbcMySqlIT {
             var target = new ArticleWriting.Target(scope, created.value().articleId());
             var original = preparedWriting(target, new ArticleAi.Base(1, 1, null, null));
             var submit = original.withPrepareId(prepId);
-            String digest = com.arte.ainew.serialization.CanonicalJson.digest(submit);
+            String digest = com.arte.ai.serialization.CanonicalJson.digest(submit);
             String contentDigest = codec.validate(document).digest();
             var reference = new ResourceVersionRef("article", target.articleId(), "1", null, null, contentDigest);
             verifyArticleAutomationDraft(actor, auth, target, reference, operations);
-            var action = new com.arte.ainew.api.entry.ActionConfigurations.Active(
-                    com.arte.ainew.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT, new DefinitionRef("action", "title", "2"), null, true);
+            var action = new com.arte.ai.api.entry.ActionConfigurations.Active(
+                    com.arte.ai.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT, new DefinitionRef("action", "title", "2"), null, true);
             var now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
             var expires = now.plus(Duration.ofHours(1));
             var plan = new ArticleAiStore.Plan(submit, reference, List.of(reference), digest, RUN + "-plan-operation", expires,
@@ -5986,7 +5986,7 @@ class R2dbcMySqlIT {
         var request = new ArticleAi.Submit(target, null, null, ArticleAi.Task.CONTINUE, "", selection, List.of(),
                 new DefinitionRef("capability", "generation", "1"), new DefinitionRef("binding", "fixture", "1"),
                 "fixture-budget", 128L, new GenerationOptions(32, null, null, List.of()), 30);
-        var action = new com.arte.ainew.api.entry.ActionConfigurations.Active(com.arte.ainew.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT,
+        var action = new com.arte.ai.api.entry.ActionConfigurations.Active(com.arte.ai.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT,
                 new DefinitionRef("action", "continue", "1"), null, true);
         Instant deadline = now.plusSeconds(3600);
         var plan = new ArticleAiStore.Plan(request, fixed, List.of(), CanonicalJson.digest(request), key, deadline, null,
@@ -6096,7 +6096,7 @@ class R2dbcMySqlIT {
         assertNull(operations.previewChat(actor, create, eligible).block(DEADLINE).fixed().targetDigest());
 
         var other = new ResourceVersionRef("article", RUN + "-unrelated-article", "1", null, null, contentDigest);
-        var external = new com.arte.ainew.common.reference.SourceRef("source", other, contentDigest);
+        var external = new com.arte.ai.common.reference.SourceRef("source", other, contentDigest);
         var nonExportable = new ChatResultEvidenceService.Evidence(locate.candidate(), result, 1, eligible.text(),
                 List.of(external), List.of(), null, ChatResultEvidenceService.Adoption.ELIGIBLE);
         assertEquals("PROPAGATION_DENIED", operations.chatAvailability(actor, target, nonExportable).block(DEADLINE).reason());
@@ -6110,7 +6110,7 @@ class R2dbcMySqlIT {
     private void verifyLinkedArticleConversation(TrustedActor actor, ArticleWriting.Target target, R2dbcArticleAiOperations operations, Instant now) {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, aiExecutionProperties());
         var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budgets);
         var owner = new ExecutionOwner(target.scope().tenantId(), target.scope().workspaceId(), actor.principal().subjectId());
         var conversation = new Conversation(RUN + "-public-article-chat", owner, "文章公共%会话", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
@@ -6190,7 +6190,7 @@ class R2dbcMySqlIT {
     void concurrentConversationCreationOnlyLocksItsOwnIdempotencyKey() {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var locks = new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties());
+        var locks = new R2dbcExecutionOutboxStore(db, transactions, budgets, aiExecutionProperties());
         var states = new R2dbcConversationStateStore(db, transactions, codec, locks, budgets);
         var owner = new ExecutionOwner(RUN + "-create-tenant", RUN + "-create-space", RUN + "-create-subject");
         var now = Instant.now();
@@ -6235,7 +6235,7 @@ class R2dbcMySqlIT {
     void conversationDefaultsKeepVersionAndReceiptAtomic() {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, aiExecutionProperties());
         var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budgets);
         var owner = new ExecutionOwner(RUN + "-defaults-tenant", RUN + "-defaults-space", RUN + "-defaults-subject");
         var now = Instant.now();
@@ -6284,7 +6284,7 @@ class R2dbcMySqlIT {
     void chatConfirmationTicketsKeepOwnerExpiryAndRevocationVersion() {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, aiExecutionProperties());
         var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budgets);
         var owner = new ExecutionOwner(RUN + "-confirm-tenant", RUN + "-confirm-space", RUN + "-confirm-subject");
         var now = db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
@@ -6346,7 +6346,7 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var states = new R2dbcConversationStateStore(db, transactions, codec,
-                new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties()), budgets);
+                new R2dbcExecutionOutboxStore(db, transactions, budgets, aiExecutionProperties()), budgets);
         states.verifySchema().block(DEADLINE);
         var owner = new ExecutionOwner(RUN + "-register-tenant", RUN + "-register-space", RUN + "-register-user");
         var now = db.sql("SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000")
@@ -6450,7 +6450,7 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var states = new R2dbcConversationStateStore(db, transactions, codec,
-                new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties()), budgets);
+                new R2dbcExecutionOutboxStore(db, transactions, budgets, aiExecutionProperties()), budgets);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var owner = new ExecutionOwner(RUN + "-metadata-tenant", RUN + "-metadata-space", RUN + "-metadata-user");
         var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-metadata-other");
@@ -6509,7 +6509,7 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var states = new R2dbcConversationStateStore(db, transactions, codec,
-                new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties()), budgets);
+                new R2dbcExecutionOutboxStore(db, transactions, budgets, aiExecutionProperties()), budgets);
         var owner = new ExecutionOwner(RUN + "-pin-tenant", RUN + "-pin-space", RUN + "-pin-user");
         String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
         var now = Instant.now();
@@ -7197,7 +7197,7 @@ class R2dbcMySqlIT {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var paid = new PlatformPaidToolAccess(null, contract.registry(), null, null);
         ReflectionTestUtils.invokeMethod(paid, "reactive", nativeAccess, control, budgets);
-        var owner = com.arte.ainew.common.execution.ExecutionOwners.from(actor);
+        var owner = com.arte.ai.common.execution.ExecutionOwners.from(actor);
         var tool = contract.revision().tool();
         var rate = tool.price().rate();
         var account = new BudgetCommands.Account(actor.budgetRef(), owner, limit,
@@ -7395,7 +7395,7 @@ class R2dbcMySqlIT {
         org.mockito.Mockito.when(gateway.supportsTextChat(binding, connection)).thenReturn(true);
         String resourceKey = PlatformJson.resourceKey(ref);
         String scopeKey = DefaultCommandExecutor.digest(List.of(scope.tenantId(), scope.workspaceId()));
-        var aclScope = new com.arte.ainew.pojo.model.ModelAclScope(scope, AiEntitlement.Source.DATABASE, Set.of(binding.definition()), 1, subject, at);
+        var aclScope = new com.arte.ai.pojo.model.ModelAclScope(scope, AiEntitlement.Source.DATABASE, Set.of(binding.definition()), 1, subject, at);
         var check = store.requireUse(actor, binding, connection);
         var approvedBudget = new AiControlData.BudgetRules(scope, List.of(new AiControlData.BudgetPreset(rateRef, rate.inputPerMillion())), 0);
         var marker = prepareModelDispatchMarker(json, control, store, actor, binding, connection, release, resource, rate);
@@ -7406,7 +7406,7 @@ class R2dbcMySqlIT {
         var grantTenant = new com.arte.core.pojo.access.ResourceAccessCommands.GrantResource(
                 new CommandMeta(RUN + "-tenant-model-grant", RUN), scope, tenantRef, 0, shareRecipient,
                 Set.of(com.arte.core.constant.platform.PlatformActions.MODEL_USE), null);
-        var tenantSharing = com.arte.ainew.pojo.model.ModelSharingPolicy.initial(tenantResource);
+        var tenantSharing = com.arte.ai.pojo.model.ModelSharingPolicy.initial(tenantResource);
         var visibilityGrant = new com.arte.core.pojo.access.VisibilityGrant(new com.arte.core.pojo.access.GrantRecipient.Space(scope),
                 Set.of(com.arte.core.constant.platform.PlatformActions.MODEL_USE), null);
         var visibilityMeta = new CommandMeta(RUN + "-model-visibility-shared", RUN);
@@ -7427,7 +7427,7 @@ class R2dbcMySqlIT {
                         .then(scopeSql(scope, "UPDATE arte_platform_workspace_policy SET rules = :rules WHERE tenant_id = :tenant AND workspace_id = :workspace")
                                 .bind("rules", json.write(allowed)).then())
                         .then(modelHttp.getModelCreationOptions(authentication, scopeRequest, locale).doOnNext(result ->
-                                assertEquals(List.of(com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind.PERSONAL), result.getData())))
+                                assertEquals(List.of(com.arte.ai.pojo.model.ModelResourceCommands.ModelKind.PERSONAL), result.getData())))
                         .then(modelHttp.getModelAclScope(authentication, scopeRequest, locale).doOnNext(unexpected -> fail("Configuration permission required"))
                                 .onErrorResume(PlatformException.class, failure -> {
                                     assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());
@@ -7438,7 +7438,7 @@ class R2dbcMySqlIT {
                                 VALUES (:account, 'user_to_operation', 'aiConfiguration:manage', NOW())
                                 """).bind("account", ACTOR).then())
                         .then(modelHttp.getModelCreationOptions(authentication, scopeRequest, locale).doOnNext(result ->
-                                assertEquals(List.of(com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind.values()), result.getData())))
+                                assertEquals(List.of(com.arte.ai.pojo.model.ModelResourceCommands.ModelKind.values()), result.getData())))
                         .then(modelHttp.getModelAclScope(authentication, scopeRequest, locale).doOnNext(result -> assertFalse(result.getData().migrated())))
                         .then(scopeSql(scope, """
                                 INSERT INTO arte_ai_model_acl_scope (scope_key, tenant_id, workspace_id, payload, version)
@@ -7669,9 +7669,9 @@ class R2dbcMySqlIT {
                 defaults.exportTypes(), defaults.egressTypes(), defaults.shareTargetKinds()));
         var http = new com.arte.app.web.controller.platform.ModelResourceController(null, null, null, queries);
         var personal = new com.arte.app.web.platform.ModelResourcePayload.CreateRequest(scope, "个人模型",
-                com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind.PERSONAL);
+                com.arte.ai.pojo.model.ModelResourceCommands.ModelKind.PERSONAL);
         var tenant = new com.arte.app.web.platform.ModelResourcePayload.CreateRequest(scope, "租户模型",
-                com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind.TENANT);
+                com.arte.ai.pojo.model.ModelResourceCommands.ModelKind.TENANT);
         var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
                 org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
         var locale = java.util.Locale.CHINA;
@@ -8019,7 +8019,7 @@ class R2dbcMySqlIT {
         var beans = new StaticListableBeanFactory(models == null ? Map.of() : Map.of("modelAclOperations", models));
         return new com.arte.app.platform.ai.R2dbcWorkspaceAiGovernance(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), new JacksonExecutionRecordCodec(), new NewAiProperties(true, null, "fixture-release", null, null),
+                () -> UUID.randomUUID().toString(), new JacksonExecutionRecordCodec(), new AiProperties(true, null, "fixture-release", null, null),
                 beans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), models != null);
     }
 
@@ -8036,9 +8036,9 @@ class R2dbcMySqlIT {
         var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions, identities,
                 new R2dbcModelDispatchControl(db, transactions, identities, json, clock), governance,
                 modelBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), json,
-                new NewAiProperties(true, null, "fixture-release", null, null), true);
+                new AiProperties(true, null, "fixture-release", null, null), true);
         var reactiveAuthorization = new AdmissionAuthorization(admission, clock, admission, Schedulers.immediate(), null);
-        var configurationReader = new com.arte.ainew.infrastructure.control.ControlConfigurationReader(admission, Schedulers.immediate());
+        var configurationReader = new com.arte.ai.infrastructure.control.ControlConfigurationReader(admission, Schedulers.immediate());
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
@@ -8047,9 +8047,9 @@ class R2dbcMySqlIT {
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-ai-view-tenant", RUN + "-ai-view-space");
         var scopes = Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE);
-        Mono<com.arte.ainew.spi.auth.ExecutionPreparationAuthorizationResolver.Preparation> prepareAdmission =
+        Mono<com.arte.ai.spi.auth.ExecutionPreparationAuthorizationResolver.Preparation> prepareAdmission =
                 ReflectionTestUtils.invokeMethod(admission, "prepare", ACTOR, scope, scopes);
-        Mono<com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver.Snapshot> readAdmission =
+        Mono<com.arte.ai.spi.auth.ExecutionReadAuthorizationResolver.Snapshot> readAdmission =
                 ReflectionTestUtils.invokeMethod(admission, "readSnapshot", ACTOR, scope, Set.of(AdmissionAuthorization.READ), true);
         assertNotNull(prepareAdmission);
         var scopeRequest = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.ScopeRequest(scope);
@@ -8118,7 +8118,7 @@ class R2dbcMySqlIT {
         var budget = new ControlConfiguration.Budget(budgetRef, budgetOwner, price, rate.definition());
         var zero = new Money(BigDecimal.ZERO, price.currency());
         var account = new BudgetCommands.Account(budgetRef, budgetOwner, price, zero, zero, rate.definition(), 0);
-        var candidate = new com.arte.ainew.pojo.model.ModelAccessCandidate(binding, connection, rate, publication.releaseRef());
+        var candidate = new com.arte.ai.pojo.model.ModelAccessCandidate(binding, connection, rate, publication.releaseRef());
         var entitlement = Mono.defer(() -> {
             var principal = new ExecutionPrincipal(subject, ACTOR, ExecutionPrincipal.Kind.USER);
             var context = new ExecutionContext(RUN + "-ai-candidate", RUN,
@@ -8200,7 +8200,7 @@ class R2dbcMySqlIT {
                                 """).mapValue(Long.class).one().doOnNext(total -> assertEquals(0L, total)))
                         .then(status.doOnNext(current -> {
                             assertEquals("TEMPLATE_UNAVAILABLE", current.reason());
-                            assertEquals(com.arte.ainew.pojo.model.ModelUsagePreparation.State.BLOCKED, current.state());
+                            assertEquals(com.arte.ai.pojo.model.ModelUsagePreparation.State.BLOCKED, current.state());
                         }))
                         .then(db.sql("UPDATE arte_platform_tenant_policy SET rules = :rules WHERE tenant_id = :tenant")
                                 .bind("tenant", scope.tenantId()).bind("rules", json.write(allowModel)).then())
@@ -8210,13 +8210,13 @@ class R2dbcMySqlIT {
                                 .bind("payload", json.write(List.of("https://example.com"))).then())
                         .then(status.doOnNext(current -> {
                             assertEquals("BUDGET_NOT_PREPARED", current.reason());
-                            assertEquals(com.arte.ainew.pojo.model.ModelUsagePreparation.State.PREPARABLE, current.state());
+                            assertEquals(com.arte.ai.pojo.model.ModelUsagePreparation.State.PREPARABLE, current.state());
                             assertEquals(List.of("PREPARE_OWN_BUDGET"), current.allowedActions());
                             assertEquals(price, current.approvedLimit());
                         }))
                         .then(prepareBudget.flatMap(applied -> {
                             assertEquals(CommandDeliveryEnum.APPLIED, applied.delivery());
-                            assertEquals(com.arte.ainew.pojo.model.ModelUsagePreparation.State.READY, applied.value().state());
+                            assertEquals(com.arte.ai.pojo.model.ModelUsagePreparation.State.READY, applied.value().state());
                             assertEquals(List.of(budgetRef), applied.value().budgetRefs());
                             return status.doOnNext(current -> assertEquals(applied.value(), current))
                                     .then(prepareBudget.doOnNext(replayed -> {
@@ -8337,23 +8337,23 @@ class R2dbcMySqlIT {
         var binding = new DefinitionRef("binding", RUN + "-action-binding", "v1");
         var capability = new DefinitionRef("capability", RUN + "-action-cap", "v1");
         var messages = List.of(new ChatMessage("action-user", ChatMessage.Role.USER, List.of(new ChatMessage.Text("预览输入")), List.of(), null));
-        java.util.function.Supplier<com.arte.ainew.spi.persistence.PreparedActionTicketStore.Pending> pending = () -> {
+        java.util.function.Supplier<com.arte.ai.spi.persistence.PreparedActionTicketStore.Pending> pending = () -> {
             var snapshot = new ContextSnapshot(UUID.randomUUID().toString(), null, binding, messages, List.of(),
                     new ContextBudget(4096, 1024, 128, 0), TextInputs.estimatedTokens(messages), true, TextInputs.TOKENIZER, List.of(),
                     TextInputs.contentDigest(messages), initialTime, initialTime.plusSeconds(600), null);
-            var active = new com.arte.ainew.api.entry.ActionConfigurations.Active(
-                    com.arte.ainew.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT, action, null, true);
-            var plan = new com.arte.ainew.spi.persistence.PreparedActionTicketStore.Plan(active, capability, binding,
+            var active = new com.arte.ai.api.entry.ActionConfigurations.Active(
+                    com.arte.ai.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT, action, null, true);
+            var plan = new com.arte.ai.spi.persistence.PreparedActionTicketStore.Plan(active, capability, binding,
                     RUN + "-action-budget", RUN, new ExecutionOptions(initialTime.plusSeconds(60), 1, 8192, 0, 0, null),
                     snapshot.contentDigest(), new DefinitionRef("schema", RUN + "-action-output", "v1"), 1024, false, null);
-            return new com.arte.ainew.spi.persistence.PreparedActionTicketStore.Pending(snapshot, plan);
+            return new com.arte.ai.spi.persistence.PreparedActionTicketStore.Pending(snapshot, plan);
         };
         var expired = pending.get();
         var accepted = pending.get();
         var candidate = pending.get();
         var baseline = pending.get();
         var expiry = initialTime.plusSeconds(60);
-        String claimedKey = com.arte.ainew.spi.persistence.PreparedActionTicketStore.operationHash(RUN + "-action-claim");
+        String claimedKey = com.arte.ai.spi.persistence.PreparedActionTicketStore.operationHash(RUN + "-action-claim");
         var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 initial.save(owner, initialTime.plusSeconds(1), List.of(expired, accepted))
                         .then(db.sql("UPDATE arte_ai_action_preparation SET operation_hash = :operation, snapshot_json = NULL WHERE prepare_id = :id")
@@ -8393,9 +8393,9 @@ class R2dbcMySqlIT {
         var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions, identities,
                 new R2dbcModelDispatchControl(db, transactions, identities, json, clock),
                 workspaceAiGovernance(json, clock, identities), modelBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class),
-                json, new NewAiProperties(true, null, "fixture-release", null, null), false);
+                json, new AiProperties(true, null, "fixture-release", null, null), false);
         var authorization = new AdmissionAuthorization(admission, clock, admission, Schedulers.immediate(), null);
-        var reader = new com.arte.ainew.infrastructure.control.SourceControlReadAdapter(admission, Schedulers.immediate(), authorization);
+        var reader = new com.arte.ai.infrastructure.control.SourceControlReadAdapter(admission, Schedulers.immediate(), authorization);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var name = RUN + "-historical-rate";
@@ -8434,12 +8434,12 @@ class R2dbcMySqlIT {
         var control = new R2dbcModelDispatchControl(db, transactions, identities, json, clock);
         var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions, identities, control, workspaceAiGovernance(json, clock, identities),
                 new StaticListableBeanFactory().getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), json,
-                new NewAiProperties(true, null, "fixture-release", null, null), false);
+                new AiProperties(true, null, "fixture-release", null, null), false);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-ai-read-tenant", RUN + "-ai-read-space");
         var requested = Set.of(AdmissionAuthorization.READ);
-        Mono<com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver.Snapshot> snapshot =
+        Mono<com.arte.ai.spi.auth.ExecutionReadAuthorizationResolver.Snapshot> snapshot =
                 ReflectionTestUtils.invokeMethod(admission, "readSnapshot", ACTOR, scope, requested, false);
         assertNotNull(snapshot);
         try {
@@ -8538,7 +8538,7 @@ class R2dbcMySqlIT {
         var legacy = org.mockito.Mockito.mock(DatabaseAiControlService.class);
         var beans = new StaticListableBeanFactory(Map.of("databaseClient", db, "legacyControl", legacy));
         var startup = new com.arte.app.platform.ai.DatabaseAiControlStartupSafety(beans.getBeanProvider(DatabaseAiControlService.class),
-                beans.getBeanProvider(DatabaseClient.class), json, new NewAiProperties(true, null, "fixture-release", null, null), new MockEnvironment());
+                beans.getBeanProvider(DatabaseClient.class), json, new AiProperties(true, null, "fixture-release", null, null), new MockEnvironment());
         var auth = authentication(actorCreatedAt, "user:list");
         var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC()));
@@ -8573,7 +8573,7 @@ class R2dbcMySqlIT {
     @Test
     void modelQuoteAndTransportUseCurrentR2dbcEgressPolicy() {
         var json = new PlatformJson();
-        com.arte.ainew.infrastructure.http.HttpEgressPolicy policy = ReflectionTestUtils.invokeMethod(
+        com.arte.ai.infrastructure.http.HttpEgressPolicy policy = ReflectionTestUtils.invokeMethod(
                 new com.arte.app.platform.ai.WorkspaceAiGovernanceConfiguration(), "modelEgressPolicy",
                 db, json);
         assertNotNull(policy);
@@ -8602,7 +8602,7 @@ class R2dbcMySqlIT {
                                 }))
                         .then(policy.requireOrigin(endpoint, scheduler)
                                 .then(Mono.error(new AssertionError("Expected current R2DBC egress policy to block send")))
-                                .onErrorResume(com.arte.ainew.infrastructure.http.GenerationException.class, failure -> {
+                                .onErrorResume(com.arte.ai.infrastructure.http.GenerationException.class, failure -> {
                                     assertEquals("EGRESS_ORIGIN_DENIED", failure.error(RUN).code());
                                     return Mono.empty();
                                 }))
@@ -8627,12 +8627,12 @@ class R2dbcMySqlIT {
         } else {
             gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
             org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
-            org.mockito.Mockito.when(gateway.routes()).thenReturn(List.of(new com.arte.ainew.pojo.control.ModelRouteKey("deepseek",
+            org.mockito.Mockito.when(gateway.routes()).thenReturn(List.of(new com.arte.ai.pojo.control.ModelRouteKey("deepseek",
                     ChatCompletionsSseProtocolAdapter.DEFINITION, CapabilityDescriptor.Kind.GENERATION)));
         }
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null),
+                () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, null, "fixture-release", null, null),
                 new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class));
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -8769,7 +8769,7 @@ class R2dbcMySqlIT {
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null),
+                () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, null, "fixture-release", null, null),
                 new StaticListableBeanFactory().getBeanProvider(ModelGateway.class));
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -8836,7 +8836,7 @@ class R2dbcMySqlIT {
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, clock, new NewAiProperties(true, null, "fixture-release", null, null),
+                () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, null, "fixture-release", null, null),
                 new StaticListableBeanFactory().getBeanProvider(ModelGateway.class));
         var controller = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -8978,7 +8978,7 @@ class R2dbcMySqlIT {
         var writer = new com.arte.app.web.controller.platform.ModelDraftController(null, models, credentialCipher, gateways, null, false);
         var draftSettings = new com.arte.app.web.platform.ModelDraftPayload.DraftSettings(plans.get(1).planRef(), 4096L, 128);
         var initialWriter = new com.arte.app.web.controller.platform.ModelDraftController(null, models, credentialCipher, gateways, null, true);
-        var personalKind = com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind.PERSONAL;
+        var personalKind = com.arte.ai.pojo.model.ModelResourceCommands.ModelKind.PERSONAL;
         var createRequest = new com.arte.app.web.platform.ModelDraftPayload.CreateDraftRequest(scope, personalKind, "First draft", draftSettings);
         var createPlans = new com.arte.app.web.platform.ModelDraftPayload.CreationPlansRequest(scope, personalKind, null, 10);
         var saveRequest = new com.arte.app.web.platform.ModelDraftPayload.SaveRequest(scope, ref.resourceId(), 0L, "Reviewed draft", draftSettings);
@@ -8992,7 +8992,7 @@ class R2dbcMySqlIT {
                 () -> UUID.randomUUID().toString(), json, validationClock);
         var publisher = new com.arte.app.platform.ai.R2dbcModelPublicationCommands(db, transactions, identities, models, validations,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, validationClock, new NewAiProperties(true, null, "fixture-release", null, null), gateways);
+                () -> UUID.randomUUID().toString(), json, validationClock, new AiProperties(true, null, "fixture-release", null, null), gateways);
         var publicationHttp = new com.arte.app.web.controller.platform.ModelPublicationController(models, publisher);
         var acceptProbe = validations.request(auth, new CommandMeta(RUN + "-validate-model", RUN), scope, ref, 1L, 2L, gateway)
                 .switchIfEmpty(Mono.error(new AssertionError("Missing validation acceptance receipt")));
@@ -9510,7 +9510,7 @@ class R2dbcMySqlIT {
 
     @Test
     void modelStartupChecksRejectMissingGatesForPersistedAuthorities() {
-        var configured = new NewAiProperties(true, null, "fixture", null, null);
+        var configured = new AiProperties(true, null, "fixture", null, null);
         var noGates = new StaticListableBeanFactory();
         var acl = org.mockito.Mockito.mock(ModelAclAccess.class);
         var entitlements = org.mockito.Mockito.mock(ConfigurationAiResourceEntitlementService.class);
@@ -9754,10 +9754,10 @@ class R2dbcMySqlIT {
                                                          ModelPublications.Release release, ModelResource resource, RateDefinition rate) {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var props = newAiExecutionProperties();
+        var props = aiExecutionProperties();
         var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, new R2dbcExecutionOutboxStore(db, transactions, budgets, props), budgets, props);
-        var runtime = new NewAiProperties(true, "appDataSource", actor.releaseRef(), null,
-                new NewAiProperties.Limits(65_536, 4096, 1_048_576, Duration.ofMinutes(10), Duration.ofMinutes(15)));
+        var runtime = new AiProperties(true, "appDataSource", actor.releaseRef(), null,
+                new AiProperties.Limits(65_536, 4096, 1_048_576, Duration.ofMinutes(10), Duration.ofMinutes(15)));
         var admission = new AdmissionAuthorization((name, tenant, workspace, scopes) ->
                 Mono.error(new AssertionError("Expected directly locked authority")), Clock.systemUTC(),
                 org.mockito.Mockito.mock(AiControlConfigurationSource.class), Schedulers.immediate(), null);
@@ -9972,10 +9972,10 @@ class R2dbcMySqlIT {
             assertEquals("固定", authorization.content(pinned, actor).block(DEADLINE));
             assertThrows(AccessDeniedException.class, () -> authorization.content(mismatched, actor).block(DEADLINE));
             transactions.readOnly(() -> authorization.check(List.of(pinned), Purpose.CONVERSATION, actor)).block(DEADLINE);
-            var recall = new com.arte.ainew.spi.adapter.ResourceRetrievalProvider.Query("source", 5);
+            var recall = new com.arte.ai.spi.adapter.ResourceRetrievalProvider.Query("source", 5);
             var candidates = retrieval.retrieve(recall, actor).block(DEADLINE);
             assertEquals("article-sql-v1", candidates.indexVersion());
-            assertEquals(List.of(new com.arte.ainew.spi.adapter.ResourceRetrievalProvider.Candidate(fixed, 1)), candidates.items());
+            assertEquals(List.of(new com.arte.ai.spi.adapter.ResourceRetrievalProvider.Candidate(fixed, 1)), candidates.items());
             assertTrue(candidates.watermark() > 0);
             assertFalse(candidates.coverageLimited());
             authorization.check(List.of(fixed), Purpose.DISPATCH, actor).block(DEADLINE);
@@ -9990,7 +9990,7 @@ class R2dbcMySqlIT {
             var codec = new JacksonExecutionRecordCodec();
             var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
             var state = new R2dbcConversationStateStore(db, transactions, codec,
-                    new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties()), budgets);
+                    new R2dbcExecutionOutboxStore(db, transactions, budgets, aiExecutionProperties()), budgets);
             var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), subject);
             var asOf = Instant.now();
             var conversation = new Conversation(RUN + "-source-bound-chat", owner, "资料会话", 0, null,
@@ -10740,7 +10740,7 @@ class R2dbcMySqlIT {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var results = new R2dbcExecutionResultStore(db, transactions, codec, budgets);
         var auth = org.mockito.Mockito.mock(AdmissionAuthorization.class);
-        var props = newAiExecutionProperties();
+        var props = aiExecutionProperties();
         var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec,
                 new R2dbcExecutionOutboxStore(db, transactions, budgets, props), budgets, props);
         var events = new R2dbcExecutionEventStore(db, transactions, codec, budgets, attempts);
@@ -10797,7 +10797,7 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var writer = new R2dbcContextSnapshotStore(db, transactions, codec);
-        var payloads = new com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var payloads = new com.arte.ai.persistence.mybatis.MybatisPayloadPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var owner = new ExecutionOwner(RUN + "-dispatch-context-tenant", RUN + "-dispatch-context-space", RUN + "-dispatch-context-user");
         Instant now = Instant.now();
         var snapshot = new ContextSnapshot(RUN + "-dispatch-context", null, new DefinitionRef("binding", RUN, "1"), List.of(
@@ -10841,9 +10841,9 @@ class R2dbcMySqlIT {
         var owner = new ExecutionOwner(RUN + "-actions-tenant", RUN + "-actions-space", RUN + "-actions-user");
         var scope = new Scope(owner.tenantId(), owner.workspaceId());
         var definition = new DefinitionRef("action", RUN + "-action", "v1");
-        var preset = new com.arte.ainew.api.entry.ActionPresetDefinition(definition, "写作动作", Map.of(), List.of());
-        var service = new com.arte.ainew.application.entry.ActionConfigurationService(List.of(preset), store, transactions);
-        var session = new com.arte.ainew.spi.auth.ActionConfigurationAccess.Session() {
+        var preset = new com.arte.ai.api.entry.ActionPresetDefinition(definition, "写作动作", Map.of(), List.of());
+        var service = new com.arte.ai.application.entry.ActionConfigurationService(List.of(preset), store, transactions);
+        var session = new com.arte.ai.spi.auth.ActionConfigurationAccess.Session() {
             @Override
             public Mono<ExecutionOwner> requireInReactiveTransaction(Scope target) {
                 assertEquals(scope, target);
@@ -10852,7 +10852,7 @@ class R2dbcMySqlIT {
         };
         String entry = definition.id();
         String id = CanonicalJson.key("action-configuration", owner.tenantId(), owner.workspaceId(), owner.subjectId(), entry);
-        var save = new com.arte.ainew.api.entry.ActionConfigurations.Save("0", definition, null, null, Map.of());
+        var save = new com.arte.ai.api.entry.ActionConfigurations.Save("0", definition, null, null, Map.of());
         try {
             assertEquals("rollback action save", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     service.save(session, scope, entry, "action-save", save)
@@ -10861,10 +10861,10 @@ class R2dbcMySqlIT {
             assertNull(store.command(id, "action-save").block(DEADLINE));
             var saved = service.save(session, scope, entry, "action-save", save).block(DEADLINE);
             assertEquals(saved, service.save(session, scope, entry, "action-save", save).block(DEADLINE));
-            var selected = new com.arte.ainew.api.entry.ActionConfigurations.Activate("1",
-                    com.arte.ainew.api.entry.ActionConfigurations.Selection.PERSONAL, saved.savedRevision().ref());
+            var selected = new com.arte.ai.api.entry.ActionConfigurations.Activate("1",
+                    com.arte.ai.api.entry.ActionConfigurations.Selection.PERSONAL, saved.savedRevision().ref());
             var activation = service.activate(session, scope, entry, "action-select", selected).block(DEADLINE);
-            var next = new com.arte.ainew.api.entry.ActionConfigurations.Save("2", definition,
+            var next = new com.arte.ai.api.entry.ActionConfigurations.Save("2", definition,
                     saved.savedRevision().ref().presetId(), "1", Map.of());
             var second = service.save(session, scope, entry, "action-save-next", next).block(DEADLINE);
             assertEquals("2", second.savedRevision().ref().presetRevision());
@@ -10874,10 +10874,10 @@ class R2dbcMySqlIT {
             assertEquals(List.of(saved.savedRevision()), detail.history().records());
             assertEquals(activation, service.receipt(session, scope, entry, "action-select").block(DEADLINE));
             service.enable(session, scope, entry, "action-disable",
-                    new com.arte.ainew.api.entry.ActionConfigurations.Enable("3", false)).block(DEADLINE);
+                    new com.arte.ai.api.entry.ActionConfigurations.Enable("3", false)).block(DEADLINE);
             assertEquals(ResultCodeEnum.AI_CAPABILITY_DISABLED,
                     assertThrows(AdmissionException.class, () -> service.requireEnabled(owner, entry).block(DEADLINE)).getResultCode());
-            var jdbc = new com.arte.ainew.persistence.jdbc.JdbcActionConfigurationStore(context.getBean(DataSource.class));
+            var jdbc = new com.arte.ai.persistence.jdbc.JdbcActionConfigurationStore(context.getBean(DataSource.class));
             assertEquals(jdbc.revision(id, entry, second.savedRevision().ref()), second.savedRevision());
             assertEquals(jdbc.command(id, "action-select").receipt(), activation);
         } finally {
@@ -10892,14 +10892,14 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var clock = Clock.systemUTC();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, newAiExecutionProperties());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, aiExecutionProperties());
         var snapshots = new R2dbcContextSnapshotStore(db, transactions, codec);
         var admission = new R2dbcGenerationAdmissionStore(db, transactions, codec, snapshots, budget, outbox, new LocalDispatchNotifier(), true,
                 new StaticListableBeanFactory().getBeanProvider(R2dbcToolDispatchPreparation.class));
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var tickets = new com.arte.app.platform.ai.R2dbcPreparedActionTicketStore(db, transactions, codec, clock);
         var configurations = new com.arte.app.platform.ai.R2dbcActionConfigurationStore(db, transactions);
-        var actionConfig = new com.arte.ainew.application.entry.ActionConfigurationService(List.of(), configurations, transactions);
+        var actionConfig = new com.arte.ai.application.entry.ActionConfigurationService(List.of(), configurations, transactions);
         var owner = new ExecutionOwner(RUN + "-template-tenant", RUN + "-template-space", RUN + "-template-user");
         var action = new DefinitionRef("action", RUN + "-trial-template", "v1");
         var capability = new DefinitionRef("capability", RUN + "-trial-capability", "v1");
@@ -10912,7 +10912,7 @@ class R2dbcMySqlIT {
         var options = new ExecutionOptions(context.deadline(), 1, 8192, 0, 0, null);
         String text = "模板试用输入";
         var digest = ContentDigests.sha256(text);
-        var source = new com.arte.ainew.common.reference.SourceRef("article-source",
+        var source = new com.arte.ai.common.reference.SourceRef("article-source",
                 new ResourceVersionRef("article", RUN + "-template-article", "1", null, null, digest), digest);
         var fragments = List.of(new ContextSnapshot.Fragment(ContextSnapshot.Origin.TARGET, source, text, text.length()));
         var messages = List.of(new ChatMessage("trial-system", ChatMessage.Role.SYSTEM, List.of(new ChatMessage.Text("分析输入")), List.of(), null),
@@ -10925,12 +10925,12 @@ class R2dbcMySqlIT {
         var request = new InvocationRequest<>(capability, binding, CapabilityDescriptor.Kind.GENERATION, generation, options, context);
         var invocation = new Invocation(request, digest, null, snapshot.snapshotId(), null, Invocation.State.ACCEPTED, 0, null, null, null, now, now);
         var command = new ExecutionCommands.Accept(invocation, null, new DispatchPlan(OutboxMessage.WorkClass.GENERATION, "fixture-provider"));
-        var selected = new com.arte.ainew.api.entry.ActionConfigurations.Active(
-                com.arte.ainew.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT, action, null, true);
-        var plan = new com.arte.ainew.spi.persistence.PreparedActionTicketStore.Plan(selected, capability, binding, null, RUN,
+        var selected = new com.arte.ai.api.entry.ActionConfigurations.Active(
+                com.arte.ai.api.entry.ActionConfigurations.Selection.SYSTEM_DEFAULT, action, null, true);
+        var plan = new com.arte.ai.spi.persistence.PreparedActionTicketStore.Plan(selected, capability, binding, null, RUN,
                 options, snapshot.contentDigest(), new DefinitionRef("schema", RUN + "-trial-result", "v1"), 256, false, null,
-                com.arte.ainew.spi.persistence.PreparedActionTicketStore.Purpose.TEMPLATE_TRIAL, digest);
-        var pending = new com.arte.ainew.spi.persistence.PreparedActionTicketStore.Pending(snapshot, plan);
+                com.arte.ai.spi.persistence.PreparedActionTicketStore.Purpose.TEMPLATE_TRIAL, digest);
+        var pending = new com.arte.ai.spi.persistence.PreparedActionTicketStore.Pending(snapshot, plan);
         String configurationId = CanonicalJson.key("action-configuration", owner.tenantId(), owner.workspaceId(), owner.subjectId(), action.id());
         var attempts = new java.util.concurrent.atomic.AtomicInteger();
         java.util.function.Supplier<Mono<Void>> claim = () -> {
@@ -10955,7 +10955,7 @@ class R2dbcMySqlIT {
                         .then(db.sql("UPDATE arte_ai_action_configuration SET enabled = TRUE WHERE id = :id").bind("id", configurationId).then())
                         .then(accept.doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code())))
                         .then(tickets.find(owner, snapshot.snapshotId()).doOnNext(ticket -> {
-                            assertEquals(com.arte.ainew.spi.persistence.PreparedActionTicketStore.operationHash(context.idempotencyKey()), ticket.operationHash());
+                            assertEquals(com.arte.ai.spi.persistence.PreparedActionTicketStore.operationHash(context.idempotencyKey()), ticket.operationHash());
                             assertNull(ticket.snapshot());
                         }))
                         .then(reads.findSnapshot(owner, snapshot.snapshotId()).switchIfEmpty(Mono.error(new AssertionError("Missing execution snapshot")))
@@ -10974,7 +10974,7 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var dispatch = new LocalDispatchNotifier();
-        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, newAiExecutionProperties());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, aiExecutionProperties());
         var store = new R2dbcGenerationAdmissionStore(db, transactions, codec, new R2dbcContextSnapshotStore(db, transactions, codec),
                 budget, outbox, dispatch, true, new StaticListableBeanFactory().getBeanProvider(R2dbcToolDispatchPreparation.class));
         var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budget);
@@ -11186,7 +11186,7 @@ class R2dbcMySqlIT {
         org.mockito.Mockito.when(selected.rate()).thenReturn(rate);
         org.mockito.Mockito.when(bindings.resolve(org.mockito.ArgumentMatchers.eq(binding), org.mockito.ArgumentMatchers.eq(capability),
                 org.mockito.ArgumentMatchers.any())).thenReturn(Mono.just(selected));
-        var catalog = org.mockito.Mockito.mock(com.arte.ainew.spi.control.PublishedAiCatalog.class);
+        var catalog = org.mockito.Mockito.mock(com.arte.ai.spi.control.PublishedAiCatalog.class);
         var limit = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
         org.mockito.Mockito.when(catalog.rate(org.mockito.ArgumentMatchers.eq(rate), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(Mono.just(new RateDefinition(rate, limit, limit, null)));
@@ -11363,7 +11363,7 @@ class R2dbcMySqlIT {
             var history = releases.history(tool, null, 1).block(DEADLINE);
             assertNotNull(history.nextCursor());
             assertEquals(1, releases.history(tool, history.nextCursor(), 1).block(DEADLINE).items().size());
-            var legacy = new com.arte.ainew.persistence.mybatis.MybatisToolReleaseStore(
+            var legacy = new com.arte.ai.persistence.mybatis.MybatisToolReleaseStore(
                     context.getBean(DataSource.class), codec, Schedulers.boundedElastic(), clock);
             assertEquals(releases.find(tool).block(DEADLINE), legacy.find(tool).block(DEADLINE));
         } finally {
@@ -11384,7 +11384,7 @@ class R2dbcMySqlIT {
     private static void verifyNativeToolBindingManagement(ToolManagementAccess.Session session, TrustedActor actor, Scope scope,
                                                           ToolDefinition tool, R2dbcToolCatalogStore catalog, R2dbcToolReleaseStore releases,
                                                           JacksonExecutionRecordCodec codec, Clock clock, PlatformJson json) {
-        var runtime = new NewAiProperties(true, "appDataSource", RUN, null, null);
+        var runtime = new AiProperties(true, "appDataSource", RUN, null, null);
         var current = new R2dbcToolBindingCurrentReader(db, transactions, codec, catalog, releases, clock, runtime, Schedulers.boundedElastic());
         var bindings = new R2dbcToolBindingStore(db, transactions, codec, current, catalog, releases, clock);
         var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), actor.principal().subjectId());
@@ -11425,12 +11425,12 @@ class R2dbcMySqlIT {
             assertTrue(preview.compatible());
             assertEquals(List.of(ToolBindingUpgradePreview.Change.NAME), preview.changes());
             var source = context.getBean(DataSource.class);
-            var legacyCatalog = new com.arte.ainew.persistence.mybatis.MybatisToolCatalogStore(source, codec, Schedulers.boundedElastic(), clock);
-            var legacyRelease = new com.arte.ainew.persistence.mybatis.MybatisToolReleaseStore(source, codec, Schedulers.boundedElastic(), clock);
+            var legacyCatalog = new com.arte.ai.persistence.mybatis.MybatisToolCatalogStore(source, codec, Schedulers.boundedElastic(), clock);
+            var legacyRelease = new com.arte.ai.persistence.mybatis.MybatisToolReleaseStore(source, codec, Schedulers.boundedElastic(), clock);
             var limits = runtime.limits();
             var policy = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(),
                     limits.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.NONE);
-            var legacy = new com.arte.ainew.persistence.mybatis.MybatisToolBindingStore(source, codec, Schedulers.boundedElastic(), clock,
+            var legacy = new com.arte.ai.persistence.mybatis.MybatisToolBindingStore(source, codec, Schedulers.boundedElastic(), clock,
                     policy, legacyCatalog, legacyRelease);
             assertEquals(legacy.preview(owner, bindingId, first.version(), target).block(DEADLINE), preview);
             var stale = new ToolBindingCommand(ToolBindingCommand.Action.UPGRADE, bindingId, first.version(), RUN + "-bind-stale", "Verified",
@@ -11482,7 +11482,7 @@ class R2dbcMySqlIT {
     }
 
     private static R2dbcToolBindingCurrentReader toolBindingReader(JacksonExecutionRecordCodec codec, Clock clock,
-                                                                    NewAiProperties runtime, reactor.core.scheduler.Scheduler scheduler) {
+                                                                    AiProperties runtime, reactor.core.scheduler.Scheduler scheduler) {
         var catalog = new R2dbcToolCatalogStore(db, transactions, codec, clock);
         var releases = new R2dbcToolReleaseStore(db, transactions, catalog, codec, clock);
         return new R2dbcToolBindingCurrentReader(db, transactions, codec, catalog, releases, clock, runtime, scheduler);
@@ -11500,13 +11500,13 @@ class R2dbcMySqlIT {
         var source = context.getBean(DataSource.class);
         var clock = Clock.systemUTC();
         var now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        var catalog = new com.arte.ainew.persistence.mybatis.MybatisToolCatalogStore(source, codec, scheduler, clock);
-        var releases = new com.arte.ainew.persistence.mybatis.MybatisToolReleaseStore(source, codec, scheduler, clock);
-        var runtime = new NewAiProperties(true, "appDataSource", RUN, null, null);
+        var catalog = new com.arte.ai.persistence.mybatis.MybatisToolCatalogStore(source, codec, scheduler, clock);
+        var releases = new com.arte.ai.persistence.mybatis.MybatisToolReleaseStore(source, codec, scheduler, clock);
+        var runtime = new AiProperties(true, "appDataSource", RUN, null, null);
         var limits = runtime.limits();
         var policy = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(),
                 limits.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.NONE);
-        var legacy = new com.arte.ainew.persistence.mybatis.MybatisToolBindingStore(source, codec, scheduler, clock, policy, catalog, releases);
+        var legacy = new com.arte.ai.persistence.mybatis.MybatisToolBindingStore(source, codec, scheduler, clock, policy, catalog, releases);
         var current = toolBindingReader(codec, clock, runtime, scheduler);
         var local = new LocalTextTools(clock);
         var base = local.revision();
@@ -11603,15 +11603,15 @@ class R2dbcMySqlIT {
 
     private void verifyToolApprovalDecisions(R2dbcToolBindingCurrentReader bindings, JacksonExecutionRecordCodec codec,
                                              ToolBindingResolution binding, List<ToolSchemaDefinition> schemas, DataSource source, Scheduler scheduler,
-                                             com.arte.ainew.persistence.mybatis.MybatisToolBindingStore legacyBindings,
-                                             com.arte.ainew.persistence.mybatis.MybatisToolCatalogStore catalog, boolean runChild) {
-        var legacyExecution = new com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence(source, codec, scheduler);
-        var legacyAdmission = new com.arte.ainew.persistence.mybatis.MybatisToolAdmissionStore(source, codec, scheduler,
+                                             com.arte.ai.persistence.mybatis.MybatisToolBindingStore legacyBindings,
+                                             com.arte.ai.persistence.mybatis.MybatisToolCatalogStore catalog, boolean runChild) {
+        var legacyExecution = new com.arte.ai.persistence.mybatis.MybatisExecutionPersistence(source, codec, scheduler);
+        var legacyAdmission = new com.arte.ai.persistence.mybatis.MybatisToolAdmissionStore(source, codec, scheduler,
                 legacyExecution, legacyBindings, catalog);
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
+        var policy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
-        var props = new NewAiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var props = new AiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, props);
         var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budgets, props);
         var results = new R2dbcExecutionResultStore(db, transactions, codec, budgets);
@@ -11727,7 +11727,7 @@ class R2dbcMySqlIT {
 
     private void verifyApprovedRunChild(JacksonExecutionRecordCodec codec, ToolChatStep step, ToolExecutionSnapshot snapshot,
                                         ToolApprovalCommand approve, R2dbcToolApprovalDecisionStore decisions, R2dbcExecutionOutboxStore outbox,
-                                        NewAiSchedulingProperties policy, R2dbcToolDispatchPreparation preparation, R2dbcBudgetSettlementService budgets,
+                                        AiSchedulingProperties policy, R2dbcToolDispatchPreparation preparation, R2dbcBudgetSettlementService budgets,
                                         R2dbcExecutionResultStore results, R2dbcExecutionCompletionStore completions) {
         var owner = approve.owner();
         String run = step.runId();
@@ -11799,7 +11799,7 @@ class R2dbcMySqlIT {
         assertEquals(ToolChatRun.Phase.READY_MODEL, runs.find(owner, run).block(DEADLINE).checkpoint().phase());
     }
 
-    private Mono<Void> clearApprovedRun(String run, String execution, ExecutionOwner owner, NewAiSchedulingProperties policy) {
+    private Mono<Void> clearApprovedRun(String run, String execution, ExecutionOwner owner, AiSchedulingProperties policy) {
         String id = CanonicalJson.key(execution);
         return clearToolRun(run)
                 .then(db.sql("DELETE FROM arte_ai_outbox WHERE invocation_key = :id AND kind = 'RUN_EVENT'")
@@ -11815,9 +11815,9 @@ class R2dbcMySqlIT {
     private void verifyToolAdmission(R2dbcToolBindingCurrentReader bindings, JacksonExecutionRecordCodec codec,
                                      ToolBindingResolution binding, List<ToolSchemaDefinition> schemas, boolean runChild) {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
+        var policy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
-        var properties = new NewAiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var properties = new AiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
         var dispatch = new LocalDispatchNotifier();
         var subscriptions = new AtomicInteger();
         var observer = dispatch.commits().subscribe(ignored -> subscriptions.incrementAndGet());
@@ -11897,8 +11897,8 @@ class R2dbcMySqlIT {
         var workspaces = new R2dbcWorkspaceWriteService(db, transactions, identities, receipts, context.getBean(PublicOutboxStore.class),
                 json, () -> UUID.randomUUID().toString(), clock, DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
         var authorizations = new R2dbcToolUseAuthorization(db, transactions, identities, json, clock);
-        var exec = newAiExecutionProperties();
-        var runtime = new NewAiProperties(true, "appDataSource", RUN, null, null);
+        var exec = aiExecutionProperties();
+        var runtime = new AiProperties(true, "appDataSource", RUN, null, null);
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, exec);
         var prep = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, exec);
@@ -11915,9 +11915,9 @@ class R2dbcMySqlIT {
         var ceiling = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(),
                 limits.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.NONE);
         var source = context.getBean(DataSource.class);
-        var catalog = new com.arte.ainew.persistence.mybatis.MybatisToolCatalogStore(source, codec, scheduler, clock);
-        var releases = new com.arte.ainew.persistence.mybatis.MybatisToolReleaseStore(source, codec, scheduler, clock);
-        var fixtureBindings = new com.arte.ainew.persistence.mybatis.MybatisToolBindingStore(source, codec, scheduler, clock, ceiling, catalog, releases);
+        var catalog = new com.arte.ai.persistence.mybatis.MybatisToolCatalogStore(source, codec, scheduler, clock);
+        var releases = new com.arte.ai.persistence.mybatis.MybatisToolReleaseStore(source, codec, scheduler, clock);
+        var fixtureBindings = new com.arte.ai.persistence.mybatis.MybatisToolBindingStore(source, codec, scheduler, clock, ceiling, catalog, releases);
         var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "aiTool:invoke"))).block(DEADLINE);
         var subject = current.actor().principal().subjectId();
         var scope = new Scope(RUN + "-tool-write-tenant", RUN + "-tool-write-space");
@@ -12066,7 +12066,7 @@ class R2dbcMySqlIT {
     void toolApprovalExpiryClosesAudienceAndCommitsOnlyAProvenUnsentTerminal() {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var props = newAiExecutionProperties();
+        var props = aiExecutionProperties();
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, props);
         var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budgets, props);
         var completions = new R2dbcExecutionCompletionStore(db, transactions, codec, budgets, attempts, outbox,
@@ -12156,7 +12156,7 @@ class R2dbcMySqlIT {
     void toolApprovalReadsScopeAudienceAndPendingCursor() {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var props = newAiExecutionProperties();
+        var props = aiExecutionProperties();
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, props);
         var preparation = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, props);
         var store = new R2dbcToolApprovalReadStore(db, codec, preparation);
@@ -12290,7 +12290,7 @@ class R2dbcMySqlIT {
             var stopped = service.disable(auth, scope, id, 1, new CommandMeta(RUN + "-disable-assistant", RUN)).block(DEADLINE);
             assertEquals(2L, stopped.value().resourceVersion());
             assertFalse(service.capabilities(auth, scope, id).block(DEADLINE).canTrial());
-            assertEquals(com.arte.ainew.pojo.assistant.Assistants.State.DISABLED, service.get(auth, scope, id).block(DEADLINE).resource().state());
+            assertEquals(com.arte.ai.pojo.assistant.Assistants.State.DISABLED, service.get(auth, scope, id).block(DEADLINE).resource().state());
             db.sql("""
                     DELETE FROM arte_platform_resource_grant WHERE resource_key = :key
                        AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) = :action
@@ -12378,7 +12378,7 @@ class R2dbcMySqlIT {
         Mono<?> prepare = ReflectionTestUtils.invokeMethod(store, "prepare", context, assistant, 1L, key, digest);
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var conversations = new R2dbcConversationStateStore(db, transactions, codec,
-                new R2dbcExecutionOutboxStore(db, transactions, budgets, newAiExecutionProperties()), budgets);
+                new R2dbcExecutionOutboxStore(db, transactions, budgets, aiExecutionProperties()), budgets);
         var configured = new Conversation(RUN + "-assistant-bound-chat", owner, "助手会话", 0, profile, List.of(), Conversation.State.ACTIVE, now, now);
         String conversationOperation = RUN + "-assistant-bound-operation";
         String conversationDigest = CanonicalJson.sha256(conversationOperation);
@@ -12543,7 +12543,7 @@ class R2dbcMySqlIT {
         var execution = new ExecutionContext(RUN + "-remote-tool", RUN, auth, clock.instant().plusSeconds(300), null, null, RUN, RUN + "-remote-key");
         var paid = new ExecutionContext(execution.executionId(), RUN, auth, execution.deadline(), null, RUN + "-paid-account", RUN, execution.idempotencyKey());
         var manager = new PlatformToolManagementAccess(new R2dbcToolUseAuthorization(db, transactions, identity, json, clock), clock);
-        var http = new NewAiHttpProperties(null, null, null);
+        var http = new AiHttpProperties(null, null, null);
         var origin = java.net.URI.create("https://arte-tool-fixture.example");
         var endpoint = origin.resolve("/health");
         boolean mcp = "MCP".equals(protocol);
@@ -12685,7 +12685,7 @@ class R2dbcMySqlIT {
     void invocationControlCommitsCancellationReceiptEventsAndFencing(String path) {
         var codec = new JacksonExecutionRecordCodec();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var props = newAiExecutionProperties();
+        var props = aiExecutionProperties();
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, props);
         var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budget, props);
         var completions = new R2dbcExecutionCompletionStore(db, transactions, codec, budget, attempts, outbox,
@@ -12769,7 +12769,7 @@ class R2dbcMySqlIT {
     void modelCompletionPreservesDurableEvidenceConversationAndReplay(String path) {
         var codec = new JacksonExecutionRecordCodec();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var props = newAiExecutionProperties();
+        var props = aiExecutionProperties();
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, props);
         var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budget, props);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
@@ -13120,7 +13120,7 @@ class R2dbcMySqlIT {
         var currentAuthorization = new ExecutionAuthorization(request.context().authorization().principal(), owner.tenantId(), owner.workspaceId(),
                 Set.of("ai:read", "ai:conversation"), RUN);
         var current = new ExecutionContext(id + "-adopt", RUN, currentAuthorization, now.plusSeconds(600), null, null, RUN, id + "-adopt");
-        var resolver = new com.arte.ainew.spi.auth.ExecutionAuthorizationResolver() {
+        var resolver = new com.arte.ai.spi.auth.ExecutionAuthorizationResolver() {
             @Override
             public Mono<ExecutionAuthorization> resolve(String name, String tenant, String workspace, Set<String> scopes) {
                 return Mono.error(new AssertionError("Expected current authorization in the write transaction"));
@@ -13132,11 +13132,11 @@ class R2dbcMySqlIT {
                 return transactions.requireWritable();
             }
         };
-        var config = org.mockito.Mockito.mock(com.arte.ainew.spi.auth.AiControlConfigurationSource.class);
-        var authorization = new com.arte.ainew.application.auth.AdmissionAuthorization(resolver, Clock.systemUTC(),
+        var config = org.mockito.Mockito.mock(com.arte.ai.spi.auth.AiControlConfigurationSource.class);
+        var authorization = new com.arte.ai.application.auth.AdmissionAuthorization(resolver, Clock.systemUTC(),
                 config, Schedulers.boundedElastic(), null);
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
-        var service = new com.arte.ainew.application.entry.DefaultChatResultEvidenceService(null, authorization, null, null, null)
+        var service = new com.arte.ai.application.entry.DefaultChatResultEvidenceService(null, authorization, null, null, null)
                 .executionReads(reads, reads, results).conversationStates(states);
         var query = new ChatResultEvidenceService.Query(invocation.conversation().conversationId(), invocation.conversation().turnId(), AnswerCandidate.invocation(id));
         var evidence = new ChatResultEvidenceService.Evidence(query, invocation.result(), invocation.version(), "fixture output",
@@ -13191,7 +13191,7 @@ class R2dbcMySqlIT {
     void modelAttemptCreationBindsVersionFencingAndRetryEvidence(boolean expired) {
         var codec = new JacksonExecutionRecordCodec();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var props = newAiExecutionProperties();
+        var props = aiExecutionProperties();
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, props);
         var service = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budget, props);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
@@ -13361,7 +13361,7 @@ class R2dbcMySqlIT {
                     .then(db.sql("INSERT INTO arte_ai_account (id_key, owner_key, workspace_snapshot) VALUES (:id, :owner, :data)")
                             .bind("id", accountKey).bind("owner", ownerKey).bind("data", codec.encode(account)).then()).block(DEADLINE);
 
-            var props = newAiExecutionProperties();
+            var props = aiExecutionProperties();
             var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec,
                     new R2dbcExecutionOutboxStore(db, transactions, service, props), service, props);
             if (generation) {
@@ -13834,7 +13834,7 @@ class R2dbcMySqlIT {
             assertTrue(page.more());
             assertEquals(observation, page.records().getFirst().metadata());
             var candidate = page.records().getFirst();
-            var next = observations.scan(owner, query, new com.arte.ainew.spi.persistence.ToolObservationStore.Position(candidate.acceptedAt(), candidate.key()), 1).block(deadline);
+            var next = observations.scan(owner, query, new com.arte.ai.spi.persistence.ToolObservationStore.Position(candidate.acceptedAt(), candidate.key()), 1).block(deadline);
             assertEquals(priorObservation, next.records().getFirst().metadata());
             assertFalse(next.more());
             var unsafeRelease = new BudgetSettlement("unsafe-release", reservation, BudgetSettlement.State.RELEASED, Usage.unknown(), zero, now);
@@ -13978,7 +13978,7 @@ class R2dbcMySqlIT {
     private void verifyToolPreparation(String scenario) {
         var codec = new JacksonExecutionRecordCodec();
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
-        var properties = newAiExecutionProperties();
+        var properties = aiExecutionProperties();
         var notifier = new LocalExecutionEventNotifier();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
         var nativeOutbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
@@ -14157,7 +14157,7 @@ class R2dbcMySqlIT {
         assertEquals(List.of(step), runs.steps(owner, runId).block(DEADLINE));
         assertEquals(List.of(), runs.steps(other, runId).block(DEADLINE));
         assertEquals(frozen.budgetPlan().limits(), runs.budgets(owner, runId).block(DEADLINE).stream().map(ToolChatBudget::limit).toList());
-        var link = new com.arte.ainew.pojo.tool.ToolChatLink(runId, RUN + "-run-conversation", RUN + "-run-turn", 1, null);
+        var link = new com.arte.ai.pojo.tool.ToolChatLink(runId, RUN + "-run-conversation", RUN + "-run-turn", 1, null);
         var event = ToolChatRunEvent.of(run);
         db.sql("""
                         INSERT INTO arte_ai_tool_chat_link (run_key, conversation_id, turn_id, conversation_version, request_digest)
@@ -14359,7 +14359,7 @@ class R2dbcMySqlIT {
         var owner = new ExecutionOwner(RUN + "-tenant", RUN + "-workspace", RUN + "-subject");
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var outbox = aiOutbox(newAiExecutionProperties());
+        var outbox = aiOutbox(aiExecutionProperties());
         var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budgets);
         var runs = new R2dbcToolChatRunStore(db, transactions, codec, budgets, java.util.Optional.of(outbox), true);
         var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
@@ -14374,7 +14374,7 @@ class R2dbcMySqlIT {
         var snapshot = new ToolChatRunSnapshot(fixture.context(), fixture.initialContext(), fixture.model(), fixture.generation(), fixture.tools(),
                 fixture.limits(), fixture.receivedAt(), budgetPlan);
         var turn = Turn.typed(turnId, conversationId, 1, null, null, snapshot.initialContext().messages().getLast(),
-                List.of(com.arte.ainew.pojo.conversation.AnswerCandidate.run(id)), null, 0, now, now);
+                List.of(com.arte.ai.pojo.conversation.AnswerCandidate.run(id)), null, 0, now, now);
         var actor = snapshot.context();
         var command = new ChatCommands.Registered(conversationId, AcceptedExecution.Kind.RUN, null, CanonicalJson.key(id), id, turnId,
                 actor.idempotencyKey(), actor.releaseRef(), actor.deadline());
@@ -14481,7 +14481,7 @@ class R2dbcMySqlIT {
                 .bind("id", conversationKey).mapValue(Long.class).one().block(DEADLINE));
         var selected = db.sql("SELECT workspace_snapshot FROM arte_ai_turn WHERE id_key = :id").bind("id", turnKey)
                 .mapValue(String.class).one().map(payload -> codec.decode(payload, Turn.class)).block(DEADLINE);
-        assertEquals(succeeds ? com.arte.ainew.pojo.conversation.AnswerCandidate.run(id) : null, selected.selectedCandidate());
+        assertEquals(succeeds ? com.arte.ai.pojo.conversation.AnswerCandidate.run(id) : null, selected.selectedCandidate());
         assertEquals(succeeds ? 1L : 0L, db.sql("""
                 SELECT COUNT(*) FROM arte_ai_conversation_message_fact WHERE conversation_key = :id AND message_role = 'ASSISTANT'
                 """).bind("id", conversationKey).mapValue(Long.class).one().block(DEADLINE));
@@ -14491,7 +14491,7 @@ class R2dbcMySqlIT {
 
     private ResultRef verifyNativeToolRunModel(R2dbcToolChatRunStore runs, JacksonExecutionRecordCodec codec, ToolChatRunSnapshot frozen,
                                                ExecutionOwner owner, String child, boolean activeRun, boolean live) {
-        var properties = newAiExecutionProperties();
+        var properties = aiExecutionProperties();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
         var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budgets, properties);
@@ -14599,12 +14599,12 @@ class R2dbcMySqlIT {
             return new ConnectionCredentialResolver.BearerCredential(key);
         });
         try (var http = new HttpConnectionRuntime(connectionCatalog, authorization, credentials,
-                new com.arte.ainew.config.HttpRuntimeOptions(2, 4, 4, Duration.ofSeconds(10), 65536), clock,
+                new com.arte.ai.config.HttpRuntimeOptions(2, 4, 4, Duration.ofSeconds(10), 65536), clock,
                 new HttpEgressPolicy(() -> List.of(origin)))) {
-            var json = com.arte.ainew.infrastructure.http.GenerationJson.mapper(65536);
+            var json = com.arte.ai.infrastructure.http.GenerationJson.mapper(65536);
             var gateway = new DefaultModelGateway(capabilities, bindings, connectionCatalog, List.of(new GenerationRoute<>(
                     new DeepSeekGenerationProviderAdapter(List.of(call.binding().capability()), json),
-                    new ChatCompletionsSseProtocolAdapter<>(json, new com.arte.ainew.config.ChatCompletionsSseOptions(65536, 65536, null)), http)), clock);
+                    new ChatCompletionsSseProtocolAdapter<>(json, new com.arte.ai.config.ChatCompletionsSseOptions(65536, 65536, null)), http)), clock);
             var terminal = gateway.generate(call, tools).filter(signal -> !(signal instanceof GenerationSignal.Delta)).single()
                     .block(Duration.ofSeconds(40));
             if (terminal instanceof GenerationSignal.Failure failure) fail("DeepSeek gateway code " + failure.error().code());
@@ -14668,7 +14668,7 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var frozen = newToolRunInput(id, owner, now);
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
-        var states = new R2dbcConversationStateStore(db, transactions, codec, aiOutbox(newAiExecutionProperties()), budgets);
+        var states = new R2dbcConversationStateStore(db, transactions, codec, aiOutbox(aiExecutionProperties()), budgets);
         var conversation = new Conversation(conversationId, owner, "可见性验收", 0, null, List.of(), Conversation.State.ACTIVE, now, now);
         var turn = Turn.typed(turnId, conversationId, 1, null, null, frozen.initialContext().messages().getLast(),
                 List.of(AnswerCandidate.invocation(id + "-direct"), AnswerCandidate.run(id)), AnswerCandidate.run(id), 1, now, now);
@@ -14781,9 +14781,9 @@ class R2dbcMySqlIT {
         String prefix = "arte-r5-visibility-" + RUN;
         String generation = prefix + "-g1";
         String readAlias = prefix + "-read";
-        var settings = new NewAiSearchProperties.Index(readAlias, prefix + "-write", prefix, null,
+        var settings = new AiSearchProperties.Index(readAlias, prefix + "-write", prefix, null,
                 null, null, null, null, 1, 0);
-        var properties = new NewAiSearchProperties(true, true, false, false, false, settings, null, null);
+        var properties = new AiSearchProperties(true, true, false, false, false, settings, null, null);
         try (var rest = assembly.rest5Client()) {
             var client = assembly.reactiveElasticsearchClient(assembly.elasticsearchTransport(rest));
             assertEquals("9.4.9", client.info().block(DEADLINE).version().number());
@@ -14835,10 +14835,10 @@ class R2dbcMySqlIT {
         if (assembly == null) return;
         String prefix = "arte-r5-projection-" + RUN;
         String generation = prefix + "-g1";
-        var index = new NewAiSearchProperties.Index(prefix + "-read", prefix + "-write", prefix, null, null, null, null, null, 1, 0);
-        var sync = new NewAiSearchProperties.Sync(generation, null, null, 10, null, Duration.ofSeconds(1), null, null, null,
+        var index = new AiSearchProperties.Index(prefix + "-read", prefix + "-write", prefix, null, null, null, null, null, 1, 0);
+        var sync = new AiSearchProperties.Sync(generation, null, null, 10, null, Duration.ofSeconds(1), null, null, null,
                 Duration.ofSeconds(20));
-        var properties = new NewAiSearchProperties(true, false, false, true, false, index, null, null, sync, true);
+        var properties = new AiSearchProperties(true, false, false, true, false, index, null, null, sync, true);
         var state = new R2dbcConversationSearchSyncStore(db, transactions, new PlatformJson(), properties);
         var source = new R2dbcConversationSearchSource(db, transactions, codec, visibility, new R2dbcExecutionResultStore(db, transactions, codec, budgets));
         try (var rest = assembly.rest5Client()) {
@@ -14905,9 +14905,9 @@ class R2dbcMySqlIT {
                                                       JacksonExecutionRecordCodec codec, R2dbcConversationContentVisibility visibility,
                                                       R2dbcBudgetSettlementService budgets, java.util.concurrent.atomic.AtomicBoolean archive) {
         String generation = "conversation-search-v2-" + RUN;
-        var sync = new NewAiSearchProperties.Sync(generation, null, null, 10, null,
+        var sync = new AiSearchProperties.Sync(generation, null, null, 10, null,
                 Duration.ofSeconds(1), Duration.ofMillis(100), Duration.ofSeconds(10), null, Duration.ofSeconds(15));
-        var properties = new NewAiSearchProperties(true, false, false, true, false, null, null, null, sync);
+        var properties = new AiSearchProperties(true, false, false, true, false, null, null, null, sync);
         var state = new R2dbcConversationSearchSyncStore(db, transactions, new PlatformJson(), properties);
         var source = new R2dbcConversationSearchSource(db, transactions, codec, visibility,
                 new R2dbcExecutionResultStore(db, transactions, codec, budgets));
@@ -15013,9 +15013,9 @@ class R2dbcMySqlIT {
 
     @Test
     void conversationSearchIndexLockReleasesOnCancellation() {
-        var properties = NewAiSearchProperties.defaults();
-        var customIndex = new NewAiSearchProperties.Index(RUN + "-read", RUN + "-write", null, null, null, null, null, null, 1, 0);
-        var config = new NewAiSearchProperties(false, false, false, false, false, customIndex, properties.session(), properties.limits());
+        var properties = AiSearchProperties.defaults();
+        var customIndex = new AiSearchProperties.Index(RUN + "-read", RUN + "-write", null, null, null, null, null, null, 1, 0);
+        var config = new AiSearchProperties(false, false, false, false, false, customIndex, properties.session(), properties.limits());
         var lock = new R2dbcConversationSearchIndexLock(factory, config);
         var acquired = reactor.core.publisher.Sinks.one();
         var held = lock.locked(() -> Mono.fromRunnable(acquired::tryEmitEmpty).then(Mono.<String>never())).subscribe();
@@ -15044,7 +15044,7 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var thinking = new R2dbcThinkingSnapshotStore(db, manager, codec, budgets);
-        var keys = new NewAiContinuationProperties("fixture",
+        var keys = new AiContinuationProperties("fixture",
                 Map.of("fixture", Base64.getEncoder().encodeToString(new byte[16])));
         var continuation = new R2dbcProviderContinuationStore(db, manager, budgets, codec, keys);
         var now = Instant.ofEpochMilli(System.currentTimeMillis());
@@ -15249,7 +15249,7 @@ class R2dbcMySqlIT {
     void aiEventOutboxSharesClaimFencingWithJdbcAndCommitsOnlyValidAcknowledgments() {
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class),
                 new JacksonExecutionRecordCodec(), Schedulers.boundedElastic());
-        var nativeOutbox = aiOutbox(newAiExecutionProperties());
+        var nativeOutbox = aiOutbox(aiExecutionProperties());
         var owner = new ExecutionOwner(RUN + "-event-tenant", RUN + "-event-workspace", RUN + "-event-subject");
         String execution = RUN + "-event-execution";
         String eventKey = CanonicalJson.key(execution, "EVENT", "1");
@@ -15325,11 +15325,11 @@ class R2dbcMySqlIT {
         return org.mockito.Mockito.mock(fixture, org.mockito.Mockito.withSettings().mockMaker(org.mockito.MockMakers.PROXY));
     }
 
-    private static NewAiExecutionProperties newAiExecutionProperties() {
-        return new NewAiExecutionProperties(true, false, 0, null, null, null, null);
+    private static AiExecutionProperties aiExecutionProperties() {
+        return new AiExecutionProperties(true, false, 0, null, null, null, null);
     }
 
-    private static R2dbcExecutionOutboxStore aiOutbox(NewAiExecutionProperties properties) {
+    private static R2dbcExecutionOutboxStore aiOutbox(AiExecutionProperties properties) {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         return new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
@@ -15343,7 +15343,7 @@ class R2dbcMySqlIT {
         var notifier = new LocalExecutionEventNotifier();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
-        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, newAiExecutionProperties());
+        var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, aiExecutionProperties());
         var recovery = new R2dbcExecutionRecoveryStore(db, transactions, budget, outbox, codec,
                 new StaticListableBeanFactory().getBeanProvider(R2dbcToolOutcomeRegistration.class));
         String suffix = RUN + "-expiry-" + scenario;
@@ -15455,7 +15455,7 @@ class R2dbcMySqlIT {
         var notifier = new LocalExecutionEventNotifier();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
-        var properties = newAiExecutionProperties();
+        var properties = aiExecutionProperties();
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
         var preparation = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, properties);
         var reviewStorage = new R2dbcToolOutcomeRegistration(db, preparation, new ToolOutcomeQueryRegistry(List.of()));
@@ -15592,7 +15592,7 @@ class R2dbcMySqlIT {
                 assertEquals("NEEDS_REVIEW", job.get("state"));
                 assertEquals(attemptId, job.get("attempt_id"));
                 assertEquals(recovered.updatedAt().toEpochMilli(), ((Number) job.get("created_at")).longValue());
-                assertEquals(recovered.updatedAt().plus(com.arte.ainew.pojo.tool.ToolOutcomeCheck.WINDOW).toEpochMilli(),
+                assertEquals(recovered.updatedAt().plus(com.arte.ai.pojo.tool.ToolOutcomeCheck.WINDOW).toEpochMilli(),
                         ((Number) job.get("valid_until")).longValue());
                 var backfill = new R2dbcToolOutcomeRecoveryStore(db, transactions, codec, budgets, reviewStorage);
                 assertEquals("rollback outcome scan", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
@@ -15639,9 +15639,9 @@ class R2dbcMySqlIT {
                 return transactions.requireWritable().thenReturn(confirmedToolEvidence(claim));
             }
         };
-        var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
+        var policy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "b".repeat(64));
-        var properties = new NewAiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var properties = new AiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
         var registry = new ToolOutcomeQueryRegistry(List.of(adapter));
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
         var registration = new R2dbcToolOutcomeRegistration(db, new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, properties), registry);
@@ -15796,9 +15796,9 @@ class R2dbcMySqlIT {
 
     @Test
     void aiExpiredQueueFencesKnownAttemptsAndReleasesCapacityAndConversationAtomically() {
-        var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
+        var policy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
-        var properties = new NewAiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var properties = new AiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
         var owner = new ExecutionOwner(RUN + "-expire-tenant", RUN + "-expire-space", RUN + "-expire-actor");
         var outbox = aiOutbox(properties);
         var codec = new JacksonExecutionRecordCodec();
@@ -15919,9 +15919,9 @@ class R2dbcMySqlIT {
     @Test
     void aiClassifiedDispatchSharesCapacityCursorAndFencingAcrossAdapters() {
         String manifest = "a".repeat(64);
-        var policy = new NewAiSchedulingProperties(true, new NewAiSchedulingProperties.Slots(2, 1, 1, 1),
+        var policy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, manifest);
-        var properties = new NewAiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var properties = new AiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), new JacksonExecutionRecordCodec(), Schedulers.boundedElastic(),
                 () -> {}, () -> {}, policy, true);
         var nativeStore = aiOutbox(properties);
@@ -16007,7 +16007,7 @@ class R2dbcMySqlIT {
     @Test
     void aiOrdinaryDispatchSharesFencingAndUpdatesFixedWindowAndPermitAtomically() {
         var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), new JacksonExecutionRecordCodec(), Schedulers.boundedElastic());
-        var outbox = aiOutbox(newAiExecutionProperties());
+        var outbox = aiOutbox(aiExecutionProperties());
         var owner = new ExecutionOwner(RUN + "-dispatch-tenant", RUN + "-dispatch-space", RUN + "-dispatch-user");
         String firstExecution = RUN + "-dispatch-1";
         String secondExecution = RUN + "-dispatch-2";
@@ -16016,7 +16016,7 @@ class R2dbcMySqlIT {
         String secondKey = CanonicalJson.key(secondExecution, kind.name(), "0");
         String model = RUN + "-dispatch-model";
         Duration lease = Duration.ofMinutes(2);
-        var limits = new NewAiExecutionProperties.DispatchLimits(true, 10000, 10, 1, 10, 10000, 10, 10, 10, Duration.ofMinutes(1));
+        var limits = new AiExecutionProperties.DispatchLimits(true, 10000, 10, 1, 10, 10000, 10, 10, 10, Duration.ofMinutes(1));
         assertEquals(0L, db.sql("""
                 SELECT COUNT(*) FROM arte_ai_outbox WHERE kind = 'DISPATCH' AND delivered = 0
                   AND lease_until <= TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000
@@ -16069,7 +16069,7 @@ class R2dbcMySqlIT {
 
     @Test
     void dispatchPermitRenewalAndReleaseWaitForTheAcquisitionLock() {
-        R2dbcExecutionOutboxStore outbox = aiOutbox(newAiExecutionProperties());
+        R2dbcExecutionOutboxStore outbox = aiOutbox(aiExecutionProperties());
         ExecutionOwner owner = new ExecutionOwner(RUN + "-permit-tenant", RUN + "-permit-space", RUN + "-permit-user");
         String execution = RUN + "-permit-lock";
         OutboxMessage.Kind kind = OutboxMessage.Kind.DISPATCH;

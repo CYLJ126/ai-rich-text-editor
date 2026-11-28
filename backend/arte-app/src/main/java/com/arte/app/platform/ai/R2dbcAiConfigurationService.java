@@ -1,9 +1,9 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.pojo.control.ModelRouteKey;
-import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.pojo.control.ModelRouteKey;
+import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.AiControlData.*;
 import com.arte.app.platform.ai.DatabaseAiControlService.ConfigurationCapabilities;
 import com.arte.app.platform.ai.DatabaseAiControlService.ConnectionSettings;
@@ -68,13 +68,13 @@ public final class R2dbcAiConfigurationService {
     private final PlatformIdGenerator ids;
     private final PlatformJson json;
     private final Clock clock;
-    private final NewAiProperties infrastructure;
+    private final AiProperties infrastructure;
     private final ObjectProvider<ModelGateway> gateways;
 
     public R2dbcAiConfigurationService(DatabaseClient database, PublicTransactionRunner transactions,
                                         R2dbcRbacIdentityService identities, R2dbcCommandReceiptStore receipts,
                                         PublicOutboxStore outbox, PlatformIdGenerator ids, PlatformJson json,
-                                        @Qualifier("platformWorkspaceClock") Clock clock, NewAiProperties infrastructure, ObjectProvider<ModelGateway> gateways) {
+                                        @Qualifier("platformWorkspaceClock") Clock clock, AiProperties infrastructure, ObjectProvider<ModelGateway> gateways) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;

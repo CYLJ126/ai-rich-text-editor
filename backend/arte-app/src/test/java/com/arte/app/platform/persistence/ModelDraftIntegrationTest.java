@@ -1,19 +1,19 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.model.ModelDraftService;
-import com.arte.ainew.application.model.DefaultModelDraftService;
-import com.arte.ainew.infrastructure.http.ChatCompletionsSseProtocolAdapter;
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.control.ControlConfiguration;
-import com.arte.ainew.pojo.control.RateDefinition;
-import com.arte.ainew.pojo.model.ModelDrafts.*;
-import com.arte.ainew.pojo.model.ModelResource;
-import com.arte.ainew.pojo.model.ModelResourceCommands;
-import com.arte.ainew.pojo.model.ReviewedModelPlan;
-import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.model.*;
+import com.arte.ai.api.model.ModelDraftService;
+import com.arte.ai.application.model.DefaultModelDraftService;
+import com.arte.ai.infrastructure.http.ChatCompletionsSseProtocolAdapter;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.control.ConnectionDefinition;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.control.RateDefinition;
+import com.arte.ai.pojo.model.ModelDrafts.*;
+import com.arte.ai.pojo.model.ModelResource;
+import com.arte.ai.pojo.model.ModelResourceCommands;
+import com.arte.ai.pojo.model.ReviewedModelPlan;
+import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.model.*;
 import com.arte.app.platform.ai.ModelManagementProperties;
 import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
 import com.arte.app.platform.ai.Sm4ModelCredentialCipher;
@@ -424,7 +424,7 @@ class ModelDraftIntegrationTest {
             }
             var hidden = bob();
             assertTrue(service.list(hidden, f.scope, null, 20,
-                    new com.arte.ainew.pojo.model.ModelListFilter(last.name(), null, null)).records().isEmpty());
+                    new com.arte.ai.pojo.model.ModelListFilter(last.name(), null, null)).records().isEmpty());
             request.remove("cursor");
             request.put("state", "NOT_A_STATE");
             http.rejected(ROOT + "listModelResources", f.f.json.write(request), null, auth, 400, "INVALID_ARGUMENT");

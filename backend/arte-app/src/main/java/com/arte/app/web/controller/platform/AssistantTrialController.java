@@ -1,15 +1,15 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.ainew.api.conversation.ConversationService;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.pojo.assistant.Assistants.ConversationAssistant;
-import com.arte.ainew.pojo.assistant.Assistants.Page;
-import com.arte.ainew.pojo.assistant.Assistants.TrialHistory;
-import com.arte.ainew.pojo.generation.GenerationOptions;
-import com.arte.ainew.web.NewAiHttpContext;
-import com.arte.ainew.web.request.ConversationRequests;
+import com.arte.ai.api.conversation.ConversationService;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.pojo.assistant.Assistants.ConversationAssistant;
+import com.arte.ai.pojo.assistant.Assistants.Page;
+import com.arte.ai.pojo.assistant.Assistants.TrialHistory;
+import com.arte.ai.pojo.generation.GenerationOptions;
+import com.arte.ai.web.AiHttpContext;
+import com.arte.ai.web.request.ConversationRequests;
 import com.arte.app.platform.assistant.AssistantTrialService;
 import com.arte.app.platform.assistant.AssistantTrialService.AcceptedTrial;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
@@ -43,12 +43,12 @@ import java.util.Set;
 public class AssistantTrialController {
 
     private final AssistantTrialService trials;
-    private final NewAiHttpContext http;
+    private final AiHttpContext http;
     private final Duration queryTimeout;
     private final R2dbcAssistantTrialStore trialStore;
     private final ConversationService conversations;
 
-    public AssistantTrialController(AssistantTrialService trials, NewAiHttpContext http, NewAiProperties properties,
+    public AssistantTrialController(AssistantTrialService trials, AiHttpContext http, AiProperties properties,
                                     ConversationService conversations, R2dbcAssistantTrialStore trialStore) {
         this.conversations = conversations;
         this.trials = trials;
@@ -92,7 +92,7 @@ public class AssistantTrialController {
 
     @PostMapping("/getInvocationAssistant")
     public Mono<ResultContext<AssistantTrialService.ExecutionAssistant>> getInvocationAssistant(Authentication authentication,
-            @Valid @RequestBody com.arte.ainew.web.request.InvocationRequests.Query request, Locale locale) {
+            @Valid @RequestBody com.arte.ai.web.request.InvocationRequests.Query request, Locale locale) {
         return http.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ), queryTimeout, false,
                         context -> trials.executionAssistant(request.invocationId(), context))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale))

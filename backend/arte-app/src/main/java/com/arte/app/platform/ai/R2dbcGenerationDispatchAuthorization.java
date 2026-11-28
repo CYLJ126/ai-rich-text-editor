@@ -1,24 +1,24 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.model.DefaultModelPublicationService;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.infrastructure.control.ConfigurationAiAdmissionAuthorizationGuard;
-import com.arte.ainew.infrastructure.control.ControlDefinitionChecks;
-import com.arte.ainew.infrastructure.control.ExecutionPolicies;
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.pojo.control.AiEntitlement;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.control.ControlConfiguration;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.model.ModelDrafts;
-import com.arte.ainew.pojo.model.ModelPublication;
-import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard.Boundary;
-import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard.Check;
-import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard.ReactiveDispatchAuthorization;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.model.DefaultModelPublicationService;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.infrastructure.control.ConfigurationAiAdmissionAuthorizationGuard;
+import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
+import com.arte.ai.infrastructure.control.ExecutionPolicies;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.pojo.control.AiEntitlement;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.model.ModelDrafts;
+import com.arte.ai.pojo.model.ModelPublication;
+import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard.Boundary;
+import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard.Check;
+import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard.ReactiveDispatchAuthorization;
 import com.arte.app.platform.ai.R2dbcModelDispatchControl.LockedControl;
 import com.arte.app.platform.ai.R2dbcModelDispatchEligibility.LockedModel;
 import com.arte.app.platform.assistant.R2dbcAssistantDispatchAccess;
@@ -48,13 +48,13 @@ public final class R2dbcGenerationDispatchAuthorization implements ReactiveDispa
     private final R2dbcModelDispatchControl controls;
     private final R2dbcModelDispatchEligibility models;
     private final AdmissionAuthorization authorization;
-    private final NewAiProperties properties;
+    private final AiProperties properties;
     private final Clock clock;
     private final ObjectProvider<R2dbcAssistantDispatchAccess> assistants;
 
     public R2dbcGenerationDispatchAuthorization(R2dbcModelDispatchControl controls, R2dbcModelDispatchEligibility models,
-                                               AdmissionAuthorization authorization, NewAiProperties properties,
-                                               @Qualifier("newAiClock") Clock clock, ObjectProvider<R2dbcAssistantDispatchAccess> assistants) {
+                                               AdmissionAuthorization authorization, AiProperties properties,
+                                               @Qualifier("aiClock") Clock clock, ObjectProvider<R2dbcAssistantDispatchAccess> assistants) {
         this.controls = controls;
         this.models = models;
         this.authorization = authorization;

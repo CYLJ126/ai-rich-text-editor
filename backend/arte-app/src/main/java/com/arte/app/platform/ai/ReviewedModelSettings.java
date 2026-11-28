@@ -1,6 +1,6 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.pojo.budget.Money;
+import com.arte.ai.pojo.budget.Money;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.utils.platform.PlatformChecks;
 

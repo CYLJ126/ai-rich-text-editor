@@ -1,23 +1,23 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ainew.persistence.mybatis.MybatisToolBindingStore;
-import com.arte.ainew.persistence.mybatis.MybatisToolCatalogStore;
-import com.arte.ainew.persistence.mybatis.MybatisToolReleaseStore;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.control.ExecutionTarget;
-import com.arte.ainew.pojo.execution.ExecutionOptions;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.InvocationRequest;
-import com.arte.ainew.pojo.tool.*;
-import com.arte.ainew.serialization.ToolCatalogDigests;
-import com.arte.ainew.serialization.ToolReleaseDigests;
-import com.arte.ainew.spi.auth.ToolInvocationAccess;
-import com.arte.ainew.spi.auth.ToolManagementAccess;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
+import com.arte.ai.persistence.mybatis.MybatisToolBindingStore;
+import com.arte.ai.persistence.mybatis.MybatisToolCatalogStore;
+import com.arte.ai.persistence.mybatis.MybatisToolReleaseStore;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.control.ExecutionTarget;
+import com.arte.ai.pojo.execution.ExecutionOptions;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.InvocationRequest;
+import com.arte.ai.pojo.tool.*;
+import com.arte.ai.serialization.ToolCatalogDigests;
+import com.arte.ai.serialization.ToolReleaseDigests;
+import com.arte.ai.spi.auth.ToolInvocationAccess;
+import com.arte.ai.spi.auth.ToolManagementAccess;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.PlatformToolInvocationAccess;
 import com.arte.app.platform.ai.PlatformToolManagementAccess;
@@ -57,7 +57,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-import static com.arte.ainew.spi.auth.ToolManagementAccess.Operation.*;
+import static com.arte.ai.spi.auth.ToolManagementAccess.Operation.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -111,7 +111,7 @@ class PlatformToolManagementAccessTest {
         catalog = new MybatisToolCatalogStore(f.source, codec, scheduler, clock);
         releases = new MybatisToolReleaseStore(f.source, codec, scheduler, clock);
         bindings = new MybatisToolBindingStore(f.source, codec, scheduler, clock, new ToolExecutionPolicy(Duration.ofSeconds(30), 1, Duration.ZERO, 100_000, 100_000, ToolExecutionPolicy.ApprovalMode.NONE), catalog, releases);
-        var document = new StructuredValue.ObjectValue(Map.of("$schema", new StructuredValue.StringValue(com.arte.ainew.application.tool.schema.ToolSchemaValidator.DIALECT), "type", new StructuredValue.StringValue("object")));
+        var document = new StructuredValue.ObjectValue(Map.of("$schema", new StructuredValue.StringValue(com.arte.ai.application.tool.schema.ToolSchemaValidator.DIALECT), "type", new StructuredValue.StringValue("object")));
         var schema = new ToolSchemaDefinition(ref("schema", "empty"), document, ToolCatalogDigests.schema(document));
         var provider = new ToolProviderDefinition(ref("tool-provider", "local"), ToolProviderDefinition.Kind.LOCAL, ref("tool-provider-adapter", "local-source"), null);
         var unsigned = new ToolDefinition(ref("tool", "local.read"), "local", "Read", "Read metadata", Set.of(), ref("capability", "local-read"), schema.definition(), schema.definition(), schema.definition(), new StructuredValue.ObjectValue(Map.of()),
@@ -119,7 +119,7 @@ class PlatformToolManagementAccessTest {
                 new ToolExecutionPolicy(Duration.ofSeconds(10), 1, Duration.ZERO, 1024, 1024, ToolExecutionPolicy.ApprovalMode.NONE), "0".repeat(64));
         var signed = new ToolDefinition(unsigned.definition(), unsigned.providerId(), unsigned.title(), unsigned.description(), unsigned.tags(), unsigned.capability(), unsigned.inputSchema(), unsigned.outputSchema(), unsigned.configurationSchema(), unsigned.defaultConfiguration(), unsigned.capabilities(), unsigned.risk(), unsigned.defaultPolicy(), ToolCatalogDigests.tool(unsigned));
         tool = new ToolDefinitionRevision(signed, provider.definition(), new ExecutionTarget.Local(ref("tool-adapter", "read")));
-        catalog.put(new com.arte.ainew.spi.persistence.ToolCatalogStore.Batch(List.of(provider), List.of(schema), List.of(tool))).block(wait);
+        catalog.put(new com.arte.ai.spi.persistence.ToolCatalogStore.Batch(List.of(provider), List.of(schema), List.of(tool))).block(wait);
         var review = new ToolReleaseCommand.Review(List.of(new ToolReleaseCommand.Example(unsigned.defaultConfiguration(), unsigned.defaultConfiguration())), "review", null, ToolExecutionPolicy.ApprovalMode.NONE, null, null);
         var validation = new ToolPublicationValidation(ToolReleaseDigests.contract(tool, provider, List.of(schema)), "1".repeat(64), List.of(), clock.instant());
         var manage = permit(MANAGE);
@@ -543,7 +543,7 @@ class PlatformToolManagementAccessTest {
         relation("bob", "user_to_operation", "aiTool:approve");
         var snapshot = approvalSnapshot(ToolExecutionPolicy.ApprovalMode.INDEPENDENT_APPROVAL);
         var plan = new ToolApproval.Plan(snapshot.policy().approvalMode(), Set.of(bob.subjectId()), snapshot.receivedAt().plusSeconds(900), Duration.ofSeconds(30));
-        var approvals = approvalAdapter(snapshot, List.of(new com.arte.ainew.config.NewAiToolApprovalProperties.Approvers(scope.tenantId(), scope.workspaceId(), Set.of(bob.subjectId()))));
+        var approvals = approvalAdapter(snapshot, List.of(new com.arte.ai.config.AiToolApprovalProperties.Approvers(scope.tenantId(), scope.workspaceId(), Set.of(bob.subjectId()))));
         assertThrows(RuntimeException.class, () -> approvals.authorizePlan(snapshot, plan, snapshot.request().context()).block(wait));
     }
 
@@ -551,7 +551,7 @@ class PlatformToolManagementAccessTest {
      * 仅替换正式文本工具的免费白名单为明确的长时测试契约；身份、成员、治理门控、RBAC 与事务均使用真实实现。
      */
     private com.arte.app.platform.ai.PlatformToolApprovalAccess approvalAdapter(ToolExecutionSnapshot snapshot,
-                                                                                List<com.arte.ainew.config.NewAiToolApprovalProperties.Approvers> names) {
+                                                                                List<com.arte.ai.config.AiToolApprovalProperties.Approvers> names) {
         var tools = org.mockito.Mockito.mock(com.arte.app.platform.ai.tool.LocalTextTools.class);
         org.mockito.Mockito.doAnswer(call -> {
                     assertEquals(snapshot.binding(), call.getArgument(1));
@@ -560,7 +560,7 @@ class PlatformToolManagementAccessTest {
                 .requireFree(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
         return new com.arte.app.platform.ai.PlatformToolApprovalAccess(access, identities,
                 new com.arte.core.application.workspace.WorkspaceGovernanceLocks(f.tx, f.tenants, f.workspaces, f.tenantMembers, f.workspaceMembers, f.preferences),
-                f.tx, tools, new com.arte.ainew.config.NewAiToolApprovalProperties(true, null, 0, names), scheduler, clock);
+                f.tx, tools, new com.arte.ai.config.AiToolApprovalProperties(true, null, 0, names), scheduler, clock);
     }
 
     private ToolExecutionSnapshot approvalSnapshot(ToolExecutionPolicy.ApprovalMode mode) {
@@ -579,7 +579,7 @@ class PlatformToolManagementAccessTest {
         var binding = new ToolBindingResolution(new DefinitionRef("binding", "approval-binding", "p1-" + "a".repeat(64)), new DefinitionRef("binding", "approval-binding", "r1"), owner,
                 new ToolDefinitionRevision(signed, tool.provider(), tool.target()), "b".repeat(64), empty, ToolCatalogDigests.configuration(empty), p, Set.of(), Map.of());
         var input = new ToolAdmissionInput("approval-binding", empty, null, null, null);
-        var invocation = new ToolInvocation(com.arte.ainew.serialization.ToolAdmissionDigests.callId(owner, input.bindingId(), context.idempotencyKey()), signed.definition(), empty);
+        var invocation = new ToolInvocation(com.arte.ai.serialization.ToolAdmissionDigests.callId(owner, input.bindingId(), context.idempotencyKey()), signed.definition(), empty);
         var request = new InvocationRequest<>(signed.capability(), binding.definition(), CapabilityDescriptor.Kind.TOOL, invocation,
                 new ExecutionOptions(context.deadline(), 1, 1024, 0, 0, Duration.ofMinutes(16)), context);
         return new ToolExecutionSnapshot(input, request, binding, p, List.of(catalog.findSchema(signed.inputSchema()).block(wait)), at);

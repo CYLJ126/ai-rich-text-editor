@@ -175,7 +175,7 @@
                         <artifactId>maven-compiler-plugin</artifactId>
                         <configuration>
                             <testIncludes>
-                                <testInclude>**/diagnostics/NewAiRequestObservationTest.java</testInclude>
+                                <testInclude>**/diagnostics/AiRequestObservationTest.java</testInclude>
                                 <testInclude>**/platform/persistence/*.java</testInclude>
                                 <testInclude>**/service/platform/*.java</testInclude>
                                 <testInclude>**/platform/workspace/*.java</testInclude>

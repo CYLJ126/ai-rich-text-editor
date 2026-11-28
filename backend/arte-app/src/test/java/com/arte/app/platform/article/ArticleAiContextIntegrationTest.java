@@ -1,36 +1,36 @@
 package com.arte.app.platform.article;
 
-import com.arte.ainew.api.context.ContextService;
-import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.conversation.ConversationService;
-import com.arte.ainew.api.entry.*;
-import com.arte.ainew.api.execution.ExecutionControl;
-import com.arte.ainew.api.execution.ExecutionEventService;
-import com.arte.ainew.common.execution.AcceptedExecution;
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.common.reference.SourceRef;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.context.ControlPreparation;
-import com.arte.ainew.context.ExecutionContextFactory;
-import com.arte.ainew.context.ReadOperationSnapshot;
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.context.ContextBudget;
-import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.control.ControlConfiguration;
-import com.arte.ainew.pojo.conversation.Turn;
-import com.arte.ainew.pojo.entry.EntryRequests;
-import com.arte.ainew.pojo.execution.*;
-import com.arte.ainew.pojo.generation.ChatMessage;
-import com.arte.ainew.pojo.generation.GenerationOptions;
-import com.arte.ainew.pojo.generation.GenerationRequest;
-import com.arte.ainew.pojo.generation.ModelResult;
-import com.arte.ainew.spi.adapter.ResourceContextAdapter;
-import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
-import com.arte.ainew.spi.auth.ExecutionPreparationAuthorizationResolver;
-import com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver;
+import com.arte.ai.api.context.ContextService;
+import com.arte.ai.api.control.BindingManager;
+import com.arte.ai.api.conversation.ConversationService;
+import com.arte.ai.api.entry.*;
+import com.arte.ai.api.execution.ExecutionControl;
+import com.arte.ai.api.execution.ExecutionEventService;
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.common.reference.SourceRef;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.context.ControlPreparation;
+import com.arte.ai.context.ExecutionContextFactory;
+import com.arte.ai.context.ReadOperationSnapshot;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.context.ContextBudget;
+import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.conversation.Turn;
+import com.arte.ai.pojo.entry.EntryRequests;
+import com.arte.ai.pojo.execution.*;
+import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationOptions;
+import com.arte.ai.pojo.generation.GenerationRequest;
+import com.arte.ai.pojo.generation.ModelResult;
+import com.arte.ai.spi.adapter.ResourceContextAdapter;
+import com.arte.ai.spi.adapter.ResourceRetrievalProvider;
+import com.arte.ai.spi.auth.ExecutionPreparationAuthorizationResolver;
+import com.arte.ai.spi.auth.ExecutionReadAuthorizationResolver;
 import com.arte.app.platform.persistence.JdbcPublicTransactionRunner;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.article.application.*;
@@ -335,7 +335,7 @@ class ArticleAiContextIntegrationTest {
         }));
         adapter.canvasMaterials(() -> records);
         try (ArticleCanvasAiService service = new ArticleCanvasAiService(records, canvases, writing, adapter, commands, transactions,
-                new ArticleAiExecutionContext(factory), platform, control, new NewAiProperties(true, null, "release", null, null), clock, true)) {
+                new ArticleAiExecutionContext(factory), platform, control, new AiProperties(true, null, "release", null, null), clock, true)) {
             service.close();
             // 公共展示接口仍拒绝嵌套，修复不能放宽平台事务约束。
             assertThrows(IllegalStateException.class, () -> transactions.readOnly(() -> writing.get(actor, ARTICLE)));
@@ -422,7 +422,7 @@ class ArticleAiContextIntegrationTest {
     void publicResourcePinUsesAuthoritativeDraftGenerationAndRejectsCrossSpaceAndEgressRevocation() {
         var alice = context("alice", SCOPE);
         String range = ArticleAiContextAdapter.range("paragraph-a", 2, 4);
-        var selection = new com.arte.ainew.pojo.context.ResourceSelection("article", "article-a", "1", "draft-a", 0L, range, null);
+        var selection = new com.arte.ai.pojo.context.ResourceSelection("article", "article-a", "1", "draft-a", 0L, range, null);
         var pinned = adapter.pin(selection, alice).block(WAIT);
         assertEquals(0L, pinned.draftRevision());
         assertEquals(document.digest(), pinned.contentDigest());
@@ -433,7 +433,7 @@ class ArticleAiContextIntegrationTest {
         assertThrows(AccessDeniedException.class, () -> adapter.pin(selection, alice).block(WAIT));
         assertThrows(AccessDeniedException.class, () -> adapter.authorize(List.of(pinned), ResourceContextAdapter.Purpose.ADMISSION, alice).block(WAIT));
         egress = false;
-        var formal = new com.arte.ainew.pojo.context.ResourceSelection("article", "article-a", "1", null, null, range, null);
+        var formal = new com.arte.ai.pojo.context.ResourceSelection("article", "article-a", "1", null, null, range, null);
         assertThrows(AccessDeniedException.class, () -> adapter.pin(formal, alice).block(WAIT));
     }
 
@@ -451,17 +451,17 @@ class ArticleAiContextIntegrationTest {
         var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
                 new ArticleAiExecutionContext(factory), interfaceMock(ConversationService.class), interfaceMock(ChatService.class), interfaceMock(AiActionService.class),
                 interfaceMock(BindingManager.class), interfaceMock(ExecutionReceiptService.class), interfaceMock(ExecutionControl.class), interfaceMock(ExecutionEventService.class),
-                interfaceMock(ContextService.class), new NewAiProperties(true, "appDataSource", "release", null, null), clock, null);
-        var resultService = interfaceMock(com.arte.ainew.api.entry.ChatResultEvidenceService.class);
+                interfaceMock(ContextService.class), new AiProperties(true, "appDataSource", "release", null, null), clock, null);
+        var resultService = interfaceMock(com.arte.ai.api.entry.ChatResultEvidenceService.class);
         var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
                 transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), receipts, ids, clock), receipts)
                 .publicChat(resultService, clock);
-        var query = new com.arte.ainew.api.entry.ChatResultEvidenceService.Query("public-chat", "turn",
-                com.arte.ainew.pojo.conversation.AnswerCandidate.invocation("answer"));
-        var evidence = new com.arte.ainew.api.entry.ChatResultEvidenceService.Evidence(query,
+        var query = new com.arte.ai.api.entry.ChatResultEvidenceService.Query("public-chat", "turn",
+                com.arte.ai.pojo.conversation.AnswerCandidate.invocation("answer"));
+        var evidence = new com.arte.ai.api.entry.ChatResultEvidenceService.Evidence(query,
                 new ResultRef("answer-result", "model-result", 1, "7".repeat(64), false), 3, "文章摘要", List.of(), List.of(),
-                new com.arte.ainew.pojo.context.ChatLineage(List.of(), 0, false, List.of()),
-                com.arte.ainew.api.entry.ChatResultEvidenceService.Adoption.ELIGIBLE);
+                new com.arte.ai.pojo.context.ChatLineage(List.of(), 0, false, List.of()),
+                com.arte.ai.api.entry.ChatResultEvidenceService.Adoption.ELIGIBLE);
         when(resultService.find(eq(query), any())).thenReturn(Mono.just(evidence));
         var locate = new com.arte.article.contract.ArticleChatProposal.Locate(ARTICLE, query);
         var action = com.arte.article.contract.ArticleChatProposal.Action.SUMMARY;
@@ -483,9 +483,9 @@ class ArticleAiContextIntegrationTest {
         org.mockito.Mockito.verify(resultService).requireForAdoption(eq(evidence), any());
         assertEquals(ArticleErrorCode.VERSION_CONFLICT, assertThrows(ArticleFailure.class, () ->
                 adoption.adoptChat(actor, authentication, input, new CommandMeta("stale-public-adopt", "trace")).block(WAIT)).code());
-        var restricted = new com.arte.ainew.api.entry.ChatResultEvidenceService.Evidence(query, evidence.result(), 3,
-                "工具回答", List.of(), List.of(), new com.arte.ainew.pojo.context.ChatLineage(List.of(), 0, true, List.of()),
-                com.arte.ainew.api.entry.ChatResultEvidenceService.Adoption.TOOL_RESTRICTED);
+        var restricted = new com.arte.ai.api.entry.ChatResultEvidenceService.Evidence(query, evidence.result(), 3,
+                "工具回答", List.of(), List.of(), new com.arte.ai.pojo.context.ChatLineage(List.of(), 0, true, List.of()),
+                com.arte.ai.api.entry.ChatResultEvidenceService.Adoption.TOOL_RESTRICTED);
         when(resultService.find(eq(query), any())).thenReturn(Mono.just(restricted));
         assertTrue(adoption.chatAvailability(actor, authentication, locate).block(WAIT).actions().isEmpty());
         assertEquals("TOOL_RESTRICTED", adoption.chatAvailability(actor, authentication, locate).block(WAIT).reason());
@@ -517,13 +517,13 @@ class ArticleAiContextIntegrationTest {
         insertDirectoryRow(owner, "unlinked", "其他文章 %", 101, true);
         jdbc.update("INSERT INTO arte_ai_chat_command(active_key) VALUES (?)", ContentDigests.key("conversation-1"));
         var filter = new com.arte.article.contract.ArticleChatDirectory.Window(ARTICLE,
-                new com.arte.ainew.pojo.conversation.ConversationList.WindowQuery(1, null), "%");
+                new com.arte.ai.pojo.conversation.ConversationList.WindowQuery(1, null), "%");
         var first = aiStore.publicWindow("alice", filter);
         assertEquals(List.of("conversation-2"), first.pinned().records().stream().map(r -> r.conversationId()).toList());
         assertEquals(2L, first.normal().total());
         assertEquals("PENDING", first.normal().records().getFirst().executionState());
         String cursor = first.normal().nextCursor();
-        var next = new com.arte.ainew.pojo.conversation.ConversationList.Query(false, 1, cursor, false);
+        var next = new com.arte.ai.pojo.conversation.ConversationList.Query(false, 1, cursor, false);
         assertEquals("conversation-0", aiStore.publicPage("alice",
                 new com.arte.article.contract.ArticleChatDirectory.Page(ARTICLE, next, "%")).records().getFirst().conversationId());
         assertThrows(IllegalArgumentException.class, () -> aiStore.publicPage("alice",
@@ -595,7 +595,7 @@ class ArticleAiContextIntegrationTest {
         var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
                 new ArticleAiExecutionContext(factory), conversations, interfaceMock(ChatService.class), actions,
                 interfaceMock(BindingManager.class), aiReceipt, aiExecution, aiEvents, snapshots,
-                new NewAiProperties(true, "appDataSource", "release", null, null), clock, null, governance);
+                new AiProperties(true, "appDataSource", "release", null, null), clock, null, governance);
         var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
                 transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock), commandReceipts);
         var base = new ArticleAi.Base(1, 1, null, null);
@@ -726,7 +726,7 @@ class ArticleAiContextIntegrationTest {
         var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
                 new ArticleAiExecutionContext(factory), interfaceMock(ConversationService.class), interfaceMock(ChatService.class), oldActions,
                 interfaceMock(BindingManager.class), interfaceMock(ExecutionReceiptService.class), status, events, snapshots,
-                new NewAiProperties(true, "appDataSource", "release", null, null), clock, null)
+                new AiProperties(true, "appDataSource", "release", null, null), clock, null)
                 .preparedActions(prepared).templateTrials(adapter);
         when(prepared.activeTask(anyString(), any())).thenAnswer(call -> {
             var definition = new DefinitionRef("action", call.getArgument(0), "2");
@@ -804,7 +804,7 @@ class ArticleAiContextIntegrationTest {
             assertTrue(input.references().isEmpty());
             ExecutionContext current = call.getArgument(1);
             return Mono.just(new PreparedActionService.Preview("prepare-a", current.deadline(), active, prepareDigest,
-                    List.of(), List.of(), 95, new com.arte.ainew.pojo.budget.Money(new java.math.BigDecimal("0.2"), java.util.Currency.getInstance("CNY"))));
+                    List.of(), List.of(), 95, new com.arte.ai.pojo.budget.Money(new java.math.BigDecimal("0.2"), java.util.Currency.getInstance("CNY"))));
         });
         var saved = new AtomicReference<AcceptedExecution>();
         var submissionCalls = new AtomicInteger();

@@ -1,6 +1,6 @@
 package com.arte.app.platform.workspace;
 
-import com.arte.ainew.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionContext;
 
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;

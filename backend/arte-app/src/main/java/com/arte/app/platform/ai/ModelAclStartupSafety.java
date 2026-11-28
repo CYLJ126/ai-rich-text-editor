@@ -1,9 +1,9 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.infrastructure.control.ConfigurationAiResourceEntitlementService;
-import com.arte.ainew.spi.control.AiResourceEntitlementService;
-import com.arte.ainew.spi.model.ModelAclAccess;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.infrastructure.control.ConfigurationAiResourceEntitlementService;
+import com.arte.ai.spi.control.AiResourceEntitlementService;
+import com.arte.ai.spi.model.ModelAclAccess;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -26,11 +26,11 @@ import java.util.concurrent.TimeoutException;
 public final class ModelAclStartupSafety implements SmartInitializingSingleton {
 
     private final DatabaseClient database;
-    private final NewAiProperties properties;
+    private final AiProperties properties;
     private final ObjectProvider<ModelAclAccess> access;
     private final ObjectProvider<AiResourceEntitlementService> entitlements;
 
-    public ModelAclStartupSafety(DatabaseClient database, NewAiProperties properties,
+    public ModelAclStartupSafety(DatabaseClient database, AiProperties properties,
                                  ObjectProvider<ModelAclAccess> access, ObjectProvider<AiResourceEntitlementService> entitlements) {
         this.database = database;
         this.properties = properties;
@@ -38,7 +38,7 @@ public final class ModelAclStartupSafety implements SmartInitializingSingleton {
         this.entitlements = entitlements;
     }
 
-    static void requireReady(NewAiProperties properties, ModelAclAccess gate, AiResourceEntitlementService service) {
+    static void requireReady(AiProperties properties, ModelAclAccess gate, AiResourceEntitlementService service) {
         if (gate == null || !(service instanceof ConfigurationAiResourceEntitlementService configured) || !configured.usesModelAcl(gate)
                 || !"appDataSource".equals(properties.dataSourceBean())) {
             throw new IllegalStateException("Migrated model scopes require the public model ACL gate and shared appDataSource");

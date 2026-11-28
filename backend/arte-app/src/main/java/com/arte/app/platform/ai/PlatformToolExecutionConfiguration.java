@@ -1,18 +1,18 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.tool.discovery.StaticToolRegistry;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.config.NewAiToolApprovalProperties;
-import com.arte.ainew.infrastructure.http.HttpHealthToolAdapter;
-import com.arte.ainew.infrastructure.http.McpHealthToolAdapter;
-import com.arte.ainew.infrastructure.http.ModelScopeBingToolAdapter;
-import com.arte.ainew.pojo.tool.ToolChatRunSnapshot;
-import com.arte.ainew.spi.auth.ToolApprovalAccess;
-import com.arte.ainew.spi.auth.ToolChatAccess;
-import com.arte.ainew.spi.auth.ToolInvocationAccess;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ToolApprovalStore;
+import com.arte.ai.application.tool.discovery.StaticToolRegistry;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.config.AiToolApprovalProperties;
+import com.arte.ai.infrastructure.http.HttpHealthToolAdapter;
+import com.arte.ai.infrastructure.http.McpHealthToolAdapter;
+import com.arte.ai.infrastructure.http.ModelScopeBingToolAdapter;
+import com.arte.ai.pojo.tool.ToolChatRunSnapshot;
+import com.arte.ai.spi.auth.ToolApprovalAccess;
+import com.arte.ai.spi.auth.ToolChatAccess;
+import com.arte.ai.spi.auth.ToolInvocationAccess;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ToolApprovalStore;
 import com.arte.app.platform.ai.tool.*;
 import com.arte.app.platform.article.R2dbcArticleRevisionCommands;
 import com.arte.app.platform.identity.RbacIdentityProvider;
@@ -46,7 +46,7 @@ import java.util.function.Supplier;
  * @since 2026/10/19 11:18 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({NewAiToolApprovalProperties.class, LocalToolWriteProperties.class})
+@EnableConfigurationProperties({AiToolApprovalProperties.class, LocalToolWriteProperties.class})
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
 public class PlatformToolExecutionConfiguration {
     @Bean
@@ -102,14 +102,14 @@ public class PlatformToolExecutionConfiguration {
     }
 
     @Bean
-    LocalTextTools localTextTools(@Qualifier("newAiClock") Clock clock) {
+    LocalTextTools localTextTools(@Qualifier("aiClock") Clock clock) {
         return new LocalTextTools(clock);
     }
 
     @Bean
     @ConditionalOnProperty(name = {"arte.article.local-edit-tool.enabled", "arte.article.ai-writing.enabled",
             "arte.article.ai-context.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
-    LocalArticleEditTool localArticleEditTool(R2dbcArticleRevisionCommands revisions, @Qualifier("newAiClock") Clock clock) {
+    LocalArticleEditTool localArticleEditTool(R2dbcArticleRevisionCommands revisions, @Qualifier("aiClock") Clock clock) {
         return new LocalArticleEditTool(revisions, clock);
     }
 
@@ -121,7 +121,7 @@ public class PlatformToolExecutionConfiguration {
                                            ObjectProvider<TenantStore> tenants, ObjectProvider<WorkspaceStore> spaces,
                                            ObjectProvider<TenantMembershipStore> tenantMembers, ObjectProvider<WorkspaceMembershipStore> workspaceMembers,
                                            ObjectProvider<PreferenceStore> preferences, ObjectProvider<ToolApprovalStore> approvals,
-                                           ExecutionRecordCodec codec, @Qualifier("newAiClock") Clock clock,
+                                           ExecutionRecordCodec codec, @Qualifier("aiClock") Clock clock,
                                            ObjectProvider<PublicTransactionRunner> reactiveTransactions,
                                            ObjectProvider<R2dbcToolDispatchPreparation> dispatch,
                                            ObjectProvider<R2dbcToolUseAuthorization> toolAccess,
@@ -149,11 +149,11 @@ public class PlatformToolExecutionConfiguration {
             var context = call.runtime().execution();
             var owner = ExecutionOwners.from(call.request().context());
             return dispatch.lockApprovedWrite(call)
-                    .then(Mono.defer(() -> authorization.require(context, LocalWorkspaceTools.TOOL, Set.of(com.arte.ainew.application.auth.AdmissionAuthorization.INVOKE))))
+                    .then(Mono.defer(() -> authorization.require(context, LocalWorkspaceTools.TOOL, Set.of(com.arte.ai.application.auth.AdmissionAuthorization.INVOKE))))
                     .then(Mono.defer(() -> bindings.fixedInCurrentTransaction(owner, call.request().binding())))
                     .filter(fixed -> fixed.successful() && fixed.value().resolvedBinding().equals(call.binding()))
                     .switchIfEmpty(Mono.error(() -> R2dbcBudgetSettlementService.rejected(
-                            com.arte.ainew.pojo.execution.StoreOutcome.Code.INVALID_STATE)))
+                            com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE)))
                     .then(Mono.defer(() -> workspaces.renameFromExecution(context, command)))
                     .map(result)
                     .flatMap(value -> dispatch.requireWriteLive(call).thenReturn(value));
@@ -166,7 +166,7 @@ public class PlatformToolExecutionConfiguration {
     @Bean
     LocalWorkspaceOutcomeQuery localWorkspaceOutcomeQuery(LocalWorkspaceTools contract,
                                                           ObjectProvider<com.arte.core.spi.platform.CommandReceiptStore> receipts,
-                                                          ObjectProvider<com.arte.ainew.spi.persistence.ToolOutcomeStore> outcomes,
+                                                          ObjectProvider<com.arte.ai.spi.persistence.ToolOutcomeStore> outcomes,
                                                           ObjectProvider<R2dbcToolOutcomeEvidenceStore> reactiveOutcomes,
                                                           ObjectProvider<R2dbcCommandReceiptStore> reactiveReceipts) {
         return new LocalWorkspaceOutcomeQuery(contract, receipts.getIfAvailable(), outcomes, reactiveOutcomes, reactiveReceipts);
@@ -178,8 +178,8 @@ public class PlatformToolExecutionConfiguration {
                                             ObjectProvider<McpHealthToolAdapter> mcp, ObjectProvider<ModelScopeBingToolAdapter> bing,
                                             ObjectProvider<LocalArticleEditTool> articleEdit) {
         return new ToolUsagePolicy() {
-            public void requireFree(com.arte.ainew.pojo.tool.ToolAdmissionInput input, com.arte.ainew.pojo.tool.ToolBindingResolution binding) {
-                if (binding.tool().target() instanceof com.arte.ainew.pojo.control.ExecutionTarget.Remote) {
+            public void requireFree(com.arte.ai.pojo.tool.ToolAdmissionInput input, com.arte.ai.pojo.tool.ToolBindingResolution binding) {
+                if (binding.tool().target() instanceof com.arte.ai.pojo.control.ExecutionTarget.Remote) {
                     if (binding.tool().mcp()) {
                         var bingAdapter = bing.getIfAvailable();
                         if (bingAdapter != null
@@ -214,8 +214,8 @@ public class PlatformToolExecutionConfiguration {
                 else text.requireFree(input, binding);
             }
 
-            public void requireResource(com.arte.ainew.pojo.tool.ToolAdmissionInput input, com.arte.ainew.common.execution.ExecutionContext context,
-                                        com.arte.ainew.pojo.tool.ToolBindingResolution binding) {
+            public void requireResource(com.arte.ai.pojo.tool.ToolAdmissionInput input, com.arte.ai.common.execution.ExecutionContext context,
+                                        com.arte.ai.pojo.tool.ToolBindingResolution binding) {
                 if (binding.tool().tool().definition().equals(LocalWorkspaceTools.TOOL))
                     writes.requireResource(input, context, binding);
             }
@@ -240,8 +240,8 @@ public class PlatformToolExecutionConfiguration {
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-new-tool-billing", name = "enabled", havingValue = "true")
     PlatformPaidToolAccess paidToolAccess(PlatformToolManagementAccess platform, StaticToolRegistry registry,
-                                          com.arte.ainew.spi.control.PublishedAiCatalog published,
-                                          com.arte.ainew.spi.control.BudgetDefinitionProvider budgets,
+                                          com.arte.ai.spi.control.PublishedAiCatalog published,
+                                          com.arte.ai.spi.control.BudgetDefinitionProvider budgets,
                                           ObjectProvider<R2dbcToolUseAuthorization> authorization, ObjectProvider<R2dbcModelDispatchControl> control,
                                           ObjectProvider<R2dbcBudgetSettlementService> accounts) {
         return new PlatformPaidToolAccess(platform, registry, published, budgets)
@@ -260,8 +260,8 @@ public class PlatformToolExecutionConfiguration {
                                           ObjectProvider<TenantStore> tenants, ObjectProvider<WorkspaceStore> workspaces,
                                           ObjectProvider<TenantMembershipStore> tenantMembers, ObjectProvider<WorkspaceMembershipStore> workspaceMembers,
                                           ObjectProvider<PreferenceStore> preferences,
-                                          ToolUsagePolicy tools, NewAiToolApprovalProperties properties,
-                                          @Qualifier("newAiPersistenceScheduler") ObjectProvider<Scheduler> scheduler, @Qualifier("newAiClock") Clock clock,
+                                          ToolUsagePolicy tools, AiToolApprovalProperties properties,
+                                          @Qualifier("aiPersistenceScheduler") ObjectProvider<Scheduler> scheduler, @Qualifier("aiClock") Clock clock,
                                           ObjectProvider<R2dbcToolUseAuthorization> reactive) {
         var current = reactive.getIfAvailable();
         if (current != null) return new PlatformToolApprovalAccess(current, tools, properties);

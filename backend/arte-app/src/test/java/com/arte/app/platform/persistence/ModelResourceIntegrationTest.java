@@ -1,15 +1,15 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.model.ModelResourceService;
-import com.arte.ainew.application.model.DefaultModelResourceService;
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.control.*;
-import com.arte.ainew.pojo.model.ModelPublication;
-import com.arte.ainew.pojo.model.ModelResource;
-import com.arte.ainew.pojo.model.ModelResourceCommands;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
-import com.arte.ainew.spi.model.ModelPublicationSource;
-import com.arte.ainew.spi.model.ModelResourceStore;
+import com.arte.ai.api.model.ModelResourceService;
+import com.arte.ai.application.model.DefaultModelResourceService;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.control.*;
+import com.arte.ai.pojo.model.ModelPublication;
+import com.arte.ai.pojo.model.ModelResource;
+import com.arte.ai.pojo.model.ModelResourceCommands;
+import com.arte.ai.pojo.model.ModelResourceVersion;
+import com.arte.ai.spi.model.ModelPublicationSource;
+import com.arte.ai.spi.model.ModelResourceStore;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.ModelResourceAccessAdapter;
 import com.arte.app.platform.ai.PlatformModelResourceConfiguration;
@@ -422,7 +422,7 @@ class ModelResourceIntegrationTest {
     }
 
     @org.springframework.context.annotation.Configuration(proxyBeanMethods = false)
-    @org.springframework.boot.context.properties.EnableConfigurationProperties(com.arte.ainew.config.NewAiProperties.class)
+    @org.springframework.boot.context.properties.EnableConfigurationProperties(com.arte.ai.config.AiProperties.class)
     static class ModelProperties {
     }
 

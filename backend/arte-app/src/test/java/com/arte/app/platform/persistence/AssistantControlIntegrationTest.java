@@ -1,10 +1,10 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.control.AssistantManager;
-import com.arte.ainew.application.assistant.DefaultAssistantManager;
-import com.arte.ainew.pojo.assistant.Assistants.Content;
-import com.arte.ainew.pojo.assistant.Assistants.State;
-import com.arte.ainew.spi.assistant.AssistantTrialVerifier;
+import com.arte.ai.api.control.AssistantManager;
+import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.pojo.assistant.Assistants.Content;
+import com.arte.ai.pojo.assistant.Assistants.State;
+import com.arte.ai.spi.assistant.AssistantTrialVerifier;
 import com.arte.app.platform.assistant.AssistantAccessAdapter;
 import com.arte.app.platform.identity.*;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;

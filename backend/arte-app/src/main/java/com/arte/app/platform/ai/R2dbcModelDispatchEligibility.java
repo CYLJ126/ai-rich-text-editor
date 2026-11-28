@@ -1,14 +1,14 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.ReviewedModelPlanChecks;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.control.ResolvedBinding;
-import com.arte.ainew.pojo.model.*;
-import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.model.ModelAclAccess;
+import com.arte.ai.application.model.ReviewedModelPlanChecks;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.pojo.control.ConnectionDefinition;
+import com.arte.ai.pojo.control.ResolvedBinding;
+import com.arte.ai.pojo.model.*;
+import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.model.ModelAclAccess;
 import com.arte.app.platform.ai.R2dbcModelDispatchControl.LockedControl;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
@@ -136,7 +136,7 @@ public final class R2dbcModelDispatchEligibility {
                         .switchIfEmpty(Mono.error(R2dbcModelDispatchEligibility::rejected)).flatMap(selected -> {
                             var release = selected.release();
                             var publication = selected.version().publication();
-                            if (publication.binding().capability().availability() != com.arte.ainew.pojo.control.CapabilityDescriptor.Availability.EXECUTABLE
+                            if (publication.binding().capability().availability() != com.arte.ai.pojo.control.CapabilityDescriptor.Availability.EXECUTABLE
                                     || publication.connection().state() != ConnectionDefinition.State.ENABLED) return Mono.error(rejected());
                             var selectedVersions = publications.values().stream().map(value -> value.version().publication()).toList();
                             return workspaces.lockGovernanceScope(control.principal(), release.scope())

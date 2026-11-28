@@ -1,8 +1,8 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.ainew.api.model.ModelPublicationService;
-import com.arte.ainew.pojo.model.ModelPublications;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
+import com.arte.ai.api.model.ModelPublicationService;
+import com.arte.ai.pojo.model.ModelPublications;
+import com.arte.ai.pojo.model.ModelResourceVersion;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.ai.R2dbcModelPublicationCommands;

@@ -1,8 +1,8 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.model.ModelUsagePreparationService;
-import com.arte.ainew.pojo.model.ModelUsageChecks;
-import com.arte.ainew.pojo.model.ModelUsagePreparation;
+import com.arte.ai.api.model.ModelUsagePreparationService;
+import com.arte.ai.pojo.model.ModelUsageChecks;
+import com.arte.ai.pojo.model.ModelUsagePreparation;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.platform.CommandMeta;
 import org.junit.jupiter.api.AfterEach;
@@ -43,9 +43,9 @@ class TenantModelUsagePreparationIntegrationTest {
             var jdbc = f.f.f.f.f.jdbc;
             String subject = f.bob.principal().subjectId();
             // 账户归属存在于耐久 JSON；只移除隔离测试中 Bob 在目标空间的账户和定义。
-            var codec = new com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec();
+            var codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
             jdbc.query("SELECT id_key,workspace_snapshot FROM arte_ai_account", (org.springframework.jdbc.core.RowCallbackHandler) row -> {
-                var account = codec.decode(row.getString(2), com.arte.ainew.pojo.budget.BudgetCommands.Account.class);
+                var account = codec.decode(row.getString(2), com.arte.ai.pojo.budget.BudgetCommands.Account.class);
                 if (account.owner().subjectId().equals(subject) && account.owner().workspaceId().equals(f.target.workspaceId()))
                     jdbc.update("DELETE FROM arte_ai_account WHERE id_key=?", row.getString(1));
             });
@@ -106,7 +106,7 @@ class TenantModelUsagePreparationIntegrationTest {
                     checks.personalConditions().stream().filter(check -> check.condition() == ModelUsageChecks.Condition.MODEL_ACCESS).findFirst().orElseThrow());
             assertEquals(ModelUsageChecks.Status.UNKNOWN, checks.personalConditions().getLast().status());
             governance.update(f.bob, new CommandMeta("bob-select", "m3"), f.target, unselected.workspaceVersion(), unselected.configuration().version(), true,
-                    java.util.List.of(new com.arte.ainew.pojo.model.ModelSelection(f.f.model.resource().resourceId(), f.version.publication().binding().definition())));
+                    java.util.List.of(new com.arte.ai.pojo.model.ModelSelection(f.f.model.resource().resourceId(), f.version.publication().binding().definition())));
             assertThrows(PlatformException.class, () -> c.getBean(ModelUsagePreparationService.class)
                     .status(f.bob, f.target, f.f.model.resource(), f.version.publication().binding().definition()));
         });

@@ -1,7 +1,7 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.pojo.model.ModelPublication;
-import com.arte.ainew.pojo.model.ModelResource;
+import com.arte.ai.pojo.model.ModelPublication;
+import com.arte.ai.pojo.model.ModelResource;
 import com.arte.app.platform.ai.PlatformModelAclAccess;
 import com.arte.app.platform.ai.PlatformModelAclMigrationService;
 import com.arte.app.platform.identity.RbacToolPermissionReader;

@@ -1,13 +1,13 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.application.tool.outcome.ToolOutcomeQueryRegistry;
-import com.arte.ainew.application.tool.outcome.ToolOutcomeWorker;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.persistence.mybatis.MybatisToolOutcomeStore;
-import com.arte.ainew.pojo.execution.Attempt;
-import com.arte.ainew.pojo.tool.ToolOutcomeCheck;
-import com.arte.ainew.pojo.tool.ToolOutcomeEvidence;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.application.tool.outcome.ToolOutcomeQueryRegistry;
+import com.arte.ai.application.tool.outcome.ToolOutcomeWorker;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.persistence.mybatis.MybatisToolOutcomeStore;
+import com.arte.ai.pojo.execution.Attempt;
+import com.arte.ai.pojo.tool.ToolOutcomeCheck;
+import com.arte.ai.pojo.tool.ToolOutcomeEvidence;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationContext;
@@ -250,10 +250,10 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                     var s = unknown(r, c);
                     due(r, c);
                     var claim = s.store.claim("trusted-failure", 1).block(WAIT).getFirst();
-                    var side = decision == ToolOutcomeEvidence.Decision.CONFIRMED_FAILED ? com.arte.ainew.common.execution.ExecutionError.SideEffect.CONFIRMED : com.arte.ainew.common.execution.ExecutionError.SideEffect.NONE;
-                    var error = new com.arte.ainew.common.execution.ExecutionError("VERIFIED_DOMAIN_FAILURE", com.arte.ainew.common.execution.ExecutionError.Phase.INVOCATION, false, side, com.arte.ainew.common.execution.ExecutionError.Certainty.KNOWN, "verified-test");
-                    var result = new com.arte.ainew.pojo.tool.ToolResult(claim.snapshot().request().input().callId(), com.arte.ainew.pojo.tool.ToolResult.Outcome.FAILED, null, List.of(), List.of(), side, error);
-                    var evidence = new ToolOutcomeEvidence(claim.owner(), claim.work().invocationId(), claim.work().attemptId(), claim.work().operationKey(), decision, "trusted-test-receipt", com.arte.ainew.serialization.CanonicalJson.sha256("verified"), result);
+                    var side = decision == ToolOutcomeEvidence.Decision.CONFIRMED_FAILED ? com.arte.ai.common.execution.ExecutionError.SideEffect.CONFIRMED : com.arte.ai.common.execution.ExecutionError.SideEffect.NONE;
+                    var error = new com.arte.ai.common.execution.ExecutionError("VERIFIED_DOMAIN_FAILURE", com.arte.ai.common.execution.ExecutionError.Phase.INVOCATION, false, side, com.arte.ai.common.execution.ExecutionError.Certainty.KNOWN, "verified-test");
+                    var result = new com.arte.ai.pojo.tool.ToolResult(claim.snapshot().request().input().callId(), com.arte.ai.pojo.tool.ToolResult.Outcome.FAILED, null, List.of(), List.of(), side, error);
+                    var evidence = new ToolOutcomeEvidence(claim.owner(), claim.work().invocationId(), claim.work().attemptId(), claim.work().operationKey(), decision, "trusted-test-receipt", com.arte.ai.serialization.CanonicalJson.sha256("verified"), result);
                     assertTrue(s.store.finish(claim, evidence, decision.name(), false).block(WAIT));
                     var state = status(r, s.client, s.pending.id());
                     assertEquals("FAILED", state.get("state").asString());
@@ -291,13 +291,13 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                     .withBean("cancelDuringDispatch", org.springframework.beans.factory.config.BeanPostProcessor.class,
                             () -> new org.springframework.beans.factory.config.BeanPostProcessor() {
                                 public Object postProcessAfterInitialization(Object bean, String name) {
-                                    if (bean instanceof com.arte.ainew.spi.gateway.ToolGateway)
-                                        return (com.arte.ainew.spi.gateway.ToolGateway) call -> active.get()
-                                                .getBean(com.arte.ainew.spi.persistence.ExecutionStore.class)
+                                    if (bean instanceof com.arte.ai.spi.gateway.ToolGateway)
+                                        return (com.arte.ai.spi.gateway.ToolGateway) call -> active.get()
+                                                .getBean(com.arte.ai.spi.persistence.ExecutionStore.class)
                                                 .requestControl(ExecutionOwners.from(call.request().context()),
-                                                        new com.arte.ainew.pojo.execution.ExecutionControlRequest("cancel-proof",
+                                                        new com.arte.ai.pojo.execution.ExecutionControlRequest("cancel-proof",
                                                                 call.request().context().executionId(), "cancel-before-unknown",
-                                                                com.arte.ainew.pojo.execution.ControlReceipt.Command.CANCEL))
+                                                                com.arte.ai.pojo.execution.ControlReceipt.Command.CANCEL))
                                                 .then(Mono.error(new IllegalStateException("Injected uncertainty after cancel intent")));
                                     return bean;
                                 }
@@ -306,17 +306,17 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
                         var s = unknown(r, c);
                         due(r, c);
                         var claim = s.store.claim("cancel-proof", 1).block(WAIT).getFirst();
-                        assertTrue(c.getBean(com.arte.ainew.spi.persistence.ExecutionStore.class)
+                        assertTrue(c.getBean(com.arte.ai.spi.persistence.ExecutionStore.class)
                                 .cancellationRequested(claim.owner(), s.pending.id()).block(WAIT));
-                        var error = new com.arte.ainew.common.execution.ExecutionError("VERIFIED_NOT_EXECUTED",
-                                com.arte.ainew.common.execution.ExecutionError.Phase.INVOCATION, false,
-                                com.arte.ainew.common.execution.ExecutionError.SideEffect.NONE,
-                                com.arte.ainew.common.execution.ExecutionError.Certainty.KNOWN, "verified-test");
-                        var result = new com.arte.ainew.pojo.tool.ToolResult(claim.snapshot().request().input().callId(),
-                                com.arte.ainew.pojo.tool.ToolResult.Outcome.FAILED, null, List.of(), List.of(), error.sideEffect(), error);
+                        var error = new com.arte.ai.common.execution.ExecutionError("VERIFIED_NOT_EXECUTED",
+                                com.arte.ai.common.execution.ExecutionError.Phase.INVOCATION, false,
+                                com.arte.ai.common.execution.ExecutionError.SideEffect.NONE,
+                                com.arte.ai.common.execution.ExecutionError.Certainty.KNOWN, "verified-test");
+                        var result = new com.arte.ai.pojo.tool.ToolResult(claim.snapshot().request().input().callId(),
+                                com.arte.ai.pojo.tool.ToolResult.Outcome.FAILED, null, List.of(), List.of(), error.sideEffect(), error);
                         var evidence = new ToolOutcomeEvidence(claim.owner(), claim.work().invocationId(), claim.work().attemptId(),
                                 claim.work().operationKey(), ToolOutcomeEvidence.Decision.PROVEN_NOT_EXECUTED, "trusted-not-executed",
-                                com.arte.ainew.serialization.CanonicalJson.sha256("not-executed"), result);
+                                com.arte.ai.serialization.CanonicalJson.sha256("not-executed"), result);
                         assertTrue(s.store.finish(claim, evidence, "PROVEN_NOT_EXECUTED", false).block(WAIT));
                         assertEquals("CANCELLED", status(r, s.client, s.pending.id()).get("state").asString());
                         assertEquals(0, version(r));

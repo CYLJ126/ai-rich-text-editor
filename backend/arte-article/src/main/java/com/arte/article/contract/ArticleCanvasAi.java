@@ -1,6 +1,6 @@
 package com.arte.article.contract;
 
-import com.arte.ainew.pojo.budget.Money;
+import com.arte.ai.pojo.budget.Money;
 import com.arte.article.contract.ArticleCanvas.Branch;
 import com.arte.article.contract.ArticleCanvas.Position;
 import com.arte.article.contract.ArticleWriting.Target;

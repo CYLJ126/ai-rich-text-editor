@@ -1,30 +1,30 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.conversation.ConversationService;
-import com.arte.ainew.api.entry.ChatService;
-import com.arte.ainew.api.model.ModelAclMigrationService;
-import com.arte.ainew.api.model.ModelResourceService;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.control.ChatConfigurationQueryService;
-import com.arte.ainew.common.execution.AcceptedExecution;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
-import com.arte.ainew.pojo.context.ContextBudget;
-import com.arte.ainew.pojo.context.ContextRequest;
-import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.pojo.control.AiEntitlement;
-import com.arte.ainew.pojo.entry.EntryRequests;
-import com.arte.ainew.pojo.execution.ExecutionOptions;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.generation.ChatMessage;
-import com.arte.ainew.pojo.generation.GenerationOptions;
-import com.arte.ainew.pojo.model.ModelPublication;
-import com.arte.ainew.pojo.model.ModelResource;
-import com.arte.ainew.pojo.model.ModelResourceCommands;
-import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
-import com.arte.ainew.spi.control.BudgetDefinitionProvider;
+import com.arte.ai.api.conversation.ConversationService;
+import com.arte.ai.api.entry.ChatService;
+import com.arte.ai.api.model.ModelAclMigrationService;
+import com.arte.ai.api.model.ModelResourceService;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.control.ChatConfigurationQueryService;
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
+import com.arte.ai.pojo.context.ContextBudget;
+import com.arte.ai.pojo.context.ContextRequest;
+import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.control.AiEntitlement;
+import com.arte.ai.pojo.entry.EntryRequests;
+import com.arte.ai.pojo.execution.ExecutionOptions;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationOptions;
+import com.arte.ai.pojo.model.ModelPublication;
+import com.arte.ai.pojo.model.ModelResource;
+import com.arte.ai.pojo.model.ModelResourceCommands;
+import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ai.spi.control.BudgetDefinitionProvider;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.PlatformModelAclConfiguration;
 import com.arte.app.platform.ai.PlatformModelResourceConfiguration;
@@ -124,7 +124,7 @@ class ModelAclRuntimeIntegrationTest {
         String conversation = conversation(c);
         ExecutionContext execution = execution(c, "submit");
         AcceptedExecution accepted = c.getBean(ChatService.class).submit(request(conversation, execution), execution).block(WAIT);
-        return c.getBean(MybatisExecutionPersistence.class).find(com.arte.ainew.common.execution.ExecutionOwners.from(execution), accepted.executionId()).block(WAIT);
+        return c.getBean(MybatisExecutionPersistence.class).find(com.arte.ai.common.execution.ExecutionOwners.from(execution), accepted.executionId()).block(WAIT);
     }
 
     void revoke(ApplicationContext c, ModelResource model) {

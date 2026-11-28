@@ -1,6 +1,6 @@
 package com.arte.app.platform.assistant;
 
-import com.arte.ainew.pojo.assistant.Assistants.*;
+import com.arte.ai.pojo.assistant.Assistants.*;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
@@ -56,12 +56,12 @@ import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
-import static com.arte.ainew.application.assistant.DefaultAssistantManager.RECEIPT_SCHEMA;
-import static com.arte.ainew.application.assistant.DefaultAssistantManager.contentDigest;
-import static com.arte.ainew.application.assistant.DefaultAssistantManager.contentFields;
-import static com.arte.ainew.application.assistant.DefaultAssistantManager.requireComplete;
-import static com.arte.ainew.application.assistant.DefaultAssistantManager.requireId;
-import static com.arte.ainew.application.assistant.DefaultAssistantManager.requireValidDraft;
+import static com.arte.ai.application.assistant.DefaultAssistantManager.RECEIPT_SCHEMA;
+import static com.arte.ai.application.assistant.DefaultAssistantManager.contentDigest;
+import static com.arte.ai.application.assistant.DefaultAssistantManager.contentFields;
+import static com.arte.ai.application.assistant.DefaultAssistantManager.requireComplete;
+import static com.arte.ai.application.assistant.DefaultAssistantManager.requireId;
+import static com.arte.ai.application.assistant.DefaultAssistantManager.requireValidDraft;
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;

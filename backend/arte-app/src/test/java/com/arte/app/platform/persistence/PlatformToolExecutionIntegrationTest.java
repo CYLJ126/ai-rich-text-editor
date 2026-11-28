@@ -1,15 +1,15 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.execution.InvocationCoordinator;
-import com.arte.ainew.application.execution.InvocationDispatchWorker;
-import com.arte.ainew.application.tool.discovery.StaticToolDiscovery;
-import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.OutboxMessage;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ExecutionStore;
+import com.arte.ai.api.execution.InvocationCoordinator;
+import com.arte.ai.application.execution.InvocationDispatchWorker;
+import com.arte.ai.application.tool.discovery.StaticToolDiscovery;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.OutboxMessage;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ExecutionStore;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -246,13 +246,13 @@ class PlatformToolExecutionIntegrationTest {
                 var worker = c.getBean(InvocationDispatchWorker.class);
                 // 第二 Worker 具有独立存储适配器／workerId，共用物理库及相同分类策略。
                 var store = new MybatisExecutionPersistence(rig.base.f.source, c.getBean(ExecutionRecordCodec.class),
-                        c.getBean("newAiPersistenceScheduler", Scheduler.class), () -> {
+                        c.getBean("aiPersistenceScheduler", Scheduler.class), () -> {
                 }, () -> {
                 },
-                        c.getBean(NewAiExecutionProperties.class).scheduling(), true);
+                        c.getBean(AiExecutionProperties.class).scheduling(), true);
                 var other = new InvocationDispatchWorker(store, store, c.getBean(InvocationCoordinator.class),
-                        c.getBean(NewAiExecutionProperties.class), c.getBean("newAiWorkerScheduler", Scheduler.class),
-                        null, c.getBean(NewAiExecutionProperties.class).scheduling(),
+                        c.getBean(AiExecutionProperties.class), c.getBean("aiWorkerScheduler", Scheduler.class),
+                        null, c.getBean(AiExecutionProperties.class).scheduling(),
                         () -> c.getBean(StaticToolDiscovery.class).state().snapshot().checksum());
                 CompletableFuture.allOf(CompletableFuture.runAsync(() -> worker.pollOnce().block(Duration.ofSeconds(15))),
                         CompletableFuture.runAsync(() -> other.pollOnce().block(Duration.ofSeconds(15)))).get();

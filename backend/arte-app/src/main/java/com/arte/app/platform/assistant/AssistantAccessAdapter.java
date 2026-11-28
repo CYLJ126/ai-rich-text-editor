@@ -1,8 +1,8 @@
 package com.arte.app.platform.assistant;
 
-import com.arte.ainew.pojo.assistant.Assistants.Resource;
-import com.arte.ainew.pojo.assistant.Assistants.State;
-import com.arte.ainew.spi.assistant.AssistantStore;
+import com.arte.ai.pojo.assistant.Assistants.Resource;
+import com.arte.ai.pojo.assistant.Assistants.State;
+import com.arte.ai.spi.assistant.AssistantStore;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.TrustedActor;

@@ -1,14 +1,14 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.pojo.tool.LocalToolCall;
-import com.arte.ainew.pojo.tool.ToolAdmissionInput;
-import com.arte.ainew.pojo.tool.ToolBindingResolution;
-import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
-import com.arte.ainew.spi.auth.ToolAdmissionAccess;
-import com.arte.ainew.spi.auth.ToolExecutionAccess;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.pojo.tool.LocalToolCall;
+import com.arte.ai.pojo.tool.ToolAdmissionInput;
+import com.arte.ai.pojo.tool.ToolBindingResolution;
+import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
+import com.arte.ai.spi.auth.ToolAdmissionAccess;
+import com.arte.ai.spi.auth.ToolExecutionAccess;
 import com.arte.app.platform.ai.tool.ToolUsagePolicy;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
@@ -46,7 +46,7 @@ public final class PlatformToolExecutionAccess implements ToolAdmissionAccess, T
 
     @Override
     public Mono<Permit> authorizeFreeReadOnly(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
-        if (binding.tool().tool().risk().sideEffect() != com.arte.ainew.pojo.control.CapabilityDescriptor.SideEffect.READ_ONLY)
+        if (binding.tool().tool().risk().sideEffect() != com.arte.ai.pojo.control.CapabilityDescriptor.SideEffect.READ_ONLY)
             return Mono.error(denied());
         return authorizeReviewed(input, context, binding);
     }
@@ -102,7 +102,7 @@ public final class PlatformToolExecutionAccess implements ToolAdmissionAccess, T
 
     @Override
     public Mono<Permit> authorizeFreeWrite(ToolAdmissionInput input, ExecutionContext context, ToolBindingResolution binding) {
-        if (binding.tool().tool().risk().sideEffect() != com.arte.ainew.pojo.control.CapabilityDescriptor.SideEffect.RESOURCE_WRITE)
+        if (binding.tool().tool().risk().sideEffect() != com.arte.ai.pojo.control.CapabilityDescriptor.SideEffect.RESOURCE_WRITE)
             return Mono.error(denied());
         return authorizeReviewed(input, context, binding);
     }
@@ -116,7 +116,7 @@ public final class PlatformToolExecutionAccess implements ToolAdmissionAccess, T
     }
 
     @Override
-    public Mono<ExecutionAuthorization> authorizeRemote(com.arte.ainew.pojo.tool.RemoteToolCall call) {
+    public Mono<ExecutionAuthorization> authorizeRemote(com.arte.ai.pojo.tool.RemoteToolCall call) {
         var request = call.call().request();
         var input = new ToolAdmissionInput(call.binding().definition().id(), request.input().arguments(),
                 request.options().requestedTimeout(), request.options().maxAttempts(), request.options().maxOutputBytes());
@@ -134,7 +134,7 @@ public final class PlatformToolExecutionAccess implements ToolAdmissionAccess, T
     }
 
     @Override
-    public Mono<ExecutionAuthorization> authorizeCharged(com.arte.ainew.pojo.tool.ToolExecutionCall call) {
+    public Mono<ExecutionAuthorization> authorizeCharged(com.arte.ai.pojo.tool.ToolExecutionCall call) {
         var request = call.call().request();
         var input = new ToolAdmissionInput(call.binding().definition().id(), request.input().arguments(), request.options().requestedTimeout(),
                 request.options().maxAttempts(), request.options().maxOutputBytes(), request.context().budgetRef());

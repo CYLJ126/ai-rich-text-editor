@@ -1,8 +1,8 @@
 package com.arte.article.configuration;
 
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.entry.DefaultPreparedActionService;
-import com.arte.ainew.config.NewAiProperties;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.entry.DefaultPreparedActionService;
+import com.arte.ai.config.AiProperties;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -18,6 +18,6 @@ class ArticleCanvasAiConfigurationTest {
         assertDoesNotThrow(() -> new DefaultPreparedActionService(List.of(configuration.articleCanvasDrawioGenerate().action(),
                 configuration.articleCanvasMindmapGenerate().action(), configuration.articleCanvasDrawioPatch().action(),
                 configuration.articleCanvasMindmapPatch().action()), null, null, mock(AdmissionAuthorization.class), null, null,
-                NewAiProperties.defaultLimits(), null, null, null, null, null, null, null, null, null, null, null, null, Clock.systemUTC()));
+                AiProperties.defaultLimits(), null, null, null, null, null, null, null, null, null, null, null, null, Clock.systemUTC()));
     }
 }

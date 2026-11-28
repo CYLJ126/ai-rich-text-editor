@@ -1,6 +1,6 @@
 package com.arte.app.platform.workspace;
 
-import com.arte.ainew.pojo.model.ModelResource;
+import com.arte.ai.pojo.model.ModelResource;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.ClosureBlocker;

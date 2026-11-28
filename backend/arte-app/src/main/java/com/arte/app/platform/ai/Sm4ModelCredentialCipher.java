@@ -1,7 +1,7 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.pojo.model.ModelDrafts.Credential;
-import com.arte.ainew.spi.model.ModelCredentialCipher;
+import com.arte.ai.pojo.model.ModelDrafts.Credential;
+import com.arte.ai.spi.model.ModelCredentialCipher;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.utils.crypto.Sm4Util;

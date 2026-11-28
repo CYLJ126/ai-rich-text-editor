@@ -1,10 +1,10 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.spi.auth.AiControlConfigurationSource;
-import com.arte.ainew.spi.model.ModelConnectionTemplates;
-import com.arte.ainew.spi.model.ModelDraftStore;
-import com.arte.ainew.spi.model.ReviewedModelPlanSource;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.spi.auth.AiControlConfigurationSource;
+import com.arte.ai.spi.model.ModelConnectionTemplates;
+import com.arte.ai.spi.model.ModelDraftStore;
+import com.arte.ai.spi.model.ReviewedModelPlanSource;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformModelDraftMapper;
 import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
@@ -39,7 +39,7 @@ public class LegacyModelDraftConfiguration {
 
     @Bean
     ModelConnectionTemplates modelConnectionTemplates(AiControlConfigurationSource source, PolicyStore policies,
-                                                      @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress) {
+                                                      @Qualifier("aiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress) {
         return new ReviewedModelConnectionTemplates(source::definitions, policies,
                 egress.getIfAvailable(() -> new HttpEgressPolicy(List::of)));
     }

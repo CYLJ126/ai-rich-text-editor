@@ -1,7 +1,7 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.infrastructure.http.GenerationException;
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.infrastructure.http.GenerationException;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.DatabaseAiControlStartupSafety;
 import com.arte.app.platform.ai.ReviewedModelConnectionTemplates;
@@ -110,8 +110,8 @@ class DatabaseConnectionIntegrationTest {
                         com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class,
                         com.arte.app.platform.identity.PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class,
                         DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class,
-                        com.arte.ainew.config.NewAiAdmissionConfiguration.class, DatabaseAiControlStartupSafety.class)
-                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(com.arte.ainew.config.NewAiGenerationConfiguration.class))
+                        com.arte.ai.config.AiAdmissionConfiguration.class, DatabaseAiControlStartupSafety.class)
+                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(com.arte.ai.config.AiGenerationConfiguration.class))
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.f.source)
                 .withBean(com.arte.app.platform.identity.RbacAccountReader.class, () -> new com.arte.app.platform.identity.RbacAccountReader(
                         f.f.source, new com.arte.app.platform.identity.RbacAccountMapperConfiguration().identityUserMapper(f.f.source)))
@@ -122,7 +122,7 @@ class DatabaseConnectionIntegrationTest {
                         "arte.ai-new-generation.enabled=true")
                 .run(c -> {
                     assertNull(c.getStartupFailure());
-                    assertNotNull(c.getBean(com.arte.ainew.spi.gateway.ModelGateway.class));
+                    assertNotNull(c.getBean(com.arte.ai.spi.gateway.ModelGateway.class));
                     assertTrue(c.getBean(DatabaseAiControlService.class).definitions().connections().isEmpty());
                 });
     }
@@ -194,9 +194,9 @@ class DatabaseConnectionIntegrationTest {
             assertEquals(saved.value().catalog().connections().getFirst().definition(), templates(c).getFirst().definition());
             db.setConnectionEnabled(f.f.actor, f.meta("disable"), 2, "reviewed-deepseek", false);
             assertTrue(templates(c).isEmpty());
-            assertEquals(com.arte.ainew.pojo.control.ConnectionDefinition.State.DISABLED, db.definitions().connections().getFirst().state());
+            assertEquals(com.arte.ai.pojo.control.ConnectionDefinition.State.DISABLED, db.definitions().connections().getFirst().state());
             // 当前停用不能覆盖历史发布内容。
-            assertEquals(com.arte.ainew.pojo.control.ConnectionDefinition.State.ENABLED,
+            assertEquals(com.arte.ai.pojo.control.ConnectionDefinition.State.ENABLED,
                     f.f.json.read(c.getBean(PlatformAiControlMapper.class).revision(1), com.arte.app.platform.ai.AiControlData.Catalog.class).connections().getFirst().state());
             db.setConnectionEnabled(f.f.actor, f.meta("enable"), 3, "reviewed-deepseek", true);
             assertEquals(1, templates(c).size());
@@ -264,8 +264,8 @@ class DatabaseConnectionIntegrationTest {
             var db = c.getBean(DatabaseAiControlService.class);
             var catalog = db.publishConnection(f.f.actor, f.meta("legacy-disabled"), 0, settings("v1")).value().catalog();
             var original = catalog.connections().getFirst();
-            var legacyConnection = new com.arte.ainew.pojo.control.ConnectionDefinition(original.definition(), original.providerId(),
-                    original.protocol(), original.endpoint(), original.credential(), com.arte.ainew.pojo.control.ConnectionDefinition.State.DISABLED,
+            var legacyConnection = new com.arte.ai.pojo.control.ConnectionDefinition(original.definition(), original.providerId(),
+                    original.protocol(), original.endpoint(), original.credential(), com.arte.ai.pojo.control.ConnectionDefinition.State.DISABLED,
                     original.connectTimeout(), original.responseTimeout(), original.maxResponseBytes());
             var legacy = new com.arte.app.platform.ai.AiControlData.Catalog(catalog.capabilities(), catalog.bindings(),
                     List.of(legacyConnection), catalog.rates(), catalog.legacyGrants(), catalog.legacyBudgets(), catalog.defaults(),
@@ -275,8 +275,8 @@ class DatabaseConnectionIntegrationTest {
             f.f.jdbc.update("UPDATE arte_ai_control_revision SET payload=? WHERE version=1", encoded);
             var enabled = db.setConnectionVersionEnabled(f.f.actor, f.meta("enable-legacy"), 1, original.definition(), true).value().catalog();
             assertFalse(enabled.connectionDisabled(enabled.connections().getFirst()));
-            assertEquals(com.arte.ainew.pojo.control.ConnectionDefinition.State.DISABLED, enabled.connections().getFirst().state());
-            assertEquals(com.arte.ainew.pojo.control.ConnectionDefinition.State.ENABLED, enabled.effectiveConnection(enabled.connections().getFirst()).state());
+            assertEquals(com.arte.ai.pojo.control.ConnectionDefinition.State.DISABLED, enabled.connections().getFirst().state());
+            assertEquals(com.arte.ai.pojo.control.ConnectionDefinition.State.ENABLED, enabled.effectiveConnection(enabled.connections().getFirst()).state());
             assertEquals(encoded, f.f.jdbc.queryForObject("SELECT payload FROM arte_ai_control_revision WHERE version=1", String.class));
         });
     }
@@ -317,7 +317,7 @@ class DatabaseConnectionIntegrationTest {
         f.allowOrigins();
         context().run(c -> {
             var db = c.getBean(DatabaseAiControlService.class);
-            var policy = c.getBean("newAiModelEgressPolicy", HttpEgressPolicy.class);
+            var policy = c.getBean("aiModelEgressPolicy", HttpEgressPolicy.class);
             var actor = f.f.actor;
             var endpoint = settings("v1").endpoint();
             assertFalse(db.configurationCapabilities(actor).manageEgress());
@@ -408,13 +408,13 @@ class DatabaseConnectionIntegrationTest {
                 workspace.workspaceVersion(), workspace.policy().version(), allowed));
     }
 
-    List<com.arte.ainew.pojo.control.ConnectionDefinition> templates(ApplicationContext c) {
+    List<com.arte.ai.pojo.control.ConnectionDefinition> templates(ApplicationContext c) {
         return f.f.tx.required(() -> {
             new WorkspaceGovernanceLocks(f.f.tx, c.getBean(TenantStore.class), c.getBean(WorkspaceStore.class),
                     c.getBean(TenantMembershipStore.class), c.getBean(WorkspaceMembershipStore.class), c.getBean(PreferenceStore.class))
                     .scopes(f.f.actor.principal().subjectId(), List.of(scope));
             return new ReviewedModelConnectionTemplates(c.getBean(DatabaseAiControlService.class)::definitions, c.getBean(PolicyStore.class),
-                    c.getBean("newAiModelEgressPolicy", HttpEgressPolicy.class)).available(scope);
+                    c.getBean("aiModelEgressPolicy", HttpEgressPolicy.class)).available(scope);
         });
     }
 }

@@ -1,8 +1,8 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.api.model.ModelAclMigrationService;
-import com.arte.ainew.pojo.model.ModelAclScope;
-import com.arte.ainew.spi.model.ModelAclScopeStore;
+import com.arte.ai.api.model.ModelAclMigrationService;
+import com.arte.ai.pojo.model.ModelAclScope;
+import com.arte.ai.spi.model.ModelAclScopeStore;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.core.api.access.AuthorizationService;

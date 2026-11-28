@@ -1,11 +1,11 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.model.ModelUsagePreparationService;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.control.ControlConfiguration;
-import com.arte.ainew.pojo.control.ResolvedBinding;
-import com.arte.ainew.pojo.model.ModelSelection;
-import com.arte.ainew.pojo.model.ReviewedModelPlan;
+import com.arte.ai.api.model.ModelUsagePreparationService;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.control.ResolvedBinding;
+import com.arte.ai.pojo.model.ModelSelection;
+import com.arte.ai.pojo.model.ReviewedModelPlan;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;

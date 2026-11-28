@@ -1,7 +1,7 @@
 package com.arte.app.service.platform;
 
-import com.arte.ainew.pojo.model.ModelSharingPolicy;
-import com.arte.ainew.spi.model.ModelSharingStore;
+import com.arte.ai.pojo.model.ModelSharingPolicy;
+import com.arte.ai.spi.model.ModelSharingStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
 import com.arte.app.platform.persistence.mapper.PlatformModelSharingMapper;

@@ -1,8 +1,8 @@
 package com.arte.article.contract;
 
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.conversation.ConversationList;
-import com.arte.ainew.pojo.entry.ChatCommands;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.conversation.ConversationList;
+import com.arte.ai.pojo.entry.ChatCommands;
 import com.arte.article.contract.ArticleWriting.Target;
 
 import java.util.Objects;

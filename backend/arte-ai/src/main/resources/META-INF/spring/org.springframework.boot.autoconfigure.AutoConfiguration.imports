@@ -1,16 +1,16 @@
-com.arte.ainew.config.NewAiAdmissionConfiguration
-com.arte.ainew.config.NewAiToolConfiguration
-com.arte.ainew.config.NewAiToolGatewayConfiguration
-com.arte.ainew.config.NewAiToolExecutionConfiguration
-com.arte.ainew.config.NewAiToolManagementConfiguration
-com.arte.ainew.config.NewAiToolChatConfiguration
-com.arte.ainew.config.NewAiToolChatExecutionConfiguration
-com.arte.ainew.config.NewAiGenerationConfiguration
-com.arte.ainew.config.NewAiExecutionConfiguration
-com.arte.ainew.config.NewAiSearchConfiguration
+com.arte.ai.config.AiAdmissionConfiguration
+com.arte.ai.config.AiToolConfiguration
+com.arte.ai.config.AiToolGatewayConfiguration
+com.arte.ai.config.AiToolExecutionConfiguration
+com.arte.ai.config.AiToolManagementConfiguration
+com.arte.ai.config.AiToolChatConfiguration
+com.arte.ai.config.AiToolChatExecutionConfiguration
+com.arte.ai.config.AiGenerationConfiguration
+com.arte.ai.config.AiExecutionConfiguration
+com.arte.ai.config.AiSearchConfiguration
 
-com.arte.ainew.config.NewAiSearchSyncConfiguration
-com.arte.ainew.config.NewAiSearchQueryConfiguration
-com.arte.ainew.config.NewAiAutomationConfiguration
+com.arte.ai.config.AiSearchSyncConfiguration
+com.arte.ai.config.AiSearchQueryConfiguration
+com.arte.ai.config.AiAutomationConfiguration
 
-com.arte.ainew.config.NewAiLocalEmbeddingConfiguration
+com.arte.ai.config.AiLocalEmbeddingConfiguration

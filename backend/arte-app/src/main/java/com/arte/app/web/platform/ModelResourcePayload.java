@@ -1,10 +1,10 @@
 package com.arte.app.web.platform;
 
-import com.arte.ainew.pojo.model.ModelAclScope;
-import com.arte.ainew.pojo.model.ModelPublication;
-import com.arte.ainew.pojo.model.ModelResource;
-import com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
+import com.arte.ai.pojo.model.ModelAclScope;
+import com.arte.ai.pojo.model.ModelPublication;
+import com.arte.ai.pojo.model.ModelResource;
+import com.arte.ai.pojo.model.ModelResourceCommands.ModelKind;
+import com.arte.ai.pojo.model.ModelResourceVersion;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;

@@ -1,7 +1,7 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiSearchProperties;
-import com.arte.ainew.spi.search.ConversationSearchIndexLock;
+import com.arte.ai.config.AiSearchProperties;
+import com.arte.ai.spi.search.ConversationSearchIndexLock;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.Wrapped;
@@ -15,7 +15,7 @@ import java.time.Duration;
 import java.util.function.Supplier;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.serialization.CanonicalJson.key;
 
 /**
  * 用应用 R2DBC 池内一条连接持有索引别名维护锁，失败或取消时释放。
@@ -31,7 +31,7 @@ public final class R2dbcConversationSearchIndexLock implements ConversationSearc
     private final String name;
     private final Duration timeout;
 
-    public R2dbcConversationSearchIndexLock(ConnectionFactory connections, NewAiSearchProperties properties) {
+    public R2dbcConversationSearchIndexLock(ConnectionFactory connections, AiSearchProperties properties) {
         this.connections = connections;
         this.name = key("conversation-search-bootstrap", properties.index().readAlias(), properties.index().writeAlias());
         this.timeout = properties.limits().requestTimeout();

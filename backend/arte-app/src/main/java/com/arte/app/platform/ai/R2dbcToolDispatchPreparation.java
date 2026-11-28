@@ -1,18 +1,18 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.tool.binding.ToolBindingConstraints;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.pojo.budget.BudgetCommands;
-import com.arte.ainew.pojo.budget.BudgetReservation;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.execution.*;
-import com.arte.ainew.pojo.generation.GenerationRequest;
-import com.arte.ainew.pojo.tool.*;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.serialization.ToolChatRunDigests;
-import com.arte.ainew.spi.persistence.DispatchPreparationStore;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.application.tool.binding.ToolBindingConstraints;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.pojo.budget.BudgetCommands;
+import com.arte.ai.pojo.budget.BudgetReservation;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.execution.*;
+import com.arte.ai.pojo.generation.GenerationRequest;
+import com.arte.ai.pojo.tool.*;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.serialization.ToolChatRunDigests;
+import com.arte.ai.spi.persistence.DispatchPreparationStore;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.ai.R2dbcExecutionAttemptStore.StartedAttempt;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -27,8 +27,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 
@@ -53,7 +53,7 @@ public final class R2dbcToolDispatchPreparation implements DispatchPreparationSt
 
     public R2dbcToolDispatchPreparation(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                         R2dbcExecutionOutboxStore outbox, R2dbcBudgetSettlementService budgets,
-                                        NewAiExecutionProperties properties) {
+                                        AiExecutionProperties properties) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;

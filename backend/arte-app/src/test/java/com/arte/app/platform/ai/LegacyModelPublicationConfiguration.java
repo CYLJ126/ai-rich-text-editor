@@ -1,12 +1,12 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.DefaultModelPublicationService;
-import com.arte.ainew.config.NewAiGenerationProperties;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.infrastructure.http.EnvironmentCredentialResolver;
-import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.model.*;
-import com.arte.ainew.spi.persistence.ExecutionReadStore;
+import com.arte.ai.application.model.DefaultModelPublicationService;
+import com.arte.ai.config.AiGenerationProperties;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.infrastructure.http.EnvironmentCredentialResolver;
+import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.model.*;
+import com.arte.ai.spi.persistence.ExecutionReadStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformModelPublicationMapper;
 import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
@@ -38,7 +38,7 @@ public class LegacyModelPublicationConfiguration {
     @Bean
     ModelPublicationStore modelPublicationStore(PlatformModelResourceMapper resources, PlatformModelPublicationMapper mapper,
                                                 @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json,
-                                                NewAiProperties properties, ModelManagementProperties management,
+                                                AiProperties properties, ModelManagementProperties management,
                                                 ObjectProvider<ModelSharingStore> sharing, ModelResourceStore models) {
         if (!properties.enabled() || !"appDataSource".equals(properties.dataSourceBean()) || !management.enabled()) {
             throw new IllegalStateException("Personal model publication requires enabled model management and DATABASE AI on appDataSource");
@@ -78,12 +78,12 @@ public class LegacyModelPublicationConfiguration {
     }
 
     @Bean
-    ModelPublicationCredentialResolver legacyModelPublicationCredentialResolver(NewAiGenerationProperties generation, ObjectProvider<ExecutionReadStore> executions,
+    ModelPublicationCredentialResolver legacyModelPublicationCredentialResolver(AiGenerationProperties generation, ObjectProvider<ExecutionReadStore> executions,
                                                                           ModelPublicationStore releases, ModelResourceStore models, ModelDraftStore drafts,
                                                                           ModelCredentialCipher cipher, DefaultModelPublicationService publications,
                                                                           ObjectProvider<DatabaseAiControlService> control, IdentityProvider identity,
                                                                           @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
-                                                                          @Qualifier("newAiPersistenceScheduler") Scheduler scheduler,
+                                                                          @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
                                                                           @Qualifier("platformWorkspaceClock") Clock clock) {
         return new ModelPublicationCredentialResolver(new EnvironmentCredentialResolver(generation.secrets()), executions::getObject,
                 releases, models, drafts, cipher, publications, context -> control.getObject().configurationInCurrentTransaction(context), identity, tx, scheduler, clock);

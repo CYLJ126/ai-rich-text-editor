@@ -1,13 +1,13 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.pojo.control.AiEntitlement;
-import com.arte.ainew.pojo.model.*;
-import com.arte.ainew.spi.model.ModelAclAccess;
-import com.arte.ainew.spi.model.ModelAclScopeStore;
-import com.arte.ainew.spi.model.ModelPublicationRuntime;
-import com.arte.ainew.spi.model.ModelResourceStore;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.pojo.control.AiEntitlement;
+import com.arte.ai.pojo.model.*;
+import com.arte.ai.spi.model.ModelAclAccess;
+import com.arte.ai.spi.model.ModelAclScopeStore;
+import com.arte.ai.spi.model.ModelPublicationRuntime;
+import com.arte.ai.spi.model.ModelResourceStore;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.access.DefaultAuthorizationService;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;

@@ -1,23 +1,23 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.tool.schema.ToolSchemaValidator;
-import com.arte.ainew.common.execution.ExecutionError;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.execution.Attempt;
-import com.arte.ainew.pojo.execution.ExecutionCommands;
-import com.arte.ainew.pojo.execution.ExecutionPayload;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.InvocationResult;
-import com.arte.ainew.pojo.tool.ToolExecutionRules;
-import com.arte.ainew.pojo.tool.ToolOutcomeCheck.Case;
-import com.arte.ainew.pojo.tool.ToolOutcomeCheck.Claim;
-import com.arte.ainew.pojo.tool.ToolOutcomeCheck.State;
-import com.arte.ainew.pojo.tool.ToolOutcomeEvidence;
-import com.arte.ainew.pojo.tool.ToolResult;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.serialization.ToolCatalogDigests;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ToolOutcomeEvidenceStore;
+import com.arte.ai.application.tool.schema.ToolSchemaValidator;
+import com.arte.ai.common.execution.ExecutionError;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.execution.Attempt;
+import com.arte.ai.pojo.execution.ExecutionCommands;
+import com.arte.ai.pojo.execution.ExecutionPayload;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.InvocationResult;
+import com.arte.ai.pojo.tool.ToolExecutionRules;
+import com.arte.ai.pojo.tool.ToolOutcomeCheck.Case;
+import com.arte.ai.pojo.tool.ToolOutcomeCheck.Claim;
+import com.arte.ai.pojo.tool.ToolOutcomeCheck.State;
+import com.arte.ai.pojo.tool.ToolOutcomeEvidence;
+import com.arte.ai.pojo.tool.ToolResult;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.serialization.ToolCatalogDigests;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ToolOutcomeEvidenceStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -31,10 +31,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.INVALID_STATE;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.LEASE_LOST;
-import static com.arte.ainew.pojo.tool.ToolOutcomeCheck.DELAYS;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.LEASE_LOST;
+import static com.arte.ai.pojo.tool.ToolOutcomeCheck.DELAYS;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
@@ -62,7 +62,7 @@ public final class R2dbcToolOutcomeEvidenceStore implements ToolOutcomeEvidenceS
     public R2dbcToolOutcomeEvidenceStore(DatabaseClient database, PublicTransactionRunner transactions, R2dbcBudgetSettlementService executions,
                                          R2dbcToolOutcomeClaimStore cases, R2dbcToolOutcomeRegistration snapshots,
                                          R2dbcExecutionResultStore results, R2dbcExecutionCompletionStore completions, ExecutionRecordCodec codec,
-                                         @Qualifier("newAiPersistenceScheduler") Scheduler metadata) {
+                                         @Qualifier("aiPersistenceScheduler") Scheduler metadata) {
         this.database = database;
         this.transactions = transactions;
         this.executions = executions;

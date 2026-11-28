@@ -35,7 +35,7 @@ class PublicContractBoundaryTest {
     private static void check(Path path) throws Exception {
         for (String line : Files.readAllLines(path)) {
             if (!line.startsWith("import ")) continue;
-            for (String forbidden : List.of("com.arte.ainew.", "com.arte.ai.", "com.arte.app.",
+            for (String forbidden : List.of("com.arte.ai.", "com.arte.ai.", "com.arte.app.",
                     "reactor.", "org.springframework.", "com.baomidou.", "jakarta.persistence.")) {
                 assertFalse(line.contains(forbidden), path + ": " + line);
             }

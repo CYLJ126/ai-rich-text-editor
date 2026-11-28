@@ -1,11 +1,11 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.ModelDraftChecks;
-import com.arte.ainew.application.model.ReviewedModelPlanChecks;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.model.ModelDrafts.*;
-import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.model.ModelCredentialCipher;
+import com.arte.ai.application.model.ModelDraftChecks;
+import com.arte.ai.application.model.ReviewedModelPlanChecks;
+import com.arte.ai.pojo.control.ConnectionDefinition;
+import com.arte.ai.pojo.model.ModelDrafts.*;
+import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;

@@ -1,10 +1,10 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiHttpProperties;
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.infrastructure.http.HttpModelConnectionValidator;
-import com.arte.ainew.spi.model.ModelConnectionValidator;
-import com.arte.ainew.spi.model.ModelCredentialCipher;
+import com.arte.ai.config.AiHttpProperties;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.infrastructure.http.HttpModelConnectionValidator;
+import com.arte.ai.spi.model.ModelConnectionValidator;
+import com.arte.ai.spi.model.ModelCredentialCipher;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -17,7 +17,7 @@ import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "arte", name = {"ai-new-model-management.enabled", "ai-new.enabled", "platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
-@EnableConfigurationProperties({ModelManagementProperties.class, NewAiHttpProperties.class})
+@EnableConfigurationProperties({ModelManagementProperties.class, AiHttpProperties.class})
 public class PlatformModelDraftConfiguration {
 
     @Bean
@@ -27,9 +27,9 @@ public class PlatformModelDraftConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(ModelConnectionValidator.class)
-    ModelConnectionValidator modelConnectionValidator(NewAiHttpProperties properties,
+    ModelConnectionValidator modelConnectionValidator(AiHttpProperties properties,
                                                       ObjectProvider<R2dbcModelValidationService> validations,
-                                                      @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress) {
+                                                      @Qualifier("aiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress) {
         int capacity = Math.min(8, properties.model().connectionsPerPool());
         var validation = validations.getIfAvailable();
         return validation == null ? new HttpModelConnectionValidator(capacity, egress.getIfAvailable(() -> new HttpEgressPolicy(List::of)))

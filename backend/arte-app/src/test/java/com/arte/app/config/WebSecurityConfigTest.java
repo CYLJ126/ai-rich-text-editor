@@ -1,6 +1,6 @@
 package com.arte.app.config;
 
-import com.arte.ainew.web.controller.*;
+import com.arte.ai.web.controller.*;
 import com.arte.app.web.controller.platform.WorkspaceAccessController;
 import com.arte.app.web.controller.platform.WorkspaceAiConfigurationController;
 import com.arte.app.web.controller.platform.WorkspaceController;
@@ -124,11 +124,11 @@ class WebSecurityConfigTest {
     }
 
     @Test
-    void allNewAiAndWorkspaceEndpointsAreProtectedRatherThanDeniedOrAnonymous() {
+    void allAiAndWorkspaceEndpointsAreProtectedRatherThanDeniedOrAnonymous() {
         var handlers = new LinkedHashMap<RequestMappingInfo, HandlerMethod>();
         var beans = new DefaultListableBeanFactory();
-        for (var controller : Set.of(NewAiConversationController.class, NewAiChatController.class,
-                NewAiInvocationController.class, NewAiBudgetController.class, NewAiConfigurationController.class, NewAiReconciliationController.class, WorkspaceController.class, WorkspaceAccessController.class, WorkspaceAiConfigurationController.class,
+        for (var controller : Set.of(AiConversationController.class, AiChatController.class,
+                AiInvocationController.class, AiBudgetController.class, AiConfigurationController.class, AiReconciliationController.class, WorkspaceController.class, WorkspaceAccessController.class, WorkspaceAiConfigurationController.class,
                 com.arte.app.web.controller.platform.ResourceAccessController.class, com.arte.app.web.controller.platform.ModelResourceController.class)) {
             var beanName = controller.getSimpleName();
             beans.registerBeanDefinition(beanName, new RootBeanDefinition(controller));

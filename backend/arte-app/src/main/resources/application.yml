@@ -8,7 +8,7 @@ logging:
   level:
     # TOOL 阶段、生命周期点与新 AI HTTP 汇总日志。
     com.arte.core.diagnostics.OperationObservation: @logging.level.com.arte.core.diagnostics.OperationObservation@
-    com.arte.app.diagnostics.NewAiHttpObservationWebFilter: @logging.level.com.arte.app.diagnostics.NewAiHttpObservationFilter@
+    com.arte.app.diagnostics.AiHttpObservationWebFilter: @logging.level.com.arte.app.diagnostics.AiHttpObservationFilter@
 
 # 业务线程池配置
 threadPool:
@@ -23,9 +23,9 @@ spring:
   config:
     import:
       - classpath:platform/config/application.properties
-      - classpath:ainew/config/application.properties
-      - classpath:ainew/config/conversation-search.properties
-      - classpath:ainew/config/local-embedding.properties
+      - classpath:ai/config/application.properties
+      - classpath:ai/config/conversation-search.properties
+      - classpath:ai/config/local-embedding.properties
       - classpath:mcp/config/application.properties
   profiles:
     include: core

@@ -1,15 +1,15 @@
 package com.arte.article.application;
 
-import com.arte.ainew.api.entry.PreparedActionService;
-import com.arte.ainew.api.execution.ExecutionControl;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.common.execution.AcceptedExecution;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.pojo.context.ResourceSelection;
-import com.arte.ainew.pojo.execution.ControlReceipt;
-import com.arte.ainew.pojo.execution.ExecutionControlRequest;
-import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ai.api.entry.PreparedActionService;
+import com.arte.ai.api.execution.ExecutionControl;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.pojo.context.ResourceSelection;
+import com.arte.ai.pojo.execution.ControlReceipt;
+import com.arte.ai.pojo.execution.ExecutionControlRequest;
+import com.arte.ai.pojo.execution.Invocation;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.contract.ArticleCanvasAi.*;
@@ -87,7 +87,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     private final ArticleAiExecutionContext contexts;
     private final PreparedActionService actions;
     private final ExecutionControl control;
-    private final NewAiProperties properties;
+    private final AiProperties properties;
     private final Clock clock;
     private final PlatformIdGenerator ids;
     private final ReactiveHistory reactiveHistory;
@@ -217,12 +217,12 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     public ArticleCanvasAiService(ArticleCanvasAiStore records, ArticleCanvasService canvases, ArticleWritingService writing,
                                   ArticleAiContextAdapter texts, ArticleOrganizationCommands commands, JdbcTransactionRunner tx,
                                   ArticleAiExecutionContext contexts, PreparedActionService actions, ExecutionControl control,
-                                  NewAiProperties properties, Clock clock, boolean enabled) {
+                                  AiProperties properties, Clock clock, boolean enabled) {
         this(records, canvases, writing, texts, commands, tx, contexts, actions, control, properties, clock, enabled, canvases.enabled(), commands::id, null);
     }
 
     public ArticleCanvasAiService(ReactiveHistory history, ArticleAiContextAdapter texts, ArticleAiExecutionContext contexts,
-                                  PreparedActionService actions, ExecutionControl control, NewAiProperties properties, Clock clock,
+                                  PreparedActionService actions, ExecutionControl control, AiProperties properties, Clock clock,
                                   PlatformIdGenerator ids, boolean enabled, boolean canvasEnabled) {
         this(null, null, null, texts, null, null, contexts, actions, control, properties, clock, enabled, canvasEnabled, ids, Objects.requireNonNull(history));
     }
@@ -230,7 +230,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     private ArticleCanvasAiService(ArticleCanvasAiStore records, ArticleCanvasService canvases, ArticleWritingService writing,
                                    ArticleAiContextAdapter texts, ArticleOrganizationCommands commands, JdbcTransactionRunner tx,
                                    ArticleAiExecutionContext contexts, PreparedActionService actions, ExecutionControl control,
-                                   NewAiProperties properties, Clock clock, boolean enabled, boolean canvasEnabled,
+                                   AiProperties properties, Clock clock, boolean enabled, boolean canvasEnabled,
                                    PlatformIdGenerator ids, ReactiveHistory history) {
         this.records = records;
         this.canvases = canvases;

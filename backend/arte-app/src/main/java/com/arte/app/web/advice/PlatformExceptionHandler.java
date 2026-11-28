@@ -52,11 +52,11 @@ public class PlatformExceptionHandler {
     public ResponseEntity<IResult> handle(Exception exception, ServerWebExchange request, Locale locale) {
         if ((request.getRequest().getPath().value().endsWith("/trialAssistantDraft") || request.getRequest().getPath().value().endsWith("/getInvocationAssistant")
                 || request.getRequest().getPath().value().endsWith("/listAssistantTrials") || request.getRequest().getPath().value().endsWith("/getConversationAssistant"))
-                && (exception instanceof com.arte.ainew.application.support.AdmissionException
-                || exception instanceof com.arte.ainew.application.execution.DispatchSchedulingException
+                && (exception instanceof com.arte.ai.application.support.AdmissionException
+                || exception instanceof com.arte.ai.application.execution.DispatchSchedulingException
                 || exception instanceof java.util.concurrent.TimeoutException
                 || exception instanceof org.springframework.web.context.request.async.AsyncRequestTimeoutException)) {
-            return com.arte.ainew.web.ConversationExceptionHandler.handleNewAiFailure(exception, request, locale);
+            return com.arte.ai.web.ConversationExceptionHandler.handleAiFailure(exception, request, locale);
         }
         PlatformErrorCodeEnum error = errorCode(exception);
         HttpStatus status = error == null ? HttpStatus.INTERNAL_SERVER_ERROR : status(error);

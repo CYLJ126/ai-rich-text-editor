@@ -1,7 +1,7 @@
 package com.arte.article.application;
 
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.serialization.CanonicalJson;
 import com.arte.article.contract.*;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.Save;

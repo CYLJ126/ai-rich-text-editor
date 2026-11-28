@@ -1,8 +1,8 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.spi.model.ModelAclAccess;
-import com.arte.ainew.spi.model.ModelAclScopeStore;
-import com.arte.ainew.spi.model.ModelResourceStore;
+import com.arte.ai.spi.model.ModelAclAccess;
+import com.arte.ai.spi.model.ModelAclScopeStore;
+import com.arte.ai.spi.model.ModelResourceStore;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
@@ -30,8 +30,8 @@ public class PlatformModelAclConfiguration {
     ModelAclAccess modelAclAccess(ModelAclScopeStore scopes, ModelResourceStore models, IdentityProvider identity,
                                   @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                   TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members, PreferenceStore preferences,
-                                  @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
-                                  ObjectProvider<com.arte.ainew.spi.model.ModelPublicationRuntime> personal,
+                                  @Qualifier("aiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
+                                  ObjectProvider<com.arte.ai.spi.model.ModelPublicationRuntime> personal,
                                   ObjectProvider<R2dbcModelDispatchEligibility> reactive) {
         return new PlatformModelAclAccess(scopes, models, identity, tx, authorization, tenants, workspaces, tenantMembers, members, preferences, scheduler, clock)
                 .resourceRuntime(personal::getIfAvailable).reactive(reactive::getIfAvailable);

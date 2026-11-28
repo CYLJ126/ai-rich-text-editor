@@ -1,9 +1,9 @@
 package com.arte.app.service.platform;
 
-import com.arte.ainew.pojo.model.ModelPublication;
-import com.arte.ainew.pojo.model.ModelResource;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
-import com.arte.ainew.spi.model.ModelResourceStore;
+import com.arte.ai.pojo.model.ModelPublication;
+import com.arte.ai.pojo.model.ModelResource;
+import com.arte.ai.pojo.model.ModelResourceVersion;
+import com.arte.ai.spi.model.ModelResourceStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
 import com.arte.app.pojo.platform.PlatformModelResourceDto;

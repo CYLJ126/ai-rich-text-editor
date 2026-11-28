@@ -1,9 +1,9 @@
 package com.arte.app.web.platform;
 
-import com.arte.ainew.pojo.model.ModelDrafts.Settings;
-import com.arte.ainew.pojo.model.ModelDrafts.Validation;
-import com.arte.ainew.pojo.model.ModelResource;
-import com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind;
+import com.arte.ai.pojo.model.ModelDrafts.Settings;
+import com.arte.ai.pojo.model.ModelDrafts.Validation;
+import com.arte.ai.pojo.model.ModelResource;
+import com.arte.ai.pojo.model.ModelResourceCommands.ModelKind;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -70,7 +70,7 @@ public final class ModelDraftPayload {
                                        @NotNull @Min(1) @Max(100) Integer size) implements StrictPlatformRequest {
     }
 
-    public record CreatedDraft(ModelResourcePayload.Resource model, com.arte.ainew.pojo.model.ModelDrafts.Draft draft) {
+    public record CreatedDraft(ModelResourcePayload.Resource model, com.arte.ai.pojo.model.ModelDrafts.Draft draft) {
     }
 
     /**

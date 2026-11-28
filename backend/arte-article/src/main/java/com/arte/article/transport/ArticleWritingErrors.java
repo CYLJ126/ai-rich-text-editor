@@ -1,8 +1,8 @@
 package com.arte.article.transport;
 
-import com.arte.ainew.api.entry.ActionMessageTemplate.Validation;
-import com.arte.ainew.application.entry.ActionTemplateRenderer.InvalidTemplate;
-import com.arte.ainew.application.support.AdmissionException;
+import com.arte.ai.api.entry.ActionMessageTemplate.Validation;
+import com.arte.ai.application.entry.ActionTemplateRenderer.InvalidTemplate;
+import com.arte.ai.application.support.AdmissionException;
 import com.arte.article.contract.ArticleErrorCode;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.core.enums.ResultCodeEnum;

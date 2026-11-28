@@ -1,11 +1,11 @@
 package com.arte.article.contract;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.arte.ainew.api.entry.ActionConfigurations;
-import com.arte.ainew.api.entry.PreparedActionService;
-import com.arte.ainew.common.reference.SourceRef;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.generation.GenerationOptions;
+import com.arte.ai.api.entry.ActionConfigurations;
+import com.arte.ai.api.entry.PreparedActionService;
+import com.arte.ai.common.reference.SourceRef;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.generation.GenerationOptions;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.fasterxml.jackson.annotation.JsonInclude;
 

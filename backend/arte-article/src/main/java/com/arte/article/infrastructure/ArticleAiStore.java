@@ -1,8 +1,8 @@
 package com.arte.article.infrastructure;
 
-import com.arte.ainew.api.entry.ActionConfigurations;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.conversation.ConversationList;
+import com.arte.ai.api.entry.ActionConfigurations;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.conversation.ConversationList;
 import com.arte.article.contract.ArticleAi.Operation;
 import com.arte.article.contract.ArticleAi.SectionSummary;
 import com.arte.article.contract.ArticleAi.Submit;

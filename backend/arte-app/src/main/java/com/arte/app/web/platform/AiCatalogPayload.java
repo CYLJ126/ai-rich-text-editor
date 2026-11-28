@@ -1,6 +1,6 @@
 package com.arte.app.web.platform;
 
-import com.arte.ainew.pojo.budget.Money;
+import com.arte.ai.pojo.budget.Money;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.reference.DefinitionRef;

@@ -1,10 +1,10 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.spi.auth.ToolManagementAccess;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.spi.auth.ToolManagementAccess;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -302,7 +302,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
     private Set<String> check(Authentication login, TrustedActor expected, Scope scope, Operation operation, Set<String> required, Instant deadline) {
         transactions.requireWritable();
         if (!clock.instant().isBefore(deadline))
-            throw new com.arte.ainew.application.support.AdmissionException(com.arte.core.enums.ResultCodeEnum.AI_DEADLINE_EXCEEDED);
+            throw new com.arte.ai.application.support.AdmissionException(com.arte.core.enums.ResultCodeEnum.AI_DEADLINE_EXCEEDED);
         return identities.duringAuthorization(() -> {
             var actor = identities.actor(login);
             if (!actor.principal().equals(expected.principal())) throw denied();

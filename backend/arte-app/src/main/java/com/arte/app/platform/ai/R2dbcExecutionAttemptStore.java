@@ -1,24 +1,24 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.common.execution.ExecutionError;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.budget.BudgetReservation;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.execution.Attempt;
-import com.arte.ainew.pojo.execution.ExecutionCommands.CreateAttempt;
-import com.arte.ainew.pojo.execution.ExecutionCommands.Dispatch;
-import com.arte.ainew.pojo.execution.ExecutionCommands.Guard;
-import com.arte.ainew.pojo.execution.ExecutionCommands.FailAttempt;
-import com.arte.ainew.pojo.execution.ExecutionCommands.Version;
-import com.arte.ainew.pojo.execution.ExecutionPayload;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.RetrySchedule;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.pojo.execution.Usage;
-import com.arte.ainew.spi.persistence.ExecutionAttemptStore;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.common.execution.ExecutionError;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.budget.BudgetReservation;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.execution.Attempt;
+import com.arte.ai.pojo.execution.ExecutionCommands.CreateAttempt;
+import com.arte.ai.pojo.execution.ExecutionCommands.Dispatch;
+import com.arte.ai.pojo.execution.ExecutionCommands.Guard;
+import com.arte.ai.pojo.execution.ExecutionCommands.FailAttempt;
+import com.arte.ai.pojo.execution.ExecutionCommands.Version;
+import com.arte.ai.pojo.execution.ExecutionPayload;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.RetrySchedule;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.pojo.execution.Usage;
+import com.arte.ai.spi.persistence.ExecutionAttemptStore;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -34,9 +34,9 @@ import java.time.Duration;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static com.arte.ainew.pojo.execution.ExecutionCommands.validLease;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ai.pojo.execution.ExecutionCommands.validLease;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
@@ -58,10 +58,10 @@ public final class R2dbcExecutionAttemptStore implements ExecutionAttemptStore, 
     private final ExecutionRecordCodec codec;
     private final R2dbcExecutionOutboxStore outbox;
     private final R2dbcBudgetSettlementService budgets;
-    private final NewAiExecutionProperties properties;
+    private final AiExecutionProperties properties;
 
     public R2dbcExecutionAttemptStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
-                                     R2dbcExecutionOutboxStore outbox, R2dbcBudgetSettlementService budgets, NewAiExecutionProperties properties) {
+                                     R2dbcExecutionOutboxStore outbox, R2dbcBudgetSettlementService budgets, AiExecutionProperties properties) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;

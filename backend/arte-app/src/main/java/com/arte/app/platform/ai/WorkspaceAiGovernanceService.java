@@ -1,15 +1,15 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.model.ModelPublications;
-import com.arte.ainew.pojo.model.ModelResource;
-import com.arte.ainew.pojo.model.ModelResourceCommands.ModelKind;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
-import com.arte.ainew.pojo.model.ModelSelection;
-import com.arte.ainew.spi.model.ModelPublicationStore;
-import com.arte.ainew.spi.model.ModelResourceStore;
-import com.arte.ainew.spi.model.ModelSelectionSource;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.control.ConnectionDefinition;
+import com.arte.ai.pojo.model.ModelPublications;
+import com.arte.ai.pojo.model.ModelResource;
+import com.arte.ai.pojo.model.ModelResourceCommands.ModelKind;
+import com.arte.ai.pojo.model.ModelResourceVersion;
+import com.arte.ai.pojo.model.ModelSelection;
+import com.arte.ai.spi.model.ModelPublicationStore;
+import com.arte.ai.spi.model.ModelResourceStore;
+import com.arte.ai.spi.model.ModelSelectionSource;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformAiControlMapper;
 import com.arte.app.pojo.platform.PlatformAiControlRow;
@@ -218,7 +218,7 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
                 String provider = connection.providerId();
                 String host = connection.endpoint().getHost();
                 if (host == null || catalog.connectionDisabled(connection)
-                        || !com.arte.ainew.infrastructure.http.HttpEgressPolicy.allows(origins, connection.endpoint())) {
+                        || !com.arte.ai.infrastructure.http.HttpEgressPolicy.allows(origins, connection.endpoint())) {
                     continue;
                 }
                 if (platformCatalog || ceiling.allowedProtocols().contains(protocol)

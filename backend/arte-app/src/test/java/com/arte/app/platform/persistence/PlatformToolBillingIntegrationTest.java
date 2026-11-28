@@ -1,19 +1,19 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.application.execution.InvocationDispatchWorker;
-import com.arte.ainew.application.tool.discovery.StaticToolDiscovery;
-import com.arte.ainew.application.tool.discovery.StaticToolRegistry;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionError;
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.control.ControlConfiguration;
-import com.arte.ainew.pojo.control.ExecutionTarget;
-import com.arte.ainew.pojo.execution.GatewayCall;
-import com.arte.ainew.pojo.tool.*;
-import com.arte.ainew.serialization.ToolCatalogDigests;
-import com.arte.ainew.spi.adapter.PaidToolAdapter;
-import com.arte.ainew.spi.adapter.StaticToolDefinitionSource;
-import com.arte.ainew.spi.persistence.ToolCatalogStore;
+import com.arte.ai.application.execution.InvocationDispatchWorker;
+import com.arte.ai.application.tool.discovery.StaticToolDiscovery;
+import com.arte.ai.application.tool.discovery.StaticToolRegistry;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionError;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.control.ExecutionTarget;
+import com.arte.ai.pojo.execution.GatewayCall;
+import com.arte.ai.pojo.tool.*;
+import com.arte.ai.serialization.ToolCatalogDigests;
+import com.arte.ai.spi.adapter.PaidToolAdapter;
+import com.arte.ai.spi.adapter.StaticToolDefinitionSource;
+import com.arte.ai.spi.persistence.ToolCatalogStore;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.tool.LocalTextTools;
@@ -74,7 +74,7 @@ class PlatformToolBillingIntegrationTest {
             return revision;
         }
 
-        public com.arte.ainew.pojo.control.CapabilityDescriptor capability() {
+        public com.arte.ai.pojo.control.CapabilityDescriptor capability() {
             return revision.tool().discoveredCapability();
         }
 

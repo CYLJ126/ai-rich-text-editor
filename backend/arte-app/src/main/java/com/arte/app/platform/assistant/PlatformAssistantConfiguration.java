@@ -1,11 +1,11 @@
 package com.arte.app.platform.assistant;
 
-import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.execution.InvocationCoordinator;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.context.TextContextService;
-import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.config.NewAiProperties;
+import com.arte.ai.api.control.BindingManager;
+import com.arte.ai.api.execution.InvocationCoordinator;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.context.TextContextService;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.config.AiProperties;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,8 +25,8 @@ public class PlatformAssistantConfiguration {
     @ConditionalOnProperty(prefix = "arte.ai-new-execution", name = "enabled", havingValue = "true")
     AssistantTrialService assistantTrialService(R2dbcAssistantTrialStore store, TextContextService contexts,
                                                 BindingManager bindings, InvocationCoordinator coordinator,
-                                                AdmissionAuthorization authorization, NewAiProperties properties,
-                                                NewAiExecutionProperties execution) {
+                                                AdmissionAuthorization authorization, AiProperties properties,
+                                                AiExecutionProperties execution) {
         return new AssistantTrialService(store, contexts, bindings, coordinator, authorization, properties, execution);
     }
 }

@@ -1,13 +1,13 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.common.execution.ExecutionError;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.execution.ExecutionCommands.CompleteBeforeAttempt;
-import com.arte.ainew.pojo.execution.ExecutionCommands.Version;
-import com.arte.ainew.pojo.execution.ExecutionPayload;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.tool.ToolApproval;
-import com.arte.ainew.spi.persistence.ToolApprovalExpiryStore;
+import com.arte.ai.common.execution.ExecutionError;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.execution.ExecutionCommands.CompleteBeforeAttempt;
+import com.arte.ai.pojo.execution.ExecutionCommands.Version;
+import com.arte.ai.pojo.execution.ExecutionPayload;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.tool.ToolApproval;
+import com.arte.ai.spi.persistence.ToolApprovalExpiryStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,7 +17,7 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.INVALID_STATE;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 

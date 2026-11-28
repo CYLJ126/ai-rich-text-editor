@@ -1,9 +1,9 @@
 package com.arte.app.service.platform;
 
-import com.arte.ainew.pojo.model.ModelPublications.Release;
-import com.arte.ainew.spi.model.ModelPublicationStore;
-import com.arte.ainew.spi.model.ModelResourceStore;
-import com.arte.ainew.spi.model.ModelSharingStore;
+import com.arte.ai.pojo.model.ModelPublications.Release;
+import com.arte.ai.spi.model.ModelPublicationStore;
+import com.arte.ai.spi.model.ModelResourceStore;
+import com.arte.ai.spi.model.ModelSharingStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformModelPublicationMapper;
 import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
@@ -120,9 +120,9 @@ public class ModelPublicationStoreServiceImpl extends PlatformStoreSupport<Platf
             throw new IllegalStateException("Cross tenant release");
         }
         if (sharing != null) {
-            com.arte.ainew.pojo.model.ModelResource model = (current ? models.findCurrent(release.resource()) : models.find(release.resource())).orElseThrow();
+            com.arte.ai.pojo.model.ModelResource model = (current ? models.findCurrent(release.resource()) : models.find(release.resource())).orElseThrow();
             if (model.ownership().workspaceId() == null) {
-                com.arte.ainew.pojo.model.ModelSharingPolicy policy = sharing.find(model.resource(), current).orElseThrow();
+                com.arte.ai.pojo.model.ModelSharingPolicy policy = sharing.find(model.resource(), current).orElseThrow();
                 if (!model.managementScope().equals(release.scope()) || !policy.managementScope().equals(release.scope())
                         || !scope.equals(release.scope()) && !policy.workspaceIds().contains(scope.workspaceId())) {
                     throw new IllegalStateException("Invalid tenant model use scope");

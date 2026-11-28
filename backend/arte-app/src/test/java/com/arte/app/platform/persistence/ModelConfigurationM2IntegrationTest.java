@@ -1,12 +1,12 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.model.ModelDraftService;
-import com.arte.ainew.api.model.ModelPublicationService;
-import com.arte.ainew.api.model.ModelResourceService;
-import com.arte.ainew.application.control.ChatConfigurationQueryService;
-import com.arte.ainew.application.model.DefaultModelPublicationService;
-import com.arte.ainew.pojo.model.*;
-import com.arte.ainew.spi.model.ReviewedModelPlanSource;
+import com.arte.ai.api.model.ModelDraftService;
+import com.arte.ai.api.model.ModelPublicationService;
+import com.arte.ai.api.model.ModelResourceService;
+import com.arte.ai.application.control.ChatConfigurationQueryService;
+import com.arte.ai.application.model.DefaultModelPublicationService;
+import com.arte.ai.pojo.model.*;
+import com.arte.ai.spi.model.ReviewedModelPlanSource;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
@@ -87,7 +87,7 @@ class ModelConfigurationM2IntegrationTest {
             assertTrue(c.getBean(com.arte.core.spi.platform.JdbcTransactionRunner.class).required(() -> c.getBean(com.arte.app.platform.ai.WorkspaceAiGovernanceService.class).list(f.f.scope, true)).isEmpty());
             assertTrue(f.status(c, version).valid());
             assertEquals("VALID", f.status(c, version).reason());
-            assertTrue(c.getBean(ChatConfigurationQueryService.class).discover(f.f.f.execution(c.getBean(DatabaseAiControlService.class), f.f.scope, java.util.Set.of(com.arte.ainew.application.auth.AdmissionAuthorization.INVOKE), "m2-discover")).block(PersonalModelPublicationIntegrationTest.WAIT).options().isEmpty());
+            assertTrue(c.getBean(ChatConfigurationQueryService.class).discover(f.f.f.execution(c.getBean(DatabaseAiControlService.class), f.f.scope, java.util.Set.of(com.arte.ai.application.auth.AdmissionAuthorization.INVOKE), "m2-discover")).block(PersonalModelPublicationIntegrationTest.WAIT).options().isEmpty());
             assertThrows(RuntimeException.class, () -> f.accept(c, version, 128));
             assertEquals(version, publications.publish(f.f.f.f.actor, f.f.f.meta("m2-publish"), f.f.scope, f.model.resource(), 0, 1, 1,
                     f.validation, f.f.f.ref("model-plan", "text"), 1).value());
@@ -125,10 +125,10 @@ class ModelConfigurationM2IntegrationTest {
             assertNull(c.getStartupFailure());
             f.prepare(c);
             PlatformAuthenticatedExecutor executor = new PlatformAuthenticatedExecutor(c.getBean(RbacIdentityProvider.class),
-                    new PlatformPersistenceExecutor(c.getBean("newAiPersistenceScheduler", Scheduler.class), f.f.f.f.tx));
+                    new PlatformPersistenceExecutor(c.getBean("aiPersistenceScheduler", Scheduler.class), f.f.f.f.tx));
             ModelDraftService drafts = c.getBean(ModelDraftService.class);
             try (ManagementHttpHarness http = new ManagementHttpHarness(
-                    new ModelDraftController(executor, drafts, c.getBean(com.arte.ainew.spi.model.ModelConnectionValidator.class), c.getBean(ModelResourceService.class)),
+                    new ModelDraftController(executor, drafts, c.getBean(com.arte.ai.spi.model.ModelConnectionValidator.class), c.getBean(ModelResourceService.class)),
                     new ReviewedModelPlanController(executor, drafts), new ModelPublicationController(executor, c.getBean(ModelPublicationService.class)))) {
                 org.springframework.security.core.Authentication auth = ManagementHttpHarness.login(f.f.f.f.jdbc, 1, "alice");
                 String located = "\"scope\":" + f.f.f.f.json.write(f.f.scope) + ",\"resourceId\":\"" + f.model.resource().resourceId() + "\"";
@@ -151,28 +151,28 @@ class ModelConfigurationM2IntegrationTest {
     @Test
     void currentExecutionPolicyStillRunsInsideTheResourceAdmissionTransaction() {
         java.util.concurrent.atomic.AtomicInteger checked = new java.util.concurrent.atomic.AtomicInteger();
-        com.arte.ainew.spi.control.AiExecutionPolicyProvider policy = new com.arte.ainew.spi.control.AiExecutionPolicyProvider() {
-            private com.arte.ainew.pojo.control.AiExecutionPolicy value(int tokens) {
-                return new com.arte.ainew.pojo.control.AiExecutionPolicy(65536, tokens, 1000000,
+        com.arte.ai.spi.control.AiExecutionPolicyProvider policy = new com.arte.ai.spi.control.AiExecutionPolicyProvider() {
+            private com.arte.ai.pojo.control.AiExecutionPolicy value(int tokens) {
+                return new com.arte.ai.pojo.control.AiExecutionPolicy(65536, tokens, 1000000,
                         java.time.Duration.ofSeconds(120), java.time.Duration.ofMinutes(10));
             }
 
             @Override
-            public reactor.core.publisher.Mono<com.arte.ainew.pojo.control.AiExecutionPolicy> current(com.arte.ainew.common.execution.ExecutionContext context) {
+            public reactor.core.publisher.Mono<com.arte.ai.pojo.control.AiExecutionPolicy> current(com.arte.ai.common.execution.ExecutionContext context) {
                 return reactor.core.publisher.Mono.just(value(512));
             }
 
             @Override
-            public com.arte.ainew.pojo.control.AiExecutionPolicy inCurrentTransaction(com.arte.ainew.common.execution.ExecutionContext context) {
+            public com.arte.ai.pojo.control.AiExecutionPolicy inCurrentTransaction(com.arte.ai.common.execution.ExecutionContext context) {
                 assertTrue(org.springframework.transaction.support.TransactionSynchronizationManager.hasResource(f.f.f.f.source));
                 checked.incrementAndGet();
                 return value(64);
             }
         };
-        f.context().withBean(com.arte.ainew.spi.control.AiExecutionPolicyProvider.class, () -> policy).run(c -> {
+        f.context().withBean(com.arte.ai.spi.control.AiExecutionPolicyProvider.class, () -> policy).run(c -> {
             f.prepare(c);
             ModelResourceVersion version = f.publishSelectedFixture(c, "policy-fixture", 0, 1, 1);
-            com.arte.ainew.application.support.AdmissionException error = assertThrows(com.arte.ainew.application.support.AdmissionException.class,
+            com.arte.ai.application.support.AdmissionException error = assertThrows(com.arte.ai.application.support.AdmissionException.class,
                     () -> f.accept(c, version, 128));
             assertEquals(com.arte.core.enums.ResultCodeEnum.AI_EXECUTION_LIMIT_EXCEEDED, error.getResultCode());
             assertEquals(1, checked.get());
@@ -198,9 +198,9 @@ class ModelConfigurationM2IntegrationTest {
                 assertThrows(RuntimeException.class, () -> models.create(tenant.actor(), new ModelResourceCommands.Create(tenant.meta("tenant-preset"), scope,
                         "Tenant", ModelResourceCommands.ModelKind.PERSONAL)));
                 PlatformAuthenticatedExecutor executor = new PlatformAuthenticatedExecutor(c.getBean(RbacIdentityProvider.class),
-                        new PlatformPersistenceExecutor(c.getBean("newAiPersistenceScheduler", Scheduler.class), tenant.f.f.f.f.tx));
+                        new PlatformPersistenceExecutor(c.getBean("aiPersistenceScheduler", Scheduler.class), tenant.f.f.f.f.tx));
                 try (ManagementHttpHarness http = new ManagementHttpHarness(new com.arte.app.web.controller.platform.ModelResourceController(executor,
-                        models, c.getBean(com.arte.ainew.api.model.ModelAclMigrationService.class)))) {
+                        models, c.getBean(com.arte.ai.api.model.ModelAclMigrationService.class)))) {
                     org.springframework.security.core.Authentication auth = ManagementHttpHarness.login(tenant.f.f.f.f.jdbc, 1, "alice");
                     String base = "{\"scope\":" + tenant.f.f.f.f.json.write(scope) + ",\"name\":\"HTTP personal\"";
                     http.rejected("/ai-new/model-resource/createModelResource", base + "}", "missing-kind", auth, 400, "INVALID_ARGUMENT");

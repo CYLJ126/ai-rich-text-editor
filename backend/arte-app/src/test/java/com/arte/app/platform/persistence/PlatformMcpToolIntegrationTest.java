@@ -1,8 +1,8 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.application.execution.InvocationDispatchWorker;
-import com.arte.ainew.application.tool.discovery.StaticToolRegistry;
-import com.arte.ainew.infrastructure.http.McpHealthToolAdapter;
+import com.arte.ai.application.execution.InvocationDispatchWorker;
+import com.arte.ai.application.tool.discovery.StaticToolRegistry;
+import com.arte.ai.infrastructure.http.McpHealthToolAdapter;
 import com.arte.app.platform.ai.PlatformMcpToolConfiguration;
 import com.arte.app.platform.ai.tool.McpHealthToolProperties;
 import org.junit.jupiter.api.Test;
@@ -32,7 +32,7 @@ class PlatformMcpToolIntegrationTest {
             rig.context().withUserConfiguration(PlatformMcpToolConfiguration.class).run(c -> {
                 assertNull(c.getStartupFailure());
                 assertTrue(c.getBeansOfType(McpHealthToolAdapter.class).isEmpty());
-                assertFalse(c.containsBean("newAiToolMcpRuntime"));
+                assertFalse(c.containsBean("aiToolMcpRuntime"));
                 assertEquals(1, c.getBean(StaticToolRegistry.class).registrations().size());
                 assertFalse(new McpHealthToolProperties(false, null, null, List.of()).enabled());
             });
@@ -49,7 +49,7 @@ class PlatformMcpToolIntegrationTest {
         try (var reader = java.nio.file.Files.newBufferedReader(java.nio.file.Path.of("../profile/app.properties.example"))) {
             example.load(reader);
         }
-        String resource = new org.springframework.core.io.ClassPathResource("ainew/config/application.properties")
+        String resource = new org.springframework.core.io.ClassPathResource("ai/config/application.properties")
                 .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         assertFalse(resource.contains("@arte.ai-new-tool-mcp"));
         var runtime = new java.util.Properties();
@@ -90,7 +90,7 @@ class PlatformMcpToolIntegrationTest {
     void publicMcpSubmissionUsesCurrentHostPermissionsAndFreeDispatch() throws Exception {
         var requests = new AtomicInteger();
         var metadataHolder = new java.util.concurrent.atomic.AtomicReference<McpHealthToolAdapter>();
-        var json = com.arte.ainew.infrastructure.http.GenerationJson.mapper(65536);
+        var json = com.arte.ai.infrastructure.http.GenerationJson.mapper(65536);
         var server = HttpServer.create().host("127.0.0.1").port(0).handle((req, res) -> {
             requests.incrementAndGet();
             if (req.method().name().equals("DELETE")) return res.status(204).send();
@@ -104,8 +104,8 @@ class PlatformMcpToolIntegrationTest {
                     result = Map.of("protocolVersion", "2025-06-18", "capabilities", Map.of("tools", Map.of()), "serverInfo", Map.of("name", "mock", "version", "1"));
                 } else if (method.equals("tools/list")) {
                     var defs = metadataHolder.get().definitions().schemas();
-                    result = Map.of("tools", List.of(Map.of("name", "health", "inputSchema", com.arte.ainew.serialization.ToolCatalogDigests.jsonValue(defs.get(0).document()),
-                            "outputSchema", com.arte.ainew.serialization.ToolCatalogDigests.jsonValue(defs.get(1).document()))));
+                    result = Map.of("tools", List.of(Map.of("name", "health", "inputSchema", com.arte.ai.serialization.ToolCatalogDigests.jsonValue(defs.get(0).document()),
+                            "outputSchema", com.arte.ai.serialization.ToolCatalogDigests.jsonValue(defs.get(1).document()))));
                 } else
                     result = Map.of("content", List.of(Map.of("type", "text", "text", "{\"status\":\"UP\"}")), "structuredContent", Map.of("status", "UP"), "_meta", Map.of("private", "private"));
                 return res.header("Content-Type", "application/json").sendString(Mono.just(json.writeValueAsString(Map.of("jsonrpc", "2.0", "id", node.path("id").asString(), "result", result)))).then();
@@ -113,22 +113,22 @@ class PlatformMcpToolIntegrationTest {
         }).bindNow();
         try (var rig = new ToolAcceptanceRig()) {
             String origin = "http://127.0.0.1:" + server.port();
-            var connection = new com.arte.ainew.pojo.control.ConnectionDefinition(new com.arte.core.pojo.reference.DefinitionRef("connection", "arte-mcp-health", "v1"),
-                    "arte-mcp-health", com.arte.ainew.pojo.tool.ToolDefinitionRevision.MCP_PROTOCOL, URI.create(origin + "/health"), null,
-                    com.arte.ainew.pojo.control.ConnectionDefinition.State.ENABLED, Duration.ofSeconds(3), Duration.ofSeconds(5), 65536);
+            var connection = new com.arte.ai.pojo.control.ConnectionDefinition(new com.arte.core.pojo.reference.DefinitionRef("connection", "arte-mcp-health", "v1"),
+                    "arte-mcp-health", com.arte.ai.pojo.tool.ToolDefinitionRevision.MCP_PROTOCOL, URI.create(origin + "/health"), null,
+                    com.arte.ai.pojo.control.ConnectionDefinition.State.ENABLED, Duration.ofSeconds(3), Duration.ofSeconds(5), 65536);
             String manifest;
-            var limits = com.arte.ainew.config.HttpRuntimeOptions.toolDefaults();
-            try (var metadataRuntime = new com.arte.ainew.infrastructure.http.HttpConnectionRuntime(null, null, null, limits, java.time.Clock.systemUTC(), new com.arte.ainew.infrastructure.http.HttpEgressPolicy(() -> List.of(URI.create(origin))))) {
-                var metadata = new McpHealthToolAdapter(connection, new com.arte.ainew.infrastructure.http.McpStreamableHttpTransport(metadataRuntime));
+            var limits = com.arte.ai.config.HttpRuntimeOptions.toolDefaults();
+            try (var metadataRuntime = new com.arte.ai.infrastructure.http.HttpConnectionRuntime(null, null, null, limits, java.time.Clock.systemUTC(), new com.arte.ai.infrastructure.http.HttpEgressPolicy(() -> List.of(URI.create(origin))))) {
+                var metadata = new McpHealthToolAdapter(connection, new com.arte.ai.infrastructure.http.McpStreamableHttpTransport(metadataRuntime));
                 metadataHolder.set(metadata);
                 var local = rig.tools.registry().registrations().getFirst();
                 var remote = metadata.registration();
                 var localDefinitions = local.source().discover().block();
                 var remoteDefinitions = remote.source().discover().block();
                 // 部署清单须包含当前装配的全部静态工具；Bing 只登记元数据，本测试不向它发送请求。
-                var bing = new com.arte.ainew.infrastructure.http.ModelScopeBingToolAdapter(metadataRuntime).registration();
+                var bing = new com.arte.ai.infrastructure.http.ModelScopeBingToolAdapter(metadataRuntime).registration();
                 var bingDefinitions = bing.source().discover().block();
-                manifest = com.arte.ainew.application.tool.discovery.StaticToolDiscovery.manifest(new com.arte.ainew.spi.persistence.ToolCatalogStore.Batch(
+                manifest = com.arte.ai.application.tool.discovery.StaticToolDiscovery.manifest(new com.arte.ai.spi.persistence.ToolCatalogStore.Batch(
                         List.of(local.provider(), remote.provider(), bing.provider()),
                         java.util.stream.Stream.of(localDefinitions, remoteDefinitions, bingDefinitions).flatMap(value -> value.schemas().stream()).toList(),
                         java.util.stream.Stream.of(localDefinitions, remoteDefinitions, bingDefinitions).flatMap(value -> value.tools().stream()).toList()));
@@ -137,11 +137,11 @@ class PlatformMcpToolIntegrationTest {
                     "arte.ai-new-tool-mcp.enabled=true", "arte.ai-new-tool-mcp.endpoint=" + origin + "/health",
                     "arte.ai-new-tool-mcp.allowed-origins[0]=" + origin, "arte.ai-new-http.tool-mcp.connections-per-pool=3", "arte.ai-new-execution.scheduling.tool-manifest=" + manifest).run(c -> {
                 assertNull(c.getStartupFailure());
-                assertTrue(c.getBeansOfType(com.arte.ainew.config.NewAiGenerationProperties.class).isEmpty());
-                var options = c.getBean(com.arte.ainew.config.NewAiHttpProperties.class);
+                assertTrue(c.getBeansOfType(com.arte.ai.config.AiGenerationProperties.class).isEmpty());
+                var options = c.getBean(com.arte.ai.config.AiHttpProperties.class);
                 assertEquals(3, options.toolMcp().connectionsPerPool());
                 assertEquals(8, options.model().connectionsPerPool());
-                assertEquals(options.toolMcp(), org.springframework.test.util.ReflectionTestUtils.getField(c.getBean("newAiToolMcpRuntime"), "options"));
+                assertEquals(options.toolMcp(), org.springframework.test.util.ReflectionTestUtils.getField(c.getBean("aiToolMcpRuntime"), "options"));
 
                 assertNull(c.getStartupFailure());
                 assertEquals(0, requests.get());

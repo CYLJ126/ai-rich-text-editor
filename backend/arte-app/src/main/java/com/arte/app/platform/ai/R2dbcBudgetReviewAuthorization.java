@@ -1,13 +1,13 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.control.BudgetAccountQueryService;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.pojo.budget.BudgetCommands;
-import com.arte.ainew.pojo.budget.Reconciliation;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.spi.auth.BudgetReconciliationAccess;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.control.BudgetAccountQueryService;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.pojo.budget.BudgetCommands;
+import com.arte.ai.pojo.budget.Reconciliation;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.spi.auth.BudgetReconciliationAccess;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -100,7 +100,7 @@ public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliatio
     private final PlatformIdGenerator ids;
 
     public R2dbcBudgetReviewAuthorization(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
-                                          R2dbcBudgetSettlementService budgets, @Qualifier("newAiClock") Clock clock,
+                                          R2dbcBudgetSettlementService budgets, @Qualifier("aiClock") Clock clock,
                                           R2dbcCommandReceiptStore receipts, PublicOutboxStore outbox, PlatformIdGenerator ids) {
         this.database = database;
         this.identities = identities;

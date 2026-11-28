@@ -1,17 +1,17 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.control.AssistantManager;
-import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.execution.InvocationCoordinator;
-import com.arte.ainew.application.assistant.DefaultAssistantManager;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.context.TextContextService;
-import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
-import com.arte.ainew.spi.assistant.AssistantStore;
-import com.arte.ainew.spi.assistant.AssistantTrialVerifier;
+import com.arte.ai.api.control.AssistantManager;
+import com.arte.ai.api.control.BindingManager;
+import com.arte.ai.api.execution.InvocationCoordinator;
+import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.context.TextContextService;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
+import com.arte.ai.spi.assistant.AssistantStore;
+import com.arte.ai.spi.assistant.AssistantTrialVerifier;
 import com.arte.app.platform.assistant.AssistantAccessAdapter;
 import com.arte.app.platform.assistant.AssistantTrialService;
 import com.arte.app.platform.assistant.PlatformAssistantExecutionAccess;
@@ -84,7 +84,7 @@ class LegacyAssistantFixtureConfiguration {
                                                 ObjectProvider<MybatisExecutionPersistence> executions,
                                                 TextContextService contexts, BindingManager bindings, InvocationCoordinator coordinator,
                                                 AdmissionAuthorization admissionAuthorization,
-                                                NewAiProperties properties, NewAiExecutionProperties execution) {
+                                                AiProperties properties, AiExecutionProperties execution) {
         return new AssistantTrialService(store.getObject(), access.getObject(), executor.getObject(), payloads.getObject(),
                 executions.getObject(), contexts, bindings, coordinator, admissionAuthorization, properties, execution);
     }

@@ -1,32 +1,32 @@
 package com.arte.article.application;
 
-import com.arte.ainew.api.context.ContextService;
-import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.conversation.ConversationService;
-import com.arte.ainew.api.entry.*;
-import com.arte.ainew.api.execution.ExecutionControl;
-import com.arte.ainew.api.execution.ExecutionEventService;
-import com.arte.ainew.application.entry.ChatCommandService;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.common.execution.AcceptedExecution;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.reference.SourceRef;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.pojo.context.ContextBudget;
-import com.arte.ainew.pojo.context.ContextRequest;
-import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.pojo.conversation.ConversationList;
-import com.arte.ainew.pojo.entry.EntryRequests;
-import com.arte.ainew.pojo.execution.ExecutionOptions;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.InvocationResult;
-import com.arte.ainew.pojo.generation.ChatMessage;
-import com.arte.ainew.pojo.generation.GenerationRequest;
-import com.arte.ainew.pojo.generation.ModelResult;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
-import com.arte.ainew.spi.auth.ToolManagementAccess;
+import com.arte.ai.api.context.ContextService;
+import com.arte.ai.api.control.BindingManager;
+import com.arte.ai.api.conversation.ConversationService;
+import com.arte.ai.api.entry.*;
+import com.arte.ai.api.execution.ExecutionControl;
+import com.arte.ai.api.execution.ExecutionEventService;
+import com.arte.ai.application.entry.ChatCommandService;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.reference.SourceRef;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.pojo.context.ContextBudget;
+import com.arte.ai.pojo.context.ContextRequest;
+import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.conversation.ConversationList;
+import com.arte.ai.pojo.entry.EntryRequests;
+import com.arte.ai.pojo.execution.ExecutionOptions;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.InvocationResult;
+import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationRequest;
+import com.arte.ai.pojo.generation.ModelResult;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose;
+import com.arte.ai.spi.auth.ToolManagementAccess;
 import com.arte.article.contract.ArticleAi.*;
 import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleFailure;
@@ -97,7 +97,7 @@ public final class ArticleAiService {
     private final ExecutionControl execution;
     private final ExecutionEventService events;
     private final ContextService snapshots;
-    private final NewAiProperties properties;
+    private final AiProperties properties;
     private final Clock clock;
     private PreparedActionService preparedActions;
     private ArticleAiContextAdapter templateSources;
@@ -355,7 +355,7 @@ public final class ArticleAiService {
                             AuthorizationService authorization, WorkspaceWriteGuard guard, JdbcTransactionRunner tx,
                             ArticleAiExecutionContext contexts, ConversationService conversations, ChatService chat, AiActionService actions,
                             BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
-                            ExecutionEventService events, ContextService snapshots, NewAiProperties properties, Clock clock,
+                            ExecutionEventService events, ContextService snapshots, AiProperties properties, Clock clock,
                             ArticleCollectionService collections) {
         this(operations, articles, writing, authorization, guard, tx, contexts, conversations, chat, actions, bindings,
                 receipts, execution, events, snapshots, properties, clock, collections, null);
@@ -365,7 +365,7 @@ public final class ArticleAiService {
                             AuthorizationService authorization, WorkspaceWriteGuard guard, JdbcTransactionRunner tx,
                             ArticleAiExecutionContext contexts, ConversationService conversations, ChatService chat, AiActionService actions,
                             BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
-                            ExecutionEventService events, ContextService snapshots, NewAiProperties properties, Clock clock,
+                            ExecutionEventService events, ContextService snapshots, AiProperties properties, Clock clock,
                             ArticleCollectionService collections, ArticleGovernanceService governance) {
         this(operations, articles, writing, authorization, guard, tx, contexts, conversations, chat, actions, bindings,
                 receipts, execution, events, snapshots, properties, clock, collections, governance, null);
@@ -374,7 +374,7 @@ public final class ArticleAiService {
     public ArticleAiService(ReactiveOperations operations, ArticleAiExecutionContext contexts,
                             ConversationService conversations, ChatService chat, AiActionService actions, BindingManager bindings,
                             ExecutionReceiptService receipts, ExecutionControl execution, ExecutionEventService events,
-                            ContextService snapshots, NewAiProperties properties, Clock clock) {
+                            ContextService snapshots, AiProperties properties, Clock clock) {
         this(null, null, null, null, null, null, contexts, conversations, chat, actions, bindings, receipts, execution,
                 events, snapshots, properties, clock, null, null, Objects.requireNonNull(operations));
     }
@@ -383,7 +383,7 @@ public final class ArticleAiService {
                              AuthorizationService authorization, WorkspaceWriteGuard guard, JdbcTransactionRunner tx,
                              ArticleAiExecutionContext contexts, ConversationService conversations, ChatService chat, AiActionService actions,
                              BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
-                             ExecutionEventService events, ContextService snapshots, NewAiProperties properties, Clock clock,
+                             ExecutionEventService events, ContextService snapshots, AiProperties properties, Clock clock,
                              ArticleCollectionService collections, ArticleGovernanceService governance, ReactiveOperations reactiveOperations) {
         this.operations = operations;
         this.articles = articles;

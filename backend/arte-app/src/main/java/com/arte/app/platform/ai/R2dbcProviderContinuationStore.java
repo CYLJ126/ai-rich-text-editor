@@ -1,19 +1,19 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiContinuationProperties;
-import com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords;
-import com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.Position;
-import com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.Row;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.execution.Attempt;
-import com.arte.ainew.pojo.execution.ExecutionCommands.Guard;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.pojo.generation.ProviderContinuationMaterial;
-import com.arte.ainew.pojo.generation.ProviderContinuationRef;
-import com.arte.ainew.pojo.tool.ToolChatRunSnapshot;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ProviderContinuationStore;
+import com.arte.ai.config.AiContinuationProperties;
+import com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords;
+import com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.Position;
+import com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.Row;
+import com.arte.ai.pojo.control.ConnectionDefinition;
+import com.arte.ai.pojo.execution.Attempt;
+import com.arte.ai.pojo.execution.ExecutionCommands.Guard;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.pojo.generation.ProviderContinuationMaterial;
+import com.arte.ai.pojo.generation.ProviderContinuationRef;
+import com.arte.ai.pojo.tool.ToolChatRunSnapshot;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ProviderContinuationStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
@@ -30,12 +30,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import static com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.TAG_BYTES;
-import static com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.currentAttempt;
-import static com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.matches;
-import static com.arte.ainew.infrastructure.provider.continuation.ProviderContinuationRecords.rejected;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.TAG_BYTES;
+import static com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.currentAttempt;
+import static com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.matches;
+import static com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.rejected;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
@@ -57,7 +57,7 @@ public final class R2dbcProviderContinuationStore implements ProviderContinuatio
 
     public R2dbcProviderContinuationStore(DatabaseClient database, R2dbcTransactionManager manager,
                                           R2dbcBudgetSettlementService executions,
-                                          ExecutionRecordCodec codec, NewAiContinuationProperties properties) {
+                                          ExecutionRecordCodec codec, AiContinuationProperties properties) {
         this.database = database;
         var definition = new DefaultTransactionDefinition(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         definition.setTimeout(2);

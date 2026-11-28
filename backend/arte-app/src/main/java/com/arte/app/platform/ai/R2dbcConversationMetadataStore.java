@@ -1,12 +1,12 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.conversation.Conversation;
-import com.arte.ainew.pojo.conversation.ConversationList;
-import com.arte.ainew.pojo.conversation.ConversationList.Cursor;
-import com.arte.ainew.pojo.conversation.ConversationList.Item;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.conversation.Conversation;
+import com.arte.ai.pojo.conversation.ConversationList;
+import com.arte.ai.pojo.conversation.ConversationList.Cursor;
+import com.arte.ai.pojo.conversation.ConversationList.Item;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
@@ -15,12 +15,12 @@ import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 
-import static com.arte.ainew.serialization.CanonicalJson.key;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.APPLIED;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.IDEMPOTENCY_CONFLICT;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.PIN_LIMIT_REACHED;
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.VERSION_CONFLICT;
+import static com.arte.ai.serialization.CanonicalJson.key;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.APPLIED;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.IDEMPOTENCY_CONFLICT;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.NOT_FOUND;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.PIN_LIMIT_REACHED;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.VERSION_CONFLICT;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**

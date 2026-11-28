@@ -1,8 +1,8 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.model.ModelDraftService;
-import com.arte.ainew.api.model.ModelResourceService;
-import com.arte.ainew.pojo.model.ModelResourceCommands;
+import com.arte.ai.api.model.ModelDraftService;
+import com.arte.ai.api.model.ModelResourceService;
+import com.arte.ai.pojo.model.ModelResourceCommands;
 import com.arte.app.platform.ai.LegacyModelDraftConfiguration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

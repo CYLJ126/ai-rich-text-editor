@@ -1,17 +1,17 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.search.ConversationSearchEvidence;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.conversation.Conversation;
-import com.arte.ainew.pojo.conversation.Turn;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.generation.ChatMessage;
-import com.arte.ainew.pojo.generation.GenerationRequest;
-import com.arte.ainew.pojo.search.SearchIndexRecord;
-import com.arte.ainew.pojo.search.SearchSync.*;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.search.ConversationSearchSource;
+import com.arte.ai.application.search.ConversationSearchEvidence;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.conversation.Conversation;
+import com.arte.ai.pojo.conversation.Turn;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationRequest;
+import com.arte.ai.pojo.search.SearchIndexRecord;
+import com.arte.ai.pojo.search.SearchSync.*;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.search.ConversationSearchSource;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
@@ -30,7 +30,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.serialization.CanonicalJson.key;
 
 /**
  * 以当前数据库快照和批量归档资格构造会话索引的标题、问题及回答。

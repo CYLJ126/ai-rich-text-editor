@@ -1,9 +1,9 @@
 package com.arte.article.application;
 
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.context.ExecutionContextFactory;
-import com.arte.ainew.context.ExecutionContextRequest;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.context.ExecutionContextFactory;
+import com.arte.ai.context.ExecutionContextRequest;
 import com.arte.article.contract.ArticleWriting.Target;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;

@@ -1,7 +1,7 @@
 package com.arte.article.infrastructure;
 
 import ai.djl.huggingface.tokenizers.HuggingFaceTokenizer;
-import com.arte.ainew.spi.gateway.LocalEmbeddingModel;
+import com.arte.ai.spi.gateway.LocalEmbeddingModel;
 import com.arte.article.spi.ArticleEmbeddingPort;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.core.io.ClassPathResource;

@@ -1,7 +1,7 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.spi.model.ModelSharingStore;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.spi.model.ModelSharingStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformModelResourceMapper;
 import com.arte.app.platform.persistence.mapper.PlatformModelSharingMapper;
@@ -26,7 +26,7 @@ public class PlatformModelSharingConfiguration {
     @Bean
     ModelSharingStore modelSharingStore(PlatformModelResourceMapper resources, PlatformModelSharingMapper mapper,
                                         @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json,
-                                        NewAiProperties properties, Environment environment) {
+                                        AiProperties properties, Environment environment) {
         if (!environment.getProperty("arte.ai-new-model-publication.enabled", Boolean.class, false)) {
             throw new IllegalStateException("Tenant models require DATABASE and enabled model publication");
         }

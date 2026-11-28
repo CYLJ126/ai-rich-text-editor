@@ -1,6 +1,6 @@
 package com.arte.article.application;
 
-import com.arte.ainew.serialization.CanonicalJson;
+import com.arte.ai.serialization.CanonicalJson;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.Create;
 import com.arte.article.contract.ArticleContracts.DocumentInput;

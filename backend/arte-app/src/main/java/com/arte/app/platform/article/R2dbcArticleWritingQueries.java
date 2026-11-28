@@ -1,9 +1,9 @@
 package com.arte.app.platform.article;
 
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
-import com.arte.ainew.spi.adapter.ResourceRetrievalProvider.Candidate;
-import com.arte.ainew.spi.adapter.ResourceRetrievalProvider.Candidates;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.spi.adapter.ResourceRetrievalProvider;
+import com.arte.ai.spi.adapter.ResourceRetrievalProvider.Candidate;
+import com.arte.ai.spi.adapter.ResourceRetrievalProvider.Candidates;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.PlatformJson;

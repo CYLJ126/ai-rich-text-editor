@@ -1,6 +1,6 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.persistence.mybatis.MybatisToolOutcomeStore;
+import com.arte.ai.persistence.mybatis.MybatisToolOutcomeStore;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationContext;
@@ -190,7 +190,7 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
                 var store = c.getBean(MybatisToolOutcomeStore.class);
                 var active = store.claim("other-node", 1).block(WAIT).getFirst();
                 post(r, v, "claimReconciliation", command(r, detail(r, v)), "race", 409);
-                assertTrue(store.finish(active, com.arte.ainew.pojo.tool.ToolOutcomeEvidence.unknown(active), "STILL_UNKNOWN", false).block(WAIT));
+                assertTrue(store.finish(active, com.arte.ai.pojo.tool.ToolOutcomeEvidence.unknown(active), "STILL_UNKNOWN", false).block(WAIT));
                 r.base.f.jdbc.update("INSERT INTO arte_rbac_relation(source,binding_type,target) VALUES('bob','user_to_operation','aiTool:list')");
                 post(r, v, "getReconciliation", Map.of("scope", r.scope, "invocationId", v.id, "managed", false), null, 404);
                 assertEquals("UNKNOWN", status(r, v.client, v.id).get("state").asString());
@@ -234,9 +234,9 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
                 var created = r.base.f.jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id=2", (rs, n) -> rs.getObject(1, java.time.LocalDateTime.class));
                 var online = new com.arte.core.pojo.UserOnlineInfo().setId(2L).setUserName("bob").setAccountCreatedAt(created);
                 var login = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(new com.arte.app.pojo.rbac.JwtUserDto(online), null, List.of());
-                var permit = c.getBean(com.arte.ainew.spi.auth.ToolManagementAccess.class).capture(login).authorize(r.scope, com.arte.ainew.spi.auth.ToolManagementAccess.Operation.RECONCILE).block(WAIT);
+                var permit = c.getBean(com.arte.ai.spi.auth.ToolManagementAccess.class).capture(login).authorize(r.scope, com.arte.ai.spi.auth.ToolManagementAccess.Operation.RECONCILE).block(WAIT);
                 r.base.f.jdbc.update("DELETE FROM arte_rbac_relation WHERE source='bob'");
-                var command = new com.arte.ainew.pojo.tool.ToolReconciliation.Command(v.id, d.get("attemptId").asString(), d.get("operationKey").asString(), Long.parseLong(d.get("version").asString()), Long.parseLong(d.get("invocationVersion").asString()), com.arte.ainew.pojo.tool.ToolReconciliation.Action.CLAIM, "must recheck", "retain original", null);
+                var command = new com.arte.ai.pojo.tool.ToolReconciliation.Command(v.id, d.get("attemptId").asString(), d.get("operationKey").asString(), Long.parseLong(d.get("version").asString()), Long.parseLong(d.get("invocationVersion").asString()), com.arte.ai.pojo.tool.ToolReconciliation.Action.CLAIM, "must recheck", "retain original", null);
                 var store = c.getBean(MybatisToolOutcomeStore.class);
                 assertThrows(RuntimeException.class, () -> store.reviewCommand(permit, "revoked", command).block(WAIT));
                 assertEquals(0, r.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_tool_outcome_review_command", Integer.class));
@@ -253,7 +253,7 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
             r.context().withPropertyValues("arte.ai-new-tool-outcome.enabled=true")
                     .withBean("unknownText", org.springframework.beans.factory.config.BeanPostProcessor.class, () -> new org.springframework.beans.factory.config.BeanPostProcessor() {
                         public Object postProcessAfterInitialization(Object bean, String name) {
-                            return bean instanceof com.arte.ainew.spi.gateway.ToolGateway ? (com.arte.ainew.spi.gateway.ToolGateway) call -> reactor.core.publisher.Mono.error(new IllegalStateException("Injected read uncertainty")) : bean;
+                            return bean instanceof com.arte.ai.spi.gateway.ToolGateway ? (com.arte.ai.spi.gateway.ToolGateway) call -> reactor.core.publisher.Mono.error(new IllegalStateException("Injected read uncertainty")) : bean;
                         }
                     }).run(c -> {
                         var client = r.client(c);

@@ -1,23 +1,23 @@
 package com.arte.app.platform.assistant;
 
-import com.arte.ainew.application.assistant.DefaultAssistantManager;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.common.execution.AcceptedExecution;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.pojo.assistant.Assistants.Content;
-import com.arte.ainew.pojo.assistant.Assistants.ConversationAssistant;
-import com.arte.ainew.pojo.assistant.Assistants.Draft;
-import com.arte.ainew.pojo.assistant.Assistants.Page;
-import com.arte.ainew.pojo.assistant.Assistants.State;
-import com.arte.ainew.pojo.assistant.Assistants.Summary;
-import com.arte.ainew.pojo.assistant.Assistants.Trial;
-import com.arte.ainew.pojo.assistant.Assistants.TrialHistory;
-import com.arte.ainew.pojo.context.AssistantSource;
-import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.spi.assistant.AssistantContextAccess;
-import com.arte.ainew.spi.persistence.ContextSnapshotReader;
-import com.arte.ainew.spi.persistence.ExecutionLookupStore;
+import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.pojo.assistant.Assistants.Content;
+import com.arte.ai.pojo.assistant.Assistants.ConversationAssistant;
+import com.arte.ai.pojo.assistant.Assistants.Draft;
+import com.arte.ai.pojo.assistant.Assistants.Page;
+import com.arte.ai.pojo.assistant.Assistants.State;
+import com.arte.ai.pojo.assistant.Assistants.Summary;
+import com.arte.ai.pojo.assistant.Assistants.Trial;
+import com.arte.ai.pojo.assistant.Assistants.TrialHistory;
+import com.arte.ai.pojo.context.AssistantSource;
+import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.spi.assistant.AssistantContextAccess;
+import com.arte.ai.spi.persistence.ContextSnapshotReader;
+import com.arte.ai.spi.persistence.ExecutionLookupStore;
 import com.arte.app.platform.ai.R2dbcContextSnapshotStore;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -119,7 +119,7 @@ public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
     Mono<Void> requireSucceeded(Scope scope, Trial trial) {
         var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), trial.actorId());
         return transactions.requireWritable().then(executions.lockInvocation(owner, trial.invocationId()))
-                .filter(invocation -> invocation.state() == com.arte.ainew.pojo.execution.Invocation.State.SUCCEEDED
+                .filter(invocation -> invocation.state() == com.arte.ai.pojo.execution.Invocation.State.SUCCEEDED
                         && invocation.conversation() == null && trial.snapshotId().equals(invocation.contextSnapshotId()))
                 .flatMap(invocation -> snapshots.findSnapshot(owner, trial.snapshotId()))
                 .filter(snapshot -> PlatformAssistantExecutionAccess.matches(trial, snapshot))

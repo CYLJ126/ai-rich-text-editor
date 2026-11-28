@@ -3,21 +3,21 @@ package com.arte.app;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
-import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.control.CapabilityCatalog;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.execution.GenerationDispatcher;
-import com.arte.ainew.application.execution.LocalDispatchNotifier;
-import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
-import com.arte.ainew.config.NewAiExecutionConfiguration;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
-import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
-import com.arte.ainew.spi.control.BudgetDefinitionProvider;
-import com.arte.ainew.spi.control.PublishedAiCatalog;
-import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.persistence.*;
+import com.arte.ai.api.control.BindingManager;
+import com.arte.ai.api.control.CapabilityCatalog;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.execution.GenerationDispatcher;
+import com.arte.ai.application.execution.LocalDispatchNotifier;
+import com.arte.ai.application.execution.LocalExecutionEventNotifier;
+import com.arte.ai.config.AiExecutionConfiguration;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
+import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ai.spi.control.AiExecutionPolicyProvider;
+import com.arte.ai.spi.control.BudgetDefinitionProvider;
+import com.arte.ai.spi.control.PublishedAiCatalog;
+import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.persistence.*;
 import com.arte.app.config.ElasticsearchConfig;
 import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
@@ -53,7 +53,7 @@ class AIRichTextEditorApplicationTest {
     void aiDispatcherStartsWithOnlyR2dbcIncludingWhenContinuationIsEnabled() {
         var runner = new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(R2dbcAutoConfiguration.class, R2dbcTransactionManagerAutoConfiguration.class,
-                        NewAiExecutionConfiguration.class))
+                        AiExecutionConfiguration.class))
                 .withUserConfiguration(AiTestProperties.class, R2dbcTransactionConfiguration.class, R2dbcBudgetSettlementService.class,
                         R2dbcThinkingSnapshotStore.class, R2dbcProviderContinuationStore.class)
                 .withPropertyValues("spring.r2dbc.url=r2dbc:mysql://127.0.0.1:1/single_app_source",
@@ -61,7 +61,7 @@ class AIRichTextEditorApplicationTest {
                         "arte.ai-new.enabled=true", "arte.ai-new.release-ref=fixture",
                         "arte.ai-new-execution.enabled=true", "arte.ai-new-execution.worker-enabled=false",
                         "arte.ai-new-continuation.active-key-id=fixture", "arte.ai-new-continuation.keys.fixture=AAAAAAAAAAAAAAAAAAAAAA==")
-                .withBean("newAiClock", Clock.class, Clock::systemUTC)
+                .withBean("aiClock", Clock.class, Clock::systemUTC)
                 .withBean(ExecutionRecordCodec.class, JacksonExecutionRecordCodec::new)
                 .withBean(LocalDispatchNotifier.class, LocalDispatchNotifier::new)
                 .withBean(LocalExecutionEventNotifier.class, LocalExecutionEventNotifier::new)
@@ -91,7 +91,7 @@ class AIRichTextEditorApplicationTest {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
-    @EnableConfigurationProperties(NewAiProperties.class)
+    @EnableConfigurationProperties(AiProperties.class)
     static class AiTestProperties {
     }
 

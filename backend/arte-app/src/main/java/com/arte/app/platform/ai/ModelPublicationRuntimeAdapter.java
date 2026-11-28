@@ -1,10 +1,10 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.DefaultModelPublicationService;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.pojo.control.ControlConfiguration;
-import com.arte.ainew.pojo.model.*;
-import com.arte.ainew.spi.model.*;
+import com.arte.ai.application.model.DefaultModelPublicationService;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.model.*;
+import com.arte.ai.spi.model.*;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.pojo.access.AccessRequest;

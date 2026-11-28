@@ -1,15 +1,15 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.tool.binding.ToolBindingConstraints;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.pojo.tool.*;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.serialization.ToolBindingDigests;
-import com.arte.ainew.spi.auth.ToolManagementAccess.Permit;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ToolBindingStore;
-import com.arte.ainew.spi.persistence.ToolCatalogStore;
+import com.arte.ai.application.tool.binding.ToolBindingConstraints;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.pojo.tool.*;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.serialization.ToolBindingDigests;
+import com.arte.ai.spi.auth.ToolManagementAccess.Permit;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ToolBindingStore;
+import com.arte.ai.spi.persistence.ToolCatalogStore;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -33,8 +33,8 @@ import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-import static com.arte.ainew.pojo.tool.ToolBindingResult.Rejection.*;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.pojo.tool.ToolBindingResult.Rejection.*;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcToolBindingCurrentReader.MAX_CHAIN_LENGTH;
 import static com.arte.app.platform.ai.R2dbcToolCatalogStore.MAX_RECORD_BYTES;
 
@@ -59,7 +59,7 @@ public final class R2dbcToolBindingStore implements ToolBindingStore {
 
     public R2dbcToolBindingStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                  R2dbcToolBindingCurrentReader current, R2dbcToolCatalogStore catalog, R2dbcToolReleaseStore releases,
-                                 @Qualifier("newAiClock") Clock clock) {
+                                 @Qualifier("aiClock") Clock clock) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;

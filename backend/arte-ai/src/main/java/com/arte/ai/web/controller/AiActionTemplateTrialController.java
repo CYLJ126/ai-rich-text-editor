@@ -1,0 +1,128 @@
+package com.arte.ai.web.controller;
+
+import com.arte.ai.api.entry.ActionTemplateTrial;
+import com.arte.ai.api.entry.PreparedActionService;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.entry.ActionConfigurationService;
+import com.arte.ai.application.entry.ActionTemplateSamples;
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.spi.auth.ActionConfigurationAccess;
+import com.arte.ai.web.AiHttpContext;
+import com.arte.ai.web.request.ConversationRequests;
+import com.arte.core.pojo.ResultContext;
+import com.arte.core.pojo.platform.Scope;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * 配置页固定示例以及独立的试跑受理和恢复接口。
+ *
+ * @author CYLJ126 ≧◔◡◔≦
+ * @since 2026/11/16 14:00 ✾
+ */
+@RestController
+@RequestMapping("/ai-new/action")
+@PreAuthorize("isAuthenticated()")
+@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-action.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+public class AiActionTemplateTrialController {
+
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(10);
+    private final PreparedActionService actions;
+    private final ActionTemplateSamples samples;
+    private final ActionConfigurationService configurations;
+    private final ActionConfigurationAccess access;
+    private final AiHttpContext contexts;
+
+    public AiActionTemplateTrialController(PreparedActionService actions, ActionTemplateSamples samples,
+                                              ActionConfigurationService configurations, ActionConfigurationAccess access,
+                                              AiHttpContext contexts) {
+        this.actions = actions;
+        this.samples = samples;
+        this.configurations = configurations;
+        this.access = access;
+        this.contexts = contexts;
+    }
+
+    public record SampleQuery(@NotNull Scope scope, @NotBlank String entryId) {
+    }
+
+    public record Prepare(@NotNull Scope scope, @NotBlank String entryId, @NotBlank String sampleId,
+                          @NotNull ActionTemplateTrial.Variant variant, boolean compareWithDefault,
+                          String instruction, @NotNull com.arte.core.pojo.reference.DefinitionRef capability,
+                          @NotNull com.arte.core.pojo.reference.DefinitionRef binding, @NotBlank String budgetRef,
+                          long maxInputTokens, int maxOutputTokens, int timeoutSeconds) {
+    }
+
+    public record Submit(@NotNull Scope scope, @NotBlank String prepareId) {
+    }
+
+    public record Receipt(@NotNull Scope scope, @NotBlank String prepareId, @NotBlank String operationKey) {
+    }
+
+    public record ReceiptView(boolean accepted, AcceptedExecution execution) {
+    }
+
+    public record ResultQuery(@NotNull Scope scope, @NotBlank String invocationId) {
+    }
+
+    @PostMapping("/templateSamples")
+    public Mono<ResultContext<List<ActionTemplateSamples.SampleInfo>>> samples(Authentication authentication,
+                                                                               @Valid @RequestBody SampleQuery body) {
+        return configurations.detail(access.capture(authentication), body.scope(), body.entryId(), null)
+                .map(detail -> ResultContext.success(samples.catalog(body.entryId())));
+    }
+
+    @PostMapping("/prepareTemplateTrial")
+    public Mono<ResultContext<ActionTemplateTrial.Comparison>> prepare(Authentication authentication, @Valid @RequestBody Prepare body,
+                                                                       ServerHttpResponse response) {
+        response.getHeaders().setCacheControl("no-store");
+        var sample = samples.get(body.entryId(), body.sampleId());
+        var intent = new PreparedActionService.Intent(body.entryId(), samples.reference(sample, "target"),
+                samples.reference(sample, "before"), samples.reference(sample, "after"), List.of(), Map.of(), body.instruction(),
+                body.capability(), body.binding(), body.maxInputTokens(), body.maxOutputTokens());
+        return contexts.prepare(authentication, scope(body.scope()), Set.of(AdmissionAuthorization.INVOKE), Duration.ofSeconds(body.timeoutSeconds()),
+                        body.budgetRef(), null, current -> actions.prepareTemplateTrial(intent, body.variant(), body.compareWithDefault(), null, current))
+                .map(value -> value.withSource(new ActionTemplateTrial.Source("SAMPLE", sample.title(), sample.version(), null)))
+                .map(ResultContext::success);
+    }
+
+    @PostMapping("/submitTemplateTrial")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public Mono<ResultContext<AcceptedExecution>> submit(Authentication authentication, @Valid @RequestBody Submit body,
+                                                         @RequestHeader("Idempotency-Key") String key) {
+        return contexts.create(authentication, scope(body.scope()), Set.of(AdmissionAuthorization.INVOKE), READ_TIMEOUT, null, key)
+                .flatMap(current -> actions.submitTemplateTrial(body.prepareId(), current)).map(ResultContext::success);
+    }
+
+    @PostMapping("/templateTrialReceipt")
+    public Mono<ResultContext<ReceiptView>> receipt(Authentication authentication, @Valid @RequestBody Receipt body) {
+        return contexts.read(authentication, scope(body.scope()), Set.of(AdmissionAuthorization.INVOKE), READ_TIMEOUT, false, body.operationKey(),
+                        current -> actions.templateTrialReceipt(body.prepareId(), current).map(Optional::of).defaultIfEmpty(Optional.empty()))
+                .map(value -> ResultContext.success(new ReceiptView(value.isPresent(), value.orElse(null))));
+    }
+
+    @PostMapping("/templateTrialResult")
+    public Mono<ResultContext<ActionTemplateTrial.Result>> result(Authentication authentication, @Valid @RequestBody ResultQuery body, ServerHttpResponse response) {
+        response.getHeaders().setCacheControl("no-store");
+        return contexts.read(authentication, scope(body.scope()), Set.of(AdmissionAuthorization.READ), READ_TIMEOUT, false,
+                current -> actions.templateTrialResult(body.invocationId(), current)).map(ResultContext::success);
+    }
+
+    private static ConversationRequests.Scope scope(Scope scope) {
+        return new ConversationRequests.Scope(scope.tenantId(), scope.workspaceId());
+    }
+}

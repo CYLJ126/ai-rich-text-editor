@@ -1,8 +1,8 @@
 package com.arte.article.configuration;
 
-import com.arte.ainew.api.entry.ActionPresetDefinition;
-import com.arte.ainew.api.entry.WritingActionDefinition;
-import com.arte.ainew.api.entry.WritingActionRegistration;
+import com.arte.ai.api.entry.ActionPresetDefinition;
+import com.arte.ai.api.entry.WritingActionDefinition;
+import com.arte.ai.api.entry.WritingActionRegistration;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -13,7 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import static com.arte.ainew.api.entry.ActionPresetDefinition.Kind.*;
+import static com.arte.ai.api.entry.ActionPresetDefinition.Kind.*;
 
 /**
  * 注册文章任务的 v2 定义，保留历史 v1 执行契约。

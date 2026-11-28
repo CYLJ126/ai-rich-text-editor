@@ -1,9 +1,9 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -13,7 +13,7 @@ import reactor.core.publisher.Mono;
 
 import java.util.Objects;
 
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**

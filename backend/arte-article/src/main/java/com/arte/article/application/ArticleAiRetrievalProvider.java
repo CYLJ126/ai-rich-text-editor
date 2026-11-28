@@ -1,7 +1,7 @@
 package com.arte.article.application;
 
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.spi.adapter.ResourceRetrievalProvider;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 

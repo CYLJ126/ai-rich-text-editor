@@ -1,8 +1,8 @@
 package com.arte.article.transport;
 
-import com.arte.ainew.application.entry.ChatCommandService;
-import com.arte.ainew.pojo.conversation.ConversationList;
-import com.arte.ainew.spi.auth.ToolManagementAccess;
+import com.arte.ai.application.entry.ChatCommandService;
+import com.arte.ai.pojo.conversation.ConversationList;
+import com.arte.ai.spi.auth.ToolManagementAccess;
 import com.arte.article.application.ArticleAiAdoptionService;
 import com.arte.article.application.ArticleAiService;
 import com.arte.article.contract.ArticleAi.*;
@@ -143,7 +143,7 @@ public class ArticleAiController {
 
     @PreAuthorize("isAuthenticated()")
     @PostMapping("/prepareTemplateTrial")
-    public Mono<ResultContext<com.arte.ainew.api.entry.ActionTemplateTrial.Comparison>> prepareTemplateTrial(
+    public Mono<ResultContext<com.arte.ai.api.entry.ActionTemplateTrial.Comparison>> prepareTemplateTrial(
             Authentication auth, @RequestBody ArticleAiService.PrepareTemplateTrial body,
             org.springframework.http.server.reactive.ServerHttpResponse response) {
         response.getHeaders().setCacheControl("no-store");

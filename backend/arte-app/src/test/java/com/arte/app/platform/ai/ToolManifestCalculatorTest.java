@@ -1,13 +1,13 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.tool.discovery.StaticToolDiscovery;
-import com.arte.ainew.application.tool.discovery.StaticToolRegistry;
-import com.arte.ainew.application.tool.schema.ToolSchemaValidator;
-import com.arte.ainew.config.NewAiSchedulingProperties;
-import com.arte.ainew.infrastructure.http.*;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.persistence.ToolCatalogStore;
+import com.arte.ai.application.tool.discovery.StaticToolDiscovery;
+import com.arte.ai.application.tool.discovery.StaticToolRegistry;
+import com.arte.ai.application.tool.schema.ToolSchemaValidator;
+import com.arte.ai.config.AiSchedulingProperties;
+import com.arte.ai.infrastructure.http.*;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.persistence.ToolCatalogStore;
 import com.arte.app.platform.ai.tool.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
@@ -45,7 +45,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class ToolManifestCalculatorTest {
 
-    private static final String RESOURCE = "ainew/config/application.properties";
+    private static final String RESOURCE = "ai/config/application.properties";
 
     @Test
     void calculateCurrentDeploymentManifest() throws Exception {
@@ -87,7 +87,7 @@ class ToolManifestCalculatorTest {
             environment.getPropertySources().addFirst(new MapPropertySource("calculated-manifest", Map.of(
                     "arte.ai-new-execution.scheduling.tool-manifest", manifest)));
             var policy = Binder.get(environment).bind("arte.ai-new-execution.scheduling",
-                    Bindable.of(NewAiSchedulingProperties.class)).get();
+                    Bindable.of(AiSchedulingProperties.class)).get();
             var report = new StringBuilder("# 当前静态来源；不表示已发布、已建绑或调度池就绪。\n");
             batch.get().tools().stream().sorted(java.util.Comparator.comparing(t -> t.tool().definition().id()))
                     .forEach(tool -> report.append("# tool=").append(tool.tool().definition().id())
@@ -147,7 +147,7 @@ class ToolManifestCalculatorTest {
                 (reference, context) -> Mono.error(new AssertionError("Manifest calculation cannot acquire connections")),
                 null,
                 (reference, context) -> Mono.error(new AssertionError("Manifest calculation cannot resolve credentials")),
-                com.arte.ainew.config.HttpRuntimeOptions.toolDefaults(), Clock.systemUTC(), new HttpEgressPolicy(() -> origins));
+                com.arte.ai.config.HttpRuntimeOptions.toolDefaults(), Clock.systemUTC(), new HttpEgressPolicy(() -> origins));
     }
 
     private ToolCatalogStore forbiddenStore() {

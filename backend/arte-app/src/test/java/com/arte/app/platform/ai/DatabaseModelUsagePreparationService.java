@@ -1,10 +1,10 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.api.model.ModelUsagePreparationService;
-import com.arte.ainew.application.model.DefaultModelPublicationService;
-import com.arte.ainew.pojo.model.*;
-import com.arte.ainew.spi.model.ModelPublicationStore;
-import com.arte.ainew.spi.model.ModelResourceStore;
+import com.arte.ai.api.model.ModelUsagePreparationService;
+import com.arte.ai.application.model.DefaultModelPublicationService;
+import com.arte.ai.pojo.model.*;
+import com.arte.ai.spi.model.ModelPublicationStore;
+import com.arte.ai.spi.model.ModelResourceStore;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.access.DefaultAuthorizationService;
 import com.arte.core.application.platform.CurrentPrincipalResolver;
@@ -24,9 +24,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-import static com.arte.ainew.pojo.model.ModelUsageChecks.Check.evaluated;
-import static com.arte.ainew.pojo.model.ModelUsageChecks.Check.unavailable;
-import static com.arte.ainew.pojo.model.ModelUsageChecks.Condition.*;
+import static com.arte.ai.pojo.model.ModelUsageChecks.Check.evaluated;
+import static com.arte.ai.pojo.model.ModelUsageChecks.Check.unavailable;
+import static com.arte.ai.pojo.model.ModelUsageChecks.Condition.*;
 import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**

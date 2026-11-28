@@ -1,9 +1,9 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.infrastructure.http.GenerationException;
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.spi.model.ModelPublicationStore;
-import com.arte.ainew.spi.model.ModelResourceStore;
+import com.arte.ai.infrastructure.http.GenerationException;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.spi.model.ModelPublicationStore;
+import com.arte.ai.spi.model.ModelResourceStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformAiControlMapper;
 import com.arte.core.api.access.AuthorizationService;
@@ -29,7 +29,7 @@ import java.time.Clock;
 @ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
 public class LegacyWorkspaceAiGovernanceConfiguration {
 
-    @Bean("newAiModelEgressPolicy")
+    @Bean("aiModelEgressPolicy")
     HttpEgressPolicy modelEgressPolicy(DatabaseAiControlService control) {
         return new HttpEgressPolicy(() -> {
             try {

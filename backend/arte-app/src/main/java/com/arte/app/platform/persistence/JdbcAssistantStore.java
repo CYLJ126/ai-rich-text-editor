@@ -1,8 +1,8 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.application.assistant.DefaultAssistantManager;
-import com.arte.ainew.pojo.assistant.Assistants.*;
-import com.arte.ainew.spi.assistant.AssistantStore;
+import com.arte.ai.application.assistant.DefaultAssistantManager;
+import com.arte.ai.pojo.assistant.Assistants.*;
+import com.arte.ai.spi.assistant.AssistantStore;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.ResourceRef;

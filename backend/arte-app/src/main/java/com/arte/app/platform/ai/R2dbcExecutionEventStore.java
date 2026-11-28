@@ -1,16 +1,16 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.common.execution.ExecutionEvent;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.execution.Attempt;
-import com.arte.ainew.pojo.execution.ExecutionCommands.Append;
-import com.arte.ainew.pojo.execution.ExecutionPayload;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.pojo.generation.GenerationEvent;
-import com.arte.ainew.spi.persistence.ExecutionEventStore;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.common.execution.ExecutionEvent;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.execution.Attempt;
+import com.arte.ai.pojo.execution.ExecutionCommands.Append;
+import com.arte.ai.pojo.execution.ExecutionPayload;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.pojo.generation.GenerationEvent;
+import com.arte.ai.spi.persistence.ExecutionEventStore;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -27,8 +27,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;

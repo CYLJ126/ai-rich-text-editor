@@ -1,6 +1,6 @@
 package com.arte.app.platform.article;
 
-import com.arte.ainew.pojo.conversation.ConversationList;
+import com.arte.ai.pojo.conversation.ConversationList;
 import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleAiStore.DirectoryCursor;

@@ -1,16 +1,16 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.tool.schema.ToolSchemaValidator;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.control.ExecutionTarget;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.pojo.tool.ToolDefinitionRevision;
-import com.arte.ainew.pojo.tool.ToolProviderDefinition;
-import com.arte.ainew.pojo.tool.ToolSchemaDefinition;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.serialization.ToolCatalogDigests;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ToolCatalogStore;
+import com.arte.ai.application.tool.schema.ToolSchemaValidator;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.control.ExecutionTarget;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.pojo.tool.ToolDefinitionRevision;
+import com.arte.ai.pojo.tool.ToolProviderDefinition;
+import com.arte.ai.pojo.tool.ToolSchemaDefinition;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.serialization.ToolCatalogDigests;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ToolCatalogStore;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -26,8 +26,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.*;
 
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ai.serialization.CanonicalJson.key;
 
 /**
  * 使用 R2DBC 按固定引用保存和读取工具目录、Schema 与提供方。
@@ -53,7 +53,7 @@ public final class R2dbcToolCatalogStore implements ToolCatalogStore {
     private final ToolSchemaValidator schemas = new ToolSchemaValidator();
 
     public R2dbcToolCatalogStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
-                                 @Qualifier("newAiClock") Clock clock) {
+                                 @Qualifier("aiClock") Clock clock) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;

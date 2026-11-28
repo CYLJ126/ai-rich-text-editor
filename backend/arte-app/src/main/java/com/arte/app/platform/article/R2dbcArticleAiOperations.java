@@ -1,13 +1,13 @@
 package com.arte.app.platform.article;
 
-import com.arte.ainew.common.execution.AcceptedExecution;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.api.entry.ChatResultEvidenceService;
-import com.arte.ainew.pojo.automation.Automation;
-import com.arte.ainew.pojo.conversation.ConversationList;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.adapter.ResourceContextAdapter.Purpose;
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.api.entry.ChatResultEvidenceService;
+import com.arte.ai.pojo.automation.Automation;
+import com.arte.ai.pojo.conversation.ConversationList;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;

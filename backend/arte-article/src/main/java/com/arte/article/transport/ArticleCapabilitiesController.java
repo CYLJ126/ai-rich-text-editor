@@ -1,6 +1,6 @@
 package com.arte.article.transport;
 
-import com.arte.ainew.api.orchestrator.AgentRuntime;
+import com.arte.ai.api.orchestrator.AgentRuntime;
 import com.arte.article.application.*;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.core.pojo.ResultContext;

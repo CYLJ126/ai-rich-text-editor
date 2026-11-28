@@ -1,9 +1,9 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.config.NewAiSearchProperties;
-import com.arte.ainew.pojo.search.SearchIndexRecord;
-import com.arte.ainew.pojo.search.SearchSync.*;
-import com.arte.ainew.spi.search.ConversationSearchSyncStore;
+import com.arte.ai.config.AiSearchProperties;
+import com.arte.ai.pojo.search.SearchIndexRecord;
+import com.arte.ai.pojo.search.SearchSync.*;
+import com.arte.ai.spi.search.ConversationSearchSyncStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -23,7 +23,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.serialization.CanonicalJson.key;
 
 /**
  * 以数据库时钟、代次租约和短事务保存会话索引同步进度。
@@ -44,7 +44,7 @@ public final class R2dbcConversationSearchSyncStore implements ConversationSearc
     private final int errorThreshold;
 
     public R2dbcConversationSearchSyncStore(DatabaseClient database, PublicTransactionRunner transactions, PlatformJson json,
-                                            NewAiSearchProperties properties) {
+                                            AiSearchProperties properties) {
         this.database = database;
         this.transactions = transactions;
         this.json = json;

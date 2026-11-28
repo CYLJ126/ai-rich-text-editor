@@ -1,13 +1,13 @@
 package com.arte.app.platform.ai.tool;
 
-import com.arte.ainew.common.execution.ExecutionError;
-import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
-import com.arte.ainew.pojo.tool.ToolOutcomeCheck;
-import com.arte.ainew.pojo.tool.ToolOutcomeEvidence;
-import com.arte.ainew.pojo.tool.ToolResult;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.adapter.ToolOutcomeQueryAdapter;
-import com.arte.ainew.spi.persistence.ToolOutcomeStore;
+import com.arte.ai.common.execution.ExecutionError;
+import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
+import com.arte.ai.pojo.tool.ToolOutcomeCheck;
+import com.arte.ai.pojo.tool.ToolOutcomeEvidence;
+import com.arte.ai.pojo.tool.ToolResult;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.adapter.ToolOutcomeQueryAdapter;
+import com.arte.ai.spi.persistence.ToolOutcomeStore;
 import com.arte.app.platform.ai.R2dbcToolOutcomeEvidenceStore;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;

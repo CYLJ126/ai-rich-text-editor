@@ -1,13 +1,13 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.ReviewedModelPlanChecks;
-import com.arte.ainew.pojo.budget.BudgetCommands.Account;
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.control.ControlConfiguration.Budget;
-import com.arte.ainew.pojo.model.*;
-import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.application.model.ReviewedModelPlanChecks;
+import com.arte.ai.pojo.budget.BudgetCommands.Account;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.control.ConnectionDefinition;
+import com.arte.ai.pojo.control.ControlConfiguration.Budget;
+import com.arte.ai.pojo.model.*;
+import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
@@ -41,9 +41,9 @@ import java.net.URI;
 import java.time.Clock;
 import java.util.*;
 
-import static com.arte.ainew.pojo.model.ModelUsageChecks.Check.evaluated;
-import static com.arte.ainew.pojo.model.ModelUsageChecks.Check.unavailable;
-import static com.arte.ainew.pojo.model.ModelUsageChecks.Condition.*;
+import static com.arte.ai.pojo.model.ModelUsageChecks.Check.evaluated;
+import static com.arte.ai.pojo.model.ModelUsageChecks.Check.unavailable;
+import static com.arte.ai.pojo.model.ModelUsageChecks.Condition.*;
 import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**

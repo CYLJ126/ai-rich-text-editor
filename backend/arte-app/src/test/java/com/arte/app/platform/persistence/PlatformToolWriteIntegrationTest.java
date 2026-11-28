@@ -1,6 +1,6 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.application.tool.discovery.StaticToolRegistry;
+import com.arte.ai.application.tool.discovery.StaticToolRegistry;
 import com.arte.app.platform.ai.tool.LocalToolWriteProperties;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
 import com.arte.core.api.workspace.WorkspaceService;
@@ -58,14 +58,14 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
                 assertEquals(1, r.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_attempt", Integer.class));
                 String snapshot = r.base.f.jdbc.queryForObject("SELECT snapshot FROM arte_ai_tool_execution_snapshot", String.class);
                 assertEquals(3, r.json.readTree(snapshot).get("schemaVersion").asInt());
-                var fixed = c.getBean(com.arte.ainew.spi.persistence.ExecutionRecordCodec.class).decode(snapshot, com.arte.ainew.pojo.tool.ToolExecutionSnapshot.class);
-                com.arte.ainew.spi.auth.ToolAdmissionAccess oldHost = (input, ctx, bindingPlan) -> {
+                var fixed = c.getBean(com.arte.ai.spi.persistence.ExecutionRecordCodec.class).decode(snapshot, com.arte.ai.pojo.tool.ToolExecutionSnapshot.class);
+                com.arte.ai.spi.auth.ToolAdmissionAccess oldHost = (input, ctx, bindingPlan) -> {
                     throw new AssertionError("Read-only host must not authorize writes");
                 };
                 assertThrows(org.springframework.security.access.AccessDeniedException.class, () -> oldHost.authorizeFree(fixed.input(), fixed.request().context(), fixed.binding()).block(WAIT));
 
-                assertThrows(IllegalArgumentException.class, () -> c.getBean(com.arte.ainew.spi.persistence.ExecutionRecordCodec.class)
-                        .decode(snapshot.replace("\"schemaVersion\":3", "\"schemaVersion\":2"), com.arte.ainew.pojo.tool.ToolExecutionSnapshot.class));
+                assertThrows(IllegalArgumentException.class, () -> c.getBean(com.arte.ai.spi.persistence.ExecutionRecordCodec.class)
+                        .decode(snapshot.replace("\"schemaVersion\":3", "\"schemaVersion\":2"), com.arte.ai.pojo.tool.ToolExecutionSnapshot.class));
             });
         }
     }
@@ -169,14 +169,14 @@ class PlatformToolWriteIntegrationTest extends ToolWriteAcceptanceRig {
                 assertNull(c.getStartupFailure());
                 var client = r.client(c);
                 var p = submit(r, client, publish(r, c, client), "0", "Forged direct call");
-                var codec = c.getBean(com.arte.ainew.spi.persistence.ExecutionRecordCodec.class);
-                var snapshot = codec.decode(r.base.f.jdbc.queryForObject("SELECT snapshot FROM arte_ai_tool_execution_snapshot", String.class), com.arte.ainew.pojo.tool.ToolExecutionSnapshot.class);
+                var codec = c.getBean(com.arte.ai.spi.persistence.ExecutionRecordCodec.class);
+                var snapshot = codec.decode(r.base.f.jdbc.queryForObject("SELECT snapshot FROM arte_ai_tool_execution_snapshot", String.class), com.arte.ai.pojo.tool.ToolExecutionSnapshot.class);
                 var now = java.time.Instant.now();
-                var fake = new com.arte.ainew.pojo.execution.Attempt("forged-attempt", p.id(), 1, "forged-worker", 1, now.plusSeconds(10), 0,
-                        com.arte.ainew.pojo.execution.Attempt.State.RUNNING, com.arte.ainew.pojo.execution.Attempt.Dispatch.MAY_HAVE_EXECUTED, "forged-dispatch", null,
-                        com.arte.ainew.pojo.execution.Usage.unknown(), null, now, now);
-                var call = new com.arte.ainew.pojo.execution.GatewayCall<>(snapshot.request(), snapshot.binding().resolvedBinding(), fake,
-                        com.arte.ainew.context.ExecutionRuntimeContext.start(snapshot.request().context()));
+                var fake = new com.arte.ai.pojo.execution.Attempt("forged-attempt", p.id(), 1, "forged-worker", 1, now.plusSeconds(10), 0,
+                        com.arte.ai.pojo.execution.Attempt.State.RUNNING, com.arte.ai.pojo.execution.Attempt.Dispatch.MAY_HAVE_EXECUTED, "forged-dispatch", null,
+                        com.arte.ai.pojo.execution.Usage.unknown(), null, now, now);
+                var call = new com.arte.ai.pojo.execution.GatewayCall<>(snapshot.request(), snapshot.binding().resolvedBinding(), fake,
+                        com.arte.ai.context.ExecutionRuntimeContext.start(snapshot.request().context()));
                 assertThrows(RuntimeException.class, () -> c.getBean(StaticToolRegistry.class).findAdapter(LocalWorkspaceTools.ADAPTER).orElseThrow().invoke(call).block(WAIT));
                 assertEquals(0, version(r));
                 assertEquals(0, receipts(r));

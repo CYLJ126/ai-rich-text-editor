@@ -1,8 +1,8 @@
 package com.arte.article.application;
 
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.pojo.automation.Automation;
-import com.arte.ainew.spi.adapter.ResourceContextAdapter;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.pojo.automation.Automation;
+import com.arte.ai.spi.adapter.ResourceContextAdapter;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;

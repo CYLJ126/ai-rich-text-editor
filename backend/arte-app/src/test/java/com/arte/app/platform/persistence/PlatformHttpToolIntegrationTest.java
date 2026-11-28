@@ -1,8 +1,8 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.application.execution.InvocationDispatchWorker;
-import com.arte.ainew.application.tool.discovery.StaticToolRegistry;
-import com.arte.ainew.infrastructure.http.HttpHealthToolAdapter;
+import com.arte.ai.application.execution.InvocationDispatchWorker;
+import com.arte.ai.application.tool.discovery.StaticToolRegistry;
+import com.arte.ai.infrastructure.http.HttpHealthToolAdapter;
 import com.arte.app.platform.ai.PlatformHttpToolConfiguration;
 import com.arte.app.platform.ai.tool.HttpHealthToolProperties;
 import org.junit.jupiter.api.Test;
@@ -32,7 +32,7 @@ class PlatformHttpToolIntegrationTest {
             rig.context().withUserConfiguration(PlatformHttpToolConfiguration.class).run(c -> {
                 assertNull(c.getStartupFailure());
                 assertTrue(c.getBeansOfType(HttpHealthToolAdapter.class).isEmpty());
-                assertFalse(c.containsBean("newAiToolHttpRuntime"));
+                assertFalse(c.containsBean("aiToolHttpRuntime"));
                 assertEquals(1, c.getBean(StaticToolRegistry.class).registrations().size());
                 assertFalse(new HttpHealthToolProperties(false, null, null, List.of()).enabled());
             });
@@ -49,7 +49,7 @@ class PlatformHttpToolIntegrationTest {
         try (var reader = java.nio.file.Files.newBufferedReader(java.nio.file.Path.of("../profile/app.properties.example"))) {
             example.load(reader);
         }
-        String resource = new org.springframework.core.io.ClassPathResource("ainew/config/application.properties")
+        String resource = new org.springframework.core.io.ClassPathResource("ai/config/application.properties")
                 .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         assertFalse(resource.contains("@arte.ai-new-tool-http"));
         var runtime = new java.util.Properties();
@@ -95,18 +95,18 @@ class PlatformHttpToolIntegrationTest {
         }).bindNow();
         try (var rig = new ToolAcceptanceRig()) {
             String origin = "http://127.0.0.1:" + server.port();
-            var connection = new com.arte.ainew.pojo.control.ConnectionDefinition(new com.arte.core.pojo.reference.DefinitionRef("connection", "arte-http-health", "v1"),
-                    "arte-http-health", com.arte.ainew.infrastructure.http.HttpJsonGetTransport.PROTOCOL, URI.create(origin + "/health"), null,
-                    com.arte.ainew.pojo.control.ConnectionDefinition.State.ENABLED, Duration.ofSeconds(3), Duration.ofSeconds(5), 65536);
+            var connection = new com.arte.ai.pojo.control.ConnectionDefinition(new com.arte.core.pojo.reference.DefinitionRef("connection", "arte-http-health", "v1"),
+                    "arte-http-health", com.arte.ai.infrastructure.http.HttpJsonGetTransport.PROTOCOL, URI.create(origin + "/health"), null,
+                    com.arte.ai.pojo.control.ConnectionDefinition.State.ENABLED, Duration.ofSeconds(3), Duration.ofSeconds(5), 65536);
             String manifest;
-            var limits = com.arte.ainew.config.HttpRuntimeOptions.toolDefaults();
-            try (var metadataRuntime = new com.arte.ainew.infrastructure.http.HttpConnectionRuntime(null, null, null, limits, java.time.Clock.systemUTC(), new com.arte.ainew.infrastructure.http.HttpEgressPolicy(() -> List.of(URI.create(origin))))) {
-                var metadata = new HttpHealthToolAdapter(connection, new com.arte.ainew.infrastructure.http.HttpJsonGetTransport(metadataRuntime));
+            var limits = com.arte.ai.config.HttpRuntimeOptions.toolDefaults();
+            try (var metadataRuntime = new com.arte.ai.infrastructure.http.HttpConnectionRuntime(null, null, null, limits, java.time.Clock.systemUTC(), new com.arte.ai.infrastructure.http.HttpEgressPolicy(() -> List.of(URI.create(origin))))) {
+                var metadata = new HttpHealthToolAdapter(connection, new com.arte.ai.infrastructure.http.HttpJsonGetTransport(metadataRuntime));
                 var local = rig.tools.registry().registrations().getFirst();
                 var remote = metadata.registration();
                 var localDefinitions = local.source().discover().block();
                 var remoteDefinitions = remote.source().discover().block();
-                manifest = com.arte.ainew.application.tool.discovery.StaticToolDiscovery.manifest(new com.arte.ainew.spi.persistence.ToolCatalogStore.Batch(
+                manifest = com.arte.ai.application.tool.discovery.StaticToolDiscovery.manifest(new com.arte.ai.spi.persistence.ToolCatalogStore.Batch(
                         List.of(local.provider(), remote.provider()), java.util.stream.Stream.concat(localDefinitions.schemas().stream(), remoteDefinitions.schemas().stream()).toList(),
                         java.util.stream.Stream.concat(localDefinitions.tools().stream(), remoteDefinitions.tools().stream()).toList()));
             }
@@ -114,11 +114,11 @@ class PlatformHttpToolIntegrationTest {
                     "arte.ai-new-tool-http.enabled=true", "arte.ai-new-tool-http.endpoint=" + origin + "/health",
                     "arte.ai-new-tool-http.allowed-origins[0]=" + origin, "arte.ai-new-http.tool-http.connections-per-pool=3", "arte.ai-new-execution.scheduling.tool-manifest=" + manifest).run(c -> {
                 assertNull(c.getStartupFailure());
-                assertTrue(c.getBeansOfType(com.arte.ainew.config.NewAiGenerationProperties.class).isEmpty());
-                var options = c.getBean(com.arte.ainew.config.NewAiHttpProperties.class);
+                assertTrue(c.getBeansOfType(com.arte.ai.config.AiGenerationProperties.class).isEmpty());
+                var options = c.getBean(com.arte.ai.config.AiHttpProperties.class);
                 assertEquals(3, options.toolHttp().connectionsPerPool());
                 assertEquals(8, options.model().connectionsPerPool());
-                assertEquals(options.toolHttp(), org.springframework.test.util.ReflectionTestUtils.getField(c.getBean("newAiToolHttpRuntime"), "options"));
+                assertEquals(options.toolHttp(), org.springframework.test.util.ReflectionTestUtils.getField(c.getBean("aiToolHttpRuntime"), "options"));
 
                 assertNull(c.getStartupFailure());
                 assertEquals(0, requests.get());

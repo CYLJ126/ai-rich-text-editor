@@ -1,11 +1,11 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.control.BudgetAccountQueryService;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.pojo.budget.BudgetCommands.Account;
-import com.arte.ainew.pojo.control.ControlConfiguration.Budget;
-import com.arte.ainew.pojo.model.ModelSelection;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.application.control.BudgetAccountQueryService;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.pojo.budget.BudgetCommands.Account;
+import com.arte.ai.pojo.control.ControlConfiguration.Budget;
+import com.arte.ai.pojo.model.ModelSelection;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.ai.AiControlData.*;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
@@ -84,14 +84,14 @@ public final class R2dbcWorkspaceAiGovernance {
     private final boolean publicationEnabled;
     private final PlatformJson json;
     private final ExecutionRecordCodec codec;
-    private final NewAiProperties infrastructure;
+    private final AiProperties infrastructure;
     private final Clock clock;
     private final byte[] cursorSecret = new byte[32];
 
     public R2dbcWorkspaceAiGovernance(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                       PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock,
                                       R2dbcCommandReceiptStore receipts, PublicOutboxStore outbox, PlatformIdGenerator ids,
-                                      ExecutionRecordCodec codec, NewAiProperties infrastructure,
+                                      ExecutionRecordCodec codec, AiProperties infrastructure,
                                       ObjectProvider<R2dbcModelAclOperations> models,
                                       @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
         this.database = database;

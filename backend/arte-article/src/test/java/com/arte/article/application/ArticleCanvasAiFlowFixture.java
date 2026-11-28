@@ -1,17 +1,17 @@
 package com.arte.article.application;
 
-import com.arte.ainew.api.entry.ActionConfigurations;
-import com.arte.ainew.api.entry.PreparedActionService;
-import com.arte.ainew.api.execution.ExecutionControl;
-import com.arte.ainew.common.execution.AcceptedExecution;
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.common.reference.SourceRef;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.pojo.execution.Invocation;
+import com.arte.ai.api.entry.ActionConfigurations;
+import com.arte.ai.api.entry.PreparedActionService;
+import com.arte.ai.api.execution.ExecutionControl;
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.common.reference.SourceRef;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.execution.Invocation;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.contract.ArticleFailure;
@@ -98,7 +98,7 @@ final class ArticleCanvasAiFlowFixture {
         when(invocation.state()).thenAnswer(call -> state.get());
         when(control.status(anyString(), any())).thenReturn(Mono.just(invocation));
         ArticleCanvasAiService service = new ArticleCanvasAiService(store, canvases, writing, mock(ArticleAiContextAdapter.class), commands, tx, contexts, platform, control,
-                new NewAiProperties(true, null, "release", null, null), clock, true);
+                new AiProperties(true, null, "release", null, null), clock, true);
         service.close(); // 本测试由读取原回执明确推进，后台线程不参与确定性断言。
         ArticleCanvasAi.Prepare input = new ArticleCanvasAi.Prepare(target, draftRef, "mindmap", "GENERATE", "生成采购流程", new ArticleCanvasAi.Basis("EMPTY", null, null),
                 new ArticleCanvasAi.Selection("WHOLE", null, List.of(), null), null, 0, null, new ArticleCanvasAi.History("NONE", null, 0), List.of(),
@@ -154,13 +154,13 @@ final class ArticleCanvasAiFlowFixture {
         ArticleCanvasAi.Operation running;
         try (ArticleCanvasAiService restarted = new ArticleCanvasAiService(new ArticleCanvasAiStore(persistence), canvases, writing,
                 mock(ArticleAiContextAdapter.class), commands, tx, contexts, platform, control,
-                new NewAiProperties(true, null, "release", null, null), clock, true)) {
+                new AiProperties(true, null, "release", null, null), clock, true)) {
             restarted.close();
             running = restarted.receipt(actor, null, query(target, "recover-original")).block();
         }
         assertEquals("RUNNING", running.turn().executionState());
         service.cancel(actor, new ArticleCanvasAi.Cancel(target, running.turn().id(), running.threadVersion()), "cancel-accepted").block();
-        when(control.request(any(), any())).thenReturn(Mono.just(mock(com.arte.ainew.pojo.execution.ControlReceipt.class)));
+        when(control.request(any(), any())).thenReturn(Mono.just(mock(com.arte.ai.pojo.execution.ControlReceipt.class)));
         state.set(Invocation.State.CANCELLED);
         assertEquals("CANCELLED", service.receipt(actor, null, query(target, "recover-original")).block().turn().executionState());
         assertTrue(store.pending().isEmpty());

@@ -1,11 +1,11 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.api.entry.ActionConfigurations.Receipt;
-import com.arte.ainew.api.entry.ActionConfigurations.Revision;
-import com.arte.ainew.api.entry.ActionConfigurations.RevisionRef;
-import com.arte.ainew.api.entry.ActionMessageTemplate;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.persistence.ActionConfigurationStore;
+import com.arte.ai.api.entry.ActionConfigurations.Receipt;
+import com.arte.ai.api.entry.ActionConfigurations.Revision;
+import com.arte.ai.api.entry.ActionConfigurations.RevisionRef;
+import com.arte.ai.api.entry.ActionMessageTemplate;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.persistence.ActionConfigurationStore;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;

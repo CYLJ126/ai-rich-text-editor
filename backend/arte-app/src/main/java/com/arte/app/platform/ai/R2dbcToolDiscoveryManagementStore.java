@@ -1,13 +1,13 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.pojo.tool.ToolDiscoveryReceipt;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.auth.ToolManagementAccess.Permit;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ToolCatalogStore;
-import com.arte.ainew.spi.persistence.ToolDiscoveryManagementStore;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.pojo.tool.ToolDiscoveryReceipt;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.auth.ToolManagementAccess.Permit;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ToolCatalogStore;
+import com.arte.ai.spi.persistence.ToolDiscoveryManagementStore;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -43,7 +43,7 @@ public final class R2dbcToolDiscoveryManagementStore implements ToolDiscoveryMan
 
     public R2dbcToolDiscoveryManagementStore(DatabaseClient database, PublicTransactionRunner transactions,
                                              R2dbcToolCatalogStore catalog, ExecutionRecordCodec codec,
-                                             @Qualifier("newAiClock") Clock clock) {
+                                             @Qualifier("aiClock") Clock clock) {
         this.database = database;
         this.transactions = transactions;
         this.catalog = catalog;
@@ -183,8 +183,8 @@ public final class R2dbcToolDiscoveryManagementStore implements ToolDiscoveryMan
      */
     private static String digest(ToolCatalogStore.Batch batch) {
         var refs = Comparator.comparing(com.arte.core.pojo.reference.DefinitionRef::type).thenComparing(com.arte.core.pojo.reference.DefinitionRef::id).thenComparing(com.arte.core.pojo.reference.DefinitionRef::version);
-        return CanonicalJson.digest(CanonicalJson.fields("format", "local-tool-discovery-v1", "providers", batch.providers().stream().sorted(Comparator.comparing(com.arte.ainew.pojo.tool.ToolProviderDefinition::definition, refs)).toList(),
-                "schemas", batch.schemas().stream().sorted(Comparator.comparing(com.arte.ainew.pojo.tool.ToolSchemaDefinition::definition, refs)).map(s -> CanonicalJson.fields("definition", s.definition(), "checksum", s.checksum())).toList(),
+        return CanonicalJson.digest(CanonicalJson.fields("format", "local-tool-discovery-v1", "providers", batch.providers().stream().sorted(Comparator.comparing(com.arte.ai.pojo.tool.ToolProviderDefinition::definition, refs)).toList(),
+                "schemas", batch.schemas().stream().sorted(Comparator.comparing(com.arte.ai.pojo.tool.ToolSchemaDefinition::definition, refs)).map(s -> CanonicalJson.fields("definition", s.definition(), "checksum", s.checksum())).toList(),
                 "tools", batch.tools().stream().sorted(Comparator.comparing(t -> t.tool().definition(), refs)).map(t -> CanonicalJson.fields("definition", t.tool().definition(), "checksum", t.tool().checksum(), "provider", t.provider(), "target", t.target())).toList()));
     }
 }

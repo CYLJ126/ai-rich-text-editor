@@ -1,10 +1,10 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.application.execution.InvocationDispatchWorker;
-import com.arte.ainew.application.tool.discovery.StaticToolDiscovery;
-import com.arte.ainew.application.tool.discovery.StaticToolRegistry;
-import com.arte.ainew.spi.gateway.ToolGateway;
-import com.arte.ainew.spi.persistence.ToolCatalogStore;
+import com.arte.ai.application.execution.InvocationDispatchWorker;
+import com.arte.ai.application.tool.discovery.StaticToolDiscovery;
+import com.arte.ai.application.tool.discovery.StaticToolRegistry;
+import com.arte.ai.spi.gateway.ToolGateway;
+import com.arte.ai.spi.persistence.ToolCatalogStore;
 import com.arte.app.platform.ai.tool.LocalToolWriteProperties;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
 import com.arte.core.api.workspace.WorkspaceService;
@@ -66,9 +66,9 @@ class ToolWriteAcceptanceRig {
                             if (method.getName().equals("rename")) {
                                 if (fault == Fault.ROLLBACK_AFTER_DOMAIN)
                                     throw new PlatformException(PlatformErrorCodeEnum.VERSION_CONFLICT, "test-rollback");
-                                var codec = new com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec();
-                                var old = codec.decode(rig.base.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_attempt", String.class), com.arte.ainew.pojo.execution.Attempt.class);
-                                var expired = new com.arte.ainew.pojo.execution.Attempt(old.attemptId(), old.invocationId(), old.attemptNumber(), old.workerId(), old.fencingToken(),
+                                var codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
+                                var old = codec.decode(rig.base.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_attempt", String.class), com.arte.ai.pojo.execution.Attempt.class);
+                                var expired = new com.arte.ai.pojo.execution.Attempt(old.attemptId(), old.invocationId(), old.attemptNumber(), old.workerId(), old.fencingToken(),
                                         old.createdAt().plusMillis(1), old.version(), old.state(), old.dispatch(), old.remoteRequestId(), old.budgetReservationId(), old.usage(), old.error(), old.createdAt(), old.updatedAt());
                                 rig.base.f.jdbc.update("UPDATE arte_ai_attempt SET workspace_snapshot=?", codec.encode(expired));
                             }

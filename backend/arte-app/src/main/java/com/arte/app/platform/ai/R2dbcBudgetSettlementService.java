@@ -1,30 +1,30 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.api.execution.BudgetService;
-import com.arte.ainew.application.execution.LocalExecutionEventNotifier;
-import com.arte.ainew.application.conversation.ConversationExecutionPolicy;
-import com.arte.ainew.common.execution.ExecutionError;
-import com.arte.ainew.common.execution.ExecutionEvent;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.budget.BudgetCommands;
-import com.arte.ainew.pojo.budget.BudgetReservation;
-import com.arte.ainew.pojo.budget.BudgetSettlement;
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.conversation.Conversation;
-import com.arte.ainew.pojo.conversation.Turn;
-import com.arte.ainew.pojo.execution.Attempt;
-import com.arte.ainew.pojo.execution.ExecutionPayload;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.InvocationBudgetState;
-import com.arte.ainew.pojo.execution.StoreOutcome;
-import com.arte.ainew.pojo.tool.ToolCharge;
-import com.arte.ainew.pojo.tool.ToolChatBudget;
-import com.arte.ainew.pojo.tool.ToolChatBudgetAllocation;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ToolBillingStore;
+import com.arte.ai.api.execution.BudgetService;
+import com.arte.ai.application.execution.LocalExecutionEventNotifier;
+import com.arte.ai.application.conversation.ConversationExecutionPolicy;
+import com.arte.ai.common.execution.ExecutionError;
+import com.arte.ai.common.execution.ExecutionEvent;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.budget.BudgetCommands;
+import com.arte.ai.pojo.budget.BudgetReservation;
+import com.arte.ai.pojo.budget.BudgetSettlement;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.conversation.Conversation;
+import com.arte.ai.pojo.conversation.Turn;
+import com.arte.ai.pojo.execution.Attempt;
+import com.arte.ai.pojo.execution.ExecutionPayload;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.InvocationBudgetState;
+import com.arte.ai.pojo.execution.StoreOutcome;
+import com.arte.ai.pojo.tool.ToolCharge;
+import com.arte.ai.pojo.tool.ToolChatBudget;
+import com.arte.ai.pojo.tool.ToolChatBudgetAllocation;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ToolBillingStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -46,9 +46,9 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
-import static com.arte.ainew.serialization.CanonicalJson.key;
-import static com.arte.ainew.serialization.CanonicalJson.sha256;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ai.serialization.CanonicalJson.key;
+import static com.arte.ai.serialization.CanonicalJson.sha256;
 
 /**
  * 通过 R2DBC 读取预算快照，预留费用并原子结算账本及耐久事件。

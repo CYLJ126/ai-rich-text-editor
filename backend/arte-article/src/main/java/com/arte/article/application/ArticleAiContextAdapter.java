@@ -1,14 +1,14 @@
 package com.arte.article.application;
 
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.common.reference.SourceRef;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.context.ContextBudget;
-import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.pojo.context.ResourceSelection;
-import com.arte.ainew.spi.adapter.ResourceContextAdapter;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.common.reference.SourceRef;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.context.ContextBudget;
+import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.context.ResourceSelection;
+import com.arte.ai.spi.adapter.ResourceContextAdapter;
 import com.arte.article.contract.ArticleAi;
 import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.contract.ArticleCanvas.Branch;

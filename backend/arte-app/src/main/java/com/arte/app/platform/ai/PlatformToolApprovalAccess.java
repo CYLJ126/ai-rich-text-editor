@@ -1,15 +1,15 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.config.NewAiToolApprovalProperties;
-import com.arte.ainew.pojo.tool.ToolApproval;
-import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
-import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
-import com.arte.ainew.spi.auth.ToolApprovalAccess;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.config.AiToolApprovalProperties;
+import com.arte.ai.pojo.tool.ToolApproval;
+import com.arte.ai.pojo.tool.ToolExecutionPolicy;
+import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
+import com.arte.ai.spi.auth.ToolApprovalAccess;
 import com.arte.app.platform.ai.tool.ToolUsagePolicy;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
@@ -37,24 +37,24 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
     private final WorkspaceGovernanceLocks locks;
     private final JdbcTransactionRunner transactions;
     private final ToolUsagePolicy tools;
-    private final NewAiToolApprovalProperties properties;
+    private final AiToolApprovalProperties properties;
     private final Scheduler scheduler;
     private final Clock clock;
     private final R2dbcToolUseAuthorization reactive;
 
     public PlatformToolApprovalAccess(PlatformToolManagementAccess platform, RbacIdentityProvider identities,
                                       WorkspaceGovernanceLocks locks, JdbcTransactionRunner transactions, ToolUsagePolicy tools,
-                                      NewAiToolApprovalProperties properties, Scheduler scheduler, Clock clock) {
+                                      AiToolApprovalProperties properties, Scheduler scheduler, Clock clock) {
         this(platform, identities, locks, transactions, tools, properties, scheduler, clock, null);
     }
 
-    PlatformToolApprovalAccess(R2dbcToolUseAuthorization reactive, ToolUsagePolicy tools, NewAiToolApprovalProperties properties) {
+    PlatformToolApprovalAccess(R2dbcToolUseAuthorization reactive, ToolUsagePolicy tools, AiToolApprovalProperties properties) {
         this(null, null, null, null, tools, properties, null, null, java.util.Objects.requireNonNull(reactive));
     }
 
     private PlatformToolApprovalAccess(PlatformToolManagementAccess platform, RbacIdentityProvider identities,
                                        WorkspaceGovernanceLocks locks, JdbcTransactionRunner transactions, ToolUsagePolicy tools,
-                                       NewAiToolApprovalProperties properties, Scheduler scheduler, Clock clock, R2dbcToolUseAuthorization reactive) {
+                                       AiToolApprovalProperties properties, Scheduler scheduler, Clock clock, R2dbcToolUseAuthorization reactive) {
         this.platform = platform;
         this.identities = identities;
         this.locks = locks;
@@ -188,7 +188,7 @@ public final class PlatformToolApprovalAccess implements ToolApprovalAccess {
     private Set<String> configured(ToolExecutionSnapshot snapshot) {
         return properties.approvers().stream().filter(p -> p.tenantId().equals(snapshot.binding().owner().tenantId())
                         && p.workspaceId().equals(snapshot.binding().owner().workspaceId())).findFirst()
-                .map(NewAiToolApprovalProperties.Approvers::subjectIds).orElse(Set.of());
+                .map(AiToolApprovalProperties.Approvers::subjectIds).orElse(Set.of());
     }
 
     private static AccessDeniedException denied() {

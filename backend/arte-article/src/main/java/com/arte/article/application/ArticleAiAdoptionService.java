@@ -1,9 +1,9 @@
 package com.arte.article.application;
 
-import com.arte.ainew.api.entry.ChatResultEvidenceService;
-import com.arte.ainew.api.entry.PreparedActionService.Status;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.adapter.ResourceContextAdapter;
+import com.arte.ai.api.entry.ChatResultEvidenceService;
+import com.arte.ai.api.entry.PreparedActionService.Status;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.adapter.ResourceContextAdapter;
 import com.arte.article.contract.ArticleAi.*;
 import com.arte.article.contract.ArticleChatProposal;
 import com.arte.article.contract.ArticleContracts;
@@ -341,7 +341,7 @@ public final class ArticleAiAdoptionService {
     }
 
     private record ChatEvidence(ChatResultEvidenceService.Evidence evidence,
-                                com.arte.ainew.common.execution.ExecutionContext context) {
+                                com.arte.ai.common.execution.ExecutionContext context) {
     }
 
     private Mono<ChatEvidence> chatEvidence(TrustedActor actor, Authentication auth, ArticleChatProposal.Locate locate) {
@@ -463,7 +463,7 @@ public final class ArticleAiAdoptionService {
 
     private SectionSummary persistSection(TrustedActor actor, Target target, Base base, String heading, String text) {
         String digest = sectionDigest(actor, target, base, heading, true);
-        String summary = com.arte.ainew.common.validation.ContractChecks.text(text, "section summary", 4000);
+        String summary = com.arte.ai.common.validation.ContractChecks.text(text, "section summary", 4000);
         SectionSummary saved = new SectionSummary(heading, base.revisionNo(), digest, summary, false);
         store.saveSection(target, saved, java.time.Instant.now());
         return saved;

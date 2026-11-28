@@ -1,19 +1,19 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.DefaultModelPublicationService;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.pojo.control.ControlConfiguration;
-import com.arte.ainew.pojo.model.ModelPublication;
-import com.arte.ainew.pojo.model.ModelSelection;
-import com.arte.ainew.spi.auth.AiControlConfigurationSource;
-import com.arte.ainew.spi.auth.ExecutionPreparationAuthorizationResolver;
-import com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver;
-import com.arte.ainew.spi.auth.ExecutionPreparationAuthorizationResolver.Preparation;
-import com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver.Snapshot;
+import com.arte.ai.application.model.DefaultModelPublicationService;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.model.ModelPublication;
+import com.arte.ai.pojo.model.ModelSelection;
+import com.arte.ai.spi.auth.AiControlConfigurationSource;
+import com.arte.ai.spi.auth.ExecutionPreparationAuthorizationResolver;
+import com.arte.ai.spi.auth.ExecutionReadAuthorizationResolver;
+import com.arte.ai.spi.auth.ExecutionPreparationAuthorizationResolver.Preparation;
+import com.arte.ai.spi.auth.ExecutionReadAuthorizationResolver.Snapshot;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.core.application.access.DefaultRolePermissions;
@@ -41,11 +41,11 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import static com.arte.ainew.application.auth.AdmissionAuthorization.BUDGET_ADMIN;
-import static com.arte.ainew.application.auth.AdmissionAuthorization.CONVERSATION;
-import static com.arte.ainew.application.auth.AdmissionAuthorization.INVOKE;
-import static com.arte.ainew.application.auth.AdmissionAuthorization.READ;
-import static com.arte.ainew.application.auth.AdmissionAuthorization.RECONCILIATION;
+import static com.arte.ai.application.auth.AdmissionAuthorization.BUDGET_ADMIN;
+import static com.arte.ai.application.auth.AdmissionAuthorization.CONVERSATION;
+import static com.arte.ai.application.auth.AdmissionAuthorization.INVOKE;
+import static com.arte.ai.application.auth.AdmissionAuthorization.READ;
+import static com.arte.ai.application.auth.AdmissionAuthorization.RECONCILIATION;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RECONCILE;
@@ -67,13 +67,13 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
     private final R2dbcWorkspaceAiGovernance governance;
     private final ObjectProvider<R2dbcModelAclOperations> models;
     private final PlatformJson json;
-    private final NewAiProperties infrastructure;
+    private final AiProperties infrastructure;
     private final boolean publicationEnabled;
 
     public R2dbcAiAdmissionPreparation(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcModelDispatchControl control,
                                        R2dbcWorkspaceAiGovernance governance, ObjectProvider<R2dbcModelAclOperations> models,
-                                       PlatformJson json, NewAiProperties infrastructure,
+                                       PlatformJson json, AiProperties infrastructure,
                                        @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
         this.database = database;
         this.transactions = transactions;

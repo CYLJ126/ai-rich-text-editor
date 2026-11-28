@@ -1,24 +1,24 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.conversation.ConversationService;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.control.ChatConfigurationQueryService;
-import com.arte.ainew.application.entry.ChatCommandService;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.config.NewAiAdmissionConfiguration;
-import com.arte.ainew.config.NewAiExecutionConfiguration;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.infrastructure.control.ControlDefinitionChecks;
-import com.arte.ainew.pojo.budget.BudgetCommands;
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.control.CapabilityDescriptor;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.control.ControlConfiguration;
-import com.arte.ainew.pojo.control.ResolvedBinding;
-import com.arte.ainew.pojo.conversation.Conversation;
-import com.arte.ainew.pojo.entry.ChatCommands.Settings;
-import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ai.api.conversation.ConversationService;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.control.ChatConfigurationQueryService;
+import com.arte.ai.application.entry.ChatCommandService;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.config.AiAdmissionConfiguration;
+import com.arte.ai.config.AiExecutionConfiguration;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
+import com.arte.ai.pojo.budget.BudgetCommands;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.control.CapabilityDescriptor;
+import com.arte.ai.pojo.control.ConnectionDefinition;
+import com.arte.ai.pojo.control.ControlConfiguration;
+import com.arte.ai.pojo.control.ResolvedBinding;
+import com.arte.ai.pojo.conversation.Conversation;
+import com.arte.ai.pojo.entry.ChatCommands.Settings;
+import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
@@ -134,7 +134,7 @@ class DatabaseAiControlIntegrationTest {
 
     String[] seedProperties() {
         var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
-        var value = mapper.readValue(f.json.write(new NewAiProperties(true, "appDataSource", seed().releaseRef(), null, seed().limits())), Map.class);
+        var value = mapper.readValue(f.json.write(new AiProperties(true, "appDataSource", seed().releaseRef(), null, seed().limits())), Map.class);
         var values = new ArrayList<String>();
         flatten("arte.ai-new", value, values);
         return values.toArray(String[]::new);
@@ -155,7 +155,7 @@ class DatabaseAiControlIntegrationTest {
     ApplicationContextRunner context(DataSource source) {
         return PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner())
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformIdentityConfiguration.class,
-                        PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, DatabaseAiControlService.class, Stores.class, NewAiAdmissionConfiguration.class)
+                        PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, DatabaseAiControlService.class, Stores.class, AiAdmissionConfiguration.class)
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai-new.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> source)
@@ -164,8 +164,8 @@ class DatabaseAiControlIntegrationTest {
                 .withBean(ControlConfiguration.class, this::seed)
                 .withBean(RedissonClient.class, () -> mock(RedissonClient.class))
                 .withBean(ModelGateway.class, () -> new ModelGateway() {
-                    public List<com.arte.ainew.pojo.control.ModelRouteKey> routes() {
-                        return List.of(com.arte.ainew.pojo.control.ModelRouteKey.forConnection(seed().connections().getFirst(),
+                    public List<com.arte.ai.pojo.control.ModelRouteKey> routes() {
+                        return List.of(com.arte.ai.pojo.control.ModelRouteKey.forConnection(seed().connections().getFirst(),
                                 CapabilityDescriptor.Kind.GENERATION));
                     }
 
@@ -177,7 +177,7 @@ class DatabaseAiControlIntegrationTest {
                         return b.capability().features().contains(CapabilityDescriptor.Feature.TOOL_CALLS);
                     }
 
-                    public Flux<com.arte.ainew.pojo.generation.GenerationSignal> generate(com.arte.ainew.pojo.execution.GatewayCall<com.arte.ainew.pojo.generation.GenerationRequest> call) {
+                    public Flux<com.arte.ai.pojo.generation.GenerationSignal> generate(com.arte.ai.pojo.execution.GatewayCall<com.arte.ai.pojo.generation.GenerationRequest> call) {
                         return Flux.error(new AssertionError("Discovery must not invoke provider"));
                     }
                 });
@@ -191,7 +191,7 @@ class DatabaseAiControlIntegrationTest {
     void linkedConversationCreatesAndReplaysWithDatabaseAuthorization() {
         Scope scope = f.initialize().value().workspace().scope();
         f.jdbc.execute("CREATE TABLE test_chat_link (conversation_id VARCHAR(64) PRIMARY KEY)");
-        context().withUserConfiguration(NewAiExecutionConfiguration.class)
+        context().withUserConfiguration(AiExecutionConfiguration.class)
                 .withPropertyValues("arte.ai-new-chat-command.gate-enabled=true", "arte.ai-new-chat-command.send-enabled=true",
                         "arte.ai-new-execution.enabled=true").run(c -> {
                     assertNull(c.getStartupFailure());
@@ -250,8 +250,8 @@ class DatabaseAiControlIntegrationTest {
         context().run(c -> {
             assertNull(c.getStartupFailure());
             var db = c.getBean(DatabaseAiControlService.class);
-            var published = c.getBean(com.arte.ainew.spi.control.PublishedAiCatalog.class);
-            var definitions = c.getBean(com.arte.ainew.spi.control.BudgetDefinitionProvider.class);
+            var published = c.getBean(com.arte.ai.spi.control.PublishedAiCatalog.class);
+            var definitions = c.getBean(com.arte.ai.spi.control.BudgetDefinitionProvider.class);
             var rate = ref("rate", "text-price");
             // 文件中已有费率，但未发布时不能用文件种子补历史权威。
             assertThrows(com.arte.core.exception.platform.PlatformException.class, () -> published.historicalRate(rate).block(WAIT));
@@ -259,7 +259,7 @@ class DatabaseAiControlIntegrationTest {
             DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope);
             var ctx = execution(db, scope, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), null);
             assertTrue(published.read(ctx).block(WAIT).bindings().isEmpty());
-            var budget = definitions.available(ctx, com.arte.ainew.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT).getFirst();
+            var budget = definitions.available(ctx, com.arte.ai.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT).getFirst();
             assertEquals(new ExecutionOwner(scope.tenantId(), scope.workspaceId(), f.actor.principal().subjectId()), budget.owner());
             assertEquals(money("100"), budget.limit());
             assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
@@ -271,10 +271,10 @@ class DatabaseAiControlIntegrationTest {
                     old.connections(), rates, old.legacyGrants(), old.legacyBudgets(), old.defaults(), old.disabledConnections(), old.reviewedPlans()));
             f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
             assertThrows(org.springframework.security.access.AccessDeniedException.class,
-                    () -> definitions.available(ctx, com.arte.ainew.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT));
+                    () -> definitions.available(ctx, com.arte.ai.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT));
             assertEquals(money("1"), published.historicalRate(rate).block(WAIT).inputPerMillion());
             assertEquals(money("3"), published.historicalRate(v2).block(WAIT).inputPerMillion());
-            assertThrows(com.arte.ainew.application.support.AdmissionException.class,
+            assertThrows(com.arte.ai.application.support.AdmissionException.class,
                     () -> published.historicalRate(new DefinitionRef("rate", rate.id(), "v3")).block(WAIT));
         });
     }
@@ -288,54 +288,54 @@ class DatabaseAiControlIntegrationTest {
             DatabaseAiTestCatalog.publish(db, c, f.actor, meta("model-import"));
             DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope);
             var ctx = execution(db, scope, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), null);
-            var service = c.getBean(com.arte.ainew.spi.control.AiResourceEntitlementService.class);
+            var service = c.getBean(com.arte.ai.spi.control.AiResourceEntitlementService.class);
             assertTrue(service.discover(CapabilityDescriptor.Kind.GENERATION, 256, ctx).collectList().block(WAIT).isEmpty());
             assertThrows(RuntimeException.class, () -> service.resolve(ref("binding", "text"), ref("capability", "text"), ctx).block(WAIT));
             f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
             assertThrows(org.springframework.security.access.AccessDeniedException.class,
                     () -> service.resolve(ref("binding", "text"), ref("capability", "text"), ctx).block(WAIT));
             assertThrows(org.springframework.security.access.AccessDeniedException.class,
-                    () -> c.getBean(com.arte.ainew.api.control.BindingManager.class).resolve(ref("binding", "text"), ref("capability", "text"), ctx).block(WAIT));
+                    () -> c.getBean(com.arte.ai.api.control.BindingManager.class).resolve(ref("binding", "text"), ref("capability", "text"), ctx).block(WAIT));
         });
     }
 
     @Test
     void replacingEntitlementPortControlsDiscoveryAndActualChatAdmission() {
         var scope = f.initialize().value().workspace().scope();
-        var veto = new com.arte.ainew.spi.control.AiResourceEntitlementService() {
-            public Flux<com.arte.ainew.pojo.control.AiEntitlement> discover(CapabilityDescriptor.Kind kind, int limit, ExecutionContext ctx) {
+        var veto = new com.arte.ai.spi.control.AiResourceEntitlementService() {
+            public Flux<com.arte.ai.pojo.control.AiEntitlement> discover(CapabilityDescriptor.Kind kind, int limit, ExecutionContext ctx) {
                 return Flux.empty();
             }
 
-            public reactor.core.publisher.Mono<com.arte.ainew.pojo.control.AiEntitlement> resolve(DefinitionRef binding, DefinitionRef capability,
+            public reactor.core.publisher.Mono<com.arte.ai.pojo.control.AiEntitlement> resolve(DefinitionRef binding, DefinitionRef capability,
                                                                                                   com.arte.core.pojo.access.Action action, ExecutionContext ctx) {
                 return reactor.core.publisher.Mono.error(new org.springframework.security.access.AccessDeniedException("Injected model qualification denied"));
             }
         };
-        context().withBean(com.arte.ainew.spi.control.AiResourceEntitlementService.class, () -> veto).run(c -> {
+        context().withBean(com.arte.ai.spi.control.AiResourceEntitlementService.class, () -> veto).run(c -> {
             assertNull(c.getStartupFailure());
-            assertSame(veto, c.getBean(com.arte.ainew.spi.control.AiResourceEntitlementService.class));
+            assertSame(veto, c.getBean(com.arte.ai.spi.control.AiResourceEntitlementService.class));
             var db = c.getBean(DatabaseAiControlService.class);
             DatabaseAiTestCatalog.publish(db, c, f.actor, meta("custom-model-import"));
             DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope);
             var ctx = execution(db, scope, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), "custom-model-call");
-            var budget = c.getBean(com.arte.ainew.spi.control.BudgetDefinitionProvider.class)
-                    .available(ctx, com.arte.ainew.spi.control.BudgetDefinitionProvider.Operation.EXECUTE).block(WAIT).getFirst().budgetRef();
+            var budget = c.getBean(com.arte.ai.spi.control.BudgetDefinitionProvider.class)
+                    .available(ctx, com.arte.ai.spi.control.BudgetDefinitionProvider.Operation.EXECUTE).block(WAIT).getFirst().budgetRef();
             var submissionContext = new ExecutionContext(ctx.executionId(), ctx.traceId(), ctx.authorization(), ctx.deadline(),
                     ctx.parentExecutionId(), budget, ctx.releaseRef(), ctx.idempotencyKey());
             assertTrue(c.getBean(ChatConfigurationQueryService.class).discover(submissionContext).block(WAIT).options().isEmpty());
             var conversation = c.getBean(ConversationService.class).create("Denied model", null, List.of(),
                     execution(db, scope, Set.of(AdmissionAuthorization.CONVERSATION), "create-custom-model-conversation")).block(WAIT);
-            var message = new com.arte.ainew.pojo.generation.ChatMessage("model-message", com.arte.ainew.pojo.generation.ChatMessage.Role.USER,
-                    List.of(new com.arte.ainew.pojo.generation.ChatMessage.Text("hello")), List.of(), null);
-            var input = new com.arte.ainew.pojo.context.ContextRequest(List.of(message), null, List.of(), List.of(), null,
-                    new com.arte.ainew.pojo.context.ContextBudget(65536, 60000, 512, 0));
-            var request = new com.arte.ainew.pojo.entry.EntryRequests.Chat(conversation.conversationId(), 0, null, null, input,
+            var message = new com.arte.ai.pojo.generation.ChatMessage("model-message", com.arte.ai.pojo.generation.ChatMessage.Role.USER,
+                    List.of(new com.arte.ai.pojo.generation.ChatMessage.Text("hello")), List.of(), null);
+            var input = new com.arte.ai.pojo.context.ContextRequest(List.of(message), null, List.of(), List.of(), null,
+                    new com.arte.ai.pojo.context.ContextBudget(65536, 60000, 512, 0));
+            var request = new com.arte.ai.pojo.entry.EntryRequests.Chat(conversation.conversationId(), 0, null, null, input,
                     ref("capability", "text"), ref("binding", "text"),
-                    new com.arte.ainew.pojo.generation.GenerationOptions(512, null, null, List.of()),
-                    new com.arte.ainew.pojo.execution.ExecutionOptions(submissionContext.deadline(), 1, 1000000, 0, 0, Duration.ofSeconds(120)));
+                    new com.arte.ai.pojo.generation.GenerationOptions(512, null, null, List.of()),
+                    new com.arte.ai.pojo.execution.ExecutionOptions(submissionContext.deadline(), 1, 1000000, 0, 0, Duration.ofSeconds(120)));
             assertThrows(org.springframework.security.access.AccessDeniedException.class,
-                    () -> c.getBean(com.arte.ainew.api.entry.ChatService.class).submit(request, submissionContext).block(WAIT));
+                    () -> c.getBean(com.arte.ai.api.entry.ChatService.class).submit(request, submissionContext).block(WAIT));
             assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
             assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_turn", Integer.class));
         });
@@ -351,7 +351,7 @@ class DatabaseAiControlIntegrationTest {
             DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope);
             var ctx = execution(db, scope, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), "raw-call");
             assertTrue(c.getBean(ChatConfigurationQueryService.class).discover(ctx).block(WAIT).options().isEmpty());
-            assertThrows(RuntimeException.class, () -> c.getBean(com.arte.ainew.spi.control.AiResourceEntitlementService.class)
+            assertThrows(RuntimeException.class, () -> c.getBean(com.arte.ai.spi.control.AiResourceEntitlementService.class)
                     .resolve(ref("binding", "text"), ref("capability", "text"), ctx).block(WAIT));
             assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
         });
@@ -385,16 +385,16 @@ class DatabaseAiControlIntegrationTest {
             assertTrue(discovery.discover(current).block(WAIT).options().isEmpty());
             var preset = new AiControlData.Preset(true, List.of(modelV2.definition()), old.defaults().budgets());
             assertThrows(RuntimeException.class, () -> c.getBean(com.arte.app.platform.ai.WorkspaceAiGovernanceService.class).update(f.actor, meta("unapproved-v2"), scope,
-                    workspace.workspaceVersion(), workspace.configuration().version(), true, List.of(new com.arte.ainew.pojo.model.ModelSelection("fake-resource", modelV2.definition()))));
+                    workspace.workspaceVersion(), workspace.configuration().version(), true, List.of(new com.arte.ai.pojo.model.ModelSelection("fake-resource", modelV2.definition()))));
             var approved = new AiControlData.Preset(true, List.of(modelV1.definition(), modelV2.definition()), old.defaults().budgets());
             db.publish(f.actor, meta("approve-v2"), 2, new AiControlData.Catalog(upgraded.capabilities(), upgraded.bindings(), old.connections(), old.rates(),
                     old.legacyGrants(), old.legacyBudgets(), approved, old.disabledConnections(), old.reviewedPlans()));
             assertEquals(workspace.configuration(), db.get(f.actor, scope).configuration());
             assertThrows(RuntimeException.class, () -> c.getBean(com.arte.app.platform.ai.WorkspaceAiGovernanceService.class).update(f.actor, meta("select-v2"), scope,
-                    workspace.workspaceVersion(), workspace.configuration().version(), true, List.of(new com.arte.ainew.pojo.model.ModelSelection("fake-resource", modelV2.definition()))));
+                    workspace.workspaceVersion(), workspace.configuration().version(), true, List.of(new com.arte.ai.pojo.model.ModelSelection("fake-resource", modelV2.definition()))));
             current = execution(db, scope, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), null);
             var selectedContext = current;
-            var entitlements = c.getBean(com.arte.ainew.spi.control.AiResourceEntitlementService.class);
+            var entitlements = c.getBean(com.arte.ai.spi.control.AiResourceEntitlementService.class);
             assertTrue(entitlements.discover(CapabilityDescriptor.Kind.GENERATION, 256, selectedContext).collectList().block(WAIT).isEmpty());
             assertThrows(RuntimeException.class, () -> entitlements.resolve(modelV2.definition(), v2.definition(), selectedContext).block(WAIT));
             assertThrows(RuntimeException.class, () -> entitlements.resolve(modelV1.definition(), v1.definition(), selectedContext).block(WAIT));
@@ -482,10 +482,10 @@ class DatabaseAiControlIntegrationTest {
             var secondContext = execution(db, second, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), null);
             assertTrue(discoveries.discover(firstContext).block(WAIT).options().isEmpty());
             assertTrue(discoveries.discover(secondContext).block(WAIT).options().isEmpty());
-            var first = c.getBean(com.arte.ainew.spi.control.BudgetDefinitionProvider.class).available(firstContext, com.arte.ainew.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT).getFirst();
-            var next = c.getBean(com.arte.ainew.spi.control.BudgetDefinitionProvider.class).available(secondContext, com.arte.ainew.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT).getFirst();
+            var first = c.getBean(com.arte.ai.spi.control.BudgetDefinitionProvider.class).available(firstContext, com.arte.ai.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT).getFirst();
+            var next = c.getBean(com.arte.ai.spi.control.BudgetDefinitionProvider.class).available(secondContext, com.arte.ai.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT).getFirst();
             assertNotEquals(first.budgetRef(), next.budgetRef());
-            var accounts = c.getBean(com.arte.ainew.application.control.BudgetAccountQueryService.class);
+            var accounts = c.getBean(com.arte.ai.application.control.BudgetAccountQueryService.class);
             assertEquals(money("100"), accounts.account(first.budgetRef(), firstContext).block(WAIT).limit());
             assertEquals(money("100"), accounts.account(next.budgetRef(), secondContext).block(WAIT).limit());
             var conversations = c.getBean(ConversationService.class);
@@ -543,8 +543,8 @@ class DatabaseAiControlIntegrationTest {
             var conversation = c.getBean(ConversationService.class).create("Read snapshot", null, List.of(),
                     execution(db, scope, Set.of(AdmissionAuthorization.CONVERSATION), "read-conversation")).block(WAIT);
             var source = org.mockito.Mockito.spy(db);
-            var http = new com.arte.ainew.web.NewAiHttpContext(new com.arte.ainew.context.ExecutionContextFactory(source, Clock.systemUTC()), c.getBean(NewAiProperties.class));
-            var target = new com.arte.ainew.web.request.ConversationRequests.Scope(scope.tenantId(), scope.workspaceId());
+            var http = new com.arte.ai.web.AiHttpContext(new com.arte.ai.context.ExecutionContextFactory(source, Clock.systemUTC()), c.getBean(AiProperties.class));
+            var target = new com.arte.ai.web.request.ConversationRequests.Scope(scope.tenantId(), scope.workspaceId());
             org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
                     org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of()));
             try {
@@ -560,11 +560,11 @@ class DatabaseAiControlIntegrationTest {
                 assertTrue(options.isEmpty());
                 int discoveryQueries = recorded.sql.size();
                 assertTrue(discoveryQueries <= 20, recorded.sql.toString());
-                String budgetRef = c.getBean(com.arte.ainew.spi.control.BudgetDefinitionProvider.class)
-                        .available(execution(db, scope, Set.of(AdmissionAuthorization.READ), null), com.arte.ainew.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT).getFirst().budgetRef();
+                String budgetRef = c.getBean(com.arte.ai.spi.control.BudgetDefinitionProvider.class)
+                        .available(execution(db, scope, Set.of(AdmissionAuthorization.READ), null), com.arte.ai.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT).getFirst().budgetRef();
                 recorded.sql.clear();
                 http.read(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), target, Set.of(AdmissionAuthorization.READ), WAIT, true,
-                        ctx -> c.getBean(com.arte.ainew.application.control.BudgetAccountQueryService.class).account(budgetRef, ctx)).block(WAIT);
+                        ctx -> c.getBean(com.arte.ai.application.control.BudgetAccountQueryService.class).account(budgetRef, ctx)).block(WAIT);
                 recorded.assertNoLocks();
                 org.mockito.Mockito.verify(source).readSnapshot("alice", scope.tenantId(), scope.workspaceId(), Set.of(AdmissionAuthorization.READ), true);
                 assertEquals(1, recorded.sql.stream().filter(q -> q.contains("FROM arte_ai_budget_definition")).count());
@@ -600,14 +600,14 @@ class DatabaseAiControlIntegrationTest {
             var mapper = org.mockito.Mockito.spy(c.getBean(com.arte.app.platform.persistence.mapper.PlatformAiControlMapper.class));
             org.springframework.test.util.ReflectionTestUtils.setField(db, "mapper", mapper);
             var source = org.mockito.Mockito.spy(db);
-            var scheduler = c.getBean("newAiPersistenceScheduler", reactor.core.scheduler.Scheduler.class);
+            var scheduler = c.getBean("aiPersistenceScheduler", reactor.core.scheduler.Scheduler.class);
             var authorization = new AdmissionAuthorization(source, Clock.systemUTC(), source, scheduler, null);
-            var reads = new com.arte.ainew.infrastructure.control.SourceControlReadAdapter(source, scheduler, authorization);
-            var entitlements = new com.arte.ainew.infrastructure.control.SourceAiResourceEntitlementService(source, scheduler, authorization);
-            var policies = new com.arte.ainew.infrastructure.control.ConfigurationExecutionPolicyProvider(
-                    new com.arte.ainew.infrastructure.control.ControlConfigurationReader(source, scheduler), seed().limits());
-            var catalog = new com.arte.ainew.application.control.ModelControlService(reads, entitlements, reads, policies,
-                    com.arte.ainew.infrastructure.control.ExecutionPolicies.from(seed().limits()), Clock.systemUTC());
+            var reads = new com.arte.ai.infrastructure.control.SourceControlReadAdapter(source, scheduler, authorization);
+            var entitlements = new com.arte.ai.infrastructure.control.SourceAiResourceEntitlementService(source, scheduler, authorization);
+            var policies = new com.arte.ai.infrastructure.control.ConfigurationExecutionPolicyProvider(
+                    new com.arte.ai.infrastructure.control.ControlConfigurationReader(source, scheduler), seed().limits());
+            var catalog = new com.arte.ai.application.control.ModelControlService(reads, entitlements, reads, policies,
+                    com.arte.ai.infrastructure.control.ExecutionPolicies.from(seed().limits()), Clock.systemUTC());
             assertThrows(RuntimeException.class, () -> catalog.resolve(ref("binding", "text"), ref("capability", "text"), execution).block(WAIT));
             org.mockito.Mockito.verify(source).configuration(execution);
             org.mockito.Mockito.verify(source, org.mockito.Mockito.never()).grant(org.mockito.ArgumentMatchers.any());
@@ -628,7 +628,7 @@ class DatabaseAiControlIntegrationTest {
             DatabaseAiTestCatalog.publish(db, c, f.actor, meta("raw-import"));
             DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope);
             var ctx = execution(db, scope, Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ), "raw-submit");
-            assertThrows(RuntimeException.class, () -> c.getBean(com.arte.ainew.api.control.BindingManager.class)
+            assertThrows(RuntimeException.class, () -> c.getBean(com.arte.ai.api.control.BindingManager.class)
                     .resolve(ref("binding", "text"), ref("capability", "text"), ctx).block(WAIT));
             assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
             assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_turn", Integer.class));
@@ -637,13 +637,13 @@ class DatabaseAiControlIntegrationTest {
     }
 
     private void verifyDispatchPreparation(org.springframework.context.ApplicationContext c, SqlRecorder recorded) {
-        var executions = c.getBean(com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence.class);
-        var payloads = c.getBean(com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence.class);
-        var bindings = c.getBean(com.arte.ainew.api.control.BindingManager.class);
-        var capabilities = c.getBean(com.arte.ainew.api.control.CapabilityCatalog.class);
-        var connections = c.getBean(com.arte.ainew.api.control.ConnectionManager.class);
-        var settings = new com.arte.ainew.config.NewAiExecutionProperties(true, false, 1, null, null, null, null);
-        var message = executions.claim(com.arte.ainew.pojo.execution.OutboxMessage.Kind.DISPATCH, "preparation-worker",
+        var executions = c.getBean(com.arte.ai.persistence.mybatis.MybatisExecutionPersistence.class);
+        var payloads = c.getBean(com.arte.ai.persistence.mybatis.MybatisPayloadPersistence.class);
+        var bindings = c.getBean(com.arte.ai.api.control.BindingManager.class);
+        var capabilities = c.getBean(com.arte.ai.api.control.CapabilityCatalog.class);
+        var connections = c.getBean(com.arte.ai.api.control.ConnectionManager.class);
+        var settings = new com.arte.ai.config.AiExecutionProperties(true, false, 1, null, null, null, null);
+        var message = executions.claim(com.arte.ai.pojo.execution.OutboxMessage.Kind.DISPATCH, "preparation-worker",
                 settings.outboxLease(), 1).block(WAIT).getFirst();
         var invocation = executions.find(message.owner(), message.invocationId()).block(WAIT);
         var beforeText = new java.util.concurrent.atomic.AtomicInteger();
@@ -654,15 +654,15 @@ class DatabaseAiControlIntegrationTest {
                 return true;
             }
 
-            public Flux<com.arte.ainew.pojo.generation.GenerationSignal> generate(
-                    com.arte.ainew.pojo.execution.GatewayCall<com.arte.ainew.pojo.generation.GenerationRequest> call) {
+            public Flux<com.arte.ai.pojo.generation.GenerationSignal> generate(
+                    com.arte.ai.pojo.execution.GatewayCall<com.arte.ai.pojo.generation.GenerationRequest> call) {
                 calls.incrementAndGet();
-                var usage = new com.arte.ainew.pojo.execution.Usage(com.arte.ainew.pojo.execution.Usage.Basis.PROVIDER_REPORTED, 1L, 1L, 2L);
-                var output = new com.arte.ainew.pojo.generation.ChatMessage("reply", com.arte.ainew.pojo.generation.ChatMessage.Role.ASSISTANT,
-                        List.of(new com.arte.ainew.pojo.generation.ChatMessage.Text("ok")), List.of(), null);
-                var result = new com.arte.ainew.pojo.generation.ModelResult("result",
-                        new com.arte.ainew.pojo.generation.ModelResult.ModelIdentity("deepseek", "deepseek-chat", null),
-                        List.of(output), com.arte.ainew.pojo.generation.ModelResult.FinishReason.STOP, true, null, usage, List.of());
+                var usage = new com.arte.ai.pojo.execution.Usage(com.arte.ai.pojo.execution.Usage.Basis.PROVIDER_REPORTED, 1L, 1L, 2L);
+                var output = new com.arte.ai.pojo.generation.ChatMessage("reply", com.arte.ai.pojo.generation.ChatMessage.Role.ASSISTANT,
+                        List.of(new com.arte.ai.pojo.generation.ChatMessage.Text("ok")), List.of(), null);
+                var result = new com.arte.ai.pojo.generation.ModelResult("result",
+                        new com.arte.ai.pojo.generation.ModelResult.ModelIdentity("deepseek", "deepseek-chat", null),
+                        List.of(output), com.arte.ai.pojo.generation.ModelResult.FinishReason.STOP, true, null, usage, List.of());
                 // Gateway/acquire preparation reuses the dispatch snapshot; only final send reloads it.
                 return capabilities.validate(call.request()).then(bindings.resolve(call.request().binding(), call.request().capability(), call.runtime().execution()))
                         .then(connections.resolve(call.binding().connection(), call.runtime().execution()))
@@ -672,19 +672,19 @@ class DatabaseAiControlIntegrationTest {
                             beforeText.set(recorded.sql.size());
                             commitsBeforeText.set(recorded.commits.get());
                         })
-                        .thenMany(Flux.just(new com.arte.ainew.pojo.generation.GenerationSignal.Delta(
-                                        new com.arte.ainew.pojo.generation.GenerationEvent.TextDelta("ok")),
-                                new com.arte.ainew.pojo.generation.GenerationSignal.Result(result)));
+                        .thenMany(Flux.just(new com.arte.ai.pojo.generation.GenerationSignal.Delta(
+                                        new com.arte.ai.pojo.generation.GenerationEvent.TextDelta("ok")),
+                                new com.arte.ai.pojo.generation.GenerationSignal.Result(result)));
             }
         };
-        var dispatcher = new com.arte.ainew.application.execution.GenerationDispatcher(c.getBean(AdmissionAuthorization.class), capabilities, bindings,
-                c.getBean(com.arte.ainew.spi.control.PublishedAiCatalog.class), c.getBean(com.arte.ainew.spi.control.AiExecutionPolicyProvider.class),
-                c.getBean(com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard.class), executions, executions, executions, payloads, payloads, executions, gateway, c.getBean(NewAiProperties.class), settings, Clock.systemUTC(), null);
+        var dispatcher = new com.arte.ai.application.execution.GenerationDispatcher(c.getBean(AdmissionAuthorization.class), capabilities, bindings,
+                c.getBean(com.arte.ai.spi.control.PublishedAiCatalog.class), c.getBean(com.arte.ai.spi.control.AiExecutionPolicyProvider.class),
+                c.getBean(com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard.class), executions, executions, executions, payloads, payloads, executions, gateway, c.getBean(AiProperties.class), settings, Clock.systemUTC(), null);
         recorded.sql.clear();
         recorded.commits.set(0);
-        dispatcher.dispatch(message, com.arte.ainew.context.ExecutionRuntimeContext.start(invocation.request().context())).block(WAIT);
+        dispatcher.dispatch(message, com.arte.ai.context.ExecutionRuntimeContext.start(invocation.request().context())).block(WAIT);
         assertEquals(1, calls.get());
-        assertEquals(com.arte.ainew.pojo.execution.Invocation.State.SUCCEEDED,
+        assertEquals(com.arte.ai.pojo.execution.Invocation.State.SUCCEEDED,
                 executions.find(message.owner(), message.invocationId()).block(WAIT).state());
         // 预检、原子派发写事务、实际发送分别复核；同一次事务内的模型／预算／政策共享当前配置。
         assertTrue(beforeText.get() <= 140, "dispatch preparation SQL=" + beforeText.get());
@@ -737,31 +737,31 @@ class DatabaseAiControlIntegrationTest {
             DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope);
             var conversation = c.getBean(ConversationService.class).create("Revocation", null, List.of(),
                     execution(db, scope, Set.of(AdmissionAuthorization.CONVERSATION), "revoke-conversation")).block(WAIT);
-            String budgetRef = c.getBean(com.arte.ainew.spi.control.BudgetDefinitionProvider.class).available(
-                    execution(db, scope, Set.of(AdmissionAuthorization.READ), null), com.arte.ainew.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT).getFirst().budgetRef();
-            var properties = c.getBean(NewAiProperties.class);
-            var http = new com.arte.ainew.web.NewAiHttpContext(c.getBean(com.arte.ainew.context.ExecutionContextFactory.class), properties);
+            String budgetRef = c.getBean(com.arte.ai.spi.control.BudgetDefinitionProvider.class).available(
+                    execution(db, scope, Set.of(AdmissionAuthorization.READ), null), com.arte.ai.spi.control.BudgetDefinitionProvider.Operation.READ).block(WAIT).getFirst().budgetRef();
+            var properties = c.getBean(AiProperties.class);
+            var http = new com.arte.ai.web.AiHttpContext(c.getBean(com.arte.ai.context.ExecutionContextFactory.class), properties);
             org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
                     org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of()));
             try {
-                assertThrows(com.arte.ainew.application.support.AdmissionException.class, () -> http.prepare(
+                assertThrows(com.arte.ai.application.support.AdmissionException.class, () -> http.prepare(
                         org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(),
-                        new com.arte.ainew.web.request.ConversationRequests.Scope(scope.tenantId(), scope.workspaceId()),
+                        new com.arte.ai.web.request.ConversationRequests.Scope(scope.tenantId(), scope.workspaceId()),
                         Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ),
                         WAIT, budgetRef, "revoked-chat", ctx -> {
                             // Revoke after the entry snapshot was acquired, while internal assembly reuses it.
                             f.jdbc.update("UPDATE arte_platform_workspace_member SET state=1,version=version+1 WHERE workspace_id=?", scope.workspaceId());
-                            var message = new com.arte.ainew.pojo.generation.ChatMessage("user-message",
-                                    com.arte.ainew.pojo.generation.ChatMessage.Role.USER,
-                                    List.of(new com.arte.ainew.pojo.generation.ChatMessage.Text("test")), List.of(), null);
-                            var selection = new com.arte.ainew.pojo.context.ContextRequest(List.of(message), null, List.of(), List.of(), null,
-                                    new com.arte.ainew.pojo.context.ContextBudget(65536, 32768, 512, 0));
-                            var request = new com.arte.ainew.pojo.entry.EntryRequests.Chat(conversation.conversationId(), 0, null, null,
+                            var message = new com.arte.ai.pojo.generation.ChatMessage("user-message",
+                                    com.arte.ai.pojo.generation.ChatMessage.Role.USER,
+                                    List.of(new com.arte.ai.pojo.generation.ChatMessage.Text("test")), List.of(), null);
+                            var selection = new com.arte.ai.pojo.context.ContextRequest(List.of(message), null, List.of(), List.of(), null,
+                                    new com.arte.ai.pojo.context.ContextBudget(65536, 32768, 512, 0));
+                            var request = new com.arte.ai.pojo.entry.EntryRequests.Chat(conversation.conversationId(), 0, null, null,
                                     selection, ref("capability", "text"), ref("binding", "text"),
-                                    new com.arte.ainew.pojo.generation.GenerationOptions(512, null, null, List.of()),
-                                    new com.arte.ainew.pojo.execution.ExecutionOptions(ctx.deadline(), 1,
+                                    new com.arte.ai.pojo.generation.GenerationOptions(512, null, null, List.of()),
+                                    new com.arte.ai.pojo.execution.ExecutionOptions(ctx.deadline(), 1,
                                             properties.limits().maxOutputBytes(), 0, 0, WAIT));
-                            return c.getBean(com.arte.ainew.api.entry.ChatService.class).submit(request, ctx);
+                            return c.getBean(com.arte.ai.api.entry.ChatService.class).submit(request, ctx);
                         }).block(WAIT));
                 assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_invocation", Integer.class));
                 assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_turn", Integer.class));
@@ -779,7 +779,7 @@ class DatabaseAiControlIntegrationTest {
             DatabaseAiTestCatalog.publish(db, c, f.actor, meta("import"));
             AiControlData.WorkspaceView initial = DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope);
             com.arte.app.platform.ai.WorkspaceAiGovernanceService governance = c.getBean(com.arte.app.platform.ai.WorkspaceAiGovernanceService.class);
-            com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec codec = new com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec();
+            com.arte.ai.persistence.codec.JacksonExecutionRecordCodec codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
             BudgetCommands.Account account = codec.decode(f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class), BudgetCommands.Account.class);
             f.jdbc.update("UPDATE arte_ai_account SET workspace_snapshot=?", codec.encode(new BudgetCommands.Account(account.budgetRef(), account.owner(), account.limit(), money("3"), money("7"), account.rateVersion(), 2)));
             f.jdbc.execute("CREATE TABLE IF NOT EXISTS arte_rbac_relation(source VARCHAR(256),binding_type VARCHAR(96),target VARCHAR(256))");
@@ -966,15 +966,15 @@ class DatabaseAiControlIntegrationTest {
         }
         context().withUserConfiguration(com.arte.app.platform.ai.PlatformBudgetReconciliationConfiguration.class).run(c -> {
             assertNull(c.getStartupFailure());
-            assertNotNull(c.getBean(com.arte.ainew.spi.auth.BudgetReconciliationAccess.class));
+            assertNotNull(c.getBean(com.arte.ai.spi.auth.BudgetReconciliationAccess.class));
             var db = c.getBean(DatabaseAiControlService.class);
             DatabaseAiTestCatalog.publish(db, c, f.actor, meta("catalog-for-accounts"));
             DatabaseAiTestCatalog.prepareWithAccounts(c, f.actor, scope);
             var actor = execution(db, scope, Set.of(AdmissionAuthorization.READ), null);
             var budgetRef = db.grant(actor).budgetRefs().iterator().next();
-            var view = c.getBean(com.arte.ainew.application.control.BudgetAccountQueryService.class).view(budgetRef, actor).block(WAIT);
+            var view = c.getBean(com.arte.ai.application.control.BudgetAccountQueryService.class).view(budgetRef, actor).block(WAIT);
             assertEquals("UNASSIGNED", view.handling().status());
-            var ref = com.arte.ainew.application.control.BudgetAccountQueryService.accountRef(view.account());
+            var ref = com.arte.ai.application.control.BudgetAccountQueryService.accountRef(view.account());
             var grants = c.getBean(com.arte.core.spi.access.ResourceGrantStore.class);
             assertTrue(grants.findAccess(ref).isPresent());
             assertEquals(0, grants.findGrants(ref, new com.arte.core.pojo.platform.PageQuery(1, 100)).total());

@@ -42,7 +42,7 @@ arte.observability.ai-http.enabled=true
 # 输出阶段耗时 / SQL / 剩余期限和生命周期点：AI_TOOL_STAGE、AI_TOOL_POINT。
 logging.level.com.arte.core.diagnostics.OperationObservation=INFO
 # 输出新 AI 请求汇总：AI_HTTP_METRICS。
-logging.level.com.arte.app.diagnostics.NewAiHttpObservationFilter=INFO
+logging.level.com.arte.app.diagnostics.AiHttpObservationFilter=INFO
 # 关闭基础设施开关不会屏蔽所有阶段日志；停用上述日志需将对应级别调为 WARN 或 OFF。
 # 修改后需重新生成 Maven 资源并重启后端。
 # ======================== 文章相关配置 ========================
@@ -125,7 +125,7 @@ arte.article.attachments.qiniu.domain=
 # 已有政策通过受权的治理操作修改。
 
 # ======================== 新版 AI 数据库模式配置 ========================
-# Maven 将本段过滤到 classpath:ainew/config/application.properties，由应用的 spring.config.import 导入。
+# Maven 将本段过滤到 classpath:ai/config/application.properties，由应用的 spring.config.import 导入。
 # 修改部署配置后重新构建运行资源。
 # 1. 启动前在 appDataSource 所用 MySQL 库安装新 AI 执行、控制面和模型表。
 #    依赖和安装顺序见 ../arte-app/docs/MODEL_CONFIGURATION_M5.md 的「新装和部署边界」。

@@ -1,25 +1,25 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.tool.binding.ToolBindingConstraints;
-import com.arte.ainew.application.tool.binding.ToolBindingPlanner;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.pojo.tool.ToolBindingDefinition;
-import com.arte.ainew.pojo.tool.ToolBindingResolution;
-import com.arte.ainew.pojo.tool.ToolBindingResult;
-import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
-import com.arte.ainew.pojo.tool.ToolRelease;
-import com.arte.ainew.pojo.tool.ActiveToolBinding;
-import com.arte.ainew.pojo.tool.ToolBindingRevision;
-import com.arte.ainew.pojo.tool.ToolBindingSettings;
-import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.serialization.ToolBindingDigests;
-import com.arte.ainew.serialization.ToolCatalogDigests;
-import com.arte.ainew.serialization.ToolReleaseDigests;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ToolBindingCurrentReader;
-import com.arte.ainew.spi.persistence.ToolCatalogStore;
+import com.arte.ai.application.tool.binding.ToolBindingConstraints;
+import com.arte.ai.application.tool.binding.ToolBindingPlanner;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.pojo.tool.ToolBindingDefinition;
+import com.arte.ai.pojo.tool.ToolBindingResolution;
+import com.arte.ai.pojo.tool.ToolBindingResult;
+import com.arte.ai.pojo.tool.ToolExecutionPolicy;
+import com.arte.ai.pojo.tool.ToolRelease;
+import com.arte.ai.pojo.tool.ActiveToolBinding;
+import com.arte.ai.pojo.tool.ToolBindingRevision;
+import com.arte.ai.pojo.tool.ToolBindingSettings;
+import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.serialization.ToolBindingDigests;
+import com.arte.ai.serialization.ToolCatalogDigests;
+import com.arte.ai.serialization.ToolReleaseDigests;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ToolBindingCurrentReader;
+import com.arte.ai.spi.persistence.ToolCatalogStore;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -42,8 +42,8 @@ import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-import static com.arte.ainew.pojo.tool.ToolBindingResult.Rejection.*;
-import static com.arte.ainew.serialization.CanonicalJson.key;
+import static com.arte.ai.pojo.tool.ToolBindingResult.Rejection.*;
+import static com.arte.ai.serialization.CanonicalJson.key;
 
 /**
  * 在 R2DBC 调用事务锁定原绑定和发布身份，复核固定方案的当前可用性。
@@ -70,8 +70,8 @@ public final class R2dbcToolBindingCurrentReader implements ToolBindingCurrentRe
 
     public R2dbcToolBindingCurrentReader(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                          R2dbcToolCatalogStore catalog, R2dbcToolReleaseStore releases,
-                                         @Qualifier("newAiClock") Clock clock, NewAiProperties properties,
-                                         @Qualifier("newAiToolDiscoveryScheduler") Scheduler metadataScheduler) {
+                                         @Qualifier("aiClock") Clock clock, AiProperties properties,
+                                         @Qualifier("aiToolDiscoveryScheduler") Scheduler metadataScheduler) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;

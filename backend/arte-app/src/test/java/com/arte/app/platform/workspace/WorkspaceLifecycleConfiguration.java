@@ -1,7 +1,7 @@
 package com.arte.app.platform.workspace;
 
-import com.arte.ainew.application.workspace.JdbcWorkspaceRetentionInspector;
-import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
+import com.arte.ai.application.workspace.JdbcWorkspaceRetentionInspector;
+import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.app.platform.persistence.JdbcWorkspaceClosureStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.core.api.platform.CommandReceiptQueryService;

@@ -1,6 +1,6 @@
 package com.arte.article.configuration;
 
-import com.arte.ainew.context.ExecutionContextFactory;
+import com.arte.ai.context.ExecutionContextFactory;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiExecutionContext;
 import com.arte.article.application.ArticleDocumentCodec;

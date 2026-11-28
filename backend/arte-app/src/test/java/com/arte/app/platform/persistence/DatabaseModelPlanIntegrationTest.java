@@ -303,13 +303,13 @@ class DatabaseModelPlanIntegrationTest {
             ReviewedModelSettings tools = new ReviewedModelSettings("brand-new", settings("1").connection(),
                     "never-seeded-model", 65536, "CNY", "1", "2", true, true);
             CatalogView approved = service.publishModelPlan(f.f.f.actor, f.f.meta("tools"), 1, tools).value();
-            assertTrue(approved.catalog().reviewedPlans().getFirst().features().contains(com.arte.ainew.pojo.control.CapabilityDescriptor.Feature.TOOL_CALLS));
+            assertTrue(approved.catalog().reviewedPlans().getFirst().features().contains(com.arte.ai.pojo.control.CapabilityDescriptor.Feature.TOOL_CALLS));
             assertTrue(AiModelPlanPayload.View.from(approved).plans().getFirst().toolCalls());
-            com.arte.ainew.spi.gateway.ModelGateway unsupported = org.mockito.Mockito.mock(
-                    com.arte.ainew.spi.gateway.ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+            com.arte.ai.spi.gateway.ModelGateway unsupported = org.mockito.Mockito.mock(
+                    com.arte.ai.spi.gateway.ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
             org.mockito.Mockito.when(unsupported.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
             org.springframework.beans.factory.support.StaticListableBeanFactory factory = new org.springframework.beans.factory.support.StaticListableBeanFactory(Map.of("gateway", unsupported));
-            ReflectionTestUtils.setField(service, "modelGateways", factory.getBeanProvider(com.arte.ainew.spi.gateway.ModelGateway.class));
+            ReflectionTestUtils.setField(service, "modelGateways", factory.getBeanProvider(com.arte.ai.spi.gateway.ModelGateway.class));
             assertThrows(IllegalArgumentException.class, () -> service.publishModelPlan(f.f.f.actor, f.f.meta("unsupported-tools"), 2, tools));
             assertEquals(2, service.catalog().version());
             assertEquals(1, service.catalog().catalog().reviewedPlans().size());
@@ -320,15 +320,15 @@ class DatabaseModelPlanIntegrationTest {
     void providerMustSupportReviewedThinkingAndThePublishedPlanPreservesIt() {
         f.context().run(c -> {
             var service = prepare(c);
-            var provider = new com.arte.ainew.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter(
-                    com.arte.ainew.infrastructure.http.GenerationJson.mapper(65536));
-            var gateway = org.mockito.Mockito.mock(com.arte.ainew.spi.gateway.ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+            var provider = new com.arte.ai.infrastructure.provider.deepseek.DeepSeekGenerationProviderAdapter(
+                    com.arte.ai.infrastructure.http.GenerationJson.mapper(65536));
+            var gateway = org.mockito.Mockito.mock(com.arte.ai.spi.gateway.ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
             org.mockito.Mockito.when(gateway.supportsTextChat(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-                    .thenAnswer(call -> provider.supports(((com.arte.ainew.pojo.control.ResolvedBinding) call.getArgument(0)).capability()));
+                    .thenAnswer(call -> provider.supports(((com.arte.ai.pojo.control.ResolvedBinding) call.getArgument(0)).capability()));
             org.mockito.Mockito.when(gateway.thinking(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                     .thenAnswer(call -> provider.thinking(call.getArgument(0)));
             var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory(Map.of("gateway", gateway));
-            ReflectionTestUtils.setField(service, "modelGateways", beans.getBeanProvider(com.arte.ainew.spi.gateway.ModelGateway.class));
+            ReflectionTestUtils.setField(service, "modelGateways", beans.getBeanProvider(com.arte.ai.spi.gateway.ModelGateway.class));
             var connection = settings("1").connection();
             var unsupported = new ReviewedModelSettings("thinking", connection,
                     "never-seeded-model", 65536, "CNY", "1", "2", true, false, true);
@@ -347,7 +347,7 @@ class DatabaseModelPlanIntegrationTest {
             DatabaseAiControlService service = prepare(c);
             CatalogView plan = service.publishModelPlan(f.f.f.actor, f.f.meta("plan"), 1, settings("1")).value();
             com.arte.app.platform.ai.AiControlData.BudgetPreset cap = new com.arte.app.platform.ai.AiControlData.BudgetPreset(
-                    plan.catalog().reviewedPlans().getFirst().rate(), new com.arte.ainew.pojo.budget.Money(new java.math.BigDecimal("100"), java.util.Currency.getInstance("CNY")));
+                    plan.catalog().reviewedPlans().getFirst().rate(), new com.arte.ai.pojo.budget.Money(new java.math.BigDecimal("100"), java.util.Currency.getInstance("CNY")));
             long accounts = f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Long.class);
             long spaces = f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_workspace_configuration", Long.class);
             com.arte.core.pojo.platform.CommandReceipt<CatalogView> updated = service.updateDefaultAiPolicy(f.f.f.actor, f.f.meta("policy"), 2, true, List.of(cap));
@@ -357,10 +357,10 @@ class DatabaseModelPlanIntegrationTest {
             assertTrue(updated.value().catalog().defaults().bindings().isEmpty());
             assertThrows(IllegalArgumentException.class, () -> service.updateDefaultAiPolicy(f.f.f.actor, f.f.meta("duplicate"), 3, true, List.of(cap, cap)));
             DatabaseAiTestCatalog.prepare(c, f.f.f.actor, f.scope);
-            com.arte.ainew.common.execution.ExecutionContext execution = f.f.execution(service, f.scope,
-                    java.util.Set.of(com.arte.ainew.application.auth.AdmissionAuthorization.INVOKE), "review-is-not-execution");
-            assertTrue(c.getBean(com.arte.ainew.application.control.ChatConfigurationQueryService.class).discover(execution).block(java.time.Duration.ofSeconds(10)).options().isEmpty());
-            assertThrows(RuntimeException.class, () -> c.getBean(com.arte.ainew.api.control.BindingManager.class).resolve(
+            com.arte.ai.common.execution.ExecutionContext execution = f.f.execution(service, f.scope,
+                    java.util.Set.of(com.arte.ai.application.auth.AdmissionAuthorization.INVOKE), "review-is-not-execution");
+            assertTrue(c.getBean(com.arte.ai.application.control.ChatConfigurationQueryService.class).discover(execution).block(java.time.Duration.ofSeconds(10)).options().isEmpty());
+            assertThrows(RuntimeException.class, () -> c.getBean(com.arte.ai.api.control.BindingManager.class).resolve(
                     plan.catalog().reviewedPlans().getFirst().planRef(), new DefinitionRef("capability", "reviewed-brand-new", "v1"), execution).block(java.time.Duration.ofSeconds(10)));
             service.updateDefaultAiPolicy(f.f.f.actor, f.f.meta("changed-default"), 3, false, List.of());
             assertTrue(service.get(f.f.f.actor, f.scope).configuration().enabled());

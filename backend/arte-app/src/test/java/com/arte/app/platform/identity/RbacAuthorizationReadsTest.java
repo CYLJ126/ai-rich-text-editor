@@ -5,7 +5,7 @@ import com.alibaba.druid.filter.FilterChain;
 import com.alibaba.druid.pool.DruidDataSource;
 import com.alibaba.druid.proxy.jdbc.PreparedStatementProxy;
 import com.alibaba.druid.proxy.jdbc.ResultSetProxy;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
+import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.pojo.UserOnlineInfo;

@@ -1,7 +1,7 @@
 package com.arte.app.platform.identity;
 
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.pojo.control.ControlConfiguration;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.pojo.control.ControlConfiguration;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;

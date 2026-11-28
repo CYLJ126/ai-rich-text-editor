@@ -1,27 +1,27 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.entry.ActionPresetDefinition;
-import com.arte.ainew.api.entry.PreparedActionService;
-import com.arte.ainew.api.entry.WritingActionDefinition;
-import com.arte.ainew.api.entry.WritingActionRegistration;
-import com.arte.ainew.api.execution.BudgetService;
-import com.arte.ainew.api.execution.ExecutionControl;
-import com.arte.ainew.api.execution.InvocationCoordinator;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.entry.ActionConfigurationService;
-import com.arte.ainew.application.entry.DefaultPreparedActionService;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.spi.auth.ActionConfigurationAccess;
-import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
-import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
-import com.arte.ainew.spi.control.PublishedAiCatalog;
-import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.persistence.ContextSnapshotReader;
-import com.arte.ainew.spi.persistence.ExecutionLookupStore;
-import com.arte.ainew.spi.persistence.GenerationAdmissionStore;
-import com.arte.ainew.spi.persistence.ExecutionResultStore;
+import com.arte.ai.api.control.BindingManager;
+import com.arte.ai.api.entry.ActionPresetDefinition;
+import com.arte.ai.api.entry.PreparedActionService;
+import com.arte.ai.api.entry.WritingActionDefinition;
+import com.arte.ai.api.entry.WritingActionRegistration;
+import com.arte.ai.api.execution.BudgetService;
+import com.arte.ai.api.execution.ExecutionControl;
+import com.arte.ai.api.execution.InvocationCoordinator;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.entry.ActionConfigurationService;
+import com.arte.ai.application.entry.DefaultPreparedActionService;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.spi.auth.ActionConfigurationAccess;
+import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ai.spi.control.AiExecutionPolicyProvider;
+import com.arte.ai.spi.control.PublishedAiCatalog;
+import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.persistence.ContextSnapshotReader;
+import com.arte.ai.spi.persistence.ExecutionLookupStore;
+import com.arte.ai.spi.persistence.GenerationAdmissionStore;
+import com.arte.ai.spi.persistence.ExecutionResultStore;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -44,8 +44,8 @@ import org.springframework.security.authentication.AuthenticationCredentialsNotF
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
-import com.arte.ainew.api.entry.ActionTemplateSample;
-import com.arte.ainew.application.entry.ActionTemplateSamples;
+import com.arte.ai.api.entry.ActionTemplateSample;
+import com.arte.ai.application.entry.ActionTemplateSamples;
 
 import java.time.Clock;
 import java.util.List;
@@ -81,12 +81,12 @@ public class PlatformActionConfiguration {
     PreparedActionService preparedActionService(ObjectProvider<WritingActionDefinition> definitions,
                                                 ObjectProvider<WritingActionRegistration> registrations, ActionConfigurationService configurations,
                                                 AdmissionAuthorization authorization,
-                                                BindingManager bindings, AiExecutionPolicyProvider policies, NewAiProperties properties,
-                                                PublishedAiCatalog catalog, @Qualifier("newAiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
+                                                BindingManager bindings, AiExecutionPolicyProvider policies, AiProperties properties,
+                                                PublishedAiCatalog catalog, @Qualifier("aiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
                                                 ObjectProvider<ModelGateway> gateway, BudgetService budgets,
                                                 AiAdmissionAuthorizationGuard guard, InvocationCoordinator coordinator, ExecutionControl control,
                                                 ExecutionResultStore results,
-                                                @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("newAiClock") Clock clock,
+                                                @Qualifier("aiPersistenceScheduler") Scheduler scheduler, @Qualifier("aiClock") Clock clock,
                                                 ExecutionLookupStore lookups, ContextSnapshotReader reader, GenerationAdmissionStore admissions,
                                                 R2dbcPreparedActionTicketStore tickets) {
         var actions = java.util.stream.Stream.concat(definitions.orderedStream(),
@@ -99,7 +99,7 @@ public class PlatformActionConfiguration {
     @Bean
     ActionConfigurationAccess actionConfigurationAccess(R2dbcRbacIdentityService identities, DatabaseClient database,
                                                         PublicTransactionRunner transactions, PlatformJson json,
-                                                        @Qualifier("newAiClock") Clock clock) {
+                                                        @Qualifier("aiClock") Clock clock) {
         var workspaces = new R2dbcWorkspaceAccessStore(database, transactions, json, clock);
         return authentication -> {
             if (authentication == null || !authentication.isAuthenticated()

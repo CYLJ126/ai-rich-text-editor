@@ -1,7 +1,7 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.spi.model.ModelResourceStore;
-import com.arte.ainew.spi.model.ModelSharingStore;
+import com.arte.ai.spi.model.ModelResourceStore;
+import com.arte.ai.spi.model.ModelSharingStore;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;

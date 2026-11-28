@@ -1,33 +1,33 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.control.AssistantManager;
-import com.arte.ainew.api.conversation.ConversationService;
-import com.arte.ainew.api.entry.AiActionService;
-import com.arte.ainew.api.entry.ChatService;
-import com.arte.ainew.application.execution.GenerationDispatcher;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.common.reference.SourceRef;
-import com.arte.ainew.config.NewAiExecutionConfiguration;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.context.ExecutionContextFactory;
-import com.arte.ainew.context.ExecutionRuntimeContext;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ainew.pojo.assistant.Assistants.Content;
-import com.arte.ainew.pojo.context.ContextBudget;
-import com.arte.ainew.pojo.context.ContextRequest;
-import com.arte.ainew.pojo.context.ContextSnapshot;
-import com.arte.ainew.pojo.entry.EntryRequests;
-import com.arte.ainew.pojo.execution.ExecutionOptions;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.OutboxMessage;
-import com.arte.ainew.pojo.generation.ChatMessage;
-import com.arte.ainew.pojo.generation.GenerationOptions;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.spi.adapter.ResourceContextAdapter;
-import com.arte.ainew.web.NewAiHttpContext;
-import com.arte.ainew.web.request.ConversationRequests;
+import com.arte.ai.api.control.AssistantManager;
+import com.arte.ai.api.conversation.ConversationService;
+import com.arte.ai.api.entry.AiActionService;
+import com.arte.ai.api.entry.ChatService;
+import com.arte.ai.application.execution.GenerationDispatcher;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.common.reference.SourceRef;
+import com.arte.ai.config.AiExecutionConfiguration;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.context.ExecutionContextFactory;
+import com.arte.ai.context.ExecutionRuntimeContext;
+import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ai.pojo.assistant.Assistants.Content;
+import com.arte.ai.pojo.context.ContextBudget;
+import com.arte.ai.pojo.context.ContextRequest;
+import com.arte.ai.pojo.context.ContextSnapshot;
+import com.arte.ai.pojo.entry.EntryRequests;
+import com.arte.ai.pojo.execution.ExecutionOptions;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.OutboxMessage;
+import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationOptions;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.spi.adapter.ResourceContextAdapter;
+import com.arte.ai.web.AiHttpContext;
+import com.arte.ai.web.request.ConversationRequests;
 import com.arte.app.platform.assistant.AssistantTrialService;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
 import com.arte.app.web.controller.platform.AssistantTrialController;
@@ -101,7 +101,7 @@ class AssistantExecutionIntegrationTest {
             fixture.useLoopbackSeed(origin, false);
             fixture.realGenerationContext().withUserConfiguration(LegacyAssistantFixtureConfiguration.class)
                     .withBean(ResourceContextAdapter.class, () -> source)
-                    .withConfiguration(AutoConfigurations.of(NewAiExecutionConfiguration.class))
+                    .withConfiguration(AutoConfigurations.of(AiExecutionConfiguration.class))
                     .withPropertyValues("arte.ai-new-assistant.enabled=true", "arte.ai-new-execution.enabled=true",
                             "arte.ai-new-execution.worker-enabled=false")
                     .run(context -> {
@@ -120,8 +120,8 @@ class AssistantExecutionIntegrationTest {
                         String assistantId = initial.assistantId();
                         var input = new AssistantTrialService.Request(assistantId, 1, "trial text", model.capability().definition(),
                                 model.definition(), 4096, GENERATION, TIMEOUT);
-                        var properties = context.getBean(NewAiProperties.class);
-                        var http = new NewAiHttpContext(context.getBean(ExecutionContextFactory.class), properties);
+                        var properties = context.getBean(AiProperties.class);
+                        var http = new AiHttpContext(context.getBean(ExecutionContextFactory.class), properties);
                         var controller = new AssistantTrialController(trials, http, properties, conversations,
                                 org.mockito.Mockito.mock(R2dbcAssistantTrialStore.class));
                         var trialContext = fixture.f.execution(context, "trial-v1");

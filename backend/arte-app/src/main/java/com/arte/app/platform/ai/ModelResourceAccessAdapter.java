@@ -1,9 +1,9 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.pojo.model.ModelResource;
-import com.arte.ainew.pojo.model.ModelSharingPolicy;
-import com.arte.ainew.spi.model.ModelResourceStore;
-import com.arte.ainew.spi.model.ModelSharingStore;
+import com.arte.ai.pojo.model.ModelResource;
+import com.arte.ai.pojo.model.ModelSharingPolicy;
+import com.arte.ai.spi.model.ModelResourceStore;
+import com.arte.ai.spi.model.ModelSharingStore;
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.platform.TrustedActor;

@@ -1,11 +1,11 @@
 package com.arte.article.configuration;
 
-import com.arte.ainew.api.entry.ActionPresetDefinition;
-import com.arte.ainew.api.entry.PreparedActionService;
-import com.arte.ainew.api.entry.WritingActionDefinition;
-import com.arte.ainew.api.entry.WritingActionRegistration;
-import com.arte.ainew.api.execution.ExecutionControl;
-import com.arte.ainew.config.NewAiProperties;
+import com.arte.ai.api.entry.ActionPresetDefinition;
+import com.arte.ai.api.entry.PreparedActionService;
+import com.arte.ai.api.entry.WritingActionDefinition;
+import com.arte.ai.api.entry.WritingActionRegistration;
+import com.arte.ai.api.execution.ExecutionControl;
+import com.arte.ai.config.AiProperties;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiExecutionContext;
 import com.arte.article.application.ArticleCanvasAiService;
@@ -147,7 +147,7 @@ class ArticleCanvasAiConfiguration {
 
     @Bean(destroyMethod = "close")
     ArticleCanvasAiService articleCanvasAiService(ArticleAiContextAdapter texts, ArticleAiExecutionContext contexts,
-                                                  PreparedActionService actions, ExecutionControl control, PlatformIdGenerator ids, NewAiProperties properties,
+                                                  PreparedActionService actions, ExecutionControl control, PlatformIdGenerator ids, AiProperties properties,
                                                   ArticleCanvasAiService.ReactiveHistory history,
                                                   @Value("${arte.article.canvas.ai.enabled:false}") boolean enabled,
                                                   @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled) {

@@ -1,25 +1,25 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.model.ReviewedModelPlanChecks;
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionPrincipal;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.infrastructure.control.ControlDefinitionChecks;
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ainew.pojo.budget.BudgetCommands;
-import com.arte.ainew.pojo.budget.Money;
-import com.arte.ainew.pojo.control.*;
-import com.arte.ainew.pojo.model.ModelUsagePreparation;
-import com.arte.ainew.pojo.model.ReviewedModelPlan;
-import com.arte.ainew.spi.auth.AiControlConfigurationSource;
-import com.arte.ainew.spi.auth.ExecutionPreparationAuthorizationResolver;
-import com.arte.ainew.spi.auth.ExecutionReadAuthorizationResolver;
-import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.model.ModelPublicationRuntime;
-import com.arte.ainew.spi.model.ReviewedModelPlanSource;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.model.ReviewedModelPlanChecks;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionPrincipal;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
+import com.arte.ai.pojo.budget.BudgetCommands;
+import com.arte.ai.pojo.budget.Money;
+import com.arte.ai.pojo.control.*;
+import com.arte.ai.pojo.model.ModelUsagePreparation;
+import com.arte.ai.pojo.model.ReviewedModelPlan;
+import com.arte.ai.spi.auth.AiControlConfigurationSource;
+import com.arte.ai.spi.auth.ExecutionPreparationAuthorizationResolver;
+import com.arte.ai.spi.auth.ExecutionReadAuthorizationResolver;
+import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.model.ModelPublicationRuntime;
+import com.arte.ai.spi.model.ReviewedModelPlanSource;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -79,7 +79,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     private final JdbcTransactionRunner tx;
     private final ObjectProvider<WorkspaceWriteGuard> guards;
     private final ObjectProvider<WorkspaceStore> workspaces;
-    private final NewAiProperties infrastructure;
+    private final AiProperties infrastructure;
     private final Scheduler scheduler;
     private final Clock clock;
     private final WorkspaceMutationEffects effects;
@@ -158,8 +158,8 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
 
     public DatabaseAiControlService(PlatformAiControlMapper mapper, PlatformJson json, RbacIdentityProvider identities,
                                     @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, ObjectProvider<WorkspaceWriteGuard> guards,
-                                    ObjectProvider<WorkspaceStore> workspaces, NewAiProperties infrastructure,
-                                    @Qualifier("newAiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
+                                    ObjectProvider<WorkspaceStore> workspaces, AiProperties infrastructure,
+                                    @Qualifier("aiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
                                     JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, CommandReceiptStore receipts,
                                     PreferenceStore preferences, @Qualifier("platformAuthorizationService") ObjectProvider<com.arte.core.api.access.AuthorizationService> authorizationService, Environment environment,
                                     @Qualifier("appDataSource") javax.sql.DataSource source) {
@@ -246,7 +246,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         return nonGenerationDefinitions(data, infrastructure);
     }
 
-    static ControlConfiguration nonGenerationDefinitions(Catalog data, NewAiProperties infrastructure) {
+    static ControlConfiguration nonGenerationDefinitions(Catalog data, AiProperties infrastructure) {
         Catalog safe = new Catalog(data.capabilities(), data.bindings().stream()
                 .filter(binding -> binding.capability().kind() != CapabilityDescriptor.Kind.GENERATION).toList(),
                 data.connections(), data.rates(), List.of(), List.of(), data.defaults(), data.disabledConnections(), data.reviewedPlans(), data.disabledModelPlans(), data.disabledConnectionVersions(), data.enabledConnectionVersions());
@@ -259,7 +259,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         // 发布修订只允许追加，原费率不可删除或改写；禁止使用尚未导入的文件种子替代历史权威。
         return tx.readOnly(() -> published(true).catalog().rates().stream()
                 .filter(rate -> rate.definition().equals(reference)).findFirst()
-                .orElseThrow(() -> new com.arte.ainew.application.support.AdmissionException(com.arte.core.enums.ResultCodeEnum.AI_RATE_MISMATCH)));
+                .orElseThrow(() -> new com.arte.ai.application.support.AdmissionException(com.arte.core.enums.ResultCodeEnum.AI_RATE_MISMATCH)));
     }
 
     @Override
@@ -593,7 +593,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         validateCatalog(catalog, preset, infrastructure);
     }
 
-    static void validateCatalog(Catalog catalog, Preset preset, NewAiProperties infrastructure) {
+    static void validateCatalog(Catalog catalog, Preset preset, AiProperties infrastructure) {
         for (ReviewedModelPlan plan : catalog.reviewedPlans()) {
             if (catalog.connections().stream().noneMatch(connection -> connection.definition().equals(plan.connection()))
                     || catalog.rates().stream().noneMatch(rate -> rate.definition().equals(plan.rate()) && rate.toolPerCall() == null)) {
@@ -927,7 +927,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
 
         public ConnectionSettings {
             com.arte.core.utils.platform.PlatformChecks.id(id, "connectionId");
-            com.arte.ainew.common.validation.ContractChecks.id(providerId, "providerId");
+            com.arte.ai.common.validation.ContractChecks.id(providerId, "providerId");
             if (protocol != null) protocol.requireType("protocol");
             if (endpoint == null || endpoint.toASCIIString().length() > 2048
                     || connectTimeoutSeconds < 1 || connectTimeoutSeconds > 60
@@ -1005,7 +1005,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     }
 
     static String modelPlanStateIntent(DefinitionRef planRef, boolean enabled) {
-        return com.arte.ainew.serialization.CanonicalJson.encode(List.of(planRef.type(), planRef.id(), planRef.version(), enabled));
+        return com.arte.ai.serialization.CanonicalJson.encode(List.of(planRef.type(), planRef.id(), planRef.version(), enabled));
     }
 
     static Catalog changeModelPlanState(Catalog old, DefinitionRef planRef, boolean enabled) {
@@ -1261,7 +1261,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     private String catalogDigest(Catalog catalog) {
         var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
         Object tree = mapper.readValue(json.write(catalog), Object.class);
-        return com.arte.ainew.serialization.CanonicalJson.encode(sortedSets(tree));
+        return com.arte.ai.serialization.CanonicalJson.encode(sortedSets(tree));
     }
 
     private Object sortedSets(Object value) {
@@ -1270,7 +1270,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
             map.forEach((key, child) -> {
                 Object normalized = sortedSets(child);
                 if (Set.of("features", "scopes", "bindingIds", "budgetRefs", "disabledConnections", "disabledModelPlans", "disabledConnectionVersions", "enabledConnectionVersions").contains(key.toString()) && normalized instanceof List<?> list) {
-                    normalized = list.stream().sorted(Comparator.comparing(com.arte.ainew.serialization.CanonicalJson::encode)).toList();
+                    normalized = list.stream().sorted(Comparator.comparing(com.arte.ai.serialization.CanonicalJson::encode)).toList();
                 }
                 result.put(key.toString(), normalized);
             });

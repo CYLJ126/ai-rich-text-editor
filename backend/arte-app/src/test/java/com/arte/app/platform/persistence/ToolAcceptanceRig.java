@@ -1,18 +1,18 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.execution.ExecutionControl;
-import com.arte.ainew.api.execution.ExecutionEventService;
-import com.arte.ainew.application.execution.InvocationBudgetStatusResolver;
-import com.arte.ainew.application.tool.admission.ToolAdmissionService;
-import com.arte.ainew.application.tool.approval.ToolApprovalService;
-import com.arte.ainew.application.tool.management.ToolManagementService;
-import com.arte.ainew.config.*;
-import com.arte.ainew.context.ExecutionContextFactory;
-import com.arte.ainew.spi.auth.ToolManagementAccess;
-import com.arte.ainew.web.ConversationExceptionHandler;
-import com.arte.ainew.web.NewAiHttpContext;
-import com.arte.ainew.web.ToolManagementExceptionHandler;
-import com.arte.ainew.web.controller.*;
+import com.arte.ai.api.execution.ExecutionControl;
+import com.arte.ai.api.execution.ExecutionEventService;
+import com.arte.ai.application.execution.InvocationBudgetStatusResolver;
+import com.arte.ai.application.tool.admission.ToolAdmissionService;
+import com.arte.ai.application.tool.approval.ToolApprovalService;
+import com.arte.ai.application.tool.management.ToolManagementService;
+import com.arte.ai.config.*;
+import com.arte.ai.context.ExecutionContextFactory;
+import com.arte.ai.spi.auth.ToolManagementAccess;
+import com.arte.ai.web.ConversationExceptionHandler;
+import com.arte.ai.web.AiHttpContext;
+import com.arte.ai.web.ToolManagementExceptionHandler;
+import com.arte.ai.web.controller.*;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.PlatformToolExecutionConfiguration;
 import com.arte.app.platform.ai.PlatformToolInvocationConfiguration;
@@ -92,8 +92,8 @@ final class ToolAcceptanceRig implements AutoCloseable {
     ApplicationContextRunner context(DataSource source) {
         return base.context(source).withUserConfiguration(PlatformToolManagementConfiguration.class, PlatformToolInvocationConfiguration.class,
                         PlatformToolExecutionConfiguration.class)
-                .withConfiguration(AutoConfigurations.of(NewAiToolConfiguration.class, NewAiToolGatewayConfiguration.class,
-                        NewAiToolExecutionConfiguration.class, NewAiToolManagementConfiguration.class, NewAiExecutionConfiguration.class))
+                .withConfiguration(AutoConfigurations.of(AiToolConfiguration.class, AiToolGatewayConfiguration.class,
+                        AiToolExecutionConfiguration.class, AiToolManagementConfiguration.class, AiExecutionConfiguration.class))
                 .withPropertyValues("arte.ai-new-tool.enabled=true", "arte.ai-new-tool.discovery.refresh-on-startup=true", "arte.ai-new-execution.enabled=true", "arte.ai-new-execution.worker-enabled=false",
                         "arte.ai-new-execution.concurrency=6", "arte.ai-new-execution.scheduling.enabled=true",
                         "arte.ai-new-execution.scheduling.slots.generation=2", "arte.ai-new-execution.scheduling.slots.tool-short=2",
@@ -118,18 +118,18 @@ final class ToolAcceptanceRig implements AutoCloseable {
     }
 
     ManagementHttpHarness client(ApplicationContext c, boolean observed) {
-        var http = new NewAiHttpContext(c.getBean(ExecutionContextFactory.class), c.getBean(NewAiProperties.class));
-        var builder = WebTestClient.bindToController(new com.arte.ainew.web.controller.NewAiToolObservationController(c.getBean(com.arte.ainew.application.tool.observation.ToolObservationService.class), http, c.getBean(NewAiProperties.class)),
-                new NewAiToolReconciliationController(c.getBeanProvider(com.arte.ainew.application.tool.outcome.ToolReconciliationService.class), c.getBean(ToolManagementAccess.class)), new NewAiToolApprovalController(c.getBeanProvider(ToolApprovalService.class), http, c.getBean(NewAiProperties.class)), new NewAiToolController(c.getBean(ToolManagementService.class),
+        var http = new AiHttpContext(c.getBean(ExecutionContextFactory.class), c.getBean(AiProperties.class));
+        var builder = WebTestClient.bindToController(new com.arte.ai.web.controller.AiToolObservationController(c.getBean(com.arte.ai.application.tool.observation.ToolObservationService.class), http, c.getBean(AiProperties.class)),
+                new AiToolReconciliationController(c.getBeanProvider(com.arte.ai.application.tool.outcome.ToolReconciliationService.class), c.getBean(ToolManagementAccess.class)), new AiToolApprovalController(c.getBeanProvider(ToolApprovalService.class), http, c.getBean(AiProperties.class)), new AiToolController(c.getBean(ToolManagementService.class),
                         c.getBean(ToolManagementAccess.class)),
-                new NewAiToolSubmissionController(c.getBeanProvider(ToolAdmissionService.class), http, c.getBean(NewAiProperties.class)),
-                new NewAiInvocationController(c.getBean(ExecutionControl.class),
-                        c.getBean(ExecutionEventService.class), http, c.getBean(NewAiProperties.class),
-                        c.getBean(InvocationBudgetStatusResolver.class), c.getBean(com.arte.ainew.application.conversation.ConversationExecutionPolicy.class)),
-                new NewAiToolInvocationController(c.getBean(ExecutionControl.class), http, c.getBean(NewAiProperties.class)))
+                new AiToolSubmissionController(c.getBeanProvider(ToolAdmissionService.class), http, c.getBean(AiProperties.class)),
+                new AiInvocationController(c.getBean(ExecutionControl.class),
+                        c.getBean(ExecutionEventService.class), http, c.getBean(AiProperties.class),
+                        c.getBean(InvocationBudgetStatusResolver.class), c.getBean(com.arte.ai.application.conversation.ConversationExecutionPolicy.class)),
+                new AiToolInvocationController(c.getBean(ExecutionControl.class), http, c.getBean(AiProperties.class)))
                 .controllerAdvice(new ToolManagementExceptionHandler(), new ConversationExceptionHandler());
         if (observed) {
-            builder.webFilter(new com.arte.app.diagnostics.NewAiHttpObservationWebFilter());
+            builder.webFilter(new com.arte.app.diagnostics.AiHttpObservationWebFilter());
         }
         ManagementHttpHarness client = new ManagementHttpHarness(builder);
         clients.add(client);

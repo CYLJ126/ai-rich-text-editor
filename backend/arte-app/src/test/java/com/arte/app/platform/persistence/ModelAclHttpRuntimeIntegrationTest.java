@@ -1,12 +1,12 @@
 package com.arte.app.platform.persistence;
 
 import cn.hutool.json.JSONObject;
-import com.arte.ainew.api.model.ModelAclMigrationService;
-import com.arte.ainew.api.model.ModelResourceService;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.pojo.control.AiEntitlement;
-import com.arte.ainew.pojo.model.ModelResource;
-import com.arte.ainew.spi.control.AiResourceEntitlementService;
+import com.arte.ai.api.model.ModelAclMigrationService;
+import com.arte.ai.api.model.ModelResourceService;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.pojo.control.AiEntitlement;
+import com.arte.ai.pojo.model.ModelResource;
+import com.arte.ai.spi.control.AiResourceEntitlementService;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;

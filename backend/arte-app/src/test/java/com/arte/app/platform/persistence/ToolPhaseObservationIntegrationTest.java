@@ -1,10 +1,10 @@
 package com.arte.app.platform.persistence;
 
 import com.alibaba.druid.pool.DruidDataSource;
-import com.arte.ainew.application.execution.InvocationDispatchWorker;
-import com.arte.app.diagnostics.NewAiHttpObservationWebFilter;
-import com.arte.app.diagnostics.NewAiJdbcObservationFilter;
-import com.arte.app.diagnostics.NewAiObservationConfiguration;
+import com.arte.ai.application.execution.InvocationDispatchWorker;
+import com.arte.app.diagnostics.AiHttpObservationWebFilter;
+import com.arte.app.diagnostics.AiJdbcObservationFilter;
+import com.arte.app.diagnostics.AiObservationConfiguration;
 import com.arte.core.diagnostics.OperationObservation;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
@@ -52,7 +52,7 @@ class ToolPhaseObservationIntegrationTest {
         var events = new CopyOnWriteArrayList<String>();
         var logger = (Logger) LogManager.getLogger(OperationObservation.class);
         var previous = logger.getLevel();
-        var httpLogger = (Logger) LogManager.getLogger(NewAiHttpObservationWebFilter.class);
+        var httpLogger = (Logger) LogManager.getLogger(AiHttpObservationWebFilter.class);
         var httpPrevious = httpLogger.getLevel();
         var capture = new AbstractAppender("tool-phase-proof", null, null, false, Property.EMPTY_ARRAY) {
             @Override
@@ -71,9 +71,9 @@ class ToolPhaseObservationIntegrationTest {
             dataSource.setPassword(rig.base.f.source.getPassword());
             dataSource.setInitialSize(1);
             dataSource.setMaxActive(8);
-            dataSource.setProxyFilters(List.of(new NewAiJdbcObservationFilter()));
+            dataSource.setProxyFilters(List.of(new AiJdbcObservationFilter()));
             dataSource.init();
-            var runner = rig.context(dataSource).withUserConfiguration(NewAiObservationConfiguration.class);
+            var runner = rig.context(dataSource).withUserConfiguration(AiObservationConfiguration.class);
             if (baseline) runner = runner.withPropertyValues("arte.ai-new-execution.worker-enabled=true");
             runner.run(c -> {
                 assertNull(c.getStartupFailure());

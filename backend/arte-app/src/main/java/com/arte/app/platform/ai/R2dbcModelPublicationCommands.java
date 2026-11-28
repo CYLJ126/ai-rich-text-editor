@@ -1,21 +1,21 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.model.DefaultModelPublicationService;
-import com.arte.ainew.application.model.ModelDraftChecks;
-import com.arte.ainew.application.model.ReviewedModelPlanChecks;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.infrastructure.control.ControlDefinitionChecks;
-import com.arte.ainew.pojo.control.*;
-import com.arte.ainew.pojo.model.ModelDrafts.Credential;
-import com.arte.ainew.pojo.model.ModelDrafts.CredentialKind;
-import com.arte.ainew.pojo.model.ModelDrafts.Draft;
-import com.arte.ainew.pojo.model.ModelDrafts.Validation;
-import com.arte.ainew.pojo.model.ModelPublication;
-import com.arte.ainew.pojo.model.ModelPublications.Release;
-import com.arte.ainew.pojo.model.ModelResource;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
-import com.arte.ainew.pojo.model.ReviewedModelPlan;
-import com.arte.ainew.spi.gateway.ModelGateway;
+import com.arte.ai.application.model.DefaultModelPublicationService;
+import com.arte.ai.application.model.ModelDraftChecks;
+import com.arte.ai.application.model.ReviewedModelPlanChecks;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
+import com.arte.ai.pojo.control.*;
+import com.arte.ai.pojo.model.ModelDrafts.Credential;
+import com.arte.ai.pojo.model.ModelDrafts.CredentialKind;
+import com.arte.ai.pojo.model.ModelDrafts.Draft;
+import com.arte.ai.pojo.model.ModelDrafts.Validation;
+import com.arte.ai.pojo.model.ModelPublication;
+import com.arte.ai.pojo.model.ModelPublications.Release;
+import com.arte.ai.pojo.model.ModelResource;
+import com.arte.ai.pojo.model.ModelResourceVersion;
+import com.arte.ai.pojo.model.ReviewedModelPlan;
+import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.app.platform.ai.R2dbcModelAclOperations.LockedModel;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
@@ -80,13 +80,13 @@ public final class R2dbcModelPublicationCommands {
     private final PlatformIdGenerator ids;
     private final PlatformJson json;
     private final Clock clock;
-    private final NewAiProperties infrastructure;
+    private final AiProperties infrastructure;
     private final ObjectProvider<ModelGateway> gateways;
 
     public R2dbcModelPublicationCommands(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                          R2dbcModelAclOperations models, R2dbcModelValidationService validations,
                                          R2dbcCommandReceiptStore receipts, PublicOutboxStore outbox, PlatformIdGenerator ids, PlatformJson json,
-                                         @Qualifier("platformWorkspaceClock") Clock clock, NewAiProperties infrastructure, ObjectProvider<ModelGateway> gateways) {
+                                         @Qualifier("platformWorkspaceClock") Clock clock, AiProperties infrastructure, ObjectProvider<ModelGateway> gateways) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;

@@ -1,44 +1,44 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.control.BindingManager;
-import com.arte.ainew.api.control.CapabilityCatalog;
-import com.arte.ainew.api.conversation.ConversationService;
-import com.arte.ainew.api.entry.ChatService;
-import com.arte.ainew.api.model.*;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.control.BudgetAccountQueryService;
-import com.arte.ainew.application.control.ChatConfigurationQueryService;
-import com.arte.ainew.application.execution.GenerationDispatcher;
-import com.arte.ainew.application.model.DefaultModelSharingService;
-import com.arte.ainew.common.execution.AcceptedExecution;
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.config.NewAiExecutionProperties;
-import com.arte.ainew.config.NewAiProperties;
-import com.arte.ainew.context.ExecutionContextFactory;
-import com.arte.ainew.context.ExecutionRuntimeContext;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence;
-import com.arte.ainew.pojo.context.ContextBudget;
-import com.arte.ainew.pojo.context.ContextRequest;
-import com.arte.ainew.pojo.entry.EntryRequests;
-import com.arte.ainew.pojo.execution.ExecutionOptions;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.OutboxMessage;
-import com.arte.ainew.pojo.generation.ChatMessage;
-import com.arte.ainew.pojo.generation.GenerationOptions;
-import com.arte.ainew.pojo.model.ModelResourceVersion;
-import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
-import com.arte.ainew.spi.control.AiExecutionPolicyProvider;
-import com.arte.ainew.spi.control.BudgetDefinitionProvider;
-import com.arte.ainew.spi.control.PublishedAiCatalog;
-import com.arte.ainew.spi.gateway.ModelGateway;
-import com.arte.ainew.spi.model.ModelConnectionValidator;
-import com.arte.ainew.spi.model.ModelResourceStore;
-import com.arte.ainew.web.NewAiHttpContext;
-import com.arte.ainew.web.controller.NewAiBudgetController;
-import com.arte.ainew.web.controller.NewAiConfigurationController;
+import com.arte.ai.api.control.BindingManager;
+import com.arte.ai.api.control.CapabilityCatalog;
+import com.arte.ai.api.conversation.ConversationService;
+import com.arte.ai.api.entry.ChatService;
+import com.arte.ai.api.model.*;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.control.BudgetAccountQueryService;
+import com.arte.ai.application.control.ChatConfigurationQueryService;
+import com.arte.ai.application.execution.GenerationDispatcher;
+import com.arte.ai.application.model.DefaultModelSharingService;
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.ai.config.AiProperties;
+import com.arte.ai.context.ExecutionContextFactory;
+import com.arte.ai.context.ExecutionRuntimeContext;
+import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
+import com.arte.ai.pojo.context.ContextBudget;
+import com.arte.ai.pojo.context.ContextRequest;
+import com.arte.ai.pojo.entry.EntryRequests;
+import com.arte.ai.pojo.execution.ExecutionOptions;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.OutboxMessage;
+import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationOptions;
+import com.arte.ai.pojo.model.ModelResourceVersion;
+import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ai.spi.control.AiExecutionPolicyProvider;
+import com.arte.ai.spi.control.BudgetDefinitionProvider;
+import com.arte.ai.spi.control.PublishedAiCatalog;
+import com.arte.ai.spi.gateway.ModelGateway;
+import com.arte.ai.spi.model.ModelConnectionValidator;
+import com.arte.ai.spi.model.ModelResourceStore;
+import com.arte.ai.web.AiHttpContext;
+import com.arte.ai.web.controller.AiBudgetController;
+import com.arte.ai.web.controller.AiConfigurationController;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.PlatformModelSharingConfiguration;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
@@ -135,9 +135,9 @@ class ModelConfigurationBrowserAcceptanceTest {
                         actors.put("bob", addMember(context, fixture, 3, "bob", target));
                         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_control_revision", Integer.class));
                         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_account", Integer.class));
-                        PlatformPersistenceExecutor persistence = new PlatformPersistenceExecutor(context.getBean("newAiPersistenceScheduler", Scheduler.class), fixture.f.f.f.tx);
+                        PlatformPersistenceExecutor persistence = new PlatformPersistenceExecutor(context.getBean("aiPersistenceScheduler", Scheduler.class), fixture.f.f.f.tx);
                         PlatformAuthenticatedExecutor executor = new PlatformAuthenticatedExecutor(context.getBean(RbacIdentityProvider.class), persistence);
-                        NewAiHttpContext aiHttp = new NewAiHttpContext(context.getBean(ExecutionContextFactory.class), context.getBean(NewAiProperties.class));
+                        AiHttpContext aiHttp = new AiHttpContext(context.getBean(ExecutionContextFactory.class), context.getBean(AiProperties.class));
                         try (ManagementHttpHarness http = new ManagementHttpHarness(
                                 new ModelResourceController(executor, context.getBean(ModelResourceService.class), context.getBean(ModelAclMigrationService.class)),
                                 new ModelDraftController(executor, context.getBean(ModelDraftService.class), context.getBean(ModelConnectionValidator.class), context.getBean(ModelResourceService.class)),
@@ -147,8 +147,8 @@ class ModelConfigurationBrowserAcceptanceTest {
                                 JdbcModelSharingFixture.controller(executor, context.getBean(DefaultModelSharingService.class)),
                                 new WorkspaceController(context.getBean(ReactiveWorkspaceOperations.class)),
                                 new WorkspaceAiConfigurationController(context.getBean(DatabaseAiControlService.class), context.getBean(RbacIdentityProvider.class), persistence, context.getBean(WorkspaceAiGovernanceService.class)),
-                                new NewAiConfigurationController(context.getBean(ChatConfigurationQueryService.class), aiHttp, context.getBean(NewAiProperties.class)),
-                                new NewAiBudgetController(context.getBean(BudgetAccountQueryService.class), aiHttp, context.getBean(NewAiProperties.class)),
+                                new AiConfigurationController(context.getBean(ChatConfigurationQueryService.class), aiHttp, context.getBean(AiProperties.class)),
+                                new AiBudgetController(context.getBean(BudgetAccountQueryService.class), aiHttp, context.getBean(AiProperties.class)),
                                 new ResourceAccessController(executor, services.resources(), context.getBean("platformAuthorizationService", AuthorizationService.class)),
                                 new WorkspaceAccessController(
                                         PlatformServiceTestFactory.workspaceAccessFixture(executor, services.authorization())))) {
@@ -267,7 +267,7 @@ class ModelConfigurationBrowserAcceptanceTest {
         ModelResourceVersion version = fixture.f.f.f.tx.readOnly(() -> context.getBean(ModelResourceStore.class).findBinding(scope.tenantId(), binding).orElseThrow());
         ExecutionAuthorization auth = context.getBean(DatabaseAiControlService.class).resolve(login, scope.tenantId(), scope.workspaceId(),
                 Set.of(AdmissionAuthorization.INVOKE, AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION)).block(WAIT);
-        ExecutionContext initial = new ExecutionContext(UUID.randomUUID().toString(), "m5-browser", auth, Instant.now().plusSeconds(60), null, null, context.getBean(NewAiProperties.class).releaseRef(), UUID.randomUUID().toString());
+        ExecutionContext initial = new ExecutionContext(UUID.randomUUID().toString(), "m5-browser", auth, Instant.now().plusSeconds(60), null, null, context.getBean(AiProperties.class).releaseRef(), UUID.randomUUID().toString());
         String budget = context.getBean(BudgetDefinitionProvider.class).available(initial, BudgetDefinitionProvider.Operation.READ).block(WAIT).stream()
                 .filter(value -> value.rate().equals(version.publication().rate().definition()) && value.budgetRef().equals(applied.budgetRef())).findFirst().orElseThrow().budgetRef();
         ExecutionContext execution = new ExecutionContext(initial.executionId(), initial.traceId(), auth, initial.deadline(), null, budget, initial.releaseRef(), initial.idempotencyKey());
@@ -281,7 +281,7 @@ class ModelConfigurationBrowserAcceptanceTest {
         MybatisPayloadPersistence payloads = context.getBean(MybatisPayloadPersistence.class);
         GenerationDispatcher dispatcher = new GenerationDispatcher(context.getBean(AdmissionAuthorization.class), context.getBean(CapabilityCatalog.class), context.getBean(BindingManager.class),
                 context.getBean(PublishedAiCatalog.class), context.getBean(AiExecutionPolicyProvider.class), context.getBean(AiAdmissionAuthorizationGuard.class), executions, executions, executions,
-                payloads, payloads, executions, context.getBean(ModelGateway.class), context.getBean(NewAiProperties.class), new NewAiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
+                payloads, payloads, executions, context.getBean(ModelGateway.class), context.getBean(AiProperties.class), new AiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
         OutboxMessage message = executions.claim(OutboxMessage.Kind.DISPATCH, "m5-worker", Duration.ofSeconds(60), 1).block(WAIT).getFirst();
         Invocation acceptedInvocation = executions.find(ExecutionOwners.from(execution), accepted.executionId()).block(WAIT);
         dispatcher.dispatch(message, ExecutionRuntimeContext.start(acceptedInvocation.request().context())).block(WAIT);

@@ -1,12 +1,12 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.model.ModelDraftService;
-import com.arte.ainew.api.model.ModelPublicationService;
-import com.arte.ainew.api.model.ModelResourceService;
-import com.arte.ainew.api.model.ModelUsagePreparationService;
-import com.arte.ainew.application.control.ChatConfigurationQueryService;
-import com.arte.ainew.pojo.model.*;
-import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ai.api.model.ModelDraftService;
+import com.arte.ai.api.model.ModelPublicationService;
+import com.arte.ai.api.model.ModelResourceService;
+import com.arte.ai.api.model.ModelUsagePreparationService;
+import com.arte.ai.application.control.ChatConfigurationQueryService;
+import com.arte.ai.pojo.model.*;
+import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
@@ -144,7 +144,7 @@ class WorkspaceAiGovernanceIntegrationTest {
             DatabaseAiTestCatalog.select(c, actor(), scope(), version.resource().resourceId(), version.publication().binding().definition());
             assertEquals(before, governance(c).getRules(actor(), scope()).configuration());
             assertEquals("BUDGET_RULE_NOT_CONFIGURED", status(c, version).reason());
-            assertTrue(c.getBean(ChatConfigurationQueryService.class).discover(f.f.f.execution(c.getBean(DatabaseAiControlService.class), scope(), Set.of(com.arte.ainew.application.auth.AdmissionAuthorization.INVOKE, com.arte.ainew.application.auth.AdmissionAuthorization.READ), "no-budget")).block(f.WAIT).options().isEmpty());
+            assertTrue(c.getBean(ChatConfigurationQueryService.class).discover(f.f.f.execution(c.getBean(DatabaseAiControlService.class), scope(), Set.of(com.arte.ai.application.auth.AdmissionAuthorization.INVOKE, com.arte.ai.application.auth.AdmissionAuthorization.READ), "no-budget")).block(f.WAIT).options().isEmpty());
             assertEquals(0, count("arte_ai_account"));
             AiControlData.BudgetPreset cap = governance(c).getRules(actor(), scope()).approvedCaps().getFirst();
             rules(c, List.of(cap));
@@ -183,16 +183,16 @@ class WorkspaceAiGovernanceIntegrationTest {
             assertNotEquals(firstModel.resource(), second.resource());
 
             f.accept(c, second, 128);
-            com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec codec = new com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec();
-            com.arte.ainew.pojo.budget.BudgetCommands.Account ledger = codec.decode(f.f.f.f.jdbc.queryForObject(
-                    "SELECT workspace_snapshot FROM arte_ai_account", String.class), com.arte.ainew.pojo.budget.BudgetCommands.Account.class);
+            com.arte.ai.persistence.codec.JacksonExecutionRecordCodec codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
+            com.arte.ai.pojo.budget.BudgetCommands.Account ledger = codec.decode(f.f.f.f.jdbc.queryForObject(
+                    "SELECT workspace_snapshot FROM arte_ai_account", String.class), com.arte.ai.pojo.budget.BudgetCommands.Account.class);
             AiControlData.WorkspaceConfiguration selected = governance(c).get(actor(), scope()).configuration();
             AiControlData.BudgetPreset saved = before.rules().getFirst();
-            AiControlData.BudgetPreset lower = new AiControlData.BudgetPreset(saved.rate(), new com.arte.ainew.pojo.budget.Money(
+            AiControlData.BudgetPreset lower = new AiControlData.BudgetPreset(saved.rate(), new com.arte.ai.pojo.budget.Money(
                     saved.limit().amount().divide(java.math.BigDecimal.TWO), saved.limit().currency()));
             rules(c, List.of(lower));
-            com.arte.ainew.pojo.budget.BudgetCommands.Account updated = codec.decode(f.f.f.f.jdbc.queryForObject(
-                    "SELECT workspace_snapshot FROM arte_ai_account", String.class), com.arte.ainew.pojo.budget.BudgetCommands.Account.class);
+            com.arte.ai.pojo.budget.BudgetCommands.Account updated = codec.decode(f.f.f.f.jdbc.queryForObject(
+                    "SELECT workspace_snapshot FROM arte_ai_account", String.class), com.arte.ai.pojo.budget.BudgetCommands.Account.class);
             assertEquals(ledger.budgetRef(), updated.budgetRef());
             assertEquals(ledger.held(), updated.held());
             assertEquals(ledger.charged(), updated.charged());
@@ -208,7 +208,7 @@ class WorkspaceAiGovernanceIntegrationTest {
         f.context().run(c -> {
             f.prepare(c);
             ModelResourceVersion version = f.publishSelectedFixture(c, "publish", 0, 1, 1);
-            com.arte.ainew.pojo.execution.Invocation invocation = f.accept(c, version, 128);
+            com.arte.ai.pojo.execution.Invocation invocation = f.accept(c, version, 128);
             AiAdmissionAuthorizationGuard guard = c.getBean(AiAdmissionAuthorizationGuard.class);
             AiAdmissionAuthorizationGuard.Permit permit = guard.authorize(f.check(c, invocation, version, AiAdmissionAuthorizationGuard.Boundary.DISPATCH)).block(f.WAIT);
             String ledger = f.f.f.f.jdbc.queryForObject("SELECT workspace_snapshot FROM arte_ai_account", String.class);
@@ -263,7 +263,7 @@ class WorkspaceAiGovernanceIntegrationTest {
                 ReflectionTestUtils.setField(executor, "receipts", proxy);
             }
             AiControlData.BudgetPreset old = before.configuration().rules().getFirst();
-            AiControlData.BudgetPreset lower = new AiControlData.BudgetPreset(old.rate(), new com.arte.ainew.pojo.budget.Money(new java.math.BigDecimal("50"), old.limit().currency()));
+            AiControlData.BudgetPreset lower = new AiControlData.BudgetPreset(old.rate(), new com.arte.ai.pojo.budget.Money(new java.math.BigDecimal("50"), old.limit().currency()));
             int receipts = count("arte_platform_command"), events = count("arte_platform_outbox"), audits = count("arte_platform_audit");
             assertThrows(RuntimeException.class, () -> service.updateRules(actor(), meta("rollback"), scope(), before.workspaceVersion(), before.configuration().version(), List.of(lower)));
             assertEquals(before, service.getRules(actor(), scope()));

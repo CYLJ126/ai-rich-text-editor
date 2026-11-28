@@ -1,19 +1,19 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ainew.application.tool.discovery.StaticToolRegistry;
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.application.support.AdmissionException;
-import com.arte.ainew.pojo.budget.BudgetDefinition;
-import com.arte.ainew.pojo.control.PublishedAiDefinitions;
-import com.arte.ainew.pojo.tool.ToolAdmissionInput;
-import com.arte.ainew.pojo.tool.ToolBindingResolution;
-import com.arte.ainew.pojo.tool.ToolExecutionSnapshot;
-import com.arte.ainew.spi.adapter.PaidToolAdapter;
-import com.arte.ainew.spi.auth.ToolAdmissionAccess;
-import com.arte.ainew.spi.control.BudgetDefinitionProvider;
-import com.arte.ainew.spi.control.PublishedAiCatalog;
+import com.arte.ai.application.tool.discovery.StaticToolRegistry;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.application.support.AdmissionException;
+import com.arte.ai.pojo.budget.BudgetDefinition;
+import com.arte.ai.pojo.control.PublishedAiDefinitions;
+import com.arte.ai.pojo.tool.ToolAdmissionInput;
+import com.arte.ai.pojo.tool.ToolBindingResolution;
+import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
+import com.arte.ai.spi.adapter.PaidToolAdapter;
+import com.arte.ai.spi.auth.ToolAdmissionAccess;
+import com.arte.ai.spi.control.BudgetDefinitionProvider;
+import com.arte.ai.spi.control.PublishedAiCatalog;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 
@@ -128,7 +128,7 @@ public final class PlatformPaidToolAccess {
                     if (!checkAccount) return Mono.just(scopes);
                     return accounts.toolPriceBlocked(tool.price().rate()).flatMap(blocked -> blocked ? Mono.error(denied())
                                 : accounts.lockAccount(definition.owner(), definition.budgetRef(),
-                                        com.arte.ainew.pojo.execution.StoreOutcome.Code.NOT_FOUND))
+                                        com.arte.ai.pojo.execution.StoreOutcome.Code.NOT_FOUND))
                                 .filter(account -> definition.limit().equals(account.limit()) && definition.rate().equals(account.rateVersion()))
                                 .switchIfEmpty(Mono.error(PlatformPaidToolAccess::denied)).thenReturn(scopes);
                 }))

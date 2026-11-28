@@ -1,7 +1,7 @@
 package com.arte.article.spi;
 
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.spi.adapter.ResourceRetrievalProvider;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.spi.adapter.ResourceRetrievalProvider;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.application.ArticleDeliveryService.DeliveryOption;
 import com.arte.article.application.ArticleKnowledgeService.SearchResults;

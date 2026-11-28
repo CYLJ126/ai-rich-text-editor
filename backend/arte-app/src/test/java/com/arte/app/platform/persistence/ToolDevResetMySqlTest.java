@@ -1,13 +1,13 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.application.execution.InvocationDispatchWorker;
-import com.arte.ainew.pojo.tool.ToolDefinition;
-import com.arte.ainew.pojo.tool.ToolDefinitionRevision;
-import com.arte.ainew.pojo.tool.ToolExecutionPolicy;
-import com.arte.ainew.serialization.CanonicalJson;
-import com.arte.ainew.serialization.ToolCatalogDigests;
-import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.ainew.spi.persistence.ToolCatalogStore;
+import com.arte.ai.application.execution.InvocationDispatchWorker;
+import com.arte.ai.pojo.tool.ToolDefinition;
+import com.arte.ai.pojo.tool.ToolDefinitionRevision;
+import com.arte.ai.pojo.tool.ToolExecutionPolicy;
+import com.arte.ai.serialization.CanonicalJson;
+import com.arte.ai.serialization.ToolCatalogDigests;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
+import com.arte.ai.spi.persistence.ToolCatalogStore;
 import com.arte.app.platform.ai.tool.LocalTextTools;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.junit.jupiter.api.Test;

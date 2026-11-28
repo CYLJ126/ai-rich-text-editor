@@ -1,31 +1,31 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ainew.api.conversation.ConversationService;
-import com.arte.ainew.api.entry.ChatService;
-import com.arte.ainew.api.model.ModelDraftService;
-import com.arte.ainew.api.model.ModelResourceService;
-import com.arte.ainew.application.auth.AdmissionAuthorization;
-import com.arte.ainew.application.model.DefaultModelSharingService;
-import com.arte.ainew.common.execution.AcceptedExecution;
-import com.arte.ainew.common.execution.ExecutionAuthorization;
-import com.arte.ainew.common.execution.ExecutionContext;
-import com.arte.ainew.common.execution.ExecutionOwners;
-import com.arte.ainew.context.ExecutionRuntimeContext;
-import com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ainew.pojo.context.ContextBudget;
-import com.arte.ainew.pojo.context.ContextRequest;
-import com.arte.ainew.pojo.entry.EntryRequests;
-import com.arte.ainew.pojo.execution.ExecutionCommands;
-import com.arte.ainew.pojo.execution.ExecutionOptions;
-import com.arte.ainew.pojo.execution.Invocation;
-import com.arte.ainew.pojo.execution.OutboxMessage;
-import com.arte.ainew.pojo.generation.ChatMessage;
-import com.arte.ainew.pojo.generation.GenerationOptions;
-import com.arte.ainew.pojo.model.*;
-import com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard;
-import com.arte.ainew.spi.control.AiResourceEntitlementService;
-import com.arte.ainew.spi.control.BudgetDefinitionProvider;
-import com.arte.ainew.spi.persistence.DispatchPreparationStore;
+import com.arte.ai.api.conversation.ConversationService;
+import com.arte.ai.api.entry.ChatService;
+import com.arte.ai.api.model.ModelDraftService;
+import com.arte.ai.api.model.ModelResourceService;
+import com.arte.ai.application.auth.AdmissionAuthorization;
+import com.arte.ai.application.model.DefaultModelSharingService;
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
+import com.arte.ai.context.ExecutionRuntimeContext;
+import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ai.pojo.context.ContextBudget;
+import com.arte.ai.pojo.context.ContextRequest;
+import com.arte.ai.pojo.entry.EntryRequests;
+import com.arte.ai.pojo.execution.ExecutionCommands;
+import com.arte.ai.pojo.execution.ExecutionOptions;
+import com.arte.ai.pojo.execution.Invocation;
+import com.arte.ai.pojo.execution.OutboxMessage;
+import com.arte.ai.pojo.generation.ChatMessage;
+import com.arte.ai.pojo.generation.GenerationOptions;
+import com.arte.ai.pojo.model.*;
+import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
+import com.arte.ai.spi.control.AiResourceEntitlementService;
+import com.arte.ai.spi.control.BudgetDefinitionProvider;
+import com.arte.ai.spi.persistence.DispatchPreparationStore;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.PlatformModelSharingConfiguration;
 import com.arte.app.platform.identity.RbacIdentityProvider;
@@ -269,9 +269,9 @@ class TenantModelSharingIntegrationTest {
 
     ModelPublications.Status status(ApplicationContext c) {
         return f.f.f.f.tx.required(() -> {
-            com.arte.ainew.application.model.DefaultModelPublicationService publications = c.getBean(com.arte.ainew.application.model.DefaultModelPublicationService.class);
+            com.arte.ai.application.model.DefaultModelPublicationService publications = c.getBean(com.arte.ai.application.model.DefaultModelPublicationService.class);
             publications.lock(bob, target);
-            com.arte.ainew.pojo.model.ModelPublications.Release release = c.getBean(com.arte.ainew.spi.model.ModelPublicationStore.class)
+            com.arte.ai.pojo.model.ModelPublications.Release release = c.getBean(com.arte.ai.spi.model.ModelPublicationStore.class)
                     .find(target, version.publication().binding().definition(), true).orElseThrow();
             String reason = publications.readiness(bob, release, target);
             return new ModelPublications.Status(release.binding(), reason == null, reason == null ? "READY" : reason, release.maxOutputTokens());
@@ -431,31 +431,31 @@ class TenantModelSharingIntegrationTest {
                 scopes(c, 0, Set.of(target.workspaceId()));
                 consumers(c, 1, Set.of(bob.principal().subjectId()));
                 // 本例从无账户开始，经正式本人准备接口再进入真实跨空间生成与结算。
-                com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec codec = new com.arte.ainew.persistence.codec.JacksonExecutionRecordCodec();
+                com.arte.ai.persistence.codec.JacksonExecutionRecordCodec codec = new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec();
                 f.f.f.f.jdbc.query("SELECT id_key,workspace_snapshot FROM arte_ai_account", (org.springframework.jdbc.core.RowCallbackHandler) row -> {
-                    com.arte.ainew.pojo.budget.BudgetCommands.Account account = codec.decode(row.getString(2), com.arte.ainew.pojo.budget.BudgetCommands.Account.class);
+                    com.arte.ai.pojo.budget.BudgetCommands.Account account = codec.decode(row.getString(2), com.arte.ai.pojo.budget.BudgetCommands.Account.class);
                     if (account.owner().subjectId().equals(bob.principal().subjectId()) && account.owner().workspaceId().equals(target.workspaceId())) {
                         f.f.f.f.jdbc.update("DELETE FROM arte_ai_account WHERE id_key=?", row.getString(1));
                     }
                 });
                 f.f.f.f.jdbc.update("DELETE FROM arte_ai_budget_definition WHERE tenant_id=? AND workspace_id=? AND subject_id=?", target.tenantId(), target.workspaceId(), bob.principal().subjectId());
-                com.arte.ainew.api.model.ModelUsagePreparationService preparation = c.getBean(com.arte.ainew.api.model.ModelUsagePreparationService.class);
-                assertEquals(com.arte.ainew.pojo.model.ModelUsagePreparation.State.PREPARABLE,
+                com.arte.ai.api.model.ModelUsagePreparationService preparation = c.getBean(com.arte.ai.api.model.ModelUsagePreparationService.class);
+                assertEquals(com.arte.ai.pojo.model.ModelUsagePreparation.State.PREPARABLE,
                         preparation.status(bob, target, f.model.resource(), version.publication().binding().definition()).state());
-                assertEquals(com.arte.ainew.pojo.model.ModelUsagePreparation.State.READY,
+                assertEquals(com.arte.ai.pojo.model.ModelUsagePreparation.State.READY,
                         preparation.prepare(bob, meta("real-target-own-budget"), target, f.model.resource(), version.publication().binding().definition()).value().state());
-                com.arte.ainew.pojo.execution.Invocation accepted = acceptBob(c);
-                com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence executions = c.getBean(com.arte.ainew.persistence.mybatis.MybatisExecutionPersistence.class);
-                com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence payloads = c.getBean(com.arte.ainew.persistence.mybatis.MybatisPayloadPersistence.class);
-                com.arte.ainew.application.execution.GenerationDispatcher dispatcher = new com.arte.ainew.application.execution.GenerationDispatcher(
-                        c.getBean(com.arte.ainew.application.auth.AdmissionAuthorization.class), c.getBean(com.arte.ainew.api.control.CapabilityCatalog.class), c.getBean(com.arte.ainew.api.control.BindingManager.class),
-                        c.getBean(com.arte.ainew.spi.control.PublishedAiCatalog.class), c.getBean(com.arte.ainew.spi.control.AiExecutionPolicyProvider.class), c.getBean(com.arte.ainew.spi.auth.AiAdmissionAuthorizationGuard.class),
-                        executions, executions, executions, payloads, payloads, executions, c.getBean(com.arte.ainew.spi.gateway.ModelGateway.class), c.getBean(com.arte.ainew.config.NewAiProperties.class),
-                        new com.arte.ainew.config.NewAiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
-                com.arte.ainew.pojo.execution.OutboxMessage message = executions.claim(com.arte.ainew.pojo.execution.OutboxMessage.Kind.DISPATCH, "tenant-real-worker", Duration.ofSeconds(60), 1).block(Duration.ofSeconds(20)).getFirst();
+                com.arte.ai.pojo.execution.Invocation accepted = acceptBob(c);
+                com.arte.ai.persistence.mybatis.MybatisExecutionPersistence executions = c.getBean(com.arte.ai.persistence.mybatis.MybatisExecutionPersistence.class);
+                com.arte.ai.persistence.mybatis.MybatisPayloadPersistence payloads = c.getBean(com.arte.ai.persistence.mybatis.MybatisPayloadPersistence.class);
+                com.arte.ai.application.execution.GenerationDispatcher dispatcher = new com.arte.ai.application.execution.GenerationDispatcher(
+                        c.getBean(com.arte.ai.application.auth.AdmissionAuthorization.class), c.getBean(com.arte.ai.api.control.CapabilityCatalog.class), c.getBean(com.arte.ai.api.control.BindingManager.class),
+                        c.getBean(com.arte.ai.spi.control.PublishedAiCatalog.class), c.getBean(com.arte.ai.spi.control.AiExecutionPolicyProvider.class), c.getBean(com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard.class),
+                        executions, executions, executions, payloads, payloads, executions, c.getBean(com.arte.ai.spi.gateway.ModelGateway.class), c.getBean(com.arte.ai.config.AiProperties.class),
+                        new com.arte.ai.config.AiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
+                com.arte.ai.pojo.execution.OutboxMessage message = executions.claim(com.arte.ai.pojo.execution.OutboxMessage.Kind.DISPATCH, "tenant-real-worker", Duration.ofSeconds(60), 1).block(Duration.ofSeconds(20)).getFirst();
                 dispatcher.dispatch(message, ExecutionRuntimeContext.start(accepted.request().context())).block(Duration.ofSeconds(20));
-                com.arte.ainew.pojo.execution.Invocation complete = executions.find(message.owner(), message.invocationId()).block(Duration.ofSeconds(20));
-                assertEquals(com.arte.ainew.pojo.execution.Invocation.State.SUCCEEDED, complete.state(), String.valueOf(complete.error()));
+                com.arte.ai.pojo.execution.Invocation complete = executions.find(message.owner(), message.invocationId()).block(Duration.ofSeconds(20));
+                assertEquals(com.arte.ai.pojo.execution.Invocation.State.SUCCEEDED, complete.state(), String.valueOf(complete.error()));
                 assertEquals(new ExecutionOwner(target.tenantId(), target.workspaceId(), bob.principal().subjectId()), message.owner());
                 assertEquals(1, calls.get());
                 assertEquals(1L, f.f.f.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_settlement WHERE evidence_kind='PROVIDER_BILL'", Long.class));

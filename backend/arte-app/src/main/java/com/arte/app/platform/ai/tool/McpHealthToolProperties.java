@@ -1,8 +1,8 @@
 package com.arte.app.platform.ai.tool;
 
-import com.arte.ainew.infrastructure.http.HttpEgressPolicy;
-import com.arte.ainew.pojo.control.ConnectionDefinition;
-import com.arte.ainew.pojo.tool.ToolDefinitionRevision;
+import com.arte.ai.infrastructure.http.HttpEgressPolicy;
+import com.arte.ai.pojo.control.ConnectionDefinition;
+import com.arte.ai.pojo.tool.ToolDefinitionRevision;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 

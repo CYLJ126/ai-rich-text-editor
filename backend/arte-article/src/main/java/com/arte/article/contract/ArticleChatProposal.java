@@ -1,8 +1,8 @@
 package com.arte.article.contract;
 
-import com.arte.ainew.api.entry.ChatResultEvidenceService;
-import com.arte.ainew.common.validation.ContractChecks;
-import com.arte.ainew.pojo.execution.ResultRef;
+import com.arte.ai.api.entry.ChatResultEvidenceService;
+import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.execution.ResultRef;
 import com.arte.article.contract.ArticleAi.Base;
 import com.arte.article.contract.ArticleAi.Range;
 import com.arte.article.contract.ArticleWriting.Target;

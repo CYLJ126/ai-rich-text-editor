@@ -1,7 +1,7 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.ainew.pojo.model.ModelDrafts;
-import com.arte.ainew.pojo.model.ModelSharingPolicy;
+import com.arte.ai.pojo.model.ModelDrafts;
+import com.arte.ai.pojo.model.ModelSharingPolicy;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.web.platform.ModelResourcePayload;
 import com.arte.app.web.platform.PlatformHttpContext;
