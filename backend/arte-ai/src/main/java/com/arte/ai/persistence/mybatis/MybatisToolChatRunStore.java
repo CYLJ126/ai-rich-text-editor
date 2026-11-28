@@ -51,7 +51,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  */
 public final class MybatisToolChatRunStore implements ToolChatRunStore {
 
-    private JdbcChatCommandStore chatCommands;
+    private MybatisExecutionPersistence.ChatCommandGate chatCommands;
     private final ToolChatRunMapper mapper;
     private final SystemMapper system;
     private final AdmissionMapper admission;
@@ -65,7 +65,7 @@ public final class MybatisToolChatRunStore implements ToolChatRunStore {
     private final TransactionTemplate tx;
     private final ToolSchemaValidator schemas = new ToolSchemaValidator();
 
-    public MybatisToolChatRunStore withChatCommandGate(JdbcChatCommandStore gate) {
+    public MybatisToolChatRunStore withChatCommandGate(MybatisExecutionPersistence.ChatCommandGate gate) {
         this.chatCommands = gate;
         return this;
     }

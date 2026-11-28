@@ -181,7 +181,7 @@ public class ConfigurationAssemblyTest {
             values.put("arte.ai-chat-command.send-enabled", false);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixed-config", values));
             context.registerBean("appDataSource", DataSource.class, () -> physical);
-            context.register(AiAdmissionConfiguration.class);
+            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.JdbcChatCommandFixtureConfiguration.class);
             TestSources.install(context);
             context.refresh();
             assertEquals(1, context.getBeansOfType(DataSource.class).size());

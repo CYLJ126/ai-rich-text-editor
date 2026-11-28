@@ -191,7 +191,7 @@ class DatabaseAiControlIntegrationTest {
     void linkedConversationCreatesAndReplaysWithDatabaseAuthorization() {
         Scope scope = f.initialize().value().workspace().scope();
         f.jdbc.execute("CREATE TABLE test_chat_link (conversation_id VARCHAR(64) PRIMARY KEY)");
-        context().withUserConfiguration(AiExecutionConfiguration.class)
+        context().withUserConfiguration(AiExecutionConfiguration.class, com.arte.ai.testing.JdbcChatCommandFixtureConfiguration.class)
                 .withPropertyValues("arte.ai-chat-command.gate-enabled=true", "arte.ai-chat-command.send-enabled=true",
                         "arte.ai-execution.enabled=true").run(c -> {
                     assertNull(c.getStartupFailure());

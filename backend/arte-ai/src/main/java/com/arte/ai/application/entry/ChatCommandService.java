@@ -16,7 +16,6 @@ import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.infrastructure.control.ExecutionPolicies;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
-import com.arte.ai.persistence.mybatis.JdbcChatCommandStore;
 import com.arte.ai.pojo.budget.Money;
 import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextRequest;
@@ -71,7 +70,7 @@ public final class ChatCommandService {
             AI_TOOL_POLICY_DENIED, AI_BUDGET_NOT_AVAILABLE, AI_INPUT_LIMIT_EXCEEDED, AI_EXECUTION_LIMIT_EXCEEDED,
             AI_CONTEXT_CAPACITY_MISMATCH, AI_INVALID_CONTEXT_SNAPSHOT, AI_BUDGET_NOT_INITIALIZED, AI_BUDGET_CONFIGURATION_CONFLICT,
             AI_TOOL_CONFIGURATION_INVALID, AI_TOOL_PLAN_CHANGED, AI_OUTPUT_RESERVATION_EXCEEDED);
-    private final JdbcChatCommandStore store;
+    private final SynchronousChatStore store;
     private final ConversationService conversations;
     private final DefaultChatService chat;
     private final InvocationCoordinator coordinator;
@@ -130,11 +129,41 @@ public final class ChatCommandService {
         Mono<Integer> expire(int batch);
     }
 
+    /** 存储在一个同步事务中完成聊天命令操作的端口。 */
+    public interface SynchronousChatStore {
+        Mono<Defaults> defaults(Conversation conversation);
+
+        Mono<Defaults> appliedDefaults(Conversation conversation, String operation, ApplyDefaults request);
+
+        Mono<Defaults> applyDefaults(Conversation conversation, String operation, ApplyDefaults request, Runnable requireCurrent);
+
+        void initializeDefaults(Conversation conversation, Settings settings);
+
+        Mono<Ticket> saveTicket(Conversation conversation, String ticketId, Plan plan, Instant limit);
+
+        Mono<Ticket> ticket(Conversation conversation, String ticketId);
+
+        Mono<ConfirmedScope> confirmedScope(Conversation conversation);
+
+        Mono<Boolean> revokeScope(Conversation conversation, long expectedVersion, Runnable requireCurrent);
+
+        Mono<CommandRecord> register(Conversation conversation, String operation, String digest, String confirmation, Ticket ticket,
+                                     Confirmation mode, ExecutionContext context, RegistrationIds ids, Runnable requireCurrent);
+
+        Mono<CommandRecord> read(Conversation conversation, String operation);
+
+        Mono<List<Status>> recent(Conversation conversation);
+
+        Mono<CommandRecord> close(Conversation conversation, String operation, String reason, boolean onlyExpired, Runnable requireCurrent);
+
+        Mono<Integer> expire(int batch);
+    }
+
     public boolean supportsReactiveLinkedCreation() {
         return reactiveChatStore != null;
     }
 
-    public ChatCommandService(JdbcChatCommandStore store, ReactiveChatStore reactiveChatStore,
+    public ChatCommandService(SynchronousChatStore store, ReactiveChatStore reactiveChatStore,
                               ConversationService conversations, DefaultChatService chat,
                               InvocationCoordinator coordinator, ObjectProvider<ToolChatService> tools,
                               ObjectProvider<ToolSetService> toolSets, ObjectProvider<AssistantContextAccess> assistants,
@@ -367,9 +396,9 @@ public final class ChatCommandService {
     private Mono<CommandRecord> closeCommand(Conversation conversation, String operation, String reason, boolean onlyExpired,
                                              ExecutionContext authorize) {
         if (reactiveChatStore == null) {
-            return authorize == null ? store.close(conversation, operation, reason, onlyExpired)
-                    : store.close(conversation, operation, reason, onlyExpired,
-                    () -> authorization.requireInCurrentTransaction(authorize, AdmissionAuthorization.CONVERSATION));
+            return store.close(conversation, operation, reason, onlyExpired, () -> {
+                if (authorize != null) authorization.requireInCurrentTransaction(authorize, AdmissionAuthorization.CONVERSATION);
+            });
         }
         return reactiveChatStore.close(conversation, operation, reason, onlyExpired,
                 authorize == null ? Mono::empty : () -> authorization.requireInReactiveTransaction(authorize, AdmissionAuthorization.CONVERSATION));

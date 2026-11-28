@@ -1,5 +1,8 @@
 package com.arte.ai.persistence.mybatis;
 
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.common.execution.ExecutionContext;
+
 import com.arte.ai.api.execution.BudgetService;
 import com.arte.ai.application.conversation.ConversationExecutionPolicy;
 import com.arte.ai.application.execution.DispatchSchedulingException;
@@ -61,7 +64,13 @@ import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 public final class MybatisExecutionPersistence implements ToolBillingStore, ExecutionStore, ExecutionReadStore, ExecutionEventStore,
         ExecutionOutboxStore, AdmissionCatalogStore, BudgetService, ReconciliationStore, DispatchLimitStore, DispatchPreparationStore, ToolRecoveryStore, DispatchSchedulingStore {
 
-    private JdbcChatCommandStore chatCommands;
+    @FunctionalInterface
+    public interface ChatCommandGate {
+        void acceptInCurrentTransaction(Conversation conversation, ExecutionContext execution, String turnId,
+                                        AcceptedExecution.Kind kind, Instant acceptedAt);
+    }
+
+    private ChatCommandGate chatCommands;
     private final DispatchSchedulingPersistence scheduling;
     private final SchedulingMapper schedulingMapper;
     private final ToolApprovalMapper toolApprovals;
@@ -98,7 +107,7 @@ public final class MybatisExecutionPersistence implements ToolBillingStore, Exec
     private final Runnable eventWakeup;
     private final Runnable dispatchWakeup;
 
-    public MybatisExecutionPersistence withChatCommandGate(JdbcChatCommandStore gate) {
+    public MybatisExecutionPersistence withChatCommandGate(ChatCommandGate gate) {
         this.chatCommands = gate;
         return this;
     }

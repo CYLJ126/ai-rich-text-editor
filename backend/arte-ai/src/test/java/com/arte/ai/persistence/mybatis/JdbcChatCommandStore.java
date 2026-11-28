@@ -1,5 +1,6 @@
 package com.arte.ai.persistence.mybatis;
 
+import com.arte.ai.application.entry.ChatCommandService.SynchronousChatStore;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.AcceptedExecution;
 import com.arte.ai.common.execution.ExecutionContext;
@@ -33,7 +34,7 @@ import static com.arte.core.enums.ResultCodeEnum.*;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/14 19:12 ✾
  */
-public final class JdbcChatCommandStore {
+public final class JdbcChatCommandStore implements SynchronousChatStore, MybatisExecutionPersistence.ChatCommandGate {
 
     private static final int RECENT_LIMIT = 10;
     private static final String COLUMNS = "operation_key,state,accepted_ms,reason,payload";
@@ -204,7 +205,8 @@ public final class JdbcChatCommandStore {
      * Called inside the existing admission's physical transaction with the conversation row already locked.
      * The receipt, execution, outbox and transfer of the conversation gate commit or roll back together.
      */
-    void acceptInCurrentTransaction(Conversation c, ExecutionContext execution, String turnId,
+    @Override
+    public void acceptInCurrentTransaction(Conversation c, ExecutionContext execution, String turnId,
                                     AcceptedExecution.Kind kind, Instant acceptedAt) {
         if (!org.springframework.transaction.support.TransactionSynchronizationManager.hasResource(source))
             throw new IllegalStateException("Chat command gate requires its physical transaction");

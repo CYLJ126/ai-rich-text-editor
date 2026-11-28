@@ -140,7 +140,7 @@ public class AiAdmissionConfiguration {
     MybatisExecutionPersistence executionPersistence(AiProperties properties, ListableBeanFactory beans,
                                                      ExecutionRecordCodec codec, @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
                                                      LocalExecutionEventNotifier notifier, LocalDispatchNotifier dispatchNotifier, AiExecutionProperties executionProperties,
-                                                     ObjectProvider<JdbcChatCommandStore> chatCommands) {
+                                                     ObjectProvider<MybatisExecutionPersistence.ChatCommandGate> chatCommands) {
         return new MybatisExecutionPersistence(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler,
                 notifier::wakePublisher, dispatchNotifier::committed, executionProperties.scheduling(), true)
                 .withChatCommandGate(chatCommands.getIfAvailable());
@@ -471,14 +471,6 @@ public class AiAdmissionConfiguration {
                 admission == null ? executions.getObject() : null, states, properties).executionReads(lookups, admission);
     }
 
-    @Bean(initMethod = "verifySchema")
-    @ConditionalOnProperty(prefix = "arte.ai-chat-command", name = "gate-enabled", havingValue = "true")
-    @ConditionalOnMissingBean(ChatCommandService.ReactiveChatStore.class)
-    JdbcChatCommandStore chatCommandStore(AiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
-                                          @Qualifier("aiPersistenceScheduler") Scheduler scheduler) {
-        return new JdbcChatCommandStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler);
-    }
-
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-chat-command", name = "gate-enabled", havingValue = "true")
     @ConditionalOnBean(ChatCommandService.ReactiveChatStore.class)
@@ -488,7 +480,7 @@ public class AiAdmissionConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-chat-command", name = "gate-enabled", havingValue = "true")
-    ChatCommandService chatCommandService(ObjectProvider<JdbcChatCommandStore> commands, ConversationService conversations, DefaultChatService chat,
+    ChatCommandService chatCommandService(ObjectProvider<ChatCommandService.SynchronousChatStore> commands, ConversationService conversations, DefaultChatService chat,
                                           InvocationCoordinator coordinator,
                                           ObjectProvider<com.arte.ai.application.tool.chat.ToolChatService> tools,
                                           ObjectProvider<com.arte.ai.application.tool.chat.ToolSetService> toolSets,
@@ -510,7 +502,7 @@ public class AiAdmissionConfiguration {
 
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-chat-command", name = "gate-enabled", havingValue = "true")
-    ChatCommandExpiry chatCommandExpiry(ObjectProvider<JdbcChatCommandStore> commands,
+    ChatCommandExpiry chatCommandExpiry(ObjectProvider<ChatCommandService.SynchronousChatStore> commands,
                                         ObjectProvider<ChatCommandService.ReactiveChatStore> reactiveChatStore) {
         var reactive = reactiveChatStore.getIfAvailable();
         return new ChatCommandExpiry(reactive == null ? commands.getObject()::expire : reactive::expire);

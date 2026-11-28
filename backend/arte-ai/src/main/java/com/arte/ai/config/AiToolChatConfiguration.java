@@ -62,7 +62,7 @@ public class AiToolChatConfiguration {
     @ConditionalOnMissingBean(ToolChatRunStore.class)
     MybatisToolChatRunStore toolChatRunStore(AiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
                                              @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                             ObjectProvider<com.arte.ai.persistence.mybatis.JdbcChatCommandStore> chatCommands) {
+                                             ObjectProvider<com.arte.ai.persistence.mybatis.MybatisExecutionPersistence.ChatCommandGate> chatCommands) {
         return new MybatisToolChatRunStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler).withChatCommandGate(chatCommands.getIfAvailable());
     }
 }
