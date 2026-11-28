@@ -81,15 +81,6 @@ public class NewAiExecutionConfiguration {
                 beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler);
     }
 
-    @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-continuation", name = "enabled", havingValue = "true")
-    @ConditionalOnMissingBean(ProviderContinuationStore.class)
-    ProviderContinuationStore providerContinuationStore(NewAiProperties properties, ListableBeanFactory beans,
-                                                        ExecutionRecordCodec codec, NewAiContinuationProperties keys,
-                                                        @Qualifier("newAiThinkingScheduler") Scheduler scheduler) {
-        return new JdbcProviderContinuationStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler, keys);
-    }
-
     @Bean("newAiLiveTextNotifier")
     LiveTextNotifier liveTextNotifier() {
         return new LiveTextNotifier();

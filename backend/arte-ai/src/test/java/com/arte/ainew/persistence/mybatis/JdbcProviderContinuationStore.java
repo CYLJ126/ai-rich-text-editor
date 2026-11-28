@@ -37,7 +37,7 @@ import static com.arte.ainew.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ainew.serialization.CanonicalJson.key;
 
 /**
- * 在独立事务中加密保存完整模型轮次。续传只读取同一 Run 中已经成功完成的早期轮次。
+ * 工具聊天协议测试的存储夹具，在独立事务中加密保存完整模型轮次。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/27 17:13 ✾
