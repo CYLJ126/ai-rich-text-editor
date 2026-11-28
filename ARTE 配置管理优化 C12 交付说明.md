@@ -23,8 +23,8 @@ ChatNew 的显式应用另有组件测试。历史固定会话浏览器闭环见
 |------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------|
 | 独立租户概览，空间政策在空间详情维护     | [租户页](frontend/src/pages/Environment/Tenants/index.tsx)、[空间详情](frontend/src/features/workspace/WorkspaceDetailForm.tsx)                                                                | CA06～CA09、CA20～CA24 |
 | 本页配置对象、显式进入与离开保护         | [工作空间页](frontend/src/pages/Environment/Workspaces/index.tsx)、[配置导航边界](frontend/src/features/configuration/ConfigurationBoundary.tsx)                                               | CA01～CA05、CA28       |
-| 管理空间筛选、平台审核区域及跨页任务往返 | [模型配置页](frontend/src/pages/AI/Models/index.tsx)、[定位与返回](frontend/src/features/ainew/aiNavigation.ts)                                                                                | CA10～CA14             |
-| 维护阶段、空间条件和本人条件             | [模型详情](frontend/src/features/ainew/ModelManager.tsx)、[模型条件与本人准备](backend/arte-app/src/main/java/com/arte/app/platform/ai/DatabaseModelUsagePreparationService.java)              | CA15～CA16             |
+| 管理空间筛选、平台审核区域及跨页任务往返 | [模型配置页](frontend/src/pages/AI/Models/index.tsx)、[定位与返回](frontend/src/features/ai/aiNavigation.ts)                                                                                | CA10～CA14             |
+| 维护阶段、空间条件和本人条件             | [模型详情](frontend/src/features/ai/ModelManager.tsx)、[模型条件与本人准备](backend/arte-app/src/main/java/com/arte/app/platform/ai/DatabaseModelUsagePreparationService.java)              | CA15～CA16             |
 | 模型版本、精确费率与预算规则的关联       | [空间 AI 配置](frontend/src/features/workspace/WorkspaceAiGovernanceEditor.tsx)、[空间 AI 治理服务](backend/arte-app/src/main/java/com/arte/app/platform/ai/WorkspaceAiGovernanceService.java) | CA17～CA19             |
 | 政策分组、上限及效果                     | [政策编辑器](frontend/src/features/workspace/PolicyEditor.tsx)                                                                                                                                 | CA20～CA21             |
 | 两级邀请、成员治理及撤权                 | [成员面板](frontend/src/features/workspace/MembershipPanel.tsx)、[成员治理服务](backend/arte-core/src/main/java/com/arte/core/application/workspace/DefaultMembershipGovernanceService.java)   | CA24～CA28             |
@@ -76,7 +76,7 @@ ChatNew 的显式应用另有组件测试。历史固定会话浏览器闭环见
 | 空间目录与偏好       | `/workspace/` 下的 `browseAccessibleWorkspaces`、`getWorkspace`、`getWorkspacePreference`、`updateWorkspacePreference`                                                                  | 目录可按租户过滤。用完整 scope 定位，进入和偏好维护分别显式执行                                                  |
 | 政策和效果           | `/workspace/` 下的 `getTenantPolicy`、`getWorkspacePolicy`、`previewWorkspacePolicy`、`updateTenantPolicy`、`updateWorkspacePolicy`                                                     | 预览只读，使用预览基准版本。空间详情只显示受权上限及效果                                                         |
 | 资格、启用与规则     | `/workspace/ai/` 下的 `getConfigurationCapabilities`、`getConfiguration`、`prepareConfiguration`、`updateConfiguration`、`getBudgetRules`、`listBudgetRateOptions`、`updateBudgetRules` | 平台资格查询独立于 scope。空间启用与规则独立保存                                                                 |
-| 模型条件与本人准备   | `/ai-new/model-resource/` 下的 `getModelUsageChecks`、`getModelUsagePreparation`、`prepareModelUsage`                                                                                   | 显式传执行 scope 与实际模型、绑定版本。读取不建账                                                                |
+| 模型条件与本人准备   | `/ai/model-resource/` 下的 `getModelUsageChecks`、`getModelUsagePreparation`、`prepareModelUsage`                                                                                   | 显式传执行 scope 与实际模型、绑定版本。读取不建账                                                                |
 | 成员及回执           | `/workspace/getMembershipCapabilities`、两级成员及邀请端点、`/workspace/getWorkspaceCommandReceipt`                                                                                     | 写入用原 `Idempotency-Key`，依据当前资格、范围及版本核验。见 [C11 说明](ARTE%20配置管理优化%20C11%20交付说明.md) |
 
 配置路由的账号、管理空间、执行空间及聊天来源独立核对。旧 `/AI/Models`、`/AI/ModelSharing`、`/AI/Connections`、
@@ -127,7 +127,7 @@ ChatNew 的显式应用另有组件测试。历史固定会话浏览器闭环见
 前端复现，在 frontend 目录执行：
 
 ```sh
-npm test -- src/features/workspace src/features/configuration src/features/ainew \
+npm test -- src/features/workspace src/features/configuration src/features/ai \
   src/services/platform src/services/arte-ai src/pages/Environment src/pages/Workspace/Policies \
   src/pages/AI/Models src/pages/AI/ChatNew
 npm test -- src/pages/AI/ChatNew/index.test.tsx --maxWorkers=1

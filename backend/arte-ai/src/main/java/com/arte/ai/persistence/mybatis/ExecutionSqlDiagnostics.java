@@ -20,7 +20,7 @@ import java.util.Collection;
 import java.util.function.LongSupplier;
 
 /**
- * 独立新 AI 工厂的 SQL 诊断，只输出参数化 SQL，不输出绑定参数、快照或结果正文。
+ * 独立AI 工厂的 SQL 诊断，只输出参数化 SQL，不输出绑定参数、快照或结果正文。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 22:28 ✾
@@ -63,15 +63,15 @@ public final class ExecutionSqlDiagnostics implements Interceptor {
         try {
             if (verbose && log.isDebugEnabled()) {
                 sql = sql(statement, invocation.getArgs()[1]);
-                log.debug("New AI SQL started, statement={}, command={}, sql={}", statement.getId(), statement.getSqlCommandType(), sql);
+                log.debug("AI SQL started, statement={}, command={}, sql={}", statement.getId(), statement.getSqlCommandType(), sql);
             }
             var result = invocation.proceed();
             long elapsed = nanoTime.getAsLong() - started;
-            if (verbose) log.debug("New AI SQL completed, statement={}, elapsedMs={}, rows={}", statement.getId(),
+            if (verbose) log.debug("AI SQL completed, statement={}, elapsedMs={}, rows={}", statement.getId(),
                     elapsed / 1_000_000, result instanceof Collection<?> rows ? rows.size() : result instanceof Number count ? count : null);
             if (background != null && elapsed >= background.slowSqlThreshold().toNanos()) {
                 if (sql == null) sql = sql(statement, invocation.getArgs()[1]);
-                log.warn("New AI background SQL slow, statement={}, command={}, elapsedMs={}, sql={}",
+                log.warn("AI background SQL slow, statement={}, command={}, elapsedMs={}, sql={}",
                         statement.getId(), statement.getSqlCommandType(), elapsed / 1_000_000, sql);
             }
             return result;
@@ -79,7 +79,7 @@ public final class ExecutionSqlDiagnostics implements Interceptor {
             if (sql == null) sql = sql(statement, invocation.getArgs()[1]);
             var root = NestedExceptionUtils.getMostSpecificCause(failure);
             var jdbc = root instanceof SQLException exception ? exception : null;
-            log.error("New AI SQL failed, statement={}, command={}, elapsedMs={}, sqlState={}, vendorCode={}, rootType={}, sql={}",
+            log.error("AI SQL failed, statement={}, command={}, elapsedMs={}, sqlState={}, vendorCode={}, rootType={}, sql={}",
                     statement.getId(), statement.getSqlCommandType(), (nanoTime.getAsLong() - started) / 1_000_000,
                     jdbc == null ? null : jdbc.getSQLState(), jdbc == null ? null : jdbc.getErrorCode(), root.getClass().getName(), sql);
             throw failure;

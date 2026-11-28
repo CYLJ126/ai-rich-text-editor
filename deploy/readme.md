@@ -1,9 +1,9 @@
 # Docker 部署
 
-全新数据库先执行基础和 RBAC 初始化，再由 `mysql/sql/arte-current-schema.sql` 按依赖顺序加载平台、ainew 和 article
+全新数据库先执行基础和 RBAC 初始化，再由 `mysql/sql/arte-current-schema.sql` 按依赖顺序加载平台、AI 和 article
 Schema。发布包同时包含该清单引用的 `backend/arte-*/scripts` SQL，解压时保留与 deploy 相邻的目录结构。SQL 出错会停止初始化。
 
-本地嵌入默认关闭，启用 `ARTE_AI_NEW_LOCAL_EMBEDDING_ENABLED` 后通过 ainew 使用打包的 BGE
+本地嵌入默认关闭，启用 `ARTE_AI_LOCAL_EMBEDDING_ENABLED` 后通过 AI 使用打包的 BGE
 Small。聊天模型通过当前模型管理流程配置连接、发布、空间启用和本人预算。后续清理与验收结果统一记录在仓库根目录《旧AI功能清理记录.md》。
 
 这套部署采用成熟开源项目常见的“CI 构建镜像，Compose 只负责运行”模式：
@@ -33,7 +33,7 @@ Small。聊天模型通过当前模型管理流程配置连接、发布、空间
 
 全新数据库会导入管理员 `admin`，初始密码为 `Aa111111`，以及启用状态的角色和菜单。首次登录后请立即修改密码。`JWT_DEFAULT_PASSWORD` 是应用重置密码/创建用户时使用的默认值，不会改写 DML 中管理员的密码哈希。
 
-全新初始化按当前平台、ainew 与 article Schema 建表，模型和文章内容通过现行应用入口创建。初始化仅在空 MySQL
+全新初始化按当前平台、AI 与 article Schema 建表，模型和文章内容通过现行应用入口创建。初始化仅在空 MySQL
 数据卷执行，脚本出错立即停止。已有数据库由使用者按自己的数据处置方案准备，应用启动不会删除数据或自动导入历史内容。
 
 ## SM2 / JWT 密钥自动生成

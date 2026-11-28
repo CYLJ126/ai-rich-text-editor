@@ -68,17 +68,17 @@ UNKNOWN；本批不提供远端结果核对或自动重发。
 公共 profile 和运行资源已映射以下四项，默认关闭；endpoint 与 origins 默认为空，启用但缺配置会启动失败：
 
 ```properties
-arte.ai-new-tool-http.enabled=false
-arte.ai-new-tool-http.version=v1
-arte.ai-new-tool-http.endpoint=
-arte.ai-new-tool-http.allowed-origins=
+arte.ai-tool-http.enabled=false
+arte.ai-tool-http.version=v1
+arte.ai-tool-http.endpoint=
+arte.ai-tool-http.allowed-origins=
 ```
 
 在受信部署配置设置完整地址及独立白名单，例如 `
 endpoint=https://status.example.com/actuator/health`、`allowed-origins=https://status.example.com`，然后显式开启 HTTP
 开关。地址不可含用户信息、查询串或 fragment；白名单只填 origin。示例域名不是本批实际调用的服务。
 
-沿用原 `ai-new`、TOOL、execution、分类调度开关；聊天另需 S4 工具模型、模型账户、空间批准、工具聊天和 Run
+沿用原 `ai`、TOOL、execution、分类调度开关；聊天另需 S4 工具模型、模型账户、空间批准、工具聊天和 Run
 Worker。没有自动发布、建绑、授权角色或启动真实远端探测。
 
 1. 停止新提交并按现有部署步骤排空旧工作项、领取和 permits／reservations；所有可能处理新 TOOL／Run 的节点升级解码器。

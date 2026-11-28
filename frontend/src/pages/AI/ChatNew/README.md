@@ -1,4 +1,4 @@
-# 新版 AI 聊天（阶段 A）
+# AI 聊天（阶段 A）
 
 > 2026-11-08：完成[会话异常恢复需求与设计 V1.4](../../../../../ARTE%20AI%20会话异常恢复需求及设计.md) ER-1～ER-3，ER-4～ER-6
 > 待实施。
@@ -8,7 +8,7 @@
 
 入口为 `/AI/ChatNew`，已由 Umi 约定式路由注册。原 `/AI/Chat` 联调页顶部也提供新版入口。
 
-正式菜单编码为 `ChatNew`，名称为“AI 聊天（新版）”，独立于旧聊天入口。新建库的两份 RBAC 初始化脚本均已包含该菜单，并默认分配给已有
+正式菜单编码为 `ChatNew`，名称为“AI 聊天”，独立于旧聊天入口。新建库的两份 RBAC 初始化脚本均已包含该菜单，并默认分配给已有
 admin 角色。已有库在 RBAC
 数据库执行[菜单迁移脚本](../../../../../deploy/mysql/sql/migrations/20261011-ai-chat-new-menu.sql)
 ，可重复执行；随后重新登录以刷新账号菜单。其他角色由菜单／角色管理显式分配。若已手工配置相同路由的不同菜单编码，迁移保留原配置，应给该编码分配展示权限。菜单权限只控制入口展示，AI
@@ -54,7 +54,7 @@ S4-06 已接入工具设置、Run
 
 ## 实现组织
 
-- `src/features/ainew` 共享配置发现／校验、会话、执行观察、恢复、费用核对和 Markdown；联调页通过重新导出继续使用共享逻辑。
+- `src/features/ai` 共享配置发现／校验、会话、执行观察、恢复、费用核对和 Markdown；联调页通过重新导出继续使用共享逻辑。
 - `src/features/workspace`
   提供公共选择器和同账号、同标签的共享目录、详情、偏好及操作协调。全局顶部和页面入口共用请求；当前模块注册切换保护，其他入口不能绕过聊天草稿保护。退出／账户切换清理原账户的空间状态并取消请求。
 - `src/services/platform/workspace.ts` 使用 `/arte/workspace/*`。公共角色／状态采用数值线协议，访问检查原因采用字符串，不以角色推断
@@ -92,7 +92,7 @@ FIXED scope 的端到端联调需在具备后端身份、发布引用、预算�
 在 `frontend` 目录运行：
 
 ```sh
-npm test -- src/pages/AI/Chat src/pages/AI/ChatNew src/features/ainew src/features/workspace src/services/arte-ai src/services/platform
+npm test -- src/pages/AI/Chat src/pages/AI/ChatNew src/features/ai src/features/workspace src/services/arte-ai src/services/platform
 npm run build
 ```
 

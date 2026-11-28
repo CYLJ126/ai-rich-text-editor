@@ -15,7 +15,7 @@ ACL HTTP 批次基线。
 ## 装配与身份
 
 - `ResourceAccessController`：公共身份、持久化及空间三项 enabled 同时为 true；不要求 AI 开启。没有受信领域描述的资源仍默认拒绝。
-- `ModelResourceController`：再要求 `arte.ai-new.enabled=true`；与已有模型管理和 ACL 运行适配一起装配，FIXED／DATABASE 均可使用。
+- `ModelResourceController`：再要求 `arte.ai.enabled=true`；与已有模型管理和 ACL 运行适配一起装配，FIXED／DATABASE 均可使用。
 - 两个 Controller 均声明 `@PreAuthorize("isAuthenticated()")`。新路径进入既有受保护 URL 分类，使用现有 Bearer 登录，不增加匿名或
   RBAC admin 绕过。
 - `PlatformAuthenticatedExecutor` 复用原空间适配的最小身份复制规则：仅捕获会话账号
@@ -34,7 +34,7 @@ value，不重执行命令。
 
 ## 模型资源与发布版本
 
-前缀：`/arte/ai-new/model-resource`。
+前缀：`/arte/ai/model-resource`。
 
 | 端点                           | 请求体                                                                         | data                     |
 |--------------------------------|--------------------------------------------------------------------------------|--------------------------|

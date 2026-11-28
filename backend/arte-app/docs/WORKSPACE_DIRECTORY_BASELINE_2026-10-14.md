@@ -74,7 +74,7 @@ exhausted 或候选 total 换取看似较快的响应。
 
 扩大验证遇到的现有问题单独记录：
 
-1. 普通 app 全量测试编译中，`NewAiRequestObservationTest` 调用 `NewAiJdbcObservationFilter.mysqlId`，但方法为 private。
+1. 普通 app 全量测试编译中，`AiRequestObservationTest` 调用 `AiJdbcObservationFilter.mysqlId`，但方法为 private。
    使用专用 workspace-baseline profile 完成相关测试，不改变普通构建配置，也不修复无关诊断代码。
 2. 包边界测试因已有 `PublicTransactionRunner.readOnly` 默认 UnsupportedOperationException 被通用文本规则拒绝；
    相同内容存在于本批开始前的 HEAD。相关 167 项命令不包含这一测试，不能因此宣布全量套件通过。

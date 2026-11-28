@@ -17,10 +17,10 @@
 > S1-04 新增 ToolCatalogStore／MybatisToolCatalogStore，为提供者、Schema、工具定义修订提供不可变版本登记及一个批次内的跨表事务。三个新工具根别名使用
 > v1；不会改写现有执行快照，也不开放 TOOL 执行。DDL 已交付并用临时 H2 验证，配置中的业务数据库未执行本批增量。
 
-ExecutionStore、ExecutionEventStore 和 BudgetService 提供 Reactor 方法契约及 `ainew.persistence.mybatis.MybatisExecutionPersistence` 同库事务实现。所有新运行代码在 `com.arte.ainew`。受理及字节存储见 [第 1～3 步实现说明](ADMISSION_IMPLEMENTATION.md)；受控供应商交互、Worker 与生成闭环现已接入，见 [第 5～6 步实现说明](EXECUTION_IMPLEMENTATION.md)。各阶段显式开启，对外控制器尚未实现。
+ExecutionStore、ExecutionEventStore 和 BudgetService 提供 Reactor 方法契约及 `ai.persistence.mybatis.MybatisExecutionPersistence` 同库事务实现。所有新运行代码在 `com.arte.ai`。受理及字节存储见 [第 1～3 步实现说明](ADMISSION_IMPLEMENTATION.md)；受控供应商交互、Worker 与生成闭环现已接入，见 [第 5～6 步实现说明](EXECUTION_IMPLEMENTATION.md)。各阶段显式开启，对外控制器尚未实现。
 
 S2-06 实施同步：分类调度默认关闭。显式部署 `scripts/arte-ai-dispatch-scheduling-migration.sql`，停止旧受理／消费者并排空旧
-DISPATCH 后， 统一启用 `arte.ai-new-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL
+DISPATCH 后， 统一启用 `arte.ai-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL
 受理要求该门槛， Worker 按类别／空间轮转领取，并在数据库仲裁类别、空间和提供者许可；原生成预算／模型限流保持。
 队列准入、原排队期限、取消／终态释放及同构清单门控已接入，OUTCOME_CHECK 仅保留槽位，不冒充已有业务核对。
 详见 [TOOL 实施记录 §14](TOOL_IMPLEMENTATION.md#14-s2-06分类容量与排队)。未执行业务数据库部署、真实多节点或生产性能验收。
@@ -121,14 +121,14 @@ discardThrough 仅裁剪已知终态、已确认发布的历史，并耐久保�
 快照数据库列统一为 `workspace_snapshot`，对应 Java 字段／Mapper 参数名为 `workspaceSnapshot`、XML 值占位符为
 `#{workspaceSnapshot}`。这是存储命名约定：实际内容仍是各表的调用、尝试、会话、预算、事件或结果对象快照，不表示公共空间实体快照。已有库若
 `arte_ai_settlement` 仍使用 `snapshot` 列，在发布新版 Mapper
-时显式执行 [结算快照列名迁移](scripts/arte-ai-new-settlement-snapshot-migration.sql)。该脚本仅重命名列，保留
+时显式执行 [结算快照列名迁移](scripts/arte-ai-settlement-snapshot-migration.sql)。该脚本仅重命名列，保留
 JSON、账本与原回执；新建库或已迁移库跳过，运行时不自动执行。2026-10-11 已只读核对当前应用配置连接的数据库，仍发现结算表使用旧
 `snapshot`，其余 9 张快照表使用 `workspace_snapshot`；未对其执行 DDL。
 
 `result_snapshot`／`resultSnapshot` 单独保存幂等操作的首次返回回执，沿用独立名称。`ContextSnapshot`、`snapshotId` 和编码协议的
 `context-snapshot` 类型别名保持原义；重命名存储参数与数据库投影不改变已有 JSON 的字段、类型别名或 schemaVersion。
 
-目标数据库为 MySQL 8，全部新表使用 InnoDB。`scripts/arte-ai-new-ddl-mysql.sql` 提供建表与索引
+目标数据库为 MySQL 8，全部新表使用 InnoDB。`scripts/arte-ai-ddl-mysql.sql` 提供建表与索引
 DDL，按既有脚本风格声明字段、约束、索引及中文注释。表名、约束名及索引名统一使用 `arte_ai_*` 命名；当前会话存储表使用
 `arte_ai_conversation`。脚本由部署流程显式执行，不放入运行时 classpath、不随应用启动执行；Maven 仅将它复制为测试资源，测试通过
 ResourceDatabasePopulator 显式初始化临时 H2 数据库。该脚本用于首次建表。已有当前会话数据的环境须先将
@@ -173,13 +173,13 @@ S1-04
 mvn -o -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
-  '-Dtest=com.arte.core.interceptor.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.contract.*Test,com.arte.ainew.context.*Test' \
+  '-Dtest=com.arte.core.interceptor.*Test,com.arte.ai.persistence.*Test,com.arte.ai.contract.*Test,com.arte.ai.context.*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
 新测试使用两个独立适配器共享 H2 MySQL 模式数据库，覆盖并发受理、会话门闩／重新生成、CAS、过期 Worker、安全重试／未知结果核对、跨实例事件序号、输出上限、第二条事件写入失败回滚、终态／结果／Outbox 回滚、发布者崩溃重领、游标过期、预算并发不足、待对账、重复结算、超额实费及账本故障回滚。另有独立工厂隔离、同事务多 Mapper 回滚、数据库时钟／锁查询不走缓存和错误 Scheduler 拒绝测试；旧插件测试验证 JDBC 实际绑定、多行 INSERT、BATCH／REUSE、忽略作用域、解析失败、创建人写保护及 MyBatis-Plus 分页／乐观锁兼容性。MyBatis 迁移阶段的 77 项相关回归及应用编译已通过；本次 DDL 调整验证了 26 项存储测试，包括装配阶段不访问数据库、不执行 DDL 的验证。H2 契约测试不能替代部署环境中的 MySQL 驱动、隔离级别、锁竞争和故障切换验证。
 
-旧业务插件的策略、兼容性变化及使用示例见 [MyBatis 拦截器说明](../arte-core/MYBATIS_INTERCEPTORS.md)。新 AI 的 owner 校验和数据库并发协议不依赖这些旧插件。
+旧业务插件的策略、兼容性变化及使用示例见 [MyBatis 拦截器说明](../arte-core/MYBATIS_INTERCEPTORS.md)。AI 的 owner 校验和数据库并发协议不依赖这些旧插件。
 
 S2-03 新环境已合入基线，已有 S1 工具及通用执行表的环境使用
 [arte-ai-tool-admission-migration.sql](scripts/arte-ai-tool-admission-migration.sql) 新增一张快照表。 表的 `snapshot`

@@ -7,7 +7,7 @@ import org.apache.ibatis.annotations.Param;
 import java.util.List;
 
 /**
- * 仅供独立的新 AI SqlSessionFactory 使用；SQL 定义在同名 XML 中。
+ * 仅供独立的AI SqlSessionFactory 使用；SQL 定义在同名 XML 中。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/4 23:30 ✾

@@ -14,7 +14,7 @@
 > 不代表已有 TOOL HTTP／Worker
 > 闭环。验证及装配边界见 [TOOL 实施记录 §10](TOOL_IMPLEMENTATION.md#10-s2-02本地只读-tool-网关)。
 
-适用于 `com.arte.ainew`。第 1～3 步的固定配置、字节存储及可靠受理已实现，详见 [受理实现与使用](ADMISSION_IMPLEMENTATION.md)
+适用于 `com.arte.ai`。第 1～3 步的固定配置、字节存储及可靠受理已实现，详见 [受理实现与使用](ADMISSION_IMPLEMENTATION.md)
 。第 4 步的 ModelGateway、DeepSeek 供应商适配及受控 HTTP／SSE 交互已实现，详见 [单次模型交互](GENERATION_IMPLEMENTATION.md)
 。第 5～6 步的
 Worker、派发与终态协调、预算生命周期、状态／结果／事件重放及完整生成测试已实现，详见 [异步执行与测试入口](EXECUTION_IMPLEMENTATION.md)
@@ -24,15 +24,15 @@ watch、耐久控制及远端核对尚未实现。
 
 S2-03 的内部 `ToolAdmissionService` 已由 S2-04 接入 TOOL Worker 链路：同库可靠受理 → 原固定快照／当前资格 → FREE
 原子准备 → ToolGateway → 结果字节 → 终态／事件 → Worker ACK。通用协调器按权威 kind 路由，原生成 submit 语义不扩展为 TOOL。
-`arte.ai-new.enabled`、`arte.ai-new-tool.enabled`、`arte.ai-new-execution.enabled` 三开关及显式宿主 `ToolAdmissionAccess`、
+`arte.ai.enabled`、`arte.ai-tool.enabled`、`arte.ai-execution.enabled` 三开关及显式宿主 `ToolAdmissionAccess`、
 `ToolExecutionAccess` 齐备时才装配；只启用 TOOL 不需要模型网关／费率／预算配置。worker-enabled 仍独立控制自动消费。 公开 TOOL
-提交仍未开放；S2-05 查询／快照／事件复用通用 Invocation HTTP，新增 `/ai-new/tool/cancelToolInvocation`。 ToolInvocationAccess
+提交仍未开放；S2-05 查询／快照／事件复用通用 Invocation HTTP，新增 `/ai/tool/cancelToolInvocation`。 ToolInvocationAccess
 复核当前读取／控制资格，公共平台已有稳定身份／空间／RBAC 适配；缺端口时拒绝工具访问。 新调用的真实受理／资源权限及领域适配仍须由组合模块提供，不能直接绑定客户端
 ExecutionContext。 本批不部署数据库或开启
 TOOL。范围与验证见 [TOOL 实施记录 §13](TOOL_IMPLEMENTATION.md#13-s2-05查询取消与本地恢复)。
 
 S2-06 实施同步：分类调度默认关闭。显式部署 `scripts/arte-ai-dispatch-scheduling-migration.sql`，停止旧受理／消费者并排空旧
-DISPATCH 后， 统一启用 `arte.ai-new-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL
+DISPATCH 后， 统一启用 `arte.ai-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL
 受理要求该门槛， Worker 按类别／空间轮转领取，并在数据库仲裁类别、空间和提供者许可；原生成预算／模型限流保持。
 队列准入、原排队期限、取消／终态释放及同构清单门控已接入，OUTCOME_CHECK 仅保留槽位，不冒充已有业务核对。
 详见 [TOOL 实施记录 §14](TOOL_IMPLEMENTATION.md#14-s2-06分类容量与排队)。未执行业务数据库部署、真实多节点或生产性能验收。

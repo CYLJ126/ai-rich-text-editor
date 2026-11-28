@@ -86,7 +86,7 @@ WORKSPACE_AI_UNAVAILABLE，发布不暗中调用 ensure。
 
 ## HTTP
 
-全部 POST，前缀 `/arte/ai-new/model-resource`。沿用 Bearer、严格字段、ResultContext、平台错误、X-Trace-Id 及 Idempotency-Key。
+全部 POST，前缀 `/arte/ai/model-resource`。沿用 Bearer、严格字段、ResultContext、平台错误、X-Trace-Id 及 Idempotency-Key。
 发布响应复用安全 Version 视图，不返回 endpoint、SecretRef、密文或内部授权证明。
 
 | 端点                                | 请求字段                                                                                                            | data                                                                   |
@@ -112,8 +112,8 @@ source=2，不执行该升级脚本。
 需要全部节点具备本批协议，再显式启用：
 
 ```properties
-arte.ai-new-model-management.enabled=true
-arte.ai-new-model-publication.enabled=true
+arte.ai-model-management.enabled=true
+arte.ai-model-publication.enabled=true
 ```
 
 沿用 4-01 的 SM4 密钥环、公共身份／持久化／空间及 AI enabled，并启用原生成、执行及 Worker 配置才能自动处理聊天任务。

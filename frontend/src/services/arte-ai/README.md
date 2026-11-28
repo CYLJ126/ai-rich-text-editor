@@ -1,4 +1,4 @@
-# 新 AI 前端接口
+# AI 前端接口
 
 > 2026-10-17 TOOL 设计关联：[AI TOOL 需求及设计](../../../../ARTE%20AI%20TOOL%20需求及设计.md)规划在本目录按现有
 > request、ResultContext、Scope、幂等和取消规范增加工具服务。当前没有 TOOL 管理／调用或 ToolChatRun 导出函数；单次工具拟扩展通用
@@ -21,7 +21,7 @@ S3 提供 `searchConversations`、`closeSearch`、`queryTurnsAround`，S4 已接
 `getInvocationSnapshots` HTTP。详见[第三阶段](../../../../backend/arte-ai/CONVERSATION_SEARCH_S3_ACCEPTANCE.md)
 和[第四阶段验收](../../pages/AI/ChatNew/CONVERSATION_SEARCH_S4_ACCEPTANCE.md)。
 
-本目录手写维护，通过 `@umijs/max` 的 request 复用登录 Token 和当前语言，调用 `/arte/ai-new/` 的 JSON POST 接口。页面位于
+本目录手写维护，通过 `@umijs/max` 的 request 复用登录 Token 和当前语言，调用 `/arte/ai/` 的 JSON POST 接口。页面位于
 `src/pages/AI/ChatNew`（旧测试入口仍位于 `src/pages/AI/Chat`）；SSE 单独使用 fetch，显式携带相同的 Bearer Token 和当前语言。
 
 统一从 `@/services/arte-ai` 导入。成功返回 `{ httpStatus, body }`：普通接口使用 `body.data`，分页接口使用 `body.records`、

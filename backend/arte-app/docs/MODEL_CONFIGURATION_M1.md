@@ -34,9 +34,9 @@ M1 已编码并完成阶段验证。M2 实际模型统一、M3 空间启用／�
 | `/workspace/ai/getCatalog`                                   | catalog 仅含 reviewedPlans、安全连接、价格字符串及 defaults:{enabled,rateCaps}；不输出 legacyGrants、legacyBudgets、运行绑定或内部凭据引用。                                       |
 | `/workspace/ai/updateDefaultAiPolicy`                        | `{expectedCatalogVersion,enabled,rateCaps:[{rate,limit:{amount,currency}}]}`；amount 是十进制字符串，rate 固定且唯一。只写默认模板，不更新已有空间、不建账户。                     |
 | `/workspace/ai/publishCatalog`                               | HTTP 路由已移除，不能通过原全量目录写入模型或授权。                                                                                                                                |
-| `/ai-new/model-draft/listReviewedModelPlans`                 | scope、resourceId；按已有草稿连接／远端模型／容量、当前政策及适配支持返回有界发布候选 `{planRef,rate,catalogRevision,contextWindowTokens}`，不要求平台配置资格或本人预算。         |
-| `/ai-new/model-resource/listPersonalModelPublicationOptions` | 原路径已移除，前端与验收夹具改接上一行。                                                                                                                                           |
-| `/ai-new/model-resource/publishPersonalModel`                | M1 暂保留实际发布入口名，审核引用字段由 templateBinding 改为 planRef，类型为 model-plan；M2 再统一服务及公开命名为 publishModel。                                                  |
+| `/ai/model-draft/listReviewedModelPlans`                 | scope、resourceId；按已有草稿连接／远端模型／容量、当前政策及适配支持返回有界发布候选 `{planRef,rate,catalogRevision,contextWindowTokens}`，不要求平台配置资格或本人预算。         |
+| `/ai/model-resource/listPersonalModelPublicationOptions` | 原路径已移除，前端与验收夹具改接上一行。                                                                                                                                           |
+| `/ai/model-resource/publishPersonalModel`                | M1 暂保留实际发布入口名，审核引用字段由 templateBinding 改为 planRef，类型为 model-plan；M2 再统一服务及公开命名为 publishModel。                                                  |
 
 默认模板写命令和其每层请求 DTO 均严格拒绝额外字段。新方案查询 Controller 已加入 PlatformExceptionHandler，反序列化、验证和越权拒绝沿用公共
 HTTP 状态及错误码，不落入旧全局“200＋系统错误”处理。
@@ -99,7 +99,7 @@ platform.test.mysql 指向业务数据库。
 frontend 目录：
 
 ```shell
-npm test -- --run src/services/platform/modelPlan.test.ts src/services/platform/defaultAiPolicy.test.ts src/features/ainew/ModelPlanManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ainew/DefaultAiTemplateEditor.test.tsx src/services/platform/model.test.ts src/features/ainew/ModelManager.test.tsx src/pages/AI/Models/index.test.tsx src/pages/AI/ChatNew/index.test.tsx src/pages/AI/ChatNew/workspaceIntegration.test.tsx
+npm test -- --run src/services/platform/modelPlan.test.ts src/services/platform/defaultAiPolicy.test.ts src/features/ai/ModelPlanManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ai/DefaultAiTemplateEditor.test.tsx src/services/platform/model.test.ts src/features/ai/ModelManager.test.tsx src/pages/AI/Models/index.test.tsx src/pages/AI/ChatNew/index.test.tsx src/pages/AI/ChatNew/workspaceIntegration.test.tsx
 npm run build
 npm run tsc
 ```

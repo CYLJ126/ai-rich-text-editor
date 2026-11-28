@@ -66,18 +66,18 @@ HTTP 调用，采用可组合、可取消、受控并发的非阻塞访问。
 | backend/arte-app/src/main/java/com/arte/app/web/filter/AuthenticationTokenFilter.java                   | Token 与账号校验                        | WebFilter/响应式认证管理器，保留失效与依赖故障语义                                      |
 | backend/arte-app/src/main/java/com/arte/app/config/McpServerConfiguration.java                          | 自建 MVC MCP Transport、提取身份        | WebFlux Transport 与异步上下文，优先官方扩展点                                          |
 | backend/arte-article/src/main/java/com/arte/article/transport/ArticleKnowledgeMcpTools.java             | 同步文章 MCP 工具                       | Mono 返回值和 McpAsyncRequestContext                                                    |
-| backend/arte-ai/src/main/java/com/arte/ainew/web/NewAiSseWebConfiguration.java                          | MVC SSE 阻塞写线程池                    | 最终移除，迁移为 WebFlux SSE                                                            |
+| backend/arte-ai/src/main/java/com/arte/ai/web/AiSseWebConfiguration.java                          | MVC SSE 阻塞写线程池                    | 最终移除，迁移为 WebFlux SSE                                                            |
 | backend/arte-core/src/main/java/com/arte/core/datasource/dynamic/                                       | ThreadLocal + AbstractRoutingDataSource | 删除 DbContextHolder、DynamicDataSource、MultipleDataSourceHelper，直接使用框架单数据源 |
 | backend/arte-app/src/main/java/com/arte/app/config/DataSourceConfig.java                                | app/chlorophyll 双库与动态数据源 Bean   | 删除旧配置；R2DBC 单数据源由 Boot 原生配置装配                                          |
 | backend/arte-app/src/main/java/com/arte/app/web/aspect/DataSourceSwitchAspect.java                      | AOP 切换数据源                          | 删除切面及关联调用，不新增响应式路由替代物                                              |
 | backend/arte-core/src/main/java/com/arte/core/spi/platform/PublicTransactionRunner.java                 | 同线程事务协作接口                      | 迁移为基于响应式事务状态的协作契约                                                      |
 | backend/arte-app/src/main/java/com/arte/app/platform/persistence/                                       | JDBC 平台存储、Redis 游标及 Outbox      | R2DBC 存储、响应式 Redis、短事务领取与确认                                              |
-| backend/arte-ai/src/main/java/com/arte/ainew/persistence/                                               | AI 执行、预算、工具等持久化             | 保留 SPI 和业务语义，替换底层 Mapper/JDBC                                               |
+| backend/arte-ai/src/main/java/com/arte/ai/persistence/                                               | AI 执行、预算、工具等持久化             | 保留 SPI 和业务语义，替换底层 Mapper/JDBC                                               |
 | backend/arte-article/src/main/java/com/arte/article/infrastructure/*Store.java                          | 文章 JDBC 存储                          | DatabaseClient/R2dbcEntityTemplate 或定制响应式 SQL                                     |
 | backend/arte-core/src/main/java/com/arte/core/cache/                                                    | 同步 Cache/CacheManager                 | 调整为响应式缓存契约并迁移调用方                                                        |
-| backend/arte-ai/src/main/java/com/arte/ainew/infrastructure/search/RedisConversationSearchSessions.java | Lua 后 Future.get 阻塞等待              | Reactive Lua 或延迟创建 Future 的非阻塞适配                                             |
+| backend/arte-ai/src/main/java/com/arte/ai/infrastructure/search/RedisConversationSearchSessions.java | Lua 后 Future.get 阻塞等待              | Reactive Lua 或延迟创建 Future 的非阻塞适配                                             |
 | backend/arte-app/src/main/java/com/arte/app/platform/persistence/RedisOutboxPublisher.java              | 已有异步锁、Stream 与 Mono 桥接         | 保留有效逻辑，补齐取消/租约/资源释放测试，不机械重写                                    |
-| backend/arte-ai/src/main/java/com/arte/ainew/application/execution/RedisExecutionEventBroadcast.java    | Pub/Sub 与生命周期                      | 保留耐久重放、监听器清理及代际隔离                                                      |
+| backend/arte-ai/src/main/java/com/arte/ai/application/execution/RedisExecutionEventBroadcast.java    | Pub/Sub 与生命周期                      | 保留耐久重放、监听器清理及代际隔离                                                      |
 | backend/arte-app/src/main/java/com/arte/app/config/ElasticsearchConfig.java                             | 同步 ES Bean、兼容请求头                | Spring Data 响应式配置、9.x 正常协议头                                                  |
 | backend/arte-article/src/main/java/com/arte/article/infrastructure/search/                              | Rest5Client.performRequest              | 响应式 ES 操作；必要的低层调用采用异步 transport                                        |
 | backend/arte-article/src/main/java/com/arte/article/infrastructure/ArticleRemoteImages.java             | 同步下载及地址校验                      | WebClient 流式访问，保留地址固定、出口与大小限制                                        |
@@ -370,7 +370,7 @@ Jupiter/Platform 6.0.3，子模块不单独覆盖版本。
   和凭据从测试环境注入；profile 开启后依赖缺失应失败，不用条件跳过伪装通过。
 - 现有 workspace-baseline profile 的 testIncludes 仅用于局部诊断，不能作为全量验收命令。R1 核查父子 POM
   的有效配置，清除覆盖上述发现规则的意外限制。
-- 浏览器桥接用例和 NewAiManualIT 保留显式运行。访问实时站点的新闻解析样本以 arte.test.live-news=true 显式运行。新闻离线样本和回环
+- 浏览器桥接用例和 AiManualIT 保留显式运行。访问实时站点的新闻解析样本以 arte.test.live-news=true 显式运行。新闻离线样本和回环
   HTTP 用例由默认测试执行，手工用例与跳过原因计入验收清单。
 - 模块没有对应类型测试时可以无报告，但必须在 R0 清单中明确登记；凡清单列出的测试出现未发现、未执行或新增无依据跳过，CI
   验收均失败。R1 保存 mvn -version、有效 POM、引擎及两类执行报告，禁止靠“构建成功”代替数量核对。
@@ -420,7 +420,7 @@ SSE 的有界策略固定如下，不改变已有事件名称和客户端业务�
 连接关闭前仅在仍能正常写出且不超过发送期限时复用既有错误帧；否则直接关闭，不承诺拥塞时错误帧必达。游标过期与非法游标沿用当前接口错误契约，R0
 用实际响应样本固定，不新增协议。发送成功不等于客户端已处理；客户端处理位置才是下次续传依据。
 
-心跳沿用当前每 15 秒一次，观看期限沿用 min (60 秒, 当前配置 maximumTimeout)，对应 NewAiInvocationController
+心跳沿用当前每 15 秒一次，观看期限沿用 min (60 秒, 当前配置 maximumTimeout)，对应 AiInvocationController
 的现有行为，不将这些协议现值冒充容量测量结果。每连接条数/字节、单帧上限、拉取页大小及拥塞发送期限按 8.8 测量和冻结；未冻结前不得用任意
 onBackpressureBuffer 默认值作为实现。暂停客户端读取、只恢复部分连接并断线重连，验证耐久事件不丢、预览偏移正确、缓冲不越界，且模型执行不因观看超时停止。
 
@@ -915,7 +915,7 @@ evict/multiEvict 接口内改为能证明完整覆盖的键级失效并重新验
 本次不重设计状态机。权威依据为现有
 Invocation.State/canTransitionTo、Attempt.State/Dispatch、BudgetReservation.State、InvocationBudgetState，以及执行存储的
 expectedVersion、fencingToken、结果/回执和预算分录约束；相关源码位于
-backend/arte-ai/src/main/java/com/arte/ainew/pojo/execution/ 与 pojo/budget/。现有测试作为迁移清单输入，不能因更换存储而删去
+backend/arte-ai/src/main/java/com/arte/ai/pojo/execution/ 与 pojo/budget/。现有测试作为迁移清单输入，不能因更换存储而删去
 UNKNOWN、审批或恢复分支。
 
 | 场景与注入位置                                          | 必须保持的状态/回执                                                                                                                                               | 预算与重试判定                                                                                     |
@@ -2039,7 +2039,7 @@ AI 控制面由 R2DBC 准入实现直接提供当前身份、权限、固定配�
 
 - 用 `WebTestClient` 复验对话、对话搜索和工作区 HTTP。组合 `ConversationHttpIntegrationTest`、`ConversationSearchHttpTest`、`WorkspaceHttpIntegrationTest`、`R2dbcMySqlIT` 的认证、文章编辑预检和讨论事务用例，以及 `RedissonReactiveCacheIT` 的会话续期和撤销用例，共 51 项通过，无跳过。实库为 `arte_verify`，Redis 使用独立验收实例。
 - 在打包应用上用外部 HTTP 客户端复跑 MCP Streamable HTTP 初始化、通知、工具列表和四次成功调用。固定修订读取校验修订及摘要，编辑预检校验确认摘要；使用同一会话打开 GET 事件流，收到保活后主动断开，并复验无效 Bearer 拒绝和禁用 DELETE。验收使用配置的 WebFlux base path 和 MCP 路径。
-- 对 `/ai-new/invocation/watchInvocation` 用打包应用及 `arte_verify` 中已有的耐久事件复验。无凭据请求返回 401，负游标在开流前返回 400。正常请求带追踪头并收到 `connected`，收到第一条耐久事件后断开，按 `afterSequence` 重连，收到原序列中该游标之后的所有事件且无重复。本次用例覆盖实际 Netty 连接与耐久重放。
+- 对 `/ai/invocation/watchInvocation` 用打包应用及 `arte_verify` 中已有的耐久事件复验。无凭据请求返回 401，负游标在开流前返回 400。正常请求带追踪头并收到 `connected`，收到第一条耐久事件后断开，按 `afterSequence` 重连，收到原序列中该游标之后的所有事件且无重复。本次用例覆盖实际 Netty 连接与耐久重放。
 - `ToolManagementHttpTest` 改用 WebFlux 夹具后，38 项工具管理回归通过，覆盖必填头、字段校验、422 错误信封、多语言、客户端身份与权限撤销。复用该夹具的本机浏览器桥已调整并通过编译，未单独运行页面验收。合并 3 项 `arte_verify` 与 2 项 Redis 用例，共 43 项通过，无跳过。
 - 预算和配置改用 WebFlux 夹具，测试配置源直接组合响应式身份复核。预算的无权限、账本错误、脱敏和配置发现等 27 项 HTTP 回归通过。另通过 23 项对话与配置准备回归、3 项 `arte_verify` 和 2 项 Redis 用例，合计 55 项，无跳过。
 - 聊天和调用已改用 WebFlux 夹具。复验发现客户端同时接受 JSON 和 SSE 时，普通调用查询及开流前的错误可能按 SSE 编码。调用控制器显式声明非流式接口返回 JSON，异常处理保留 JSON 错误信封。观看成功仍返回 SSE，客户端只接受 SSE 时，开流前的错误仍有原 HTTP 状态和 JSON 错误体。聊天与调用共 58 项回归通过，覆盖并发受理、幂等、取消、实时预览、排他游标、预算结算与跨实例 Redis 通知。合并预算与配置回归、12 项 `arte_verify` 实库用例及 2 项 Redis 会话用例，共 99 项通过，无跳过。
@@ -2070,7 +2070,7 @@ AI 控制面由 R2DBC 准入实现直接提供当前身份、权限、固定配�
 - 修复公钥、凭据登录入口附带旧 Bearer 时的重复认证，在线信息复用已验证的主体。修复包通过定向停库与三轮全栈烟测。随后 8 请求/秒样本再次出现池饱和，连续复验 ES 整停未通过故障注入前置检查，记录见 §8.8.2。
 - 分段复验定位到共享 Docker VM 的直接回收与 CPU、内存等待。缩小隔离 ES 与后端 JVM 占用后，代理就绪恢复，完整烟测仍有登录和文章请求超时。容量试验与 ES 整停继续以稳定烟测为前置条件。
 - 持续复验确认隔离 ES 的 128 MiB 堆会耗尽。恢复为 192 MiB 后重新查到已写入的文章，前两次全栈烟测通过，第三次遇到共享 VM 压力回升并再次失败。
-- 同机资源释放后，两次 8 请求/秒短窗的普通请求和受控生成耐久校验均通过。两轮 ES 整停中，20 次文章检索均 SQL 降级且匹配，停机写入均自动追平。新 AI 会话因隔离配置延长稳定键回扫周期而迟迟未入索引。调整隔离扫描间隔和单轮处理量后，两轮混合复验的四条新会话全部命中，最慢 23.020 秒。§8.8.2 冻结相同本机配置下的新会话 PIT 可见性边界。
+- 同机资源释放后，两次 8 请求/秒短窗的普通请求和受控生成耐久校验均通过。两轮 ES 整停中，20 次文章检索均 SQL 降级且匹配，停机写入均自动追平。AI 会话因隔离配置延长稳定键回扫周期而迟迟未入索引。调整隔离扫描间隔和单轮处理量后，两轮混合复验的四条新会话全部命中，最慢 23.020 秒。§8.8.2 冻结相同本机配置下的新会话 PIT 可见性边界。
 
 本机隔离环境的 R6 边界实测已补齐，见 §8.8 和 §9.5。2026-11-24 用七牛 SDK 只读确认当前 Bucket 私有标记为 0、配置域名已绑定。七牛私有 Bucket 保留待验收。
 
@@ -2249,7 +2249,7 @@ QPS，不能因响应变慢而降低实际发压后仍称容量达标。使用�
 | 事件循环延迟/阻塞                        | JFR/线程栈关联到负载路径；测试期间在实际事件循环提交轻量时间探针，测排队延迟，不用管理线程响应代替                    | 根据既有心跳/请求期限与目标负载冻结延迟阈值；任何未登记网络/文件/长计算阻塞定位到调用点即失败；采样无命中不能替代路径清单         |
 | 资源回落与增长                           | 登记预热后空闲基线和其自然波动；重复执行负载→取消/排空→观察，关联存活对象、直接内存、连接、监听器、锁、PIT 和临时文件 | 冻结排空/回收观察窗口及允许波动，不要求池连接归零；请求级缓冲/句柄/临时文件应释放，存活占用跨轮单调增长且超出已冻结波动范围即失败 |
 | 断线/重启恢复与积压追平                  | 在已登记负载下固定注入时点、故障时长和积压量；恢复后记录监听器、投递、回源、bulk 与前台曲线                           | 冻结停止/拒绝/降级行为、恢复窗口、追平期限和允许前台延迟；恢复任务受限速/在途约束，不得拖垮实时请求或扩大业务副作用               |
-| 新 AI 会话索引可见性 | 从会话创建成功响应起，用首条用户消息的唯一关键字反复打开新 PIT，核对目标会话和消息命中，每次关闭。另采样轮次入队、SQL 账本确认和物理索引可见时间 | 按经复验的资源、扫描配置、数据规模和负载冻结本机端到端时限，所有新会话均须命中。正式部署另测标题改名、用户消息及助手可读结果的新鲜度 |
+| AI 会话索引可见性 | 从会话创建成功响应起，用首条用户消息的唯一关键字反复打开新 PIT，核对目标会话和消息命中，每次关闭。另采样轮次入队、SQL 账本确认和物理索引可见时间 | 按经复验的资源、扫描配置、数据规模和负载冻结本机端到端时限，所有新会话均须命中。正式部署另测标题改名、用户消息及助手可读结果的新鲜度 |
 
 冻结分三步：
 
@@ -2495,10 +2495,10 @@ R6 本地分链回归已固定可复验判据。连接和内存的目标部署�
 - 两轮从发出停止命令至索引追平各采 63 个应用样本，池借出峰值均为 3、等待峰值均为 0，Netty 分配器直接内存峰值分别为 3,039,232、2,973,696 字节。VM 每轮 21 个样本，最低可用内存为 1,600,992、1,591,348 KiB，内存 PSI 均为 0。末轮隔离 ES 为 Docker 健康状态，单节点 7 个主分片活跃。
 - 按两轮实测向上留量，冻结相同拓扑、资源配置和请求形状的本机定向复验界值。每轮 10 次原检索须在 4 秒内正确走 SQL，直接 SQL 与停机写入须成功。从 Docker 启动确认起，20 秒内以 `INDEXED` 查到原文章，60 秒内查到停机写入，两条投影均须为当前版本 `DONE`。恢复以约 800 ms 轮询间隔加每次请求耗时观测。单次 ES 候选查询的 2 秒期限见前文。更大积压、混合故障及正式长时容量仍按各自条件复测。
 
-**2026-11-24 新 AI 会话 PIT 未命中定位与定向复验**
+**2026-11-24 AI 会话 PIT 未命中定位与定向复验**
 
 - 隔离库复查时有 541 条会话、538 条轮次、543 条调用。读、写别名指向后台写入的同一个 g02 物理代次。后端按来源哈希键循环扫描会话、轮次、调用，先处理到期工作，再继续扫描；新来源的排序位置若已经过游标，须等待下一次扫描抵达。此前隔离项目因共享 VM 资源压力，将会话扫描间隔由默认 250 ms 覆写为 3 秒，每轮仍处理最多 10 项。按本轮数据量，仅一次走完三类来源的轮间等待就约需 8 分钟，另有 SQL、校准和写索引时间。这解释了 45 秒 PIT 轮询期间没有相应任务、物理索引也没有文档的样本。
-- 复用原库、g02 及同一打包后端，将该进程的 `arte.ai-new-search.sync.tick` 恢复为 250 ms。上轮四条未命中的会话重新打开 PIT 均命中并关闭。一个新会话从创建成功响应到首次命中并关闭用 42.238 秒。扫描周期日志一段约 60 秒内处理 1,600 项，轮内耗时合计 19.390 秒，当时无失败。按观测到的轮间等待和轮内耗时，继续只调整隔离容器启动参数，设 `arte.ai-new-search.sync.tick=100ms`、`arte.ai-new-search.sync.work-per-tick=20`，发现批次维持 20，单轮预算维持 2 秒。
+- 复用原库、g02 及同一打包后端，将该进程的 `arte.ai-search.sync.tick` 恢复为 250 ms。上轮四条未命中的会话重新打开 PIT 均命中并关闭。一个新会话从创建成功响应到首次命中并关闭用 42.238 秒。扫描周期日志一段约 60 秒内处理 1,600 项，轮内耗时合计 19.390 秒，当时无失败。按观测到的轮间等待和轮内耗时，继续只调整隔离容器启动参数，设 `arte.ai-search.sync.tick=100ms`、`arte.ai-search.sync.work-per-tick=20`，发现批次维持 20，单轮预算维持 2 秒。
 - 调整后顺序复验两条新会话，创建成功响应至新 PIT 首次命中并关闭分别为 5.858 和 7.697 秒。轮次任务入队和当前投影版本确认分别在创建后第 5.361 和 6.955 秒的 SQL 样点已观测到。两次受控调用均为 `SUCCEEDED/SETTLED`，各有 18 条连续耐久事件且与 HTTP 重放一致。
 
 **2026-11-24 会话索引配置调整后的 8 请求/秒混合复验**
@@ -2660,7 +2660,7 @@ R6 本地分链回归已固定可复验判据。连接和内存的目标部署�
 
 **R7 SSE 分级与代理内存预检（2026-11-25）**
 
-- 经同一隔离 Nginx HTTPS 使用真实 `/ai-new/invocation/watchInvocation`。每 20 ms 分批建连，计划观看构成为 20% 活跃、5% 延迟读、75% 首次输出延迟 22 秒。另发 20 次历史排他游标补读。活跃分组由本地受控端点每秒发一帧，慢消费者每个数据帧延迟读取 500 ms。实际模型调用上限为 2。约 28.5 秒后取消观看，再查权威事件验证序号连续。此样本为短时预检。
+- 经同一隔离 Nginx HTTPS 使用真实 `/ai/invocation/watchInvocation`。每 20 ms 分批建连，计划观看构成为 20% 活跃、5% 延迟读、75% 首次输出延迟 22 秒。另发 20 次历史排他游标补读。活跃分组由本地受控端点每秒发一帧，慢消费者每个数据帧延迟读取 500 ms。实际模型调用上限为 2。约 28.5 秒后取消观看，再查权威事件验证序号连续。此样本为短时预检。
 
 | 计划观看 | 客户端观看峰值（不含补读） | 后端实际 TCP 峰值 | 建连 p99 | 意外断流 |
 |---|---:|---:|---:|---:|

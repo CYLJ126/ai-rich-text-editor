@@ -6,7 +6,7 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 独立有界 JSON 编解码器，不继承旧 AI 或全局 HTTP 的序列化定制。
+ * 模型生成使用独立的有界 JSON 编解码器。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/6 14:01 ✾

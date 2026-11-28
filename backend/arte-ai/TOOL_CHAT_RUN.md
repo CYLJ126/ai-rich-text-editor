@@ -84,8 +84,8 @@ Store 调用来模拟 Run 与 Turn 的原子受理；S4-05 再启用明确门控
 
 ## 5. 授权与装配边界
 
-持久化复用 `arte.ai-new.data-source-bean`、`newAiPersistenceScheduler`、独立 MyBatis 工厂及白名单 `ExecutionRecordCodec`。
-`NewAiToolChatConfiguration` 仅在 `arte.ai-new.enabled=true` 且 `arte.ai-new-tool.enabled=true` 时装配，不执行
+持久化复用 `arte.ai.data-source-bean`、`aiPersistenceScheduler`、独立 MyBatis 工厂及白名单 `ExecutionRecordCodec`。
+`AiToolChatConfiguration` 仅在 `arte.ai.enabled=true` 且 `arte.ai-tool.enabled=true` 时装配，不执行
 SQL、不建表、不启动线程循环或调用外部系统。 缺少真实数据源或依赖时失败，不注册空实现。
 
 `accept` 和 `advance` 的授权回调不可为空，在真实写事务中执行，重放也执行。宿主后续必须用当前 RBAC／空间／AI 资格及治理锁实现回调，
@@ -100,7 +100,7 @@ Run API、登录身份捕获、默认允许的宿主授权或生产开放开关�
 新增四张表：`arte_ai_tool_chat_run`、`arte_ai_tool_chat_run_work`、`arte_ai_tool_chat_run_step`、
 `arte_ai_tool_chat_run_command`。
 
-- 新环境使用 [完整基线](scripts/arte-ai-new-ddl-mysql.sql)，不再执行同一批增量。
+- 新环境使用 [完整基线](scripts/arte-ai-ddl-mysql.sql)，不再执行同一批增量。
 - 已完成 S3 的环境停写、备份后显式执行 [S4-02 增量](scripts/arte-ai-tool-chat-run-migration.sql)。脚本不自动补表、不掩盖重复执行或同名结构冲突。
 - 本轮只在隔离测试库验证，没有连接／修改配置业务库，没有执行该环境的 DDL、数据回填、配置变更或应用重启。
 

@@ -81,7 +81,7 @@ public class ExecutionSqlDiagnosticsTest {
     public void enabledBackgroundDetailsKeepBothDebugEventsWithoutParameters() throws Throwable {
         assertEquals(1, execute(background(true, 40, 500), null));
         assertEquals(2, events.size());
-        assertTrue(events.getFirst().getMessage().getFormattedMessage().startsWith("New AI SQL started"));
+        assertTrue(events.getFirst().getMessage().getFormattedMessage().startsWith("AI SQL started"));
         assertTrue(events.getLast().getMessage().getFormattedMessage().contains("elapsedMs=40"));
         assertTrue(events.stream().allMatch(e -> e.getLevel() == Level.DEBUG));
         assertFalse(events.toString().contains("private-input-secret"));
@@ -94,7 +94,7 @@ public class ExecutionSqlDiagnosticsTest {
         assertEquals(1, events.size());
         assertEquals(Level.WARN, events.getFirst().getLevel());
         String message = events.getFirst().getMessage().getFormattedMessage();
-        assertTrue(message.contains("New AI background SQL slow"));
+        assertTrue(message.contains("AI background SQL slow"));
         assertTrue(message.contains("elapsedMs=100"));
         assertTrue(message.contains("snapshot=?"));
         assertFalse(message.contains("private-input-secret"));
@@ -108,7 +108,7 @@ public class ExecutionSqlDiagnosticsTest {
         assertEquals(1, events.size());
         assertEquals(Level.ERROR, events.getFirst().getLevel());
         String message = events.getFirst().getMessage().getFormattedMessage();
-        assertTrue(message.contains("New AI SQL failed"));
+        assertTrue(message.contains("AI SQL failed"));
         assertTrue(message.contains("sqlState=42000, vendorCode=123"));
         assertTrue(message.contains("snapshot=?"));
         assertFalse(message.contains("private-input-secret"));

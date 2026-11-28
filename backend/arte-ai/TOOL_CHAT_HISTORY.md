@@ -55,14 +55,14 @@ version+1。重放命令不重复产生事件；子 Invocation 游标不合并�
 
 ## 4. 查询 HTTP
 
-启用 `arte.ai-new.enabled` 和 `arte.ai-new-tool.enabled` 后提供以下 POST；以应用原有 `/arte` 前缀为准。每次通过现有可信上下文解析当前主体与
+启用 `arte.ai.enabled` 和 `arte.ai-tool.enabled` 后提供以下 POST；以应用原有 `/arte` 前缀为准。每次通过现有可信上下文解析当前主体与
 scope，要求 `ai:read`、`ai:conversation`，复核当前会话、归档及类型化候选关系。
 
 | 路径                                | 请求                                   | 返回 data                                                           |
 |-------------------------------------|----------------------------------------|---------------------------------------------------------------------|
-| `/ai-new/tool-chat/getRunStatus`    | `{scope, runId}`                       | 状态、version、检查点、计划数、结果可用性、安全错误及时间           |
-| `/ai-new/tool-chat/getRunResult`    | `{scope, runId}`                       | `{runId, finalInvocationId, result}`；result 为最终 Generation 结果 |
-| `/ai-new/tool-chat/replayRunEvents` | `{scope, runId, afterSequence, limit}` | 独立 Run 事件数组，按 sequence 递增                                 |
+| `/ai/tool-chat/getRunStatus`    | `{scope, runId}`                       | 状态、version、检查点、计划数、结果可用性、安全错误及时间           |
+| `/ai/tool-chat/getRunResult`    | `{scope, runId}`                       | `{runId, finalInvocationId, result}`；result 为最终 Generation 结果 |
+| `/ai/tool-chat/replayRunEvents` | `{scope, runId, afterSequence, limit}` | 独立 Run 事件数组，按 sequence 递增                                 |
 
 `afterSequence` 为排他非负游标，不得超过已提交序号；limit 为 1—100，消费者取本页末序号继续读。请求不接受
 owner、执行上下文或工具参数等未知字段。未认证 401、无权限 403、不可见根／会话 404，未有最终成功回答为既有
@@ -90,11 +90,11 @@ Run 与关联，避免逐命中重复查询。未变更 ES 映射或增加新源
 
 ## 6. 数据库交付及验证边界
 
-新装使用 [完整基线](scripts/arte-ai-new-ddl-mysql.sql)。已有 S4-02
+新装使用 [完整基线](scripts/arte-ai-ddl-mysql.sql)。已有 S4-02
 环境停写、备份后执行 [S4-03 增量](scripts/arte-ai-tool-chat-history-migration.sql)：新增活动类型列、Run 聊天关联及事件两张表；原活动
 Invocation 默认标记 INVOCATION。旧表／快照不做破坏性重写。
 
-新增列被纯文本存储共同使用，不能只靠关闭 TOOL 开关跳过 DDL。全体新 AI 节点协调升级后恢复写入；v2 Turn
+新增列被纯文本存储共同使用，不能只靠关闭 TOOL 开关跳过 DDL。全体AI 节点协调升级后恢复写入；v2 Turn
 写入后旧节点不能解码，不支持旧新版本混跑或直接降级。运行时不建表、不回填；本批未连接配置业务库、执行部署 DDL 或重启应用。
 
 测试与当前基线失败、未运行项见 [实施记录 §34](TOOL_IMPLEMENTATION.md#34-s4-03turnoutbox查询和历史兼容2026-10-20)。H2

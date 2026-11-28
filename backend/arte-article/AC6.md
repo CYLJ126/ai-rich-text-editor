@@ -3,15 +3,15 @@
 ## 启用
 
 1. 新库安装 [AC6 MySQL DDL](scripts/arte-article-ac6-ddl-mysql.sql)
-   和 [ainew 全量 DDL](../arte-ai/scripts/arte-ai-new-ddl-mysql.sql)。
+   和 [AI 全量 DDL](../arte-ai/scripts/arte-ai-ddl-mysql.sql)。
    已有库在升级前执行 [公共聊天命令迁移](../arte-ai/scripts/arte-ai-chat-command-migration.sql)
-   和 [文章提案迁移](scripts/arte-article-ac12-chat-proposal-migration.sql)。 文章和 ainew 使用同一个物理数据源。
-2. 按 [AC5](AC5.md) 配置文章资料、平台资源 ACL、外发政策和 ainew 执行 Worker。将 `arte.article.ai-writing.enabled` 设为
+   和 [文章提案迁移](scripts/arte-article-ac12-chat-proposal-migration.sql)。 文章和 AI 使用同一个物理数据源。
+2. 按 [AC5](AC5.md) 配置文章资料、平台资源 ACL、外发政策和 AI 执行 Worker。将 `arte.article.ai-writing.enabled` 设为
    `true`，重建、重启后确认文章能力接口返回 `implementationStage=AC6`、`aiWriting=true`。
-3. 在 BasicWriting 打开文章，进入「文章 AI」。面板使用文章实际归属空间，候选模型、已发布助手和兼容账户来自该空间的 ainew 配置。
+3. 在 BasicWriting 打开文章，进入「文章 AI」。面板使用文章实际归属空间，候选模型、已发布助手和兼容账户来自该空间的 AI 配置。
 
 公共聊天门控、发送和文章提案在应用配置中默认开启。已有库升级后，按需在 `backend/profile/app.properties` 覆盖
-`arte.ai-new-chat-command.gate-enabled`、`arte.ai-new-chat-command.send-enabled` 或
+`arte.ai-chat-command.gate-enabled`、`arte.ai-chat-command.send-enabled` 或
 `arte.article.ai-chat-proposal.enabled`，重新生成配置资源并重启后端。
 
 ## 会话、资料与恢复
@@ -21,10 +21,10 @@
 - 正常对话可选择本次不附正文、整篇正式修订／已同步草稿、固定章节、当前段落或选区，并显式选择同空间参考文章。整篇和操作目标完整送入模型，容量不足时停止发送。选区操作可附同段前后文，实际裁剪和来源可在完整结果的提案预览中查看。
 - 写作任务涵盖润色、纠错、翻译、改写、扩写、缩写、续写、摘要、标题、提纲、解读、比较、审阅和章节摘要。章节摘要绑定正式修订、稳定标题节点和章节摘要值，可手工维护，也可采纳
   AI 结果。章节内容变化时显示待更新。
-- 文章先登记固定输入、请求摘要、原操作键和截止时间，再调用 ainew 受理。响应待确认时先查原键回执，未受理的操作可在原期限内显式恢复。收起面板停止该观察视图，耐久停止请求走
-  ainew。UNKNOWN 的执行和费用继续由 ainew 核对。
+- 文章先登记固定输入、请求摘要、原操作键和截止时间，再调用 AI 受理。响应待确认时先查原键回执，未受理的操作可在原期限内显式恢复。收起面板停止该观察视图，耐久停止请求走
+  AI。UNKNOWN 的执行和费用继续由 AI 核对。
 - 会话历史支持分页、浏览原候选和主动重新生成。文章侧发送的对话候选沿用同一轮的固定文章基准，重新生成后可以从新候选创建提案。
-- 工具聊天复用 ainew 的配置、预算、过程、审批和原 Run 恢复。工具模式接受本次不附正文、参考文章为空的消息。写作任务继续使用各自固定的文章资料。
+- 工具聊天复用 AI 的配置、预算、过程、审批和原 Run 恢复。工具模式接受本次不附正文、参考文章为空的消息。写作任务继续使用各自固定的文章资料。
 
 ## 提案与采纳
 
@@ -37,10 +37,10 @@
 
 ## 正文 AI 快捷入口
 
-在新版文章 AI 侧栏选择模型及兼容预算，可用选区 AI 菜单、斜杠菜单第一项「AI 任务」和普通段落末尾的 `//`
+在文章 AI 侧栏选择模型及兼容预算，可用选区 AI 菜单、斜杠菜单第一项「AI 任务」和普通段落末尾的 `//`
 。侧栏开关默认开启，关闭后仍可从侧栏手动使用交互版。选区翻译的目标语言可在侧栏设置，也可在第一次翻译时输入。
 
-正文写作和行内补全使用已有 `arte.ai-new-action.enabled` 和文章 AI 准备表，通过新注册的 `write-at-cursor`、
+正文写作和行内补全使用已有 `arte.ai-action.enabled` 和文章 AI 准备表，通过新注册的 `write-at-cursor`、
 `inline-complete` 定义执行。升级时使文章 API 和执行环境均能读取该版本的任务与准备记录。准备记录和采纳回执用现有存储；前端及后端应成套更新。斜杠提问使用公共聊天，需要公共会话发送能力。
 
 ## 验证范围

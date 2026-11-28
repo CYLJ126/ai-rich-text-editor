@@ -62,7 +62,7 @@ public class ConversationExceptionHandler {
             var code = full ? ResultCodeEnum.AI_DISPATCH_QUEUE_FULL : ResultCodeEnum.AI_DISPATCH_UNAVAILABLE;
             var response = ResponseEntity.status(full ? HttpStatus.TOO_MANY_REQUESTS : HttpStatus.SERVICE_UNAVAILABLE);
             if (full) response.header("Retry-After", "5");
-            log.warn("New AI HTTP rejected, method={}, path={}, status={}, code={}, reason={}",
+            log.warn("AI HTTP rejected, method={}, path={}, status={}, code={}, reason={}",
                     request.getRequest().getMethod(), request.getRequest().getPath().value(), full ? 429 : 503, code.getCode(), scheduling.reason());
             return response.contentType(MediaType.APPLICATION_JSON).body(ResultContext.fail(code, locale));
         }
@@ -85,7 +85,7 @@ public class ConversationExceptionHandler {
                 default -> ResultCodeEnum.AI_SEARCH_UNAVAILABLE;
             };
             var body = ResultContext.fail(code, locale);
-            log.warn("New AI HTTP rejected, method={}, path={}, status={}, code={}, reason={}",
+            log.warn("AI HTTP rejected, method={}, path={}, status={}, code={}, reason={}",
                     request.getRequest().getMethod(), request.getRequest().getPath().value(), status.value(), code.getCode(), search.code());
             return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(body);
         }
@@ -133,13 +133,13 @@ public class ConversationExceptionHandler {
             var root = NestedExceptionUtils.getMostSpecificCause(exception);
             var sql = root instanceof SQLException failure ? failure : null;
             // 保留类型与 cause/堆栈；异常消息可能含 SQL 参数或正文，不直接交给日志框架。
-            log.error("New AI HTTP failure, method={}, path={}, status={}, context={}, type={}, rootType={}, sqlState={}, vendorCode={}",
+            log.error("AI HTTP failure, method={}, path={}, status={}, context={}, type={}, rootType={}, sqlState={}, vendorCode={}",
                     request.getRequest().getMethod(), path, status.value(), request.getAttribute(ConversationRequestDiagnostics.ATTRIBUTE),
                     exception.getClass().getName(), root.getClass().getName(), sql == null ? null : sql.getSQLState(),
                     sql == null ? null : sql.getErrorCode(), SafeExceptionDiagnostics.forLogging(exception));
         } else {
             // 可预期拒绝保留标识／分页诊断，不写请求正文、异常原文或认证头。
-            log.warn("New AI HTTP rejected, method={}, path={}, status={}, code={}, context={}, type={}",
+            log.warn("AI HTTP rejected, method={}, path={}, status={}, code={}, context={}, type={}",
                     request.getRequest().getMethod(), path, status.value(), code.getCode(), request.getAttribute(ConversationRequestDiagnostics.ATTRIBUTE), exception.getClass().getName());
         }
         return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(body);

@@ -2,7 +2,7 @@
 
 本批把已完成的身份、MyBatis 存储和事务 SPI 装配到 core 默认服务；新增响应式会话适配。默认关闭，不执行 DDL、不在启动时初始化用户空间，不注册
 HTTP；后续第 4 批已经增加首批接口，见 [公共空间 HTTP](PLATFORM_WORKSPACE_HTTP.md)。不迁移旧文章、标签、模型或账本，不切换
-ainew 的固定授权路径。
+AI 的固定授权路径。
 
 2026-10-30 空间独立创建：DATABASE AI 控制面不再注册为空间创建参与者；个人默认空间初始化和额外空间创建不准备模型配置或预算，也不要求已发布
 AI 模板。AI 入口通过 `/workspace/ai/ensure`
@@ -39,7 +39,7 @@ ACL 内部服务已在第 1 批装配，管理 HTTP 尚未开放。
 `1`。 2026-10-12 只读检查确认该库的 11 张公共平台表已存在，测试账号有效且没有冲突的主体映射；本次不执行 DDL 或身份回填。
 用于其他数据库前必须重新核对 `arte.platform.identity.legacy-user-id-ceiling` 及
 `arte.platform.identity.bindings[0].user-id`；两项留空会在启用身份时拒绝启动。首个绑定的 subject-id 引用现有
-`arte.ai-new.grants[0].subject-id`，保持 FIXED AI 的历史与预算主体一致，不能把用户名填成 user-id。额外账户绑定需同时在
+`arte.ai.grants[0].subject-id`，保持 FIXED AI 的历史与预算主体一致，不能把用户名填成 user-id。额外账户绑定需同时在
 profile 与运行时过滤模板中增加对应索引字段。
 
 修改后在 `backend` 执行 `mvn -Pdev -pl arte-app -am process-resources` 并重启实际运行的应用。资源构建不执行
@@ -140,11 +140,11 @@ DTO、分页／错误适配和接口级兼容验证，部署与请求示例见 [
 2026-10-10 验证记录（JDK 21）：
 
 - 新增装配／响应式／生产配置闭环 15 项通过。
-- core 公共契约与默认服务回归 137 项、app 身份／持久化／应用装配回归 107 项、ainew 配置与执行上下文回归 31 项通过，共 275 项。
+- core 公共契约与默认服务回归 137 项、app 身份／持久化／应用装配回归 107 项、AI 配置与执行上下文回归 31 项通过，共 275 项。
 - 隔离 MySQL 8.4／Redis 7.4 集成 31 项通过，包含实际生产配置的 6 项应用闭环；临时测试容器已清理，未连接业务数据库。
 - 性能验证覆盖批量事实查询结构、目录 keyset 和队列过载拒绝；尚未执行生产容量、吞吐或尾延迟压测。
 
-扩大到原 ainew 聊天／会话回归时，ChatHttpIntegrationTest、ConversationHttpIntegrationTest、ConfigurationAssemblyTest 合计出现
+扩大到原 AI 聊天／会话回归时，ChatHttpIntegrationTest、ConversationHttpIntegrationTest、ConfigurationAssemblyTest 合计出现
 19 项失败／错误。既有 Mapper XML 使用 `#{workspaceSnapshot}`，Java Mapper 的参数仍声明 `@Param("snapshot")`；当前 HEAD
 中已存在该不一致，且失败发生在仅运行 arte-ai、尚未进入 arte-app 装配的阶段。本批未改动这些 AI Mapper，也不能据此宣布全部旧
 AI 回归通过。修正参数绑定并完成原 AI 回归后，再确认完整新旧兼容验收；公共空间装配交付与此分别记录。

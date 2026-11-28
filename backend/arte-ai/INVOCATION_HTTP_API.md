@@ -1,4 +1,4 @@
-# 新 AI 执行查询与停止 HTTP 接口
+# AI 执行查询与停止 HTTP 接口
 
 > 2026-11-08：[会话异常恢复专项 V1.4](../../ARTE%20AI%20会话异常恢复需求及设计.md) ER-1～ER-3 已实现。
 > 合格普通文本 UNKNOWN 在原终态事务释放会话占用，原状态及费用事实保留；ER-3 已实现合格失败轮整轮跳过，页面放行仍待 ER-4。
@@ -7,9 +7,9 @@
 > 查询与取消，新增工具业务结果检查／证据确认及独立 Run 查询。当前核对实现不能直接处理免费 TOOL 结果；业务成功、费用结算和取消确认分别表达。UNKNOWN
 > 界面应展示已知／未知事实、核对时间与责任方，不能提供盲重试；相关新 API 尚未实现。
 
-`NewAiInvocationController` 提供停止生成、执行状态、结果、单页耐久事件重放和 SSE 通知，沿用已有新 AI Controller 的 POST、
+`AiInvocationController` 提供停止生成、执行状态、结果、单页耐久事件重放和 SSE 通知，沿用已有AI Controller 的 POST、
 `@Valid`、
-`Mono<ResultContext<...>>` 和请求 Locale。只有 `arte.ai-new.enabled=true` 与 `arte.ai-new-execution.enabled=true`
+`Mono<ResultContext<...>>` 和请求 Locale。只有 `arte.ai.enabled=true` 与 `arte.ai-execution.enabled=true`
 同时满足时才注册；生成、执行配置的前置依赖仍需完整启用。
 
 状态、结果、重放与 SSE 接口只读取，不启动
@@ -35,7 +35,7 @@ aiTool:list。 缺少端口拒绝访问；批量快照将无权项返回 missing
 新增停止入口：
 
 ```http
-POST /ai-new/tool/cancelToolInvocation
+POST /ai/tool/cancelToolInvocation
 Idempotency-Key: <本次停止命令固定键>
 Content-Type: application/json
 
@@ -58,7 +58,7 @@ UNKNOWN，损坏结果明确报故障并保留未 ACK。 这不提供外部业�
 ## 停止生成
 
 ```http
-POST /ai-new/invocation/cancelInvocation
+POST /ai/invocation/cancelInvocation
 Idempotency-Key: <本次停止请求的固定键>
 ```
 
@@ -92,7 +92,7 @@ invocationId； 停止请求网络失败时重试同一个键和目标，不重�
 ## 状态
 
 ```http
-POST /ai-new/invocation/getInvocationStatus
+POST /ai/invocation/getInvocationStatus
 ```
 
 ```json
@@ -141,7 +141,7 @@ POST /ai-new/invocation/getInvocationStatus
 ## 结果
 
 ```http
-POST /ai-new/invocation/getInvocationResult
+POST /ai/invocation/getInvocationResult
 ```
 
 请求与状态接口相同。服务层先读取 Invocation 权威结果引用，再校验结果字节的归属、类型、版本及摘要；未提交引用的孤立结果不会返回。
@@ -157,7 +157,7 @@ HTTP 200 时 `data.invocationId` 为本次调用，`data.kind` 区分封闭结�
 ## 事件重放
 
 ```http
-POST /ai-new/invocation/invocationEvent
+POST /ai/invocation/invocationEvent
 ```
 
 ```json
@@ -191,8 +191,8 @@ POST /ai-new/invocation/invocationEvent
 
 | POST 路径                                    | 返回                                                                                               |
 |----------------------------------------------|----------------------------------------------------------------------------------------------------|
-| `/ai-new/invocation/getInvocationThinking`   | `ResultContext.data` 包含 `invocationId`、`attemptId`、`terminal`、`state` 和可为空的 `snapshot`。 |
-| `/ai-new/invocation/watchInvocationThinking` | `text/event-stream`，从当前已保存快照补读，并跟随同一调用的后续快照。                              |
+| `/ai/invocation/getInvocationThinking`   | `ResultContext.data` 包含 `invocationId`、`attemptId`、`terminal`、`state` 和可为空的 `snapshot`。 |
+| `/ai/invocation/watchInvocationThinking` | `text/event-stream`，从当前已保存快照补读，并跟随同一调用的后续快照。                              |
 
 `state` 取 `DISABLED`、`WAITING`、`STREAMING`、`COMPLETE`、`TRUNCATED`、`INCOMPLETE` 或 `UNAVAILABLE`。只有 `terminal`
 来自调用权威终态。已提交的空最终快照表示模型未返回可展示片段，终态后缺少思考快照返回 `UNAVAILABLE`。终态仅存有进行中的快照时，外层状态为
@@ -209,7 +209,7 @@ Worker 通常每 400 毫秒合并一次思考展示快照，读取连接每 500 
 ## SSE 通知
 
 ```http
-POST /ai-new/invocation/watchInvocation
+POST /ai/invocation/watchInvocation
 Accept: text/event-stream, application/json
 Authorization: Bearer <登录 Token>
 Content-Type: application/json
@@ -278,7 +278,7 @@ HTTP 结果覆盖预览。
 - 前端断线／连接不可用时每 10 秒查询一次并尝试重连，45 秒没有心跳则主动结束旧连接；401/403 停止自动请求。 410
   先读取权威状态、结果和历史，然后对该调用采用低频 HTTP，避免不断重连同一已过期游标。
 
-运行开关仍是 `arte.ai-new-execution.worker-enabled=true`，同时启用 DISPATCH 和 EVENT 发布器，无新增 DDL 或凭据。 测试中关闭自动
+运行开关仍是 `arte.ai-execution.worker-enabled=true`，同时启用 DISPATCH 和 EVENT 发布器，无新增 DDL 或凭据。 测试中关闭自动
 Worker 时，可分别手动调用两个 Worker 的 pollOnce。
 
 ### 预算变更与 Redis 跨实例广播
@@ -290,9 +290,9 @@ Worker 时，可分别手动调用两个 Worker 的 pollOnce。
 配置在 `backend/profile/app.properties`，构建过滤到 AI application.properties：
 
 ```properties
-arte.ai-new-events.transport=redis
-arte.ai-new-events.channel=arte:ai-new:events:v1
-arte.ai-new-events.publish-timeout=3s
+arte.ai-events.transport=redis
+arte.ai-events.channel=arte:ai:events:v1
+arte.ai-events.publish-timeout=3s
 ```
 
 默认 `local` 为进程内通知；多实例选 `redis`，复用现有 `RedissonClient` 与 Redis 连接配置，无新增凭据或依赖。
@@ -343,7 +343,7 @@ ID、traceId、attemptId、阶段、耗时和事件序号，不记录用户／�
 | BUDGET_PROCESSING_DONE / DISPATCH_END_* / SSE_END_*                                     | 预算处理流程、派发订阅与观看连接结束；需结合状态接口确认结果                |
 
 INFO 记录关键阶段，逐批 OUTPUT_BATCH_COMMITTED、EVENT 发布／确认与 SSE 排队使用 DEBUG，诊断时单独打开
-`com.arte.ainew.application.support.InvocationTiming` 的 DEBUG 即可。`elapsedMs` 从当前组件流程开始，`phaseMs` 从指定阶段开始，
+`com.arte.ai.application.support.InvocationTiming` 的 DEBUG 即可。`elapsedMs` 从当前组件流程开始，`phaseMs` 从指定阶段开始，
 均使用单调时钟；跨组件用日志时间、invocationId 和 sequence 对齐，不相减不同组件的 elapsedMs。跨节点对齐需保证时钟同步。 正常收到
 `[DONE]` 时，takeUntil 会取消上游正文，可能记录 PROVIDER_STREAM_END_CANCEL；它不等同于业务 CANCELLED。 SSE 请求在 DevTools
 的“内容下载”时间包含连接持续时间，不能将它直接解释为模型耗时。
@@ -375,7 +375,7 @@ mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
-Redis 集成测试仅在显式传入 `-Darte.ai-new.test.redis-address=redis://127.0.0.1:<临时端口>` 时运行；不读取应用 Redis
+Redis 集成测试仅在显式传入 `-Darte.ai.test.redis-address=redis://127.0.0.1:<临时端口>` 时运行；不读取应用 Redis
 连接或真实凭据。 使用可销毁的独立 Redis 实例，不接生产数据。覆盖双实例通知、订阅断开期间已 ACK 事件的恢复、归属隔离和
 HTTP-only 节点自动订阅。 本地预算测试覆盖终态先于结算、慢订阅者收到最后结算事件、广播失败未 ACK、账本／事件同事务回滚及幂等重放。
 
@@ -386,7 +386,7 @@ mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dlog4j2.loggerContextFactory=org.apache.logging.log4j.core.impl.Log4jContextFactory \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ainew.persistence.*Test,com.arte.ainew.admission.*Test,com.arte.ainew.execution.*Test,com.arte.ainew.context.*Test,com.arte.ainew.contract.*Test' \
+  '-Dtest=com.arte.ai.persistence.*Test,com.arte.ai.admission.*Test,com.arte.ai.execution.*Test,com.arte.ai.context.*Test,com.arte.ai.contract.*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 npm --prefix frontend test -- src/pages/AI/Chat src/services/arte-ai
 ```

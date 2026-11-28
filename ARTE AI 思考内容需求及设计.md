@@ -11,9 +11,7 @@
 在支持且允许的模型上，用户可在聊天输入区按本轮选择模型实际支持的思考模式、强度或预算；供应商返回可展示的思考文本或摘要时，在回答上方按块内实际到达顺序流式展示，并在整个候选回答结束后按第
 3 节自动折叠。正常回答、工具操作、预算和异常恢复保持既有权威语义。ChatNew 与文章 AI 侧栏共用该能力；宿主仅改变模型控件位置及自身结果操作。
 
-首期设计前的 `DeepSeekGenerationProviderAdapter` 请求 `thinking: disabled`，并拒绝非空 `reasoning_content`；
-`GenerationEvent`、SSE
-前端和结果契约没有独立思考通道。当前文本入口不接收 `reasoningEffort`。这与功能清单中“查看模型思考内容”的描述有差距；该描述不能作为新版已交付证明。
+思考内容使用独立快照和展示通道。可用的思考选项和工具组合以已审核的模型能力及实际接口验收为准。
 
 首期范围是 DeepSeek Chat Completions 无工具调用的端到端能力；平台契约预留多供应商与多步骤，工具思考和其他供应商分别按第 8
 节开放。功能关闭或未完成时维持现有发送行为，不用假思考、模拟逐字或隐藏报错充当支持。
@@ -116,8 +114,7 @@ Run
 可展示思考保存失败不单独判定回答失败：正文、供应商结束状态及执行状态符合现有成功条件时，回答成功，同时标记思考部分保存、不可恢复或缺失；已保存的部分仍可展示。正文或权威终态自身无法可靠提交时，不能仅凭屏幕预览宣称成功，按既有失败／UNKNOWN
 和费用核对处理。设计独立写入／事务隔离及明确的缺失状态，避免思考存储故障回滚本可提交的正文结果。供应商协议必需的续传材料属于另一类数据，缺失时阻止依赖它的下一工具步骤，不影响对已完成工具事实和费用的记录。
 
-当前以新代码和全新数据方式开发，不考虑历史数据、历史表、版本或环境兼容；新建表 DDL 更新至代码维护的建表文件。现有库如需调整，单独向用户提供
-SQL，由用户手动执行，不在启动或测试中自动迁移。
+思考快照和供应商续传材料使用部署初始化脚本创建。启用前核对相应存储、能力和密钥配置。
 
 ### 6.2 流式和恢复语义
 
@@ -254,7 +251,7 @@ Attempt、固定模型绑定和连接／凭据引用。每份明文和同一 Run
 检查点、目标执行身份以及旧轮次的权威成功事实，再按顺序认证解密并配对原助手消息。存储层以数据库时间判定 Run
 到期。过期材料立即失去读取资格，物理清理和备份保留周期在组合开放前接入运维流程。
 
-独立配置 `arte.ai-new-continuation.enabled` 默认关闭。启用时通过部署环境注入 `active-key-id` 和 `keys.<版本>`，密钥为 16
+独立配置 `arte.ai-continuation.enabled` 默认关闭。启用时通过部署环境注入 `active-key-id` 和 `keys.<版本>`，密钥为 16
 字节的 Base64 表示。轮换时保留仍处于有效 Run 内的旧密钥。
 
 第 3 步将续传引用写入已有 Run 步骤快照。模型轮次取得已成功的权威结果后，先认证解密所需材料，并核对原
@@ -282,10 +279,10 @@ HTTP 夹具，覆盖断线补读、审批暂停、正文预览、终态折叠、
 模型发现、预检和发送共同依赖显式开关、加密续传存储和精确 DeepSeek 路由。开发环境可按下例启用。密钥值通过环境注入。无新增表字段。
 
 ```properties
-arte.ai-new-continuation.enabled=true
-arte.ai-new-continuation.active-key-id=v1
-arte.ai-new-continuation.keys.v1=${ARTE_AI_CONTINUATION_KEY_V1}
-arte.ai-new-tool-chat.deepseek-thinking-enabled=true
+arte.ai-continuation.enabled=true
+arte.ai-continuation.active-key-id=v1
+arte.ai-continuation.keys.v1=${ARTE_AI_CONTINUATION_KEY_V1}
+arte.ai-tool-chat.deepseek-thinking-enabled=true
 ```
 
 ### 8.6 百炼千问固定模型

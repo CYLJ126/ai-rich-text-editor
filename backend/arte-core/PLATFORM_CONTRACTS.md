@@ -323,7 +323,7 @@ app 第 3 步第 1～2 批已增加稳定身份适配及首批空间 JDBC Store�
 10 个 HTTP，见
 [公共空间 HTTP](../arte-app/docs/PLATFORM_WORKSPACE_HTTP.md)，不代表完成压测或端到端事件消费。身份迁移仍核对原 AI
 subjectId，不修改历史
-scope 或账本，资源授权、邀请／组织与关闭分别实施，本批不切换 ainew 授权路径。
+scope 或账本，资源授权、邀请／组织与关闭分别实施，本批不切换 AI 授权路径。
 
 个人租户生产默认政策通过 `PersonalTenantPolicyTemplateStore.findCurrent` 在初始化原事务内读取数据库发布修订；无配置回退。模板仅创建独立政策，来源版本保存在
 `TenantPolicy.personalTemplateVersion`，存量政策不随模板发布改写。

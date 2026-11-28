@@ -1,9 +1,9 @@
-# 新 AI 会话 HTTP 接口
+# AI 会话 HTTP 接口
 
 > 2026-11-08：[会话异常恢复专项 V1.4](../../ARTE%20AI%20会话异常恢复需求及设计.md) ER-1～ER-3 已实现。
 > 会话级占用只读接口见本文末尾；生成历史按当前有效候选筛选，页面恢复交互仍待 ER-4。
 
-入口为 `com.arte.ainew.web.controller.NewAiConversationController`，保留已有 POST 路径。 需开启 `arte.ai-new.enabled=true`
+入口为 `com.arte.ai.web.controller.AiConversationController`，保留已有 POST 路径。 需开启 `arte.ai.enabled=true`
 。2026-10-15 的目录能力增加 4 张表，部署步骤见本文末尾；不初始化预算、不调用模型。
 以下路径不含应用的 context-path；当前应用若配置 `/arte`，请求时添加该前缀。
 
@@ -34,7 +34,7 @@ release 来自服务端配置，读取期限为 30 秒与平台 maximum-timeout 
 
 ## 创建会话
 
-`POST /ai-new/conversation/createConversation`
+`POST /ai/conversation/createConversation`
 
 请求头必须包含 `Idempotency-Key`（非空，最多 256 字符）；客户端为一次创建操作分配唯一键，网络重试沿用原键。
 
@@ -52,7 +52,7 @@ title 为非空且最多 256 字符。可选 `chatProfile`、`resources` 委托�
 
 ## 会话列表
 
-`POST /ai-new/conversation/listConversations`
+`POST /ai/conversation/listConversations`
 
 ```json
 {
@@ -67,7 +67,7 @@ title 为非空且最多 256 字符。可选 `chatProfile`、`resources` 委托�
 
 ## 会话详情
 
-`POST /ai-new/conversation/getConversation`
+`POST /ai/conversation/getConversation`
 
 ```json
 {
@@ -81,7 +81,7 @@ data 包含 conversationId、title、version、chatProfile、resources、state�
 
 ## 会话轮次
 
-`POST /ai-new/conversation/queryTurnsOfConversation`
+`POST /ai/conversation/queryTurnsOfConversation`
 
 ```json
 {
@@ -111,17 +111,17 @@ ID。信息放在请求属性中，MVC 异步派发后的异常处理器仍可�
 
 - `AI conversation query started/completed`（DEBUG）：操作、范围、分页、版本、耗时、总数及本页记录数；失败摘要
   `AI conversation query failed` 为 WARN，含与 HTTP 一致的 trace ID。
-- `New AI SQL started/completed`（DEBUG）：完整 Mapper statement ID、SQL 类型、参数化 SQL、耗时和返回行数。新 AI
+- `AI SQL started/completed`（DEBUG）：完整 Mapper statement ID、SQL 类型、参数化 SQL、耗时和返回行数。AI
   独立工厂注册专用诊断拦截器，仍禁用 MyBatis 默认参数／结果日志。
-- `New AI SQL failed`（ERROR）：失败 statement、参数化 SQL、SQLState、数据库错误码和根因类型，可区分 `countConversations` 与
+- `AI SQL failed`（ERROR）：失败 statement、参数化 SQL、SQLState、数据库错误码和根因类型，可区分 `countConversations` 与
   `conversationSnapshots` 等不同阶段。
-- `New AI HTTP failure`（ERROR）：HTTP 路径、请求诊断上下文、根因类型和 SQL 错误码，并输出原异常的完整堆栈及 `Caused by`。预期
+- `AI HTTP failure`（ERROR）：HTTP 路径、请求诊断上下文、根因类型和 SQL 错误码，并输出原异常的完整堆栈及 `Caused by`。预期
   4xx 仅记录 WARN 摘要。
 
-重新构建并重启后复现问题，先查 `New AI SQL failed`，再查同一次会话查询的 trace ID 和 `New AI HTTP failure` 下的数据库根因。正常成功日志需
+重新构建并重启后复现问题，先查 `AI SQL failed`，再查同一次会话查询的 trace ID 和 `AI HTTP failure` 下的数据库根因。正常成功日志需
 DEBUG；现有 `arte-app` 的 Log4j2 root 为 DEBUG，若运行环境调高了级别，可对
-`com.arte.ainew.application.conversation.DefaultConversationService` 和
-`com.arte.ainew.persistence.mybatis.ExecutionSqlDiagnostics` 单独启用 DEBUG。失败诊断在 ERROR 级别可见。
+`com.arte.ai.application.conversation.DefaultConversationService` 和
+`com.arte.ai.persistence.mybatis.ExecutionSqlDiagnostics` 单独启用 DEBUG。失败诊断在 ERROR 级别可见。
 
 日志不额外序列化认证头、幂等键、聊天正文、内部 JSON 快照、绑定参数或结果正文。完整异常堆栈保留数据库自身的错误描述；不要为查询问题开启全局
 SQL 参数打印。
@@ -150,19 +150,19 @@ SQL 语法异常应分别按新日志定位。
   `context-snapshot` 类型别名；已有快照 JSON 和类型别名不因持久化参数改名而改变。
 - 已只读核对 `backend/profile/app.properties` 指向的实际 MySQL：9 张快照表的 `workspace_snapshot` 列存在，计数、分页快照和预算快照
   SQL 可执行；该连接下的结算表仍为 `snapshot`
-  。若实际运行也使用此连接，发布时执行[结算列名迁移](scripts/arte-ai-new-settlement-snapshot-migration.sql)
+  。若实际运行也使用此连接，发布时执行[结算列名迁移](scripts/arte-ai-settlement-snapshot-migration.sql)
   ；仅在旧列存在且新列不存在时执行，已改名的库跳过。此轮没有修改实际数据库。
-- 按 `workspace_snapshot`／`workspaceSnapshot` 统一后，新 AI 全包回归 292 项中 288 项通过、4 项因未配置隔离 Redis
+- 按 `workspace_snapshot`／`workspaceSnapshot` 统一后，AI 全包回归 292 项中 288 项通过、4 项因未配置隔离 Redis
   而跳过；其中持久化回归 44 项全部通过，验证迁移保留结算事实、原回执重放和后续结算不重复计费。测试使用隔离 H2／本机模拟
   HTTP，未调用真实模型。
 - `arte-app` 及依赖模块离线打包通过，生成 `backend/arte-app/target/arte-app-boot.jar`；结算列名迁移与应用重启尚未执行。
 
-完整新 AI 回归：
+完整AI 回归：
 
 ```sh
 mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
-  '-Dtest=com/arte/ainew/**/*Test' \
+  '-Dtest=com/arte/ai/**/*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -195,7 +195,7 @@ mvn -o -f backend/pom.xml -pl arte-ai -am \
 本节是 `/AI/ChatNew` 新会话栏的后端契约。旧
 `createConversation/listConversations/getConversation/queryTurnsOfConversation`
 路径及页码排序保持兼容。新接口统一使用 `ResultContext<T>`（包括游标分页），失败也使用该信封。 所有路径仍以
-`/ai-new/conversation/` 开头，具有相同的登录、scope 解析及 owner 隔离；写入另执行真实写权限校验。 搜索、临时聊天、分组、归档、删除没有新增命令。
+`/ai/conversation/` 开头，具有相同的登录、scope 解析及 owner 隔离；写入另执行真实写权限校验。 搜索、临时聊天、分组、归档、删除没有新增命令。
 
 | POST 路径                 | 请求字段（均含 scope）                                                | data                    |
 |---------------------------|-----------------------------------------------------------------------|-------------------------|
@@ -306,10 +306,10 @@ fallback 到第一页。 置顶迁走当前锚点时，客户端应优先传下�
 
 ### 元数据表与历史会话
 
-1. 新装使用[完整 DDL](scripts/arte-ai-new-ddl-mysql.sql)。旧库缺少元数据结构时，先备份并停止旧写入进程，再按
-   [会话元数据增量 DDL](scripts/arte-ai-new-conversation-metadata-migration.sql)
+1. 新装使用[完整 DDL](scripts/arte-ai-ddl-mysql.sql)。旧库缺少元数据结构时，先备份并停止旧写入进程，再按
+   [会话元数据增量 DDL](scripts/arte-ai-conversation-metadata-migration.sql)
    安装缺少的结构。新会话与列表元数据在同一事务创建，改名和置顶的幂等回执、消息去重事实各自独立保存。
-2. 启动回填及 `arte.ai-new.conversation-metadata-backfill.enabled` 已移除。升级时清理部署文件、环境属性和启动参数中的旧键。完整
+2. 启动回填及 `arte.ai.conversation-metadata-backfill.enabled` 已移除。升级时清理部署文件、环境属性和启动参数中的旧键。完整
    DDL 已省去回填任务表，历史增量脚本中的同名表仅供旧版本使用。
 3. 已有列表元数据的会话继续维护摘要、统计和活动排序。缺少元数据的历史会话可以按会话 ID 读取和继续聊天，仍不出现在列表中，目录改名和置顶按找不到目标处理。
 
@@ -329,7 +329,7 @@ fallback 到第一页。 置顶迁走当前锚点时，客户端应优先传下�
 - 专项 93 项通过：会话 HTTP 16、聊天 HTTP 13、持久化 52、存储工厂 4、错误映射 7、列表成本 1。 包含真实并发第 7
   位争抢、拒绝／成功回执重放、人工／自动竞争、活动聊天中的版本隔离、跨午夜默认名、 19／20／21、29／30／31 及带肤色组合
   emoji、投影回滚、旧库增量迁移、历史裁剪时未知日期、游标范围和窗口锚点。
-- 扩展新 AI 回归共 339 项，335 通过、4 项按原 Redis 等环境条件跳过。使用本地模拟 HTTP 服务和隔离 H2，无真实供应商调用。 命令排除了
+- 扩展AI 回归共 339 项，335 通过、4 项按原 Redis 等环境条件跳过。使用本地模拟 HTTP 服务和隔离 H2，无真实供应商调用。 命令排除了
   ProfileConfigurationTest：原工作区 PLATFORM 模式缺少 ExecutionAuthorizationResolver Bean， 该类另行完整运行的 3 项中 2
   项装配失败、1 项通过；本次没有改动相关平台实现或配置来掩盖失败。
 - 回归中修复一个时间精度边缘：新会话 createdAt 可包含纳秒，数据库时钟为毫秒，快速受理／改名的 updatedAt 不能早于锁内已有时间。
@@ -342,10 +342,10 @@ mvn -o -f backend/pom.xml -pl arte-ai -am \
   '-Dtest=MybatisExecutionPersistenceTest,ConversationHttpIntegrationTest,ConversationListPerformanceTest,ExecutionSqlSessionFactoryTest,AdmissionExceptionTest,ChatHttpIntegrationTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 
-# 新 AI 回归，本地模拟 HTTP 需允许回环端口
+# AI 回归，本地模拟 HTTP 需允许回环端口
 mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
-  '-Dtest=com/arte/ainew/**/*Test,!ProfileConfigurationTest' \
+  '-Dtest=com/arte/ai/**/*Test,!ProfileConfigurationTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -368,7 +368,7 @@ mvn -o -f backend/pom.xml -pl arte-ai -am \
 
 ## 会话级占用读取契约（ER-1 已实现）
 
-新增 `POST /ai-new/conversation/getConversationExecutionState`，请求含 `scope` 和 `conversationId`，沿用会话读取授权、ResultContext
+新增 `POST /ai/conversation/getConversationExecutionState`，请求含 `scope` 和 `conversationId`，沿用会话读取授权、ResultContext
 及不存在／跨主体统一拒绝规则。 在同一事务／一致性读取中取得权威会话业务版本和当前活动执行，不扫描历史，不创建调用或释放占用。
 
 ```json

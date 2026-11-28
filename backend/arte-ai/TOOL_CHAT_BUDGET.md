@@ -92,7 +92,7 @@ Run 新外发，包括免费工具。这里的异常不会丢弃已完成回答�
 
 ## 4. 查询与版本兼容
 
-新增 POST `/arte/ai-new/tool-chat/getRunBudget`，请求沿用 `{scope:{tenantId,workspaceId},runId}`。与其他 Run 查询相同，复核当前
+新增 POST `/arte/ai/tool-chat/getRunBudget`，请求沿用 `{scope:{tenantId,workspaceId},runId}`。与其他 Run 查询相同，复核当前
 `ai:read`、`ai:conversation`、会话／Turn 类型引用及归档资格；不依赖 ES，也不暴露 owner、账户或价格配置。
 
 `data` 是按币种排序的数组，每条包含 `runId, currency, limit, charged, held, available, blocked, version`。金额及 available
@@ -107,7 +107,7 @@ Run 返回空预算列表，区别于“已知费用为零”。其材料可以�
 
 ## 5. 数据库及验证
 
-新装使用 [完整基线](scripts/arte-ai-new-ddl-mysql.sql)。已完成 S4-03
+新装使用 [完整基线](scripts/arte-ai-ddl-mysql.sql)。已完成 S4-03
 的环境停写、备份后显式执行 [S4-04 增量](scripts/arte-ai-tool-chat-budget-migration.sql)，新增 Run 预算与 Allocation
 两张表；金额在带摘要的不可变类型快照中精确保存，不使用浮点数或数据库隐式舍入。
 

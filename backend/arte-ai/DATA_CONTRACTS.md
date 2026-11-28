@@ -61,7 +61,7 @@
 > resolved-binding v2 的 kind 格式。ToolCatalogStore 原子保存固定版本，存储边界校验真实
 > checksum、Schema、默认配置及依赖；提供者当前启停、发现／发布、绑定及权限入口仍未实现。
 
-日期：2026-10-04。适用于 `com.arte.ainew` 的首批数据声明；存储和预算方法及 MyBatis 事务实现见 [分布式存储与预算契约](DISTRIBUTED_PERSISTENCE.md)，调用方法声明见 [AI 调用接口契约](INVOCATION_API_CONTRACTS.md)，模型调用及 HTTP API 尚未接入。
+日期：2026-10-04。适用于 `com.arte.ai` 的首批数据声明；存储和预算方法及 MyBatis 事务实现见 [分布式存储与预算契约](DISTRIBUTED_PERSISTENCE.md)，调用方法声明见 [AI 调用接口契约](INVOCATION_API_CONTRACTS.md)，模型调用及 HTTP API 尚未接入。
 
 S2-03 实施同步：新增 `ToolAdmissionInput` 和耐久 `ToolExecutionSnapshot`，新增根别名
 `tool-execution-snapshot`（严格整数 schemaVersion=1），不改变旧执行／生成快照的编码。 v1
@@ -101,7 +101,7 @@ Conversation 不保存执行状态的另一份权威副本；它通过执行引�
 第一批公共契约迁移：固定定义、资源版本、产物引用及结构化值已移入 `arte-core`；通用校验、规范化编码和摘要也由 core 提供，AI
 保留兼容委托入口。第二批已将 `ExecutionOwner` 迁至 `core.pojo.platform`，AI 的 `ExecutionOwners` 保留上下文转换；
 `ExecutionPrincipal` 与 core 当前主体显式对齐，详情见 [身份与归属迁移](EXECUTION_IDENTITY_MIGRATION.md)。执行身份快照、其他执行信封与
-`SourceRef` 仍留在 `ainew.common`
+`SourceRef` 仍留在 `ai.common`
 ，详见 [第一批公共契约迁移](PUBLIC_CONTRACTS_MIGRATION.md)。复用现有 `ExecutionContext` 和运行上下文分离，不改变旧 `ai`
 、公共认证链路或文章实现。
 
@@ -198,7 +198,7 @@ Java Serializable 用于测试数据不持有运行对象；测试仅对自身�
 mvn -o -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
-  '-Dtest=com.arte.ainew.persistence.*Test,com.arte.ainew.contract.*Test,com.arte.ainew.context.*Test' \
+  '-Dtest=com.arte.ai.persistence.*Test,com.arte.ai.contract.*Test,com.arte.ai.context.*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 

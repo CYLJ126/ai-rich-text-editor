@@ -1,7 +1,7 @@
 AI 平台与业务资源系统顶层架构草案
 
-> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ainew`
-> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。清理台账、后续实施与验收结果统一记录于[旧AI功能清理记录](旧AI功能清理记录.md)。
+> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ai`
+> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。
 
 版本：v0.44
 
@@ -24,7 +24,7 @@ HTTP
 接口，包含空间／偏好、权限检查及成功命令回执查询、参数／分页／错误适配，见 [公共空间 HTTP 说明](backend/arte-app/docs/PLATFORM_WORKSPACE_HTTP.md)
 。公共资源 ACL 已提供内部持久化、模型映射及模型发现／执行接入；空间切换须显式迁移，模型与 ACL 管理 HTTP 已开放，C11
 两级成员治理已接通，空间生命周期仍待后续实施。涉及当前
-`ainew`
+`AI`
 的描述仅为实施基线，不表示目标功能均已实现。
 
 2026-10-28 已完成两批增量迁移：第一批将中立引用、结构化值及通用校验／规范化／摘要工具提取至 core；第二批将 ExecutionOwner 提取至
@@ -677,7 +677,7 @@ ARCHIVED，均需独立权限、版本校验和领域依赖检查；恢复窗口
 归档不自动取消已受理任务，需停止时单独提交耐久停止。申请关闭前列出资源、依赖、活跃任务及未核对费用；结果未知可使空间长期停留
 CLOSING，但不要求用户继续把它作为日常工作入口。超时只触发告警／人工处理，不将未知费用记为零或直接关闭账本。删除不级联抹除账本、审计或已发送的外部数据；默认个人空间在普通空间管理中不能归档、关闭或删除，账户注销走独立治理流程。
 
-以上是待实现的工作空间生命周期，不是当前 ainew Conversation.State
+以上是待实现的工作空间生命周期，不是当前 AI Conversation.State
 的新增枚举。用户停止使用、空间软删除和物理清理分别反馈，页面不能只移除列表项就宣称删除成功。身份、邀请、资源变化和空间关闭采用各自领域命令；关闭按可恢复步骤协调，不以一次跨模块大事务修改所有资源。
 
 **用户入口与实施边界**
@@ -709,7 +709,7 @@ scope 和目标资源。最近访问与启动偏好只作下次导航提示，�
 | 公共 API           | `com.arte.core.api.platform`、`api.workspace`、`api.access`：空间／成员应用服务、可信范围解析、通用授权判断                                                                                                | 给 AI、文章、HTTP 适配调用；请求来自可信主体上下文，不接受客户端自报授权           |
 | 公共规则与应用实现 | `com.arte.core.application.platform`、`application.workspace`、`application.access`；基础默认服务已实现，成员／ACL／生命周期按批次补齐                                                                     | 规则统一实现，调用 SPI；领域状态转换和原子操作要求不得下放为各适配器自选规则       |
 | 公共 SPI           | `com.arte.core.spi.platform`、`spi.workspace`、`spi.access`：存储、身份映射、事务边界、可靠事件、审计及领域关闭参与者                                                                                      | 给环境和领域适配实现；明确原子性、版本、错误及同步语义，不暴露 SQL／Mapper         |
-| AI 领域            | `arte-ai` 的 `com.arte.ainew`：模型／连接／绑定／发布、凭据使用、会话、执行和预算                                                                                                                          | 消费公共空间与权限；AI 状态、能力、预算与历史仍由 AI 校验和保存                    |
+| AI 领域            | `arte-ai` 的 `com.arte.ai`：模型／连接／绑定／发布、凭据使用、会话、执行和预算                                                                                                                          | 消费公共空间与权限；AI 状态、能力、预算与历史仍由 AI 校验和保存                    |
 | 应用与持久化适配   | `arte-app`：数据库实体／Mapper／Store 实现、登录适配、事务、HTTP、缓存及组合配置                                                                                                                           | 依赖公共和 AI 模块，实现 SPI；不复制权限算法或在 Controller 中补一套成员规则       |
 
 公共枚举、领域对象、API 与 SPI 的上述包位置已按现有结构落实；后续默认实现继续遵循该边界，公共接口语义及存储职责见“详细设计”第
@@ -761,14 +761,14 @@ ResourceRef、ResourceOwnership、ResourceGrant
   AI 表、不引用 Invocation 状态、不直接级联删除文章。
 - 关闭检查失败或参与者暂时不可用时保留 CLOSING 并反馈重试条件。最终状态转换需与已生效的空间写入禁令协调，防止预检后又受理新任务；可靠事件通知不能代替命令受理时的状态校验。
 
-**与现有 ainew 的增量衔接**
+**与现有 AI 的增量衔接**
 
 保留 `ExecutionAuthorizationResolver` 作为 AI 侧适配端口，`app` 的实现调用公共主体、范围和授权 API，转换为现有 AI 执行授权；保留
 `com.arte.core.pojo.platform.ExecutionOwner` 的 tenantId／workspaceId／subjectId，由 AI 的
 `ExecutionOwners.from(ExecutionContext)` 转换，不以资源 owner 代替。操作、绑定及预算权限仍需 AI 领域校验，公共成员资格不能直接生成无限制
 AI 授权。
 
-当前 `AdmissionAuthorization.grant()`、固定目录和配置发现仍依赖 NewAiProperties 中的授权与资源配置。动态成员／资源接入时须同步抽出受信
+当前 `AdmissionAuthorization.grant()`、固定目录和配置发现仍依赖 AiProperties 中的授权与资源配置。动态成员／资源接入时须同步抽出受信
 AI 资源资格来源，让发现、发布解析和执行准入一致使用；只替换身份解析器不构成接入完成。固定配置与动态资源可按明确来源并存，不混用标识或产生两套矛盾授权；迁移按用户及原
 scope 核对，旧 `ai` 功能继续独立。
 
@@ -906,7 +906,7 @@ A1/A2 既有实现已提供准备 API、原操作恢复及返回聊天后显式�
 | 初始增量 | 个人空间模型配置，以及获授权的租户／协作空间配置 | 沿用当前 tenantId + workspaceId + subjectId 的用户预算；当前绑定与费率仍须匹配 |
 | 后续扩展 | 同上，可进一步按组织策略分配                     | 租户／空间共享预算池独立定义所有者、支付授权、额度分配、预留和核对权限         |
 
-截至 2026-10-09，`ainew` 的发现、预算查询及固定目录均要求预算 owner 与调用主体的 ExecutionOwner
+截至 2026-10-09，`AI` 的发现、预算查询及固定目录均要求预算 owner 与调用主体的 ExecutionOwner
 一致，尚不支持所有成员直接共用同一预算账户。不得通过统一使用管理员 subjectId、共享同一个 budgetRef 或放宽 owner
 校验实现资金池；共享模型也不自动赋予共享预算资格。租户是费用治理边界，不意味着当前账本已经按租户汇总扣款。
 
@@ -948,7 +948,7 @@ properties。不能将动态用户添加描述为仅新增 CRUD 页面或只替�
 远端工具的描述和只读／风险注解是适配输入，不是本地授权依据；平台通过接入审核与运行策略确定其副作用等级，未知等级按受限操作处理。
 
 AI TOOL 的具体需求、模型、接口和分阶段验收见 [AI TOOL 需求及设计](ARTE%20AI%20TOOL%20需求及设计.md)（2026-10-17 新功能设计）。实现基于
-arte-ai 的 com.arte.ainew，消费当前身份、授权、工作空间及统一执行基础；工具专属目录、绑定、审批与安全规则由 AI
+arte-ai 的 com.arte.ai，消费当前身份、授权、工作空间及统一执行基础；工具专属目录、绑定、审批与安全规则由 AI
 维护。本次只完成文档，不表示工具已经可调用。单次工具使用 Invocation／Attempt，多次模型和工具步骤由最小 ToolChatRun
 协调；完整助手管理、DAG 编辑器和通用编排引擎另按范围实施。
 
@@ -1195,7 +1195,7 @@ RBAC 推断资源权限。无需等所有远期能力详细设计完毕，已定
 
 **模型资源管理的独立实施顺序**
 
-下列顺序用于 `com.arte.ainew` 链路的增量实施，产品 P0／P1／P2 范围遵循上述定义，部署及验收采用全新业务数据。
+下列顺序用于 `com.arte.ai` 链路的增量实施，产品 P0／P1／P2 范围遵循上述定义，部署及验收采用全新业务数据。
 
 1. **个人管理闭环**
    ：可信身份建立／读取个人租户及默认空间，用户添加、验证、发布归该空间的模型配置；动态目录、凭据、授权与本人预算一致接入。新资源按创建时的目标空间、管理资格和凭据责任登记。
@@ -1286,7 +1286,7 @@ AgentRuntime，组合层通过公开端口接入 AI。公共基础设施实现�
 [身份与归属迁移](backend/arte-ai/EXECUTION_IDENTITY_MIGRATION.md)
 。ExecutionAuthorization、ExecutionContext、ExecutionEvent、
 ExecutionError、AcceptedExecution、RemoteTaskRef、LiveTextDelta、SourceRef、预算与搜索组件继续留在 AI。
-下节的共用执行信封是目标契约分类，不代表均已迁至 core；后续按真实复用需求分别评估，不整体搬迁 `ainew.common`。
+下节的共用执行信封是目标契约分类，不代表均已迁至 core；后续按真实复用需求分别评估，不整体搬迁 `ai.common`。
 
 #### 1.2 公共数据契约
 
@@ -1407,7 +1407,7 @@ BT --> D
 #### 2.2.1 最小 AI 数据契约与身份规则
 
 最小数据契约、字段与校验见 [最小 AI 数据契约 v1](backend/arte-ai/DATA_CONTRACTS.md)，两批迁移后的归属见第 1.1～1.2 节。 AI
-专属源码位于 `com.arte.ainew`；公共值对象与算法的提取不改变 AI 执行、预算、来源解释或文章版本的权威归属。
+专属源码位于 `com.arte.ai`；公共值对象与算法的提取不改变 AI 执行、预算、来源解释或文章版本的权威归属。
 
 **迁移后的身份及兼容规则**
 
@@ -1864,7 +1864,7 @@ ACL 继承及物理清理均不在当前接口完备性结论的范围内。
 首批公共闭环包括个人初始化、空间目录／创建／改名、可信范围解析及基础访问判断；后续独立批次补邀请、组织治理、资源分享和生命周期。以下先定义一致契约，不要求一个批次同时实现全部端点；未交付的命令不注册或返回能力未开放，不能写空实现。
 
 app 的 `IdentityProvider` 从已认证登录名查现有用户，再以 `arte_rbac_user.id` 映射公共 subjectId。新用户首次映射生成不可变
-opaque subjectId，保存唯一 `(identityProvider, externalUserId)` 关联；不通过用户名拼接、hash 或序号推算。已存在 ainew
+opaque subjectId，保存唯一 `(identityProvider, externalUserId)` 关联；不通过用户名拼接、hash 或序号推算。已存在 AI
 数据的用户，迁移时优先核对并绑定其原稳定 subjectId，不能生成新标识使旧会话／预算变成他人数据。冲突或一主体对应多个不明旧标识时停止该用户迁移，提供治理核对记录。
 
 租户、空间、邀请、授权和公共操作 ID 均为服务端生成的不透明标识；时间使用 UTC Instant，版本从 0
@@ -2126,7 +2126,7 @@ getWorkspaceCommandReceipt 复用 core 默认查询服务，仅按 operationId �
 Idempotency-Key，不重新执行命令；若尚未知 operationId，按原键与原业务字段重试原命令。查询在事务门控后核验当前主体及全部历史结果范围的读取资格，偏好中任一旧引用已不可见时整份结果为
 404；保留原结果、版本和时间，delivery 为 REPLAYED。未知 Schema、损坏结果及非成功状态拒绝为 503，后续异步命令随功能扩展结果契约。
 后续批次补邀请、成员、资源授权、归档、关闭及租户治理，URL 仍采用明确主体／操作命名。保持项目现有
-POST 及结果封装习惯，具体 URL 为新增契约，不挂在 `/arte/ai-new` 或借旧模型 Controller 实现。同步成功返回 200，可靠关闭受理返回
+POST 及结果封装习惯，具体 URL 为新增契约，不挂在 `/arte/ai` 或借旧模型 Controller 实现。同步成功返回 200，可靠关闭受理返回
 202。回执查询仅允许原操作主体且仍须验证结果当前可见资格；找不到或不可见统一 404，不借 operationId 读取他人结果。授权管理列表需
 resource:access:manage；batchCheck 首版一次最多 100 项。
 
@@ -2302,22 +2302,22 @@ executable。无兼容预算的配置仍可按管理资格展示，但不进入�
 | 当前类／入口                                                    | 增量接入                                                                                                                      | 保留的约束                                                                                     |
 |-----------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------|
 | FixedExecutionAuthorizationResolver／ExecutionContextFactory    | app 提供公共身份／成员适配；重检稳定主体及原 scope 上限                                                                       | 不接受自报 subjectId，原 executionId／deadline／owner 不漂移                                   |
-| AdmissionAuthorization.require／grant                           | require 接入当前公共资格；以 AiResourceEntitlementService／BudgetDefinitionProvider 代替返回 NewAiProperties.Grant 的业务依赖 | scope 与当前动作均重新确认，不能只改 resolver                                                  |
+| AdmissionAuthorization.require／grant                           | require 接入当前公共资格；以 AiResourceEntitlementService／BudgetDefinitionProvider 代替返回 AiProperties.Grant 的业务依赖 | scope 与当前动作均重新确认，不能只改 resolver                                                  |
 | FixedControlCatalog.resolve／discover／validate                 | 提取 PublishedAiCatalog、Entitlement、Policy 等端口，固定实现成为适配器，动态实现按精确版本读取                               | 固定引用、发布依赖、能力、限额和预算费率仍验证                                                 |
 | ChatConfigurationQueryService                                   | 用同一可执行资格源发现 binding 与 budget，返回合法白名单及可选来源标签                                                        | 不将草稿、无预算或无权限配置显示为可执行                                                       |
 | BudgetAccountQueryService／BudgetAccountInitializer             | 读取 BudgetDefinitionProvider 的原 owner 定义与当前资格                                                                       | 账户 owner、币种、费率及额度匹配；初始化复用已有账户，禁止重置                                 |
 | GenerationDispatcher／HttpConnectionRuntime                     | 派发前门控、当前模型与连接资格、SecretRef 用途及目的地重检；费率从 PublishedAiCatalog 精确解析                                | 保留 Attempt／fencing／UNKNOWN、限时、停止与预留规则                                           |
 | DefaultConversationService／TextContextService／状态与结果／SSE | 当前成员与操作资格、固定用户归属、资料读取／外发、每批流式校验                                                                | 加入空间不读他人历史，不扩大原上下文资料范围                                                   |
-| NewAiHttpContext 等入口上下文构建                               | 由受信目录按请求固定引用及 scope 解析合法 release，不只读取全局 properties.releaseRef                                         | 新受理解析发布依赖，原操作重试与 Worker 保留已固定 release 和 deadline                         |
+| AiHttpContext 等入口上下文构建                               | 由受信目录按请求固定引用及 scope 解析合法 release，不只读取全局 properties.releaseRef                                         | 新受理解析发布依赖，原操作重试与 Worker 保留已固定 release 和 deadline                         |
 | ManualReconciliationService                                     | 前台资格源改接，后台使用独立 InternalReconciliationService                                                                    | 原用户前台核对限制保留，后台 actor 与 owner 分离且不放宽账本关联                               |
-| NewAiProperties 校验及各 NewAi*Configuration 装配               | 以接口类型注入目录、资格、预算及门控，显式选择运行模式；静态 grants 完备校验只用于 FIXED 及未迁移范围，动态模式验证所需提供者 | enabled 不再无条件要求全部静态列表非空；缺失依赖或来源冲突失败，不能发现读新目录、执行读旧配置 |
+| AiProperties 校验及各 Ai*Configuration 装配               | 以接口类型注入目录、资格、预算及门控，显式选择运行模式；静态 grants 完备校验只用于 FIXED 及未迁移范围，动态模式验证所需提供者 | enabled 不再无条件要求全部静态列表非空；缺失依赖或来源冲突失败，不能发现读新目录、执行读旧配置 |
 
 第 1～4 批已将 GenerationDispatcher 的连接／费率及模型受理资格接入业务端口，生产配置不再注入
 FixedControlCatalog；历史费率按原版本独立读取。limits／线程／基础开关等环境参数仍可保留配置，不要求所有 properties 一次迁移到数据库。
 
 2026-11-01 数据库模型管理第一批：DATABASE 不再回退或导入文件模型定义；允许空目录启动，平台配置管理员可在
 `/AI/Connections` 发布、查询及启停数据库审核连接，复用原不可变目录修订、CAS、回执、审计与 Outbox。 默认运行资源不再导入
-`arte.ai-new.connections/bindings/capabilities/rates/grants/budgets`；旧 FIXED 定义仅由显式
+`arte.ai.connections/bindings/capabilities/rates/grants/budgets`；旧 FIXED 定义仅由显式
 `ai-fixed` profile 加载，DATABASE 禁止混用。
 详见[数据库模型管理第一批](backend/arte-app/docs/MODEL_DATABASE_AUTHORITY_BATCH1.md)。
 

@@ -1,6 +1,6 @@
 # 旧业务 MyBatis 拦截器契约
 
-`MybatisPlusConfig` 中的插件顺序为查询、插入、更新、删除、乐观锁、分页。新 AI 使用独立的 `ExecutionSqlSessionFactory`，不扫描旧 Mapper，也不加载这些插件；其 tenant/workspace/subject 校验、租约、fencing 和预算事务由新存储负责。
+`MybatisPlusConfig` 中的插件顺序为查询、插入、更新、删除、乐观锁、分页。AI 使用独立的 `ExecutionSqlSessionFactory`，不扫描旧 Mapper，也不加载这些插件；其 tenant/workspace/subject 校验、租约、fencing 和预算事务由新存储负责。
 
 ## 注解与身份
 
@@ -41,7 +41,7 @@ try (var scope = MybatisInterceptor.ignoreScope()) {
 mvn -o -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
-  '-Dtest=com.arte.core.interceptor.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.contract.*Test,com.arte.ainew.context.*Test' \
+  '-Dtest=com.arte.core.interceptor.*Test,com.arte.ai.persistence.*Test,com.arte.ai.contract.*Test,com.arte.ai.context.*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 

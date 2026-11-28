@@ -9,7 +9,7 @@
 | `Principal`                              | `com.arte.core.pojo.platform`，保存稳定主体 ID、类型及权威当前状态                        |
 | `ExecutionPrincipal`                     | 保留在 AI，保存执行时稳定主体 ID、认证／展示名称和原类型编码，作为可持久化历史快照        |
 | `ExecutionOwner`                         | 从 AI 迁至 `com.arte.core.pojo.platform`，字段仍为 `tenantId`／`workspaceId`／`subjectId` |
-| `ExecutionOwners.from(ExecutionContext)` | 保留在 `com.arte.ainew.common.execution`，将 AI 上下文转为公共归属键                      |
+| `ExecutionOwners.from(ExecutionContext)` | 保留在 `com.arte.ai.common.execution`，将 AI 上下文转为公共归属键                      |
 
 `ExecutionOwner` 没有 AI／app／Spring／Reactor 依赖。它描述执行对象的归属，不代表资源治理归属、当前成员资格或访问许可。 标识继续使用旧
 `ContractChecks.id` 规则，保留 256 个 UTF-16 单元上限，不做 trim 或改为更严格的 `PlatformChecks.id`，避免改变历史 ID。

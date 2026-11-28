@@ -58,7 +58,7 @@ WAITING_APPROVAL 和无 Attempt。 命令还携带稳定审批 ID、原执行 ID
 
 ## 部署与恢复
 
-1. 全新库使用 `scripts/arte-ai-new-ddl-mysql.sql`；已有 S2 库在停写、备份并确认目标表不存在后， 显式执行一次
+1. 全新库使用 `scripts/arte-ai-ddl-mysql.sql`；已有 S2 库在停写、备份并确认目标表不存在后， 显式执行一次
    `scripts/arte-ai-tool-approval-migration.sql`。两者审批表结构相同，不要对同一库重复执行两份。
 2. 新表 `arte_ai_tool_approval` 一次调用一行，带唯一审批 ID 和 `(state, expires_at, invocation_key)` 到期索引。 决定幂等回执复用通用
    `arte_ai_operation`，审批快照使用 `tool-approval v1` 和 `tool-approval-receipt v1`。
@@ -68,9 +68,9 @@ WAITING_APPROVAL 和无 Attempt。 命令还携带稳定审批 ID、原执行 ID
 4. 审批事务 Store 随现有 TOOL 执行装配，但不启动 IO。自动到期恢复需同时开启既有执行 Worker 和新增开关：
 
    ```properties
-   arte.ai-new-tool-approval.enabled=true
-   arte.ai-new-tool-approval.poll-interval=1s
-   arte.ai-new-tool-approval.batch-size=64
+   arte.ai-tool-approval.enabled=true
+   arte.ai-tool-approval.poll-interval=1s
+   arte.ai-tool-approval.batch-size=64
    ```
 
    新开关默认 false；pollInterval 允许 100ms～1min，batchSize 允许 1～256。 串行恢复每批完成后延迟再扫描；单批故障不会停掉后续扫描。关闭
@@ -101,10 +101,10 @@ scopes。
 
 ```properties
 # 以下是部署示例，不是已修改的业务配置。沿用已有 AI、TOOL、执行及 Worker 开关。
-arte.ai-new-tool-approval.enabled=true
-arte.ai-new-tool-approval.approvers[0].tenant-id=tenant-example
-arte.ai-new-tool-approval.approvers[0].workspace-id=workspace-example
-arte.ai-new-tool-approval.approvers[0].subject-ids[0]=stable-subject-id
+arte.ai-tool-approval.enabled=true
+arte.ai-tool-approval.approvers[0].tenant-id=tenant-example
+arte.ai-tool-approval.approvers[0].workspace-id=workspace-example
+arte.ai-tool-approval.approvers[0].subject-ids[0]=stable-subject-id
 ```
 
 每个 Scope 最多 32 个稳定主体，最多 256 个 Scope，不建新身份体系。本人确认不需要独立名单；独立模式必须有其他合法主体，并逐个验证当前资格，缺失或无法验证时拒绝。独立审批需完整
@@ -152,7 +152,7 @@ approval 的外键。此为当时环境观测，执行任何 DDL 前仍须复核
 
 ### 标准安装与回填
 
-全新库的 `arte-ai-new-ddl-mysql.sql` 已含审批及 audience 表。已有 S2 库先执行 S3-01 的 approval-migration，再执行 S3-02 的
+全新库的 `arte-ai-ddl-mysql.sql` 已含审批及 audience 表。已有 S2 库先执行 S3-01 的 approval-migration，再执行 S3-02 的
 audience-migration；已有 S3-01 库从以下步骤开始：
 
 1. 停写、备份并统一升级读写节点／消费者，执行 `scripts/arte-ai-tool-approval-audience-migration.sql`。

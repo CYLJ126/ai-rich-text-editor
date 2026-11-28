@@ -49,7 +49,7 @@ A1 与原聊天链路。
 在 frontend 目录执行：
 
 ```shell
-npm test -- --run src/services/platform/model.test.ts src/services/platform/modelUsage.test.ts src/features/ainew/ModelManager.test.tsx src/features/ainew/ModelUsagePreparationPanel.test.tsx src/features/ainew/ChatConfigurationForm.test.tsx src/pages/AI/Models/index.test.tsx src/pages/AI/ChatNew/index.test.tsx
+npm test -- --run src/services/platform/model.test.ts src/services/platform/modelUsage.test.ts src/features/ai/ModelManager.test.tsx src/features/ai/ModelUsagePreparationPanel.test.tsx src/features/ai/ChatConfigurationForm.test.tsx src/pages/AI/Models/index.test.tsx src/pages/AI/ChatNew/index.test.tsx
 npm run build
 ```
 

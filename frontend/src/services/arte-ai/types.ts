@@ -1,6 +1,6 @@
 import type {ArticleChatContext} from '@/services/arte-article/ai';
 
-/** 新 AI HTTP 契约；与旧版 AI 接口及数据库实体类型分开。 */
+/** AI HTTP 请求和响应类型。 */
 export interface AiScope {
   tenantId: string;
   workspaceId: string;

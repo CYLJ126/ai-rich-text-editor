@@ -208,13 +208,13 @@ public class ConversationHttpIntegrationTest {
             assertEquals(Long.valueOf(5), context.size());
             assertNotNull(context.traceId());
             assertNotNull(context.executionId());
-            var failure = events.stream().filter(event -> event.getMessage().getFormattedMessage().startsWith("New AI HTTP failure")).findFirst().orElseThrow();
+            var failure = events.stream().filter(event -> event.getMessage().getFormattedMessage().startsWith("AI HTTP failure")).findFirst().orElseThrow();
             assertNotNull(failure.getThrown());
             assertTrue(failure.getThrown().getStackTrace().length > 0);
             assertTrue(failure.getMessage().getFormattedMessage().contains("traceId=" + context.traceId()));
             assertTrue(failure.getMessage().getFormattedMessage().contains("sqlState=" + expectedSqlState));
             var sqlFailure = events.stream().map(event -> event.getMessage().getFormattedMessage())
-                    .filter(message -> message.startsWith("New AI SQL failed")).findFirst().orElseThrow();
+                    .filter(message -> message.startsWith("AI SQL failed")).findFirst().orElseThrow();
             assertTrue(sqlFailure.contains("AdmissionMapper." + statement), sqlFailure);
             assertTrue(sqlFailure.contains(sqlFragment), sqlFailure);
             assertTrue(sqlFailure.contains("sqlState=" + expectedSqlState), sqlFailure);

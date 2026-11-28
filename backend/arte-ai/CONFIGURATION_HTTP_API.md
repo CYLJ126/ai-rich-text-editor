@@ -1,4 +1,4 @@
-# 新 AI 聊天配置发现接口
+# AI 聊天配置发现接口
 
 > 2026-10-31 更新：HTTP 响应中的模型列表字段由 `options` 改为 `modelOptions`，读取 `body.data.modelOptions`。
 > 请求路径及参数不变；内部配置对象、执行选项和既有 v1 摘要仍使用原命名。
@@ -14,13 +14,13 @@
 > 分钟静默截为当前较短服务器总期限。多账户由受信子能力映射选择并逐一授权，不能复用当前模型发现规则或由客户端覆盖
 > budgetRef；现有接口本次不变。
 
-当前阶段提供只读配置发现，配置来源仍为服务器的 `arte.ai-new` 固定发布配置。 不提供配置管理
+当前阶段提供只读配置发现，配置来源仍为服务器的 `arte.ai` 固定发布配置。 不提供配置管理
 CRUD、供应商模型列表探测或租户／空间列表发现；不需要新增表或执行 DDL。
 
 ## 请求与权限
 
 ```http
-POST /arte/ai-new/configuration/discoverChatOptions
+POST /arte/ai/configuration/discoverChatOptions
 Authorization: Bearer <登录 Token>
 Content-Type: application/json
 Accept-Language: zh-CN
@@ -35,7 +35,7 @@ Accept-Language: zh-CN
 }
 ```
 
-`/arte` 是现有应用上下文路径，控制器映射为 `/ai-new/configuration/discoverChatOptions`。 请求只选择
+`/arte` 是现有应用上下文路径，控制器映射为 `/ai/configuration/discoverChatOptions`。 请求只选择
 scope，必须由当前已登录身份的授权解析器验证。不能通过请求声明主体或权限。 需要 `ai:invoke`，不要求 `ai:read`、
 `ai:conversation` 或 `ai:budget:admin`，也不要求
 `Idempotency-Key`、会话或 budgetRef。MVC 请求线程捕获真实身份，异步执行不读取 ThreadLocal。 查询期限取服务器最大超时与 30
@@ -99,7 +99,7 @@ HTTP 200，沿用 `ResultContext` 包装，读取 `body.data.modelOptions`。以
 `maxInputTokens + maxOutputTokens <= contextWindowTokens`。 当前 Token 估算和完整历史加载规则继续沿用聊天接口，推荐额度不保证任意历史和文本都能装入。
 
 结果以 binding 为单位，同一 capability 的不同 binding／不同固定版本分别保留。 按 binding.id、binding.version
-的字符串顺序稳定排序，budgetRefs 同样排序。 配置规模由现有 NewAiProperties 限制，最多 256 个绑定，无分页、截断或隐式默认绑定。
+的字符串顺序稳定排序，budgetRefs 同样排序。 配置规模由现有 AiProperties 限制，最多 256 个绑定，无分页、截断或隐式默认绑定。
 整个响应白名单不包含 endpoint、connection、credential、SecretRef、环境变量名称／值、 Grant、owner、费率配置或其他用户的预算。
 
 ## 过滤与空结果
@@ -132,7 +132,7 @@ TOOL_CALLS 就宣称适配器支持工具协议。
 | 403  | 缺少 ai:invoke、租户／空间不可用、授权已撤销或主体不一致 |
 | 500  | 非预期服务错误，使用现有统一异常包装，不暴露底层配置文本 |
 
-功能默认关闭；控制器跟随 `arte.ai-new.enabled` 注册。 查询只读取受信配置及授权信息，不调用 generate、不保存上下文、不创建
+功能默认关闭；控制器跟随 `arte.ai.enabled` 注册。 查询只读取受信配置及授权信息，不调用 generate、不保存上下文、不创建
 Invocation／Turn／Outbox、 不读取账本、不预留预算、不解析凭据、不初始化数据源或探测远端。 前端 `/AI/Chat`
 已接入模型与兼容预算选择，现有聊天提交请求结构保持不变。使用流程见
 [前端聊天文档](../../frontend/src/pages/AI/Chat/README.md)。

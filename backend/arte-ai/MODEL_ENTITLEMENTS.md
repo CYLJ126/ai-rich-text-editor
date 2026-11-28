@@ -31,7 +31,7 @@ Grant／空间 AI 配置版本，不伪造公共模型资源 ID 或完整 ACL �
 
 ## 生产链路
 
-`NewAiAdmissionConfiguration` 按 SPI 注册默认资格提供者，支持独立替换。该同一提供者同时注入模型发现服务和兼容控制面门面，替换提供者后不能出现列表已过滤但执行仍读旧
+`AiAdmissionConfiguration` 按 SPI 注册默认资格提供者，支持独立替换。该同一提供者同时注入模型发现服务和兼容控制面门面，替换提供者后不能出现列表已过滤但执行仍读旧
 Grant 的分叉。
 
 1. `ChatConfigurationQueryService` 直接通过资格端口发现模型，使用资格结果中同一次解析的连接判断网关支持，并与预算候选取交集；不读取原始绑定

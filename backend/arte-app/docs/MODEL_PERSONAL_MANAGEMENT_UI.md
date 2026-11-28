@@ -12,10 +12,10 @@
 
 - `/AI/ChatNew` 右侧“模型管理”Tab 增加“可用模型／我可管理”，管理内容嵌入现有辅助栏。首次打开才读取管理数据，切回目录保留管理表单。
 - `/AI/Models` 提供独立页面，共用当前账号的公共空间选择器。入口不依赖空间 AI 准备、可执行模型或预算；ChatNew 准备失败页也提供此链接。
-- 菜单“模型管理”（`aiModels`）指向 `/AI/Models`，与“AI 聊天（新版）”同级；顶部 Tab 使用“模型管理”标题。页面间采用应用内路由跳转，保留现有
+- 菜单“模型管理”（`aiModels`）指向 `/AI/Models`，与“AI 聊天”同级；顶部 Tab 使用“模型管理”标题。页面间采用应用内路由跳转，保留现有
   Tab 列表。
 - 已有数据库执行 [模型菜单登记脚本](../scripts/arte-ai-model-menu-dml-mysql.sql)，新装 RBAC
-  基线已包含同一段。脚本将新版聊天已有的角色／用户菜单关系复制到模型管理；其他账号通过菜单管理分配入口。菜单分配不授予模型动作权限。
+  基线已包含同一段。脚本将AI 聊天已有的角色／用户菜单关系复制到模型管理；其他账号通过菜单管理分配入口。菜单分配不授予模型动作权限。
 - SQL 更新不会刷新 Redis
   用户／角色权限缓存，重启后端或重新登录也不会清除它们。执行后先刷新受影响的权限缓存，再重载页面：角色菜单可通过“角色管理 →
   查看对应角色详情”触发 `getRoleByCode` 从数据库读取并刷新角色缓存；直接用户菜单关系须另行刷新对应用户缓存。仅在
@@ -79,7 +79,7 @@ TypeScript 仍有原有 106 项错误；与本批前的诊断一致，本批文�
 前端目录执行：
 
 ```shell
-npm test -- --maxWorkers=2 src/services/platform/model.test.ts src/features/ainew/ModelManager.test.tsx src/features/ainew/ChatConfigurationForm.test.tsx src/pages/AI/ChatNew/index.test.tsx
+npm test -- --maxWorkers=2 src/services/platform/model.test.ts src/features/ai/ModelManager.test.tsx src/features/ai/ChatConfigurationForm.test.tsx src/pages/AI/ChatNew/index.test.tsx
 npm run build
 ```
 

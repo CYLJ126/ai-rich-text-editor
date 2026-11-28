@@ -20,7 +20,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @SpringBootApplication(exclude = {ElasticsearchClientAutoConfiguration.class, ElasticsearchRestClientAutoConfiguration.class},
         excludeName = "org.springframework.boot.elasticsearch.autoconfigure.health.ElasticsearchRestHealthContributorAutoConfiguration")
 @Import({CacheAutoConfiguration.class, ArticleModuleConfiguration.class})
-// 新 AI 服务由自动配置装配；HTTP 入口位于独立的 ainew.web 包，需要显式扫描。
+// AI 服务由自动配置装配，组件扫描注册 AI HTTP 控制器。
 @ComponentScan(basePackages = {"com.arte.core", "com.arte.app", "com.arte.ai.web"})
 public class AIRichTextEditorApplication {
     public static void main(String[] args) {

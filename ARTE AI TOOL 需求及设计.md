@@ -1,7 +1,7 @@
 # ARTE AI TOOL 需求及设计
 
-> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ainew`
-> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。清理台账、后续实施与验收结果统一记录于[旧AI功能清理记录](旧AI功能清理记录.md)。
+> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ai`
+> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。
 
 > 更新日期：2026-11-16。
 > 文档版本：V0.31。第 17.8 节定义个人消息模板、预览与试跑。第 17.7 节记录预置任务的首版配置、准备、结果及兼容契约。V0.25
@@ -27,7 +27,7 @@
 > 新增独立的工作空间写工具契约，默认关闭，未修改业务配置。部署及范围见 [写工具说明](backend/arte-ai/TOOL_WRITE.md)。
 >
 > 本文定义 ARTE AI TOOL 的功能需求、领域模型、执行规则、接口、界面及验收要求。实现以 arte_dev 的
-> backend/arte-ai/src/main/java/com/arte/ainew 为基础，arte-app 负责现有平台及业务适配，不复制参考项目的认证、空间或执行系统。
+> backend/arte-ai/src/main/java/com/arte/ai 为基础，arte-app 负责现有平台及业务适配，不复制参考项目的认证、空间或执行系统。
 >
 > **状态说明**：已实现项以 §15.4 和 [实施记录](backend/arte-ai/TOOL_IMPLEMENTATION.md) 为准，其他新增能力仍是设计。当前具有
 > 17 个管理 API、独立预览／提交、3 个审批 API、通用状态／结果／事件及 TOOL 停止入口；新增调用同时要求三个开关、分类调度就绪和当前授权。验证包括临时
@@ -341,7 +341,7 @@ S2-02 已实现内部本地只读网关：`GatewayCall<ToolInvocation>` → 当�
 
 ### 4.2 模块与依赖
 
-- AI 契约、TOOL 规则及执行位于 arte-ai 的 com.arte.ainew。
+- AI 契约、TOOL 规则及执行位于 arte-ai 的 com.arte.ai。
 - 公共身份、空间与授权模型、API 和规则使用 arte-core；core 不反向依赖 AI。
 - arte-app 依赖 AI 端口并组合业务领域工具、登录适配及环境基础设施。
 - 业务工具在组合层实现 BusinessToolAdapter，保留领域授权、expectedVersion、事务和领域幂等。
@@ -353,7 +353,7 @@ S2-02 已实现内部本地只读网关：`GatewayCall<ToolInvocation>` → 当�
 
 ### 4.3 代码组织
 
-以下为目录规划，标记“新增”不表示路径已经存在。后端路径均相对 backend/arte-ai/src/main/java/com/arte/ainew。
+以下为目录规划，标记“新增”不表示路径已经存在。后端路径均相对 backend/arte-ai/src/main/java/com/arte/ai。
 
 | 职责               | 目录方向                                  | 使用方式                                     |
 |--------------------|-------------------------------------------|----------------------------------------------|
@@ -411,7 +411,7 @@ S2-02 已实现内部本地只读网关：`GatewayCall<ToolInvocation>` → 当�
 | 工具绑定命令回执原为 tool-binding-receipt v1                               | S2-07 新增 ENSURE_DEFAULT；仅该命令写 v2                 | 旧 SAVE／UPGRADE／SET_ENABLED 回执保持 v1；新解码器严格匹配 v1／v2 与动作；先统一升级读写节点，禁止仅改版本号回退   |
 | 当前人工账单核对限 GENERATION                                              | 付费工具阶段扩展费用核对，并与业务结果核对分离           | 不能因账单确认就生成工具业务结果；现有生成账本回执语义保持                                                          |
 
-本表中的类位于 com.arte.ainew；完整代码链接见 §16。每一行在所属阶段必须有变更说明、旧数据解码用例、失败回滚用例和对应
+本表中的类位于 com.arte.ai；完整代码链接见 §16。每一行在所属阶段必须有变更说明、旧数据解码用例、失败回滚用例和对应
 AC，不能以“统一复用”替代契约修改。
 
 ## 5. 工具开发发现与协议接入
@@ -567,7 +567,7 @@ Schema／128 个工具总量限制，超限后不再读取后续来源；提供�
 effectiveConfiguration 为版本默认配置与绑定配置递归合并：Map 递归，List／标量整体替换；null 是显式值，不作为删除操作。合并后再执行
 configurationSchema 校验。更新绑定提交完整配置，采用替换语义；部分更新须另设明确命令。
 
-S1-07 已接入上述合并与配置 Schema 校验。配置容量复用当前 `arte.ai-new.limits.max-input-bytes` 的标准 JSON 字节上限， 不与工具
+S1-07 已接入上述合并与配置 Schema 校验。配置容量复用当前 `arte.ai.limits.max-input-bytes` 的标准 JSON 字节上限， 不与工具
 arguments 的 `defaultPolicy.maxInputBytes` 混用；固定材料读取也复核当前更严容量。配置本身不得含凭据值， 当前本地协议没有凭据槽及
 Secret 使用授权，非空 Secret 引用返回 SECRET_UNSUPPORTED，不读取或尝试解析实际凭据。
 
@@ -623,7 +623,7 @@ connection 版本及操作键。目标不持有地址、凭据、SDK、回调或
 兼容已有生成代码，访问器从 Remote 单向投影；本地调用这些远端访问器明确拒绝，不返回空连接或占位值。GatewayCall 对本地目标要求真实
 ToolInvocation，并保留绑定版本、当前身份／scopes、期限和耐久派发事实校验。
 
-现有 arte.ai-new.bindings 固定生成配置继续严格绑定原六字段，未开放 target 配置格式。FixedControlCatalog
+现有 arte.ai.bindings 固定生成配置继续严格绑定原六字段，未开放 target 配置格式。FixedControlCatalog
 仍只处理生成且明确拒绝本地目标；模型发现不会把本地工具作为远端模型。后续 TOOL 控制目录与生成目录按 kind
 路由，工具不经过生成专属窗口／Token 费率检查，本批未实现该路由。
 
@@ -638,11 +638,11 @@ TOOL 消费前，仍须先升级全部读端并落实 §4.6
 
 ### 6.5 系统配置计划
 
-采用独立的 arte.ai-new-tool 配置前缀，与现有生成／执行配置组织方式一致。配置类、资源模板及 profile
+采用独立的 arte.ai-tool 配置前缀，与现有生成／执行配置组织方式一致。配置类、资源模板及 profile
 参数必须一起落实，不得关闭现有严格未知字段校验来接受拼错参数。
 
 S1-05 已落地 enabled=false 和 discovery.source-timeout=10s；后者为每个完整来源的读取期限，可配置 1ms 至 1m，不是工具调用超时。
-配置已进入 common.properties 默认值、app.properties.example、运行时过滤模板及 examples/ainew-tool.yml。仅当 AI 主开关及
+配置已进入 common.properties 默认值、app.properties.example、运行时过滤模板及 examples/ai-tool.yml。仅当 AI 主开关及
 TOOL 开关同时打开才装配；缺少显式 StaticToolRegistry 则装配失败。S1-06 在相同开关下新增内部治理服务，发布／重新启用预检沿用
 source-timeout，不增加后台开关。 使用独立的有界元数据线程池（2 线程，每线程队列
 16），不在启动时刷新、建表、发布或执行。 除这两项外，下表配置仍是设计计划，当前不能填写未实现的配置项；包括
@@ -869,8 +869,8 @@ Invocation 初始化为 1，ACCEPTED 事件及 EVENT／DISPATCH Outbox 在同一
 原键确认返回原回执，历史查询使用新的查询等待期限，两者均不重置原 Invocation deadline。产品版本、绑定及 manifest 不因本次校准改变。
 P07 的业务环境复测及正式性能验收仍待完成。
 
-S2-04 已在 `NewAiToolExecutionConfiguration` 接通内部受理与 Worker 派发：必须同时开启 `arte.ai-new.enabled`、
-`arte.ai-new-tool.enabled`、`arte.ai-new-execution.enabled`，并由宿主提供 `ToolAdmissionAccess` 与 `ToolExecutionAccess`。
+S2-04 已在 `AiToolExecutionConfiguration` 接通内部受理与 Worker 派发：必须同时开启 `arte.ai.enabled`、
+`arte.ai-tool.enabled`、`arte.ai-execution.enabled`，并由宿主提供 `ToolAdmissionAccess` 与 `ToolExecutionAccess`。
 没有默认允许实现；缺端口时保留已有管理／生成能力，不装配 TOOL 受理及派发。只启用 TOOL 时不需要模型定义、连接、费率、预算或
 ModelGateway。 Worker 自动消费仍由既有 worker-enabled 单独控制；构造不访问数据库、授权、发现或执行工具。没有新增公开 TOOL
 HTTP，真实宿主授权和领域工具仍须由组合模块提供。 网关保护期限继续只收紧已受理绝对期限，不能重新计时。
@@ -935,7 +935,7 @@ S2-06。 当前 Worker 的本机槽位仍为生成和 TOOL 共享，已有生成
 分类／集群容量已完成。
 
 S2-05 已复用通用状态、结果、最多 20 条快照、事件重放及 SSE 查询；每次新增 TOOL 读取资格复核，普通 ai:read 不能绕过工具权限。
-新增 `POST /ai-new/tool/cancelToolInvocation`，以本次 READ 上下文申请独立取消许可，在原控制写事务内重验当前资格，含幂等重放。
+新增 `POST /ai/tool/cancelToolInvocation`，以本次 READ 上下文申请独立取消许可，在原控制写事务内重验当前资格，含幂等重放。
 查询用新读取期限，不延长原执行 deadline；关闭工具新调用后仍可按当前本人资格读取／停止。公共平台分别映射 aiTool:list 和
 aiTool:invoke， 复用当前稳定身份、空间成员／WORKSPACE_READ 与 RBAC；不借用旧 token 的权限或新调用预算。
 
@@ -1312,13 +1312,13 @@ observedAt、有效 maxAge 和来源，时间上限由工具审核配置，不�
 
 ### 10.9 文章 AI 中的单轮工具与助手
 
-本节是 [新版文章 AI 侧栏](ARTE%20ARTICLE%20需求及设计.md#53-基于-ainew-全新实现文章-ai-侧栏)
+本节是 [文章 AI 侧栏](ARTE%20ARTICLE%20需求及设计.md#53-文章-ai-侧栏)
 的同批交付要求。会话配置保存默认工具集合，消息区下拉可以沿用、显式停用或整组替换。无默认值时沿用得到空集合。助手独立按 [单轮助手契约](ARTE%20AI%20助手需求及设计.md#511-文章-ai-会话默认助手与单轮执行)
 解析，工具选择不隐式改动助手。
 
 两个宿主按 [公共聊天命令](ARTE%20AI%20聊天界面需求及设计.md#583-公共聊天命令与实施)
 预检和发送。首次确认占用公共待确认位置，登记类型、计划和下游键。有效集合为空进入文本执行，有工具时调用 ToolChatRun 应用服务。Run
-受理事务核验原命令状态与代次，完成会话占用移交。原键查询只读。保留既有独立 HTTP 入口用于旧回执与兼容请求，新受理遵守同一会话门控。
+受理事务核验原命令状态与代次，完成会话占用移交。原键查询只读。回执查询与发送受理共用会话门控及操作键。
 
 固定助手会话按本轮有效助手与工具组合校验。首发范围为本轮无新增受管资料、未启用个人写作偏好且实际选入的历史无受管来源。带来源历史触发 [共享资料预检](ARTE%20AI%20聊天界面需求及设计.md#582-公共聊天资料引用)
 ，用户确认排除依赖轮次、使用空历史或改用纯文本。Run 保存有效历史的轮次顺序、候选及证据；后续模型步骤和恢复沿用同一批历史。来源未知的旧记录不能仅凭空字段放行。
@@ -1454,7 +1454,7 @@ S1-08 已提供下节明确标注的本地管理接口，准确请求／响应�
 
 ### 12.2 TOOL 管理已实现接口与后续计划
 
-S1-08 已实现 16 个 POST 后缀，路径前缀 `/arte/ai-new/tool`：
+S1-08 已实现 16 个 POST 后缀，路径前缀 `/arte/ai/tool`：
 
 | 类别         | 已实现后缀                                                                                    | 范围                                                             |
 |--------------|-----------------------------------------------------------------------------------------------|------------------------------------------------------------------|
@@ -1503,7 +1503,7 @@ saveBinding 才能选择有权使用的引用；当前本地绑定拒绝非空 s
 S2-08 已实现以下请求。部署须同时具备三个功能开关、分类调度与同构节点门控、宿主免费／资源执行授权及已发布的真实本地工具。
 未具备这些前提时返回不可用，不登记测试工具或自动开放权限。
 
-先 POST `/arte/ai-new/tool/previewInvocation`：
+先 POST `/arte/ai/tool/previewInvocation`：
 
 ```json
 {
@@ -1526,7 +1526,7 @@ argumentsJson／configurationJson、实际输入 Schema、限制、approvalMode�
 planDigest。
 预览不预占队列容量；提交时可能因当前容量或资格变化被拒绝。
 
-确认后 POST `/arte/ai-new/tool/invokeTool`，带 `Idempotency-Key: tool-request-001`：
+确认后 POST `/arte/ai/tool/invokeTool`，带 `Idempotency-Key: tool-request-001`：
 
 ```json
 {
@@ -1582,7 +1582,7 @@ S2-05 已接通 TOOL 的通用查询及事件，S2-08 页面复用这些入口�
 
 ### 12.5 工具聊天 Run 接口
 
-S4-03 已提供 `/arte/ai-new/tool-chat/getRunStatus`、`getRunResult`、`replayRunEvents`，S4-04 增加 `getRunBudget`，共四个
+S4-03 已提供 `/arte/ai/tool-chat/getRunStatus`、`getRunResult`、`replayRunEvents`，S4-04 增加 `getRunBudget`，共四个
 POST 只读入口，要求当前 ai:
 read／ai:conversation
 及会话／归档资格；请求、返回、独立游标及安全投影见 [查询说明](backend/arte-ai/TOOL_CHAT_HISTORY.md#4-查询-http)。
@@ -1668,7 +1668,7 @@ Schema checksum 覆盖标准 JSON 文档；工具 checksum 覆盖产品契约（
 ToolDefinitionRevision 的不可变存储及字节摘要另行保护，不把产品 checksum 当作调用计划摘要。存储会校验真实 checksum、Schema
 子集、输入／配置对象根、默认配置及目标依赖；尚不证明适配实现、当前授权或可执行性。
 
-新环境使用更新后的 [完整基线](backend/arte-ai/scripts/arte-ai-new-ddl-mysql.sql)
+新环境使用更新后的 [完整基线](backend/arte-ai/scripts/arte-ai-ddl-mysql.sql)
 ，已有基线环境仅执行 [S1-04 增量](backend/arte-ai/scripts/arte-ai-tool-catalog-migration.sql)
 ，两者建表段一致。增量执行前应停写、备份并确认三张目标表不存在；脚本不以 IF NOT EXISTS 掩盖结构漂移。底层存储 Bean 构造零
 SQL，不在启动时自动建表、登记或发布工具。
@@ -1756,7 +1756,7 @@ Outbox 信封均须明确内部 schemaVersion 和解码白名单；多实例滚�
 
 S2-06
 已实现以下本地只读调度基线，代码与部署说明见 [TOOL 实施记录 §14](backend/arte-ai/TOOL_IMPLEMENTATION.md#14-s2-06分类容量与排队)。
-`arte.ai-new-execution.scheduling.enabled` 默认 false；开启前须部署增量、停止旧受理／消费者并排空旧 DISPATCH，所有节点统一升级及配置。
+`arte.ai-execution.scheduling.enabled` 默认 false；开启前须部署增量、停止旧受理／消费者并排空旧 DISPATCH，所有节点统一升级及配置。
 开启后 Worker 必须走分类领取，旧无类别 claim 不可领取 DISPATCH；生产装配未开启分类调度时拒绝新增 TOOL 受理，读取／停止仍沿用已有入口。
 
 实际派发分类开放 GENERATION、TOOL_SHORT、TOOL_LONG；S3-04 的独立可靠工作项通过专用 Worker 消费 OUTCOME_CHECK
@@ -1957,7 +1957,7 @@ S2 开放前必须关闭 FREE 派发、同构节点约束、分类领取／容�
 | AC-38 | 确认与审批窗口             | 预览与有效到期一致；服务器期限不足时不开放独立审批；获批不能延长原 deadline                                                                                                                                                          |
 | AC-39 | 重新生成与新鲜度           | 三种用户动作行为不同；旧快照标时刻，过期或变更需选择；写工具和 UNKNOWN 不被隐式重做                                                                                                                                                  |
 | AC-40 | 可用性试用                 | NF-05 达标并保存任务记录；审批／UNKNOWN 角色走查能定位责任及下一步                                                                                                                                                                   |
-| AC-41 | 共享聊天单轮工具与助手同轮 | 两入口及旧入口验证会话门控、同键／异键竞争、底层提交前后恢复、原页离线和到期收尾。用无审批本地只读工具验证同轮，再用隔离只读用例验证审批等待、拒绝、批准前撤权、原期限和费用。工具回答重写及追问保留来源限制，且重写不隐式执行工具。 |
+| AC-41 | 共享聊天单轮工具与助手同轮 | 聊天页和文章侧栏验证会话门控、同键／异键竞争、底层提交前后恢复、原页离线和到期收尾。用无审批本地只读工具验证同轮，再用隔离只读用例验证审批等待、拒绝、批准前撤权、原期限和费用。工具回答重写及追问保留来源限制，且重写不隐式执行工具。 |
 
 ### 15.3 验证方式
 
@@ -1993,7 +1993,7 @@ S4-01 已完成内部允许工具集合和单轮 DeepSeek 工具协议，90 项�
 本批具体范围及未运行项见 [实施记录 §32](backend/arte-ai/TOOL_IMPLEMENTATION.md#32-s4-01允许工具集合与模型协议2026-10-20)
 ；下文保留各批完成时的历史记录。
 
-S1-01 已完成四类工具值对象及契约测试，代码位于 backend/arte-ai/src/main/java/com/arte/ainew/pojo/tool，复用现有
+S1-01 已完成四类工具值对象及契约测试，代码位于 backend/arte-ai/src/main/java/com/arte/ai/pojo/tool，复用现有
 DefinitionRef、StructuredValue、CapabilityDescriptor 和 ContractChecks。
 
 - 固定引用类型、稳定工具 ID、声明长度和集合上限；集合及配置树不可变。
@@ -2002,7 +2002,7 @@ DefinitionRef、StructuredValue、CapabilityDescriptor 和 ContractChecks。
 - 策略使用有界总期限、尝试次数、退避和字节限制；尝试上限不授予安全重试资格，当前授权、剩余期限及实际派发事实仍由后续运行时检查。
 - ToolDefinition 本身仅保存 Schema 固定引用；checksum 仅校验 SHA-256 声明格式，构造器不验证 Schema 内容、默认配置或摘要真实性。
 
-验证：使用 JDK 21 完成模块编译及 com.arte.ainew.contract.*Test 共 37 项测试（新增 18 项、既有 19
+验证：使用 JDK 21 完成模块编译及 com.arte.ai.contract.*Test 共 37 项测试（新增 18 项、既有 19
 项），全部通过。没有运行全量测试、启动应用、连接数据库、调用模型／工具或完成性能、浏览器及生产环境验收。命令和完整边界见 [TOOL 实施记录](backend/arte-ai/TOOL_IMPLEMENTATION.md)。
 
 S1-02 已完成独立 ToolSchemaValidator 的受限编译、用途根约束、Schema／值结构及字节限额、嵌套校验、安全错误定位和并发复用测试，具体规则见
@@ -2076,7 +2076,7 @@ ToolAdmissionAccess／ToolExecutionAccess，首个工具为文本 Unicode 码点
 资格；免费策略只认可完整的受信固定版本，不把 READ_ONLY 或缺少 budgetRef 当作免费授权。 本轮明确限定为本机集成验收及性能基线；正式参考环境
 W1—W4／PF-01—08 仍待验，S2 生产开放门槛不变。详情见实施记录 §17 和 [使用与验收](backend/arte-ai/TOOL_ACCEPTANCE.md)。
 
-启动发现 `arte.ai-new-tool.discovery.refresh-on-startup` 默认 false。显式开启后在 Worker 启动前最多等待 30
+启动发现 `arte.ai-tool.discovery.refresh-on-startup` 默认 false。显式开启后在 Worker 启动前最多等待 30
 秒安装本节点完整目录，失败终止启动；仅登记部署事实，不自动发布、建绑、授予角色或执行 DDL。预期清单可以从受信部署清单计算，节点仍须健康发现且匹配
 `scheduling.tool-manifest`；发布和使用仍走当前授权。对应 FR-01.4／FR-20.1、AC-01／AC-35，复用原目录存储，不增加执行或预算权威。
 
@@ -2168,24 +2168,24 @@ S5-01 已完成首个受控免费 HTTP 状态查询工具及正式宿主接线�
 | [配置发现接口](backend/arte-ai/CONFIGURATION_HTTP_API.md)                                                           | 当前纯文本配置发现，不等于工具目录               |
 | [聊天接口](backend/arte-ai/CHAT_HTTP_API.md)                                                                        | 现有纯文本行为及 HTTP 约定                       |
 | [通用调用 HTTP](backend/arte-ai/INVOCATION_HTTP_API.md)                                                             | 状态、结果、取消、事件与快照查询                 |
-| [ToolGateway](backend/arte-ai/src/main/java/com/arte/ainew/spi/gateway/ToolGateway.java)                            | 现有单次工具网关契约                             |
-| [本地工具网关](backend/arte-ai/src/main/java/com/arte/ainew/application/gateway/DefaultToolGateway.java)            | 单次本地执行、当前授权及 Schema／结果边界        |
-| [BusinessToolAdapter](backend/arte-ai/src/main/java/com/arte/ainew/spi/adapter/BusinessToolAdapter.java)            | 现有领域工具适配契约                             |
-| [TOOL 值对象](backend/arte-ai/src/main/java/com/arte/ainew/pojo/tool)                                               | 调用／结果及 S1-01 新增的定义、风险、能力与策略  |
+| [ToolGateway](backend/arte-ai/src/main/java/com/arte/ai/spi/gateway/ToolGateway.java)                            | 现有单次工具网关契约                             |
+| [本地工具网关](backend/arte-ai/src/main/java/com/arte/ai/application/gateway/DefaultToolGateway.java)            | 单次本地执行、当前授权及 Schema／结果边界        |
+| [BusinessToolAdapter](backend/arte-ai/src/main/java/com/arte/ai/spi/adapter/BusinessToolAdapter.java)            | 现有领域工具适配契约                             |
+| [TOOL 值对象](backend/arte-ai/src/main/java/com/arte/ai/pojo/tool)                                               | 调用／结果及 S1-01 新增的定义、风险、能力与策略  |
 | [TOOL 实施记录](backend/arte-ai/TOOL_IMPLEMENTATION.md)                                                             | 各批次实际完成范围、验证证据及未运行项           |
-| [控制面值对象](backend/arte-ai/src/main/java/com/arte/ainew/pojo/control)                                           | 能力、类型化执行目标、绑定和 HTTP 连接结构       |
-| [受理实现](backend/arte-ai/src/main/java/com/arte/ainew/application/execution/AdmissionInvocationCoordinator.java)  | 当前生成专属准入限制                             |
-| [生成派发](backend/arte-ai/src/main/java/com/arte/ainew/application/execution/GenerationDispatcher.java)            | 当前生成执行与输出限制                           |
-| [历史加载](backend/arte-ai/src/main/java/com/arte/ainew/application/context/ChatHistoryLoader.java)                 | 当前纯文本历史边界                               |
+| [控制面值对象](backend/arte-ai/src/main/java/com/arte/ai/pojo/control)                                           | 能力、类型化执行目标、绑定和 HTTP 连接结构       |
+| [受理实现](backend/arte-ai/src/main/java/com/arte/ai/application/execution/AdmissionInvocationCoordinator.java)  | 当前生成专属准入限制                             |
+| [生成派发](backend/arte-ai/src/main/java/com/arte/ai/application/execution/GenerationDispatcher.java)            | 当前生成执行与输出限制                           |
+| [历史加载](backend/arte-ai/src/main/java/com/arte/ai/application/context/ChatHistoryLoader.java)                 | 当前纯文本历史边界                               |
 | [公共基础契约](backend/arte-core/PLATFORM_CONTRACTS.md)                                                             | 公共身份、空间、授权及领域职责                   |
 | [前端 API 说明](frontend/src/services/arte-ai/README.md)                                                            | 当前传输、结果、幂等、Scope 和事件约定           |
 | [AI 聊天界面需求及设计](ARTE%20AI%20聊天界面需求及设计.md)                                                          | 当前聊天产品基线及工具聊天扩展范围               |
 | [ChatNew 说明](frontend/src/pages/AI/ChatNew/README.md)                                                             | 现有页面与工作空间集成边界                       |
-| [执行上下文值对象](backend/arte-ai/src/main/java/com/arte/ainew/common/execution/ExecutionContext.java)             | 当前子上下文继承单一预算的约束                   |
-| [原子派发准备](backend/arte-ai/src/main/java/com/arte/ainew/spi/persistence/DispatchPreparationStore.java)          | S2-01 FREE／CHARGE 计划及原子派发事务契约        |
-| [Outbox 消费端口](backend/arte-ai/src/main/java/com/arte/ainew/spi/persistence/ExecutionOutboxStore.java)           | 当前领取参数及租约语义                           |
-| [Turn 值对象](backend/arte-ai/src/main/java/com/arte/ainew/pojo/conversation/Turn.java)                             | 类型化候选及 Invocation 兼容投影                 |
-| [执行持久化实现](backend/arte-ai/src/main/java/com/arte/ainew/persistence/mybatis/MybatisExecutionPersistence.java) | 当前锁顺序、账本事务及生成专属人工核对           |
+| [执行上下文值对象](backend/arte-ai/src/main/java/com/arte/ai/common/execution/ExecutionContext.java)             | 当前子上下文继承单一预算的约束                   |
+| [原子派发准备](backend/arte-ai/src/main/java/com/arte/ai/spi/persistence/DispatchPreparationStore.java)          | S2-01 FREE／CHARGE 计划及原子派发事务契约        |
+| [Outbox 消费端口](backend/arte-ai/src/main/java/com/arte/ai/spi/persistence/ExecutionOutboxStore.java)           | 当前领取参数及租约语义                           |
+| [Turn 值对象](backend/arte-ai/src/main/java/com/arte/ai/pojo/conversation/Turn.java)                             | 类型化候选及 Invocation 兼容投影                 |
+| [执行持久化实现](backend/arte-ai/src/main/java/com/arte/ai/persistence/mybatis/MybatisExecutionPersistence.java) | 当前锁顺序、账本事务及生成专属人工核对           |
 
 ### 16.2 功能参考
 
@@ -2216,7 +2216,7 @@ Schema、风险、费用和运行历史。只读工具直接展示查询结果�
 | 已知步骤的多阶段任务                                               | 后续由 Workflow 调用 Action 或 TOOL 的公共入口                  | 步骤使用固定引用、费用约束、检查点和恢复键。各步沿用原有授权与消费规则 |
 | 让模型在任务中选择工具                                             | 现有 Tool Chat 或后续受控 Agent                                 | 只投递本次允许集合，预算、步骤和期限有限。直接写作任务默认使用单次生成 |
 
-`ainew` 提供业务无关的预置任务框架，负责注册、版本、配置、模板渲染、模型执行和 Schema
+`AI` 提供业务无关的预置任务框架，负责注册、版本、配置、模板渲染、模型执行和 Schema
 校验。业务模块注册专属任务和资料适配器，提供授权后的资料、业务校验及采纳命令。Action
 通过通用资料接口获得内容，向调用方返回校验后的结果、来源和执行回执。文章选区、写入位置、换行规则及正式修订由 `article` 解释并处理。
 
@@ -2245,7 +2245,7 @@ actor、scope 和实际调用决定。将 Action 提供给模型自主调用属�
 
 ### 17.3 准备、执行与结果
 
-下图以续写为例。文章模块经资料适配器提供有权读取和外发的内容，`ainew` 通过 Action 调用模型。采纳和保存由文章命令处理。独立
+下图以续写为例。文章模块经资料适配器提供有权读取和外发的内容，`AI` 通过 Action 调用模型。采纳和保存由文章命令处理。独立
 TOOL 调用走 §8 的准入和 Gateway。
 
 ```mermaid
@@ -2253,7 +2253,7 @@ sequenceDiagram
   actor U as 用户
   participant E as 文章编辑器
   participant A as article
-  participant AI as ainew Action
+  participant AI as AI Action
   participant M as 模型网关
   U ->> E: 选择任务和资料
   E ->> A: 准备与预览
@@ -2282,7 +2282,7 @@ sequenceDiagram
    `ContextSnapshot` 和现有准入。版本、资料、模型或费用上限发生实质变化时，展示差异并重新准备。用户通过当前执行操作确认实际范围。
 3. **派发与恢复。** Action 正常路径一次模型调用，工具使用现有 Gateway
    和审批。派发前复核当前权限、政策与实际派发资格。提交由操作键去重，同键同内容返回原回执，同键不同内容返回冲突。刷新和丢响应通过原回执恢复。重新生成以新操作发起并显示可能产生的费用。受理、结算和业务采纳各按其权威记录去重。
-4. **校验与消费。** `ainew` 按固定 Schema
+4. **校验与消费。** `AI` 按固定 Schema
    校验完整结果，记录原结果标识和已校验字段。业务模块核验结果与任务目标的适用性，用户在预览中判断文意和质量。模型完成、提案可采纳和领域写入成功分别报告。格式错误时保留受权原结果，可重新生成或由用户手动提取。手工候选重新通过业务校验和预览后才可采纳。来源约束按已有用途规则传递。
 
 ### 17.4 性能、质量与分期验收
@@ -2309,7 +2309,7 @@ sequenceDiagram
 | 功能点               | 可复用的代码与模式                                                                                                             | 实现增量                                                                                                                                                                                                                                                                          |
 |----------------------|--------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | 任务与工具配置入口   | `ToolsPage`、`ToolWorkspace`、`WorkspaceAiPreparation` 已有工具目录、空间选择、个人配置与操作恢复                              | 在同一路由增加任务列表、参数表单、版本历史、预览和启用。Action 使用独立服务契约及权限判定，工具表单与 Action 表单各按自己的 Schema                                                                                                                                                |
-| 任务定义与注册       | `AiActionService`、`AiActionDefinition`、`DefaultAiActionService` 已提供固定动作定义与受理                                     | 现有定义在服务内静态注册，仅支持指令字符串与 `TEXT`。通过 `ainew` 的定义来源 SPI 接收各模块的固定新版本，校验标识、参数、消息模板和 Schema。生产装配由宿主注册来源，`ainew` 依赖公开接口。静态定义查找可内存完成，含个人配置和资格的目录通过异步端口提供                          |
+| 任务定义与注册       | `AiActionService`、`AiActionDefinition`、`DefaultAiActionService` 已提供固定动作定义与受理                                     | 现有定义在服务内静态注册，仅支持指令字符串与 `TEXT`。通过 `AI` 的定义来源 SPI 接收各模块的固定新版本，校验标识、参数、消息模板和 Schema。生产装配由宿主注册来源，`AI` 依赖公开接口。静态定义查找可内存完成，含个人配置和资格的目录通过异步端口提供                          |
 | 个人版本与启用       | 工具绑定已有不可变修订、`expectedVersion`、幂等回执和当前资格检查                                                              | 依「可信用户、执行空间、入口类型与 ID」保存唯一生效指向。启用命令在一笔短事务内校验归属、可用版本和 `expectedVersion`，更新指向并保存回执。Action 预设与 TOOL 绑定各自保存；版本保存与启用是两个操作                                                                              |
 | 工具多绑定兼容       | `MybatisToolBindingStore.resolvePlan` 以 `bindingId` 读取当前修订。`fixed` 可核验已生成的固定绑定方案                          | 统一入口解析已启用的绑定和精确修订，须显式支持固定修订的受权解析，保留当前发布规则及执行器检查。历史配置若只能通过当前绑定语义运行，由配置页恢复为新修订后再启用。多个存量绑定时引导指定生效项。既有直接调用和 Tool Chat 继续接受其原有绑定引用，分阶段将新选择器切到工具入口解析 |
 | 资料预览、调用和结果 | `ChatCommandService` 已有准备凭证与原键受理模式，`ResourceContextAdapter`、`ContextSnapshot` 和 `InvocationCoordinator` 可复用 | Action 增加服务端准备和提交契约，强绑定实际消息。`TextContextService` 当前从单条 `USER` 输入构建消息并附加资料，需扩展 Action 专用组装，将已授权片段填入模板并保留来源与裁剪。可信 `SYSTEM` 由服务端组装，显式扩展角色校验和快照摘要，保持 Chat、助手、TOOL 现有入口校验          |
@@ -2318,12 +2318,12 @@ sequenceDiagram
 
 | 边界            | 拟定契约                                                                                                                                                                                                                                                                                                                 |
 |-----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 配置 HTTP       | 在现有 `/ai-new` 下增加 Action 配置子路径，提供可配置项、版本列表、详情、保存修订、生效切换和命令回执。配置请求带执行空间，身份由服务端获取。写入使用有类型的 DTO、`Idempotency-Key` 和 `expectedVersion`，沿用 `ResultContext` 及既有错误码机制。版本计数按现有工具接口约定表示，前端避免使用 JS 数值承载持久化版本计数 |
+| 配置 HTTP       | 在现有 `/ai` 下增加 Action 配置子路径，提供可配置项、版本列表、详情、保存修订、生效切换和命令回执。配置请求带执行空间，身份由服务端获取。写入使用有类型的 DTO、`Idempotency-Key` 和 `expectedVersion`，沿用 `ResultContext` 及既有错误码机制。版本计数按现有工具接口约定表示，前端避免使用 JS 数值承载持久化版本计数 |
 | Action 公开服务 | 新准备请求带任务 ID、固定资源引用、允许的覆盖参数、模型／预算以及期限。返回限时准备凭证、有效版本、实际资料范围和限额。提交使用凭证及操作键并返回受理回执。凭证绑定身份、空间、定义／个人修订和报文摘要，服务端校验归属、期限及当前资格。查回执只读取原受理，不触发模型调用                                              |
-| 结果与采纳      | 复用 Invocation 状态与原模型结果。新版通过 Action 结果接口按受理时固定的 Schema 返回类型化候选或格式失败，保留结果摘要和来源。首期在 `GENERATION` 文本结果上解析 JSON。写入字段、目标和采纳协议归 `article`。旧动作继续使用其原来文本解码语义                                                                            |
+| 结果与采纳      | 复用 Invocation 状态与原模型结果。Action 结果接口按受理时固定的 Schema 返回类型化候选或格式失败，保留结果摘要和来源。首期在 `GENERATION` 文本结果上解析 JSON。写入字段、目标和采纳协议归 `article`。                                                                            |
 
 实现沿用 §4.4 的响应式和异步规则。应用服务以 `Mono` 组合准备、受理及查询，批量资料与事件使用有界 `Flux`。JDBC／MyBatis
-和领域事务均通过现有有界调度器接入，事务中的同步调用在同一线程和数据源完成。`ainew` 持久化使用 `newAiPersistenceScheduler`
+和领域事务均通过现有有界调度器接入，事务中的同步调用在同一线程和数据源完成。`AI` 持久化使用 `aiPersistenceScheduler`
 ，文章阻塞边界沿用受控数据库调度。模型、远程工具和审批等待置于事务外，避免在请求链调用 `block()` 或自行 `subscribe()`
 。有限大小的模板和 Schema 校验可以随请求执行，长文渲染与计量需限额并在压测中核查事件循环占用。
 
@@ -2331,7 +2331,7 @@ sequenceDiagram
 和 Outbox，由异步工作进程派发及结算。HTTP `202`
 表示已受理，状态和结果沿用既有查询或事件接口。响应丢失按同一操作键恢复，页面取消查看仅取消订阅或轮询；停止后端任务走独立取消接口。配置切换和采纳都在各自短事务内保存回执，保持已受理的版本、费用与文章保存结果可追溯。
 
-先分阶段启用续写新版，保持旧 Action、文章聊天、TOOL 网关、计费和历史消费的兼容。影响面包括工具中心与文章 UI、`ainew` 配置存储及
+续写复用文章聊天的执行控制、工具网关、计费和原键恢复。影响面包括工具中心与文章 UI、`AI` 配置存储及
 Action 执行、模型消息和快照
 codec、文章操作记录与提案。版本指向及准备凭证按现有存储与清理模式做增量迁移，历史存量及旧节点须通过读写兼容验证。灰度回退关闭新版入口，已登记任务继续按固定版本读取或恢复。发布前验证并发启用只产生一个指向、历史
 v1 恢复、旧绑定与会话回归、阻塞调度隔离和事件循环无阻塞，并检查短任务及文章保存在混合负载下的延迟。首批续写与第二个异构输出任务的上线门槛见
@@ -2354,9 +2354,9 @@ v1 恢复、旧绑定与会话回归、阻塞调度隔离和事件循环无阻�
 个人配置写命令用同一个 `configurationVersion` 做
 CAS。保存修订与设为使用版本分别提交。生效切换在同一短事务中验证归属及当前资格、更新唯一指向和登记回执。相同操作键和意图重放返回原回执，复用操作键提交不同意图返回幂等冲突。首次配置或显式选择系统默认时按当前资格解析适用发布。已启用的个人版本停用、基准撤销或失权时提示回配置页处理。运行时解析后固定精确版本，个人配置的后续变化作用于新任务。
 
-配置 API 由 `ainew` 提供。以下路径为服务端路径，前端沿用现有 `/arte` 前缀封装。
+配置 API 由 `AI` 提供。以下路径为服务端路径，前端沿用现有 `/arte` 前缀封装。
 
-| `POST /ai-new/action` 下的路径 | 核心请求与响应                                                                                                                                                           |
+| `POST /ai/action` 下的路径 | 核心请求与响应                                                                                                                                                           |
 |--------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `/listConfigurations`          | `scope`、分页游标。返回 `entryId`、名称、配置资格、生效版本摘要和下一游标                                                                                                |
 | `/getConfiguration`            | `scope`、`entryId`，可带修订历史游标。返回声明的可调项、`configurationVersion`、实际生效摘要及有权查看的历史页                                                           |
@@ -2369,7 +2369,7 @@ CAS。保存修订与设为使用版本分别提交。生效切换在同一短�
 
 #### 17.7.2 准备、受理与结果
 
-`prepare` 是可信业务入口到 `ainew` 的异步契约。输入包含 `entryId`、固定目标与资料引用、允许的参数覆盖、模型绑定、预算和总期限，身份使用既有
+`prepare` 是可信业务入口到 `AI` 的异步契约。输入包含 `entryId`、固定目标与资料引用、允许的参数覆盖、模型绑定、预算和总期限，身份使用既有
 `ExecutionContext`。输出包含不透明 `prepareId`、`expiresAt`、实际 `definitionRef`
 和可选个人修订、可展示的材料范围及费用上限。服务端准备记录还固定生效指向版本、实际消息和来源快照、报文摘要及目标。预览阶段生成凭证和估算，配额预留与模型调用由正式受理及派发链路处理。
 
@@ -2381,7 +2381,7 @@ CAS。保存修订与设为使用版本分别提交。生效切换在同一短�
 。可证明尚未受理且原计划仍合规、未到期时，才用原操作键继续。状态未知或回执查询异常时保留原操作等待核对。`receipt` 用于查找受理事实，
 `resume` 才可在上述条件下推进尚未受理的原操作。
 
-新版结果查询返回 `invocationId`、实际 `definitionRef`、可用的 `resultDigest`、固定 `schemaRef`、来源引用及以下状态之一。执行状态和费用仍由原
+结果查询返回 `invocationId`、实际 `definitionRef`、可用的 `resultDigest`、固定 `schemaRef`、来源引用及以下状态之一。执行状态和费用仍由原
 Invocation 与预算契约提供。
 
 | 结果状态         | 响应内容与消费规则                                                                                                                                |
@@ -2414,9 +2414,9 @@ Invocation、ContextSnapshot 和原键回执。第 2 步以保存与启用分离
 「AI 工具 → AI 任务配置」已接入续写的系统默认、个人修订历史、保存和启用。保存新修订与切换生效版本各自使用幂等命令。生效指向按用户、空间及任务隔离，普通配置
 API 可按原键核对写结果。旧 TOOL 页签沿用已有绑定接口。
 
-目标环境启用 `arte.ai-new-action.enabled=true` 前，应用[个人任务配置增量 DDL](backend/arte-ai/scripts/arte-ai-action-configuration-migration.sql)
-及[文章新版任务所需迁移](ARTE%20ARTICLE%20%E9%9C%80%E6%B1%82%E5%8F%8A%E8%AE%BE%E8%AE%A1.md#10106-第四步交付与启用)。
-该开关统一启用任务配置、新版续写和新版标题建议。动作配置复用现有 `arte.ai-new.enabled`、`appDataSource`、平台空间 AI 使用授权及文章 AI
+目标环境启用 `arte.ai-action.enabled=true` 前，应用[个人任务配置增量 DDL](backend/arte-ai/scripts/arte-ai-action-configuration-migration.sql)
+及[文章任务所需表结构](ARTE%20ARTICLE%20%E9%9C%80%E6%B1%82%E5%8F%8A%E8%AE%BE%E8%AE%A1.md#10106-第四步交付与启用)。
+该开关统一启用任务配置、续写和标题建议。动作配置复用现有 `arte.ai.enabled`、`appDataSource`、平台空间 AI 使用授权及文章 AI
 装配。配置只需要当前空间的 AI 使用资格，模型与预算用于实际执行。
 
 #### 17.7.5 第三步交付与启用
@@ -2424,11 +2424,10 @@ API 可按原键核对写结果。旧 TOOL 页签沿用已有绑定接口。
 文章模块已注册续写生成定义 `continue@2`，`PreparedActionService` 提供准备、受理、原键回执和结构化结果查询。 准备时分开渲染
 `SYSTEM` 与 `USER`，按生效个人参数计算字数及前后文额度，记录实际选入的范围、裁剪和费用上限。
 未受理的凭证按总期限与五分钟上限中较早的时间失效，后续准备按批清理已过期的未受理凭证。受理时在 Invocation 与 Outbox
-的事务中绑定操作键并转存实际消息。 回执查询保留原操作绑定。新版生成结果通过 `writing-text@1` 校验后才提供可采纳的 `text`。
+的事务中绑定操作键并转存实际消息。 回执查询保留原操作绑定。生成结果通过 `writing-text@1` 校验后才提供可采纳的 `text`。
 
 目标环境在启用新版执行前，依次应用[个人任务配置增量 DDL](backend/arte-ai/scripts/arte-ai-action-configuration-migration.sql)
-和[执行准备凭证增量 DDL](backend/arte-ai/scripts/arte-ai-action-preparation-migration.sql)。 混合版本部署时，在开放新版提交入口前升级生成
-Worker，使其能读取新版快照并派发其中的系统消息。 文章侧栏与新版文章操作、提案及采纳的接入属于第四步。
+和[执行准备凭证增量 DDL](backend/arte-ai/scripts/arte-ai-action-preparation-migration.sql)。生成 Worker 按执行快照派发固定消息，文章侧栏负责操作、提案及采纳。
 
 #### 17.7.6 第五步输出契约扩展
 
@@ -2440,7 +2439,7 @@ Worker，使其能读取新版快照并派发其中的系统消息。 文章侧�
 
 ### 17.8 个人消息模板、预览与试跑
 
-首批实现文章续写 `continue@2`，使用第 17.7 节的目录、个人修订、受理及结果能力。模板编辑和试跑随 `arte.ai-new-action.enabled=true` 启用。首批验收通过后再逐个开放标题建议等任务。自建任务另行定义输入、输出、采纳方式及发布授权，使用独立任务 ID。空间共享和团队发布另行设计。
+首批实现文章续写 `continue@2`，使用第 17.7 节的目录、个人修订、受理及结果能力。模板编辑和试跑随 `arte.ai-action.enabled=true` 启用。首批验收通过后再逐个开放标题建议等任务。自建任务另行定义输入、输出、采纳方式及发布授权，使用独立任务 ID。空间共享和团队发布另行设计。
 
 #### 17.8.1 配置页面与版本操作
 
@@ -2461,7 +2460,7 @@ Worker，使其能读取新版快照并派发其中的系统消息。 文章侧�
 
 #### 17.8.2 任务契约与模板渲染
 
-任务定义声明可编辑消息角色、模板语言版本、默认消息、变量目录、每条消息长度、输入范围、输出 Schema 和受保护的任务规则。`ainew` 负责保存校验、变量编入、组装消息及模型执行。宿主模块按实际权限提供带引用的资料与业务采纳能力。模型范围、工具权限、资料外发、费用、Schema 和业务写入由已发布任务及当前空间策略执行。
+任务定义声明可编辑消息角色、模板语言版本、默认消息、变量目录、每条消息长度、输入范围、输出 Schema 和受保护的任务规则。`AI` 负责保存校验、变量编入、组装消息及模型执行。宿主模块按实际权限提供带引用的资料与业务采纳能力。模型范围、工具权限、资料外发、费用、Schema 和业务写入由已发布任务及当前空间策略执行。
 
 - 个人修订可以覆盖 `system` 和 `user` 两个角色的任务级模板。实际发送的 `system` 先放已验证的任务模板渲染结果，再以空行分隔追加任务发布者定义的固定输出和资料处理规则。实际 `user` 使用该版本渲染的内容。预览展示完整的任务级实际消息，并区分可编辑段与固定段。
 - 模板语言使用 `{{@namespace.field@}}` 与 `{{@namespace.field|json@}}`。`|json` 将值编码为一个完整 JSON 值，包含必要的引号与转义。`\{{@` 表示字面起始符。对原模板只解析并替换一遍，插入资料里的同形文本保持原样。变量目录指定每个变量可用角色及允许的编码形式，个人模板中的 `system` 仅接受目录中声明可用于该角色的受限值。
@@ -2477,7 +2476,7 @@ Worker，使其能读取新版快照并派发其中的系统消息。 文章侧�
 
 启用自定义后固定任务基准、个人修订、模板语言版本和模板摘要。系统基准变化时保留已保存的编辑文本供比较；切换生效前须基于可用基准重新校验并另存。已受理调用从固定快照读取历史报文。回执对模板字段做兼容追加，新命令键以规范化后的完整请求摘要判重。
 
-配置和通用试跑接口沿用 `ResultContext`，下表为 `POST /ai-new/action` 下的服务端路径，客户端沿用 `/arte` 前缀。历史查询先按受权的执行主体及作用域定位；请求中的作用域与资源引用均需核验。
+配置和通用试跑接口沿用 `ResultContext`，下表为 `POST /ai/action` 下的服务端路径，客户端沿用 `/arte` 前缀。历史查询先按受权的执行主体及作用域定位；请求中的作用域与资源引用均需核验。
 
 | 接口 | 请求与响应 |
 |------|------------|
@@ -2517,7 +2516,7 @@ Worker，使其能读取新版快照并派发其中的系统消息。 文章侧�
 1. **模板契约与存储。** 扩展配置读写、字段错误和修订保存。验证旧行与旧回执读取、继承与恢复、角色校验、重复变量和 JSON 引号／换行／Unicode 编码、跨主体与跨空间越权、并发启用及重复原键。
 2. **渲染与预览。** 接通示例和文章资料，验证草稿、个人修订、系统模板均走同一路径。核对实际发送消息和预览字节一致、资料来源及裁剪一致、非法变量和已撤权资料不能进入请求。
 3. **试跑与编辑页。** 接通正式受理、轮询、原键恢复和对比。验收加载及错误状态、取消确认后的草稿保留、退出后回查、重复提交只受理和计费一次、对比失败隔离、试跑不能用于正文采纳，以及启用和切回后的正式使用。
-4. **上线验证。** 先应用兼容 DDL 并部署能够读取扩展修订与快照的 API、文章宿主和生成 Worker，再通过 `arte.ai-new-action.enabled=true` 启用 AI 任务、模板编辑及试跑。已有环境若已开启该配置，升级后支持模板的任务直接显示模板入口。回退到仅支持旧契约的节点前，在新版中将使用个人模板的任务切回系统默认或兼容修订，完成或隔离已受理的模板调用，再关闭 AI 任务入口并回退。记录模板校验耗时、准备延迟、预览和派发一致性、试跑成功率及费用对账。固定短示例的模板校验 p95 不超过 100ms，限定同环境、至少 100 次请求并排除页面网络传输；准备性能单独记录资料读取和渲染耗时。至少在一套已授权真实模型上完成预览、试跑和正式续写的端到端验收。
+4. **上线验证。** 先应用兼容 DDL 并部署能够读取扩展修订与快照的 API、文章宿主和生成 Worker，再通过 `arte.ai-action.enabled=true` 启用 AI 任务、模板编辑及试跑。已有环境若已开启该配置，升级后支持模板的任务直接显示模板入口。回退到仅支持旧契约的节点前，在新版中将使用个人模板的任务切回系统默认或兼容修订，完成或隔离已受理的模板调用，再关闭 AI 任务入口并回退。记录模板校验耗时、准备延迟、预览和派发一致性、试跑成功率及费用对账。固定短示例的模板校验 p95 不超过 100ms，限定同环境、至少 100 次请求并排除页面网络传输；准备性能单独记录资料读取和渲染耗时。至少在一套已授权真实模型上完成预览、试跑和正式续写的端到端验收。
 
 编码落点以 `ActionPresetDefinition`／`WritingActionDefinition` 注册模板契约，`ActionConfigurationService` 及 JDBC 配置存储保存修订，`PreparedWritingContext` 组装实际消息，`PreparedActionService` 及通用控制器接入试跑准备和受理。前端从 `ActionConfigurationPanel`、`services/arte-ai/actionConfiguration.ts` 扩展编辑和配置接口。宿主试跑入口复用公共准备服务，试跑采用独立用途标记及结果访问校验。
 
@@ -2533,8 +2532,8 @@ Worker，使其能读取新版快照并派发其中的系统消息。 文章侧�
 
 | 入口 | 契约 |
 |---|---|
-| `POST /ai-new/tool/listActiveBindings` | 按当前空间和有界工具 ID 集合读取本人当前生效记录 |
-| `POST /ai-new/tool/activateBinding` | 输入工具 ID、`binding/rN`、原生效版本和 `Idempotency-Key`，返回固定发布及绑定方案引用 |
+| `POST /ai/tool/listActiveBindings` | 按当前空间和有界工具 ID 集合读取本人当前生效记录 |
+| `POST /ai/tool/activateBinding` | 输入工具 ID、`binding/rN`、原生效版本和 `Idempotency-Key`，返回固定发布及绑定方案引用 |
 | 现有独立工具调用 | 新页面在选择工具后传入服务端返回的 `activeBinding`。报价、预览和受理复核该选择。已有请求可以按原绑定 ID 调用 |
 
 工具切换发生在预览与受理之间时拒绝旧方案。已经受理的同键调用沿用原固定材料并继续复核当前权限和发布资格。已有 Tool Chat 的会话绑定选择和历史回放沿用其原契约。

@@ -1,6 +1,6 @@
 # ExecutionContext 接入说明
 
-执行上下文、授权和事件信封仍位于 `com.arte.ainew`，保持与旧 AI 链路隔离。 第二批已将三元归属键提取至
+执行上下文、授权和事件信封仍位于 `com.arte.ai`，保持与旧 AI 链路隔离。 第二批已将三元归属键提取至
 `com.arte.core.pojo.platform.ExecutionOwner`，AI 的 `ExecutionOwners.from(context)` 负责转换； 执行身份快照通过
 `ExecutionPrincipal.from(currentPrincipal, currentName)`
 与公共当前主体对齐，详见 [身份与归属迁移](EXECUTION_IDENTITY_MIGRATION.md)。 后续信封提取按实际需求安排。现有 `UserContext`
@@ -90,7 +90,7 @@ mvn -o -pl arte-ai -am \
   -Dmaven.compiler.proc=full \
   -Dmaven.compiler.release=21 \
   -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
-  '-Dtest=com.arte.ainew.context.*Test' \
+  '-Dtest=com.arte.ai.context.*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 

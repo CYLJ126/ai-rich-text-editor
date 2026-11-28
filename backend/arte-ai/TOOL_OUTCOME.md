@@ -60,21 +60,21 @@ Attempt 的 updatedAt 为窗口起点，不以启用、刷新或重启时间重�
 ## 安装与启用
 
 本批未执行开发库 SQL、修改运行配置、调用真实改名或重启应用。已有 S3-03 库，先停止相关消费者及新受理，备份并检查三张目标表不存在，
-再显式执行 [增量 SQL](scripts/arte-ai-tool-outcome-migration.sql)。全新库使用完整 `arte-ai-new-ddl-mysql.sql`，不重复执行增量。
+再显式执行 [增量 SQL](scripts/arte-ai-tool-outcome-migration.sql)。全新库使用完整 `arte-ai-ddl-mysql.sql`，不重复执行增量。
 不使用 IF NOT EXISTS 掩盖漂移，不复用参考项目旧核对表。原 S3-01／02 审批及 audience 结构仍须正确安装。
 
 统一升级共享库所有节点；新代码可在开关关闭时运行且不访问三张新表。要捕获全部新的 UNKNOWN 并使用历史扫描， 不要混用仍可能提交
 UNKNOWN 却未安装原子登记的旧节点。已登记任务／游标不能在回滚时直接删表。
 
 ```properties
-arte.ai-new-tool-outcome.enabled=true
+arte.ai-tool-outcome.enabled=true
 # 可选，默认值；严格绑定，不接受未知字段。
-arte.ai-new-tool-outcome.poll-interval=1s
-arte.ai-new-tool-outcome.batch-size=16
+arte.ai-tool-outcome.poll-interval=1s
+arte.ai-tool-outcome.batch-size=16
 ```
 
 默认 enabled=false。需要既有 AI／TOOL／执行开关、分类调度和正确同构工具清单；自动轮询还要求
-`arte.ai-new-execution.worker-enabled=true`。本批不修改写工具契约或清单，也不自动发布、建绑、授予 RBAC。 poll-interval 范围
+`arte.ai-execution.worker-enabled=true`。本批不修改写工具契约或清单，也不自动发布、建绑、授予 RBAC。 poll-interval 范围
 100ms～1min，batch-size 范围 1～64；实际单轮并发仍受本地 OUTCOME_CHECK 保留槽限制。
 
 ## 验证边界

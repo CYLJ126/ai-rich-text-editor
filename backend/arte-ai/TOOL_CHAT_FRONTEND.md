@@ -51,7 +51,7 @@ freshnessPolicy、resourceVersion／sourceDigest／maxAge，也不承诺旧资�
 
 ## 4. 新增 HTTP 与验证
 
-沿用 `POST /arte/ai-new/tool-chat/*`、ResultContext、当前登录及真实空间授权：
+沿用 `POST /arte/ai/tool-chat/*`、ResultContext、当前登录及真实空间授权：
 
 - `discoverToolChat`：`{scope}` → `{enabled}`，反映独立聊天和执行入口是否开放，不表示工作节点或供应商健康。
 - `getRunActions`：`{scope,runId}` → `{runId,text,answeredAt,readOnlyBindingIds,writeBindingIds}`。仅本人当前可读且成功的
@@ -63,7 +63,7 @@ freshnessPolicy、resourceVersion／sourceDigest／maxAge，也不承诺旧资�
 RBAC／业务库、多节点与生产负载验收不由模拟浏览器或 H2 代替。
 
 若提示“此环境尚未开放工具聊天”，在本机 `backend/profile/app.properties` 显式添加
-`arte.ai-new-tool-chat.enabled=true` 和 `arte.ai-new-tool-chat.worker-enabled=true`，确认原
+`arte.ai-tool-chat.enabled=true` 和 `arte.ai-tool-chat.worker-enabled=true`，确认原
 execution.enabled／worker-enabled 已启用，再重新构建并重启后端。profile 到运行时的五项属性映射已补齐，前序 S4
 表结构须已部署；本批不自动执行 SQL。
 

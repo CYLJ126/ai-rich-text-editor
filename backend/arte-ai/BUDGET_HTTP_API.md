@@ -1,4 +1,4 @@
-# 新 AI 预算账户查询 HTTP 接口
+# AI 预算账户查询 HTTP 接口
 
 > 2026-11-08：[会话异常恢复专项 V1.6](../../ARTE%20AI%20会话异常恢复需求及设计.md) ER-1～ER-5 已实现。
 > 合格普通文本本地终态会释放会话占用，原预留、实际账单、执行结束证明及核对权限契约保留。
@@ -10,19 +10,19 @@ A1 的模型使用准备接口、批准额度来源和幂等初始化约束见 [
 > S5-02 增量：工具按次价格、可信费用证据、独立／Run 账户、费用核对及升级要求见 [工具计费说明](TOOL_BILLING.md)
 > 。下文保留原批次边界，当前收费能力以该说明为准。
 
-`NewAiBudgetController` 查询当前用户授权范围内的预算账本，沿用新 AI HTTP 接口的 POST、`@Valid`、`Mono<ResultContext<...>>`
-和请求 Locale。只需 `arte.ai-new.enabled=true`；查询不依赖生成／执行开关或 Worker，也不调用模型。
+`AiBudgetController` 查询当前用户授权范围内的预算账本，沿用AI HTTP 接口的 POST、`@Valid`、`Mono<ResultContext<...>>`
+和请求 Locale。只需 `arte.ai.enabled=true`；查询不依赖生成／执行开关或 Worker，也不调用模型。
 
 ## 请求
 
 ```http
-POST /ai-new/budget/getBudget
+POST /ai/budget/getBudget
 Authorization: Bearer <登录 Token>
 Content-Type: application/json
 Accept-Language: zh-CN
 ```
 
-部署 context-path 若为 `/arte`，完整请求地址为 `/arte/ai-new/budget/getBudget`。
+部署 context-path 若为 `/arte`，完整请求地址为 `/arte/ai/budget/getBudget`。
 
 ```json
 {
@@ -117,9 +117,9 @@ mvn -o -f backend/pom.xml -pl arte-ai -am \
 
 | POST 路径                             | 所需权限                 | 请求字段（均含 scope）                   |
 |---------------------------------------|--------------------------|------------------------------------------|
-| /ai-new/budget/pendingReconciliations | ai:read                  | budgetRef、current（≥1）、size（1～100） |
-| /ai-new/budget/confirmReconciliation  | ai:read、ai:budget:admin | 见下例；必须有 Idempotency-Key           |
-| /ai-new/budget/reconciliationReceipt  | ai:read                  | budgetRef、invocationId、key（原核对键） |
+| /ai/budget/pendingReconciliations | ai:read                  | budgetRef、current（≥1）、size（1～100） |
+| /ai/budget/confirmReconciliation  | ai:read、ai:budget:admin | 见下例；必须有 Idempotency-Key           |
+| /ai/budget/reconciliationReceipt  | ai:read                  | budgetRef、invocationId、key（原核对键） |
 
 查询返回 ResultContext.data：`{page:{current,size,total,records:[...]},canReconcile:true/false}`。 records 提供调用／会话
 ID、调用状态及版本、预留 ID 及版本、预算引用、预留 Money、远端请求 ID、受理时间和 pendingSince；不暴露输入、凭据或授权快照。pendingSince
@@ -190,9 +190,9 @@ responsible；ASSIGNED 提供获授权可见的主责任人 subjectId／displayN
 
 | POST 路径                                      | 请求与授权                                                                                                    |
 |------------------------------------------------|---------------------------------------------------------------------------------------------------------------|
-| `/ai-new/budget/managedPendingReconciliations` | scope、accountRef、分页；当前 ai:read 加目标账户 budget-account:reconcile，仅读最小财务记录                   |
-| `/ai-new/budget/confirmManagedReconciliation`  | scope、accountRef、既有核对字段及 Idempotency-Key；上述权限再加 ai:budget:admin，核验目标调用／预留／账户归属 |
-| `/ai-new/budget/managedReconciliationReceipt`  | scope、accountRef、invocationId、原 key；当前读取及账户授权仍须有效                                           |
+| `/ai/budget/managedPendingReconciliations` | scope、accountRef、分页；当前 ai:read 加目标账户 budget-account:reconcile，仅读最小财务记录                   |
+| `/ai/budget/confirmManagedReconciliation`  | scope、accountRef、既有核对字段及 Idempotency-Key；上述权限再加 ai:budget:admin，核验目标调用／预留／账户归属 |
+| `/ai/budget/managedReconciliationReceipt`  | scope、accountRef、invocationId、原 key；当前读取及账户授权仍须有效                                           |
 
 管理操作的真实 actor 是核对人，账本 owner 是被明确授权的目标账户；两者分别审计。复用原版本／金额／证据／幂等及不可覆盖结算规则，跨入口或接替也不能重复扣费。
 授权不开放聊天正文、模型凭据、其他账户、额度或费率修改。本人、责任人、指派人三种身份和撤权必须分别验收。

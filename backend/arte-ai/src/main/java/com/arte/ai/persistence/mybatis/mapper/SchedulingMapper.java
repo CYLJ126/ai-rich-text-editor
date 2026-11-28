@@ -5,7 +5,7 @@ import org.apache.ibatis.annotations.Param;
 import java.util.List;
 
 /**
- * S2-06 同库调度索引、容量许可和公平游标；只注册到新 AI 的独立 MyBatis 工厂。
+ * S2-06 同库调度索引、容量许可和公平游标；只注册到AI 的独立 MyBatis 工厂。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/18 21:47 ✾

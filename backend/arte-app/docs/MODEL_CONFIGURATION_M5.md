@@ -5,7 +5,7 @@
 
 ## 本批修正
 
-1. **创建归属按当前资格提供。** 新增只读 `POST /arte/ai-new/model-resource/getModelCreationOptions`，请求严格为 `{scope}`
+1. **创建归属按当前资格提供。** 新增只读 `POST /arte/ai/model-resource/getModelCreationOptions`，请求严格为 `{scope}`
    ，返回当前可创建的 PERSONAL／TENANT。复用正式创建的空间成员、政策、租户及 RBAC 门控，不创建资源、回执或预算；提交仍重新检查。模型管理不再仅用空间
    `model:create` 推断租户创建资格。
 2. **租户详情直接展示授权。** 嵌入授权组件优先采用当前传入的模型，不再从空的独立列表查找。统一创建后即可编辑允许空间与凭据消费者，无需刷新或跳转旧
@@ -127,7 +127,7 @@ MySQL 仅在自建隔离服务运行时使用
 前端复现（frontend，重型聊天文件单独串行）：
 
 ```sh
-npm test -- src/services/platform/model.test.ts src/features/ainew/ModelManager.test.tsx src/services/platform/workspaceAi.test.ts src/services/platform/modelUsage.test.ts src/services/platform/modelPlan.test.ts src/services/platform/defaultAiPolicy.test.ts src/features/ainew/ModelPlanManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ainew/DefaultAiTemplateEditor.test.tsx src/services/platform/modelSharing.test.ts src/features/ainew/ModelSharingManager.test.tsx src/features/ainew/ModelUsagePreparationPanel.test.tsx src/features/ainew/modelSharingRecovery.test.ts src/features/ainew/aiNavigation.test.ts src/features/workspace/aiConfigurationEvents.test.ts src/features/ainew/WorkspaceAiUsagePanel.test.tsx src/pages/AI/Models/index.test.tsx src/pages/Environment/Workspaces/index.test.tsx src/features/workspace/workspace.test.tsx src/features/workspace/WorkspacePicker.test.tsx src/features/environment/navigation.test.tsx src/pages/AI/Tools/index.test.tsx src/features/ainew/ConnectionManager.test.tsx src/features/ainew/ChatConfigurationForm.test.tsx --maxWorkers=1
+npm test -- src/services/platform/model.test.ts src/features/ai/ModelManager.test.tsx src/services/platform/workspaceAi.test.ts src/services/platform/modelUsage.test.ts src/services/platform/modelPlan.test.ts src/services/platform/defaultAiPolicy.test.ts src/features/ai/ModelPlanManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ai/DefaultAiTemplateEditor.test.tsx src/services/platform/modelSharing.test.ts src/features/ai/ModelSharingManager.test.tsx src/features/ai/ModelUsagePreparationPanel.test.tsx src/features/ai/modelSharingRecovery.test.ts src/features/ai/aiNavigation.test.ts src/features/workspace/aiConfigurationEvents.test.ts src/features/ai/WorkspaceAiUsagePanel.test.tsx src/pages/AI/Models/index.test.tsx src/pages/Environment/Workspaces/index.test.tsx src/features/workspace/workspace.test.tsx src/features/workspace/WorkspacePicker.test.tsx src/features/environment/navigation.test.tsx src/pages/AI/Tools/index.test.tsx src/features/ai/ConnectionManager.test.tsx src/features/ai/ChatConfigurationForm.test.tsx --maxWorkers=1
 npm test -- src/pages/AI/ChatNew/index.test.tsx --maxWorkers=1
 npm test -- src/pages/AI/ChatNew/workspaceIntegration.test.tsx --maxWorkers=1
 npm run build

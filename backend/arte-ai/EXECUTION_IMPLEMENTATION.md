@@ -35,7 +35,7 @@ worker-enabled 控制，默认不启动；本批不开放公开 TOOL HTTP，不�
 已部署的生成限流／计费及受理行为保持，缺 TOOL 派发器不会把工具工作项落为生成失败。
 完整范围及验证见 [TOOL 实施记录 §12](TOOL_IMPLEMENTATION.md#12-s2-04tool-worker-派发及完成)。
 
-已实现 Service 层完整链路：创建会话 → ChatService.submit 可靠受理 → Worker 领取 DISPATCH Outbox → Attempt／预算预留／发送标记 → ModelGateway 单次生成 → 输出事件／结果字节 → 耐久终态 → 预算结算 → 状态、结果及事件重放查询。新增运行实现均在 `com.arte.ainew`，复用前 4 步的控制面、字节存储及受控连接。
+已实现 Service 层完整链路：创建会话 → ChatService.submit 可靠受理 → Worker 领取 DISPATCH Outbox → Attempt／预算预留／发送标记 → ModelGateway 单次生成 → 输出事件／结果字节 → 耐久终态 → 预算结算 → 状态、结果及事件重放查询。新增运行实现均在 `com.arte.ai`，复用前 4 步的控制面、字节存储及受控连接。
 
 **图 1：会话创建与可靠受理**
 
@@ -126,7 +126,7 @@ Attempt 的结果；无可信结果不重发，坏结果保留故障，不以 Pu
 ；未实现公开 TOOL 提交、分类容量或 S3 外部业务核对。
 
 S2-06 实施同步：分类调度默认关闭。显式部署 `scripts/arte-ai-dispatch-scheduling-migration.sql`，停止旧受理／消费者并排空旧
-DISPATCH 后， 统一启用 `arte.ai-new-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL
+DISPATCH 后， 统一启用 `arte.ai-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL
 受理要求该门槛， Worker 按类别／空间轮转领取，并在数据库仲裁类别、空间和提供者许可；原生成预算／模型限流保持。
 队列准入、原排队期限、取消／终态释放及同构清单门控已接入，OUTCOME_CHECK 仅保留槽位，不冒充已有业务核对。
 详见 [TOOL 实施记录 §14](TOOL_IMPLEMENTATION.md#14-s2-06分类容量与排队)。未执行业务数据库部署、真实多节点或生产性能验收。
@@ -141,21 +141,21 @@ DISPATCH 后， 统一启用 `arte.ai-new-execution.scheduling.enabled`，并使
 | `InvocationDispatchWorker`     | pollOnce 领取并发容量以内的消息，续租、处理后 ACK；支持 Spring 生命周期和显式自动轮询            |
 | `DefaultExecutionControl`      | status 在当前 ai:read 授权下读取权威 Invocation                                                  |
 | `DefaultExecutionEventService` | result 按权威 ResultRef 读取完整／部分结果；replay 读取有界单页事件                              |
-| `NewAiExecutionConfiguration`  | 独立开关、协调器替换、读取服务及 Worker 装配；缺少前置组件时启动失败                             |
+| `AiExecutionConfiguration`  | 独立开关、协调器替换、读取服务及 Worker 装配；缺少前置组件时启动失败                             |
 
 ## 开启及测试入口
 
 先完成 [受理配置](ADMISSION_IMPLEMENTATION.md) 和 [生成配置](GENERATION_IMPLEMENTATION.md)，手动执行建表脚本并通过 `BudgetAccountInitializer.initialize` 初始化账户。本步没有新增表，也不会在启动时执行 DDL 或初始化账户。预算初始化仍需要可信上下文及 ai:budget:admin 权限。
 
-在已有配置上增加 [执行配置示例](examples/ainew-execution.yml)。三个功能开关分别为 `arte.ai-new.enabled`、`arte.ai-new-generation.enabled`、`arte.ai-new-execution.enabled`。执行开关默认关闭；开启后注册完整协调器和读取服务，替代仅受理的协调器。
+在已有配置上增加 [执行配置示例](examples/ai-execution.yml)。三个功能开关分别为 `arte.ai.enabled`、`arte.ai-generation.enabled`、`arte.ai-execution.enabled`。执行开关默认关闭；开启后注册完整协调器和读取服务，替代仅受理的协调器。
 
-本仓库已将完整参数接入 `backend/profile/app.properties`，可复制的版本见 [app.properties.example](../profile/app.properties.example)。Maven dev profile 将参数过滤到 `classpath:ainew/config/application.properties`，已有的 `application-ai.yml` 自动导入该运行时文件；修改参数后需要重新构建资源。不要仅在 Maven 参数文件中新增未被运行时模板引用的字段，也不要同时叠加两份不同的固定配置列表。
+本仓库已将完整参数接入 `backend/profile/app.properties`，可复制的版本见 [app.properties.example](../profile/app.properties.example)。Maven dev profile 将参数过滤到 `classpath:ai/config/application.properties`，已有的 `application-ai.yml` 自动导入该运行时文件；修改参数后需要重新构建资源。不要仅在 Maven 参数文件中新增未被运行时模板引用的字段，也不要同时叠加两份不同的固定配置列表。
 
 `ARTE_DEEPSEEK_API_KEY` 配置在实际 Java 进程的环境中。本机 zsh 可在 `~/.zshenv` 中配置并通过新终端或 `source ~/.zshenv` 加载；从该终端启动应用。已有 IDE 进程不会自动获取变量，需设置其 Run/Debug Configuration 的 Environment variables，或从已加载变量的终端重启 IDE。部署时使用服务／容器环境注入。参数文件及构建资源仅保存环境变量名称／引用，旧 Spring AI 的 DeepSeek Key 也改为该环境变量引用。
 
 参数中的 `example-user`／主体与空间标识、费率均为测试示例。真实登录须将 subject-name 与 Authentication.getName() 对应，主体／空间与预算 owner 保持一致；数据库预算账户仍需显式初始化。
 
-`arte.ai-new-execution.worker-enabled=false` 默认保持手动消费，装配阶段不访问数据库或供应商。集成测试可在 submit 成功后调用 `InvocationDispatchWorker.pollOnce()`，然后用**新建的当前可信上下文**调用 `ExecutionControl.status`、`ExecutionEventService.result`、`replay`。不要为读取重用已经过期的原执行上下文。Mono 是冷执行，测试订阅后才运行；`block` 仅用于测试入口，HTTP 事件线程返回 Mono／Flux。
+`arte.ai-execution.worker-enabled=false` 默认保持手动消费，装配阶段不访问数据库或供应商。集成测试可在 submit 成功后调用 `InvocationDispatchWorker.pollOnce()`，然后用**新建的当前可信上下文**调用 `ExecutionControl.status`、`ExecutionEventService.result`、`replay`。不要为读取重用已经过期的原执行上下文。Mono 是冷执行，测试订阅后才运行；`block` 仅用于测试入口，HTTP 事件线程返回 Mono／Flux。
 
 需要后台消费时设置 `worker-enabled=true`，Spring 启动 Worker 自动轮询。此时会访问数据库，且有已受理任务时会调用所配置的模型。Worker 停止会取消本次订阅并停止轮询；没有耐久取消命令就不会伪造 CANCELLED 终态，遗留任务在租约失效后恢复。
 
@@ -163,7 +163,7 @@ DISPATCH 后， 统一启用 `arte.ai-new-execution.scheduling.enabled`，并使
 
 ### 手动初始化、派发与真实模型联调
 
-提供了 [NewAiManualIT](../arte-app/src/test/java/com/arte/app/ainew/NewAiManualIT.java)，从 `backend/profile/app.properties` 只读取 `spring.datasource.druid.app.*` 物理数据源参数，AI 参数使用过滤后的 `ainew/config/application.properties`，只装配物理 appDataSource 与新 AI 组件。本地 profile 是 Maven 构建参数，不能直接作为 AI 运行配置覆盖列表；例如 bindings 的嵌套 capability 在资源过滤时补齐。修改 profile 中的 AI 参数后，先通过 Maven `test-compile` 重新生成资源再运行 IDE 测试。它不使用 arte-app 默认的 H2 测试配置，不依赖先启动完整应用，不执行建表脚本。IT 后缀不被默认 Surefire 单元测试扫描，需明确选择方法运行。
+提供了 [AiManualIT](../arte-app/src/test/java/com/arte/app/ai/AiManualIT.java)，从 `backend/profile/app.properties` 只读取 `spring.datasource.druid.app.*` 物理数据源参数，AI 参数使用过滤后的 `ai/config/application.properties`，只装配物理 appDataSource 与AI 组件。本地 profile 是 Maven 构建参数，不能直接作为 AI 运行配置覆盖列表；例如 bindings 的嵌套 capability 在资源过滤时补齐。修改 profile 中的 AI 参数后，先通过 Maven `test-compile` 重新生成资源再运行 IDE 测试。它不使用 arte-app 默认的 H2 测试配置，不依赖先启动完整应用，不执行建表脚本。IT 后缀不被默认 Surefire 单元测试扫描，需明确选择方法运行。
 
 在 IDE 中将 Working directory 设置为 `backend/arte-app`，配置进程环境变量 `ARTE_DEEPSEEK_API_KEY`，然后分别运行：
 
@@ -173,7 +173,7 @@ DISPATCH 后， 统一启用 `arte.ai-new-execution.scheduling.enabled`，并使
 | dispatchOneBatch | 调用 Worker.pollOnce 并等待完成；没有待派发消息返回 0。会消费该数据库中的一批 DISPATCH，可能包含其他主体的任务 |
 | submitTextAndDispatch | 初始化预算 → 创建新会话 → 提交文本 → 手动领取，直到本次调用结束 → 查询状态和模型结果；会写入真实数据库并调用真实模型 |
 
-默认测试名称为 `zhangsc`；更换名称可设置 JVM 参数 `-Darte.ai-new.manual.subject=你的用户名`，仍须匹配固定 grants。这里构造已认证身份仅用于本地测试；生产入口必须从真实认证上下文取得身份，不能接受客户端自报用户名来创建已认证对象。
+默认测试名称为 `zhangsc`；更换名称可设置 JVM 参数 `-Darte.ai.manual.subject=你的用户名`，仍须匹配固定 grants。这里构造已认证身份仅用于本地测试；生产入口必须从真实认证上下文取得身份，不能接受客户端自报用户名来创建已认证对象。
 
 从项目根目录运行初始化方法：
 
@@ -181,11 +181,11 @@ DISPATCH 后， 统一启用 `arte.ai-new-execution.scheduling.enabled`，并使
 mvn -o -f backend/pom.xml -pl arte-app -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
-  '-Dtest=NewAiManualIT#initializeExampleBudget' \
+  '-Dtest=AiManualIT#initializeExampleBudget' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
-需要手动派发时，将选择器改为 `NewAiManualIT#dispatchOneBatch`；完整联调改为 `NewAiManualIT#submitTextAndDispatch`。不要仅调用 Mono 方法而不订阅；本测试使用 block 等待实际执行完成，正式响应式入口应返回组合后的 Mono／Flux。
+需要手动派发时，将选择器改为 `AiManualIT#dispatchOneBatch`；完整联调改为 `AiManualIT#submitTextAndDispatch`。不要仅调用 Mono 方法而不订阅；本测试使用 block 等待实际执行完成，正式响应式入口应返回组合后的 Mono／Flux。
 
 | 配置 | 默认值／约束 |
 |---|---|
@@ -240,13 +240,13 @@ UNKNOWN，等待同次远端操作核对。普通 UNKNOWN 保留会话活跃门�
 mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
-  '-Dtest=com.arte.ainew.admission.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.contract.*Test,com.arte.ainew.context.*Test,com.arte.core.interceptor.*Test' \
+  '-Dtest=com.arte.ai.admission.*Test,com.arte.ai.persistence.*Test,com.arte.ai.contract.*Test,com.arte.ai.context.*Test,com.arte.core.interceptor.*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
 本次测试不访问当前数据库、不使用实际凭据、不调用真实供应商。实际 MySQL 锁竞争、驱动及隔离级别，以及真实供应商联调仍需部署验证。
 
-本步新增 20 项测试（完整链路 14 项、装配 4 项、存储校验 2 项）；连同前 4 步、数据／上下文／持久化契约及拦截器回归，共 152 项通过；arte-app 编译通过。可参考 [完整链路测试](src/test/java/com/arte/ainew/admission/DispatchIntegrationTest.java) 中的实际组件装配、submit、pollOnce 和查询方式。
+本步新增 20 项测试（完整链路 14 项、装配 4 项、存储校验 2 项）；连同前 4 步、数据／上下文／持久化契约及拦截器回归，共 152 项通过；arte-app 编译通过。可参考 [完整链路测试](src/test/java/com/arte/ai/admission/DispatchIntegrationTest.java) 中的实际组件装配、submit、pollOnce 和查询方式。
 
 本阶段提供 Service 层测试入口。后续已接入会话创建／列表／详情／轮次查询及单条用户文本提交 HTTP
 Controller，提交契约见 [HTTP 接口说明](CHAT_HTTP_API.md)
@@ -276,16 +276,16 @@ HTTP／客户端语义及当前远端核对限制见 [停止接口](INVOCATION_H
 
 ## 派发限流与安全重试
 
-升级已有新 AI 存储时，先显式执行 [限流增量脚本](scripts/arte-ai-new-dispatch-limits-migration.sql)
-，再部署／重启应用。首次部署使用 [完整 DDL](scripts/arte-ai-new-ddl-mysql.sql)，不要同时执行两个脚本。应用及测试装配不会自动修改业务数据库。
+升级已有AI 存储时，先显式执行 [限流增量脚本](scripts/arte-ai-dispatch-limits-migration.sql)
+，再部署／重启应用。首次部署使用 [完整 DDL](scripts/arte-ai-ddl-mysql.sql)，不要同时执行两个脚本。应用及测试装配不会自动修改业务数据库。
 
-`arte.ai-new-execution.dispatch-limits` 默认启用，所有连接同一数据库的 API／Worker 实例共享并发和频率额度；`concurrency`
+`arte.ai-execution.dispatch-limits` 默认启用，所有连接同一数据库的 API／Worker 实例共享并发和频率额度；`concurrency`
 仍是单实例批量执行上限。修改 `backend/profile/app.properties` 中同名 Maven 参数后重新生成资源；公共默认值位于
 `profile/common.properties`，示例见 `profile/app.properties.example`，也可使用 Spring 环境属性覆盖。
 
 | 维度 | 并发上限 | 每窗口请求数 | 作用域 |
 |---|---:|---:|---|
-| global | 16 | 120 | 同数据库的新 AI 派发 |
+| global | 16 | 120 | 同数据库的 AI 派发 |
 | tenant | 8 | 60 | tenantId，跨工作空间及主体 |
 | user | 2 | 20 | tenantId + subjectId，跨工作空间 |
 | model | 8 | 60 | connection.id + remoteOperation，跨绑定版本与租户 |
@@ -297,7 +297,7 @@ Permit 的每个 Attempt 计入频率。
 超限时 Invocation 为 QUEUED，Outbox 清除当前 Worker 并设置下次可领取时间，不 ACK、不启动
 Attempt。延迟不超过原截止时间；后续仍重新校验授权、绑定、输入快照及预算。当前前端已支持 QUEUED 状态和停止按钮。
 
-重试参数位于 `arte.ai-new-execution.retry`：`max-attempts=3`（包含首次）、`initial-backoff=1s`、`max-backoff=10s`
+重试参数位于 `arte.ai-execution.retry`：`max-attempts=3`（包含首次）、`initial-backoff=1s`、`max-backoff=10s`
 。最大尝试次数取受理记录与当前服务配置的较小值；HTTP 聊天入口从服务端配置写入，不接受客户端自报。指数退避使用稳定的 80%～100%
 jitter，以数据库时钟将 notBefore 和失败 Attempt／QUEUED 同事务保存在耐久 RetrySchedule 中；配置缩短退避、重启或消息重投不会提前旧重试，不延长原截止时间。
 

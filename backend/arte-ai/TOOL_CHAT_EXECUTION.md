@@ -89,7 +89,7 @@ Run 授权先取得宿主公共资格锁，再持根锁复核；子受理使用�
 
 ### submitToolChat
 
-`POST /arte/ai-new/tool-chat/submitToolChat`，成功 HTTP 202：
+`POST /arte/ai/tool-chat/submitToolChat`，成功 HTTP 202：
 
 ```json
 {
@@ -120,7 +120,7 @@ Run，不能用新临时身份另开一次执行。重放复用原历史和期�
 
 ### cancelRun 与查询
 
-`POST /arte/ai-new/tool-chat/cancelRun`，正文 `{scope,runId}`，HTTP 202 返回安全 Run 状态及 `cancellationRequested`。
+`POST /arte/ai/tool-chat/cancelRun`，正文 `{scope,runId}`，HTTP 202 返回安全 Run 状态及 `cancellationRequested`。
 READ／CONVERSATION 上下文只用于当前会话归属检查，真正停止另外经过宿主本人 `aiTool:invoke`／空间控制资格及事务内复核。 关闭空间
 AI 新调用资格后，只要上述 HTTP／执行功能仍部署启用，仍可按当前本人控制资格停止原 Run。
 
@@ -134,19 +134,19 @@ SSE；前端接线前可按 Run 状态、事件及预算接口轮询，不能把
 ## 6. 配置、编码与部署
 
 本机开发配置通过 `backend/profile/common.properties`／`app.properties` 经 Maven 过滤进入模块运行时资源
-`ainew/config/application.properties`。工具聊天的五项属性已接入该映射，共享默认关闭。 本机 `app.properties`
+`ai/config/application.properties`。工具聊天的五项属性已接入该映射，共享默认关闭。 本机 `app.properties`
 显式覆盖后须重新构建资源并重启后端，仅刷新前端不会生效；不要修改生成的 target/classes 文件。
 
 ```properties
 # 以下为显式启用示例；共享默认仍关闭，未代为启用本机业务环境。
-arte.ai-new-tool-chat.enabled=true
-arte.ai-new-tool-chat.worker-enabled=true
-arte.ai-new-tool-chat.poll-interval=1s
-arte.ai-new-tool-chat.lease=45s
-arte.ai-new-tool-chat.batch-size=8
+arte.ai-tool-chat.enabled=true
+arte.ai-tool-chat.worker-enabled=true
+arte.ai-tool-chat.poll-interval=1s
+arte.ai-tool-chat.lease=45s
+arte.ai-tool-chat.batch-size=8
 ```
 
-同时要求原 `ai-new.enabled`、`ai-new-tool.enabled`、`ai-new-execution.enabled`；自动 Run Worker／事件发布还要求原
+同时要求原 `ai.enabled`、`ai-tool.enabled`、`ai-execution.enabled`；自动 Run Worker／事件发布还要求原
 execution.worker-enabled。 仅启用提交节点可以关闭两个 Worker 开关，由其他已升级节点执行。装配不执行
 SQL，缺少真实模型派发器、工具准入、预算或宿主授权时失败。 人工工具还须部署／开启原审批及其过期恢复；业务写入、分类调度、真实发现清单、自动／人工核对沿用各自原开关和部署前置条件。
 
@@ -197,7 +197,7 @@ HTTP 202 只表示 Run 已受理；之后的模型、工具或检查点错误由
 
 | 日志标记                                                   | 诊断用途                                                                                      |
 |------------------------------------------------------------|-----------------------------------------------------------------------------------------------|
-| `New AI HTTP failure`／`Platform HTTP failure`             | HTTP 服务端故障，记录脱敏堆栈及原因链；预期拒绝使用 `HTTP rejected`                           |
+| `AI HTTP failure`／`Platform HTTP failure`             | HTTP 服务端故障，记录脱敏堆栈及原因链；预期拒绝使用 `HTTP rejected`                           |
 | `AI tool chat protocol rejected`                           | Run 协议拒绝；`code` 为结果码，`reason` 为具体校验规则，如 `FINISH_REASON_MISMATCH`           |
 | `AI tool chat failure committed`                           | 失败事实已持久化；包含原阶段 `previousPhase`、子调用、原 `deadline`、观测时间及 `remainingMs` |
 | `AI tool chat checkpoint failed`                           | Worker 推进失败；非预期异常保留脱敏堆栈，原工作仍按已有租约和恢复规则处理                     |

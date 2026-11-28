@@ -26,24 +26,24 @@ S3-02：已新增当前资格下的本人确认／独立审批与待办，WAITIN
 S2-02 提供内部本地只读网关；S2-08 新增独立调用预览与可靠提交，详见本文末节。没有绕过耐久受理的同步执行路由。
 网关装配及后续接线边界见 [实施记录 §10](TOOL_IMPLEMENTATION.md#10-s2-02本地只读-tool-网关)。
 
-仅当 `arte.ai-new.enabled=true` 和 `arte.ai-new-tool.enabled=true` 时注册。复用现有认证、语言和 `ResultContext`； 外部路径前缀为
-`/arte/ai-new/tool`，Controller 路径不包含应用上下文 `/arte`。 启用前须具备现有公共身份／持久化／空间基础、同一物理
+仅当 `arte.ai.enabled=true` 和 `arte.ai-tool.enabled=true` 时注册。复用现有认证、语言和 `ResultContext`； 外部路径前缀为
+`/arte/ai/tool`，Controller 路径不包含应用上下文 `/arte`。 启用前须具备现有公共身份／持久化／空间基础、同一物理
 `appDataSource` 及相应表，缺少管理授权时装配失败，缺少显式执行授权时新调用不可用。 本次未连接或部署业务数据库，TOOL
 共享默认仍关闭；arte-app
 已显式登记正式文本计数工具和执行授权，前端目录／配置及调用页面已实现。首次发布、配置和验收见 [S2-09 使用与验收](TOOL_ACCEPTANCE.md)。
 
 S2-03 的内部 `ToolAdmissionService` 已由 S2-04 接入 TOOL Worker 链路：同库可靠受理 → 原固定快照／当前资格 → FREE
 原子准备 → ToolGateway → 结果字节 → 终态／事件 → Worker ACK。通用协调器按权威 kind 路由，原生成 submit 语义不扩展为 TOOL。
-`arte.ai-new.enabled`、`arte.ai-new-tool.enabled`、`arte.ai-new-execution.enabled` 三开关及显式宿主 `ToolAdmissionAccess`、
+`arte.ai.enabled`、`arte.ai-tool.enabled`、`arte.ai-execution.enabled` 三开关及显式宿主 `ToolAdmissionAccess`、
 `ToolExecutionAccess` 齐备时才装配；只启用 TOOL 不需要模型网关／费率／预算配置。worker-enabled 仍独立控制自动消费。 公开 TOOL
-预览／提交已由 S2-08 提供；S2-05 查询／快照／事件复用通用 Invocation HTTP，新增 `/ai-new/tool/cancelToolInvocation`。
+预览／提交已由 S2-08 提供；S2-05 查询／快照／事件复用通用 Invocation HTTP，新增 `/ai/tool/cancelToolInvocation`。
 ToolInvocationAccess
 复核当前读取／控制资格，公共平台已有稳定身份／空间／RBAC 适配；缺端口时拒绝工具访问。 新调用的真实受理／资源权限及领域适配仍须由组合模块提供，不能直接绑定客户端
 ExecutionContext。 本批不部署数据库或开启
 TOOL。范围与验证见 [TOOL 实施记录 §13](TOOL_IMPLEMENTATION.md#13-s2-05查询取消与本地恢复)。
 
 S2-06 实施同步：分类调度默认关闭。显式部署 `scripts/arte-ai-dispatch-scheduling-migration.sql`，停止旧受理／消费者并排空旧
-DISPATCH 后， 统一启用 `arte.ai-new-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL
+DISPATCH 后， 统一启用 `arte.ai-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL
 受理要求该门槛， Worker 按类别／空间轮转领取，并在数据库仲裁类别、空间和提供者许可；原生成预算／模型限流保持。
 队列准入、原排队期限、取消／终态释放及同构清单门控已接入，OUTCOME_CHECK 仅保留槽位，不冒充已有业务核对。
 详见 [TOOL 实施记录 §14](TOOL_IMPLEMENTATION.md#14-s2-06分类容量与排队)。未执行业务数据库部署、真实多节点或生产性能验收。
@@ -72,7 +72,7 @@ DATABASE 模式读取现有空间 AI enabled 与公共 AI 使用资格，派生 
 `listTools` 新增可选 `query`（名称／ID／用途，最多 200 字符）、`tag`（精确标签，100）、`providerId`（精确提供者 ID，256）、`state`。
 筛选在服务器有界候选页执行，并与主体、Scope、managed 和 provider 一起绑定游标；records 为空仍可能有 nextCursor，条件变化须重启分页。
 
-新增 `POST /ai-new/tool/prepareDefaultBinding`，需 LIST 和 WRITE 资格及 `Idempotency-Key`，正文
+新增 `POST /ai/tool/prepareDefaultBinding`，需 LIST 和 WRITE 资格及 `Idempotency-Key`，正文
 `{scope, tool, configuration}`。 不接受客户端 owner、默认身份、版本策略、绑定 ID 或执行上下文；返回与 saveBinding 相同的
 BindingCommand 包装。 默认身份由真实 owner＋稳定 toolId 派生；缺失才创建 PINNED 修订。配置 `{}` 继承工具非敏感默认值；缺必填项返回
 422，填写业务字段并用新键提交修正意图。 已有默认绑定直接返回当前指针，不覆盖改名／配置／升级或恢复启用；同键返回原始回执，页面随后
@@ -88,9 +88,9 @@ tool-binding-receipt v2，部署兼容见实施记录 §15。
 
 ## S2-05 查询与停止
 
-状态、结果、批量快照、单页事件和 SSE 使用 `/ai-new/invocation`
+状态、结果、批量快照、单页事件和 SSE 使用 `/ai/invocation`
 既有接口，详见 [执行查询与停止](INVOCATION_HTTP_API.md#tool-查询与停止s2-05)。 TOOL 当前读取额外要求 `aiTool:list`；停止要求
-`aiTool:invoke`，两者均受本人归属及当前空间 READ 约束，不读取模型或预算目录。 新增 `POST /ai-new/tool/cancelToolInvocation`
+`aiTool:invoke`，两者均受本人归属及当前空间 READ 约束，不读取模型或预算目录。 新增 `POST /ai/tool/cancelToolInvocation`
 ，正文 `{scope, invocationId}`，必须提供独立 `Idempotency-Key`。 该入口使用 `ai:read` 上下文及独立控制资格，空间 AI
 已关闭时仍可停止已有工具；不需要 aiTool:list，不能以此停止生成。 与通用查询相同，该收尾入口不依赖 TOOL
 新调用开关；当前授权端口缺失时拒绝，不提供默认放行。受理与真实执行端口由 arte-app 的 PlatformToolExecutionAccess
@@ -247,7 +247,7 @@ syncProvider／setProviderState
 
 ## S2-08 独立调用预览与提交
 
-路径前缀 `/arte/ai-new/tool`，两个新入口均要求真实登录、当前空间 AI INVOKE／READ，以及宿主 ToolAdmissionAccess 明确批准
+路径前缀 `/arte/ai/tool`，两个新入口均要求真实登录、当前空间 AI INVOKE／READ，以及宿主 ToolAdmissionAccess 明确批准
 aiTool:invoke、当前免费只读和实际资源资格；该端口在真实受理事务内再次复核。缺少受理／执行授权端口时返回 503。
 仅三个功能开关同时开启才注册新入口；停止／历史查询的注册条件独立，不随新调用开关一起关闭。
 
@@ -294,17 +294,17 @@ Secret、网络、文件、模型和费用账户。
 发布仍须 MANAGE 和显式 review；使用仍须当前 aiTool:invoke／空间 AI 使用资格与个人绑定。FREE／NOT_RESERVED 是该固定实现经宿主认可的策略，不按
 READ_ONLY 推断。
 
-`arte.ai-new-tool.discovery.refresh-on-startup=true` 可使每个节点在 Worker 启动前完整发现（最多等待 30 秒）；默认
+`arte.ai-tool.discovery.refresh-on-startup=true` 可使每个节点在 Worker 启动前完整发现（最多等待 30 秒）；默认
 false，失败拒绝启动。它不构造管理用户或管理审计回执，不自动发布／建绑／授权。`refreshLocalCatalog` 继续是有当前 MANAGE
 检查、命令审计及幂等回执的显式管理入口。已知清单及首次发布 JSON 见 [使用与验收](TOOL_ACCEPTANCE.md)。
 
 ## S3-02 本人确认／独立审批
 
-额外要求 `arte.ai-new-tool-approval.enabled=true` 和显式宿主 ToolApprovalAccess；其余
+额外要求 `arte.ai-tool-approval.enabled=true` 和显式宿主 ToolApprovalAccess；其余
 AI／TOOL／执行及当前平台基础沿用独立调用。不安装新表不开启人工受理。独立审批还需受信 Scope 名单及当前 aiTool:approve，admin
 不自动具备该操作；本人确认需要当前 invoke 资格。具体部署见 [审批说明](TOOL_APPROVAL.md)。
 
-三个接口均为 POST `/arte/ai-new/tool/...`，返回现有 ResultContext 包装，不接受 owner／actor／scopes／审批名单。以下 Scope 使用现有
+三个接口均为 POST `/arte/ai/tool/...`，返回现有 ResultContext 包装，不接受 owner／actor／scopes／审批名单。以下 Scope 使用现有
 tenantId／workspaceId。
 
 | 路径                 | 请求正文                                                                                                                  | 返回 data                          |
@@ -332,7 +332,7 @@ text.countCodePoints@v1 30 秒契约仍不能承担人工模式。
 
 沿用 previewInvocation、invokeTool 和审批接口，不新增绕过可靠受理的写入路由。`workspace.updateDetails@v1` 输入为字符串
 expectedVersion、name、description，目标固定为当前已验证 Scope；不接收另一个目标范围。额外要求当前
-WORKSPACE_UPDATE、人工决定及显式宿主写授权，默认 `arte.ai-new-tool-write.enabled=false`。只有隔离开发验收显式开启才登记写来源／适配器，完整节点清单随之变化。
+WORKSPACE_UPDATE、人工决定及显式宿主写授权，默认 `arte.ai-tool-write.enabled=false`。只有隔离开发验收显式开启才登记写来源／适配器，完整节点清单随之变化。
 
 预览费用文案明确业务写风险；审批详情显示目标 Scope、版本及完整参数。成功结果 sideEffect=CONFIRMED，outputJson 含
 workspaceId、name、字符串 version、领域 operationId。`TOOL_RESOURCE_VERSION_CONFLICT` 表示当前版本已变且本次未修改，
@@ -349,7 +349,7 @@ confirmOutcome 及核对列表接口，见下一节。 自动查询默认关闭�
 ## S3-05 人工业务结果核对
 
 已新增 `getReconciliation`、`listReconciliations`、`claimReconciliation`、`requestOutcomeCheck`、`getOutcomeEvidence`、
-`confirmOutcome`、`markOutcomeUnresolvable`，均位于原 `/ai-new/tool` POST 路径。本人进度按 LIST 及原 owner 授权，
+`confirmOutcome`、`markOutcomeUnresolvable`，均位于原 `/ai/tool` POST 路径。本人进度按 LIST 及原 owner 授权，
 managed=true、列表与写命令要求当前显式 `aiTool:reconcile` + 原空间 WORKSPACE_UPDATE；原调用者不能自审。 写命令以原
 Invocation／Attempt／operationKey、字符串双版本、原因、下一步及幂等键定位，拒绝客户端自报角色或预算。 当前仅开放数据库可复验的
 DOMAIN_RECEIPT，不凭手填来源或浏览器结论提交成功；无法判定保留 UNKNOWN。
@@ -357,7 +357,7 @@ DOMAIN_RECEIPT，不凭手填来源或浏览器结论提交成功；无法判定
 
 ## S5-02 账户选择与预览
 
-新增 `POST /ai-new/tool/availableToolBudgets`，输入 `{scope,bindingId}`；要求当前 READ／INVOKE，返回 `{price,accounts}`。
+新增 `POST /ai/tool/availableToolBudgets`，输入 `{scope,bindingId}`；要求当前 READ／INVOKE，返回 `{price,accounts}`。
 免费合同 price=null，accounts=[]；收费只列当前批准、已初始化、owner／rate／currency／limit 相符的账户。
 模型账户不自动继承，查询失败不能解释为免费。preview／submit 的 budgetRef 纳入确认及幂等摘要，账户或报价变化须重新预览。 Run
 提交在 toolBindingIds 外增加 toolBudgetRefs，币种限额涵盖模型和收费工具的共同累计费用。

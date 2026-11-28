@@ -38,7 +38,7 @@
 
 局部模型管理空间选择只处理模型范围，平台草稿继续保留；跨页面导航检查全部相关未完成项。原有恢复键、服务端授权、CAS 与幂等提交约定保持。
 
-接入：[政策](frontend/src/features/workspace/PolicyEditor.tsx)、[空间信息](frontend/src/features/workspace/WorkspaceDetailForm.tsx)、[空间 AI](frontend/src/features/workspace/WorkspaceAiGovernanceEditor.tsx)、[模型](frontend/src/features/ainew/ModelManager.tsx)、[授权](frontend/src/features/ainew/ModelSharingManager.tsx)、[本人准备](frontend/src/features/ainew/ModelUsagePreparationPanel.tsx)、[平台连接](frontend/src/features/ainew/ConnectionManager.tsx)、[模型方案](frontend/src/features/ainew/ModelPlanManager.tsx)、[默认模板](frontend/src/features/ainew/DefaultAiTemplateEditor.tsx)。
+接入：[政策](frontend/src/features/workspace/PolicyEditor.tsx)、[空间信息](frontend/src/features/workspace/WorkspaceDetailForm.tsx)、[空间 AI](frontend/src/features/workspace/WorkspaceAiGovernanceEditor.tsx)、[模型](frontend/src/features/ai/ModelManager.tsx)、[授权](frontend/src/features/ai/ModelSharingManager.tsx)、[本人准备](frontend/src/features/ai/ModelUsagePreparationPanel.tsx)、[平台连接](frontend/src/features/ai/ConnectionManager.tsx)、[模型方案](frontend/src/features/ai/ModelPlanManager.tsx)、[默认模板](frontend/src/features/ai/DefaultAiTemplateEditor.tsx)。
 
 ### 1.3 路由、缓存与账号保护
 
@@ -48,7 +48,7 @@
 - 在确认保存/放弃后执行路由时，先结束保护处理中的互斥状态，避免自己的后续导航再次被阻止。新增真实内存路由测试覆盖此情况。
 - 租户目标异步读取在完成时再次检查新产生的草稿。账号会话结束后，关闭旧目标展示并忽略迟到目标响应；处理中保存即使稍后返回，也不执行旧账号的导航延续。
 
-实现：[应用布局](frontend/src/app.tsx)、[顶部标签](frontend/src/components/TabsLayout/index.tsx)、[已有 AI 离开保护适配](frontend/src/features/ainew/aiNavigation.ts)、[政策弹窗](frontend/src/features/workspace/WorkspacePolicyDialog.tsx)。
+实现：[应用布局](frontend/src/app.tsx)、[顶部标签](frontend/src/components/TabsLayout/index.tsx)、[已有 AI 离开保护适配](frontend/src/features/ai/aiNavigation.ts)、[政策弹窗](frontend/src/features/workspace/WorkspacePolicyDialog.tsx)。
 
 ## 2. 验证结果
 
@@ -57,7 +57,7 @@
 24 个文件、200 项测试通过，Vitest 报告耗时 18.64 秒。覆盖配置/导航协调器、顶部标签、空间目录与表单、政策与恢复、模型/密钥/发布/授权/使用准备、三个配置页面。
 
 ```sh
-npm test -- src/components/TabsLayout/index.test.tsx src/features/configuration src/features/workspace src/features/ainew/ModelManager.test.tsx src/features/ainew/ConnectionManager.test.tsx src/features/ainew/ModelPlanManager.test.tsx src/features/ainew/DefaultAiTemplateEditor.test.tsx src/features/ainew/ModelSharingManager.test.tsx src/features/ainew/ModelUsagePreparationPanel.test.tsx src/features/ainew/WorkspaceAiUsagePanel.test.tsx src/features/ainew/aiNavigation.test.ts src/pages/Workspace/Policies/index.test.tsx src/pages/Environment/Workspaces/index.test.tsx src/pages/AI/Models/index.test.tsx
+npm test -- src/components/TabsLayout/index.test.tsx src/features/configuration src/features/workspace src/features/ai/ModelManager.test.tsx src/features/ai/ConnectionManager.test.tsx src/features/ai/ModelPlanManager.test.tsx src/features/ai/DefaultAiTemplateEditor.test.tsx src/features/ai/ModelSharingManager.test.tsx src/features/ai/ModelUsagePreparationPanel.test.tsx src/features/ai/WorkspaceAiUsagePanel.test.tsx src/features/ai/aiNavigation.test.ts src/pages/Workspace/Policies/index.test.tsx src/pages/Environment/Workspaces/index.test.tsx src/pages/AI/Models/index.test.tsx
 ```
 
 新增关键证据：

@@ -45,7 +45,7 @@
 4. 更新所有开发节点的清单配置并统一构建、启动：
 
 ```properties
-arte.ai-new-execution.scheduling.tool-manifest=a6bb1c11e6f08fd0088d121a7cf6e5a6c7e755c1fc03cad73d252a5dacfea92a
+arte.ai-execution.scheduling.tool-manifest=a6bb1c11e6f08fd0088d121a7cf6e5a6c7e755c1fc03cad73d252a5dacfea92a
 ```
 
 5. 重新发现并核对 nodeDiscoveryHealthy、nodeChecksum 和 Worker

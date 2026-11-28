@@ -60,7 +60,7 @@ boot jar 恢复服务，日志位于
   验证跨实例 v3 导航、旧前缀及误放在新前缀的旧版本失效；成员创建键外键和数据库时间检查约束仍拒绝不一致值。
 - 前端空间状态、选择器、服务及聊天集成 60 项通过，覆盖空页续扫、搜索、过期恢复、选中空间及迟到响应。
 - 应用生产包构建通过，IDE 对应用入口的定向构建通过，git diff --check 通过。临时 MySQL／Redis 验收容器及测试卷已清理，开发库备份保留。
-- IDE 全量构建仍有已记录的 `NewAiRequestObservationTest` 两处对 private mysqlId 的访问错误（150、151 行）。
+- IDE 全量构建仍有已记录的 `AiRequestObservationTest` 两处对 private mysqlId 的访问错误（150、151 行）。
   未修改这些无关测试；专项验收使用已有 workspace-baseline profile。不宣称全仓测试／类型检查通过。
 
 ## 性能复测

@@ -3,7 +3,7 @@ package com.arte.ai.persistence.mybatis.mapper;
 import org.apache.ibatis.annotations.Param;
 
 /**
- * TOOL 执行快照的一对一存储及稳定绑定重放定位；只注册到新 AI 独立工厂。
+ * TOOL 执行快照的一对一存储及稳定绑定重放定位；只注册到AI 独立工厂。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/18 16:30 ✾

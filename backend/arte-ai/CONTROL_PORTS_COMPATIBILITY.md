@@ -7,7 +7,7 @@
 
 | 入口                     | 本批收口后的依赖                                                                                                                                                                   |
 |--------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 能力及绑定               | `ModelControlService` 实现 `CapabilityCatalog`／`BindingManager`，组合发布目录、模型资格、预算及政策端口；继续使用 Bean 名 `newAiControlCatalog`。                                 |
+| 能力及绑定               | `ModelControlService` 实现 `CapabilityCatalog`／`BindingManager`，组合发布目录、模型资格、预算及政策端口；继续使用 Bean 名 `aiControlCatalog`。                                 |
 | 连接准备及模型发送前复核 | `EntitledConnectionManager` 实现 `ConnectionManager`，准备时解析模型连接资格，发送前通过原授权服务及请求门控重新复核。                                                             |
 | 聊天、上下文及模型网关   | 按 `BindingManager`／`CapabilityCatalog`／`ConnectionManager` 注入；模型选项和上下文构造器直接接收政策端口。                                                                       |
 | 模型受理及派发           | 完整构造器显式接收发布、预算、政策与门控；不再先调用旧构造器创建固定适配器再覆盖，不在运行时探测 `FixedControlCatalog`。                                                           |
@@ -16,7 +16,7 @@
 | 发布配置校验             | app 调用 `ControlDefinitionChecks`，不再为验证目录而创建固定控制面／授权对象；保留引用、Schema、币种、预算归属及 Grant 唯一性校验。                                                |
 | 人工核对页面的操作提示   | `ManualReconciliationService` 使用 `AdmissionAuthorization.isOperationConfigured`，业务代码不再取得配置 Grant；显示结果不增加原上下文权限，真正核对沿原写授权执行。                |
 
-生产的 `NewAi*Configuration` 不再导入、注册或依赖 `FixedControlCatalog`。旧具体类型不再是可从默认 Spring 容器取得的生产
+生产的 `Ai*Configuration` 不再导入、注册或依赖 `FixedControlCatalog`。旧具体类型不再是可从默认 Spring 容器取得的生产
 Bean；通过上述业务接口及原 Bean 名使用功能。原 HTTP 请求／响应、记录 codec／别名、幂等摘要、执行归属及固定引用未改变。
 
 ## 来源选择与启动边界
@@ -52,7 +52,7 @@ AI 后按需准备的行为保持不变。
 标记为兼容类型，保留旧构造器、常量及手工读取入口；其模型校验／解析和连接发送检查委托同一业务实现。旧服务构造器及政策／门控覆盖方法仍供手工装配和既有测试使用，生产配置走完整端口构造器。新代码应使用业务接口，不依赖旧具体
 Bean 类型。
 
-以下配置类型仍有明确用途：`NewAiProperties` 及其 Grant／Rate／Budget 继续用于文件绑定、发布 JSON 和迁移桥；
+以下配置类型仍有明确用途：`AiProperties` 及其 Grant／Rate／Budget 继续用于文件绑定、发布 JSON 和迁移桥；
 `AdmissionAuthorization`、`AiControlConfigurationSource`、操作准备／读取快照及来源适配器仍可在迁移边界解释这些记录。环境线程、HTTP
 出口／连接池／帧上限和 SecretRef 环境映射继续属于部署参数。本批没有将所有配置转为数据库，也没有删除历史持久化类型。
 

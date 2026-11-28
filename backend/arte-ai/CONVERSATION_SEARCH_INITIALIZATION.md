@@ -8,28 +8,28 @@ MySQL 四表迁移需先执行；应用不执行 SQL DDL。用户已确认执行
 `conversation-search-v2-g01`；修改后需重新构建资源并启动应用。以下环境变量可覆盖部署配置：
 
 ```bash
-export ARTE_AI_NEW_SEARCH_ENABLED=true
-export ARTE_AI_NEW_SEARCH_INITIALIZE_ON_STARTUP=true
-export ARTE_AI_NEW_SEARCH_QUERY_ENABLED=true
-export ARTE_AI_NEW_SEARCH_SCAN_ENABLED=true
-export ARTE_AI_NEW_SEARCH_BACKFILL_ENABLED=true
-export ARTE_AI_NEW_SEARCH_RECONCILE_ENABLED=true
-export ARTE_AI_NEW_SEARCH_GENERATION=conversation-search-v2-g01
+export ARTE_AI_SEARCH_ENABLED=true
+export ARTE_AI_SEARCH_INITIALIZE_ON_STARTUP=true
+export ARTE_AI_SEARCH_QUERY_ENABLED=true
+export ARTE_AI_SEARCH_SCAN_ENABLED=true
+export ARTE_AI_SEARCH_BACKFILL_ENABLED=true
+export ARTE_AI_SEARCH_RECONCILE_ENABLED=true
+export ARTE_AI_SEARCH_GENERATION=conversation-search-v2-g01
 ```
 
-AI 主开关 `arte.ai-new.enabled` 也须已开启；依赖使用现有的 ElasticsearchClient、RedissonClient 和配置指定的物理数据源。Java
+AI 主开关 `arte.ai.enabled` 也须已开启；依赖使用现有的 ElasticsearchClient、RedissonClient 和配置指定的物理数据源。Java
 配置类型不自动生成代际名，部署模板已指定上述默认物理名，可按环境覆盖；已有代际名不得当作丢失索引的重建名称。
 
 对应配置：
 
 ```properties
-arte.ai-new-search.enabled=true
-arte.ai-new-search.initialize-on-startup=true
-arte.ai-new-search.sync.generation=conversation-search-v2-g01
-arte.ai-new-search.query-enabled=true
-arte.ai-new-search.scan-enabled=true
-arte.ai-new-search.backfill-enabled=true
-arte.ai-new-search.reconcile-enabled=true
+arte.ai-search.enabled=true
+arte.ai-search.initialize-on-startup=true
+arte.ai-search.sync.generation=conversation-search-v2-g01
+arte.ai-search.query-enabled=true
+arte.ai-search.scan-enabled=true
+arte.ai-search.backfill-enabled=true
+arte.ai-search.reconcile-enabled=true
 ```
 
 ApplicationReady 后后台依次核验／创建索引、登记 MySQL 代际和检查点、补齐别名。成功日志为
@@ -55,11 +55,11 @@ v2；部署应按实际固定版本配置。副本数可由运维调整，不作
 WARN。 前台搜索／聊天查询继续使用原 SQL 诊断策略，日志只输出参数化 SQL，不输出绑定参数或快照正文。
 
 ```properties
-arte.ai-new-search.diagnostics.sql-enabled=false
-arte.ai-new-search.diagnostics.slow-sql-threshold=500ms
+arte.ai-search.diagnostics.sql-enabled=false
+arte.ai-search.diagnostics.slow-sql-threshold=500ms
 ```
 
-环境变量分别为 `ARTE_AI_NEW_SEARCH_SQL_ENABLED` 和 `ARTE_AI_NEW_SEARCH_SLOW_SQL_THRESHOLD`；开启逐条日志还需要
+环境变量分别为 `ARTE_AI_SEARCH_SQL_ENABLED` 和 `ARTE_AI_SEARCH_SLOW_SQL_THRESHOLD`；开启逐条日志还需要
 `ExecutionSqlDiagnostics` 的日志级别允许 DEBUG。阈值允许 1ms～1m，失败日志不受这两个参数抑制。配置在构建并启动后生效，无需数据库迁移。
 
 `AI search scan` 在首次成功 tick 后输出摘要，之后约每分钟汇总自上次摘要以来的成功 tick：`ticks` 为轮询次数，`leaseSkips`
@@ -91,11 +91,11 @@ tick 重新尝试。 每个 Worker 只记住最近一个已登记代际，运维
 `pending=0` 就把整个扫描放慢。 强制校准导致的同版本写入不算源变化；发现同步版本变化后立即恢复活跃间隔。重启丢弃内存退避状态，持久检查点和重试时间保留。
 
 ```properties
-arte.ai-new-search.sync.tick=250ms
-arte.ai-new-search.sync.idle-max=5s
+arte.ai-search.sync.tick=250ms
+arte.ai-search.sync.idle-max=5s
 ```
 
-环境变量 `ARTE_AI_NEW_SEARCH_IDLE_MAX` 可覆盖上限；范围为 `sync.tick` 到 1m。若全部已知扫描尚未到期（例如只开启周期校准，或一次回填仅剩退避任务），
+环境变量 `ARTE_AI_SEARCH_IDLE_MAX` 可覆盖上限；范围为 `sync.tick` 到 1m。若全部已知扫描尚未到期（例如只开启周期校准，或一次回填仅剩退避任务），
 无需重新扫描来证明空闲，也会逐步延长等待。每轮从持久任务队列取得最早 `next_at`，包含尚未到期的重试；等待受该时间及已知未来扫描时间约束，必要时可以短于活跃间隔。
 到期积压继续按活跃间隔排空，不因退避被跳过。查询条件对应现有 `idx_search_pending` 索引，无需新增索引。
 

@@ -23,17 +23,17 @@
 | `EnvironmentCredentialResolver` | 已登记 SecretRef 到环境变量名称的映射；可替换为 Vault／KMS 等实现 |
 
 通用 Gateway 和协议端口保留泛型。供应商 DTO 位于 `infrastructure.provider.deepseek`，连接句柄和凭据不进入持久化快照或结果接口。模型连接与执行统一使用
-`ainew` 的配置和 Gateway 契约。
+`AI` 的配置和 Gateway 契约。
 
 ## 启用
 
-FIXED 模式参考[完整配置示例](examples/ainew-generation.yml)，按实际主体、预算、费率和模型容量调整。DATABASE
+FIXED 模式参考[完整配置示例](examples/ai-generation.yml)，按实际主体、预算、费率和模型容量调整。DATABASE
 模式通过平台页面发布连接和模型方案，出口按[平台模型出口策略](../arte-app/docs/PLATFORM_AI_CONTROL.md#平台模型出口策略)配置。
 
-- 前 3 步开关仍为 `arte.ai-new.enabled=true`；本步独立开关为 `arte.ai-new-generation.enabled=true`，默认关闭。
+- 前 3 步开关仍为 `arte.ai.enabled=true`；本步独立开关为 `arte.ai-generation.enabled=true`，默认关闭。
 - 连接 `provider-id=deepseek`，协议引用为 `protocol/chat-completions-sse/v1`，绑定模型为所需远端模型；首批采用 `deepseek-chat`，请求显式发送 `thinking.type=disabled`。
 - `endpoint` 是 base URL，如 `https://api.deepseek.com/v1`；协议在其后添加 `/chat/completions`。
-- FIXED 模式通过 `arte.ai-new-generation.allowed-origins` 配置出口。DATABASE 模式的生成网关读取数据库策略，在解析 DNS
+- FIXED 模式通过 `arte.ai-generation.allowed-origins` 配置出口。DATABASE 模式的生成网关读取数据库策略，在解析 DNS
   前和发送前校验。两种模式均按协议、主机和端口精确匹配，例如 `https://api.deepseek.com`，省略 `/v1`。HTTP 仅允许显式登记的回环
   origin。
 - `secrets` 保存 SecretRef 和环境变量**名称**，如 `ARTE_DEEPSEEK_API_KEY`；实际值通过部署环境注入，在发送时解析。缺失密钥会拒绝发送，不在启动时读取密钥值或连接供应商。环境变量轮换通常需要重启进程；在线轮换可替换凭据解析器。
@@ -78,7 +78,7 @@ FIXED 模式参考[完整配置示例](examples/ainew-generation.yml)，按实�
 mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
-  '-Dtest=com.arte.ainew.admission.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.contract.*Test,com.arte.ainew.context.*Test,com.arte.core.interceptor.*Test' \
+  '-Dtest=com.arte.ai.admission.*Test,com.arte.ai.persistence.*Test,com.arte.ai.contract.*Test,com.arte.ai.context.*Test,com.arte.core.interceptor.*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 

@@ -7,7 +7,7 @@ import org.apache.ibatis.annotations.Param;
 import java.util.List;
 
 /**
- * 自动核对工作项与证据索引；只在新 AI 独立工厂登记。
+ * 自动核对工作项与证据索引；只在AI 独立工厂登记。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 10:48 ✾

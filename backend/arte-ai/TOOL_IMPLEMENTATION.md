@@ -21,7 +21,7 @@ S1 后续原始分批顺序：S1-04 工具定义／Schema／提供者存储；S1
 
 ## 1. S1-01：定义、风险、能力与默认策略
 
-状态：完成值对象及契约测试，S1 阶段整体未完成。代码位于 `src/main/java/com/arte/ainew/pojo/tool`，复用现有公共引用、JSON
+状态：完成值对象及契约测试，S1 阶段整体未完成。代码位于 `src/main/java/com/arte/ai/pojo/tool`，复用现有公共引用、JSON
 值树及通用能力契约，不依赖 Spring、SDK、运行身份或连接实例。
 
 | 类型                | 已实现字段与职责                                                                                                                                                                |
@@ -81,7 +81,7 @@ TASK_QUERY，不因支持远端任务查询就推断能核对已生效的业务�
 
 ### 1.4 验证证据
 
-新增 `src/test/java/com/arte/ainew/contract/ToolDefinitionContractsTest.java`，18
+新增 `src/test/java/com/arte/ai/contract/ToolDefinitionContractsTest.java`，18
 项测试覆盖引用及身份、嵌套不可变性、能力单向投影、风险与人工控制一致性、幂等声明与尝试上限的区别、远端任务与业务核对的区别、策略范围、origin
 结构及值对象序列化往返。
 
@@ -92,7 +92,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home \
 PATH="/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin:$PATH" \
 mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
-  '-Dtest=com.arte.ainew.contract.*Test' \
+  '-Dtest=com.arte.ai.contract.*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -113,8 +113,8 @@ S1-01 完成时的下一批为 S1-02；该批实际结果见下节。S1-01 的�
 
 状态：独立校验组件及针对性测试完成，尚未接入目录、发布、配置或实际 TOOL 调用。
 
-生产代码：`src/main/java/com/arte/ainew/application/tool/schema/ToolSchemaValidator.java`；测试：
-`src/test/java/com/arte/ainew/tool/schema/ToolSchemaValidatorTest.java`。不新增依赖或 Spring Bean，不改变现有生成校验和持久化编码。
+生产代码：`src/main/java/com/arte/ai/application/tool/schema/ToolSchemaValidator.java`；测试：
+`src/test/java/com/arte/ai/tool/schema/ToolSchemaValidatorTest.java`。不新增依赖或 Spring Bean，不改变现有生成校验和持久化编码。
 
 ### 2.1 使用与固定语义
 
@@ -174,7 +174,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home \
 PATH="/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin:$PATH" \
 mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
-  '-Dtest=com.arte.ainew.contract.*Test,com.arte.ainew.tool.schema.*Test' \
+  '-Dtest=com.arte.ai.contract.*Test,com.arte.ai.tool.schema.*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -217,7 +217,7 @@ Bean；真实注册、固定工具映射、当前授权和发布校验留给后�
 保留原六参数 ResolvedBinding 构造器，将 connection／remoteOperation 单向转为 Remote；两个旧访问器从目标投影。对本地目标调用这些访问器明确抛出
 IllegalStateException，不返回 null 或占位连接。既有生成调用方式可继续使用，新增代码使用五参数类型化构造器。
 
-为保持现有 Spring 固定配置，兼容六参数构造器使用 ConstructorBinding 元数据；arte.ai-new.bindings 仍严格接受原六字段，新增
+为保持现有 Spring 固定配置，兼容六参数构造器使用 ConstructorBinding 元数据；arte.ai.bindings 仍严格接受原六字段，新增
 target 配置字段会被拒绝。没有关闭未知属性校验，也没有新增配置项或装配 TOOL Bean。未来 TOOL 配置须在自己的控制面中显式解析目标。
 
 本地调用仍须提供 Attempt 已持久化的派发身份；当前字段名 remoteRequestId
@@ -265,7 +265,7 @@ PATH="/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin:$PATH" \
 mvn -o -f backend/pom.xml -pl arte-app -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ainew.contract.*Test,com.arte.ainew.tool.schema.*Test,com.arte.ainew.persistence.ResolvedBindingCodecTest,com.arte.ainew.admission.ConfigurationAssemblyTest,com.arte.ainew.admission.ControlPreparationTest,com.arte.ainew.admission.GenerationAssemblyTest,com.arte.ainew.admission.GenerationEgressTest,com.arte.ainew.admission.ConfigurationHttpIntegrationTest,com.arte.ainew.admission.GenerationGatewayTest,com.arte.ainew.admission.DispatchIntegrationTest,com.arte.ainew.persistence.MybatisExecutionPersistenceTest,com.arte.app.platform.persistence.PlatformBindingJsonTest' \
+  '-Dtest=com.arte.ai.contract.*Test,com.arte.ai.tool.schema.*Test,com.arte.ai.persistence.ResolvedBindingCodecTest,com.arte.ai.admission.ConfigurationAssemblyTest,com.arte.ai.admission.ControlPreparationTest,com.arte.ai.admission.GenerationAssemblyTest,com.arte.ai.admission.GenerationEgressTest,com.arte.ai.admission.ConfigurationHttpIntegrationTest,com.arte.ai.admission.GenerationGatewayTest,com.arte.ai.admission.DispatchIntegrationTest,com.arte.ai.persistence.MybatisExecutionPersistenceTest,com.arte.app.platform.persistence.PlatformBindingJsonTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -305,7 +305,7 @@ S1-03，S1 整体未完成。
 | spi.persistence.ToolCatalogStore            | 三类精确版本读取、有限游标列表、跨表原子批量登记                                  |
 | persistence.mybatis.MybatisToolCatalogStore | 独立工厂、固定 SQL、事务锁、完整性核对及数据库失败传播                            |
 | serialization.ToolCatalogDigests            | Schema 标准 JSON 摘要、工具产品契约摘要 v1                                        |
-| NewAiAdmissionConfiguration                 | newAiToolCatalogStore 复用既有物理数据源、内部 codec、有界数据库调度器及 UTC 时钟 |
+| AiAdmissionConfiguration                 | aiToolCatalogStore 复用既有物理数据源、内部 codec、有界数据库调度器及 UTC 时钟 |
 
 目录定义沿用专项 §3.2 的平台受管范围，底层存储不另建租户／工作空间认证授权体系，也不提供公开
 API。当前空间可见性、工具使用资格、资源权限仍须由后续管理／调用边界通过既有授权实现；直接获得 SPI 对象不是产品使用许可。
@@ -348,7 +348,7 @@ S1-02 更低的运行限额；元数据分页最多 100 条，按索引主键游
 新增三张表：arte_ai_tool_provider、arte_ai_tool_schema、arte_ai_tool_definition。主键、精确版本唯一性、定义依赖外键、提供者查询索引、快照摘要、内部数据列和微秒创建时间均有
 DDL 及中文注释。
 
-- 新环境：使用更新后的 [arte-ai-new-ddl-mysql.sql](scripts/arte-ai-new-ddl-mysql.sql)，已包含工具表。
+- 新环境：使用更新后的 [arte-ai-ddl-mysql.sql](scripts/arte-ai-ddl-mysql.sql)，已包含工具表。
 - 已有基线环境：执行 [arte-ai-tool-catalog-migration.sql](scripts/arte-ai-tool-catalog-migration.sql)，仅新增工具表并复用原
   arte_ai_lock。
 - 执行前停写、备份并核对三张工具表不存在；出现同名表须先核对实际结构，不能重复运行完整基线，也不通过 IF NOT EXISTS 掩盖漂移。
@@ -375,7 +375,7 @@ PATH="/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin:$PATH" \
 mvn -o -f backend/pom.xml -pl arte-app -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ainew.contract.*Test,com.arte.ainew.tool.schema.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.admission.ConfigurationAssemblyTest,com.arte.ainew.admission.ControlPreparationTest,com.arte.ainew.admission.GenerationAssemblyTest,com.arte.ainew.admission.GenerationEgressTest,com.arte.ainew.admission.ConfigurationHttpIntegrationTest,com.arte.ainew.admission.GenerationGatewayTest,com.arte.ainew.admission.DispatchIntegrationTest,com.arte.app.platform.persistence.PlatformBindingJsonTest' \
+  '-Dtest=com.arte.ai.contract.*Test,com.arte.ai.tool.schema.*Test,com.arte.ai.persistence.*Test,com.arte.ai.admission.ConfigurationAssemblyTest,com.arte.ai.admission.ControlPreparationTest,com.arte.ai.admission.GenerationAssemblyTest,com.arte.ai.admission.GenerationEgressTest,com.arte.ai.admission.ConfigurationHttpIntegrationTest,com.arte.ai.admission.GenerationGatewayTest,com.arte.ai.admission.DispatchIntegrationTest,com.arte.app.platform.persistence.PlatformBindingJsonTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -406,7 +406,7 @@ DISCOVERED，不表达发布、当前授权或可执行性。
 | application.tool.discovery.StaticToolRegistry      | 组合模块显式指定 LOCAL 提供方、来源实例、固定 tool-adapter 引用及 BusinessToolAdapter 实例 |
 | application.tool.discovery.StaticToolDiscovery     | 顺序读取来源，校验完整候选，调用一次 ToolCatalogStore.put，成功后原子替换节点 State        |
 | StaticToolDiscovery.Snapshot                       | 不可变提供方／Schema／工具索引、内容清单摘要及 UTC 微秒装载时间，不保存发布状态            |
-| config.NewAiToolConfiguration／NewAiToolProperties | 独立默认关闭开关、严格属性绑定、有界元数据线程池；不启动同步或执行                         |
+| config.AiToolConfiguration／AiToolProperties | 独立默认关闭开关、严格属性绑定、有界元数据线程池；不启动同步或执行                         |
 
 组合模块通过构造器注入真实领域 Query／Command 给 BusinessToolAdapter，然后显式提供一个 StaticToolRegistry
 Bean。以下为组合代码示意，变量表示组合模块已构造的对象，不是新增的生产示例类：
@@ -458,13 +458,13 @@ discoveryHealthy 接入 Worker 就绪、领取或公开健康接口。
 
 ### 5.3 配置与部署边界
 
-已同时落实配置类、[YAML 示例](examples/ainew-tool.yml)、`src/main/resources/ainew/config/application.properties` 过滤模板、
+已同时落实配置类、[YAML 示例](examples/ai-tool.yml)、`src/main/resources/ai/config/application.properties` 过滤模板、
 `../profile/common.properties` 默认值和 `../profile/app.properties.example`。
 
 | 配置                                      | 默认及范围                                                                |
 |-------------------------------------------|---------------------------------------------------------------------------|
-| arte.ai-new-tool.enabled                  | false；AI 主开关也必须为 true；开启时必须提供显式 StaticToolRegistry Bean |
-| arte.ai-new-tool.discovery.source-timeout | 10s；1ms—1m；每个完整来源的读取期限，不是工具调用期限                     |
+| arte.ai-tool.enabled                  | false；AI 主开关也必须为 true；开启时必须提供显式 StaticToolRegistry Bean |
+| arte.ai-tool.discovery.source-timeout | 10s；1ms—1m；每个完整来源的读取期限，不是工具调用期限                     |
 
 专用线程池为 2 线程、每线程队列 16，应用关闭释放。启动不访问数据库、不发现、不发布或执行，也不自动同步。 当前只接受这两个已实现的
 TOOL 参数；auto-sync、执行、审批、聊天及远端配置仍是未来设计，填写时会被严格属性绑定拒绝。
@@ -475,7 +475,7 @@ TOOL 参数；auto-sync、执行、审批、聊天及远端配置仍是未来设
 ### 5.4 验证证据
 
 代码基于 `c0624bdf5b87f581f8c410fe954732027fdf6d7d` 的当前工作区；本地 JDK 21.0.8、Maven 3.9.16。新增测试位于
-`src/test/java/com/arte/ainew/tool/discovery`，覆盖显式登记、完整／空来源、共享
+`src/test/java/com/arte/ai/tool/discovery`，覆盖显式登记、完整／空来源、共享
 Schema、摘要／用途／默认值、实现匹配、漂移、并发、多订阅、取消等待、容量、默认关闭和配置模板。 其中真实持久化集成使用临时 H2 MySQL
 模式，验证两个独立节点清单、重启后漂移整批拒绝、SQL 故障保留旧视图和显式恢复；不连接配置中的业务数据库。
 
@@ -487,7 +487,7 @@ PATH="/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin:$PATH" \
 mvn -o -f backend/pom.xml -pl arte-app -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ainew.contract.*Test,com.arte.ainew.tool.schema.*Test,com.arte.ainew.tool.discovery.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.admission.ConfigurationAssemblyTest,com.arte.ainew.admission.ControlPreparationTest,com.arte.ainew.admission.GenerationAssemblyTest,com.arte.ainew.admission.GenerationEgressTest,com.arte.ainew.admission.ConfigurationHttpIntegrationTest,com.arte.ainew.admission.GenerationGatewayTest,com.arte.ainew.admission.DispatchIntegrationTest,com.arte.app.platform.persistence.PlatformBindingJsonTest' \
+  '-Dtest=com.arte.ai.contract.*Test,com.arte.ai.tool.schema.*Test,com.arte.ai.tool.discovery.*Test,com.arte.ai.persistence.*Test,com.arte.ai.admission.ConfigurationAssemblyTest,com.arte.ai.admission.ControlPreparationTest,com.arte.ai.admission.GenerationAssemblyTest,com.arte.ai.admission.GenerationEgressTest,com.arte.ai.admission.ConfigurationHttpIntegrationTest,com.arte.ai.admission.GenerationGatewayTest,com.arte.ai.admission.DispatchIntegrationTest,com.arte.app.platform.persistence.PlatformBindingJsonTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -602,12 +602,12 @@ v2、执行／事件／结果格式保留原义。 工厂显式 Mapper 数量由
 新增 arte_ai_tool_release 当前治理表、arte_ai_tool_release_command 管理防重／审计回执表。工具与前驱外键指向不可变定义；前驱唯一约束防分叉，治理行约束正版本与三个持久化状态。
 不存在治理行的已登记定义派生草稿，不回填伪造发布或伪操作者；缺表故障不会伪装成空目录／草稿。
 
-- 新环境使用更新后的 [完整基线](scripts/arte-ai-new-ddl-mysql.sql)。
+- 新环境使用更新后的 [完整基线](scripts/arte-ai-ddl-mysql.sql)。
 - 已部署 S1-04 的环境执行 [生命周期增量](scripts/arte-ai-tool-release-migration.sql)；尚未部署目录表时先执行 S1-04 增量。
 - 执行前停写、备份并核对两张新增表不存在；不运行完整基线覆盖旧库，不用 IF NOT EXISTS 掩盖结构漂移。
 - 脚本只作为部署文件与测试资源，不进入运行时 JAR，Bean 构造及启动均不执行 SQL 或 DDL。
 
-NewAiAdmissionConfiguration 构造底层存储但不访问新增表；两个主开关打开后，NewAiToolConfiguration 增加发布预检和内部治理服务
+AiAdmissionConfiguration 构造底层存储但不访问新增表；两个主开关打开后，AiToolConfiguration 增加发布预检和内部治理服务
 Bean。 沿用已有两个配置参数，不新增自动发布开关；YAML 示例已同步。默认 TOOL 仍关闭，未修改本地 app.properties 或启用生产工具。
 
 ### 6.5 验证证据
@@ -625,7 +625,7 @@ PATH="/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin:$PATH" \
 mvn -o -f backend/pom.xml -pl arte-app -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ainew.contract.*Test,com.arte.ainew.tool.schema.*Test,com.arte.ainew.tool.discovery.*Test,com.arte.ainew.tool.release.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.admission.ConfigurationAssemblyTest,com.arte.ainew.admission.ControlPreparationTest,com.arte.ainew.admission.GenerationAssemblyTest,com.arte.ainew.admission.GenerationEgressTest,com.arte.ainew.admission.ConfigurationHttpIntegrationTest,com.arte.ainew.admission.GenerationGatewayTest,com.arte.ainew.admission.DispatchIntegrationTest,com.arte.app.platform.persistence.PlatformBindingJsonTest' \
+  '-Dtest=com.arte.ai.contract.*Test,com.arte.ai.tool.schema.*Test,com.arte.ai.tool.discovery.*Test,com.arte.ai.tool.release.*Test,com.arte.ai.persistence.*Test,com.arte.ai.admission.ConfigurationAssemblyTest,com.arte.ai.admission.ControlPreparationTest,com.arte.ai.admission.GenerationAssemblyTest,com.arte.ai.admission.GenerationEgressTest,com.arte.ai.admission.ConfigurationHttpIntegrationTest,com.arte.ai.admission.GenerationGatewayTest,com.arte.ai.admission.DispatchIntegrationTest,com.arte.app.platform.persistence.PlatformBindingJsonTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -675,7 +675,7 @@ Secret 引用。 同一有效计划复用原材料；新兼容发布或有效服
 
 - 每次 SAVE／UPGRADE 都提交完整覆盖层，只与工具默认配置合并，不与上一 rN 合并；对象递归，数组／标量替换，null 保留为显式值，再校验配置
   Schema。
-- 配置标准 JSON 字节容量复用当前 arte.ai-new.limits.max-input-bytes，与工具 arguments 的 maxInputBytes
+- 配置标准 JSON 字节容量复用当前 arte.ai.limits.max-input-bytes，与工具 arguments 的 maxInputBytes
   分开；固定读取也复核当前配置容量。保存前还检查整份固定材料的编码容量，避免留下无法解析的绑定。
 - 工具默认策略、可选绑定策略及服务器 limits 求交集：超时／次数／输入输出取小、最低退避取大、审批取强。退避超过最终期限返回
   POLICY_CONFLICT；上限不是安全重试授权。
@@ -720,7 +720,7 @@ StoreOutcome.APPLIED／REPLAYED 是回执首次／重放，领域决定读取 re
 schemaVersion=1，严格整数版本。 旧 resolved-binding v2／v1、生成配置六字段、Invocation／Attempt／结果／事件编码保持原行为。
 单条内部材料实际编码不超过 1,000,000 字节，列表／历史最多 100 条；解析材料去重但未实现清理任务，生产容量需随 S2 实际受理量验收。
 
-- 新环境使用更新后的 [完整基线](scripts/arte-ai-new-ddl-mysql.sql)。
+- 新环境使用更新后的 [完整基线](scripts/arte-ai-ddl-mysql.sql)。
 - 已有环境先部署 S1-04、S1-06，再执行 [S1-07 绑定增量](scripts/arte-ai-tool-binding-migration.sql)
   ：binding、binding_revision、binding_resolution、binding_command 四表。
 - 停写、备份、核对目标表不存在后显式部署；脚本不进入运行时 JAR，Bean 构造零 SQL，不自动创建绑定或发布工具。
@@ -741,7 +741,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home \
 mvn -o -f backend/pom.xml -pl arte-app -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ainew.contract.*Test,com.arte.ainew.tool.schema.*Test,com.arte.ainew.tool.discovery.*Test,com.arte.ainew.tool.release.*Test,com.arte.ainew.tool.binding.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.admission.ConfigurationAssemblyTest,com.arte.ainew.admission.ControlPreparationTest,com.arte.ainew.admission.GenerationAssemblyTest,com.arte.ainew.admission.GenerationEgressTest,com.arte.ainew.admission.ConfigurationHttpIntegrationTest,com.arte.ainew.admission.GenerationGatewayTest,com.arte.ainew.admission.DispatchIntegrationTest,com.arte.app.platform.persistence.PlatformBindingJsonTest' \
+  '-Dtest=com.arte.ai.contract.*Test,com.arte.ai.tool.schema.*Test,com.arte.ai.tool.discovery.*Test,com.arte.ai.tool.release.*Test,com.arte.ai.tool.binding.*Test,com.arte.ai.persistence.*Test,com.arte.ai.admission.ConfigurationAssemblyTest,com.arte.ai.admission.ControlPreparationTest,com.arte.ai.admission.GenerationAssemblyTest,com.arte.ai.admission.GenerationEgressTest,com.arte.ai.admission.ConfigurationHttpIntegrationTest,com.arte.ai.admission.GenerationGatewayTest,com.arte.ai.admission.DispatchIntegrationTest,com.arte.app.platform.persistence.PlatformBindingJsonTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -764,7 +764,7 @@ Secret、允许集合、审批、工具聊天、领域工具执行或前端。
 
 ### 8.1 已交付入口与职责
 
-`NewAiToolController` 提供 16 个 JSON POST 入口，复用现有认证、语言及 ResultContext：
+`AiToolController` 提供 16 个 JSON POST 入口，复用现有认证、语言及 ResultContext：
 
 - 目录：listTools、getTool、listProviders；普通目录隐藏草稿并按当前 requiredScopes 过滤，管理模式可见草稿。
 - 本地刷新：refreshLocalCatalog，完整读取全部显式登记来源，保留 S1-05 的完整候选校验与视图原子替换。
@@ -839,7 +839,7 @@ SQL、配置、审核原文或原始异常。 日志只记录方法、路径、�
 
 ### 8.5 部署交付与环境状态
 
-- 新环境：[AI 完整基线](scripts/arte-ai-new-ddl-mysql.sql) 已包含十张 TOOL 表；不要再重复执行各 TOOL 建表增量。
+- 新环境：[AI 完整基线](scripts/arte-ai-ddl-mysql.sql) 已包含十张 TOOL 表；不要再重复执行各 TOOL 建表增量。
 - 已有环境：S1-04 → S1-06 → S1-07 → [S1-08 刷新审计增量](scripts/arte-ai-tool-management-migration.sql)
   。停写、备份并核对目标表／索引，运行时不建表。
 - RBAC：[TOOL 操作定义增量](../arte-app/scripts/arte-ai-tool-rbac-dml-mysql.sql)；新环境原 RBAC 基线 DML 已包含相同段。
@@ -872,7 +872,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home \
 mvn -o -f backend/pom.xml -pl arte-app -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ainew.contract.*Test,com.arte.ainew.tool.schema.*Test,com.arte.ainew.tool.discovery.*Test,com.arte.ainew.tool.release.*Test,com.arte.ainew.tool.binding.*Test,com.arte.ainew.tool.management.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.admission.ConfigurationAssemblyTest,com.arte.ainew.admission.ControlPreparationTest,com.arte.ainew.admission.GenerationAssemblyTest,com.arte.ainew.admission.GenerationEgressTest,com.arte.ainew.admission.ConfigurationHttpIntegrationTest,com.arte.ainew.admission.GenerationGatewayTest,com.arte.ainew.admission.DispatchIntegrationTest,com.arte.app.platform.persistence.PlatformBindingJsonTest,com.arte.app.platform.persistence.PlatformToolManagementAccessTest,com.arte.app.platform.identity.*Test,com.arte.app.platform.persistence.DatabaseAiControlIntegrationTest' \
+  '-Dtest=com.arte.ai.contract.*Test,com.arte.ai.tool.schema.*Test,com.arte.ai.tool.discovery.*Test,com.arte.ai.tool.release.*Test,com.arte.ai.tool.binding.*Test,com.arte.ai.tool.management.*Test,com.arte.ai.persistence.*Test,com.arte.ai.admission.ConfigurationAssemblyTest,com.arte.ai.admission.ControlPreparationTest,com.arte.ai.admission.GenerationAssemblyTest,com.arte.ai.admission.GenerationEgressTest,com.arte.ai.admission.ConfigurationHttpIntegrationTest,com.arte.ai.admission.GenerationGatewayTest,com.arte.ai.admission.DispatchIntegrationTest,com.arte.app.platform.persistence.PlatformBindingJsonTest,com.arte.app.platform.persistence.PlatformToolManagementAccessTest,com.arte.app.platform.identity.*Test,com.arte.app.platform.persistence.DatabaseAiControlIntegrationTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -946,7 +946,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home \
 mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ainew.contract.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.tool.schema.*Test,com.arte.ainew.tool.discovery.*Test,com.arte.ainew.tool.release.*Test,com.arte.ainew.tool.binding.*Test,com.arte.ainew.tool.management.*Test,com.arte.ainew.admission.*Test' \
+  '-Dtest=com.arte.ai.contract.*Test,com.arte.ai.persistence.*Test,com.arte.ai.tool.schema.*Test,com.arte.ai.tool.discovery.*Test,com.arte.ai.tool.release.*Test,com.arte.ai.tool.binding.*Test,com.arte.ai.tool.management.*Test,com.arte.ai.admission.*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -978,7 +978,7 @@ mvn -o -f backend/pom.xml -pl arte-ai -am \
 | pojo.tool.LocalToolCall                   | GatewayCall 与 ToolBindingResolution 的单次关联材料，传递固定配置／策略，校验归属、目标、工具及 trace／parent／预算／发布引用／操作键不变 |
 | spi.auth.ToolExecutionAccess              | 宿主每次复核当前身份、空间、AI 资格、工具使用及实际资源的执行授权端口；无默认允许实现                                                     |
 | BusinessToolAdapter.invoke(LocalToolCall) | 新增配置感知的重载；旧 GatewayCall 方法仅兼容空配置，非空配置返回 TOOL_CONFIGURATION_UNSUPPORTED，不进入旧执行方法                        |
-| NewAiToolGatewayConfiguration             | 双开关且存在显式 ToolExecutionAccess 才装配网关及 newAiToolInvocationScheduler；已登记 Boot AutoConfiguration                             |
+| AiToolGatewayConfiguration             | 双开关且存在显式 ToolExecutionAccess 才装配网关及 aiToolInvocationScheduler；已登记 Boot AutoConfiguration                             |
 
 LocalToolCall 不持久化、不从 HTTP 绑定；它包含进程内取消对象，不是 ToolExecutionSnapshot。未新增 codec 根别名或修改
 Invocation／Attempt 编码。 有配置的业务适配器应覆盖类型化重载，使用传入的 effectiveConfiguration，不重新选择当前绑定或
@@ -1019,7 +1019,7 @@ fencing 提交终态。
 
 ### 10.4 装配与交付边界
 
-`arte.ai-new.enabled` 与 `arte.ai-new-tool.enabled` 均开启且组合模块显式提供 ToolExecutionAccess 时，才创建内部
+`arte.ai.enabled` 与 `arte.ai-tool.enabled` 均开启且组合模块显式提供 ToolExecutionAccess 时，才创建内部
 ToolGateway。 缺少此端口时保留已有工具管理，不创建执行线程池或默认授权；缺少其他必要执行依赖时装配失败，不提供空网关。 构造不执行
 SQL、发现、授权或工具调用；不改现有模型派发器、管理 HTTP 路由和 TOOL 默认关闭配置。
 
@@ -1048,7 +1048,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home \
 mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ainew.contract.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.tool.schema.*Test,com.arte.ainew.tool.discovery.*Test,com.arte.ainew.tool.release.*Test,com.arte.ainew.tool.binding.*Test,com.arte.ainew.tool.management.*Test,com.arte.ainew.tool.gateway.*Test,com.arte.ainew.admission.*Test,!com.arte.ainew.admission.ProfileConfigurationTest' \
+  '-Dtest=com.arte.ai.contract.*Test,com.arte.ai.persistence.*Test,com.arte.ai.tool.schema.*Test,com.arte.ai.tool.discovery.*Test,com.arte.ai.tool.release.*Test,com.arte.ai.tool.binding.*Test,com.arte.ai.tool.management.*Test,com.arte.ai.tool.gateway.*Test,com.arte.ai.admission.*Test,!com.arte.ai.admission.ProfileConfigurationTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -1132,7 +1132,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home \
 mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ainew.contract.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.tool.schema.*Test,com.arte.ainew.tool.discovery.*Test,com.arte.ainew.tool.release.*Test,com.arte.ainew.tool.binding.*Test,com.arte.ainew.tool.management.*Test,com.arte.ainew.tool.gateway.*Test,com.arte.ainew.tool.admission.*Test,com.arte.ainew.admission.*Test,!com.arte.ainew.admission.ProfileConfigurationTest' \
+  '-Dtest=com.arte.ai.contract.*Test,com.arte.ai.persistence.*Test,com.arte.ai.tool.schema.*Test,com.arte.ai.tool.discovery.*Test,com.arte.ai.tool.release.*Test,com.arte.ai.tool.binding.*Test,com.arte.ai.tool.management.*Test,com.arte.ai.tool.gateway.*Test,com.arte.ai.tool.admission.*Test,com.arte.ai.admission.*Test,!com.arte.ai.admission.ProfileConfigurationTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -1152,7 +1152,7 @@ mvn -o -f backend/pom.xml -pl arte-ai -am \
 | `DefaultInvocationCoordinator`              | 按权威 Invocation.kind 路由 GENERATION／TOOL；原 submit 保持生成语义，TOOL 仍通过 ToolAdmissionService 受理 |
 | `InvocationDispatchWorker`                  | 继续复用原领取、Outbox 续租、本机槽位和处理后 ACK，没有新增第二套任务权威或 Worker                          |
 | `MybatisExecutionPersistence`               | 复用原 prepareDispatch／commitCompletion；增加 TOOL 结果引用的真实字节、类型及归属一致性校验                |
-| `NewAiToolExecutionConfiguration`           | 三开关及显式宿主授权齐备时，装配内部受理 Store／Service 和 ToolDispatcher；与通用执行共用物理数据库         |
+| `AiToolExecutionConfiguration`           | 三开关及显式宿主授权齐备时，装配内部受理 Store／Service 和 ToolDispatcher；与通用执行共用物理数据库         |
 
 ```text
 ToolAdmissionService → 快照／Invocation／DISPATCH 提交
@@ -1197,7 +1197,7 @@ S2-05 处理。
 
 ### 12.4 装配、兼容及部署
 
-同时开启 `arte.ai-new.enabled`、`arte.ai-new-tool.enabled`、`arte.ai-new-execution.enabled`，并由宿主明确提供
+同时开启 `arte.ai.enabled`、`arte.ai-tool.enabled`、`arte.ai-execution.enabled`，并由宿主明确提供
 ToolAdmissionAccess、ToolExecutionAccess 后才装配 TOOL 受理与派发；无默认允许实现。
 缺少任一端口时保留已有管理／生成能力；显式提供端口但缺必要网关或依赖则装配失败，不创建空派发器。 只启用 TOOL 不要求
 ModelGateway、模型定义／连接、费率或预算；沿用现有 DATABASE 模式与宿主身份解析基础。 若没有任何派发器，通用执行装配失败，不能先受理不可执行的任务。
@@ -1234,7 +1234,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home \
 mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ainew.contract.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.tool.schema.*Test,com.arte.ainew.tool.discovery.*Test,com.arte.ainew.tool.release.*Test,com.arte.ainew.tool.binding.*Test,com.arte.ainew.tool.management.*Test,com.arte.ainew.tool.gateway.*Test,com.arte.ainew.tool.admission.*Test,com.arte.ainew.tool.execution.*Test,com.arte.ainew.admission.*Test,!com.arte.ainew.admission.ProfileConfigurationTest' \
+  '-Dtest=com.arte.ai.contract.*Test,com.arte.ai.persistence.*Test,com.arte.ai.tool.schema.*Test,com.arte.ai.tool.discovery.*Test,com.arte.ai.tool.release.*Test,com.arte.ai.tool.binding.*Test,com.arte.ai.tool.management.*Test,com.arte.ai.tool.gateway.*Test,com.arte.ai.tool.admission.*Test,com.arte.ai.tool.execution.*Test,com.arte.ai.admission.*Test,!com.arte.ai.admission.ProfileConfigurationTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -1250,7 +1250,7 @@ Invocation.kind 后选择派发器。生成单独装配仍可将 ToolDispatcher 
 
 本次针对性回归选择
 DispatchIntegrationTest、DispatchWorkerIntegrationTest、InvocationHttpIntegrationTest、ExecutionAssemblyTest 及
-`com.arte.ainew.tool.execution.*Test`： **131 项，127 项通过、4 项 Redis 相关跳过、0 失败／错误，BUILD SUCCESS**。 JDK 21
+`com.arte.ai.tool.execution.*Test`： **131 项，127 项通过、4 项 Redis 相关跳过、0 失败／错误，BUILD SUCCESS**。 JDK 21
 主代码及测试代码编译通过，日志 `/tmp/arte-s204-coordinator-constructor.log`；本次未重跑上文 699 项兼容回归。
 
 ## 13. S2-05：查询、取消与本地恢复
@@ -1260,7 +1260,7 @@ DispatchIntegrationTest、DispatchWorkerIntegrationTest、InvocationHttpIntegrat
 
 ### 13.1 查询与当前授权
 
-- 状态、结果、最多 20 条快照、单页事件与 SSE 继续复用 `/ai-new/invocation`。读取沿原 ID，不新建 Invocation 或 Attempt。
+- 状态、结果、最多 20 条快照、单页事件与 SSE 继续复用 `/ai/invocation`。读取沿原 ID，不新建 Invocation 或 Attempt。
 - 增加 `ToolInvocationAccess`；通用 ai:read 后还要检查 TOOL 当前资格，缺少端口明确拒绝，不能通过通用查询绕过工具权限。
 - 状态和事件检查本人 owner；批量快照隐藏无权项，结果字节返回前再次确认读取资格。暂存结果未被权威 Invocation 引用前不可对外读取。
 - SSE 建连、通知补读和 10 秒撤权检查包含工具资格。单条连接只缓存不可变能力／归属，不缓存 Permit；关闭订阅不取消工具。
@@ -1273,7 +1273,7 @@ list，CANCEL 对应 aiTool:invoke；两者独立，不从过期会话缓存取�
 
 ### 13.2 停止接口及事实
 
-新增 `POST /ai-new/tool/cancelToolInvocation`，只接收严格白名单 `{scope, invocationId}` 与 Idempotency-Key；scope
+新增 `POST /ai/tool/cancelToolInvocation`，只接收严格白名单 `{scope, invocationId}` 与 Idempotency-Key；scope
 的未知字段也拒绝。 本次创建 ai:read 上下文，按 TOOL 当前 CANCEL 资格提交，不能以此控制生成。缺少键为 400，失权为
 403，归属不符／不存在为 404。 READ／CANCEL 不互相授予；只有取消资格的本人无需 aiTool:list 即可停止。
 
@@ -1343,7 +1343,7 @@ HTTP 测试因本机端口绑定禁止失败，获本地监听权限后串行重
 mvn -o -f backend/pom.xml -pl arte-app -am -Pworkspace-baseline \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ainew.contract.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.tool.schema.*Test,com.arte.ainew.tool.discovery.*Test,com.arte.ainew.tool.release.*Test,com.arte.ainew.tool.binding.*Test,com.arte.ainew.tool.management.*Test,com.arte.ainew.tool.gateway.*Test,com.arte.ainew.tool.admission.*Test,com.arte.ainew.tool.execution.*Test,com.arte.ainew.admission.*Test,!com.arte.ainew.admission.ProfileConfigurationTest,PlatformToolManagementAccessTest' \
+  '-Dtest=com.arte.ai.contract.*Test,com.arte.ai.persistence.*Test,com.arte.ai.tool.schema.*Test,com.arte.ai.tool.discovery.*Test,com.arte.ai.tool.release.*Test,com.arte.ai.tool.binding.*Test,com.arte.ai.tool.management.*Test,com.arte.ai.tool.gateway.*Test,com.arte.ai.tool.admission.*Test,com.arte.ai.tool.execution.*Test,com.arte.ai.admission.*Test,!com.arte.ai.admission.ProfileConfigurationTest,PlatformToolManagementAccessTest' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
@@ -1390,12 +1390,12 @@ deadline，避免扫描竞争。已开始或可能已经产生结果的任务仍
 
 ### 开关、容量及故障行为
 
-全部配置位于 `arte.ai-new-execution.scheduling`，示例见 `backend/profile/app.properties.example`，已接入配置过滤与严格属性绑定。
+全部配置位于 `arte.ai-execution.scheduling`，示例见 `backend/profile/app.properties.example`，已接入配置过滤与严格属性绑定。
 
 | 配置                                                                                     | 默认值／含义                                                                                              |
 |------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------|
 | `enabled`                                                                                | false；生产装配未启用时拒绝新增 TOOL 受理；原生成路径保留                                                 |
-| `slots.generation`／`tool-short`／`tool-long`／`outcome-check`                           | 2／2／1／1，独占且不借用；启用时原 `arte.ai-new-execution.concurrency` 必须等于槽位总数，默认方案需设为 6 |
+| `slots.generation`／`tool-short`／`tool-long`／`outcome-check`                           | 2／2／1／1，独占且不借用；启用时原 `arte.ai-execution.concurrency` 必须等于槽位总数，默认方案需设为 6 |
 | `generation-concurrency`／`short-concurrency`／`long-concurrency`／`outcome-concurrency` | 16／16／8／4，数据库跨节点类别上限                                                                        |
 | `workspace-concurrency`／`provider-concurrency`                                          | 2／8，相应空间／提供者跨类别共享                                                                          |
 | `max-queued`、四类 `*-queued`                                                            | 1000；300／500／100／100；计数是准入预留                                                                  |
@@ -1413,7 +1413,7 @@ deadline，避免扫描竞争。已开始或可能已经产生结果的任务仍
 
 ### 显式部署与配置变更
 
-新环境使用更新后的 `scripts/arte-ai-new-ddl-mysql.sql`。已有环境在前序增量后执行
+新环境使用更新后的 `scripts/arte-ai-ddl-mysql.sql`。已有环境在前序增量后执行
 `scripts/arte-ai-dispatch-scheduling-migration.sql`，新增 Outbox 九个元数据列、三个索引及四张调度表。运行时代码不执行
 DDL。脚本不使用 IF NOT EXISTS 掩盖结构漂移；客户端须遇错停止，禁止带 `--force` 执行。
 
@@ -1531,7 +1531,7 @@ S2-03 ToolExecutionSnapshot v1 读取兼容。 TOOL／分类调度默认值保�
   ID、trace、callId、绝对时间和授权引用不参与摘要。
 - 新提交必须确认预览摘要；改变参数／请求限制或绑定实际方案返回 AI_TOOL_PLAN_CHANGED。受理事务复核当前材料、资格与容量，
   固定解析随真正受理一起保存。并发同键获胜材料也校验摘要。同键历史重放固定原意图／原计划／原 ID，不因后续配置或兼容发布漂移。
-- NewAiToolSubmissionController 提供 previewInvocation／invokeTool；严格白名单只接收 scope、input 和提交摘要，键来自请求头。
+- AiToolSubmissionController 提供 previewInvocation／invokeTool；严格白名单只接收 scope、input 和提交摘要，键来自请求头。
   通过现有身份／空间只读资格快照创建上下文，includeConfiguration=false，不依赖模型、费率或预算。仅三开关同时开启才注册，
   缺少可信受理服务返回 503；没有默认允许实现。
 - 公开响应显式投影有效版本、参数／配置原文、实际 inputSchema、执行上限和 FREE 费用说明；不暴露执行目标或临时权限。 通用
@@ -1610,14 +1610,14 @@ S2-09 才进行具体业务库／Redis、多节点、故障矩阵、性能与首
 
 本节保留 S2-09 时的 5 秒 v1 与历史清单；当前开发期 30 秒 v1 及新清单见 §26。
 
-新增 `arte.ai-new-tool.discovery.refresh-on-startup`，共享和示例默认 false。显式启用后 `ToolStartupDiscovery` 在 Worker
+新增 `arte.ai-tool.discovery.refresh-on-startup`，共享和示例默认 false。显式启用后 `ToolStartupDiscovery` 在 Worker
 启动前完整发现，30 秒总等待上限，失败拒绝启动；仅登记不可变部署事实，不执行 DDL、不自动发布／建绑／授予角色，不伪造管理员会话或管理审计回执。构造发现服务仍零
 SQL，手动管理刷新仍有独立当前授权／审计。
 
 `StaticToolDiscovery.manifest(batch)` 提取原有摘要算法，按提供者／Schema／工具固定排序，忽略来源顺序和加载时间；生产文本清单可在启动前计算，不需要先起服务取值再重启。当前唯一文本工具清单：
 
 ```properties
-arte.ai-new-execution.scheduling.tool-manifest=331756c89f707d42a1142275e1be4d4711b6ef76ef6ac7df4b996ce463cd6569
+arte.ai-execution.scheduling.tool-manifest=331756c89f707d42a1142275e1be4d4711b6ef76ef6ac7df4b996ce463cd6569
 ```
 
 Worker 仍要求本节点健康发现且与固定池清单匹配；已知摘要不授予健康或执行资格。变更清单和分类策略仍须停写排空、统一升级并按
@@ -1853,7 +1853,7 @@ v2；工具／能力／适配器引用、Schema、授权和计数语义不变。
 - 无审批执行快照保持 v1，审批策略写 v2 并严格匹配版本；新增 tool-approval／tool-approval-receipt v1。
   使用稳定集合顺序生成审批摘要，不以反序列化后的集合编码顺序判断原始字节损坏。
 - 有界到期扫描逐条独立事务，多实例竞争只完成一次；异常记录保留并告警，单条失败不阻断同批后续记录。 自动恢复默认关闭，需新增
-  `arte.ai-new-tool-approval.enabled` 与既有 worker-enabled 同时开启，串行扫描不堆积定时任务。
+  `arte.ai-tool-approval.enabled` 与既有 worker-enabled 同时开启，串行扫描不堆积定时任务。
 
 验证结果：后端定向覆盖 **20 个测试类、299 项**，最终各类报告均为零失败／错误／跳过。 其中新增 **22 项审批 JDBC 集成测试、2
 项恢复生命周期测试**；旧工厂白名单数量断言随新增 Mapper 同步后， 审批、工厂及装配 **35 项关联复跑全部通过**
@@ -1939,7 +1939,7 @@ Outbox 均使用原公共基础。详细输入／输出、事务、清单及配�
   UNKNOWN，无自动重发。领域提交后结果丢失不会伪称失败或创建下一次写尝试。
 - 写执行快照单独写 tool-execution-snapshot v3，读端严格匹配副作用与版本；原只读 v1／v2 保持原义，篡改版本号不能降级。没有新增业务表、DDL、回填或
   RBAC 操作定义；部署前必须统一升级共享库消费者。
-- `arte.ai-new-tool-write.enabled` 默认 false；开启后加入独立来源与适配器，完整工具清单改变，须统一更新同构池配置。关闭时文本
+- `arte.ai-tool-write.enabled` 默认 false；开启后加入独立来源与适配器，完整工具清单改变，须统一更新同构池配置。关闭时文本
   v1 的契约、算法和清单摘要保持不变。声明免费不意味着不需要 AI／领域授权或人工决定。
 - 页面显示业务写入风险、当前目标 Scope、精确预期版本及完整参数，费用文案不再将所有工具称为只读；版本冲突说明本次未修改，查询原执行不会重发。
 
@@ -2143,7 +2143,7 @@ v2。S4-05 的真实子调用受理／自动循环／审批／取消传播、S4-
 
 ### 36.1 实现范围
 
-- 新增独立默认关闭的 `arte.ai-new-tool-chat.enabled`、Worker 开关及有界领取参数；关闭时不注册提交入口或启动循环。
+- 新增独立默认关闭的 `arte.ai-tool-chat.enabled`、Worker 开关及有界领取参数；关闭时不注册提交入口或启动循环。
   启用后缺少模型派发、工具准入、预算或宿主授权则装配失败，不注册空实现。
 - `submitToolChat` 只接收用户文本和选择意图，复用原历史／工具集合／模型解析／预算选择，并原子受理 Run、Turn、会话占用及恢复工作项。
   返回 RUN 回执；重放复用原历史和期限，并发冲突后重新定位胜出的原 Run，异义冲突。
@@ -2186,7 +2186,7 @@ Run／子调用／审批／核对的节点后，再开放新提交及 Worker。
   20 个错误，来自未改动的 ConversationSearchIndex.Hit 对含 null 排序值使用 List.copyOf。 相关源码和用例已与 HEAD
   对比确认未修改；配置文件保留原工作区改动，未顺手修复这些非本批问题。 ToolRunBrowserAcceptanceTest
   是需要真实浏览器桥接的人工入口，本批没有启动该桥接或宣称浏览器验收通过。
-- 额外运行的 NewAiWebScanningTest 原有 1 项失败：期望集合未包含既有 NewAiToolInvocationController。 两个文件均与 HEAD
+- 额外运行的 AiWebScanningTest 原有 1 项失败：期望集合未包含既有 AiToolInvocationController。 两个文件均与 HEAD
   一致，新工具聊天命令控制器默认关闭，没有出现在该失败的实际集合中；未修改这项旧期望。 宿主测试第一次因沙箱阻止 Mockito JVM
   attach 失败，允许本机测试代理后，上述 67 项通过。
 - `git diff --check` 通过。未运行生产 MySQL／Redis／ES、多节点切换、生产负载、真实供应商或前端／浏览器验收。
@@ -2222,7 +2222,7 @@ freshnessPolicy、原始工具结果复用、远端／付费工具尚未实现�
   `mvn -o -f backend/pom.xml -pl arte-ai -am -Dtest=ToolChatFrontendContractTest,ToolChatCommandHttpTest,ToolChatLoopTest,ToolChatRuntimeAssemblyTest,ToolChatHistoryTest,ToolChatHttpTest -Dsurefire.failIfNoSpecifiedTests=false test`
   ，实际命中的五个测试类共 **29 项通过**，无失败／错误／跳过。包含新增三项服务端边界测试和一项 HTTP 契约测试。
 - `frontend` 下
-  `vitest run src/features/ainew src/features/aitool src/pages/AI/ChatNew src/services/arte-ai --maxWorkers=2`： **29
+  `vitest run src/features/ai src/features/aitool src/pages/AI/ChatNew src/services/arte-ai --maxWorkers=2`： **29
   个文件、295 项通过**。随后新增配置关闭／失权可退出工具模式和存储复查共三项，并对 `useToolChat`、`ToolChatSettings`、
   `recovery` 重跑 **32 项通过**；本批相关覆盖合计 **298 项**。不是另做的一次 298 项全量运行。
 - 定向 Biome lint 无错误；既有代码的非空断言警告仍在。全项目 `tsc --noEmit` 仍报告 **106 项既有错误**
@@ -2240,7 +2240,7 @@ freshnessPolicy、原始工具结果复用、远端／付费工具尚未实现�
 ### S4-06 配置映射修复（2026-10-21）
 
 工具设置显示“此环境尚未开放工具聊天”时，发现独立开关缺省关闭且 profile 到模块运行时未映射新属性。 现补齐 common.properties
-的默认关闭值、app.properties.example 和 ainew/config/application.properties 的五项 Maven 过滤映射。 未修改本机
+的默认关闭值、app.properties.example 和 ai/config/application.properties 的五项 Maven 过滤映射。 未修改本机
 app.properties、未启用任何运行时 Worker、未执行数据库操作或重启后端。 用户在本机 app.properties 显式开启
 enabled／worker-enabled 后，需要重新构建资源并重启后端，再点击“重新检查工具”。 JDK 21 离线运行
 ToolChatProfileConfigurationTest、ToolChatRuntimeAssemblyTest，共 6 项通过；覆盖真实过滤后的配置、默认关闭和显式覆盖绑定。
@@ -2264,7 +2264,7 @@ ToolChatProfileConfigurationTest、ToolChatRuntimeAssemblyTest，共 6 项通过
 JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home   mvn -o -f backend/pom.xml -pl arte-app -am   -Dtest=ToolChatFrontendContractTest,ToolChatLoopTest,ToolChatProtocolTest,ConfigurationHttpIntegrationTest,GenerationAssemblyTest,ToolChatRuntimeAssemblyTest,ToolChatCommandHttpTest,DatabaseAiControlIntegrationTest   -Dsurefire.failIfNoSpecifiedTests=false test
 
 # 在 frontend 目录运行
-npx vitest run src/features/ainew src/features/aitool src/pages/AI/ChatNew src/services/arte-ai --maxWorkers=2
+npx vitest run src/features/ai src/features/aitool src/pages/AI/ChatNew src/services/arte-ai --maxWorkers=2
 npm run build
 ```
 
@@ -2353,7 +2353,7 @@ MCP。
 - 新远端 `tool-execution-snapshot` 使用 v5，独立及 Run 子工具均区分于本地 v1—v4，拒绝降级。无新增 DDL。所有消费者须先升级；HTTP
   开关、固定连接版本及完整部署 manifest 协调配置后才能开放，默认仍关闭。
 
-默认值及运行映射增加 `arte.ai-new-tool-http.enabled=false`、`version=v1`、空 endpoint 和 allowed-origins；同步 profile
+默认值及运行映射增加 `arte.ai-tool-http.enabled=false`、`version=v1`、空 endpoint 和 allowed-origins；同步 profile
 example，不改其既有本地工具启用设置。版本变化须重新审核和处理旧在途工作项，不能把同版本换地址当成普通配置更新。
 
 ### 42.2 验证
@@ -2418,7 +2418,7 @@ CHARGE、不足额未调用、越权／错账户、Run 同币种累计与跨币�
 真实超额阻断、伪造低报价、极小结果上限、账单不可覆盖、结果存储故障恢复、业务 UNKNOWN 与费用分离、快照防降级、DDL
 升级、正式宿主账户批准和撤权。 原免费 HTTP、免费工具、审批、写工具、普通模型及配置管理均纳入相邻定向回归。
 
-前端：`vitest run src/features/ainew src/features/aitool src/pages/AI/ChatNew src/services/arte-ai --maxWorkers=2`
+前端：`vitest run src/features/ai src/features/aitool src/pages/AI/ChatNew src/services/arte-ai --maxWorkers=2`
 为 **31 文件、307 项通过**；随后收敛界面改动，重跑账户选择、设置及独立调用相关 **4 文件、22 项通过**。
 本批新增六项界面测试，覆盖明确选择、免费／错误／空间切换、多币种映射和工具／模型预算并存。
 `npm run build` 成功。全项目 `tsc --noEmit` 仍有 **106 项既有错误**，本批变更路径无类型错误；未修改无关编辑器／脚本以使全仓检查通过。
@@ -2505,7 +2505,7 @@ LOCAL、HTTP 或 MCP；静态发现只读取元数据，不访问远端工具服
 | LOCAL 执行实例映射                 | `Registration.localAdapters`        |
 | HTTP／MCP 共用的单次只读结构检查   | `ToolExecutionRules.remoteReadOnly` |
 
-同步调整构造器、引用、内部 Bean／工厂方法、测试类文件名、配置示例注释和相关文档。发现 Bean 为 `newAiStaticToolDiscovery`，
+同步调整构造器、引用、内部 Bean／工厂方法、测试类文件名、配置示例注释和相关文档。发现 Bean 为 `aiStaticToolDiscovery`，
 宿主注册表工厂为 `staticToolRegistry`，资格策略工厂为 `platformToolUsagePolicy`。HTTP／MCP 映射继续分别使用 `httpAdapters`／
 `mcpAdapters`。
 

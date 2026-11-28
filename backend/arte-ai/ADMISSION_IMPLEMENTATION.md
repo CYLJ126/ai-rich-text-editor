@@ -9,31 +9,31 @@ Worker 和完整生成闭环另行开启，见 [异步执行](EXECUTION_IMPLEMEN
 
 S2-03 的内部 `ToolAdmissionService` 已由 S2-04 接入 TOOL Worker 链路：同库可靠受理 → 原固定快照／当前资格 → FREE
 原子准备 → ToolGateway → 结果字节 → 终态／事件 → Worker ACK。通用协调器按权威 kind 路由，原生成 submit 语义不扩展为 TOOL。
-`arte.ai-new.enabled`、`arte.ai-new-tool.enabled`、`arte.ai-new-execution.enabled` 三开关及显式宿主 `ToolAdmissionAccess`、
+`arte.ai.enabled`、`arte.ai-tool.enabled`、`arte.ai-execution.enabled` 三开关及显式宿主 `ToolAdmissionAccess`、
 `ToolExecutionAccess` 齐备时才装配；只启用 TOOL 不需要模型网关／费率／预算配置。worker-enabled 仍独立控制自动消费。 公开 TOOL
-提交仍未开放；S2-05 查询／快照／事件复用通用 Invocation HTTP，新增 `/ai-new/tool/cancelToolInvocation`。 ToolInvocationAccess
+提交仍未开放；S2-05 查询／快照／事件复用通用 Invocation HTTP，新增 `/ai/tool/cancelToolInvocation`。 ToolInvocationAccess
 复核当前读取／控制资格，公共平台已有稳定身份／空间／RBAC 适配；缺端口时拒绝工具访问。 新调用的真实受理／资源权限及领域适配仍须由组合模块提供，不能直接绑定客户端
 ExecutionContext。 本批不部署数据库或开启
 TOOL。范围与验证见 [TOOL 实施记录 §13](TOOL_IMPLEMENTATION.md#13-s2-05查询取消与本地恢复)。
 
 S2-06 实施同步：分类调度默认关闭。显式部署 `scripts/arte-ai-dispatch-scheduling-migration.sql`，停止旧受理／消费者并排空旧
-DISPATCH 后， 统一启用 `arte.ai-new-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL
+DISPATCH 后， 统一启用 `arte.ai-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL
 受理要求该门槛， Worker 按类别／空间轮转领取，并在数据库仲裁类别、空间和提供者许可；原生成预算／模型限流保持。
 队列准入、原排队期限、取消／终态释放及同构清单门控已接入，OUTCOME_CHECK 仅保留槽位，不冒充已有业务核对。
 详见 [TOOL 实施记录 §14](TOOL_IMPLEMENTATION.md#14-s2-06分类容量与排队)。未执行业务数据库部署、真实多节点或生产性能验收。
 
 ## TODO
 
-1. 后续把 arte.ai-new.grants 配置改到数据库配置，当前在配置文件中只是为了验证最小链路（不过配置文件也是能支持多主体的）。
+1. 后续把 arte.ai.grants 配置改到数据库配置，当前在配置文件中只是为了验证最小链路（不过配置文件也是能支持多主体的）。
 
 ## 1. 启用与装配
 
-NewAiAdmissionConfiguration 通过 Boot 自动配置元数据注册，只有 `arte.ai-new.enabled=true` 时装配。默认不启用，不修改旧 AI 包及认证链路，所有新 Bean 使用 `newAi` 名称前缀。
+AiAdmissionConfiguration 通过 Boot 自动配置元数据注册，只有 `arte.ai.enabled=true` 时装配。默认不启用，不修改旧 AI 包及认证链路，所有新 Bean 使用 `ai` 名称前缀。
 
-参考 [固定配置示例](examples/ainew-admission.yml)，替换为实际服务器维护的主体、稳定 ID、空间、固定能力／绑定／连接版本、SecretRef、费率和预算定义，再显式导入。示例文件不在运行时 classpath，不会自动启用或连接 example.invalid。
+参考 [固定配置示例](examples/ai-admission.yml)，替换为实际服务器维护的主体、稳定 ID、空间、固定能力／绑定／连接版本、SecretRef、费率和预算定义，再显式导入。示例文件不在运行时 classpath，不会自动启用或连接 example.invalid。
 
 - 持久化绑定 `data-source-bean` 指定的物理数据源，默认 appDataSource；不要填需要旧 ThreadLocal 选择目标的路由数据源。
-- 独立 SqlSessionFactory 只加载新 AI Mapper，不继承旧插件，不作为全局工厂注册；所有阻塞事务进入有界工作调度器。
+- 独立 SqlSessionFactory 只加载AI Mapper，不继承旧插件，不作为全局工厂注册；所有阻塞事务进入有界工作调度器。
 - 当前授权来自受信固定 grants，不从 Authentication 角色或请求体推算 subjectId。停用 grant、范围或引用不符均拒绝；这套 allowlist 不自动同步旧用户表，生产身份生命周期应接入真实 ExecutionAuthorizationResolver，当前配置授权只适用于明确维护的固定授权源。
 - 权限包括 ai:invoke、ai:conversation、ai:read；预算初始化独立要求 ai:budget:admin。固定绑定／预算资格按主体和空间限制。自定义授权解析器仍须保持配置中稳定主体及使用范围一致。
 - 未知配置字段、引用缺失、重复定义、绑定契约不一致、费率／币种／预算归属不匹配会导致启用失败，不以默认空配置冒充可用。
@@ -43,8 +43,8 @@ NewAiAdmissionConfiguration 通过 Boot 自动配置元数据注册，只有 `ar
 
 应用启动不连接新存储、不执行 DDL、不创建或重置预算账户。
 
-- 新数据库部署执行 [完整 DDL](scripts/arte-ai-new-ddl-mysql.sql)。
-- 已经执行原 DDL 的数据库，只执行一次 [本次增量 DDL](scripts/arte-ai-new-admission-ddl-mysql.sql)。新增 arte_ai_conversation_creation、arte_ai_context_snapshot、arte_ai_result 三张表；无需重建原表。
+- 新数据库部署执行 [完整 DDL](scripts/arte-ai-ddl-mysql.sql)。
+- 已经执行原 DDL 的数据库，只执行一次 [本次增量 DDL](scripts/arte-ai-admission-ddl-mysql.sql)。新增 arte_ai_conversation_creation、arte_ai_context_snapshot、arte_ai_result 三张表；无需重建原表。
 
 预算由管理入口在验证身份后调用 `BudgetAccountInitializer.initialize(budgetRef, context)`。它只采用服务器固定预算定义，首次建立零 held／charged 账户；重复调用读取原账本，不清零余额、用量、版本或已发生费用，配置不符明确冲突。测试中在临时 H2 数据库显式部署和初始化，不操作用户当前数据库。
 
@@ -89,7 +89,7 @@ ContextSnapshot 和封闭 InvocationResult 已注册到隔离 Jackson 白名单�
 mvn -o -f backend/pom.xml -pl arte-ai -am \
   -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
   -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
-  '-Dtest=com.arte.ainew.admission.*Test,com.arte.ainew.persistence.*Test,com.arte.ainew.contract.*Test,com.arte.ainew.context.*Test,com.arte.core.interceptor.*Test' \
+  '-Dtest=com.arte.ai.admission.*Test,com.arte.ai.persistence.*Test,com.arte.ai.contract.*Test,com.arte.ai.context.*Test,com.arte.core.interceptor.*Test' \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 

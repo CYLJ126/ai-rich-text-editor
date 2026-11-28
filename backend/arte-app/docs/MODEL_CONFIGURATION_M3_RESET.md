@@ -20,9 +20,9 @@ M4／M5 没有新增模型业务表或结构迁移，物理结构仍以 M1～M3 
 - 确认实际连接的库和本轮全量重置范围；同库所有租户／空间的 New-AI 模型、聊天和账本都会受影响。保留可恢复备份，并按目标库的实际
   `SHOW CREATE TABLE` 核对结构与外键。
 - 停止所有连接该库的 API、Worker、验证任务、搜索扫描／回填／校准及事件投递进程；关闭相关浏览器页面，避免重建期间旧请求继续读写。不在仍有执行、预留或待结算任务的运行环境中直接重置。
-- 前后端使用同一轮最终代码；页面建模使用 `arte.ai-new.configuration-mode=DATABASE`，不同时加载 `ai-fixed`
+- 前后端使用同一轮最终代码；页面建模使用 `arte.ai.configuration-mode=DATABASE`，不同时加载 `ai-fixed`
   profile。公共身份／持久化／空间、New-AI、模型管理及模型发布能力应按当前部署开启；创建租户模型还需开启
-  `arte.ai-new-model-sharing.enabled` 并满足原业务资格。
+  `arte.ai-model-sharing.enabled` 并满足原业务资格。
 - 模型凭据加密及指纹密钥配置由原部署密钥系统提供，不因清表生成或替换。供应商 API Key 已随凭据表清理，重建模型时需重新填写；两者不是同一类密钥。
 - 菜单与业务授权保留。工作空间完整 AI 编辑入口为 `/Environment/Workspaces`，模型配置入口为 `/Environment/Models`
   。现有治理角色是否有工作空间菜单，按[只读菜单核对 SQL](../scripts/arte-model-m4-menu-audit-mysql.sql)
@@ -104,7 +104,7 @@ arte_ai_tool_chat_run
 arte_ai_invocation
 ```
 
-这 41 张与第 3 节的 11 张工具配置表共同覆盖 [arte-ai-new-ddl-mysql.sql](../../arte-ai/scripts/arte-ai-new-ddl-mysql.sql)
+这 41 张与第 3 节的 11 张工具配置表共同覆盖 [arte-ai-ddl-mysql.sql](../../arte-ai/scripts/arte-ai-ddl-mysql.sql)
 的 52 张表；M0～M5 本轮模型配置改造没有要求修改这 41 张运行表的物理结构。另行安装的搜索进度表见第 1.4 节。 若当前库尚未完成其他
 Tool／搜索／调度批次的安装，需另行对照实际结构；当前全新 DDL 已包含的历史增量不能重复执行。
 
@@ -143,7 +143,7 @@ WHERE resource_type = 'model';
 
 ### 1.4 已安装搜索进度：额外 4 张，保留结构
 
-以下表来自单独的[搜索同步脚本](../../arte-ai/scripts/arte-ai-new-search-sync-migration.sql)，不在上方 41
+以下表来自单独的[搜索同步脚本](../../arte-ai/scripts/arte-ai-search-sync-migration.sql)，不在上方 41
 张中。只要此前安装并产生过本轮待删除聊天的同步记录，即使当前关闭搜索，也要把残留纳入处理；未安装时不必为了模型重置而新增搜索能力。
 
 ```text
@@ -268,7 +268,7 @@ arte_ai_tool_schema
 5. 按条件清理模型 ACL、对应公共命令回执和事件。保留其他资源记录及公共空间／身份。
 6. 清预算定义、空间 AI 选择、独立预算规则以及目录修订；按第 1.4 节处理搜索进度残留，补齐缺失／不一致的结构和索引。保留原有其他业务结构及数据。
 7. 对齐全部重置完成后，把 arte_ai_control_head 恢复为唯一 `(1,0)`。若它已清空，应插入此行；不能只留下空表或只重置指针而保留旧关联数据。
-8. 在所有曾连接该环境、涉及被重置数据的账号／浏览器标签中，处理 `arte.ainew.` 前缀的 sessionStorage／localStorage
+8. 在所有曾连接该环境、涉及被重置数据的账号／浏览器标签中，处理 `arte.ai.` 前缀的 sessionStorage／localStorage
    恢复记录、聊天配置和模型选择；同时移除 M4 的失效通知键 `arte.ai.configuration.revision`。旧请求键、资源 ID、binding 和
    budgetRef 不可带回新数据。只清相应 New-AI 项，保留登录与其他业务存储；不要将旧“待确认操作”对重建后的数据重新提交。
 9. 按第 1.4 节同步处理本环境搜索索引／代际和会话缓存；在查询重新开放前核对无旧正文残留。按实际配置定位，不清空整个
@@ -379,7 +379,7 @@ DDL 补齐缺失语句，不整份重复初始化。
 
 ```sql
 SET @arte_reset_expected_database = 'your_arte_database';
-SET @arte_reset_confirmation = 'RESET_NEW_AI_ALL_TENANTS';
+SET @arte_reset_confirmation = 'RESET_AI_ALL_TENANTS';
 SET @arte_reset_tools = 0;
 SET @arte_reset_search_generations = JSON_ARRAY();
 SET @arte_reset_rebuild_source = 0;
@@ -455,8 +455,8 @@ export ARTE_RESET_ES_OLD_GENERATIONS='["conversation-search-v2-g01"]'
 export ARTE_RESET_ES_NEW_GENERATION='conversation-search-v2-reset-20261103'
 export ARTE_RESET_ES_READ_ALIAS='conversation-search-read'
 export ARTE_RESET_ES_WRITE_ALIAS='conversation-search-write'
-export ARTE_RESET_REDIS_OLD_NAMESPACE='arte:ai-new:conversation-search:v1'
-export ARTE_RESET_REDIS_NEW_NAMESPACE='arte:ai-new:conversation-search:reset-20261103'
+export ARTE_RESET_REDIS_OLD_NAMESPACE='arte:ai:conversation-search:v1'
+export ARTE_RESET_REDIS_NEW_NAMESPACE='arte:ai:conversation-search:reset-20261103'
 export ARTE_RESET_REDIS_NAMESPACE_EXCLUSIVE='YES'
 export ARTE_RESET_REDIS_ARGS_JSON='["-h","127.0.0.1","-p","6379","-n","0"]'
 # ES 若需要认证／TLS，指定已安全保存的 curl 配置；不使用 -k：
@@ -473,10 +473,10 @@ PIT 会关闭，未传入的由其 keep_alive 到期释放。索引／缓存清�
 启动新环境前，将部署配置改为下列新值（变量示例沿用上面参数；实际配置需重建资源时按项目部署方式生效）：
 
 ```sh
-export ARTE_AI_NEW_SEARCH_GENERATION="$ARTE_RESET_ES_NEW_GENERATION"
-export ARTE_AI_NEW_SEARCH_REDIS_NAMESPACE="$ARTE_RESET_REDIS_NEW_NAMESPACE"
-export ARTE_AI_NEW_SEARCH_INITIALIZE_ON_STARTUP=true
-export ARTE_AI_NEW_SEARCH_QUERY_ENABLED=false
+export ARTE_AI_SEARCH_GENERATION="$ARTE_RESET_ES_NEW_GENERATION"
+export ARTE_AI_SEARCH_REDIS_NAMESPACE="$ARTE_RESET_REDIS_NEW_NAMESPACE"
+export ARTE_AI_SEARCH_INITIALIZE_ON_STARTUP=true
+export ARTE_AI_SEARCH_QUERY_ENABLED=false
 ```
 
 按[搜索初始化说明](../../arte-ai/CONVERSATION_SEARCH_INITIALIZATION.md)启动初始化，确认新的物理索引、MySQL
@@ -492,7 +492,7 @@ sessionStorage。先修改 `expectedOrigin` 为真实应用 origin；首次 `app
   const expectedOrigin = 'http://localhost:8000'; // 改为实际应用 origin
   const apply = false; // 核对键名后改为 true
   if (location.origin !== expectedOrigin) throw new Error('当前 origin 与目标环境不符');
-  const matches = key => key?.startsWith('arte.ainew.') || key === 'arte.ai.configuration.revision';
+  const matches = key => key?.startsWith('arte.ai.') || key === 'arte.ai.configuration.revision';
   const rows = [];
   for (const [name, storage] of [['sessionStorage', sessionStorage], ['localStorage', localStorage]]) {
     const keys = Array.from({length: storage.length}, (_, index) => storage.key(index)).filter(matches);

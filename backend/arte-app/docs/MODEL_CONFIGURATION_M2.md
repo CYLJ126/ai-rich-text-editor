@@ -32,14 +32,14 @@ M2 完成个人／租户实际模型的统一创建、方案草稿、验证、�
 
 | 端点                                                                                              | M2 请求／响应                                                                                                                                                  |
 |---------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `/ai-new/model-resource/createModelResource`                                                      | `{scope,name,modelKind}`；返回真实归属、管理 scope、credentialKind 及当前允许管理动作。归属和创建预设以后不可切换。                                            |
-| `/ai-new/model-draft/listModelResources`                                                          | 原有授权过滤和有界游标；资源卡增加凭据种类与允许动作，不按创建者代替授权。                                                                                     |
-| `/ai-new/model-draft/listReviewedModelPlans`                                                      | `{scope,resourceId,cursor?,size?}`，size 默认 20、最大 100；返回 `{records,catalogRevision,nextCursor}`。不再返回按旧草稿连接反推的发布方案数组。              |
-| `/ai-new/model-draft/saveModelDraft`                                                              | `{scope,resourceId,expectedVersion,name,settings:{planRef,contextWindowTokens,maxOutputTokens}}`；旧 connectionTemplate／remoteModel 覆盖字段在每层 DTO 拒绝。 |
+| `/ai/model-resource/createModelResource`                                                      | `{scope,name,modelKind}`；返回真实归属、管理 scope、credentialKind 及当前允许管理动作。归属和创建预设以后不可切换。                                            |
+| `/ai/model-draft/listModelResources`                                                          | 原有授权过滤和有界游标；资源卡增加凭据种类与允许动作，不按创建者代替授权。                                                                                     |
+| `/ai/model-draft/listReviewedModelPlans`                                                      | `{scope,resourceId,cursor?,size?}`，size 默认 20、最大 100；返回 `{records,catalogRevision,nextCursor}`。不再返回按旧草稿连接反推的发布方案数组。              |
+| `/ai/model-draft/saveModelDraft`                                                              | `{scope,resourceId,expectedVersion,name,settings:{planRef,contextWindowTokens,maxOutputTokens}}`；旧 connectionTemplate／remoteModel 覆盖字段在每层 DTO 拒绝。 |
 | `replaceModelCredential／revokeModelCredential`                                                   | 责任与精确代次沿用；未指定 credentialKind 时按资源归属推导，显式给出时也必须匹配固定预设。替换不转交责任或继承旧消费者批准。                                   |
 | `validateModelDraft／getModelValidation`                                                          | 原受理／领取／完成及恢复职责保留；服务端证据新增 planRef／planDigest，公开响应不暴露摘要或内部责任证据。                                                       |
-| `/ai-new/model-resource/publishModel`                                                             | `{scope,resourceId,expectedVersion,draftVersion,credentialVersion,validationId,planRef,catalogRevision}`；不接受费率覆盖、发布快照或额度。                     |
-| `/ai-new/model-resource/getModelPublicationStatus`                                                | `{scope,resourceId,binding}`，scope 必须是固定管理空间；返回 `{binding,valid,reason,maxOutputTokens}`。目标空间使用资格仍通过 usage 接口查询。                 |
+| `/ai/model-resource/publishModel`                                                             | `{scope,resourceId,expectedVersion,draftVersion,credentialVersion,validationId,planRef,catalogRevision}`；不接受费率覆盖、发布快照或额度。                     |
+| `/ai/model-resource/getModelPublicationStatus`                                                | `{scope,resourceId,binding}`，scope 必须是固定管理空间；返回 `{binding,valid,reason,maxOutputTokens}`。目标空间使用资格仍通过 usage 接口查询。                 |
 | `getModelResource／listModelResourceVersions／disableModelResource`                               | 稳定资源及不可变版本查询、资源 CAS 停用继续保留；版本安全视图包含 RESOURCE、planRef、credentialKind。                                                          |
 | 原 `model-sharing/createTenantModel`、`publishPersonalModel`、`getPersonalModelPublicationStatus` | 不再注册为业务端点；调用方改接统一契约，不做双写或回退。未知路径的错误封装仍由宿主路由处理，不能将 HTTP 200 的失败体误认为成功。                               |
 | `associateModelResourceVersion／updateModelAclScope`                                              | DATABASE 模式或 DATABASE 来源拒绝，不能从审核目录生成实际资源发布；FIXED 原用途继续按原资格提供。                                                              |
@@ -154,7 +154,7 @@ modelPlan、defaultAiPolicy、ModelPlanManager、WorkspaceAiSettings、model、P
 ```shell
 npm test -- --run --maxWorkers=1 src/pages/AI/ChatNew/index.test.tsx
 npm test -- --run --maxWorkers=1 src/pages/AI/ChatNew/workspaceIntegration.test.tsx
-npm test -- --run --maxWorkers=1 src/services/platform/modelPlan.test.ts src/services/platform/defaultAiPolicy.test.ts src/features/ainew/ModelPlanManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ainew/DefaultAiTemplateEditor.test.tsx src/services/platform/model.test.ts src/features/ainew/ModelManager.test.tsx src/services/platform/modelSharing.test.ts src/features/ainew/ModelSharingManager.test.tsx src/pages/AI/Models/index.test.tsx
+npm test -- --run --maxWorkers=1 src/services/platform/modelPlan.test.ts src/services/platform/defaultAiPolicy.test.ts src/features/ai/ModelPlanManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ai/DefaultAiTemplateEditor.test.tsx src/services/platform/model.test.ts src/features/ai/ModelManager.test.tsx src/services/platform/modelSharing.test.ts src/features/ai/ModelSharingManager.test.tsx src/pages/AI/Models/index.test.tsx
 npm run build
 npm run tsc
 ```

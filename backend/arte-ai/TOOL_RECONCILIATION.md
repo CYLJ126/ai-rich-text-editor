@@ -62,7 +62,7 @@ next_check、不延长 valid_until、不清零六次额度、不恢复 NEEDS_REV
 
 ## HTTP 与浏览器恢复
 
-全部 POST `/arte/ai-new/tool/`，同现有工具接口使用严格白名单；所有写入要求 `Idempotency-Key`。
+全部 POST `/arte/ai/tool/`，同现有工具接口使用严格白名单；所有写入要求 `Idempotency-Key`。
 
 | 后缀                    | 用途                                                                      |
 |-------------------------|---------------------------------------------------------------------------|
@@ -87,7 +87,7 @@ evidence：source、decision、reference、digest、sideEffect、
 
 ## 部署
 
-全新库执行更新后的完整 `arte-ai-new-ddl-mysql.sql`，不要重复运行增量。 已有 S3-04
+全新库执行更新后的完整 `arte-ai-ddl-mysql.sql`，不要重复运行增量。 已有 S3-04
 库停止新受理及相关消费者、备份后，显式执行 [人工核对增量](scripts/arte-ai-tool-review-migration.sql)：
 新增责任表、不可变人工命令表及空间分页索引；原核对状态、计数、期限、证据和业务／费用事实不重置。 缺少 S3-04
 三张基础表时先按 [自动核对说明](TOOL_OUTCOME.md) 安装。运行时不建表、不用 IF NOT EXISTS 掩盖结构漂移。
@@ -96,7 +96,7 @@ evidence：source、decision、reference、digest、sideEffect、
 通过既有 RBAC 管理向合格人员显式授予工具菜单及核对操作，本脚本不自动授予用户或角色，RBAC 完整基线已同步。
 共享数据库的节点／消费者统一升级，保留相关基础 Worker 和核对开关处理既有事实。
 
-继续使用 `arte.ai-new-tool-outcome.enabled=true` 开启核对接口及后台；自动处理和提醒还需要原 worker-enabled=true。 原
+继续使用 `arte.ai-tool-outcome.enabled=true` 开启核对接口及后台；自动处理和提醒还需要原 worker-enabled=true。 原
 AI／TOOL／执行、分类调度和同构清单条件仍适用。写工具开关独立，关闭新写入口不取消已有核对。 本批不改变已发布 v1 契约、TOOL
 清单、原审批规则或现有聊天预算。
 

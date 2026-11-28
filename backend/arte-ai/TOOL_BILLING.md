@@ -6,7 +6,7 @@
 ## 1. 可执行边界
 
 `ToolDefinition.price` 缺省为空，表示沿用受信免费合同；非空为 `ToolPrice(rate, perCall)`：固定费率引用、币种和每次调用的费用上界。
-`NewAiProperties.Rate.toolPerCall` 必须与其完全相同，且不能同时有模型 Token 单价；模型绑定不能引用工具费率。 报价为零仍为
+`AiProperties.Rate.toolPerCall` 必须与其完全相同，且不能同时有模型 Token 单价；模型绑定不能引用工具费率。 报价为零仍为
 CHARGE，必须选择账户并建立预留，不能通过省略 budgetRef 变成免费。
 
 本批收费合同限 READ_ONLY、approvalMode=NONE、maxAttempts=1，原有单次结果／空特性限制继续有效。 工具必须显式登记为
@@ -29,7 +29,7 @@ CHARGE，必须选择账户并建立预留，不能通过省略 budgetRef 变成
 设置显示已批准工具预算，可维护额度；改选模型会保留工具预算。只启用工具的空间可以没有模型绑定，但收费工具仍须有批准且初始化的账户。
 提高批准额度继续使用原平台管理员规则；预算使用资格不由管理权限替代。
 
-独立调用先 POST `/ai-new/tool/availableToolBudgets`，请求 `{scope,bindingId}`，返回 `{price,accounts}`；账户字段沿用
+独立调用先 POST `/ai/tool/availableToolBudgets`，请求 `{scope,bindingId}`，返回 `{price,accounts}`；账户字段沿用
 BudgetAccountResponse。 查询复核当前 READ／INVOKE、绑定归属与执行器，且只列出当前已授权、已初始化、费率相符的账户。免费返回
 price=null、空 accounts。 收费 `previewInvocation`／`invokeTool` 的 input 增加 `budgetRef`，预览返回
 `billingMode=CHARGE,budgetRef,price,costDescription`。 确认摘要固定账户、价格、版本、参数及相对限制。更换账户／价格需重新预览，重放不能偷偷换账户。
@@ -75,7 +75,7 @@ H；根结束、取消和预留到期均不释放未知费用。真实费用超�
 2. 已有数据库人工执行 [billing migration](scripts/arte-ai-tool-billing-migration.sql) 一次；新库采用更新后的总
    DDL。脚本只加费用证据／费率阻断表，不改旧余额。
 3. 登记和验收真实 PaidToolAdapter、固定工具／费率版本、可信账单与当前资源授权；批准空间账户并初始化，发布及绑定。
-4. 在已有 TOOL／Worker 开关和完整清单满足后，显式设置 `arte.ai-new-tool-billing.enabled=true`；profile 默认与示例均
+4. 在已有 TOOL／Worker 开关和完整清单满足后，显式设置 `arte.ai-tool-billing.enabled=true`；profile 默认与示例均
    false。开启并不自动登记工具或放宽网络。
 5. 在隔离环境验收不足额、撤权、并发、超时未知费用、崩溃恢复、对账、报价超额阻断和原免费／模型路径后开放。
 

@@ -71,7 +71,7 @@ API、数据与兼容边界，以及 CA01～CA30 验收场景。现状定向前�
 - 并发冲突保留草稿；本地恢复异常提供具体说明和诊断，内部操作键等不进入主提示。
 - 保留账号退出、范围切换、迟到响应隔离和浏览器刷新保护。
 
-**主要位置**：`features/workspace/useWorkspace.ts`、政策页、`features/ainew/aiNavigation.ts` 及各表单回调。
+**主要位置**：`features/workspace/useWorkspace.ts`、政策页、`features/ai/aiNavigation.ts` 及各表单回调。
 
 **验收**：聊天在 A 时浏览或编辑 B、切换租户、取消草稿，聊天仍在 A；只有点击进入 B 才发生切换。保存失败不能继续导航。
 

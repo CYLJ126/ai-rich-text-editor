@@ -70,15 +70,15 @@ MISSING／CONFIGURED／REVOKED、版本和本人维护标记；撤销清除当�
 默认关闭。在 backend/profile/app.properties 设置以下构建开关：
 
 ```properties
-arte.ai-new-model-management.enabled=true
+arte.ai-model-management.enabled=true
 ```
 
 同时需要公共身份、持久化、空间及 AI enabled。部署时通过环境变量／密钥管理系统注入 `ARTE_MODEL_CREDENTIAL_KEY`，值是 Base64
 编码的 16 字节 SM4 密钥，默认 keyId=primary。 本地开发也可在 Git 忽略的 `backend/profile/app.properties` 中设置
-`arte.ai-new-model-management.encryption-keys.primary`，然后重新构建。Maven 会把该值打包进本地制品，运行环境的
+`arte.ai-model-management.encryption-keys.primary`，然后重新构建。Maven 会把该值打包进本地制品，运行环境的
 `ARTE_MODEL_CREDENTIAL_KEY` 优先。显式开启但密钥环无效时启动失败；默认关闭不需要密钥或新表。
 
-可通过外部 Spring 配置设置 `arte.ai-new-model-management.encryption-keys.<id>`、`active-key-id`、`fingerprint-key-id`。
+可通过外部 Spring 配置设置 `arte.ai-model-management.encryption-keys.<id>`、`active-key-id`、`fingerprint-key-id`。
 默认环境映射 ARTE_MODEL_ACTIVE_KEY_ID／ARTE_MODEL_FINGERPRINT_KEY_ID 均为 primary。轮换加密密钥时保留旧解密密钥及原
 fingerprint-key-id，否则旧密文、幂等请求及游标无法正确核对。本批不提供在线批量重加密。
 
@@ -112,7 +112,7 @@ PENDING／RUNNING／STALE。成功只表示本次认证后发现了目标模型�
 
 ## HTTP
 
-全部 POST，前缀 /arte/ai-new/model-draft，默认关闭；沿用 Bearer、严格字段、ResultContext、平台错误和 X-Trace-Id。 写命令携带
+全部 POST，前缀 /arte/ai/model-draft，默认关闭；沿用 Bearer、严格字段、ResultContext、平台错误和 X-Trace-Id。 写命令携带
 Idempotency-Key；结果不明确时按原键及原字段确认，不自动生成竞争请求。
 
 | 端点                    | 请求字段                                                                                                        | data                                    |

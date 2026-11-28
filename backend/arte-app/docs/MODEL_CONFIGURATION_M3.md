@@ -56,7 +56,7 @@ CAS／幂等冲突、授权失败和存储损坏继续按真实错误处理，�
 | `/listBudgetRateOptions` | scope、可选 cursor                                                | 精确 rate、MODEL／TOOL、currency、configured；不先要求启用模型                                                         |
 | `/updateBudgetRules`     | scope、expectedWorkspaceVersion、expectedRuleVersion、rules       | 全量规则集合，规则和必要的已有账户额度调整同事务；不新增成员账户                                                       |
 
-`/arte/ai-new/model-resource/getModelUsagePreparation` 和 `/prepareModelUsage` 保持原精确目标请求，并改为采用上述独立选择和规则；响应增加
+`/arte/ai/model-resource/getModelUsagePreparation` 和 `/prepareModelUsage` 保持原精确目标请求，并改为采用上述独立选择和规则；响应增加
 allowedActions。 聊天公开配置字段继续为 `data.modelOptions`。发布模型本身不创建空间选择、规则或账户。
 
 ## 4. 前端适配与 M4 边界
@@ -113,7 +113,7 @@ JAVA_HOME=$(/usr/libexec/java_home -v 21) mvn -o -pl arte-app -am -Dtest=Workspa
 在 `frontend`：
 
 ```shell
-npm test -- --run --maxWorkers=1 src/services/platform/workspaceAi.test.ts src/services/platform/modelUsage.test.ts src/features/ainew/ModelUsagePreparationPanel.test.tsx src/services/platform/modelPlan.test.ts src/services/platform/defaultAiPolicy.test.ts src/features/ainew/ModelPlanManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ainew/DefaultAiTemplateEditor.test.tsx src/services/platform/model.test.ts src/features/ainew/ModelManager.test.tsx src/services/platform/modelSharing.test.ts src/features/ainew/ModelSharingManager.test.tsx src/pages/AI/Models/index.test.tsx src/pages/AI/Tools/index.test.tsx
+npm test -- --run --maxWorkers=1 src/services/platform/workspaceAi.test.ts src/services/platform/modelUsage.test.ts src/features/ai/ModelUsagePreparationPanel.test.tsx src/services/platform/modelPlan.test.ts src/services/platform/defaultAiPolicy.test.ts src/features/ai/ModelPlanManager.test.tsx src/features/workspace/WorkspaceAiGovernanceEditor.test.tsx src/features/workspace/WorkspaceAiPreparation.test.tsx src/features/ai/DefaultAiTemplateEditor.test.tsx src/services/platform/model.test.ts src/features/ai/ModelManager.test.tsx src/services/platform/modelSharing.test.ts src/features/ai/ModelSharingManager.test.tsx src/pages/AI/Models/index.test.tsx src/pages/AI/Tools/index.test.tsx
 npm test -- --run --maxWorkers=1 src/pages/AI/ChatNew/index.test.tsx
 npm test -- --run --maxWorkers=1 src/pages/AI/ChatNew/workspaceIntegration.test.tsx
 npm run tsc

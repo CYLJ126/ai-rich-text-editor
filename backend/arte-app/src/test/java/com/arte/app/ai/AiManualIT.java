@@ -130,7 +130,7 @@ public class AiManualIT {
      * 不创建会话、轮次、调用、Attempt、事件、Outbox 或结果记录，也不调用模型。
      * block 会订阅初始化操作并等待完成，最后仅打印账户当前版本、held 和 charged。
      *
-     * @param context 已加载物理数据源及新 AI 固定配置的测试容器
+     * @param context 已加载物理数据源及AI 固定配置的测试容器
      */
     private void initializeBudget(AnnotationConfigApplicationContext context) {
         var admin = executionContext(context, Set.of("ai:budget:admin"), "budget-initialize");
@@ -175,7 +175,7 @@ public class AiManualIT {
             initializeBudget(context);
             var properties = context.getBean(AiProperties.class);
             // ConversationService：获取聊天服务类
-            var conversation = context.getBean(ConversationService.class).create("新 AI 手动测试", null, List.of(),
+            var conversation = context.getBean(ConversationService.class).create("AI 手动测试", null, List.of(),
                     executionContext(context, Set.of("ai:conversation"), "conversation-" + UUID.randomUUID())).block(DB_WAIT);
             assertNotNull(conversation);
             // ExecutionContext：准备执行上下文
@@ -187,7 +187,7 @@ public class AiManualIT {
             long inputTokens = Math.min(1024, binding.contextWindowTokens() - outputTokens);
             // ChatMessage：用户消息
             var user = new ChatMessage(UUID.randomUUID().toString(), ChatMessage.Role.USER,
-                    List.of(new ChatMessage.Text("请只回复：新 AI 链路测试成功。")), List.of(), null);
+                    List.of(new ChatMessage.Text("请只回复：AI 链路测试成功。")), List.of(), null);
             // ContextRequest：生成上下文请求
             var selection = new ContextRequest(List.of(user), null, List.of(), List.of(), null,
                     new ContextBudget(binding.contextWindowTokens(), inputTokens, outputTokens, 0));

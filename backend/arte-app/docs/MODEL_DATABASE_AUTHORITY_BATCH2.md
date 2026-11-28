@@ -35,7 +35,7 @@ AI 准备完成、模型目录非空或已有预算。 “我的个人租户政�
 
 示例按钮只修改草稿：允许个人凭据，在现有名单中补充 `chat-completions-sse`、`deepseek`、`api.deepseek.com`，不移除已有内容。
 它不会自动提交、分配预算、授予模型权限或生成模型发布。 目的地填写主机名，不包含 `https://`、端口和路径；空白名单表示禁止。 部署
-`arte.ai-new-generation.allowed-origins` 仍是出口硬上限，页面政策无法扩大它。
+`arte.ai-generation.allowed-origins` 仍是出口硬上限，页面政策无法扩大它。
 
 ## 权限与完整保存
 

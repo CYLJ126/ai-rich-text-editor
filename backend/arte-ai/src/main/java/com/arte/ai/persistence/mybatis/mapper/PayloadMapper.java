@@ -4,7 +4,7 @@ import com.arte.ai.persistence.mybatis.mapper.PersistenceRows.PayloadRow;
 import org.apache.ibatis.annotations.Param;
 
 /**
- * 新 AI 的不可变上下文／结果字节；仅注册到隔离 SqlSessionFactory。
+ * AI 的不可变上下文／结果字节；仅注册到隔离 SqlSessionFactory。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/5 16:22 ✾

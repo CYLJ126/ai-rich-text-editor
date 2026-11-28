@@ -94,7 +94,7 @@ beforeEach(() => {
   });
 });
 
-describe('新 AI 接口封装', () => {
+describe('AI 接口封装', () => {
   it.each([
     [200, 'ARTE Authentication failed\n', 401],
     [401, {success: false, code: 'PLATFORM_UNAUTHENTICATED', desc: '未认证'}, 401],

@@ -65,7 +65,7 @@ import java.time.Duration;
 import java.util.List;
 
 /**
- * 显式开启的新 AI 受理装配；不扫描旧包，不执行 DDL／预算初始化，不启动 Worker 或模型客户端。
+ * AI 受理配置负责提供应用服务，数据库初始化和 Worker 由部署分别配置。
  * 使用宿主装配提供的执行、快照、预算和会话端口。
  *
  * @author CYLJ126 ≧◔◡◔≦

@@ -1,4 +1,4 @@
-# 新 AI 消息提交 HTTP 接口
+# AI 消息提交 HTTP 接口
 
 > 2026-11-08：[会话异常恢复专项 V1.4](../../ARTE%20AI%20会话异常恢复需求及设计.md) ER-1～ER-3 已实现。
 > 合格普通文本 UNKNOWN 已在终态事务释放占用，并可作为最新轮次的重新生成来源，原费用独立保留。
@@ -20,19 +20,19 @@
 模型绑定、能力固定版本、兼容预算及服务器参数限制可通过
 [聊天配置发现接口](CONFIGURATION_HTTP_API.md) 获取；提交时仍重新验证授权、配置和预算。
 
-`NewAiChatController` 沿用会话 Controller 的 POST、`@Valid`、方法级认证声明、`Mono<ResultContext<...>>` 和按请求 Locale 包装的风格。启用条件为 `arte.ai-new.enabled=true`。
+`AiChatController` 沿用会话 Controller 的 POST、`@Valid`、方法级认证声明、`Mono<ResultContext<...>>` 和按请求 Locale 包装的风格。启用条件为 `arte.ai.enabled=true`。
 
 ## 请求
 
 ```http
-POST /ai-new/chat/turnsForChat
+POST /ai/chat/turnsForChat
 Authorization: Bearer <登录 Token>
 Content-Type: application/json
 Idempotency-Key: <本次提交操作的唯一键>
 Accept-Language: zh-CN
 ```
 
-应用部署的 context-path 若为 `/arte`，请求地址为 `/arte/ai-new/chat/turnsForChat`。以下引用对应 `examples/ainew-admission.yml` 的示例定义，须替换为实际授权配置，`conversationId` 使用会话创建接口返回值。
+应用部署的 context-path 若为 `/arte`，请求地址为 `/arte/ai/chat/turnsForChat`。以下引用对应 `examples/ai-admission.yml` 的示例定义，须替换为实际授权配置，`conversationId` 使用会话创建接口返回值。
 
 ```json
 {
@@ -42,7 +42,7 @@ Accept-Language: zh-CN
   },
   "conversationId": "<已创建的会话 ID>",
   "expectedVersion": 0,
-  "text": "请只回复：新 AI 链路测试成功。",
+  "text": "请只回复：AI 链路测试成功。",
   "capability": {"type": "capability", "id": "text-generation", "version": "v1"},
   "binding": {"type": "binding", "id": "default-text", "version": "v1"},
   "budgetRef": "example-budget",
@@ -63,11 +63,11 @@ Accept-Language: zh-CN
 - 服务端分配 USER 消息 ID、ExecutionContext、发布引用及绝对 deadline；仅构造单条 USER 文本，不接收客户端身份、角色、历史内容或模型凭据。
 - `maxInputTokens` 是输入容量上限。输出预留等于 `generationOptions.maxOutputTokens`；二者之和不得超过实际授权绑定的上下文窗口。输入 UTF-8 字节上限和输出 Token 上限仍由现有 Service 校验。当前 `utf8-estimate-v1` 为保守容量估算，不是计费用量。
 - 输入上限、输出上限分别不能超过绑定窗口，合计超出窗口时明确返回 HTTP 400／`205010`（AI_CONTEXT_CAPACITY_EXCEEDED）；
-  合计容量合法但输出超过服务器 `arte.ai-new.limits.max-output-tokens` 时返回 HTTP 400／`205004`
+  合计容量合法但输出超过服务器 `arte.ai.limits.max-output-tokens` 时返回 HTTP 400／`205004`
   （AI_EXECUTION_LIMIT_EXCEEDED）。 本地 profile 的窗口为 65536、输出上限为 4096，可使用输入 32768／输出
   512。不能把输入、输出都填成窗口值；这表示需要两倍容量。 拒绝发生在受理前，不创建 Invocation、Turn、快照或派发消息，不调用模型、不预留预算。
 - `timeoutSeconds` 是整数秒，范围为 1 秒到服务器配置 `maximumTimeout`，不静默截断。相对超时也写入 `ExecutionOptions.requestedTimeout`，同键重放不会因重新分配绝对期限而冲突，也不能延长原调用。
-- 尝试次数由服务端 `arte.ai-new-execution.retry.max-attempts` 固定（默认 3，包含首次），工具步骤和并发固定为
+- 尝试次数由服务端 `arte.ai-execution.retry.max-attempts` 固定（默认 3，包含首次），工具步骤和并发固定为
   0，输出字节上限来自服务端配置；仅已证明未执行的瞬时失败自动重试。
 
 ## 响应及执行
@@ -120,7 +120,7 @@ mvn -o -f backend/pom.xml -pl arte-ai -am \
 ## 重新生成最新一轮
 
 ```http
-POST /ai-new/chat/regenerate
+POST /ai/chat/regenerate
 Idempotency-Key: <本次重新生成的新键>
 Content-Type: application/json
 ```

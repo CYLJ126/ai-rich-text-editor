@@ -1,7 +1,7 @@
 # ARTE AI 会话搜索需求及设计
 
-> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ainew`
-> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。清理台账、后续实施与验收结果统一记录于[旧AI功能清理记录](旧AI功能清理记录.md)。
+> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ai`
+> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。
 
 > 版本：V0.12；日期：2026-10-17。
 > 状态：S1～S4 已实现；S5 本机真实依赖验收与部署／回退交接已完成，指标及限制见第五阶段记录。用户已确认执行 MySQL
@@ -161,8 +161,8 @@ flowchart LR
 - 不新增业务事务内搜索 Outbox、源状态更新或搜索通知，不扩展原聊天受理／结果保存事务。后台自行扫描已提交数据，保存独立的进度、重试和索引同步状态；这些后台状态的原子更新不是业务与
   ES 的联动提交，搜索查询不依赖它们先追平。
 - 当前身份、空间资格、会话归属、未归档资格及可见性仍按业务规则校验。不要将允许索引滞后解释为允许泄漏已撤权／已删除内容；此校验不以等待索引写入完成为前提。
-- 新 AI 模块提供搜索应用服务、DTO、索引 SPI 和扫描／校准 SPI；app 装配 ES client、检查点存储及公共权限适配。不向 core 公共空间
-  API 泄露 ES 类型。会话与消息读取通过 `ainew` 公开服务完成。
+- AI 模块提供搜索应用服务、DTO、索引 SPI 和扫描／校准 SPI；app 装配 ES client、检查点存储及公共权限适配。不向 core 公共空间
+  API 泄露 ES 类型。会话与消息读取通过 `AI` 公开服务完成。
 - 建议组件／服务为 `ConversationSearchService`、`ConversationSearchIndex`、`SearchScanStore`、`useConversationSearch`、
   `ConversationSearchItem`。具体命名编码时按仓库约定。
 - 配置默认关闭，ES 凭据只在服务端；ES、Java client、IK 插件锁定匹配版本并真实测试；不要求为了本方案改用
@@ -170,9 +170,9 @@ flowchart LR
 
 ### 3.1 归档扩展接口与默认实现
 
-S1 已声明并装配新 AI 会话归档内部接口、默认空读及未开放命令实现；读取采用 Mono<Set<String>>
+S1 已声明并装配AI 会话归档内部接口、默认空读及未开放命令实现；读取采用 Mono<Set<String>>
 对齐现有异步持久化边界，真实归档仍未实现。不先增加归档表、ARCHIVED
-枚举、归档索引或可执行菜单，也不开放占位 HTTP 接口。接口归新 AI 模块，app 负责装配；未来真实实现读取 MySQL
+枚举、归档索引或可执行菜单，也不开放占位 HTTP 接口。接口归AI 模块，app 负责装配；未来真实实现读取 MySQL
 权威归档事实，搜索模块不直接依赖其表结构。
 
 | 接口／方法（建议命名）                                  | 输入／结果                                                     | 默认行为                                                                    |
@@ -414,8 +414,8 @@ C。
 
 ## 7. API 与双入口定位
 
-以下接口已在 S3 实现；只有 arte.ai-new.enabled、arte.ai-new-search.enabled 与 query-enabled 同时开启才注册。当前搜索开关默认关闭，未部署；沿用
-`/arte/ai-new` 登录、scope、错误包装和当前读取授权，不增加搜索跨库事务。搜索需要 ai:conversation＋ai:read；关闭及轮次定位需要
+以下接口已在 S3 实现；只有 arte.ai.enabled、arte.ai-search.enabled 与 query-enabled 同时开启才注册。当前搜索开关默认关闭，未部署；沿用
+`/arte/ai` 登录、scope、错误包装和当前读取授权，不增加搜索跨库事务。搜索需要 ai:conversation＋ai:read；关闭及轮次定位需要
 ai:conversation，助手正文仍经既有 ai:read 快照接口读取。
 
 归档相关内部接口见第 3.1 节，随搜索实现预留；本节不发布 archive／unarchive 占位 HTTP。归档入口仍只展示未开放，未来真实归档管理交付后再确定
@@ -598,8 +598,8 @@ public final class NoopConversationArchiveReader implements ConversationArchiveR
 ```
 
 S1
-已交付 [读取接口](backend/arte-ai/src/main/java/com/arte/ainew/spi/conversation/ConversationArchiveReader.java)、[空读实现](backend/arte-ai/src/main/java/com/arte/ainew/application/conversation/NoopConversationArchiveReader.java)
-及[未开放命令](backend/arte-ai/src/main/java/com/arte/ainew/application/conversation/UnsupportedConversationArchiveCommands.java)
+已交付 [读取接口](backend/arte-ai/src/main/java/com/arte/ai/spi/conversation/ConversationArchiveReader.java)、[空读实现](backend/arte-ai/src/main/java/com/arte/ai/application/conversation/NoopConversationArchiveReader.java)
+及[未开放命令](backend/arte-ai/src/main/java/com/arte/ai/application/conversation/UnsupportedConversationArchiveCommands.java)
 ；真实归档资格读取、写入和管理仍后续实现，不注册归档 HTTP。
 
 ### A.2 搜索与关闭接口
@@ -766,11 +766,11 @@ seq_no／primary_term，发送前重新检查领取状态及当前批量归档�
 
 ### C.1 启动初始化
 
-`arte.ai-new-search.initialize-on-startup` 受 AI／搜索两个主开关控制；Java 配置类型缺省 false，部署文件 `app.properties` 和
+`arte.ai-search.initialize-on-startup` 受 AI／搜索两个主开关控制；Java 配置类型缺省 false，部署文件 `app.properties` 和
 `.example` 已默认开启搜索主开关及初始化（允许环境变量覆盖），并指定 `sync.generation=conversation-search-v2-g01`，重建资源后生效。构造
 Bean 不访问依赖，ApplicationReady 后由搜索后台线程执行初始化；扫描在初始化成功后才推进，不依赖各监听器的偶然执行顺序。查询／扫描开关独立，默认仍关闭，可只初始化、暂不回填或开放查询。
 
-首次部署没有索引和别名时，按 [SearchIndexSchema](backend/arte-ai/src/main/java/com/arte/ainew/infrastructure/search/SearchIndexSchema.java)
+首次部署没有索引和别名时，按 [SearchIndexSchema](backend/arte-ai/src/main/java/com/arte/ai/infrastructure/search/SearchIndexSchema.java)
 创建指定物理索引，登记该代际和四条检查点，并原子添加读／写别名；首次绑定不要求先回填至 READY。若开放查询，仅搜索 ES
 已可搜索的数据，不承诺历史完整。JSON 不另存一份，避免与代码蓝图分叉。
 

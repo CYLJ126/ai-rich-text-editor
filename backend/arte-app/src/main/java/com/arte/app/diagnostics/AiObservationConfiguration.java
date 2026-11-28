@@ -13,7 +13,7 @@ import org.springframework.context.annotation.Configuration;
 import reactor.core.scheduler.Scheduler;
 
 /**
- * 新 AI HTTP 请求诊断配置，统一接入请求、数据库和调度器指标。
+ * AI HTTP 请求诊断配置，统一接入请求、数据库和调度器指标。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/14 09:41 ✾

@@ -41,7 +41,7 @@ logging.level.org.springframework.ai.chat.client.advisor=DEBUG
 arte.observability.ai-http.enabled=true
 # 输出阶段耗时 / SQL / 剩余期限和生命周期点：AI_TOOL_STAGE、AI_TOOL_POINT。
 logging.level.com.arte.core.diagnostics.OperationObservation=INFO
-# 输出新 AI 请求汇总：AI_HTTP_METRICS。
+# 输出AI 请求汇总：AI_HTTP_METRICS。
 logging.level.com.arte.app.diagnostics.AiHttpObservationFilter=INFO
 # 关闭基础设施开关不会屏蔽所有阶段日志；停用上述日志需将对应级别调为 WARN 或 OFF。
 # 修改后需重新生成 Maven 资源并重启后端。
@@ -104,9 +104,9 @@ arte.article.collaboration.enabled=false
 arte.article.search.enabled=false
 # AC5 固定文章资料适配。启用前确认空间政策、资料授权和同库事务。
 arte.article.ai-context.enabled=false
-# 安装 AC6 表并启用 ainew 执行和固定文章资料后再开放文章 AI 面板。
+# 安装 AC6 表并启用 AI 执行和固定文章资料后再开放文章 AI 面板。
 arte.article.ai-writing.enabled=false
-# 新版续写、标题建议及续写消息模板共用此开关。已有任务配置表先应用消息模板升级 SQL，启用前迁移准备凭证并升级生成 Worker。
+# 续写、标题建议及续写消息模板共用此开关。已有任务配置表先应用消息模板升级 SQL，启用前迁移准备凭证并升级生成 Worker。
 arte.ai-action.enabled=false
 # AC12 的聊天提案随文章 AI 启用。已有库先执行 arte-article-ac12-chat-proposal-migration.sql。
 arte.article.ai-chat-proposal.enabled=true
@@ -127,7 +127,7 @@ arte.article.attachments.qiniu.domain=
 # ======================== 新版 AI 数据库模式配置 ========================
 # Maven 将本段过滤到 classpath:ai/config/application.properties，由应用的 spring.config.import 导入。
 # 修改部署配置后重新构建运行资源。
-# 1. 启动前在 appDataSource 所用 MySQL 库安装新 AI 执行、控制面和模型表。
+# 1. 启动前在 appDataSource 所用 MySQL 库安装AI 执行、控制面和模型表。
 #    依赖和安装顺序见 ../arte-app/docs/MODEL_CONFIGURATION_M5.md 的「新装和部署边界」。
 #    另执行 arte-ai-model-egress-policy-ddl-mysql.sql 和 arte-ai-model-egress-rbac-dml-mysql.sql。
 # 2. 显式授予平台安全人员 aiSecurity:manageEgress，并分配「环境配置」和「模型配置」菜单。
@@ -137,7 +137,7 @@ arte.article.attachments.qiniu.domain=
 #    空目录可直接发布第一条连接。随后在「模型管理」按审核方案创建、验证和发布实际模型。
 #    出口安装与授权详情见 ../arte-app/docs/PLATFORM_AI_CONTROL.md 的「平台模型出口策略」。
 arte.ai.enabled=true
-# 新库使用 ainew 全量 DDL，已有库先执行 arte-ai-chat-command-migration.sql。
+# 新库使用 AI 全量 DDL，已有库先执行 arte-ai-chat-command-migration.sql。
 arte.ai-chat-command.gate-enabled=true
 arte.ai-chat-command.send-enabled=true
 # 试用、发布和助手会话需要开启

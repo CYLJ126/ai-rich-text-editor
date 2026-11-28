@@ -8,7 +8,7 @@ import java.io.Serial;
 import java.util.Objects;
 
 /**
- * 新 AI 准入业务异常，统一使用 CommonException 中的 resultCode 表达错误身份。
+ * AI 准入业务异常，统一使用 CommonException 中的 resultCode 表达错误身份。
  * getResultCode() 用于内部枚举判断，其 getCode() 用于标准响应数字码；
  * 展示文案来自国际化白名单，不包含请求全文、SQL、凭据或原始异常。
  *
@@ -21,7 +21,7 @@ public final class AdmissionException extends CommonException {
     private static final long serialVersionUID = -3174910369826263500L;
 
     /**
-     * 使用已登记的新 AI 结果码构造异常，拒绝其他模块的结果码。
+     * 使用已登记的AI 结果码构造异常，拒绝其他模块的结果码。
      */
     public AdmissionException(ResultCodeEnum resultCode) {
         super(requireAdmissionResultCode(resultCode));

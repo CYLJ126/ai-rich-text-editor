@@ -64,7 +64,7 @@ public class AiGenerationConfiguration {
      * @param authorization 当前主体的准入授权校验器
      * @param credentials 发送时使用的凭据解析器
      * @param properties 模型、HTTP 工具和 MCP 工具分别持有的 HTTP 资源参数
-     * @param clock 新 AI 层时钟，用于运行期限校验
+     * @param clock AI 层时钟，用于运行期限校验
      * @return 由 Spring 管理生命周期的 HTTP 连接运行时
      */
     @Bean(name = "aiHttpConnectionRuntime", initMethod = "warmupResources", destroyMethod = "close")
@@ -130,7 +130,7 @@ public class AiGenerationConfiguration {
      * @param bindings 模型绑定解析入口
      * @param connections 当前连接定义的解析入口
      * @param routes 固定供应商、协议及运行时组合
-     * @param clock 新 AI 层时钟，用于绝对期限控制
+     * @param clock AI 层时钟，用于绝对期限控制
      * @param continuations 内部续传存储，未装配时组合路径拒绝发送
      * @return 内部单次模型交互网关
      */

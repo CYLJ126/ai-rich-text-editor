@@ -71,11 +71,11 @@ TOOL 快照表，不新增 DDL／回填或 RBAC 操作定义。
 仅在统一升级所有共享库节点／消费者后，为隔离开发验收显式设置：
 
 ```properties
-arte.ai-new-tool-write.enabled=true
-arte.ai-new-tool-approval.enabled=true
+arte.ai-tool-write.enabled=true
+arte.ai-tool-approval.enabled=true
 # 继续使用已有 AI／TOOL／执行、分类调度与 Worker 开关。
 # 以下为本代码“文本计数 v1 + 空间信息更新 v1”的完整受信清单。
-arte.ai-new-execution.scheduling.tool-manifest=80247d79a981503ef33677823d7a0f89983e667850e93ceb36b0a43d31985136
+arte.ai-execution.scheduling.tool-manifest=80247d79a981503ef33677823d7a0f89983e667850e93ceb36b0a43d31985136
 ```
 
 write 开关默认 false，关闭时不登记写工具适配器／来源，原文本工具清单摘要保持

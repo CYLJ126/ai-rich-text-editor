@@ -9,7 +9,7 @@
 BasicWriting 入口、主页、Tiptap 正文和写作状态管理，HTTP 由本地夹具提供。MySQL 验收使用独立临时数据库和真实文章、授权、命令回执、Outbox
 数据表。供应商故障与费用回归使用回环 HTTP 样本。
 
-### 新版文章 AI 侧栏联合放行
+### 文章 AI 侧栏联合放行
 
 R1 按发布清单 V2.14 评审修订 2 执行。AV83～91、助手 AA10／AA11 与工具 AC-41 均待联验。既有 AC8 证据按原版本和运行范围解读。
 
@@ -56,7 +56,7 @@ AC0，当前没有实测质量分数。
 
 ## 部署与回退
 
-1. 在专用验收环境准备平台身份、持久化、工作空间、ACL 和 ainew。新库按 AC0、AC2、AC3、AC4、AC6 顺序安装文章脚本；已有库根据实际
+1. 在专用验收环境准备平台身份、持久化、工作空间、ACL 和 AI。新库按 AC0、AC2、AC3、AC4、AC6 顺序安装文章脚本；已有库根据实际
    Schema 选择对应升级和授权迁移。执行前记录版本及数据库和对象备份。
 2. 先验证文章写作、目录及评论、附件和 SQL 搜索；再按 [AC5](AC5.md) 和 [AC6](AC6.md) 验证模型、预算、工作进程和原键回执。正式启用
    AI 或公开交付前核对当前租户和空间的外发及交付政策。
@@ -73,4 +73,4 @@ AC0，当前没有实测质量分数。
 - JDK 21 下运行 `ResourceAclIntegrationTest`。参数 `platform.acl.test.mysql` 使用专用隔离 MySQL 的 JDBC 地址，库名为
   `/mysql?`，沿用项目测试凭据；夹具创建并清理随机测试库。另用 `article.search.test.es.port` 在隔离 ES 运行
   `ArticleElasticsearchIndexTest`。
-- 前端运行文章组件、文章 AI、ChatNew 工作空间、ainew 恢复和 AI HTTP 契约用例。真实环境按上表登记独立证据。
+- 前端运行文章组件、文章 AI、ChatNew 工作空间、AI 恢复和 AI HTTP 契约用例。真实环境按上表登记独立证据。

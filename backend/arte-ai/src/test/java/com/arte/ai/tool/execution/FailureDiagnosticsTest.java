@@ -92,7 +92,7 @@ public class FailureDiagnosticsTest {
             var handler = new ConversationExceptionHandler();
             var failure = new IllegalStateException("private-model", new java.sql.SQLException("private-sql", "08006", 11));
             assertEquals(500, handler.handle(failure, request, Locale.US).getStatusCode().value());
-            var event = logs.find("New AI HTTP failure");
+            var event = logs.find("AI HTTP failure");
             assertEquals(Level.ERROR, event.getLevel());
             assertNotNull(event.getThrown());
             assertTrue(rendered(event).contains("java.sql.SQLException"));
@@ -100,7 +100,7 @@ public class FailureDiagnosticsTest {
             assertTrue(rendered(event).contains("FailureDiagnosticsTest.java"));
             assertFalse(rendered(event).contains("private-"));
             assertEquals(400, handler.handle(new IllegalArgumentException("private-invalid"), request, Locale.US).getStatusCode().value());
-            assertNull(logs.find("New AI HTTP rejected").getThrown());
+            assertNull(logs.find("AI HTTP rejected").getThrown());
         }
     }
 

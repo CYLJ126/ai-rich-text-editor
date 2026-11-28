@@ -84,10 +84,10 @@ Token 费用由模型承担。 S5-02 收费基础保留，但本批不允许仅�
 ## 5. 配置与部署
 
 ```properties
-arte.ai-new-tool-mcp.enabled=false
-arte.ai-new-tool-mcp.version=v1
-arte.ai-new-tool-mcp.endpoint=
-arte.ai-new-tool-mcp.allowed-origins=
+arte.ai-tool-mcp.enabled=false
+arte.ai-tool-mcp.version=v1
+arte.ai-tool-mcp.endpoint=
+arte.ai-tool-mcp.allowed-origins=
 ```
 
 仅运维设置固定完整 endpoint（如 `https://mcp.example.com/mcp`）和精确 origin（如 `https://mcp.example.com`
@@ -118,7 +118,7 @@ mvn -f backend/pom.xml -pl arte-app -am \
 ```
 
 该类特意不使用默认 `*Test` 命名，普通测试集不会自动执行；IDE 也可以直接运行该测试方法。 它读取 Maven 过滤后的
-`ainew/config/application.properties`，结合 JVM 系统属性和环境变量，按当前开关创建静态定义； 复用正式 `staticToolRegistry`
+`ai/config/application.properties`，结合 JVM 系统属性和环境变量，按当前开关创建静态定义； 复用正式 `staticToolRegistry`
 、HTTP／MCP 适配器工厂和 `StaticToolDiscovery` 校验及摘要算法。 当前 MCP 开启时同时包含 health 与
 Bing，关闭的来源不参与。新增装配来源时同步维护测试内的 `metadataRegistry`。
 

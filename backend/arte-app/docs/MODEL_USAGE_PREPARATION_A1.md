@@ -31,8 +31,8 @@
 
 | 路径                                              | 请求                         | data                           |
 |---------------------------------------------------|------------------------------|--------------------------------|
-| `/ai-new/model-resource/getModelUsagePreparation` | `scope, resourceId, binding` | 当前 `ModelUsagePreparation`   |
-| `/ai-new/model-resource/prepareModelUsage`        | 同上；必需 `Idempotency-Key` | 成功命令回执，value 为准备结果 |
+| `/ai/model-resource/getModelUsagePreparation` | `scope, resourceId, binding` | 当前 `ModelUsagePreparation`   |
+| `/ai/model-resource/prepareModelUsage`        | 同上；必需 `Idempotency-Key` | 成功命令回执，value 为准备结果 |
 
 `scope` 是实际执行空间；`binding` 必须为精确绑定，不解析 latest。请求不含预算金额及主体。接口既支持已发布个人／租户模型，也支持已经显式切入公共
 ACL 的数据库旧模型；不自动迁移旧目录。

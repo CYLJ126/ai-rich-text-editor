@@ -1,7 +1,7 @@
 # ARTE AI 模型配置需求及设计
 
-> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ainew`
-> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。清理台账、后续实施与验收结果统一记录于[旧AI功能清理记录](旧AI功能清理记录.md)。
+> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ai`
+> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。
 
 版本：V1.6。日期：2026-11-03。
 
@@ -351,7 +351,7 @@ Arte 预检和结算使用审核方案的固定每百万 Token 费率。百炼�
 
 SQL 计数取该发送 trace 上记录的查询和数据修改语句，包含 HTTP 鉴权，省略事务协议及无该 trace 的后台工作。计时为串行本机小样本，p95 取最近秩。候选的 Worker 派发预检中位数可细分为授权前 18.5 ms、读取快照 1 ms、能力和绑定校验 26 ms、来源复核 1 ms、后续费率及许可准备 27.5 ms。该样本的改进集中在发送 HTTP，预检 HTTP 和 Worker 到请求写出的整体耗时波动。原始近 30 秒慢样本来自另一环境，隔离复测未重现该量级。
 
-实施先在旧版公共发送回归中复现预检与首次发送共组装 3 次，候选通过同一断言并降为 2 次。单独验证同一模型控制器的校验加绑定解析仅调用一次模型资格读取。受理后的同键读取、并发发送占用、报价改变拒绝、来源撤权、发送前出口校验及原子预算事务继续回归。受控两轮各 20 条全部成功并结算。定向后端回归通过 119 项，其中隔离 MySQL 9 项，另有 2 项按原条件跳过。首次 MySQL 扩展回归遇到连接往返抖动和时间顺序问题，稳定后用第二个空库复跑相同 9 项全部通过。本次未使用远程千问凭据或新增数据库迁移。
+实施先在公共发送回归中复现预检与首次发送共组装 3 次，候选通过同一断言并降为 2 次。单独验证同一模型控制器的校验加绑定解析仅调用一次模型资格读取。受理后的同键读取、并发发送占用、报价改变拒绝、来源撤权、发送前出口校验及原子预算事务继续回归。受控两轮各 20 条全部成功并结算。定向后端回归通过 119 项，其中隔离 MySQL 9 项，另有 2 项按原条件跳过。首次 MySQL 扩展回归遇到连接往返抖动和时间顺序问题，稳定后用第二个空库复跑相同 9 项全部通过。本次未使用远程千问凭据或新增数据库迁移。
 
 ### 6.5 Spring AI 的采用条件
 
@@ -396,22 +396,22 @@ Catalog，保留专用受权服务与类型约束，不借模型模板 API 重�
 
 | 前缀／端点                                                            | 目标请求／响应与实施决定                                                                                                                                                                                        |
 |-----------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `/arte/ai-new/model-resource/getModelCreationOptions`                 | `{scope}`；只读返回当前可创建的 PERSONAL／TENANT，复用正式创建门控，无资源／回执／预算写入。前端只展示当前允许项；创建提交仍重查，不把展示快照当授权。                                                          |
-| `/arte/ai-new/model-resource/createModelResource`                     | `{scope,name,modelKind}`；modelKind 必填 PERSONAL／TENANT，服务端调用对应创建门控；回执返回资源、managementScope、真实归属及允许动作。原 model-sharing/createTenantModel 移入该命令，不保留第二个 UI 创建入口。 |
-| `/arte/ai-new/model-draft/listModelResources`                         | 管理 scope、cursor；返回资源卡与可执行动作，资源归属／凭据来源不由前端推断；保持授权过滤后的有界翻页。                                                                                                          |
+| `/arte/ai/model-resource/getModelCreationOptions`                 | `{scope}`；只读返回当前可创建的 PERSONAL／TENANT，复用正式创建门控，无资源／回执／预算写入。前端只展示当前允许项；创建提交仍重查，不把展示快照当授权。                                                          |
+| `/arte/ai/model-resource/createModelResource`                     | `{scope,name,modelKind}`；modelKind 必填 PERSONAL／TENANT，服务端调用对应创建门控；回执返回资源、managementScope、真实归属及允许动作。原 model-sharing/createTenantModel 移入该命令，不保留第二个 UI 创建入口。 |
+| `/arte/ai/model-draft/listModelResources`                         | 管理 scope、cursor；返回资源卡与可执行动作，资源归属／凭据来源不由前端推断；保持授权过滤后的有界翻页。                                                                                                          |
 | getModelResource／listModelResourceVersions／disableModelResource     | 沿用资源／固定发布查询和资源 CAS 停用；发布投影增加 planRef、credentialKind，不输出 endpoint、SecretRef 或凭据责任证据。                                                                                        |
-| `/arte/ai-new/model-draft/listReviewedModelPlans`（新增）             | 管理 scope、resourceId、cursor；按当前模型政策、可选连接及实现支持过滤审核方案；与运行时模型发现不同，不要求本人已有预算。                                                                                      |
-| `/arte/ai-new/model-draft/saveModelDraft`                             | scope、resourceId、expectedVersion（草稿）、name、settings:{planRef,contextWindowTokens,maxOutputTokens}；不再接受任意连接／远端模型／费率覆盖方案。                                                            |
+| `/arte/ai/model-draft/listReviewedModelPlans`（新增）             | 管理 scope、resourceId、cursor；按当前模型政策、可选连接及实现支持过滤审核方案；与运行时模型发现不同，不要求本人已有预算。                                                                                      |
+| `/arte/ai/model-draft/saveModelDraft`                             | scope、resourceId、expectedVersion（草稿）、name、settings:{planRef,contextWindowTokens,maxOutputTokens}；不再接受任意连接／远端模型／费率覆盖方案。                                                            |
 | replaceModelCredential／revokeModelCredential                         | 保留当前命令职责和精确 credentialVersion；kind 由资源预设校验，租户用途不随替换继承到新代次。token 只在替换请求中传输。                                                                                         |
 | validateModelDraft／getModelValidation                                | 保留原验证 ID 及查询恢复；验证绑定管理 scope、draftVersion、credentialVersion、方案及连接摘要。                                                                                                                 |
-| `/arte/ai-new/model-resource/publishModel`（新增通用名）              | scope、resourceId、expectedVersion（资源）、draftVersion、credentialVersion、validationId、planRef、catalogRevision；不接收发布快照或额度。返回资源版本回执。                                                   |
-| `/arte/ai-new/model-resource/getModelPublicationStatus`（新增通用名） | 管理 scope、resourceId、binding；只核验发布依赖与资源状态，当前执行条件通过下面 usage 状态查询，不把管理空间预算当租户目标预算。                                                                                |
+| `/arte/ai/model-resource/publishModel`（新增通用名）              | scope、resourceId、expectedVersion（资源）、draftVersion、credentialVersion、validationId、planRef、catalogRevision；不接收发布快照或额度。返回资源版本回执。                                                   |
+| `/arte/ai/model-resource/getModelPublicationStatus`（新增通用名） | 管理 scope、resourceId、binding；只核验发布依赖与资源状态，当前执行条件通过下面 usage 状态查询，不把管理空间预算当租户目标预算。                                                                                |
 
 旧 listPersonalModelPublicationOptions／publishPersonalModel／getPersonalModelPublicationStatus 由以上中性契约替代，新前端／测试／脚本全部改接，旧
 HTTP 不双写或回退。associateModelResourceVersion 和旧 DATABASE ACL 切换清单不是新建链路入口；新部署不开放其 DATABASE
 采用能力，FIXED 如需保留仅在对应装配可用。
 
-授权端点继续使用 `/arte/resource/access` 及 `/arte/ai-new/model-sharing` 的
+授权端点继续使用 `/arte/resource/access` 及 `/arte/ai/model-sharing` 的
 getModelSharing、updateModelUseScopes、updateModelCredentialConsumers、listTenantModelMembers；移除创建职责不合并各命令版本。界面中的成员目录仍受分页和目录资格约束。
 
 ### 7.4 空间使用、预算与聊天
@@ -428,8 +428,8 @@ scope、权限或命令事务。平台默认模板端点仍属平台配置。
 | `/arte/workspace/ai/getBudgetRules`（新增）                  | scope；返回规则、ruleVersion、受权额度上限和允许动作；不返回任何其他主体账户。                                                                                                                           |
 | `/arte/workspace/ai/listBudgetRateOptions`（新增）           | scope、cursor；安全列出可批准的当前受信模型／工具费率及引用摘要；保留已有规则的可识别投影，不要求先启用其模型。                                                                                          |
 | `/arte/workspace/ai/updateBudgetRules`（新增）               | scope、expectedWorkspaceVersion、expectedRuleVersion、rules 完整集合；可无模型，检查额度上限、币种和精确费率。规则、授权 epoch、既有账户必要限额调整、审计／Outbox／回执同事务；不为全体成员创建新账户。 |
-| `/arte/ai-new/model-resource/getModelUsagePreparation`       | 保留 scope（执行）、resourceId、binding；扩展结构化 blockers 与允许动作，核验空间启用及当前规则。READY 要有兼容预算；查询不访问供应商或写账户。                                                          |
-| `/arte/ai-new/model-resource/prepareModelUsage`              | 保留原请求及原键；只按已有启用及批准规则准备当前用户的所选精确费率账户，不兼做空间治理。                                                                                                                 |
+| `/arte/ai/model-resource/getModelUsagePreparation`       | 保留 scope（执行）、resourceId、binding；扩展结构化 blockers 与允许动作，核验空间启用及当前规则。READY 要有兼容预算；查询不访问供应商或写账户。                                                          |
+| `/arte/ai/model-resource/prepareModelUsage`              | 保留原请求及原键；只按已有启用及批准规则准备当前用户的所选精确费率账户，不兼做空间治理。                                                                                                                 |
 | 现有 discoverChatOptions／普通聊天／Tool Chat                | discover 返回 `data.modelOptions`；增加明确归属、凭据来源、安全资源版本标签。发送仍提交精确引用和 budgetRef；服务端证明其对应已启用实际资源，不信前端标签。                                              |
 
 usage 状态 `READY/PREPARABLE/BLOCKED` 保留；blockers 使用有界安全代码（至少含
@@ -474,7 +474,7 @@ schema，依赖顺序为公共身份／空间／ACL → 审核和模型表／规
 
 Java 新改逻辑使用具体类型、if／for 加花括号和简明中文 Javadoc；保持控制面接口与 app 持久化适配边界。
 
-## 9. 路由、旧入口和文档
+## 9. 路由和文档
 
 模型主路径仍为 /Environment/Models，/AI/Models 同页，Tab key 为 connections／plans／models，默认 models。空间 AI 的唯一完整编辑路径为
 `/Environment/Workspaces?tab=ai&tenantId=<tenant>&workspaceId=<workspace>`。复用既有菜单及业务动作，不因入口迁移新增 RBAC

@@ -64,17 +64,17 @@ API Key、SecretRef。个人密钥仍在模型草稿页单独提供，并用环�
 
 ## 策略与配置来源
 
-发布连接必须满足部署 `arte.ai-new-generation.allowed-origins`。页面显示实际允许的 origin，不通过 UI 任意扩大部署出口权限。
+发布连接必须满足部署 `arte.ai-generation.allowed-origins`。页面显示实际允许的 origin，不通过 UI 任意扩大部署出口权限。
 HTTP (S) 地址不能包含 userinfo、查询参数或片段；原 DNS／地址检查、禁止重定向等规则继续生效。 本批未将部署出口硬上限迁移为租户政策，也没有放宽它。
 
 审核连接出现在模型草稿的模板下拉框，还要求租户和空间同时允许个人凭据、协议、供应商、目的地主机。 空白名单继续拒绝。两级政策仍通过既有治理
 HTTP 配置；第二批已增加[租户与空间政策页面](MODEL_DATABASE_AUTHORITY_BATCH2.md)。第一批交付边界仍按上述记录保留。
 
 默认 `application-ai.yml` 导入的运行配置文件已移除六类模型业务属性：
-`arte.ai-new.connections/bindings/capabilities/rates/grants/budgets`。 DATABASE 可删除 app.properties
+`arte.ai.connections/bindings/capabilities/rates/grants/budgets`。 DATABASE 可删除 app.properties
 中这些旧键；即使构建参数仍存在，也不会被默认运行资源导入。
 `app.properties.example` 已移除对应业务定义，仅保留部署设置。 若旧 `arte.platform.identity.bindings[*].subject-id` 引用了
-`${arte.ai-new.grants[*].subject-id}`，删除旧键前须把原来的同一稳定 subjectId
+`${arte.ai.grants[*].subject-id}`，删除旧键前须把原来的同一稳定 subjectId
 显式保留在身份映射中；不能重新生成主体或把模型迁移当作身份迁移。新版示例已去除此交叉占位符。
 
 旧 FIXED 部署需显式启用 `ai-fixed` Spring profile，并使用 `fixed-models.properties.example` 的示例参数。 该 profile 单独导入

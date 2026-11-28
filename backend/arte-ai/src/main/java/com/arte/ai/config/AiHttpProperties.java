@@ -3,7 +3,7 @@ package com.arte.ai.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * 新 AI 共用 HTTP 资源参数的部署配置入口；三个参数组独立取值，连接池及出口授权仍分别装配。
+ * AI 共用 HTTP 资源参数的部署配置入口；三个参数组独立取值，连接池及出口授权仍分别装配。
  * <p>
  * 本类只绑定本机传输资源，不开启模型或工具功能，不创建连接，也不从数据库读取业务配置。
  *

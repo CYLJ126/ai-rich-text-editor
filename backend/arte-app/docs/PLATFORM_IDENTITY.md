@@ -42,7 +42,7 @@ subjectId，不建立第二套用户账户。subjectId 不随改名改变；reti
 ## 账号 ID 与 64 位兼容
 
 账号 ID 在 UserPo／UserDto、UserOnlineInfo、UserParam、UserMapper、账号读取、身份绑定和切换上限中统一使用 Long／long，数据库使用有符号
-BIGINT。公共 subjectId 及 external_user_id 保持原字符串值；没有重新生成或迁移既有主体。ainew 旧上下文兼容作用域按 Long
+BIGINT。公共 subjectId 及 external_user_id 保持原字符串值；没有重新生成或迁移既有主体。AI 旧上下文兼容作用域按 Long
 解析数值账号 ID，UUID 主体仍不作为旧数值账号使用。
 
 app 的 BaseQueryParam 抽出不含主键的分页／查询公共字段；BaseParam 继续声明 Integer id，供角色、菜单、文章等原有资源使用，UserParam
@@ -67,7 +67,7 @@ RBAC 关系。仓库中未发现指向账号表的外键；部署前以实际库
 1. 在 app 库执行 `scripts/arte-platform-identity-ddl-mysql.sql`。SQL 尚未对实际数据库执行。所有新的 UTC 时间读写需统一
    JDBC／连接会话时区为 UTC；external_created_at 保持既有账户时间值不重新解释。
 2. 在切换期间暂停注册或采用受控切换，记录旧账户 `MAX(id)` 作为 legacy-user-id-ceiling；旧账户主键不可复用。这个值不是当前请求动态计算的最大值。
-3. 核对已有 ainew 用户的原 subjectId 与实际 arte_rbac_user.id，一账户多主体、主体被不同账户声明或其他历史歧义均拒绝自动迁移。bindings
+3. 核对已有 AI 用户的原 subjectId 与实际 arte_rbac_user.id，一账户多主体、主体被不同账户声明或其他历史歧义均拒绝自动迁移。bindings
    是经核对的部署输入，不是按用户名猜测的自动关联。没有 AI 历史的既有账户也先明确核对，再配置一个新生成的 UUID。
 4. 配置示例中的用户主键和主体只是格式示例，替换为已核对值；默认空间不能替换原 AI scope，预算和历史所有者也不能顺带迁移。
 
@@ -90,17 +90,17 @@ arte:
 的事务，拒绝在其中偷偷另开物理事务提交映射。后续 PublicTransactionRunner 与公共 Store 必须使用同一物理
 DataSource；不能把路由库与物理库两个事务描述为原子提交。
 
-## ainew 兼容范围
+## AI 兼容范围
 
-公共身份和 ainew 均启用，且应用没有提供其他 ExecutionAuthorizationResolver 时，app 装配
+公共身份和 AI 均启用，且应用没有提供其他 ExecutionAuthorizationResolver 时，app 装配
 `RbacFixedExecutionAuthorizationResolver`。它复用原 FIXED 授权的 tenantId、workspaceId、scopes、grantRef，额外核验当前账户有效及原
-subjectId 与公共主体一致；阻塞身份访问在专用 newAiPersistenceScheduler 上执行。身份关闭时继续使用原 AI
+subjectId 与公共主体一致；阻塞身份访问在专用 aiPersistenceScheduler 上执行。身份关闭时继续使用原 AI
 默认解析器；自定义解析器由实现者承担同等身份一致性检查。
 
 本批没有把固定 grants 转成公共空间成员，也没有开放动态授权。资源发现／管理／准入、撤权门控及后台收尾仍需后续批次接入。仅开身份开关不能宣称完整
 AI 公共权限迁移完成。账号名称变更后，固定 grant 的受信名称配置仍需由管理者核对更新，原稳定主体与范围不变。
 
-沿用旧认证入口的返回格式；公共 HTTP 的完整错误码与状态适配留在 HTTP 批次。此次同时修正 ainew 运行配置中的
+沿用旧认证入口的返回格式；公共 HTTP 的完整错误码与状态适配留在 HTTP 批次。此次同时修正 AI 运行配置中的
 snapshot-retention 字段名，构建占位符沿用旧 workspaceSnapshot-retention 变量以兼容已有 profile。
 
 ## 验证

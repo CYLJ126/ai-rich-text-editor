@@ -2,19 +2,19 @@
 
 第二批的执行主体对齐与公共归属键提取见 [身份与归属迁移](EXECUTION_IDENTITY_MIGRATION.md)，下文保留第一批及其后续修复的历史验收范围。
 
-2026-10-28：将已经稳定的中立值对象及基础工具从 `ainew` 提取至 `arte-core`。 本批只调整代码归属，不改变 HTTP 字段、内部 JSON
+2026-10-28：将已经稳定的中立值对象及基础工具从 `AI` 提取至 `arte-core`。 本批只调整代码归属，不改变 HTTP 字段、内部 JSON
 类型别名、快照版本、幂等摘要、存储键或容量校验规则。
 
 ## 类型与职责
 
 | 原类型                                              | 当前归属                                                    | 说明                                                                         |
 |-----------------------------------------------------|-------------------------------------------------------------|------------------------------------------------------------------------------|
-| `ainew.common.reference.DefinitionRef`              | `core.pojo.reference.DefinitionRef`                         | 固定版本定义引用                                                             |
-| `ainew.common.reference.ArtifactRef`                | `core.pojo.reference.ArtifactRef`                           | 本系统产物引用                                                               |
-| `ainew.common.reference.ResourceRef`                | `core.pojo.reference.ResourceVersionRef`                    | 资源内容的版本／草稿引用；与 `core.pojo.access.ResourceRef` 的授权定位键分开 |
-| `ainew.common.value.StructuredValue`                | `core.pojo.value.StructuredValue`                           | 不可变、有界的 JSON 值树；容量常量属于值树自身                               |
-| `ainew.common.validation.ContractChecks` 的基础方法 | `core.utils.validation.ContractChecks`                      | 通用结构校验；AI 原入口委托 core，保留所有原方法和常量                       |
-| `ainew.serialization.CanonicalJson` 的通用算法      | `core.serialize.CanonicalJson`、`core.utils.ContentDigests` | v1 JSON 规范化、UTF-8 SHA-256、长度前缀组合键；AI 原入口委托 core            |
+| `ai.common.reference.DefinitionRef`              | `core.pojo.reference.DefinitionRef`                         | 固定版本定义引用                                                             |
+| `ai.common.reference.ArtifactRef`                | `core.pojo.reference.ArtifactRef`                           | 本系统产物引用                                                               |
+| `ai.common.reference.ResourceRef`                | `core.pojo.reference.ResourceVersionRef`                    | 资源内容的版本／草稿引用；与 `core.pojo.access.ResourceRef` 的授权定位键分开 |
+| `ai.common.value.StructuredValue`                | `core.pojo.value.StructuredValue`                           | 不可变、有界的 JSON 值树；容量常量属于值树自身                               |
+| `ai.common.validation.ContractChecks` 的基础方法 | `core.utils.validation.ContractChecks`                      | 通用结构校验；AI 原入口委托 core，保留所有原方法和常量                       |
+| `ai.serialization.CanonicalJson` 的通用算法      | `core.serialize.CanonicalJson`、`core.utils.ContentDigests` | v1 JSON 规范化、UTF-8 SHA-256、长度前缀组合键；AI 原入口委托 core            |
 
 表中包名均以 `com.arte.` 为前缀。四个值类型采用新的 Java 包名；仓库内 AI／app 主代码和测试调用方同步更新。
 不保留另一套同名旧值类型，以免两个类型在快照登记和公开端口中混用。

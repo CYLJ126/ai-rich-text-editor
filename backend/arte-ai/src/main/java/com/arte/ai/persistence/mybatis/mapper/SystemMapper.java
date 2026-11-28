@@ -5,7 +5,7 @@ import org.apache.ibatis.annotations.Param;
 import java.sql.Timestamp;
 
 /**
- * 仅供独立的新 AI SqlSessionFactory 使用；SQL 定义在同名 XML 中。
+ * 仅供独立的AI SqlSessionFactory 使用；SQL 定义在同名 XML 中。
  * TODO 后续需评估性能，是否需要优化。
  *
  * @author CYLJ126 ≧◔◡◔≦

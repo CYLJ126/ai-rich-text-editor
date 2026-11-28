@@ -84,7 +84,7 @@ SecretRef 或跨模型密钥池。
 
 ## HTTP、事务和恢复
 
-新增 POST 前缀 /arte/ai-new/model-sharing，沿用认证会话、严格请求字段、ResultContext、平台错误及服务端追踪标识：
+新增 POST 前缀 /arte/ai/model-sharing，沿用认证会话、严格请求字段、ResultContext、平台错误及服务端追踪标识：
 
 | 端点                           | 请求                                                                       | data                                     |
 |--------------------------------|----------------------------------------------------------------------------|------------------------------------------|
@@ -127,13 +127,13 @@ ExecutionOwner、固定发布、当前用途和兼容预算，随后才解密。
 3. 升级全部 API／Worker 节点并排空旧二进制，再显式配置：
 
 ```properties
-arte.ai-new-model-management.enabled=true
-arte.ai-new-model-publication.enabled=true
-arte.ai-new-model-sharing.enabled=true
+arte.ai-model-management.enabled=true
+arte.ai-model-publication.enabled=true
+arte.ai-model-sharing.enabled=true
 ```
 
 本地可将共享开关写入 backend/profile/app.properties，重新构建后由原过滤资源导入； 也可在 IDEA Run Configuration 使用
-ARTE_AI_NEW_MODEL_SHARING_ENABLED=true。原加密主密钥配置不变。
+ARTE_AI_MODEL_SHARING_ENABLED=true。原加密主密钥配置不变。
 
 默认共享开关为 false；关闭时旧空间／个人模型不读取新表。显式开启但缺表拒绝启动。 已有租户模型策略时关闭共享门控同样拒绝启动，不能静默恢复旧资格来源。
 旧个人发布的启动安全检查继续要求完整 PUBLIC ACL 和个人／租户凭据解析器。

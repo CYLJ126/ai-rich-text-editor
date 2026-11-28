@@ -1,11 +1,11 @@
-# 新 AI 准入错误码
+# AI 准入错误码
 
 AdmissionException 继承 CommonException，错误身份仅由父类 resultCode 表达，兼容全局业务异常处理和 ResultContext.exception 转换。
 
 - getResultCode()：统一的 ResultCodeEnum，用于内部枚举比较；标准响应的 code 字段使用其 getCode() 六位数字值。
 - getMessage()：按读取线程当前语言解析安全文案，默认、简体中文、繁体中文和英文资源均已登记。
 
-构造器只接受新 AI 的 ResultCodeEnum，调用方获得编译期检查，不再保存单独的字符串原因码：
+构造器只接受AI 的 ResultCodeEnum，调用方获得编译期检查，不再保存单独的字符串原因码：
 
 ```java
 throw new AdmissionException(ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT);

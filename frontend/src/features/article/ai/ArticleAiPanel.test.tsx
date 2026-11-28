@@ -358,7 +358,7 @@ it('侧栏写作提交后持续禁用按钮，直到结果可读再允许提交'
   await waitFor(() => expect(onAdopt).toHaveBeenCalledWith(expect.objectContaining({revisionNo: 3}), base, true));
 });
 
-it('预览段落后才提交新版续写，格式失败需要手动提取，并且采纳和撤销原地同步', async () => {
+it('预览段落后才提交续写，格式失败需要手动提取，并且采纳和撤销原地同步', async () => {
   const action = {
     selection: 'PERSONAL', definitionRef: {type: 'action', id: 'continue', version: '2'},
     ref: {presetId: 'personal', presetRevision: '3'}

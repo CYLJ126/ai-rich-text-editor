@@ -1,7 +1,7 @@
 # ARTE AI 会话列表需求及设计
 
-> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ainew`
-> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。清理台账、后续实施与验收结果统一记录于[旧AI功能清理记录](旧AI功能清理记录.md)。
+> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ai`
+> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。
 
 > 版本：V1.22；更新日期：2026-11-06。
 > 状态：三阶段编码及布局／真实目录操作验证已完成；真实HTTP和MySQL分层基线已记录。供应商回复超时，完整模型链路及生产容量验收仍未通过／未完成；置顶橙色／普通绿色
@@ -67,11 +67,11 @@ ES 主存储。
 | 当前能力         | 证据与限制                                                                                           | 本批影响                                                                                           |
 |------------------|------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
 | 新页布局         | ChatNew 已有 Splitter，左约 260px、右约 320px，读取浏览器布局偏好，窄屏用 Drawer                     | 改为默认展开的三栏，宽度与收起状态不再由旧偏好覆盖初始要求；去除本批侧栏抽屉；窄屏自动收起右侧边栏 |
-| 共享布局         | ChatNew 的受控水平 Splitter、onResize／onCollapse、折叠前宽度引用及右侧辅助栏                        | 复用 ainew 组件、状态及公开服务                                                                    |
+| 共享布局         | ChatNew 的受控水平 Splitter、onResize／onCollapse、折叠前宽度引用及右侧辅助栏                        | 复用 AI 组件、状态及公开服务                                                                    |
 | DynamicIcon      | 项目实际组件为 `MyDynamicIcon`，由 `components/DynamicIcon` 导出；支持 iconName、size、color、withBg | 可别名为 DynamicIcon 使用，不新造一套图标组件                                                      |
 | 公共工作空间     | WorkspacePicker 目前把目录／设置包在 Drawer；底层共享 hook、scope 与切换保护已有                     | 复用底层逻辑，拆分紧凑选择入口与右侧 Tab 内容，不能把 Drawer 原样嵌入 Tab                          |
 | 创建／详情／历史 | 新 HTTP 已交付，创建有幂等与恢复机制                                                                 | 复用，创建标题固定为本次日期名                                                                     |
-| 普通列表         | useConversations.loadPage 当前替换记录，每页 20 条                                                   | 增加追加模式，兼容联调页原分页                                                                     |
+| 普通列表 | 目录使用游标分页 | 续页追加结果，去重后维护窗口上限 |
 | 搜索             | 只有当前页标题 includes 筛选，无全量查询                                                             | 新搜索框只样式，不复用本页筛选冒充正文搜索                                                         |
 | 会话信息         | ConversationResponse 有 ID、标题、版本、状态和时间                                                   | 无摘要、轮数、置顶、人工命名标志及自动命名状态字段                                                 |
 | 名称写入         | 无对应新重命名 HTTP 或首轮自动命名能力                                                               | 补人工及自动命名闭环与竞争保护                                                                     |
@@ -101,7 +101,7 @@ ES 主存储。
 100／80px，也不使用 540／460px 最小高度撑出整页滚动；各栏内容在自身区域内滚动。
 
 使用水平 Splitter 及三个 Panel，沿用[聊天页](frontend/src/pages/AI/ChatNew/index.tsx)的受控尺寸、onResize／onCollapse
-与展开机制，状态和数据由 ainew 组件及公开服务提供。宽度基准 W 为 Splitter
+与展开机制，状态和数据由 AI 组件及公开服务提供。宽度基准 W 为 Splitter
 实际可用容器宽度，而非物理屏幕或含全局导航栏的浏览器总宽度；计算时扣除分割条等占用。下表优先决定初次可见区域，第
 3.5 节“右栏默认展开”仅适用于空间足够的并排模式。
 
@@ -202,7 +202,7 @@ AI 执行授权。
 下拉菜单在可访问空间目录之后依次提供“管理工作空间”“连接已有 AI 工作空间”“平台 AI
 配置”。后两项从页面顶部移入，分别打开原连接弹窗和平台配置界面，保留原授权与保存保护；尚无当前空间或空间准备未完成时，在准备区域提供同一菜单，避免连接入口不可达。
 
-移除页面顶部独立的“AI 聊天（新版）／管理工作空间”栏，正常状态直接展示三栏；管理入口由工作空间下拉承担，必要的权限及未确认操作提示仍正常显示。
+聊天页面在正常状态直接展示三栏。管理入口由工作空间下拉承担，必要的权限及未确认操作提示仍正常显示。
 
 切换前处理配置、消息、名称编辑及未确认操作，通过保护后取消旧查询并重置置顶／普通列表分页；迟到成功和失败均不能覆盖目标。切换不取消后端执行，不转移原预算或操作快照。
 
@@ -437,9 +437,9 @@ overflow 裁切，滚动跟随锚点或关闭。临时示例不调用真实置�
 
 ### 6.1 现有接口与组件边界
 
-已有 `/arte/ai-new/conversation/createConversation`、`listConversations`、`getConversation`、`queryTurnsOfConversation`
+已有 `/arte/ai/conversation/createConversation`、`listConversations`、`getConversation`、`queryTurnsOfConversation`
 ；公共空间 `/arte/workspace/*`。当前 DTO 与调用结构见[会话接口](backend/arte-ai/CONVERSATION_HTTP_API.md)
-及[前端类型](frontend/src/services/arte-ai/types.ts)。会话视图和 Splitter／右栏组织复用 `ainew` 前端组件及公开服务。
+及[前端类型](frontend/src/services/arte-ai/types.ts)。会话视图和 Splitter／右栏组织复用 `AI` 前端组件及公开服务。
 
 ### 6.2 会话、轻量列表字段与服务端维护（前后端已编码，待实际部署／联调）
 
@@ -454,7 +454,7 @@ overflow 裁切，滚动跟随锚点或关闭。临时示例不调用真实置�
 | 自动标题关联／完成事实     | autoTitleTurnId、autoTitleApplied 或等效值 | 首条受理消息的幂等处理，不另建复杂任务状态机                              |
 | 摘要与用户消息数           | previewText、userMessageCount              | 第 4.3 节口径，持久化投影批量读取                                         |
 | 最后消息生成时间／排序时间 | lastMessageGeneratedAt、sortActivityAt     | 生成时间无消息为 null；排序无消息回退 createdAt，完整时间精度不降为 yy-MM |
-| 续页与计数                 | nextCursor、hasMore、total 等              | 两区同构，按第 6.6 节契约；旧页码协议继续兼容                             |
+| 续页与计数                 | nextCursor、hasMore、total 等              | 两区同构，按第 6.6 节契约                             |
 
 服务端列表投影维护规则：
 
@@ -516,7 +516,7 @@ HTTP。空集合不替代现有权限、存在性及 ACTIVE／DELETED
 ### 6.6 游标、窗口重读与性能验收
 
 新目录查询两区共用排序 `(sortActivityAt DESC, conversationId DESC)`，按 pinned 条件区分；显示日期仍为
-yy-MM，不以显示字符串排序。普通向下读使用不透明游标，绑定当前身份／scope、排序和过滤条件，服务端校验防串范围；旧调用未声明新模式时保留原页码协议和排序，不能破坏联调页。
+yy-MM，不以显示字符串排序。普通向下读使用不透明游标，绑定当前身份／scope、排序和过滤条件，服务端校验防串范围。
 
 每次首次、刷新、返回顶部或窗口重读生成新的客户端请求批次，旧请求取消且迟到成功／失败都丢弃。名称命令回执另按 metadataVersion
 合并：即使同批次读取稍晚返回，也不能用读取时的旧名称／人工标志覆盖已经保存的新设置；不因此发起额外目录查询。查询批次用于前端响应隔离，不等于锁定全库的数据库快照；不为长时间滚动保持数据库事务或扫描全库制作快照。
@@ -579,9 +579,9 @@ ID，仅去重，不由分页偷偷重排现有置顶；其他设备变化在明
 | AC20 | 共同链路         | Tabs 切换及布局不重建聊天／丢稿；发送、SSE、停止、重新生成、恢复和费用机制仍正确                                                                                                       |
 | AC21 | 两区一致性       | 两区共用图标、布局、悬浮、编辑、日期／轮数、加载／空态／错误和分页规则；按 pinned 筛选，Avatar 背景置顶橙色／普通绿色，不采用两套排序                                                  |
 | AC22 | 刷新事件边界     | 按第 4.8 节记录请求：新建／置顶／进入自动查询；其他消息事件无目录查询，顶部刷新可用；名称回执只反馈目标                                                                                |
-| AC23 | 服务端性能与版本 | 验证消息投影幂等／补偿、索引查询、独立 metadataVersion 及旧协议兼容，按第 6.6 节保存性能记录                                                                                           |
+| AC23 | 服务端性能与版本 | 验证消息投影幂等／补偿、索引查询、独立 metadataVersion ，按第 6.6 节保存性能记录                                                                                           |
 
-视觉／展示项主要使用浏览器验收；真实置顶与命名必须有服务及数据库集成测试，重点覆盖原子名额、幂等、重启后读取、人工／自动竞争与版本兼容。既有列表批次不冒称搜索通过；新搜索专项另列正文命中、授权、索引、分页和定位验收。
+视觉／展示项主要使用浏览器验收；真实置顶与命名必须有服务及数据库集成测试，重点覆盖原子名额、幂等、重启后读取、人工／自动竞争与版本校验。既有列表批次不冒称搜索通过；新搜索专项另列正文命中、授权、索引、分页和定位验收。
 
 ## 8. 决策索引与后续事项
 
@@ -614,10 +614,10 @@ HTTP／浏览器证据见[第五阶段记录](backend/arte-ai/CONVERSATION_SEARC
 ，只复用布局／通用组件，不能复用旧接口。
 -
 图标组件：[MyDynamicIcon.tsx](frontend/src/components/DynamicIcon/MyDynamicIcon.tsx)、[iconMap.ts](frontend/src/components/DynamicIcon/iconMap.ts)。
-- 当前会话状态：[useConversations.ts](frontend/src/features/ainew/useConversations.ts)
+- 当前会话状态：[useConversations.ts](frontend/src/features/ai/useConversations.ts)
   ；空间呈现：[WorkspacePicker.tsx](frontend/src/features/workspace/WorkspacePicker.tsx)。
 -
-服务与契约：[types.ts](frontend/src/services/arte-ai/types.ts)、[conversation.ts](frontend/src/services/arte-ai/conversation.ts)、[ConversationResponse.java](backend/arte-ai/src/main/java/com/arte/ainew/web/response/ConversationResponse.java)、[当前 HTTP 文档](backend/arte-ai/CONVERSATION_HTTP_API.md)
+服务与契约：[types.ts](frontend/src/services/arte-ai/types.ts)、[conversation.ts](frontend/src/services/arte-ai/conversation.ts)、[ConversationResponse.java](backend/arte-ai/src/main/java/com/arte/ai/web/response/ConversationResponse.java)、[当前 HTTP 文档](backend/arte-ai/CONVERSATION_HTTP_API.md)
 。早期执行能力描述以当前源码及总文档为准。
 - 原型来源：用户附件 `AI Chat Azure Page.zip`
   与[仓库参考图](docs/public/assets/captures/ai-chat/sidebar-prototype-20261014.png)，仅作结构和风格参考。

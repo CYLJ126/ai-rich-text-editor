@@ -1,7 +1,7 @@
 # ARTE AI 会话异常恢复需求及设计
 
-> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ainew`
-> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。清理台账、后续实施与验收结果统一记录于[旧AI功能清理记录](旧AI功能清理记录.md)。
+> 2026-11-18 现行 AI 范围确认。AI 功能以 `com.arte.ai`
+> 的已实现能力及本文明确规划为准，按全新系统与全新业务数据部署和验收。功能范围由当前需求确定。
 
 > 版本：V1.7；更新日期：2026-11-08。
 > 状态：ER-1～ER-5 已实施；ER-6 本轮技术验收证据已补齐，五人用户任务试用未执行，整体异常恢复尚未正式交付。
@@ -34,7 +34,7 @@
 - 不新增任意旧轮次重新生成、历史分支编辑、手动选择上下文答案、部分回答续写或远端完整结果补取。
 - “复制问题到输入框”只把原用户问题填入草稿，最终走已有新问题发送流程；不编辑原 Turn，不构成历史消息编辑重发接口。
 - 工具 Invocation、ToolChatRun、其子模型调用及通用 Agent／Workflow 不适用本期放开规则，原恢复与业务核对限制继续有效。
-- 不迁移已有 `UNKNOWN`，不增加旧会话门闩修复或兼容兜底；实现后用新创建的会话和调用验收。
+- 使用新建会话和调用验证未知结果、会话占用及恢复。
 - V1.1 增加会话级占用只读契约、损坏恢复记录的隔离出口，以及具体账户授权的管理核对路径；后者是对
   V1.0“不新增跨主体代办”边界的有限修订，不开放通用跨主体账本管理。
 
@@ -199,7 +199,7 @@ ID、结果结构、SSE 游标和费用接口。
 
 ### 5.2.1 会话级占用读取契约（ER-1 只读接口已实现）
 
-新增 `POST /ai-new/conversation/getConversationExecutionState`，请求为 `scope` 和 `conversationId`，沿用会话读取授权及
+新增 `POST /ai/conversation/getConversationExecutionState`，请求为 `scope` 和 `conversationId`，沿用会话读取授权及
 ResultContext。 返回结构固定为：
 
 ```json
@@ -265,7 +265,7 @@ ResultContext。 返回结构固定为：
 - 部分结果读取失败不单独阻止一个已确认可跳过的失败轮；完整成功结果缺失则仍按历史完整性错误处理。
 - 原会话或原账号的迟到响应只更新匹配作用域和调用，不覆盖新会话草稿、当前模型、新调用文字或最新元数据版本。
 - 切换会话、离开页面或退出只影响前端观察；不自动停止远端、不放弃账本、不自动重新执行。草稿和不确定写操作保护沿用现有约定。
-- 本期状态投影和消费端按同一契约交付，不增加旧字段缺失兼容策略或切换开关。
+- 状态投影和消费端按同一契约交付。
 
 ### 6.3 待核对费用闭环
 
@@ -298,9 +298,9 @@ ResultContext。 返回结构固定为：
 
 | 路径                                           | 请求／行为                                                                              |
 |------------------------------------------------|-----------------------------------------------------------------------------------------|
-| `/ai-new/budget/managedPendingReconciliations` | scope、accountRef、分页；只读该获授权账户的待核对财务记录                               |
-| `/ai-new/budget/confirmManagedReconciliation`  | scope、accountRef、原核对字段和 Idempotency-Key；代表责任人对目标账户作一次有证据的核对 |
-| `/ai-new/budget/managedReconciliationReceipt`  | scope、accountRef、invocationId、原核对 key；只读仍有权查看的原回执                     |
+| `/ai/budget/managedPendingReconciliations` | scope、accountRef、分页；只读该获授权账户的待核对财务记录                               |
+| `/ai/budget/confirmManagedReconciliation`  | scope、accountRef、原核对字段和 Idempotency-Key；代表责任人对目标账户作一次有证据的核对 |
+| `/ai/budget/managedReconciliationReceipt`  | scope、accountRef、invocationId、原核对 key；只读仍有权查看的原回执                     |
 
 - 所有管理入口需要当前身份、ai:read 及相应 scope 资格，并验证公共账户资源上的 budget-account:reconcile 授权；提交还须满足
   ai:budget:admin。只有角色或全局操作名，没有具体账户授权时必须拒绝。
@@ -489,7 +489,7 @@ mvn -o -pl arte-ai -am -Dtest=ConversationExecutionPolicyTest,ConversationHttpIn
 前端从 `frontend` 执行：
 
 ```sh
-npm test -- src/services/arte-ai src/features/ainew/useConversationExecutionState.test.tsx src/features/ainew/recovery.test.tsx src/features/ainew/AssistantWorkspace.test.tsx src/pages/AI/ChatNew/index.test.tsx src/pages/AI/ChatNew/workspaceIntegration.test.tsx src/pages/AI/Chat/chatSession.test.tsx --maxWorkers=2 --reporter=verbose
+npm test -- src/services/arte-ai src/features/ai/useConversationExecutionState.test.tsx src/features/ai/recovery.test.tsx src/features/ai/AssistantWorkspace.test.tsx src/pages/AI/ChatNew/index.test.tsx src/pages/AI/ChatNew/workspaceIntegration.test.tsx --maxWorkers=2 --reporter=verbose
 npm run tsc
 ```
 
@@ -507,7 +507,7 @@ npm run tsc
 - `acceptLocked` 锁定会话后使用 gate 当前读取，同时比较会话快照及 gate 的业务版本；只对合格普通文本 UNKNOWN 放宽重新生成来源，保留最新
   Turn、owner、原输入／参数、能力／绑定精确版本、预算来源及会话版本检查；新调用仍需当前授权及 Worker
   独立原子预留。幂等重放先于新操作的版本／占用／最新轮次检查返回原受理。
-- 删除受理时修复旧停止门闩的兼容分支。非空 gate 一律冲突，本期只验证新建数据由终态事务正常释放，不通过新受理、同键重放或历史迁移修复旧记录。
+- 非空 gate 返回冲突。会话门闩由终态事务释放，同键重放只核对已登记的原操作。
 - 事务测试覆盖双实例不同操作竞争、同键重新生成、旧完成／迟到输出、旧账单与新执行隔离、gate／终态／事件故障回滚、Worker 失效
   fencing，以及非普通文本来源的拒绝。隔离夹具中的直接 gate 修改仅用于故障和资格边界验证。
 - ER-2 交付时，ER-3 的 `ChatHistoryLoader` 尚未修改，普通 UNKNOWN 即使已释放 gate，普通新问题仍可能被历史加载拒绝；ER-4
@@ -605,13 +605,13 @@ TypeScript 未在本阶段修改或重测，既有记录不冒充本阶段证据
 扩展回归命令：
 
 ```bash
-npm test -- src/services/arte-ai src/features/ainew src/pages/AI/Chat/chatSession.test.tsx src/pages/AI/ChatNew --exclude src/features/ainew/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
+npm test -- src/services/arte-ai src/features/ai src/pages/AI/ChatNew --exclude src/features/ai/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
 ```
 
 最终恢复边界复测：
 
 ```bash
-npm test -- src/features/ainew/recoveryRead.test.ts src/features/ainew/recovery.test.tsx src/pages/AI/Chat/chatSession.test.tsx src/features/ainew/useConversationExecutionState.test.tsx --maxWorkers=2 --reporter=verbose
+npm test -- src/features/ai/recoveryRead.test.ts src/features/ai/recovery.test.tsx src/features/ai/useConversationExecutionState.test.tsx --maxWorkers=2 --reporter=verbose
 ```
 
 上述为模拟 API、浏览器组件和计时器测试，未执行真实模型调用、真实费用核对或部署；未新增数据库迁移、后台管理授权或恢复开关。ER-5
@@ -664,7 +664,7 @@ python3 -B -m unittest discover -s backend/arte-app/scripts/tests -p 'test_budge
 前端在 `frontend` 执行：
 
 ```bash
-npm test -- src/services/arte-ai src/services/platform/budgetAccount.test.ts src/features/ainew src/pages/AI/ChatNew src/pages/AI/Chat/chatSession.test.tsx src/pages/AI/Chat/reconciliation.test.tsx src/pages/AI/Chat/configurationSelection.test.tsx --exclude src/features/ainew/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
+npm test -- src/services/arte-ai src/services/platform/budgetAccount.test.ts src/features/ai src/pages/AI/ChatNew --exclude src/features/ai/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
 ```
 
 上述为新建隔离 H2、MVC／公共授权事务及模拟 API 组件验证。没有执行真实供应商调用、真实账单核对、业务数据库授权或部署；未新增持久化表、历史费用修复或恢复开关。ER-6
