@@ -18,6 +18,7 @@ import com.arte.ai.application.conversation.DefaultConversationService;
 import com.arte.ai.application.entry.ChatCommandService;
 import com.arte.ai.application.entry.DefaultAiActionService;
 import com.arte.ai.application.entry.DefaultChatService;
+import com.arte.ai.application.entry.DefaultChatResultEvidenceService;
 import com.arte.ai.application.entry.DefaultExecutionReceiptService;
 import com.arte.ai.application.execution.AdmissionInvocationCoordinator;
 import com.arte.ai.application.execution.LocalDispatchNotifier;
@@ -27,11 +28,9 @@ import com.arte.ai.context.ExecutionContextFactory;
 import com.arte.ai.infrastructure.control.*;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ai.persistence.mybatis.*;
 import com.arte.ai.pojo.budget.BudgetDefinition;
 import com.arte.ai.pojo.control.PublishedAiDefinitions;
 import com.arte.ai.pojo.control.RateDefinition;
-import com.arte.ai.pojo.tool.ToolExecutionPolicy;
 import com.arte.ai.spi.adapter.ResourceContextAdapter;
 import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ai.spi.auth.AiControlConfigurationSource;
@@ -45,7 +44,6 @@ import com.arte.ai.spi.conversation.ConversationArchiveReader;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.model.ModelAclAccess;
 import com.arte.ai.spi.persistence.*;
-import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -59,7 +57,6 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -96,7 +93,7 @@ public class AiAdmissionConfiguration {
     }
 
     /**
-     * MyBatis／JDBC 阻塞事务的专用有界调度器，隔离响应式调用线程。
+     * 隔离同步授权和控制配置读取的有界调度器。
      * 线程及排队容量由 persistence 配置限制；应用关闭时释放调度器资源。
      */
     @Bean(name = "aiPersistenceScheduler", destroyMethod = "dispose")
@@ -128,87 +125,6 @@ public class AiAdmissionConfiguration {
     @Bean("aiLocalDispatchNotifier")
     LocalDispatchNotifier dispatchNotifier() {
         return new LocalDispatchNotifier();
-    }
-
-    /**
-     * 执行权威存储，同时提供 ExecutionStore、ExecutionEventStore、ExecutionOutboxStore、
-     * AdmissionCatalogStore 和 BudgetService，负责受理、执行状态、事件、Outbox 及账本事务。
-     * 按配置名称取得物理数据源，使用独立的 MyBatis 工厂和专用数据库调度器。
-     */
-    @Bean("aiExecutionPersistence")
-    @ConditionalOnMissingBean(GenerationAdmissionStore.class)
-    MybatisExecutionPersistence executionPersistence(AiProperties properties, ListableBeanFactory beans,
-                                                     ExecutionRecordCodec codec, @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                                     LocalExecutionEventNotifier notifier, LocalDispatchNotifier dispatchNotifier, AiExecutionProperties executionProperties,
-                                                     ObjectProvider<MybatisExecutionPersistence.ChatCommandGate> chatCommands) {
-        return new MybatisExecutionPersistence(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler,
-                notifier::wakePublisher, dispatchNotifier::committed, executionProperties.scheduling(), true)
-                .withChatCommandGate(chatCommands.getIfAvailable());
-    }
-
-    /**
-     * 不可变上下文及结果字节存储，提供 ContextSnapshotStore 和 ExecutionResultStore。
-     * 使用与执行存储相同的物理数据源，但字节写入为独立事务；保存快照或结果不推进执行状态。
-     */
-    @Bean("aiPayloadPersistence")
-    @ConditionalOnMissingBean(GenerationAdmissionStore.class)
-    MybatisPayloadPersistence payloadPersistence(AiProperties properties,
-                                                 ListableBeanFactory beans,
-                                                 ExecutionRecordCodec codec,
-                                                 @Qualifier("aiPersistenceScheduler") Scheduler scheduler) {
-        return new MybatisPayloadPersistence(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler);
-    }
-
-    /**
-     * 工具目录底层存储，复用物理数据源、内部 codec 和有界数据库线程；构造不访问数据库。
-     * 不注册工具目录管理 API、不执行部署脚本、不把历史版本变为可执行能力。
-     */
-    @Bean("aiToolCatalogStore")
-    @ConditionalOnBean(DataSource.class)
-    @ConditionalOnMissingBean(ToolCatalogStore.class)
-    MybatisToolCatalogStore toolCatalogStore(AiProperties properties, ListableBeanFactory beans,
-                                             ExecutionRecordCodec codec, @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                             @Qualifier("aiClock") Clock clock) {
-        return new MybatisToolCatalogStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler, clock);
-    }
-
-    /**
-     * 生命周期底层状态／命令审计存储；构造零 SQL，TOOL 关闭时也不主动访问新增表。
-     */
-    @Bean("aiToolReleaseStore")
-    @ConditionalOnBean(DataSource.class)
-    @ConditionalOnMissingBean(ToolReleaseStore.class)
-    MybatisToolReleaseStore toolReleaseStore(AiProperties properties, ListableBeanFactory beans,
-                                             ExecutionRecordCodec codec, @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                             @Qualifier("aiClock") Clock clock) {
-        return new MybatisToolReleaseStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler, clock);
-    }
-
-    /**
-     * 完整本地目录刷新命令与审计存储；构造不读表、不加载来源。
-     */
-    @Bean("aiToolDiscoveryManagementStore")
-    @ConditionalOnBean(DataSource.class)
-    @ConditionalOnMissingBean(ToolDiscoveryManagementStore.class)
-    MybatisToolDiscoveryManagementStore toolDiscoveryManagementStore(AiProperties properties, ListableBeanFactory beans,
-                                                                     ExecutionRecordCodec codec, @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                                                     @Qualifier("aiClock") Clock clock, MybatisToolCatalogStore catalog) {
-        return new MybatisToolDiscoveryManagementStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler, clock, catalog);
-    }
-
-    /**
-     * 私有绑定底层存储，复用当前服务器 limits；构造不读表、不自动创建绑定。
-     */
-    @Bean("aiToolBindingStore")
-    @ConditionalOnBean(DataSource.class)
-    @ConditionalOnMissingBean(ToolBindingStore.class)
-    MybatisToolBindingStore toolBindingStore(AiProperties properties, ListableBeanFactory beans,
-                                             ExecutionRecordCodec codec, @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                             @Qualifier("aiClock") Clock clock, MybatisToolCatalogStore catalog, MybatisToolReleaseStore releases) {
-        var limits = properties.limits();
-        var policy = new ToolExecutionPolicy(limits.maximumTimeout(), 10, java.time.Duration.ZERO, limits.maxInputBytes(),
-                limits.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.NONE);
-        return new MybatisToolBindingStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler, clock, policy, catalog, releases);
     }
 
     /**
@@ -258,16 +174,6 @@ public class AiAdmissionConfiguration {
     ConnectionManager connectionManager(AiResourceEntitlementService entitlements, AdmissionAuthorization authorization,
                                         AiAdmissionAuthorizationGuard guard) {
         return new EntitledConnectionManager(entitlements, authorization, guard);
-    }
-
-    /**
-     * 供管理入口显式调用的预算账户初始化服务，要求 ai:budget:admin 权限并检查账户归属。
-     * 首次按服务器配置建账，重复调用保留已有 held／charged 和版本；注册 Bean 不触发初始化。
-     */
-    @Bean("aiBudgetInitializer")
-    @ConditionalOnMissingBean(GenerationAdmissionStore.class)
-    BudgetAccountInitializer budgetInitializer(BudgetDefinitionProvider definitions, AdmissionAuthorization authorization, MybatisExecutionPersistence store) {
-        return new BudgetAccountInitializer(definitions, authorization, store, store);
     }
 
     /**
@@ -403,8 +309,8 @@ public class AiAdmissionConfiguration {
     @Bean("aiInvocationCoordinator")
     @ConditionalOnProperty(prefix = "arte.ai-execution", name = "enabled", havingValue = "false", matchIfMissing = true)
     InvocationCoordinator invocationCoordinator(AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
-                                                BudgetService budgets, ObjectProvider<MybatisExecutionPersistence> executions,
-                                                ObjectProvider<MybatisPayloadPersistence> snapshots, AiProperties properties, @Qualifier("aiClock") Clock clock,
+                                                BudgetService budgets, ObjectProvider<ExecutionStore> executions,
+                                                ObjectProvider<ContextSnapshotStore> snapshots, AiProperties properties, @Qualifier("aiClock") Clock clock,
                                                 AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
                                                 PublishedAiCatalog published, BudgetDefinitionProvider definitions,
                                                 ObjectProvider<GenerationAdmissionStore> admissions, ExecutionLookupStore lookups,
@@ -440,7 +346,7 @@ public class AiAdmissionConfiguration {
     @Bean
     ExecutionReceiptService executionReceiptService(AdmissionAuthorization authorization, ConversationService conversations,
                                                     ObjectProvider<GenerationAdmissionStore> admissions,
-                                                    ObjectProvider<MybatisExecutionPersistence> executions) {
+                                                    ObjectProvider<ExecutionStore> executions) {
         var store = admissions.getIfAvailable();
         return store == null ? new DefaultExecutionReceiptService(authorization, conversations, executions.getObject())
                 : new DefaultExecutionReceiptService(authorization, conversations, store);
@@ -449,14 +355,14 @@ public class AiAdmissionConfiguration {
     @Bean
     com.arte.ai.api.entry.ChatResultEvidenceService chatResultEvidenceService(ConversationService conversations,
                                                                                  AdmissionAuthorization authorization,
-                                                                                 ObjectProvider<MybatisExecutionPersistence> executions,
-                                                                                 ObjectProvider<MybatisPayloadPersistence> payloads,
+                                                                                 ObjectProvider<DefaultChatResultEvidenceService.TransactionalExecutionReads> executions,
+                                                                                 ObjectProvider<DefaultChatResultEvidenceService.TransactionalPayloadReads> payloads,
                                                                                  ExecutionLookupStore lookups, ContextSnapshotReader snapshots, ExecutionResultStore results,
                                                                                  ConversationStateStore states, ObjectProvider<GenerationAdmissionStore> admissions,
                                                                                  ObjectProvider<ToolChatRunStore> runs,
                                                                                  ObjectProvider<com.arte.ai.spi.conversation.ConversationContentVisibility> visibility) {
         boolean legacy = admissions.getIfAvailable() == null;
-        return new com.arte.ai.application.entry.DefaultChatResultEvidenceService(conversations, authorization,
+        return new DefaultChatResultEvidenceService(conversations, authorization,
                 legacy ? executions.getObject() : null, legacy ? payloads.getObject() : null,
                 runs.getIfAvailable(), visibility.getIfAvailable()).executionReads(lookups, snapshots, results).conversationStates(states);
     }

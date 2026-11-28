@@ -13,7 +13,6 @@ import com.arte.ai.common.execution.ExecutionEvent;
 import com.arte.ai.common.execution.LiveTextDelta;
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.config.AiProperties;
-import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
 import com.arte.ai.pojo.execution.ControlReceipt;
 import com.arte.ai.pojo.execution.ExecutionControlRequest;
 import com.arte.ai.pojo.execution.GatewayCall;
@@ -23,7 +22,6 @@ import com.arte.ai.web.response.*;
 import com.arte.core.diagnostics.RequestObservation;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
-import com.arte.core.pojo.platform.ExecutionOwner;
 import jakarta.validation.Valid;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
@@ -91,7 +89,7 @@ public class AiInvocationController {
      * 受理耐久停止命令；回执不表示远端执行或费用已确认。
      *
      * <ol>
-     *     <li>保存耐久停止标记 {@link MybatisExecutionPersistence#requestControl(ExecutionOwner, ExecutionControlRequest)}；</li>
+     *     <li>持久化停止请求；</li>
      *     <li>Worker 检测标记并取消模型流：{@link GenerationDispatcher.Session#run()}，模型流监听 {@link DefaultModelGateway#generate(GatewayCall) 并停止（stopSignal）}。</li>
      * </ol>
      */

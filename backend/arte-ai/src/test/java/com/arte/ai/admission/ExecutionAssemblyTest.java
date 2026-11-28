@@ -50,7 +50,7 @@ public class ExecutionAssemblyTest {
     }
 
     private void refresh(AnnotationConfigApplicationContext context) {
-        context.register(AiAdmissionConfiguration.class, AiGenerationConfiguration.class, AiExecutionConfiguration.class);
+        context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, AiGenerationConfiguration.class, AiExecutionConfiguration.class);
         TestSources.install(context);
         context.refresh();
     }

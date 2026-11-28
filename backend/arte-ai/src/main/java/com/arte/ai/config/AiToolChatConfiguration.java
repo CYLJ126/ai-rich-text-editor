@@ -6,25 +6,19 @@ import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.tool.binding.ToolBindingService;
 import com.arte.ai.application.tool.chat.ToolChatBudgetSelector;
 import com.arte.ai.application.tool.chat.ToolChatQueryService;
-import com.arte.ai.persistence.mybatis.MybatisToolChatRunStore;
 import com.arte.ai.spi.persistence.ToolChatRunStore;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
 import com.arte.ai.spi.control.BudgetDefinitionProvider;
 import com.arte.ai.spi.control.PublishedAiCatalog;
-import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.ai.spi.persistence.ExecutionResultStore;
 import com.arte.ai.spi.persistence.ExecutionLookupStore;
-import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
-import reactor.core.scheduler.Scheduler;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 
 /**
@@ -58,11 +52,4 @@ public class AiToolChatConfiguration {
         return new ToolChatBudgetSelector(runs, authorization, entitlements, published, definitions, budgets, bindings.getIfAvailable(), clock).paid(billing.getIfAvailable());
     }
 
-    @Bean
-    @ConditionalOnMissingBean(ToolChatRunStore.class)
-    MybatisToolChatRunStore toolChatRunStore(AiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
-                                             @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                             ObjectProvider<com.arte.ai.persistence.mybatis.MybatisExecutionPersistence.ChatCommandGate> chatCommands) {
-        return new MybatisToolChatRunStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler).withChatCommandGate(chatCommands.getIfAvailable());
-    }
 }

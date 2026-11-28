@@ -71,7 +71,7 @@ public class ProfileConfigurationTest {
                         return Mono.fromRunnable(() -> schemaChecked.set(true));
                     });
             context.registerBean(ReactiveChatStore.class, () -> chatCommands);
-            context.register(AiAdmissionConfiguration.class, AiGenerationConfiguration.class, AiExecutionConfiguration.class);
+            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, AiGenerationConfiguration.class, AiExecutionConfiguration.class);
             com.arte.ai.testing.TestSources.install(context);
             context.refresh();
             assertEquals(context.getEnvironment().getProperty("arte.ai-chat-command.gate-enabled", Boolean.class, false),

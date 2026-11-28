@@ -60,7 +60,7 @@ public class ConfigurationAssemblyTest {
     @Test
     public void disabledConfigurationRequiresNoDataSourceOrGrantsAndAddsNoRuntimeBeans() {
         try (var context = new AnnotationConfigApplicationContext()) {
-            context.register(AiAdmissionConfiguration.class, com.arte.ai.config.AiToolConfiguration.class,
+            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, com.arte.ai.config.AiToolConfiguration.class,
                     AiHttpContext.class, AiBudgetController.class, AiConfigurationController.class);
             TestSources.install(context);
             context.refresh();
@@ -85,7 +85,7 @@ public class ConfigurationAssemblyTest {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("new-ai-test", values));
             context.registerBean("appDataSource", DataSource.class, () -> forbidden("physical app datasource"));
             context.registerBean("chatService", String.class, () -> "existing-bean");
-            context.register(AiAdmissionConfiguration.class, com.arte.ai.config.AiToolConfiguration.class,
+            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, com.arte.ai.config.AiToolConfiguration.class,
                     AiHttpContext.class, AiBudgetController.class, AiConfigurationController.class);
             TestSources.install(context);
             context.refresh();
@@ -121,7 +121,7 @@ public class ConfigurationAssemblyTest {
                     "arte.ai.automation.enabled", "true",
                     "arte.ai.automation.agent-enabled", "true")));
             context.registerBean("appDataSource", DataSource.class, () -> forbidden("automation datasource"));
-            context.register(AiAdmissionConfiguration.class);
+            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class);
             TestSources.install(context);
             context.refresh();
             AiProperties.Automation automation = context.getBean(AiProperties.class).automation();
@@ -138,7 +138,7 @@ public class ConfigurationAssemblyTest {
             values.put("arte.ai.bindings[0].target.kind", "REMOTE");
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("unsupported-target", values));
             context.registerBean("appDataSource", DataSource.class, () -> forbidden("strict target configuration"));
-            context.register(AiAdmissionConfiguration.class);
+            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class);
             assertThrows(org.springframework.beans.BeansException.class, context::refresh);
         }
     }
@@ -152,7 +152,7 @@ public class ConfigurationAssemblyTest {
             values.put(key, "true");
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("removed-backfill-property", values));
             context.registerBean("appDataSource", DataSource.class, () -> forbidden("invalid configuration datasource"));
-            context.register(AiAdmissionConfiguration.class);
+            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class);
             var error = assertThrows(org.springframework.beans.BeansException.class, context::refresh);
             assertTrue(error.getMostSpecificCause() instanceof
                     org.springframework.boot.context.properties.bind.UnboundConfigurationPropertiesException);
@@ -164,7 +164,7 @@ public class ConfigurationAssemblyTest {
     public void optedInButIncompleteConfigurationFailsInsteadOfPretendingReady() {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("incomplete", Map.of("arte.ai.enabled", "true")));
-            context.register(AiAdmissionConfiguration.class);
+            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class);
             assertThrows(org.springframework.beans.BeansException.class, context::refresh);
         }
     }
@@ -181,7 +181,7 @@ public class ConfigurationAssemblyTest {
             values.put("arte.ai-chat-command.send-enabled", false);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixed-config", values));
             context.registerBean("appDataSource", DataSource.class, () -> physical);
-            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.JdbcChatCommandFixtureConfiguration.class);
+            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, com.arte.ai.testing.JdbcChatCommandFixtureConfiguration.class);
             TestSources.install(context);
             context.refresh();
             assertEquals(1, context.getBeansOfType(DataSource.class).size());
@@ -205,7 +205,7 @@ public class ConfigurationAssemblyTest {
                     new FileSystemResource("examples/ai-admission.yml"));
             sources.forEach(source -> context.getEnvironment().getPropertySources().addFirst(source));
             context.registerBean("appDataSource", DataSource.class, () -> forbidden("example datasource"));
-            context.register(AiAdmissionConfiguration.class);
+            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class);
             TestSources.install(context);
             context.refresh();
             AiProperties properties = context.getBean(AiProperties.class);

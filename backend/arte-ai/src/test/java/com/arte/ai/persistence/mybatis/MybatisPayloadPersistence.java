@@ -1,5 +1,6 @@
 package com.arte.ai.persistence.mybatis;
 
+import com.arte.ai.application.entry.DefaultChatResultEvidenceService.TransactionalPayloadReads;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.persistence.mybatis.mapper.ExecutionMapper;
@@ -35,7 +36,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/5 16:22 ✾
  */
-public final class MybatisPayloadPersistence implements ContextSnapshotStore, ExecutionResultStore {
+public final class MybatisPayloadPersistence implements TransactionalPayloadReads, ContextSnapshotStore, ExecutionResultStore {
 
     private final DataSource source;
     private final PayloadMapper payloadMapper;

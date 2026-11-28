@@ -104,7 +104,7 @@ public class ControlPlaneAssemblyCompatibilityTest {
         values.put("arte.ai.release-ref", AUTHORITY.releaseRef());
         c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("control-assembly", values));
         c.registerBean("appDataSource", DataSource.class, () -> dataSource);
-        c.register(AiAdmissionConfiguration.class);
+        c.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class);
         return c;
     }
 

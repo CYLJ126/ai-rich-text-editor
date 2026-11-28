@@ -4,6 +4,7 @@ import com.arte.ai.config.AiToolChatConfiguration;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.ai.spi.persistence.ToolChatRunStore;
+import com.arte.ai.testing.AiStorageFixtureConfiguration;
 import com.arte.ai.testing.TestAiConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.BeansException;
@@ -27,7 +28,7 @@ public class ToolChatRunAssemblyTest {
         for (var flags : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai.enabled", true), Map.<String, Object>of("arte.ai-tool.enabled", true))) {
             try (var c = new AnnotationConfigApplicationContext()) {
                 c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", flags));
-                c.register(AiToolChatConfiguration.class);
+                c.register(AiToolChatConfiguration.class, AiStorageFixtureConfiguration.ToolChat.class);
                 c.refresh();
                 assertTrue(c.getBeansOfType(ToolChatRunStore.class).isEmpty());
             }
@@ -60,7 +61,7 @@ public class ToolChatRunAssemblyTest {
         c.registerBean(com.arte.ai.config.AiProperties.class, () -> new TestAiConfiguration(true, "runDataSource", "release", null, null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of()).deployment());
         c.registerBean(ExecutionRecordCodec.class, JacksonExecutionRecordCodec::new);
         c.registerBean("aiPersistenceScheduler", Scheduler.class, () -> Schedulers.newBoundedElastic(1, 8, "run-assembly-test"), definition -> definition.setDestroyMethodName("dispose"));
-        c.register(AiToolChatConfiguration.class);
+        c.register(AiToolChatConfiguration.class, AiStorageFixtureConfiguration.ToolChat.class);
         return c;
     }
 }

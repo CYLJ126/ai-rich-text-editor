@@ -1,5 +1,6 @@
 package com.arte.ai.persistence.mybatis;
 
+import com.arte.ai.application.entry.DefaultChatResultEvidenceService.TransactionalExecutionReads;
 import com.arte.ai.common.execution.AcceptedExecution;
 import com.arte.ai.common.execution.ExecutionContext;
 
@@ -61,7 +62,7 @@ import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
  * @since 2026/10/4 23:30 ✾
  */
 @Slf4j
-public final class MybatisExecutionPersistence implements ToolBillingStore, ExecutionStore, ExecutionReadStore, ExecutionEventStore,
+public final class MybatisExecutionPersistence implements TransactionalExecutionReads, ToolBillingStore, ExecutionStore, ExecutionReadStore, ExecutionEventStore,
         ExecutionOutboxStore, AdmissionCatalogStore, BudgetService, ReconciliationStore, DispatchLimitStore, DispatchPreparationStore, ToolRecoveryStore, DispatchSchedulingStore {
 
     @FunctionalInterface

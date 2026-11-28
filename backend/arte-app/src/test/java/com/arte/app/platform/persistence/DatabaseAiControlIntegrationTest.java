@@ -155,7 +155,7 @@ class DatabaseAiControlIntegrationTest {
     ApplicationContextRunner context(DataSource source) {
         return PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner())
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformIdentityConfiguration.class,
-                        PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, DatabaseAiControlService.class, Stores.class, AiAdmissionConfiguration.class)
+                        PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, DatabaseAiControlService.class, Stores.class, AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class)
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> source)

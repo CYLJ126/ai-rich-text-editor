@@ -13,7 +13,6 @@ import com.arte.ai.application.tool.discovery.StaticToolDiscovery;
 import com.arte.ai.application.tool.execution.ToolDispatcher;
 import com.arte.ai.application.tool.observation.ToolObservationService;
 import com.arte.ai.common.validation.ContractChecks;
-import com.arte.ai.persistence.mybatis.*;
 import com.arte.ai.spi.assistant.AssistantContextAccess;
 import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ai.spi.control.AiExecutionPolicyProvider;
@@ -65,7 +64,7 @@ public class AiExecutionConfiguration {
     @ConditionalOnBean(ModelGateway.class)
     GenerationDispatcher dispatcher(AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
                                     PublishedAiCatalog published,
-                                    ObjectProvider<MybatisExecutionPersistence> executions, ExecutionLookupStore lookups, ExecutionAttemptStore attempts,
+                                    ObjectProvider<ExecutionStore> executions, ExecutionLookupStore lookups, ExecutionAttemptStore attempts,
                                     ExecutionCompletionStore completions,
                                     ExecutionEventStore events, ExecutionOutboxStore outbox, ExecutionRecoveryStore expired,
                                     ContextSnapshotReader snapshots, ExecutionResultStore results, BudgetService budgets, ModelGateway gateway,
@@ -92,7 +91,7 @@ public class AiExecutionConfiguration {
     @Bean("aiInvocationCoordinator")
     InvocationCoordinator coordinator(ObjectProvider<GenerationDispatcher> dispatcher, ObjectProvider<ToolDispatcher> tools,
                                       AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
-                                      ObjectProvider<MybatisExecutionPersistence> executions, ObjectProvider<MybatisPayloadPersistence> payloads,
+                                      ObjectProvider<ExecutionStore> executions, ObjectProvider<ContextSnapshotStore> payloads,
                                       ExecutionLookupStore lookups, BudgetService budgets,
                                       AiProperties properties, @Qualifier("aiClock") Clock clock,
                                       AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,

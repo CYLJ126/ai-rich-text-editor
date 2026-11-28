@@ -8,13 +8,12 @@ import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.application.support.TextInputs;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionOwners;
-import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
 import com.arte.ai.pojo.context.ChatLineage;
 import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.conversation.AnswerCandidate;
 import com.arte.ai.pojo.execution.Invocation;
 import com.arte.ai.pojo.execution.InvocationResult;
+import com.arte.ai.pojo.execution.ResultRef;
 import com.arte.ai.pojo.generation.ChatMessage;
 import com.arte.ai.pojo.generation.GenerationRequest;
 import com.arte.ai.pojo.generation.ModelResult;
@@ -41,10 +40,23 @@ import java.util.stream.Collectors;
  */
 public final class DefaultChatResultEvidenceService implements ChatResultEvidenceService {
 
+    public interface TransactionalExecutionReads extends ExecutionLookupStore {
+        Invocation findInCurrentTransaction(ExecutionOwner owner, String invocationId);
+
+        boolean containsCandidateInCurrentTransaction(ExecutionOwner owner, String conversationId,
+                                                      String turnId, AnswerCandidate candidate);
+    }
+
+    public interface TransactionalPayloadReads extends ContextSnapshotReader, ExecutionResultStore {
+        ContextSnapshot findInCurrentTransaction(ExecutionOwner owner, String snapshotId);
+
+        InvocationResult resultInCurrentTransaction(ExecutionOwner owner, String invocationId, ResultRef reference);
+    }
+
     private final ConversationService conversations;
     private final AdmissionAuthorization authorization;
-    private final MybatisExecutionPersistence executions;
-    private final MybatisPayloadPersistence payloads;
+    private final TransactionalExecutionReads executions;
+    private final TransactionalPayloadReads payloads;
     private ExecutionLookupStore lookups;
     private ContextSnapshotReader snapshots;
     private ExecutionResultStore results;
@@ -53,13 +65,13 @@ public final class DefaultChatResultEvidenceService implements ChatResultEvidenc
     private final ConversationContentVisibility visibility;
 
     public DefaultChatResultEvidenceService(ConversationService conversations, AdmissionAuthorization authorization,
-                                            MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads,
+                                            TransactionalExecutionReads executions, TransactionalPayloadReads payloads,
                                             ToolChatRunStore runs) {
         this(conversations, authorization, executions, payloads, runs, null);
     }
 
     public DefaultChatResultEvidenceService(ConversationService conversations, AdmissionAuthorization authorization,
-                                            MybatisExecutionPersistence executions, MybatisPayloadPersistence payloads,
+                                            TransactionalExecutionReads executions, TransactionalPayloadReads payloads,
                                             ToolChatRunStore runs, ConversationContentVisibility visibility) {
         this.conversations = conversations;
         this.authorization = authorization;

@@ -69,7 +69,7 @@ public class AiManualIT {
         try {
             // Maven 默认工作目录为 backend/arte-app；IDE 也应设置成这个目录。
             loadConfiguration(context, new FileSystemResource("../profile/app.properties"));
-            context.register(PhysicalDataSourceConfiguration.class, AiAdmissionConfiguration.class,
+            context.register(PhysicalDataSourceConfiguration.class, AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class,
                     com.arte.ai.testing.JdbcChatCommandFixtureConfiguration.class,
                     AiGenerationConfiguration.class, AiExecutionConfiguration.class);
             context.refresh();

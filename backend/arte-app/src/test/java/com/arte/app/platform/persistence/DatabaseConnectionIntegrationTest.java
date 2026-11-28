@@ -110,7 +110,7 @@ class DatabaseConnectionIntegrationTest {
                         com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class,
                         com.arte.app.platform.identity.PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class,
                         DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class,
-                        com.arte.ai.config.AiAdmissionConfiguration.class, DatabaseAiControlStartupSafety.class)
+                        com.arte.ai.config.AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, DatabaseAiControlStartupSafety.class)
                 .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(com.arte.ai.config.AiGenerationConfiguration.class))
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.f.source)
                 .withBean(com.arte.app.platform.identity.RbacAccountReader.class, () -> new com.arte.app.platform.identity.RbacAccountReader(

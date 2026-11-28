@@ -55,7 +55,7 @@ class AiManualConfigurationTest {
                     () -> (secret, execution) -> Mono.error(new AssertionError("Assembly must not read credentials")));
             context.register(AiManualIT.PhysicalDataSourceConfiguration.class,
                     PlatformIdentityConfiguration.class, RbacAccountReader.class, RbacAccountMapperConfiguration.class,
-                    AiAdmissionConfiguration.class, AiGenerationConfiguration.class, AiExecutionConfiguration.class);
+                    AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, AiGenerationConfiguration.class, AiExecutionConfiguration.class);
             context.registerBean(com.arte.ai.spi.auth.AiControlConfigurationSource.class, () -> org.mockito.Mockito.mock(com.arte.ai.spi.auth.AiControlConfigurationSource.class));
             context.registerBean(ExecutionAuthorizationResolver.class, () -> org.mockito.Mockito.mock(ExecutionAuthorizationResolver.class));
             context.refresh();

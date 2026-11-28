@@ -80,12 +80,12 @@
         <dependency>
             <groupId>org.mybatis</groupId>
             <artifactId>mybatis</artifactId>
-            <scope>provided</scope>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.mybatis</groupId>
             <artifactId>mybatis-spring</artifactId>
-            <scope>provided</scope>
+            <scope>test</scope>
         </dependency>
         <!-- 新执行上下文直接依赖 Reactor 与身份契约，不启用新的 Web 栈。 -->
         <dependency>

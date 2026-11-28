@@ -77,7 +77,7 @@ public class GenerationAssemblyTest {
                 }
             });
         }
-        context.register(AiAdmissionConfiguration.class, AiGenerationConfiguration.class);
+        context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, AiGenerationConfiguration.class);
         return context;
     }
 

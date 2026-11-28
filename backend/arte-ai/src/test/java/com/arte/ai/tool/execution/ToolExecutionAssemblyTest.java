@@ -139,7 +139,7 @@ public class ToolExecutionAssemblyTest {
     public void explicitlySuppliedHostPortsCannotFallBackWhenGatewayIsMissing() {
         try (var context = base()) {
             ports(context, true, true);
-            context.register(AiAdmissionConfiguration.class, AiToolConfiguration.class, AiToolExecutionConfiguration.class,
+            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, AiToolConfiguration.class, AiToolExecutionConfiguration.class,
                     AiExecutionConfiguration.class);
             assertThrows(BeansException.class, context::refresh);
         }
@@ -148,7 +148,7 @@ public class ToolExecutionAssemblyTest {
     @Test
     public void missingAllDispatchersFailsInsteadOfAcceptingUnexecutableTasks() {
         try (var context = base()) {
-            context.register(AiAdmissionConfiguration.class, AiExecutionConfiguration.class);
+            context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, AiExecutionConfiguration.class);
             assertThrows(BeansException.class, context::refresh);
         }
     }
@@ -235,7 +235,7 @@ public class ToolExecutionAssemblyTest {
     }
 
     private static void refresh(AnnotationConfigApplicationContext context) {
-        context.register(AiAdmissionConfiguration.class, AiToolConfiguration.class, AiToolGatewayConfiguration.class,
+        context.register(AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class, AiToolConfiguration.class, AiToolGatewayConfiguration.class,
                 AiToolExecutionConfiguration.class, AiExecutionConfiguration.class);
         com.arte.ai.testing.TestSources.install(context);
         context.refresh();

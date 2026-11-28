@@ -8,7 +8,6 @@ import com.arte.ai.application.tool.approval.ToolApprovalService;
 import com.arte.ai.application.tool.binding.ToolBindingService;
 import com.arte.ai.application.tool.execution.ToolDispatcher;
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
-import com.arte.ai.persistence.mybatis.*;
 import com.arte.ai.pojo.tool.ToolExecutionPolicy;
 import com.arte.ai.spi.auth.ToolAdmissionAccess;
 import com.arte.ai.spi.auth.ToolApprovalAccess;
@@ -17,18 +16,15 @@ import com.arte.ai.spi.control.BudgetDefinitionProvider;
 import com.arte.ai.spi.control.PublishedAiCatalog;
 import com.arte.ai.spi.gateway.ToolGateway;
 import com.arte.ai.spi.persistence.*;
-import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import reactor.core.scheduler.Scheduler;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 import java.time.Duration;
 
@@ -62,18 +58,6 @@ public class AiToolExecutionConfiguration {
         return new com.arte.ai.application.tool.outcome.ToolOutcomeQueryRegistry(adapters.orderedStream().toList());
     }
 
-    @Bean("aiToolOutcomeStore")
-    @ConditionalOnMissingBean(ToolOutcomeRecoveryStore.class)
-    @ConditionalOnProperty(prefix = "arte.ai-tool-outcome", name = "enabled", havingValue = "true")
-    MybatisToolOutcomeStore toolOutcomeStore(AiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
-                                             MybatisExecutionPersistence executions, com.arte.ai.application.tool.outcome.ToolOutcomeQueryRegistry registry,
-                                             AiExecutionProperties execution, @Qualifier("aiPersistenceScheduler") Scheduler scheduler) {
-        var scheduling = execution.scheduling();
-        var store = new MybatisToolOutcomeStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, executions, registry, scheduling, scheduler);
-        executions.configureToolOutcomeRecorder(store::recordUnknownInCurrentTransaction);
-        return store;
-    }
-
     @Bean
     @ConditionalOnProperty(prefix = "arte.ai-tool-outcome", name = "enabled", havingValue = "true")
     com.arte.ai.application.tool.outcome.ToolOutcomeWorker toolOutcomeWorker(ToolOutcomeRecoveryStore recovery,
@@ -94,26 +78,6 @@ public class AiToolExecutionConfiguration {
     @ConditionalOnProperty(prefix = "arte.ai-tool-outcome", name = "enabled", havingValue = "true")
     com.arte.ai.application.tool.outcome.ToolReconciliationService toolReconciliationService(com.arte.ai.spi.persistence.ToolReconciliationStore store) {
         return new com.arte.ai.application.tool.outcome.ToolReconciliationService(store);
-    }
-
-    @Bean("aiToolAdmissionStore")
-    @ConditionalOnMissingBean(ReactiveToolAdmissionStore.class)
-    MybatisToolAdmissionStore toolAdmissionStore(AiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
-                                                 @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                                 @Qualifier("aiClock") Clock clock, MybatisExecutionPersistence executions,
-                                                 MybatisToolBindingStore bindings, MybatisToolCatalogStore catalog) {
-        return new MybatisToolAdmissionStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler, executions, bindings, catalog, clock);
-    }
-
-    /**
-     * 审批事务 Store 不自带授权或启动 IO；公开用例另行要求显式宿主能力。
-     */
-    @Bean("aiToolApprovalStore")
-    @ConditionalOnMissingBean(ToolApprovalDecisionStore.class)
-    MybatisToolApprovalStore toolApprovalStore(AiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
-                                               @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                               MybatisExecutionPersistence executions, MybatisToolBindingStore bindings) {
-        return new MybatisToolApprovalStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler, executions, bindings);
     }
 
     @Bean("aiToolApprovalRecovery")
