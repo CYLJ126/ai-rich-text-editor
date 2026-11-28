@@ -1,5 +1,7 @@
 package com.arte.app.config;
 
+import com.arte.ai.persistence.r2dbc.R2dbcToolObservationStore;
+import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.app.platform.persistence.R2dbcPublicTransactionRunner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.asyncer.r2dbc.mysql.MySqlConnectionFactoryProvider;
@@ -12,6 +14,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer;
+import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.netty.resources.LoopResources;
 import reactor.netty.tcp.TcpResources;
@@ -49,6 +52,13 @@ public class R2dbcTransactionConfiguration {
             @Value("${arte.platform.persistence.transaction-timeout-seconds:10}") int timeoutSeconds) {
         // MySQL's R2DBC driver applies READ_ONLY when it starts the transaction.
         return new R2dbcPublicTransactionRunner(manager, timeoutSeconds);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-execution.enabled"}, havingValue = "true")
+    R2dbcToolObservationStore aiToolObservationStore(DatabaseClient database, PublicTransactionRunner transactions,
+                                                      ExecutionRecordCodec codec) {
+        return new R2dbcToolObservationStore(database, transactions, codec);
     }
 
     @Bean

@@ -1,5 +1,6 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.ai.persistence.r2dbc.R2dbcToolObservationStore;
 import com.arte.ai.api.control.BindingManager;
 import com.arte.ai.api.control.CapabilityCatalog;
 import com.arte.ai.api.control.ConnectionManager;

@@ -204,6 +204,18 @@ public class ToolExecutionAssemblyTest {
         context.registerBean(ExecutionAuthorizationResolver.class, () -> (name, tenant, workspace, scopes) -> {
             throw new AssertionError("No startup identity read");
         });
+        context.registerBean(com.arte.ai.spi.persistence.ToolObservationStore.class, () -> new com.arte.ai.spi.persistence.ToolObservationStore() {
+            @Override
+            public reactor.core.publisher.Mono<Scan> scan(com.arte.core.pojo.platform.ExecutionOwner owner,
+                    com.arte.ai.pojo.tool.ToolObservation.Query query, Position after, int limit) {
+                throw new AssertionError("No startup observation scan");
+            }
+
+            @Override
+            public reactor.core.publisher.Mono<List<Entry>> load(com.arte.core.pojo.platform.ExecutionOwner owner, List<Candidate> candidates) {
+                throw new AssertionError("No startup observation read");
+            }
+        });
         context.registerBean(StaticToolRegistry.class, () -> {
             var tool = fixture("text", "v1");
             return new StaticToolRegistry(List.of(tool.registration(() -> {

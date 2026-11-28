@@ -23,12 +23,10 @@ import com.arte.ai.spi.conversation.ConversationContentVisibility;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.persistence.*;
 import org.redisson.api.RedissonClient;
-import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -36,7 +34,6 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 
 /**
@@ -53,14 +50,7 @@ import java.time.Clock;
 public class AiExecutionConfiguration {
 
     @Bean
-    @ConditionalOnMissingBean(ToolObservationStore.class)
-    ToolObservationStore toolObservationStore(AiProperties properties, ListableBeanFactory beans,
-                                              ExecutionRecordCodec codec,
-                                               @Qualifier("aiPersistenceScheduler") Scheduler scheduler) {
-        return new MybatisToolObservationStore(beans.getBean(properties.dataSourceBean(), DataSource.class), codec, scheduler);
-    }
-
-    @Bean
+    @ConditionalOnBean(ToolObservationStore.class)
     ToolObservationService toolObservationService(
             ToolObservationStore store, AdmissionAuthorization authorization, @Qualifier("aiClock") Clock clock) {
         return new ToolObservationService(store, authorization, clock);

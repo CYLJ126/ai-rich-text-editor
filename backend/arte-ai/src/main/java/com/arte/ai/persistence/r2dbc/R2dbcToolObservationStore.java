@@ -1,4 +1,4 @@
-package com.arte.app.platform.ai;
+package com.arte.ai.persistence.r2dbc;
 
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.validation.ContractChecks;
@@ -16,9 +16,7 @@ import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.ai.spi.persistence.ToolObservationStore;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
-import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.util.HashMap;
@@ -38,8 +36,6 @@ import static java.util.stream.Collectors.toMap;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/21 15:26 ✾
  */
-@Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled"}, havingValue = "true")
 public final class R2dbcToolObservationStore implements ToolObservationStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

@@ -7,7 +7,15 @@ import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.context.ExecutionContextFactory;
-import com.arte.ai.persistence.mybatis.MybatisToolObservationStore;
+import com.arte.ai.persistence.r2dbc.R2dbcToolObservationStore;
+import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.r2dbc.h2.H2ConnectionConfiguration;
+import io.r2dbc.h2.H2ConnectionFactory;
+import org.springframework.r2dbc.connection.R2dbcTransactionManager;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.reactive.TransactionalOperator;
+import org.springframework.transaction.support.DefaultTransactionDefinition;
 import com.arte.ai.pojo.budget.Reconciliation;
 import com.arte.ai.pojo.execution.Attempt;
 import com.arte.ai.pojo.execution.Invocation;
@@ -38,6 +46,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
@@ -80,7 +89,7 @@ public class ToolObservationIntegrationTest {
             }
         };
         final AdmissionAuthorization authorization;
-        final MybatisToolObservationStore store;
+        final R2dbcToolObservationStore store;
         final ToolObservationService service;
 
         Rig() throws Exception {
@@ -103,7 +112,9 @@ public class ToolObservationIntegrationTest {
                     }
                 });
             }));
-            store = new MybatisToolObservationStore(f.source, f.codec, f.io);
+            var source = new H2ConnectionFactory(H2ConnectionConfiguration.builder()
+                    .url(f.source.getURL().substring("jdbc:h2:".length())).username(f.source.getUser()).build());
+            store = new R2dbcToolObservationStore(DatabaseClient.create(source), readTransactions(source), f.codec);
             service = new ToolObservationService(store, authorization, f.clock);
         }
 
@@ -139,6 +150,20 @@ public class ToolObservationIntegrationTest {
             SecurityContextHolder.clearContext();
             f.close();
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static PublicTransactionRunner readTransactions(H2ConnectionFactory source) {
+        var definition = new DefaultTransactionDefinition();
+        definition.setReadOnly(true);
+        definition.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        var operator = TransactionalOperator.create(new R2dbcTransactionManager(source), definition);
+        return (PublicTransactionRunner) java.lang.reflect.Proxy.newProxyInstance(
+                PublicTransactionRunner.class.getClassLoader(), new Class<?>[]{PublicTransactionRunner.class},
+                (proxy, method, args) -> {
+                    if (!method.getName().equals("readOnly")) throw new AssertionError(method);
+                    return operator.transactional(Mono.defer((Supplier<Mono<Object>>) args[0]));
+                });
     }
 
     @Test

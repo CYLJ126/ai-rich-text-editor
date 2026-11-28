@@ -23,6 +23,7 @@ import com.arte.app.config.R2dbcTransactionConfiguration;
 import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
 import com.arte.app.platform.ai.R2dbcProviderContinuationStore;
 import com.arte.app.platform.ai.R2dbcThinkingSnapshotStore;
+import com.arte.ai.persistence.r2dbc.R2dbcToolObservationStore;
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.spi.ConnectionFactory;
 import org.junit.jupiter.api.Test;
@@ -71,8 +72,7 @@ class AIRichTextEditorApplicationTest {
                 PublishedAiCatalog.class, ExecutionLookupStore.class, ExecutionCompletionStore.class, ExecutionEventStore.class,
                 ExecutionOutboxStore.class, ExecutionRecoveryStore.class, ContextSnapshotReader.class, ExecutionResultStore.class,
                 ModelGateway.class, AiExecutionPolicyProvider.class, AiAdmissionAuthorizationGuard.class, BudgetDefinitionProvider.class,
-                GenerationAdmissionStore.class, InvocationControlStore.class, ConversationStateStore.class, ExecutionReadStore.class,
-                ToolObservationStore.class)) {
+                GenerationAdmissionStore.class, InvocationControlStore.class, ConversationStateStore.class, ExecutionReadStore.class)) {
             runner = withMock(runner, dependency);
         }
         for (boolean continuation : List.of(false, true)) {
@@ -83,6 +83,7 @@ class AIRichTextEditorApplicationTest {
                 assertEquals(1, context.getBeansOfType(GenerationDispatcher.class).size());
                 assertEquals(1, context.getBeansOfType(ThinkingSnapshotStore.class).size());
                 assertInstanceOf(R2dbcThinkingSnapshotStore.class, context.getBean(ThinkingSnapshotStore.class));
+                assertInstanceOf(R2dbcToolObservationStore.class, context.getBean(ToolObservationStore.class));
                 assertEquals(continuation ? 1 : 0, context.getBeansOfType(ProviderContinuationStore.class).size());
                 if (continuation)
                     assertInstanceOf(R2dbcProviderContinuationStore.class, context.getBean(ProviderContinuationStore.class));

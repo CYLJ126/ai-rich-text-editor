@@ -1,12 +1,16 @@
 package com.arte.app.platform.persistence;
 
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -23,8 +27,14 @@ class ToolObservationAccessIntegrationTest {
     void listAndStatisticsShareOwnerChecksWithinEachPhaseAndRecheckCurrentPermissions() throws Exception {
         try (var rig = new ToolAcceptanceRig()) {
             var latency = new AtomicLong();
+            var observationQueries = new AtomicInteger();
             var recorded = new DatabaseAiControlIntegrationTest.SqlRecorder(delayed(rig.base.f.source, latency));
-            rig.context(recorded).withPropertyValues("arte.ai-execution.scheduling.subject-queued=150",
+            rig.context(recorded, statement -> {
+                observationQueries.incrementAndGet();
+                long millis = latency.get();
+                return millis == 0 ? statement.execute()
+                        : Mono.delay(Duration.ofMillis(millis)).thenMany(Flux.defer(() -> Flux.from(statement.execute())));
+            }).withPropertyValues("arte.ai-execution.scheduling.subject-queued=150",
                     "arte.ai-execution.scheduling.workspace-queued=150").run(c -> {
                 assertNull(c.getStartupFailure());
                 var client = rig.client(c);
@@ -39,13 +49,13 @@ class ToolObservationAccessIntegrationTest {
                 assertEquals(10, page.path("records").size());
                 assertEquals(50, page.path("scanned").asInt());
                 assertEquals(2, workspaceLocks(recorded));
-                int listQueries = recorded.sql.size();
+                int listQueries = recorded.sql.size() + observationQueries.getAndSet(0);
                 assertTrue(listQueries <= 90, "List SQL must stay bounded: " + listQueries);
                 recorded.sql.clear();
                 var statistics = rig.post(client, "tool/getStatistics", body, null, 200);
                 assertEquals(100, statistics.path("invocations").asInt());
                 assertEquals(2, workspaceLocks(recorded));
-                int statisticsQueries = recorded.sql.size();
+                int statisticsQueries = recorded.sql.size() + observationQueries.getAndSet(0);
                 assertTrue(statisticsQueries <= 100, "Statistics SQL must stay bounded: " + statisticsQueries);
                 assertEquals(0, rig.base.f.jdbc.queryForObject("SELECT COUNT(*) FROM arte_ai_attempt", Integer.class));
 

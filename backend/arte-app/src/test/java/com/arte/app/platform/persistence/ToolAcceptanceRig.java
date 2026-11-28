@@ -1,5 +1,15 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.ai.persistence.r2dbc.R2dbcToolObservationStore;
+import com.arte.ai.spi.persistence.ToolObservationStore;
+import io.r2dbc.h2.H2ConnectionConfiguration;
+import io.r2dbc.h2.H2ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactories;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryOptions;
+import org.springframework.r2dbc.connection.R2dbcTransactionManager;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.r2dbc.core.ExecuteFunction;
 import com.arte.ai.api.execution.ExecutionControl;
 import com.arte.ai.api.execution.ExecutionEventService;
 import com.arte.ai.application.execution.InvocationBudgetStatusResolver;
@@ -90,8 +100,18 @@ final class ToolAcceptanceRig implements AutoCloseable {
     }
 
     ApplicationContextRunner context(DataSource source) {
+        return context(source, io.r2dbc.spi.Statement::execute);
+    }
+
+    ApplicationContextRunner context(DataSource source, ExecuteFunction observationQueries) {
         return base.context(source).withUserConfiguration(PlatformToolManagementConfiguration.class, PlatformToolInvocationConfiguration.class,
                         PlatformToolExecutionConfiguration.class)
+                .withBean(ToolObservationStore.class, () -> {
+                    var connection = observationConnection();
+                    return new R2dbcToolObservationStore(DatabaseClient.builder().connectionFactory(connection).executeFunction(observationQueries).build(),
+                            new R2dbcPublicTransactionRunner(new R2dbcTransactionManager(connection), 10),
+                            new com.arte.ai.persistence.codec.JacksonExecutionRecordCodec());
+                })
                 .withConfiguration(AutoConfigurations.of(AiToolConfiguration.class, AiToolGatewayConfiguration.class,
                         AiToolExecutionConfiguration.class, AiToolManagementConfiguration.class, AiExecutionConfiguration.class))
                 .withPropertyValues("arte.ai-tool.enabled=true", "arte.ai-tool.discovery.refresh-on-startup=true", "arte.ai-execution.enabled=true", "arte.ai-execution.worker-enabled=false",
@@ -99,6 +119,19 @@ final class ToolAcceptanceRig implements AutoCloseable {
                         "arte.ai-execution.scheduling.slots.generation=2", "arte.ai-execution.scheduling.slots.tool-short=2",
                         "arte.ai-execution.scheduling.slots.tool-long=1", "arte.ai-execution.scheduling.slots.outcome-check=1",
                         "arte.ai-execution.scheduling.tool-manifest=" + tools.manifest());
+    }
+
+    private ConnectionFactory observationConnection() {
+        var source = base.f.source;
+        String url = source.getUrl();
+        if (url.startsWith("jdbc:h2:")) {
+            return new H2ConnectionFactory(H2ConnectionConfiguration.builder().url(url.substring("jdbc:h2:".length()))
+                    .username(source.getUsername()).password(source.getPassword()).build());
+        }
+        var options = ConnectionFactoryOptions.parse("r2dbc:" + url.substring("jdbc:".length())).mutate()
+                .option(ConnectionFactoryOptions.USER, source.getUsername())
+                .option(ConnectionFactoryOptions.PASSWORD, source.getPassword()).build();
+        return ConnectionFactories.get(options);
     }
 
     void setAiEnabled(boolean enabled) {
