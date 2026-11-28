@@ -65,7 +65,7 @@ public class GenerationAssemblyTest {
         var context = new AnnotationConfigApplicationContext();
         if (example) {
             TestSources.install(context, exampleData());
-            new YamlPropertySourceLoader().load("generation-example", new FileSystemResource("examples/ainew-generation.yml"))
+            new YamlPropertySourceLoader().load("generation-example", new FileSystemResource("examples/ai-generation.yml"))
                     .forEach(source -> context.getEnvironment().getPropertySources().addLast(source));
             context.registerBean("appDataSource", DataSource.class, () -> new AbstractDataSource() {
                 public Connection getConnection() {

@@ -32,7 +32,7 @@ public class ExecutionAssemblyTest {
     private AnnotationConfigApplicationContext context(boolean example) throws Exception {
         var context = new AnnotationConfigApplicationContext();
         if (example) {
-            new YamlPropertySourceLoader().load("generation-example", new FileSystemResource("examples/ainew-generation.yml"))
+            new YamlPropertySourceLoader().load("generation-example", new FileSystemResource("examples/ai-generation.yml"))
                     .forEach(source -> context.getEnvironment().getPropertySources().addLast(source));
             context.registerBean("appDataSource", DataSource.class, () -> new AbstractDataSource() {
                 @Override

@@ -202,7 +202,7 @@ public class ConfigurationAssemblyTest {
     public void documentedYamlExampleBindsAndStartsWithoutOpeningConnections() throws Exception {
         try (var context = new AnnotationConfigApplicationContext()) {
             var sources = new YamlPropertySourceLoader().load("example",
-                    new FileSystemResource("examples/ainew-admission.yml"));
+                    new FileSystemResource("examples/ai-admission.yml"));
             sources.forEach(source -> context.getEnvironment().getPropertySources().addFirst(source));
             context.registerBean("appDataSource", DataSource.class, () -> forbidden("example datasource"));
             context.register(AiAdmissionConfiguration.class);

@@ -39,7 +39,7 @@ public final class RedisConversationSearchSessions implements ConversationSearch
         this.redis = Objects.requireNonNull(redis);
         this.properties = Objects.requireNonNull(properties);
         try {
-            script = new ClassPathResource("ainew/search/session.lua").getContentAsString(StandardCharsets.UTF_8);
+            script = new ClassPathResource("ai/search/session.lua").getContentAsString(StandardCharsets.UTF_8);
         } catch (java.io.IOException failure) {
             throw new IllegalStateException("Missing search session script", failure);
         }

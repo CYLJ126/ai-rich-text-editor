@@ -12,6 +12,7 @@ import com.arte.ai.application.search.ConversationSearchMaintenance;
 import com.arte.ai.common.search.SearchFailure;
 import com.arte.ai.config.*;
 import com.arte.ai.infrastructure.search.ConversationSearchBootstrap;
+import com.arte.ai.infrastructure.search.RedisConversationSearchSessions;
 import com.arte.ai.spi.auth.ExecutionAuthorizationResolver;
 import com.arte.ai.spi.conversation.ConversationArchiveReader;
 import com.arte.ai.spi.conversation.ConversationContentVisibility;
@@ -151,6 +152,7 @@ public class SearchConfigurationTest {
             c.refresh();
             assertNotNull(c.getBean(ConversationSearchIndex.class));
             assertTrue(c.containsBean("aiSearchScheduler"));
+            assertDoesNotThrow(() -> new RedisConversationSearchSessions(redis, c.getBean(AiSearchProperties.class)));
         }
     }
 

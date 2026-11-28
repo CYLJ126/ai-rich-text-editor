@@ -62,7 +62,7 @@ public class MybatisExecutionPersistenceTest {
         dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
         codec = new JacksonExecutionRecordCodec();
-        scheduler = Schedulers.newBoundedElastic(12, 256, "ainew-mybatis-test");
+        scheduler = Schedulers.newBoundedElastic(12, 256, "ai-mybatis-test");
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(dataSource);
         first = new MybatisExecutionPersistence(dataSource, codec, scheduler);
         second = new MybatisExecutionPersistence(dataSource, codec, scheduler);
@@ -428,7 +428,7 @@ public class MybatisExecutionPersistenceTest {
         var publisher = first.accept(new Accept(candidate("inv", "key", null, null), null));
         assertEquals(0, count("arte_ai_invocation"));
         var thread = publisher.map(ignored -> Thread.currentThread().getName()).block();
-        assertTrue(thread.startsWith("ainew-mybatis-test"));
+        assertTrue(thread.startsWith("ai-mybatis-test"));
         assertEquals(REPLAYED, publisher.block().code());
     }
 
