@@ -25,10 +25,14 @@ public final class ExecutionSqlSessionFactory {
     private ExecutionSqlSessionFactory() { }
 
     public static SqlSessionFactory create(DataSource dataSource) {
-        return create(dataSource, new ExecutionSqlDiagnostics());
+        return create(dataSource, new ExecutionSqlDiagnostics(),
+                SystemMapper.class, ExecutionMapper.class, AdmissionMapper.class, ConversationMetadataMapper.class,
+                BudgetMapper.class, EventMapper.class, OutboxMapper.class, PayloadMapper.class, SchedulingMapper.class,
+                ToolCatalogMapper.class, ToolReleaseMapper.class, ToolBindingMapper.class, ToolAdmissionMapper.class,
+                ToolApprovalMapper.class, ToolChatRunMapper.class, ToolChatBudgetMapper.class);
     }
 
-    static SqlSessionFactory create(DataSource dataSource, ExecutionSqlDiagnostics diagnostics) {
+    static SqlSessionFactory create(DataSource dataSource, ExecutionSqlDiagnostics diagnostics, Class<?>... mappers) {
         var configuration = new Configuration(new Environment("ai",
                 new SpringManagedTransactionFactory(), Objects.requireNonNull(dataSource, "dataSource")));
         // 内部快照包含输入及授权信息，避免全局 SQL debug 将参数写入日志。
@@ -38,11 +42,7 @@ public final class ExecutionSqlSessionFactory {
         configuration.setLocalCacheScope(LocalCacheScope.STATEMENT);
         configuration.setDefaultExecutorType(ExecutorType.SIMPLE);
         configuration.setDefaultStatementTimeout(30);
-        // 显式注册，限定执行存储可使用的 Mapper。
-        for (var mapper : new Class<?>[]{SystemMapper.class, ExecutionMapper.class, AdmissionMapper.class, ConversationMetadataMapper.class,
-                BudgetMapper.class, EventMapper.class, OutboxMapper.class, PayloadMapper.class, SchedulingMapper.class,
-                ToolCatalogMapper.class, ToolReleaseMapper.class, ToolBindingMapper.class, ToolAdmissionMapper.class,
-                ToolApprovalMapper.class, ToolChatRunMapper.class, ToolChatBudgetMapper.class}) {
+        for (var mapper : mappers) {
             String path = "ai/persistence/" + mapper.getSimpleName() + ".xml";
             try (var input = new ClassPathResource(path).getInputStream()) {
                 new XMLMapperBuilder(input, configuration, path, configuration.getSqlFragments()).parse();
