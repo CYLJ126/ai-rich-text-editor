@@ -1,5 +1,7 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.identity.RbacToolPermissionFixture;
+
 import com.arte.ai.api.model.ModelAclMigrationService;
 import com.arte.ai.api.model.ModelDraftService;
 import com.arte.ai.api.model.ModelResourceService;
@@ -85,7 +87,7 @@ class JdbcModelManagementFixture {
         DefaultModelResourceService service = new DefaultModelResourceService(store, publications, tx, identity, tenants,
                 workspaces, tenantMembers, members, preferences, authorization, registration, receipts, outbox, audit, ids, clock);
         service.sharing(sharing.getIfAvailable());
-        RbacToolPermissionReader permissions = new RbacToolPermissionReader(source);
+        RbacToolPermissionReader permissions = RbacToolPermissionFixture.reader(source);
         service.tenantCreation(actor -> {
             String name = identities.currentSubjectName(actor.principal().subjectId()).orElseThrow(() ->
                     new PlatformException(PlatformErrorCodeEnum.UNAUTHENTICATED, "tenant-model"));
@@ -104,7 +106,7 @@ class JdbcModelManagementFixture {
                                                       @Qualifier("platformAuthorizationService") AuthorizationService authorization,
                                                       TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
                                                       WorkspaceMembershipStore members, PreferenceStore preferences) {
-        return new PlatformModelAclMigrationService(scopes, identities, new RbacToolPermissionReader(source),
+        return new PlatformModelAclMigrationService(scopes, identities, RbacToolPermissionFixture.reader(source),
                 tx, authorization, tenants, workspaces, tenantMembers, members, preferences);
     }
 

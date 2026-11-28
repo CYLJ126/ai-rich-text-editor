@@ -40,6 +40,7 @@ public class PlatformToolInvocationConfiguration {
     @Bean
     ToolInvocationAccess toolInvocationAccess(ObjectProvider<RbacIdentityProvider> identities,
                                               @Qualifier("appDataSource") ObjectProvider<DataSource> source,
+                                              ObjectProvider<RbacToolPermissionReader.Factory> permissionReaders,
                                               @Qualifier("platformTransactionRunner") ObjectProvider<JdbcTransactionRunner> transactions,
                                               ObjectProvider<WorkspaceWriteGuard> guard, AiProperties properties,
                                               @Qualifier("aiPersistenceScheduler") ObjectProvider<Scheduler> scheduler, @Qualifier("aiClock") Clock clock,
@@ -51,7 +52,7 @@ public class PlatformToolInvocationConfiguration {
         if (!"appDataSource".equals(properties.dataSourceBean()))
             throw new IllegalStateException("Tool invocation access requires appDataSource");
         var reactiveIdentities = currentIdentities.getIfAvailable();
-        if (reactiveIdentities == null) return new PlatformToolInvocationAccess(identities.getObject(), new RbacToolPermissionReader(source.getObject()),
+        if (reactiveIdentities == null) return new PlatformToolInvocationAccess(identities.getObject(), permissionReaders.getObject().create(source.getObject()),
                 transactions.getObject(), guard.getObject(), scheduler.getObject(), clock);
         var db = database.getObject();
         var runner = reactive.getObject();

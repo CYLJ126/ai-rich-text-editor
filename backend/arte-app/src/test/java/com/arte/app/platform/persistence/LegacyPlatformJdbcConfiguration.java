@@ -1,5 +1,7 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.identity.RbacToolPermissionFixture;
+import com.arte.app.platform.identity.RbacToolPermissionReader;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -21,6 +23,11 @@ import javax.sql.DataSource;
 @ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 @Import(PlatformMybatisConfiguration.class)
 class LegacyPlatformJdbcConfiguration {
+    @Bean
+    RbacToolPermissionReader.Factory fixtureToolPermissions() {
+        return RbacToolPermissionFixture::reader;
+    }
+
     @Bean
     JdbcPublicTransactionRunner platformTransactionRunner(
             @Qualifier("appDataSource") DataSource s,

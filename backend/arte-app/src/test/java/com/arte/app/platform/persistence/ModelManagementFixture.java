@@ -1,10 +1,11 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.identity.RbacToolPermissionFixture;
+
 import com.arte.ai.pojo.model.ModelPublication;
 import com.arte.ai.pojo.model.ModelResource;
 import com.arte.app.platform.ai.PlatformModelAclAccess;
 import com.arte.app.platform.ai.PlatformModelAclMigrationService;
-import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.service.platform.ModelAclScopeStoreServiceImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,7 +40,7 @@ final class ModelManagementFixture {
         scopes = f.stores.aclScopes();
         access = new PlatformModelAclAccess(scopes, f.store, f.identity, f.f.tx, f.platform.authorization(), f.stores.tenants(), f.stores.workspaces(),
                 f.stores.tenantMembers(), f.stores.workspaceMembers(), f.stores.preferences(), Schedulers.immediate(), CLOCK);
-        migration = new PlatformModelAclMigrationService(scopes, f.identity, new RbacToolPermissionReader(f.f.source),
+        migration = new PlatformModelAclMigrationService(scopes, f.identity, RbacToolPermissionFixture.reader(f.f.source),
                 f.f.tx, f.platform.authorization(), f.stores.tenants(), f.stores.workspaces(), f.stores.tenantMembers(),
                 f.stores.workspaceMembers(), f.stores.preferences());
         model = f.create("model");

@@ -1,5 +1,7 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.identity.RbacToolPermissionFixture;
+
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.control.BudgetAccountQueryService;
 import com.arte.ai.common.execution.ExecutionAuthorization;
@@ -10,7 +12,6 @@ import com.arte.ai.pojo.budget.BudgetCommands;
 import com.arte.ai.pojo.budget.Money;
 import com.arte.app.platform.ai.PlatformBudgetAccountAccess;
 import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.enums.access.GrantSourceEnum;
@@ -81,7 +82,7 @@ class BudgetAccountAccessIntegrationTest {
                     return f.identity.findBySubjectId(call.getArgument(0)).map(Principal::subjectId);
                 });
         var beans = new DefaultListableBeanFactory();
-        access = new PlatformBudgetAccountAccess(f.source, identities, new RbacToolPermissionReader(f.source), f.tx,
+        access = new PlatformBudgetAccountAccess(f.source, identities, RbacToolPermissionFixture.reader(f.source), f.tx,
                 new WorkspaceGovernanceLocks(f.tx, f.stores.tenants(), f.stores.workspaces(), f.stores.tenantMembers(), f.stores.workspaceMembers(), f.stores.preferences()),
                 beans.getBeanProvider(AuthorizationService.class), f.grants, f.stores.audit(), f.clock, Schedulers.immediate());
         f.services = f.graph(f.stores.audit(), List.of(access), List.of(access));

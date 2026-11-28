@@ -23,7 +23,7 @@ import com.arte.ai.spi.model.ReviewedModelPlanSource;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformAiControlMapper;
+import com.arte.app.platform.persistence.mapper.PlatformAiControlRows;
 import com.arte.app.pojo.platform.PlatformAiControlRow;
 import com.arte.core.application.access.DefaultAuthorizationService;
 import com.arte.core.application.platform.CurrentPrincipalResolver;
@@ -73,7 +73,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
 public class DatabaseAiControlService implements ExecutionReadAuthorizationResolver, ExecutionPreparationAuthorizationResolver, AiControlConfigurationSource {
 
     static final String MANAGE_EGRESS = "aiSecurity:manageEgress";
-    private final PlatformAiControlMapper mapper;
+    private final PlatformAiControlRows mapper;
     private final PlatformJson json;
     private final RbacIdentityProvider identities;
     private final JdbcTransactionRunner tx;
@@ -156,13 +156,13 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
                 value.version(), infrastructure.releaseRef(), value.catalog().disabledModelPlans());
     }
 
-    public DatabaseAiControlService(PlatformAiControlMapper mapper, PlatformJson json, RbacIdentityProvider identities,
+    public DatabaseAiControlService(PlatformAiControlRows mapper, PlatformJson json, RbacIdentityProvider identities,
                                     @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, ObjectProvider<WorkspaceWriteGuard> guards,
                                     ObjectProvider<WorkspaceStore> workspaces, AiProperties infrastructure,
                                     @Qualifier("aiPersistenceScheduler") Scheduler scheduler, @Qualifier("platformWorkspaceClock") Clock clock,
                                     JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, CommandReceiptStore receipts,
                                     PreferenceStore preferences, @Qualifier("platformAuthorizationService") ObjectProvider<com.arte.core.api.access.AuthorizationService> authorizationService, Environment environment,
-                                    @Qualifier("appDataSource") javax.sql.DataSource source) {
+                                    @Qualifier("appDataSource") javax.sql.DataSource source, RbacToolPermissionReader.Factory permissionReaders) {
         for (String key : List.of("identity", "persistence", "workspace")) {
             if (!environment.getProperty("arte.platform." + key + ".enabled", Boolean.class, false))
                 throw new IllegalStateException("Database AI requires public identity, persistence and workspace services");
@@ -181,7 +181,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
         this.effects = new WorkspaceMutationEffects(outbox, audit, ids, clock);
         this.commands = new DefaultCommandExecutor(tx, new CurrentPrincipalResolver(identities), receipts, ids, clock);
         this.preferences = preferences;
-        this.catalogPermissions = new RbacToolPermissionReader(source);
+        this.catalogPermissions = permissionReaders.create(source);
         this.authorizationService = authorizationService;
     }
 

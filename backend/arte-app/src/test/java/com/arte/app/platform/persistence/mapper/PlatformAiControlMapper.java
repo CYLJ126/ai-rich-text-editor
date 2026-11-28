@@ -11,7 +11,7 @@ import java.util.List;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/13 17:22 ✾
  */
-public interface PlatformAiControlMapper {
+public interface PlatformAiControlMapper extends PlatformAiControlRows {
 
     int insertRevision(@Param("version") long version, @Param("payload") String payload, @Param("actor") String actor);
 

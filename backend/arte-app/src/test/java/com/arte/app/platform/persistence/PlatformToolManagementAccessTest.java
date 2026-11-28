@@ -1,5 +1,7 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.identity.RbacToolPermissionFixture;
+
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionOwners;
@@ -95,7 +97,7 @@ class PlatformToolManagementAccessTest {
         var accounts = new RbacAccountReader(f.source, new RbacAccountMapperConfiguration().identityUserMapper(f.source));
         identities = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(f.source, accounts), new TransactionTemplate(new DataSourceTransactionManager(f.source)),
                 new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        permissions = new RbacToolPermissionReader(f.source);
+        permissions = RbacToolPermissionFixture.reader(f.source);
         scope = f.initialize().value().workspace().scope();
         var config = new PlatformMybatisConfiguration();
         configuration = config.platformAiControlMapper(config.platformMapperSession(f.source, new PlatformPersistenceProperties(true, 0, 0, 0, 0, 0, null, null, null, null, null, false)));

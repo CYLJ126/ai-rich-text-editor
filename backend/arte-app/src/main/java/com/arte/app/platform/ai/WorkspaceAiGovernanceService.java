@@ -11,7 +11,7 @@ import com.arte.ai.spi.model.ModelPublicationStore;
 import com.arte.ai.spi.model.ModelResourceStore;
 import com.arte.ai.spi.model.ModelSelectionSource;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformAiControlMapper;
+import com.arte.app.platform.persistence.mapper.PlatformAiControlRows;
 import com.arte.app.pojo.platform.PlatformAiControlRow;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.access.DefaultAuthorizationService;
@@ -56,7 +56,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
  */
 public final class WorkspaceAiGovernanceService implements ModelSelectionSource {
 
-    private final PlatformAiControlMapper mapper;
+    private final PlatformAiControlRows mapper;
     private final PlatformJson json;
     private final JdbcTransactionRunner tx;
     private final WorkspaceWriteGuard guards;
@@ -72,7 +72,7 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
     private final WorkspaceMutationEffects effects;
     private final byte[] cursorSecret = new byte[32];
 
-    public WorkspaceAiGovernanceService(PlatformAiControlMapper mapper, PlatformJson json, JdbcTransactionRunner tx,
+    public WorkspaceAiGovernanceService(PlatformAiControlRows mapper, PlatformJson json, JdbcTransactionRunner tx,
                                         WorkspaceWriteGuard guards, WorkspaceStore workspaces, PolicyStore policies, AuthorizationService authorization,
                                         ObjectProvider<DatabaseAiControlService> control, ObjectProvider<ModelPublicationStore> publications,
                                         ObjectProvider<ModelResourceStore> resources, ObjectProvider<ModelPublicationRuntimeAdapter> runtime,

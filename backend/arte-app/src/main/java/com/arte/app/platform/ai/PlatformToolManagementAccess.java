@@ -8,7 +8,7 @@ import com.arte.ai.spi.auth.ToolManagementAccess;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformAiControlMapper;
+import com.arte.app.platform.persistence.mapper.PlatformAiControlRows;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.application.access.DefaultAuthorizationService;
@@ -51,7 +51,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
     private final JdbcTransactionRunner transactions;
     private final WorkspaceWriteGuard guard;
     private final AuthorizationService authorization;
-    private final PlatformAiControlMapper configuration;
+    private final PlatformAiControlRows configuration;
     private final PlatformJson json;
     private final Scheduler scheduler;
     private final Clock clock;
@@ -60,7 +60,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
     /**
      * 组合现有身份、权限、空间门控及配置读取能力；数据库检查由指定调度器执行。
      */
-    public PlatformToolManagementAccess(RbacIdentityProvider identities, RbacToolPermissionReader permissions, JdbcTransactionRunner transactions, WorkspaceWriteGuard guard, AuthorizationService authorization, PlatformAiControlMapper configuration, PlatformJson json, Scheduler scheduler, Clock clock) {
+    public PlatformToolManagementAccess(RbacIdentityProvider identities, RbacToolPermissionReader permissions, JdbcTransactionRunner transactions, WorkspaceWriteGuard guard, AuthorizationService authorization, PlatformAiControlRows configuration, PlatformJson json, Scheduler scheduler, Clock clock) {
         this(identities, permissions, transactions, guard, authorization, configuration, json, scheduler, clock, null);
     }
 
@@ -69,7 +69,7 @@ public final class PlatformToolManagementAccess implements ToolManagementAccess 
     }
 
     private PlatformToolManagementAccess(RbacIdentityProvider identities, RbacToolPermissionReader permissions, JdbcTransactionRunner transactions,
-                                         WorkspaceWriteGuard guard, AuthorizationService authorization, PlatformAiControlMapper configuration,
+                                         WorkspaceWriteGuard guard, AuthorizationService authorization, PlatformAiControlRows configuration,
                                          PlatformJson json, Scheduler scheduler, Clock clock, R2dbcToolUseAuthorization reactive) {
         this.identities = identities;
         this.permissions = permissions;

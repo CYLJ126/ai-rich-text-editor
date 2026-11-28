@@ -1,5 +1,7 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.platform.identity.RbacToolPermissionFixture;
+
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
@@ -68,7 +70,7 @@ class LegacyWorkspaceFixtureConfiguration {
             ResourceGrantStore grants, List<ResourceDescriptorProvider> descriptors, List<DomainAccessConditionProvider> conditions,
             RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource dataSource,
             @Qualifier("platformWorkspaceClock") Clock clock) {
-        RbacToolPermissionReader permissions = new RbacToolPermissionReader(dataSource);
+        RbacToolPermissionReader permissions = RbacToolPermissionFixture.reader(dataSource);
         TenantUpdatePolicy update = (actor, tenantId, current) -> {
             String subject = actor.principal().subjectId();
             return (current ? identities.currentSubjectName(subject) : identities.subjectName(subject))
@@ -123,7 +125,7 @@ class LegacyWorkspaceFixtureConfiguration {
                                                        RbacIdentityProvider identities, @Qualifier("appDataSource") DataSource dataSource,
                                                        ObjectProvider<TenantInvitationStore> tenantInvitations,
                                                        ObjectProvider<InvitationStore> spaceInvitations) {
-        RbacToolPermissionReader permissions = new RbacToolPermissionReader(dataSource);
+        RbacToolPermissionReader permissions = RbacToolPermissionFixture.reader(dataSource);
         TenantUpdatePolicy update = (actor, tenantId, current) -> {
             String subject = actor.principal().subjectId();
             return (current ? identities.currentSubjectName(subject) : identities.subjectName(subject))

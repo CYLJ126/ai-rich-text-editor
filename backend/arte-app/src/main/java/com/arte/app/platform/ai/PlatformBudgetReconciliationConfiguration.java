@@ -30,6 +30,7 @@ public class PlatformBudgetReconciliationConfiguration {
 
     @Bean
     PlatformBudgetAccountAccess budgetAccountAccess(@Qualifier("appDataSource") DataSource source, RbacIdentityProvider identities,
+                                                    RbacToolPermissionReader.Factory permissionReaders,
                                                     @Qualifier("platformTransactionRunner") JdbcTransactionRunner transactions,
                                                     TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers, WorkspaceMembershipStore members,
                                                     PreferenceStore preferences, @Qualifier("platformAuthorizationService") ObjectProvider<AuthorizationService> authorization,
@@ -37,7 +38,7 @@ public class PlatformBudgetReconciliationConfiguration {
                                                     @Qualifier("aiPersistenceScheduler") Scheduler scheduler, com.arte.ai.config.AiProperties properties) {
         if (!"appDataSource".equals(properties.dataSourceBean()))
             throw new IllegalStateException("Budget reconciliation requires the same appDataSource transaction");
-        return new PlatformBudgetAccountAccess(source, identities, new RbacToolPermissionReader(source), transactions,
+        return new PlatformBudgetAccountAccess(source, identities, permissionReaders.create(source), transactions,
                 new WorkspaceGovernanceLocks(transactions, tenants, workspaces, tenantMembers, members, preferences),
                 authorization, grants, audit, clock, scheduler);
     }
