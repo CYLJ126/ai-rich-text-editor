@@ -204,6 +204,7 @@ it('edits a historical plan into a fresh revision without modifying its connecti
   render(<ModelPlanManager userId="alice"/>);
   fireEvent.click(await screen.findByRole('button', {name: /参考此版本编辑方案/}));
   fireEvent.change(screen.getByRole('spinbutton', {name: '输入单价'}), {target: {value: '3.2'}});
+  expect(screen.getByRole('button', {name: '停用 reviewed-new-model@v1'})).toBeDisabled();
   fireEvent.click(screen.getByRole('button', {name: '发布模型与费率版本'}));
   await waitFor(() => expect(api.publishModelPlan).toHaveBeenCalled());
   expect(api.publishModelPlan).toHaveBeenCalledWith({
@@ -218,7 +219,11 @@ it('停用一个精确版本，眼睛按钮显示隐藏版本并支持恢复采�
   connections.version = view.version;
   const changed = vi.fn();
   render(<ModelPlanManager userId="alice" onCatalogChanged={changed}/>);
-  fireEvent.click(await screen.findByRole('button', {name: '停用 reviewed-new-model@v1'}));
+  const toggle = await screen.findByRole('button', {name: '停用 reviewed-new-model@v1'});
+  expect(toggle).toHaveTextContent('可采用');
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(toggle);
+  expect(screen.getByRole('button', {name: '参考此版本编辑方案 reviewed-new-model@v1'})).toHaveAttribute('aria-pressed', 'false');
   expect(api.setModelPlanEnabled).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole('button', {name: '确认停用'}));
   await screen.findByText('方案版本已停用。');
@@ -231,7 +236,12 @@ it('停用一个精确版本，眼睛按钮显示隐藏版本并支持恢复采�
   fireEvent.click(screen.getByRole('button', {name: '显示已停用版本'}));
   expect(screen.getByRole('button', {name: '隐藏已停用版本'})).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByText('已停用', {exact: true})).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', {name: '恢复采用 reviewed-new-model@v1'}));
+  const restore = screen.getByRole('button', {name: '恢复采用 reviewed-new-model@v1'});
+  expect(restore).toHaveTextContent('已停用');
+  expect(restore).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(restore);
+  expect(api.setModelPlanEnabled).toHaveBeenCalledTimes(1);
+  fireEvent.click(await screen.findByRole('button', {name: '确认恢复'}));
   await screen.findByText('方案版本已恢复采用。');
   expect(api.setModelPlanEnabled).toHaveBeenLastCalledWith({
     expectedVersion: 4, planRef: managedPlan.planRef, enabled: true

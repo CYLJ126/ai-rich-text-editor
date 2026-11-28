@@ -82,6 +82,7 @@ import {ThinkingControl} from './ThinkingControls';
 import ChatExamples from './ChatExamples';
 import {ThinkingPanel} from './ThinkingPanel';
 import {ComposerChoiceLabel, modelIconName} from './ComposerChoiceLabel';
+import {generationFailure} from './generationFailure';
 
 const messageText = (message: ChatMessage) => message.content.map(part => 'text' in part ? part.text : `[${part.modality}]`).join('\n');
 
@@ -614,6 +615,7 @@ export default function BusinessChatPanel({
   // Normal refresh progress is already shown in the history toolbar/list. Do not
   // display it in the composer on every polling cycle.
   const transientReason = reason === '正在恢复历史…' || reason === '正在刷新预算…' ||
+    reason === t('recovery.busy') ||
     (reason === t('recovery.occupancyUnknown') && !chat.executionError && (chat.executionLoading || !chat.executionState)) ||
     (reason === '正在核对会话配置与原发送。' && !command.problem && !command.storageError);
   const statusReason = tooLarge ? '本轮文本超过模型输入字节上限。' : transientReason ? '' : reason;
@@ -753,6 +755,7 @@ export default function BusinessChatPanel({
         const text = result ? result.outputs.map(messageText).join('\n\n') : invocation?.streamText ?? '';
         const thinkingUsedOutputLimit = invocation?.status?.thinkingEnabled === true && result?.finishReason === 'LENGTH'
           && result.model.providerId === 'qwen' && result.model.modelId === 'qwen4-max' && !text.trim();
+        const failureMessage = thinkingUsedOutputLimit ? null : generationFailure(invocation?.status, result);
         const answeredAt = invocation?.status?.acceptedAt;
         const detailsExpanded = !!expandedDetails[turn.turnId];
         const detailsLabel = detailsExpanded ? '收起执行详情' : '展开执行详情';
@@ -824,6 +827,7 @@ export default function BusinessChatPanel({
                 <ChatPreflightDetails effective={preview} directory={directory}/>}
               {expandedEvidence[previewKey] && runStates[runCandidate.executionId]?.status?.state === 'SUCCEEDED' && renderEvidence(turn.turnId, runCandidate, true)}
             </> : <>
+              {failureMessage && <Alert type="warning" showIcon title={failureMessage}/>}
               {id && invocation?.status?.thinkingEnabled && renderThinking(id, isActive(invocation.status), !!text)}
             {result ? result.outputs.map(message => <div key={message.messageId} data-message-id={message.messageId}
                                                          className={highlight === message.messageId ? 'is-search-target' : undefined}>
@@ -839,7 +843,7 @@ export default function BusinessChatPanel({
               </Typography.Paragraph>}
             {!result && text && <Typography.Paragraph type="secondary"
                                                       className="ainew-muted">流式预览；最终结果以服务器记录为准。</Typography.Paragraph>}
-              {invocation?.status?.state === 'UNKNOWN' && invocation.status.blocksConversation === false &&
+              {!failureMessage && invocation?.status?.state === 'UNKNOWN' && invocation.status.blocksConversation === false &&
                 <Typography.Paragraph role="status">
                   {t('recovery.unknown')}{!blocked && ` ${t('recovery.canContinue')}`}
                 </Typography.Paragraph>}

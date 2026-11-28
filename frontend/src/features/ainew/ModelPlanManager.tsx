@@ -1,6 +1,6 @@
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Alert, Button, Card, Flex, Form, Input, InputNumber, Popconfirm, Select, Switch, Tag, Typography} from 'antd';
+import {Alert, Button, Card, Flex, Form, Input, InputNumber, Popconfirm, Select, Switch, Typography} from 'antd';
 import {AiApiError} from '@/services/arte-ai/request';
 import {connectionRouteKey, type ConnectionView, getConnections} from '@/services/platform/connection';
 import {
@@ -17,6 +17,7 @@ import {
 import {refKey} from '@/services/platform/ai';
 import {type Operation, readOperation, saveOperation} from './storage';
 import MasterDetailLayout from '@/components/MasterDetailLayout';
+import './configurationStateToggle.css';
 
 type Fields = Omit<ModelPlanSettings, 'connection'> & { connectionKey: string };
 type CatalogCommand = ModelPlanCommand | ModelPlanStateCommand;
@@ -270,34 +271,23 @@ function Manager({userId, onUnsafeChange, onOpenTemplate, connectionRevision, on
                                key: refKey(plan.planRef),
                                label: `参考此版本编辑方案 ${plan.planRef.id}@${plan.planRef.version}`,
                                disabled: locked || dirty,
-                               actions: <>
-                                 <Tag color={plan.enabled ? 'green' : 'default'}
-                                      style={{alignSelf: 'center', marginInlineEnd: 0}}>
-                                   {plan.enabled ? '可采用' : '已停用'}
-                                 </Tag>
-                                 {plan.enabled ? <Popconfirm
-                                   title={`停用 ${planVersionLabel(plan)}？`}
-                                   description="此版本将退出审核方案下拉，现有已发布模型可继续使用。"
-                                   okText="确认停用" cancelText="取消" disabled={locked || stale}
+                               actions: <Popconfirm
+                                 title={`${plan.enabled ? '停用' : '恢复采用'} ${planVersionLabel(plan)}？`}
+                                 description={plan.enabled ? '此版本将退出审核方案下拉，现有已发布模型可继续使用。' : '此版本将重新出现在审核方案下拉中。'}
+                                 okText={plan.enabled ? '确认停用' : '确认恢复'} cancelText="取消"
+                                 disabled={locked || stale || dirty}
                                    onConfirm={() => void run({
                                      expectedVersion: view.version,
                                      planRef: plan.planRef,
-                                     enabled: false
+                                     enabled: !plan.enabled
                                    })}>
-                                   <Button size="small" aria-label={`停用 ${planVersionLabel(plan)}`}
-                                           disabled={locked || stale}>
-                                     停用
+                                 <Button size="small"
+                                         className={`configuration-state-toggle${plan.enabled ? ' is-enabled' : ''}`}
+                                         aria-label={`${plan.enabled ? '停用' : '恢复采用'} ${planVersionLabel(plan)}`}
+                                         aria-pressed={plan.enabled} disabled={locked || stale || dirty}>
+                                   {plan.enabled ? '可采用' : '已停用'}
                                    </Button>
-                                 </Popconfirm> : <Button size="small" aria-label={`恢复采用 ${planVersionLabel(plan)}`}
-                                                         disabled={locked || stale}
-                                                         onClick={() => void run({
-                                                           expectedVersion: view.version,
-                                                           planRef: plan.planRef,
-                                                           enabled: true
-                                                         })}>
-                                   恢复采用
-                                 </Button>}
-                               </>,
+                               </Popconfirm>,
                                content: <Flex vertical gap={8}>
                                  <Typography.Text
                                    strong>{plan.remoteModel} · {plan.planRef.id}@{plan.planRef.version}</Typography.Text>

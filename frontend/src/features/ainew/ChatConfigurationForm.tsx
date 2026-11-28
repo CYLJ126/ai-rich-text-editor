@@ -99,6 +99,8 @@ export default function ChatConfigurationForm({
   );
   const [restoreInvalid, setRestoreInvalid] = useState(false);
   const [requestedModelError, setRequestedModelError] = useState('');
+  const [limitsAdjusted, setLimitsAdjusted] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [requestedRevision, setRequestedRevision] = useState(0);
   const requestedPending = !!externalModel?.refresh && requestedRevision !== externalModel.revision;
   const edited = useRef(initialDirty || requireExplicitApply);
@@ -109,6 +111,9 @@ export default function ChatConfigurationForm({
     onDraftChange?.(form.getFieldsValue(true));
   };
   const fieldErrors = (issues: { path: PropertyKey[]; message: string }[]) => {
+    if (issues.some(issue => ['maxInputTokens', 'maxOutputTokens', 'timeoutSeconds', 'temperature', 'topP'].includes(String(issue.path[0])))) {
+      setAdvancedOpen(true);
+    }
     form.setFields(
       issues.map((issue) => ({
         name: [
@@ -128,6 +133,23 @@ export default function ChatConfigurationForm({
 
   function selectModel(option: ChatModelOption | undefined, previous?: Values) {
     const sameModel = option && previous && matchesModel(previous, option);
+    let limits = option?.defaults;
+    if (option && previous?.bindingId && !sameModel) {
+      const input = typeof previous.maxInputTokens === 'number'
+        ? Math.min(previous.maxInputTokens, option.limits.maxInputTokens) : option.defaults.maxInputTokens;
+      let output = typeof previous.maxOutputTokens === 'number'
+        ? Math.min(previous.maxOutputTokens, option.limits.maxOutputTokens) : option.defaults.maxOutputTokens;
+      const timeout = typeof previous.timeoutSeconds === 'number'
+        ? Math.min(previous.timeoutSeconds, option.limits.maxTimeoutSeconds) : option.defaults.timeoutSeconds;
+      // Keep an invalid combination visible for correction if no positive output fits.
+      if (input >= 1 && output >= 1 && input < option.contextWindowTokens) {
+        output = Math.min(output, option.contextWindowTokens - input);
+      }
+      limits = {maxInputTokens: input, maxOutputTokens: output, timeoutSeconds: timeout};
+      setLimitsAdjusted(input !== previous.maxInputTokens || output !== previous.maxOutputTokens || timeout !== previous.timeoutSeconds);
+    } else if (!sameModel) {
+      setLimitsAdjusted(false);
+    }
     form.setFieldsValue({
       modelKey: option ? modelOptionKey(option) : undefined,
       bindingId: option?.binding.id ?? '',
@@ -139,7 +161,7 @@ export default function ChatConfigurationForm({
         : option?.budgetRefs.length === 1
           ? option.budgetRefs[0]
           : undefined,
-      ...(option && !sameModel ? option.defaults : {}),
+      ...(option && !sameModel ? limits : {}),
     });
     form.setFields(
       [
@@ -261,6 +283,7 @@ export default function ChatConfigurationForm({
       }) : undefined
     });
     edited.current = false;
+    setLimitsAdjusted(false);
   }, [cancelRevision]);
 
   function apply() {
@@ -388,6 +411,7 @@ export default function ChatConfigurationForm({
           操作：加载可用配置 → 确认模型和兼容预算 → 按需在高级参数中使用模型推荐额度 → 应用配置。
           仅重新选择模型或刷新预算不会清除此提示；应用失败时须查看字段错误，包括折叠的高级参数。 */}
       {requestedModelError && <Alert type="warning" showIcon title={requestedModelError}/>}
+      {limitsAdjusted && <Alert type="info" showIcon title="已根据当前模型上限调整输入、输出或超时参数。"/>}
       {restoreInvalid && (
         <Alert
           className="mb-3"
@@ -478,6 +502,8 @@ export default function ChatConfigurationForm({
       )}
       <Collapse
         className="mb-3"
+        activeKey={advancedOpen ? ['advanced'] : []}
+        onChange={keys => setAdvancedOpen(keys.includes('advanced'))}
         items={[
           {
             key: 'advanced',
@@ -492,6 +518,7 @@ export default function ChatConfigurationForm({
                   onClick={() => {
                     if (!selected) return;
                     form.setFieldsValue(selected.defaults);
+                    setLimitsAdjusted(false);
                     form.setFields(
                       [
                         'maxInputTokens',
@@ -553,6 +580,7 @@ export default function ChatConfigurationForm({
               modelKey: undefined,
             });
             setRestoreInvalid(false);
+            setLimitsAdjusted(false);
             onReset();
           }}
         >

@@ -18,12 +18,12 @@ import {
   Typography
 } from 'antd';
 import {
+  listModelCreationPlans,
   type ManagedModel,
   type ModelCommand,
-  type ModelKind,
   type ModelFields,
-  listModelCreationPlans,
   modelFieldsSchema,
+  type ModelKind,
   type ModelListFilter,
   modelListFilterSchema,
   type PublicationOption
@@ -87,9 +87,14 @@ function buildModelItems(models: ManagedModel[], disabled: boolean): MasterDetai
     disabled,
     content: <Flex vertical gap={8}>
       <Typography.Text strong>{model.name}</Typography.Text>
-      <Flex wrap gap={6}>
-        <Tag>{model.ownershipType === 'TENANT' ? '租户模型' : '个人模型'}</Tag>
-        <Tag>{stateName[model.state]}</Tag>
+      <Flex justify="end" wrap gap={6}>
+        <Tag color={model.ownershipType === 'TENANT' ? 'default' : 'blue'}
+             style={{marginInlineEnd: 0, ...(model.ownershipType !== 'TENANT' ? {color: '#2db7f5'} : {})}}>
+          {model.ownershipType === 'TENANT' ? '租户模型' : '个人模型'}
+        </Tag>
+        <Tag color={model.state === 'PUBLISHED' ? 'green' : 'default'} style={{marginInlineEnd: 0}}>
+          {stateName[model.state]}
+        </Tag>
       </Flex>
     </Flex>
   }));

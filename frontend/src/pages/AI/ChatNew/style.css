@@ -326,6 +326,69 @@
   height: 100%;
 }
 
+/* The page already tracks the viewport height; the active pane fills the
+   remaining height below the tabs and owns its scrolling. */
+.ainew-settings-tabs .ainew-session-pane {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.ainew-settings-tabs .ainew-session-pane::-webkit-scrollbar {
+  display: none;
+}
+
+.ainew-session-pane .ant-btn,
+.ainew-session-pane input.ant-input,
+.ainew-session-pane .ant-input-number,
+.ainew-session-pane .ant-select-single {
+  height: 26px;
+}
+
+.ainew-session-pane .ant-select-single .ant-select-selector {
+  height: 26px !important;
+}
+
+.ainew-session-pane .ant-input-number-input {
+  height: 24px;
+}
+
+.ainew-session-pane .ant-form-item {
+  margin-bottom: 8px;
+}
+
+.ainew-session-pane .ant-form-item .ant-form-item-label {
+  padding-bottom: 4px;
+}
+
+.ainew-session-pane .ai-chat-configuration-form > .mb-3,
+.ainew-session-pane .ai-chat-configuration-form .ant-collapse-content .mb-3,
+.ainew-session-pane .ai-configuration-budget,
+.ainew-session-pane .ainew-info,
+.ainew-session-pane > .ant-btn,
+.ainew-session-pane > .ant-typography,
+.ainew-session-pane .ainew-configuration > .ant-tag,
+.ainew-session-pane .ainew-configuration > .ant-alert {
+  margin-bottom: 8px;
+}
+
+.ainew-session-pane .ai-chat-configuration-form > .ant-alert,
+.ainew-session-pane .ai-chat-configuration-form .ai-management-muted.ant-typography,
+.ainew-session-pane h2.ai-management-title.ant-typography {
+  margin-bottom: 8px;
+}
+
+.ainew-session-pane .ant-collapse > .ant-collapse-item > .ant-collapse-header {
+  min-height: 26px;
+  padding: 4px 8px;
+  align-items: center;
+}
+
+.ainew-session-pane .ant-collapse .ant-collapse-content > .ant-collapse-content-box {
+  padding: 8px;
+}
+
 .ainew-settings-tabs .ainew-models-pane {
   height: 100%;
   overflow-y: auto;

@@ -1257,6 +1257,53 @@ it.each(['', '已经生成的部分正文'])('explains a Qwen4-Max thinking limi
   }
 });
 
+it('shows the recorded response byte limit and uncertainty beside a partial answer', async () => {
+  const invocationId = 'limited';
+  vi.mocked(api.queryTurnsOfConversation).mockResolvedValue(page([{
+    turnId: 'turn', conversationId: 'conversation', sequence: 1, parentTurnId: null, supersedesTurnId: null,
+    selectedInvocationId: invocationId, invocationIds: [invocationId], version: 1,
+    userMessage: {messageId: 'question', role: 'USER', content: [{text: '问题'}], toolCalls: [], toolCallId: null},
+    createdAt: conversation.createdAt, updatedAt: conversation.updatedAt,
+  }]));
+  vi.mocked(api.getInvocationSnapshot).mockResolvedValue({
+    invocationId, missing: false,
+    status: {
+      invocationId, kind: 'GENERATION', state: 'UNKNOWN', blocksConversation: false,
+      conversation: {conversationId: 'conversation', conversationVersion: 3, turnId: 'turn'},
+      version: 3, activeAttemptId: null, budgetState: 'PENDING_RECONCILIATION', resultAvailable: true, partial: true,
+      error: {
+        code: 'RESPONSE_LIMIT_EXCEEDED', phase: 'OUTPUT', retryable: false, sideEffect: 'POSSIBLE',
+        certainty: 'UNKNOWN', correlationId: 'trace'
+      },
+      acceptedAt: conversation.createdAt, updatedAt: conversation.updatedAt
+    },
+    result: {
+      invocationId, kind: 'GENERATION', result: {
+        value: {
+          resultId: 'answer', model: {providerId: 'deepseek', modelId: 'deepseek-flash', revision: null},
+          outputs: [{
+            messageId: 'partial',
+            role: 'ASSISTANT',
+            content: [{text: '已有部分回答'}],
+            toolCalls: [],
+            toolCallId: null
+          }],
+          finishReason: 'OTHER', complete: false, structuredOutput: null,
+          usage: {basis: 'UNKNOWN', inputTokens: null, outputTokens: null, totalTokens: null}, sources: [],
+        }
+      }
+    },
+  });
+  render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
+                            onUpdated={vi.fn()} onChooseModel={vi.fn()} onConfigurationRejected={vi.fn()}
+                            onInteraction={vi.fn()} onOpenToolSettings={vi.fn()} t={t}/>);
+  expect(await screen.findByText(/模型响应超过连接响应字节上限/)).toHaveTextContent('远端结果及费用仍待核对');
+  expect(screen.getByText('部分回复')).toBeInTheDocument();
+  expect(screen.getByText('已有部分回答')).toBeInTheDocument();
+  expect(screen.queryByText('recovery.unknown')).not.toBeInTheDocument();
+  expect(api.turnsForChat).not.toHaveBeenCalled();
+});
+
 it('marks only a failed viewed candidate when a complete successful answer remains selected for context', async () => {
   const messages = (await import('@/locales/zh-CN/aiChat')).default;
   const uiT = (key: string) => messages[`app.aiChat.${key}` as keyof typeof messages] ?? key;
@@ -1381,6 +1428,25 @@ it('lets the user isolate corrupt recovery through the page and release only the
   expect(api.regenerateChat).not.toHaveBeenCalled();
   expect(api.cancelInvocation).not.toHaveBeenCalled();
   expect(api.createConversation).not.toHaveBeenCalled();
+});
+
+it('blocks new questions without showing the busy warning during an active execution', async () => {
+  const onInteraction = vi.fn();
+  vi.mocked(api.getConversationExecutionState).mockResolvedValue(result({
+    conversationId: 'conversation', version: 3,
+    activeExecution: {kind: 'RUN', executionId: 'other'}, observedAt: conversation.updatedAt,
+  }));
+  render(<BusinessChatPanel config={config} context={context} conversation={conversation} options={[]} dirty={false}
+                            onUpdated={vi.fn()} onChooseModel={vi.fn()} onConfigurationRejected={vi.fn()}
+                            onInteraction={onInteraction} onOpenToolSettings={vi.fn()} t={t}/>);
+  const input = screen.getByRole('textbox', {name: '输入问题'});
+  fireEvent.change(input, {target: {value: '下一轮问题'}});
+  await waitFor(() => expect(onInteraction).toHaveBeenCalledWith(expect.objectContaining({active: true})));
+  await waitFor(() => expect(screen.getByRole('button', {name: '发送'})).toBeDisabled());
+  expect(screen.queryByText('recovery.busy')).not.toBeInTheDocument();
+  fireEvent.keyDown(input, {key: 'Enter', code: 'Enter'});
+  expect(api.turnsForChat).not.toHaveBeenCalled();
+  expect(input).toHaveValue('下一轮问题');
 });
 
 it('explains insufficient available funds as held money while leaving the record lookup in the costs view', async () => {

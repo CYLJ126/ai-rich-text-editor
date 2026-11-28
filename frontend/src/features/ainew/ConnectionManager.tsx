@@ -1,6 +1,6 @@
 import {useConfigurationDraft} from '@/features/configuration/ConfigurationBoundary';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Alert, Button, Card, Flex, Form, Input, InputNumber, Popconfirm, Select, Tag, Typography} from 'antd';
+import {Alert, Button, Card, Flex, Form, Input, InputNumber, Popconfirm, Select, Typography} from 'antd';
 import {AiApiError} from '@/services/arte-ai/request';
 import {
   type ConnectionCommand,
@@ -14,6 +14,7 @@ import {
 } from '@/services/platform/connection';
 import {type Operation, readOperation, saveOperation} from './storage';
 import MasterDetailLayout from '@/components/MasterDetailLayout';
+import './configurationStateToggle.css';
 
 type Saved = { scope: { tenantId: string; workspaceId: string }; command: ConnectionCommand };
 type Props = {
@@ -230,11 +231,28 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
       key: JSON.stringify(connection.reference),
       label: `以此版本编辑 ${connection.reference.id}@${connection.reference.version}`,
       disabled: disabled || dirty,
+      actions: <Popconfirm
+        title={connection.state === 'ENABLED' ? '停用此连接的全部版本？引用它的个人模型将无法通过当前模板检查。' : '启用此连接？仍会检查租户、空间政策和模型资格。'}
+        okText={connection.state === 'ENABLED' ? '确认停用' : '确认启用'} cancelText="取消"
+        disabled={disabled || dirty}
+        onConfirm={() => run({
+          kind: 'state',
+          request: {
+            expectedVersion: view!.version,
+            id: connection.reference.id,
+            enabled: connection.state !== 'ENABLED'
+          }
+        })}>
+        <Button size="small"
+                className={`configuration-state-toggle${connection.state === 'ENABLED' ? ' is-enabled' : ''}`}
+                aria-label={`${connection.state === 'ENABLED' ? '停用' : '启用'}连接 ${connection.reference.id}@${connection.reference.version}`}
+                aria-pressed={connection.state === 'ENABLED'} disabled={disabled || dirty}>
+          {connection.state === 'ENABLED' ? '已启用' : '已停用'}
+        </Button>
+      </Popconfirm>,
       content: <Flex vertical gap={8}>
         <Typography.Text
           strong>{connection.providerId} · {connection.reference.id}@{connection.reference.version}</Typography.Text>
-        <Tag
-          color={connection.state === 'ENABLED' ? 'green' : 'default'}>{connection.state === 'ENABLED' ? '已启用' : '已停用'}</Tag>
         <Typography.Text>{connection.endpoint}</Typography.Text>
         <Typography.Text
           type="secondary">{connection.protocol.id}@{connection.protocol.version} ·
@@ -304,15 +322,6 @@ function Manager({userId, onUnsafeChange, egressRevision, onCatalogChanged}: Pro
             }}>放弃连接修改</Button></Flex>
         </Form>
       </Card>
-      {selected && view.connections.filter(c => JSON.stringify(c.reference) === selected).map(connection => <Popconfirm
-        key={selected}
-        title={connection.state === 'ENABLED' ? '停用此连接的全部版本？引用它的个人模型将无法通过当前模板检查。' : '启用此连接？仍会检查租户、空间政策和模型资格。'}
-        onConfirm={() => run({
-          kind: 'state',
-          request: {expectedVersion: view.version, id: connection.reference.id, enabled: connection.state !== 'ENABLED'}
-        })}>
-        <Button disabled={disabled || dirty}>{connection.state === 'ENABLED' ? '停用连接' : '启用连接'}</Button>
-      </Popconfirm>)}
     </>}
   </MasterDetailLayout>;
 }

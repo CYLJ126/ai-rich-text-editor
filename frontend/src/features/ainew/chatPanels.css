@@ -472,10 +472,15 @@
 .ainew-thinking-body {
   max-block-size: min(260px, 38vh);
   overflow: auto;
+  scrollbar-width: none;
   padding: 8px 10px;
   border-top: 1px solid var(--ant-color-border-secondary);
   font-size: 13px;
   line-height: 1.65;
+}
+
+.ainew-thinking-body::-webkit-scrollbar {
+  display: none;
 }
 
 .ainew-thinking-text {

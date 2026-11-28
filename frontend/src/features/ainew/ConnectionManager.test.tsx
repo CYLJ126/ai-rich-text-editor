@@ -1,5 +1,5 @@
 import React from 'react';
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {AiApiError} from '@/services/arte-ai/request';
 import * as api from '@/services/platform/connection';
@@ -133,6 +133,7 @@ it('selects a published connection in the right form and protects edits until ca
   expect(screen.getByRole('textbox', {name: 'API 基础地址'})).toHaveValue('https://api.deepseek.com/v1');
   fireEvent.change(screen.getByRole('textbox', {name: 'API 基础地址'}), {target: {value: 'https://api.deepseek.com/v2'}});
   expect(screen.getByRole('button', {name: '创建连接新版本'})).toBeDisabled();
+  expect(screen.getByRole('button', {name: '停用连接 personal-deepseek@db-v1'})).toBeDisabled();
   fireEvent.click(screen.getByRole('button', {name: '重新读取连接目录'}));
   await waitFor(() => expect(api.getConnections).toHaveBeenCalledTimes(2));
   expect(screen.getByRole('textbox', {name: 'API 基础地址'})).toHaveValue('https://api.deepseek.com/v2');
@@ -141,4 +142,43 @@ it('selects a published connection in the right form and protects edits until ca
   expect(screen.getByRole('textbox', {name: '连接标识'})).toHaveValue('');
   expect(screen.getByRole('textbox', {name: 'API 基础地址'})).toHaveValue('');
   expect(api.executeConnectionCommand).not.toHaveBeenCalled();
+});
+
+it('toggles the connection from its card after confirmation without selecting it', async () => {
+  const second = {...saved.connections[0], reference: {...saved.connections[0].reference, version: 'db-v2'}};
+  const enabled = {...saved, version: 2, connections: [saved.connections[0], second]};
+  const disabled = {
+    ...enabled,
+    version: 3,
+    connections: enabled.connections.map(connection => ({...connection, state: 'DISABLED' as const}))
+  };
+  vi.mocked(api.getConnections).mockResolvedValue(enabled);
+  vi.mocked(api.executeConnectionCommand).mockResolvedValueOnce(disabled).mockResolvedValueOnce({
+    ...enabled,
+    version: 4
+  });
+  render(<ConnectionManager userId="alice"/>);
+  const toggle = await screen.findByRole('button', {name: '停用连接 personal-deepseek@db-v2'});
+  expect(toggle).toHaveTextContent('已启用');
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(toggle);
+  expect(screen.getByRole('button', {name: '以此版本编辑 personal-deepseek@db-v2'})).toHaveAttribute('aria-pressed', 'false');
+  const confirmDisable = await screen.findByRole('button', {name: '确认停用'});
+  expect(within(confirmDisable.closest('.ant-popover') as HTMLElement).getByText(/停用此连接的全部版本/)).toBeInTheDocument();
+  expect(api.executeConnectionCommand).not.toHaveBeenCalled();
+  fireEvent.click(confirmDisable);
+  await waitFor(() => expect(api.executeConnectionCommand).toHaveBeenCalledWith({
+    kind: 'state', request: {expectedVersion: 2, id: 'personal-deepseek', enabled: false}
+  }, expect.any(String)));
+  const enable = await screen.findByRole('button', {name: '启用连接 personal-deepseek@db-v1'});
+  expect(enable).toHaveTextContent('已停用');
+  expect(enable).toHaveAttribute('aria-pressed', 'false');
+  const card = enable.closest('.master-detail-card');
+  expect(card && within(card).getByRole('button', {name: '启用连接 personal-deepseek@db-v1'})).toBe(enable);
+  fireEvent.click(enable);
+  fireEvent.click(await screen.findByRole('button', {name: '确认启用'}));
+  await waitFor(() => expect(api.executeConnectionCommand).toHaveBeenLastCalledWith({
+    kind: 'state', request: {expectedVersion: 3, id: 'personal-deepseek', enabled: true}
+  }, expect.any(String)));
+  await screen.findByRole('button', {name: '停用连接 personal-deepseek@db-v1'});
 });

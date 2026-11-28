@@ -255,7 +255,7 @@ describe('配置发现与选择', () => {
     );
   });
 
-  it('多个模型由用户选择，切换后更新兼容预算和推荐参数', async () => {
+  it('首次选择模型时使用兼容预算和推荐参数', async () => {
     vi.mocked(discoverChatOptions).mockResolvedValue(
       reply({modelOptions: [model, alternate]}),
     );
@@ -450,7 +450,7 @@ describe('配置发现与选择', () => {
     });
     await select('模型', 'Small model · small@v2');
     await waitFor(() =>
-      expect(screen.getByLabelText('最大输入 Token')).toHaveValue('768'),
+      expect(screen.getByLabelText('最大输入 Token')).toHaveValue('1023'),
     );
     apply();
     await waitFor(() => expect(saved().bindingId).toBe('small'));

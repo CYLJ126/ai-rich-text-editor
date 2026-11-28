@@ -641,6 +641,7 @@ function WorkspaceChat({
           activeKey={tab} onChange={setTab} destroyOnHidden={false} items={[
       {
         key: 'settings',
+        className: 'ainew-session-pane',
         label: '',
         icon: <Tooltip title='会话设置'><MessageOutlined aria-label="会话设置"/></Tooltip>,
         forceRender: true,
