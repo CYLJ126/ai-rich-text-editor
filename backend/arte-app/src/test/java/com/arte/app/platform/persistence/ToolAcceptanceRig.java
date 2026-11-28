@@ -3,7 +3,7 @@ package com.arte.app.platform.persistence;
 import com.arte.ai.persistence.r2dbc.R2dbcToolObservationStore;
 import com.arte.ai.spi.persistence.ToolObservationStore;
 import com.arte.ai.spi.persistence.ToolDiscoveryManagementStore;
-import com.arte.app.platform.ai.PlatformToolManagementAccess;
+import com.arte.app.platform.ai.R2dbcToolManagementAccess;
 import com.arte.app.platform.ai.R2dbcToolCatalogStore;
 import com.arte.app.platform.ai.R2dbcToolDiscoveryManagementStore;
 import com.arte.app.platform.ai.R2dbcToolUseAuthorization;
@@ -37,8 +37,7 @@ import com.arte.ai.web.ToolManagementExceptionHandler;
 import com.arte.ai.web.controller.*;
 import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.PlatformToolExecutionConfiguration;
-import com.arte.app.platform.ai.PlatformToolInvocationConfiguration;
-import com.arte.app.platform.ai.PlatformToolManagementConfiguration;
+import com.arte.app.platform.ai.ToolAuthorizationJdbcFixtures;
 import com.arte.app.platform.ai.tool.LocalTextTools;
 import com.arte.core.i18n.MessageUtils;
 import com.arte.core.pojo.platform.Scope;
@@ -122,7 +121,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
 
     ApplicationContextRunner context(DataSource source, ExecuteFunction observationQueries) {
         var discoveryDatabase = AiR2dbcTestDatabase.connect(base.f.source);
-        return base.context(source).withUserConfiguration(PlatformToolManagementConfiguration.class, PlatformToolInvocationConfiguration.class,
+        return base.context(source).withUserConfiguration(ToolAuthorizationJdbcFixtures.class,
                         PlatformToolExecutionConfiguration.class, AiReactiveTestStorageConfiguration.Tools.class)
                 .withBean(ToolObservationStore.class, () -> {
                     var connection = observationConnection();
@@ -199,7 +198,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
         var database = context.getBean(AiR2dbcTestDatabase.class);
         var identities = new R2dbcRbacIdentityService(database.client(), database.transactions(),
                 context.getBean(RbacIdentityProvider.class));
-        var discoveryAccess = new PlatformToolManagementAccess(new R2dbcToolUseAuthorization(
+        var discoveryAccess = new R2dbcToolManagementAccess(new R2dbcToolUseAuthorization(
                 database.client(), database.transactions(), identities, base.f.json, Clock.systemUTC()), Clock.systemUTC());
         return login -> {
             var jdbcSession = jdbcAccess.capture(login);

@@ -127,7 +127,7 @@ arte.article.attachments.qiniu.domain=
 # ======================== 新版 AI 数据库模式配置 ========================
 # Maven 将本段过滤到 classpath:ai/config/application.properties，由应用的 spring.config.import 导入。
 # 修改部署配置后重新构建运行资源。
-# 1. 启动前在 appDataSource 所用 MySQL 库安装AI 执行、控制面和模型表。
+# 1. 启动前在 应用 R2DBC 连接使用的 MySQL 库安装AI 执行、控制面和模型表。
 #    依赖和安装顺序见 ../arte-app/docs/MODEL_CONFIGURATION_M5.md 的「新装和部署边界」。
 #    另执行 arte-ai-model-egress-policy-ddl-mysql.sql 和 arte-ai-model-egress-rbac-dml-mysql.sql。
 # 2. 显式授予平台安全人员 aiSecurity:manageEgress，并分配「环境配置」和「模型配置」菜单。
@@ -155,7 +155,6 @@ arte.ai-tool.discovery.refresh-on-startup=true
 arte.ai-tool-chat.enabled=true
 arte.ai-tool-chat.worker-enabled=true
 # 工具聊天的轮询间隔、租约和批量大小由 common.properties 提供默认值。
-arte.ai.data-source-bean=appDataSource
 arte.ai.release-ref=example-release-v1
 
 # 审核配置、实际模型、授权及预算均由数据库保存；仅保留部署参数和执行硬上限。

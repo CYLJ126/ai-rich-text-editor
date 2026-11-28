@@ -45,7 +45,7 @@ public class WorkspaceLifecycleConfiguration {
     @Bean
     WorkspaceClosureInspector workspaceAiRetentionInspector(@Qualifier("appDataSource") DataSource platform,
                                                             Environment environment, ListableBeanFactory beans) {
-        String name = environment.getProperty("arte.ai.data-source-bean", "appDataSource");
+        String name = environment.getProperty("arte.test.workspace-retention.ai-source", "appDataSource");
         if (!beans.containsBean(name)) return new WorkspaceClosureInspector() {
             public String domain() {
                 return "ai";

@@ -1,6 +1,5 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ai.config.AiProperties;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
 import com.arte.ai.spi.credential.ConnectionCredentialResolver;
 import com.arte.ai.spi.model.ModelAclAccess;
@@ -29,7 +28,6 @@ import java.util.concurrent.TimeoutException;
 public final class ModelPublicationStartupSafety implements SmartInitializingSingleton {
 
     private final DatabaseClient database;
-    private final AiProperties properties;
     private final ObjectProvider<ModelPublicationRuntime> runtime;
     private final ObjectProvider<R2dbcModelPublicationCommands> reactivePublications;
     private final ObjectProvider<R2dbcGenerationDispatchAuthorization> reactiveAuthority;
@@ -38,14 +36,13 @@ public final class ModelPublicationStartupSafety implements SmartInitializingSin
     private final ObjectProvider<AiResourceEntitlementService> entitlements;
     private final ObjectProvider<ConnectionCredentialResolver> credentials;
 
-    public ModelPublicationStartupSafety(DatabaseClient database, AiProperties properties,
+    public ModelPublicationStartupSafety(DatabaseClient database,
                                          ObjectProvider<ModelPublicationRuntime> runtime, ObjectProvider<ModelAclAccess> acl,
                                          ObjectProvider<AiResourceEntitlementService> entitlements, ObjectProvider<ConnectionCredentialResolver> credentials,
                                          ObjectProvider<R2dbcModelPublicationCommands> reactivePublications,
                                          ObjectProvider<R2dbcGenerationDispatchAuthorization> reactiveAuthority,
                                          org.springframework.core.env.Environment environment) {
         this.database = database;
-        this.properties = properties;
         this.runtime = runtime;
         this.reactivePublications = reactivePublications;
         this.reactiveAuthority = reactiveAuthority;
@@ -82,6 +79,6 @@ public final class ModelPublicationStartupSafety implements SmartInitializingSin
         if (!authorityReady || !(credentials.getIfAvailable() instanceof ModelPublicationCredentialResolver)) {
             throw new IllegalStateException("Stored resource models require enabled publication, DATABASE control and resource credential resolver");
         }
-        ModelAclStartupSafety.requireReady(properties, acl.getIfAvailable(), entitlements.getIfAvailable());
+        ModelAclStartupSafety.requireReady(acl.getIfAvailable(), entitlements.getIfAvailable());
     }
 }

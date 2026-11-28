@@ -335,7 +335,7 @@ class ArticleAiContextIntegrationTest {
         }));
         adapter.canvasMaterials(() -> records);
         try (ArticleCanvasAiService service = new ArticleCanvasAiService(records, canvases, writing, adapter, commands, transactions,
-                new ArticleAiExecutionContext(factory), platform, control, new AiProperties(true, null, "release", null, null), clock, true)) {
+                new ArticleAiExecutionContext(factory), platform, control, new AiProperties(true, "release", null, null), clock, true)) {
             service.close();
             // 公共展示接口仍拒绝嵌套，修复不能放宽平台事务约束。
             assertThrows(IllegalStateException.class, () -> transactions.readOnly(() -> writing.get(actor, ARTICLE)));
@@ -451,7 +451,7 @@ class ArticleAiContextIntegrationTest {
         var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
                 new ArticleAiExecutionContext(factory), interfaceMock(ConversationService.class), interfaceMock(ChatService.class), interfaceMock(AiActionService.class),
                 interfaceMock(BindingManager.class), interfaceMock(ExecutionReceiptService.class), interfaceMock(ExecutionControl.class), interfaceMock(ExecutionEventService.class),
-                interfaceMock(ContextService.class), new AiProperties(true, "appDataSource", "release", null, null), clock, null);
+                interfaceMock(ContextService.class), new AiProperties(true, "release", null, null), clock, null);
         var resultService = interfaceMock(com.arte.ai.api.entry.ChatResultEvidenceService.class);
         var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
                 transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), receipts, ids, clock), receipts)
@@ -595,7 +595,7 @@ class ArticleAiContextIntegrationTest {
         var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
                 new ArticleAiExecutionContext(factory), conversations, interfaceMock(ChatService.class), actions,
                 interfaceMock(BindingManager.class), aiReceipt, aiExecution, aiEvents, snapshots,
-                new AiProperties(true, "appDataSource", "release", null, null), clock, null, governance);
+                new AiProperties(true, "release", null, null), clock, null, governance);
         var adoption = new ArticleAiAdoptionService(ai, aiStore, writing, articles, codec, adapter, authorization, guard,
                 transactions, new DefaultCommandExecutor(transactions, new CurrentPrincipalResolver(identities), commandReceipts, ids, clock), commandReceipts);
         var base = new ArticleAi.Base(1, 1, null, null);
@@ -726,7 +726,7 @@ class ArticleAiContextIntegrationTest {
         var ai = new ArticleAiService(aiStore, articles, writing, authorization, guard, transactions,
                 new ArticleAiExecutionContext(factory), interfaceMock(ConversationService.class), interfaceMock(ChatService.class), oldActions,
                 interfaceMock(BindingManager.class), interfaceMock(ExecutionReceiptService.class), status, events, snapshots,
-                new AiProperties(true, "appDataSource", "release", null, null), clock, null)
+                new AiProperties(true, "release", null, null), clock, null)
                 .preparedActions(prepared).templateTrials(adapter);
         when(prepared.activeTask(anyString(), any())).thenAnswer(call -> {
             var definition = new DefinitionRef("action", call.getArgument(0), "2");

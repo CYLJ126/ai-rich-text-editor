@@ -43,7 +43,7 @@ public record TestAiConfiguration(boolean enabled, String dataSourceBean, String
     }
 
     public AiProperties deployment() {
-        return new AiProperties(enabled, dataSourceBean, releaseRef, persistence, limits);
+        return new AiProperties(enabled, releaseRef, persistence, limits);
     }
 
     public ControlConfiguration snapshot() {

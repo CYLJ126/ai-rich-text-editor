@@ -126,7 +126,7 @@ public class ToolManagementHttpTest {
         database = AiR2dbcTestDatabase.connect(ds);
         catalog = new R2dbcToolCatalogStore(database.client(), database.transactions(), codec, clock);
         releases = new R2dbcToolReleaseStore(database.client(), database.transactions(), catalog, codec, clock);
-        var config = new AiProperties(true, "appDataSource", "release", null,
+        var config = new AiProperties(true, "release", null,
                 new AiProperties.Limits(100_000, 4096, 100_000, Duration.ofSeconds(60), Duration.ofHours(1)));
         var reader = new R2dbcToolBindingCurrentReader(database.client(), database.transactions(), codec, catalog, releases, clock, config, scheduler);
         bindings = new R2dbcToolBindingStore(database.client(), database.transactions(), codec, reader, catalog, releases, clock);

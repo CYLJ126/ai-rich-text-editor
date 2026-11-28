@@ -40,7 +40,7 @@ public class LegacyModelPublicationConfiguration {
                                                 @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json,
                                                 AiProperties properties, ModelManagementProperties management,
                                                 ObjectProvider<ModelSharingStore> sharing, ModelResourceStore models) {
-        if (!properties.enabled() || !"appDataSource".equals(properties.dataSourceBean()) || !management.enabled()) {
+        if (!properties.enabled() || !management.enabled()) {
             throw new IllegalStateException("Personal model publication requires enabled model management and DATABASE AI on appDataSource");
         }
         ModelPublicationStoreServiceImpl store = new ModelPublicationStoreServiceImpl(resources, mapper, tx, json);

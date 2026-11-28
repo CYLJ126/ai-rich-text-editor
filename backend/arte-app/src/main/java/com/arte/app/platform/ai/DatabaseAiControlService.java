@@ -171,8 +171,6 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
             if (!environment.getProperty("arte.platform." + key + ".enabled", Boolean.class, false))
                 throw new IllegalStateException("Database AI requires public identity, persistence and workspace services");
         }
-        if (!"appDataSource".equals(infrastructure.dataSourceBean()))
-            throw new IllegalStateException("Database AI requires appDataSource");
         this.mapper = mapper;
         this.json = json;
         this.identities = identities;

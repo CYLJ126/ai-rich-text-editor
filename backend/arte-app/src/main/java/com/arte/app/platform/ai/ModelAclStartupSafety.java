@@ -1,6 +1,5 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ai.config.AiProperties;
 import com.arte.ai.infrastructure.control.ConfigurationAiResourceEntitlementService;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
 import com.arte.ai.spi.model.ModelAclAccess;
@@ -26,22 +25,19 @@ import java.util.concurrent.TimeoutException;
 public final class ModelAclStartupSafety implements SmartInitializingSingleton {
 
     private final DatabaseClient database;
-    private final AiProperties properties;
     private final ObjectProvider<ModelAclAccess> access;
     private final ObjectProvider<AiResourceEntitlementService> entitlements;
 
-    public ModelAclStartupSafety(DatabaseClient database, AiProperties properties,
+    public ModelAclStartupSafety(DatabaseClient database,
                                  ObjectProvider<ModelAclAccess> access, ObjectProvider<AiResourceEntitlementService> entitlements) {
         this.database = database;
-        this.properties = properties;
         this.access = access;
         this.entitlements = entitlements;
     }
 
-    static void requireReady(AiProperties properties, ModelAclAccess gate, AiResourceEntitlementService service) {
-        if (gate == null || !(service instanceof ConfigurationAiResourceEntitlementService configured) || !configured.usesModelAcl(gate)
-                || !"appDataSource".equals(properties.dataSourceBean())) {
-            throw new IllegalStateException("Migrated model scopes require the public model ACL gate and shared appDataSource");
+    static void requireReady(ModelAclAccess gate, AiResourceEntitlementService service) {
+        if (gate == null || !(service instanceof ConfigurationAiResourceEntitlementService configured) || !configured.usesModelAcl(gate)) {
+            throw new IllegalStateException("Migrated model scopes require the public model ACL gate");
         }
     }
 
@@ -49,7 +45,7 @@ public final class ModelAclStartupSafety implements SmartInitializingSingleton {
     public void afterSingletonsInstantiated() {
         tableExists(database, "arte_ai_model_acl_scope").filter(Boolean::booleanValue)
                 .flatMap(present -> database.sql("SELECT scope_key FROM arte_ai_model_acl_scope LIMIT 1").mapValue(String.class).one())
-                .doOnNext(key -> requireReady(properties, access.getIfAvailable(), entitlements.getIfAvailable()))
+                .doOnNext(key -> requireReady(access.getIfAvailable(), entitlements.getIfAvailable()))
                 .timeout(Duration.ofSeconds(30))
                 .onErrorMap(failure -> failure instanceof DataAccessException || failure instanceof TimeoutException,
                         failure -> new IllegalStateException("Cannot establish model ACL migration authority", failure))

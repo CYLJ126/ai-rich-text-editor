@@ -16,7 +16,6 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.ClosureBlocker;
 import com.arte.core.spi.workspace.WorkspaceClosureInspector;
 import com.arte.core.spi.workspace.WorkspaceClosureInspector.Inspection;
-import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.env.Environment;
 import org.springframework.dao.DataAccessException;
@@ -58,10 +57,9 @@ public final class R2dbcWorkspaceRetentionChecks {
     private final List<String> domains;
     private final boolean articleRequired;
     private final boolean aiEnabled;
-    private final String aiSourceBlocker;
 
     public R2dbcWorkspaceRetentionChecks(DatabaseClient database, PlatformJson json, Environment environment,
-                                         ListableBeanFactory beans, List<WorkspaceClosureInspector> installed) {
+                                         List<WorkspaceClosureInspector> installed) {
         this.database = database;
         this.json = json;
         this.articleRequired = environment.getProperty("arte.article.writing.enabled", Boolean.class, false);
@@ -75,9 +73,6 @@ public final class R2dbcWorkspaceRetentionChecks {
         }
         this.installedDomains = Set.copyOf(configured);
         this.aiEnabled = environment.getProperty("arte.ai.enabled", Boolean.class, false);
-        String aiSource = environment.getProperty("arte.ai.data-source-bean", "appDataSource");
-        this.aiSourceBlocker = "appDataSource".equals(aiSource) ? null
-                : beans.containsBean(aiSource) ? "AI_SEPARATE_DATASOURCE" : "AI_DATASOURCE_UNAVAILABLE";
         var all = new TreeSet<>(configured);
         all.addAll(List.of("ai", "resources"));
         if (articleRequired) all.add("article");
@@ -171,7 +166,6 @@ public final class R2dbcWorkspaceRetentionChecks {
     }
 
     private Mono<Inspection> ai(Scope scope, Set<String> tables) {
-        if (aiSourceBlocker != null) return Mono.just(unavailable("ai", aiSourceBlocker));
         if (Collections.disjoint(AI_CORE, tables) && !aiEnabled) return Mono.just(new Inspection(List.of(), Map.of("invocations", 0L)));
         if (!tables.containsAll(AI_CORE)) return Mono.just(unavailable("ai", "AI_SCHEMA_UNAVAILABLE"));
         var facts = new AiFacts();

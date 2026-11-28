@@ -4,7 +4,6 @@
 arte:
   ai:
     enabled: true
-    data-source-bean: appDataSource
     release-ref: example-release-v1
     persistence:
       threads: 4

@@ -36,8 +36,6 @@ public class PlatformBudgetReconciliationConfiguration {
                                                     PreferenceStore preferences, @Qualifier("platformAuthorizationService") ObjectProvider<AuthorizationService> authorization,
                                                     ResourceGrantStore grants, AuditSink audit, @Qualifier("aiClock") Clock clock,
                                                     @Qualifier("aiPersistenceScheduler") Scheduler scheduler, com.arte.ai.config.AiProperties properties) {
-        if (!"appDataSource".equals(properties.dataSourceBean()))
-            throw new IllegalStateException("Budget reconciliation requires the same appDataSource transaction");
         return new PlatformBudgetAccountAccess(source, identities, permissionReaders.create(source), transactions,
                 new WorkspaceGovernanceLocks(transactions, tenants, workspaces, tenantMembers, members, preferences),
                 authorization, grants, audit, clock, scheduler);

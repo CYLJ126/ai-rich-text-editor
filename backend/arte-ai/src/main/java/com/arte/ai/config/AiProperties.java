@@ -10,24 +10,22 @@ import java.time.Duration;
  * AI 模块部署参数。模型、授权、连接、费率和预算定义只从数据库控制面读取。
  *
  * @param enabled AI 启用开关
- * @param dataSourceBean 物理数据源 Bean 名称
  * @param releaseRef 部署发布标识
  * @param persistence 数据库调度资源上限
  * @param limits 执行限制的部署上限
  * @param automation 写作自动化开关
  */
 @ConfigurationProperties(prefix = "arte.ai", ignoreUnknownFields = false)
-public record AiProperties(boolean enabled, String dataSourceBean, String releaseRef,
+public record AiProperties(boolean enabled, String releaseRef,
                               Persistence persistence, Limits limits, Automation automation) {
 
-    public AiProperties(boolean enabled, String dataSourceBean, String releaseRef,
+    public AiProperties(boolean enabled, String releaseRef,
                            Persistence persistence, Limits limits) {
-        this(enabled, dataSourceBean, releaseRef, persistence, limits, null);
+        this(enabled, releaseRef, persistence, limits, null);
     }
 
     @ConstructorBinding
     public AiProperties {
-        dataSourceBean = dataSourceBean == null ? "appDataSource" : ContractChecks.id(dataSourceBean, "dataSourceBean");
         persistence = persistence == null ? new Persistence(4, 256) : persistence;
         limits = limits == null ? defaultLimits() : limits;
         automation = automation == null ? new Automation(false, false) : automation;

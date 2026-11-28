@@ -635,7 +635,7 @@ public class ToolBindingStoreTest {
     private static AiProperties properties(ToolExecutionPolicy policy) {
         var limits = new AiProperties.Limits(Math.toIntExact(policy.maxInputBytes()), 4096, policy.maxOutputBytes(),
                 policy.timeout(), Duration.ofHours(1));
-        return new AiProperties(true, "appDataSource", "release", null, limits);
+        return new AiProperties(true, "release", null, limits);
     }
 
     private record Node(StaticToolRegistry registry, StaticToolDiscovery discovery, ToolReleaseService release,
