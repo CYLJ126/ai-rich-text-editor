@@ -28,7 +28,7 @@ import java.time.Duration;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({HttpHealthToolProperties.class, AiHttpProperties.class})
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-tool-http.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-tool-http.enabled"}, havingValue = "true")
 public class PlatformHttpToolConfiguration {
 
     private static ConnectionDefinition connection(HttpHealthToolProperties properties) {

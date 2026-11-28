@@ -32,9 +32,9 @@ import java.util.function.Function;
  * @since 2026/11/7 00:09 ✾
  */
 @RestController
-@RequestMapping("/ai-new/assistant")
+@RequestMapping("/ai/assistant")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-assistant.enabled", "platform.identity.enabled",
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.identity.enabled",
         "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class AssistantManagementController {
 

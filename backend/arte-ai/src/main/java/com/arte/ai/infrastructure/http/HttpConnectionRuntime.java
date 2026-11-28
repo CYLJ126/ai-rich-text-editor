@@ -64,8 +64,8 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
     private final HttpRuntimeOptions options;
     private final HttpEgressPolicy egress;
     private final Clock clock;
-    private final Scheduler dns = Schedulers.newBoundedElastic(4, 256, "arte-ainew-dns");
-    private final LoopResources loops = LoopResources.create("arte-ainew-http", 1, 4, true);
+    private final Scheduler dns = Schedulers.newBoundedElastic(4, 256, "arte-ai-dns");
+    private final LoopResources loops = LoopResources.create("arte-ai-http", 1, 4, true);
     private final Map<PoolKey, Pool> pools = new LinkedHashMap<>(16, 0.75f, true);
     private boolean closed;
 
@@ -289,7 +289,7 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
                     .responseTimeout(definition.responseTimeout()).disableRetry(true).followRedirect(false)
                     .httpResponseDecoder(spec -> spec.maxHeaderSize(16_384))
                     .doOnRequest((request, connection) -> {
-                        Attribute<AtomicInteger> uses = connection.channel().attr(AttributeKey.<AtomicInteger>valueOf("arte-ainew-http-uses"));
+                        Attribute<AtomicInteger> uses = connection.channel().attr(AttributeKey.<AtomicInteger>valueOf("arte-ai-http-uses"));
                         uses.setIfAbsent(new AtomicInteger());
                         log.info("AI_HTTP_CONNECTION invocationId={} traceId={} connectionId={} reused={}",
                                 runtime.execution().executionId(), runtime.execution().traceId(), definition.definition().id(), uses.get().getAndIncrement() > 0);
@@ -378,7 +378,7 @@ public final class HttpConnectionRuntime implements ConnectionRuntime<HttpConnec
                 dispose(idle.getValue());
                 pools.remove(idle.getKey());
             }
-            pool = new Pool(ConnectionProvider.builder("arte-ainew-" + UUID.randomUUID())
+            pool = new Pool(ConnectionProvider.builder("arte-ai-" + UUID.randomUUID())
                     .maxConnections(options.connectionsPerPool()).pendingAcquireMaxCount(options.pendingAcquires())
                     .pendingAcquireTimeout(options.acquireTimeout()).maxIdleTime(Duration.ofMinutes(1))
                     .maxLifeTime(Duration.ofMinutes(5)).build(),

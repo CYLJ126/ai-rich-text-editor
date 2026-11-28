@@ -46,7 +46,7 @@ import static com.arte.app.platform.ai.R2dbcToolCatalogStore.MAX_RECORD_BYTES;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
 public final class R2dbcToolBindingStore implements ToolBindingStore {
     private static final JsonMapper ACTIVE_JSON = JsonMapper.builder().build();
     private final DatabaseClient database;

@@ -32,9 +32,9 @@ import java.util.Set;
  * @since 2026/10/22 14:40 ✾
  */
 @RestController
-@RequestMapping("/ai-new/tool")
+@RequestMapping("/ai/tool")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled"}, havingValue = "true")
 public class AiToolObservationController {
 
     private final ToolObservationService service;

@@ -34,7 +34,7 @@ import java.time.Clock;
  * @since 2026/10/20 16:20 ✾
  */
 @AutoConfiguration(after = AiAdmissionConfiguration.class, before = AiSearchQueryConfiguration.class)
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
 public class AiToolChatConfiguration {
 
     @Bean

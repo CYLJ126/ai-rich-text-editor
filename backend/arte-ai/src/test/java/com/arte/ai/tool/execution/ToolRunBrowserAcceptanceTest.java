@@ -31,17 +31,17 @@ public class ToolRunBrowserAcceptanceTest {
         try (var r = new ToolSubmissionExecutionTest.Rig()) {
             var mvc = r.mvc();
             var json = JsonMapper.builder().build();
-            var allowed = Set.of("/ai-new/tool/getTool", "/ai-new/tool/getBinding", "/ai-new/tool/previewInvocation",
-                    "/ai-new/tool/invokeTool", "/ai-new/tool/cancelToolInvocation", "/ai-new/invocation/getInvocationStatus",
-                    "/ai-new/invocation/getInvocationResult");
+            var allowed = Set.of("/ai/tool/getTool", "/ai/tool/getBinding", "/ai/tool/previewInvocation",
+                    "/ai/tool/invokeTool", "/ai/tool/cancelToolInvocation", "/ai/invocation/getInvocationStatus",
+                    "/ai/invocation/getInvocationResult");
             var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 15218), 0);
-            server.createContext("/arte/ai-new/", exchange -> {
+            server.createContext("/arte/ai/", exchange -> {
                 try {
                     SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of()));
                     String path = exchange.getRequestURI().getPath().substring("/arte".length());
                     byte[] output;
                     int status;
-                    if (path.equals("/ai-new/fixture") && exchange.getRequestMethod().equals("GET")) {
+                    if (path.equals("/ai/fixture") && exchange.getRequestMethod().equals("GET")) {
                         output = json.writeValueAsBytes(Map.of("binding", ToolManagementResponses.binding(r.f.binding)));
                         status = 200;
                     } else if (exchange.getRequestMethod().equals("POST") && allowed.contains(path)) {

@@ -30,7 +30,7 @@ import static com.arte.core.enums.ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT;
  * @since 2026/11/21 02:51 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-action.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-action.enabled", "ai-execution.enabled"}, havingValue = "true")
 public final class R2dbcPreparedActionTicketStore implements PreparedActionTicketStore {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final DatabaseClient database;

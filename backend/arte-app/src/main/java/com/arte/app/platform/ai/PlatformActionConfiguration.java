@@ -59,7 +59,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
  * @since 2026/11/16 11:14 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-action.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-action.enabled"}, havingValue = "true")
 public class PlatformActionConfiguration {
 
     @Bean
@@ -77,7 +77,7 @@ public class PlatformActionConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-execution", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-execution", name = "enabled", havingValue = "true")
     PreparedActionService preparedActionService(ObjectProvider<WritingActionDefinition> definitions,
                                                 ObjectProvider<WritingActionRegistration> registrations, ActionConfigurationService configurations,
                                                 AdmissionAuthorization authorization,

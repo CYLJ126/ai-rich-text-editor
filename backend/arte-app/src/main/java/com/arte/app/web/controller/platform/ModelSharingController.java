@@ -33,9 +33,9 @@ import java.util.Set;
  * @since 2026/11/01 19:25 ✾
  */
 @RestController
-@RequestMapping("/ai-new/model-sharing")
+@RequestMapping("/ai/model-sharing")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.ai-new-model-sharing", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-model-sharing", name = "enabled", havingValue = "true")
 public class ModelSharingController {
 
     private final R2dbcModelAclOperations queries;

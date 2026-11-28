@@ -41,9 +41,9 @@ import java.util.Locale;
  * @since 2026/10/31 15:00 ✾
  */
 @RestController
-@RequestMapping("/ai-new/model-resource")
+@RequestMapping("/ai/model-resource")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class ModelResourceController {
 
     private final PlatformAuthenticatedExecutor executor;

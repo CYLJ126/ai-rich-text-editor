@@ -24,8 +24,8 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  * @since 2026/11/21 13:44 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.ai-new.enabled", "arte.ai-new-search.enabled"}, havingValue = "true")
-@ConditionalOnExpression("${arte.ai-new-search.initialize-on-startup:false} || ${arte.ai-new-search.scan-enabled:false} || ${arte.ai-new-search.backfill-enabled:false} || ${arte.ai-new-search.reconcile-enabled:false}")
+@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-search.enabled"}, havingValue = "true")
+@ConditionalOnExpression("${arte.ai-search.initialize-on-startup:false} || ${arte.ai-search.scan-enabled:false} || ${arte.ai-search.backfill-enabled:false} || ${arte.ai-search.reconcile-enabled:false}")
 public final class R2dbcConversationSearchIndexLock implements ConversationSearchIndexLock.Reactive {
     private final ConnectionFactory connections;
     private final String name;

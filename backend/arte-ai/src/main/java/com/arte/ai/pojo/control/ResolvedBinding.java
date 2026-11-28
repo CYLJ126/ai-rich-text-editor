@@ -30,7 +30,7 @@ public record ResolvedBinding(DefinitionRef definition, CapabilityDescriptor cap
                               DefinitionRef rate) implements Serializable {
 
     /**
-     * 兼容既有 Java 调用及 arte.ai-new.bindings 的固定生成配置。
+     * 兼容既有 Java 调用及 arte.ai.bindings 的固定生成配置。
      * Spring 继续严格绑定原六个字段；新 TOOL 配置由后续独立控制面构造类型化目标。
      */
     @ConstructorBinding

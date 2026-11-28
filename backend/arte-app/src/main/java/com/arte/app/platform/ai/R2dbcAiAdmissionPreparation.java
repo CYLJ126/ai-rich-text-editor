@@ -57,7 +57,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RECONCIL
  * @since 2026/11/21 02:21 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "platform.identity.enabled",
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.identity.enabled",
         "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthorizationResolver, ExecutionPreparationAuthorizationResolver, AiControlConfigurationSource {
     private final DatabaseClient database;
@@ -74,7 +74,7 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
                                        R2dbcModelDispatchControl control,
                                        R2dbcWorkspaceAiGovernance governance, ObjectProvider<R2dbcModelAclOperations> models,
                                        PlatformJson json, AiProperties infrastructure,
-                                       @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
+                                       @Value("${arte.ai-model-publication.enabled:false}") boolean publicationEnabled) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;

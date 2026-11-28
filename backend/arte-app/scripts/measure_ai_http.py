@@ -56,7 +56,7 @@ def main():
                 '--max-time', str(timeout), '--header', '@' + str(header.resolve()), '--header', 'Content-Type: application/json',
                 '--header', 'X-Arte-Measurement-Id: ' + measurement_id, '--data-binary', '@' + str(payload),
                 '--dump-header', str(headers), '--output', str(content), '--write-out', '%{json}',
-                args.base_url.rstrip('/') + '/ai-new/' + path], capture_output=True, text=True)
+                args.base_url.rstrip('/') + '/ai/' + path], capture_output=True, text=True)
             stats = json.loads(call.stdout or '{}')
             response_headers = {}
             if headers.exists():

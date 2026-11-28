@@ -65,7 +65,7 @@ import static com.arte.core.constant.platform.PlatformActions.MODEL_PUBLISH;
  * @since 2026/11/21 00:11 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-new-model-publication", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-model-publication", name = "enabled", havingValue = "true")
 public final class R2dbcModelPublicationCommands {
     private static final String RESULT_SCHEMA = "model:version:v2";
     private final DatabaseClient database;

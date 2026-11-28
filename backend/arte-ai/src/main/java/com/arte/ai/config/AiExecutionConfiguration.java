@@ -48,7 +48,7 @@ import java.time.Clock;
  * @since 2026/10/6 16:14 ✾
  */
 @AutoConfiguration(after = {AiAdmissionConfiguration.class, AiGenerationConfiguration.class, AiToolExecutionConfiguration.class})
-@ConditionalOnProperty(prefix = "arte.ai-new-execution", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-execution", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties({AiExecutionProperties.class, AiEventProperties.class, AiContinuationProperties.class})
 public class AiExecutionConfiguration {
 
@@ -69,7 +69,7 @@ public class AiExecutionConfiguration {
     @Bean(name = "aiThinkingScheduler", destroyMethod = "dispose")
     @ConditionalOnBean(DataSource.class)
     Scheduler thinkingScheduler() {
-        return Schedulers.newBoundedElastic(4, 128, "arte-ainew-thinking");
+        return Schedulers.newBoundedElastic(4, 128, "arte-ai-thinking");
     }
 
     @Bean
@@ -161,7 +161,7 @@ public class AiExecutionConfiguration {
 
     @Bean(name = "aiWorkerScheduler", destroyMethod = "dispose")
     Scheduler scheduler() {
-        return Schedulers.newSingle("arte-ainew-worker");
+        return Schedulers.newSingle("arte-ai-worker");
     }
 
     @Bean("aiExecutionEventBroadcast")

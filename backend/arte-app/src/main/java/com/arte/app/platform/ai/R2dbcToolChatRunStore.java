@@ -66,7 +66,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
 public final class R2dbcToolChatRunStore implements ToolChatRunStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
@@ -79,7 +79,7 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
     public R2dbcToolChatRunStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                  R2dbcBudgetSettlementService budgets,
                                  Optional<R2dbcExecutionOutboxStore> locks,
-                                 @Value("${arte.ai-new-chat-command.gate-enabled:false}") boolean commandGateEnabled) {
+                                 @Value("${arte.ai-chat-command.gate-enabled:false}") boolean commandGateEnabled) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;

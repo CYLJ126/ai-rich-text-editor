@@ -65,7 +65,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
  * @since 2026/11/21 00:54 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class R2dbcWorkspaceAiGovernance {
     private static final String UPDATE_RULES = "workspace:ai:rules:update";
     private static final String RULES_SCHEMA = "workspace:ai:rules:v1";
@@ -93,7 +93,7 @@ public final class R2dbcWorkspaceAiGovernance {
                                       R2dbcCommandReceiptStore receipts, PublicOutboxStore outbox, PlatformIdGenerator ids,
                                       ExecutionRecordCodec codec, AiProperties infrastructure,
                                       ObjectProvider<R2dbcModelAclOperations> models,
-                                      @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
+                                      @Value("${arte.ai-model-publication.enabled:false}") boolean publicationEnabled) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;

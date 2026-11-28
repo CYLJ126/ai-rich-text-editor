@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Bean;
 import java.time.Clock;
 
 @AutoConfiguration(after = {AiAdmissionConfiguration.class, AiExecutionConfiguration.class})
-@ConditionalOnProperty(name = {"arte.ai-new.enabled", "arte.ai-new-execution.enabled", "arte.ai-new.automation.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-execution.enabled", "arte.ai.automation.enabled"}, havingValue = "true")
 public class AiAutomationConfiguration {
 
     @Bean
@@ -38,7 +38,7 @@ public class AiAutomationConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new.automation", name = "agent-enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai.automation", name = "agent-enabled", havingValue = "true")
     AgentRuntime aiAgentRuntime(DefaultAutomationRuntime workflow) {
         return workflow::startAgent;
     }

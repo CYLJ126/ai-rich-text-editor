@@ -23,7 +23,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  * @since 2026/11/20 00:07 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class R2dbcContextSnapshotStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

@@ -179,23 +179,23 @@ public class ToolSubmissionExecutionTest {
             var json = JsonMapper.builder().build();
             var input = Map.of("scope", Map.of("tenantId", "tenant", "workspaceId", "workspace"),
                     "input", Map.of("bindingId", r.f.binding.bindingId(), "arguments", Map.of(), "timeoutSeconds", 30));
-            var preview = request(mvc, "/ai-new/tool/previewInvocation", json.writeValueAsString(input), null);
+            var preview = request(mvc, "/ai/tool/previewInvocation", json.writeValueAsString(input), null);
             assertEquals(200, preview.getResponse().getStatus(), preview.getResponse().getContentAsString());
             assertEquals(0, r.f.invocations.get());
             var digest = json.readTree(preview.getResponse().getContentAsString()).get("data").get("planDigest").asString();
             var command = new java.util.HashMap<String, Object>(input);
             command.put("expectedPlanDigest", digest);
             var body = json.writeValueAsString(command);
-            var first = request(mvc, "/ai-new/tool/invokeTool", body, "original-key");
+            var first = request(mvc, "/ai/tool/invokeTool", body, "original-key");
             assertEquals(202, first.getResponse().getStatus(), first.getResponse().getContentAsString());
             var id = json.readTree(first.getResponse().getContentAsString()).get("data").get("executionId").asString();
             r.f.worker(r.f.dispatcher).pollOnce().block(WAIT);
             var query = json.writeValueAsString(Map.of("scope", input.get("scope"), "invocationId", id));
-            var status = request(mvc, "/ai-new/invocation/getInvocationStatus", query, null);
+            var status = request(mvc, "/ai/invocation/getInvocationStatus", query, null);
             assertEquals("SUCCEEDED", json.readTree(status.getResponse().getContentAsString()).get("data").get("state").asString());
-            var result = request(mvc, "/ai-new/invocation/getInvocationResult", query, null);
+            var result = request(mvc, "/ai/invocation/getInvocationResult", query, null);
             assertEquals("{\"text\":\"result\"}", json.readTree(result.getResponse().getContentAsString()).get("data").get("outputJson").asString());
-            var replay = request(mvc, "/ai-new/tool/invokeTool", body, "original-key");
+            var replay = request(mvc, "/ai/tool/invokeTool", body, "original-key");
             assertEquals(id, json.readTree(replay.getResponse().getContentAsString()).get("data").get("executionId").asString());
             assertEquals(1, r.f.invocations.get());
             assertEquals(1, r.f.count("arte_ai_invocation"));

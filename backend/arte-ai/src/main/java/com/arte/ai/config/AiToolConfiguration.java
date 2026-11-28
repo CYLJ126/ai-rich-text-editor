@@ -29,7 +29,7 @@ import java.time.Clock;
  * @since 2026/10/18 09:30
  */
 @AutoConfiguration(after = AiAdmissionConfiguration.class)
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
 @EnableConfigurationProperties(AiToolProperties.class)
 public class AiToolConfiguration {
 
@@ -38,7 +38,7 @@ public class AiToolConfiguration {
      */
     @Bean(name = "aiToolDiscoveryScheduler", destroyMethod = "dispose")
     Scheduler scheduler() {
-        return Schedulers.newBoundedElastic(2, 16, "arte-ainew-tool-discovery");
+        return Schedulers.newBoundedElastic(2, 16, "arte-ai-tool-discovery");
     }
 
     /**
@@ -54,7 +54,7 @@ public class AiToolConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-tool.discovery", name = "refresh-on-startup", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-tool.discovery", name = "refresh-on-startup", havingValue = "true")
     ToolStartupDiscovery toolStartupDiscovery(StaticToolDiscovery discovery) {
         return new ToolStartupDiscovery(discovery);
     }

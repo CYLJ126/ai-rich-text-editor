@@ -37,7 +37,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  * @since 2026/11/21 13:33 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.ai-new.enabled", "arte.ai-new-search.enabled", "arte.ai-new-search.query-enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-search.enabled", "arte.ai-search.query-enabled"}, havingValue = "true")
 public final class R2dbcConversationSearchReads implements ConversationSearchReads {
     private static final String TURN = "SELECT id_key, conversation_key, sequence_no, workspace_snapshot FROM arte_ai_turn WHERE conversation_key = :conversation";
     private final DatabaseClient database;

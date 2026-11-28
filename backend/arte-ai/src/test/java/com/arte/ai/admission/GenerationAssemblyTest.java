@@ -94,7 +94,7 @@ public class GenerationAssemblyTest {
     @Test
     public void generationAloneCannotBypassAdmissionAssembly() throws Exception {
         try (var context = context(false)) {
-            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("generation-only", Map.of("arte.ai-new-generation.enabled", "true")));
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("generation-only", Map.of("arte.ai-generation.enabled", "true")));
             com.arte.ai.testing.TestSources.install(context);
             context.refresh();
             assertTrue(context.getBeansOfType(ModelGateway.class).isEmpty());
@@ -175,7 +175,7 @@ public class GenerationAssemblyTest {
         for (var property : List.of("max-retries", "max-frame-bytes", "max-request-bytes", "max-pools", "connections-per-pool", "pending-acquires", "acquire-timeout", "allowed-origins")) {
             try (var context = context(true)) {
                 context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("unsupported",
-                        Map.of("arte.ai-new-generation." + property, "4096")));
+                        Map.of("arte.ai-generation." + property, "4096")));
                 assertThrows(org.springframework.beans.BeansException.class, context::refresh);
             }
         }

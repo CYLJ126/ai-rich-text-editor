@@ -117,9 +117,9 @@ class PersonalModelPublicationIntegrationTest {
 
     ApplicationContextRunner personalConfiguration(ApplicationContextRunner base) {
         return base.withUserConfiguration(LegacyModelDraftConfiguration.class, LegacyModelPublicationConfiguration.class)
-                .withPropertyValues("arte.ai-new-model-management.enabled=true", "arte.ai-new-model-publication.enabled=true",
-                        "arte.ai-new-model-management.active-key-id=primary", "arte.ai-new-model-management.fingerprint-key-id=primary",
-                        "arte.ai-new-model-management.encryption-keys.primary=" + Base64.getEncoder().encodeToString(new byte[16]));
+                .withPropertyValues("arte.ai-model-management.enabled=true", "arte.ai-model-publication.enabled=true",
+                        "arte.ai-model-management.active-key-id=primary", "arte.ai-model-management.fingerprint-key-id=primary",
+                        "arte.ai-model-management.encryption-keys.primary=" + Base64.getEncoder().encodeToString(new byte[16]));
     }
 
     private ControlConfiguration runtimeSeed;
@@ -152,14 +152,14 @@ class PersonalModelPublicationIntegrationTest {
                         PlatformModelResourceConfiguration.class, PlatformModelAclConfiguration.class, JdbcModelManagementFixture.class)
                 .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(AiGenerationConfiguration.class))
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
-                        "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai-new-generation.enabled=true")
+                        "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai-generation.enabled=true")
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.f.f.source)
                 .withBean(ControlConfiguration.class, () -> runtimeSeed == null ? f.f.seed() : runtimeSeed)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(f.f.f.source,
                         new RbacAccountMapperConfiguration().identityUserMapper(f.f.f.source)))
                 .withBean(org.redisson.api.RedissonClient.class, () -> org.mockito.Mockito.mock(org.redisson.api.RedissonClient.class));
         base = fileSeed ? base.withPropertyValues(f.f.seedProperties()) : base.withPropertyValues(
-                "arte.ai-new.enabled=true", "arte.ai-new.release-ref=release-v1");
+                "arte.ai.enabled=true", "arte.ai.release-ref=release-v1");
         return personalConfiguration(base);
     }
 
@@ -413,10 +413,10 @@ class PersonalModelPublicationIntegrationTest {
             String body = "{\"scope\":" + scopeJson + ",\"resourceId\":\"" + model.resource().resourceId() + "\"}";
             try (ManagementHttpHarness http = new ManagementHttpHarness(controller, new com.arte.app.web.controller.platform.ReviewedModelPlanController(executor, c.getBean(ModelDraftService.class)))) {
                 org.springframework.security.core.Authentication auth = ManagementHttpHarness.login(f.f.f.jdbc, 1, "alice");
-                http.ok("/ai-new/model-draft/listReviewedModelPlans", body, null, auth);
-                http.rejected("/ai-new/model-draft/listReviewedModelPlans", body.substring(0, body.length() - 1) + ",\"endpoint\":\"https://attacker.invalid\"}", null, auth, 400, "INVALID_ARGUMENT");
+                http.ok("/ai/model-draft/listReviewedModelPlans", body, null, auth);
+                http.rejected("/ai/model-draft/listReviewedModelPlans", body.substring(0, body.length() - 1) + ",\"endpoint\":\"https://attacker.invalid\"}", null, auth, 400, "INVALID_ARGUMENT");
                 String publish = body.substring(0, body.length() - 1) + ",\"expectedVersion\":0,\"draftVersion\":1,\"credentialVersion\":1,\"validationId\":\"" + validation + "\",\"planRef\":" + f.f.f.json.write(f.f.ref("model-plan", "text")) + ",\"catalogRevision\":1}";
-                String result = http.ok("/ai-new/model-resource/publishModel", publish, "http-publish", auth).toString();
+                String result = http.ok("/ai/model-resource/publishModel", publish, "http-publish", auth).toString();
                 assertTrue(result.contains("PERSONAL"));
                 assertFalse(result.contains(TOKEN));
                 assertFalse(result.contains("ciphertext"));

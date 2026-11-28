@@ -582,7 +582,7 @@ public class ToolObservationIntegrationTest {
     }
 
     private static org.springframework.test.web.servlet.MvcResult performPost(MockMvc mvc, String path, Object body) throws Exception {
-        var result = mvc.perform(post("/ai-new/tool/" + path).contentType(MediaType.APPLICATION_JSON).content(JsonMapper.builder().build().writeValueAsString(body))).andReturn();
+        var result = mvc.perform(post("/ai/tool/" + path).contentType(MediaType.APPLICATION_JSON).content(JsonMapper.builder().build().writeValueAsString(body))).andReturn();
         return result.getRequest().isAsyncStarted() ? mvc.perform(asyncDispatch(result)).andReturn() : result;
     }
 }

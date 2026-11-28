@@ -94,7 +94,7 @@ it('batches distinct invocation resources with a 20 item limit and shares identi
   expect(await Promise.all(reads)).toHaveLength(24);
   expect(request).toHaveBeenCalledTimes(2);
   expect(requestMock.mock.calls.map(([, options]: any) => options.data.invocationIds.length)).toEqual([20, 3]);
-  expect(requestMock.mock.calls[0][0]).toBe('/arte/ai-new/invocation/getInvocationSnapshots');
+  expect(requestMock.mock.calls[0][0]).toBe('/arte/ai/invocation/getInvocationSnapshots');
 });
 
 it('a cancelled item cannot cancel the other invocation items in its batch', async () => {

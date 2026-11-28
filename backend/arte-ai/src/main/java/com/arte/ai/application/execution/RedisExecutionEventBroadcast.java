@@ -37,7 +37,7 @@ public final class RedisExecutionEventBroadcast implements ExecutionEventBroadca
     /**
      * 常量检查提示，不含归属、正文或任务身份；接收端只能重新领取数据库记录。
      */
-    private static final String DISPATCH_WAKEUP = "arte:ai-new:dispatch-wakeup:v1";
+    private static final String DISPATCH_WAKEUP = "arte:ai:dispatch-wakeup:v1";
     private final LocalDispatchNotifier dispatchNotifier;
 
     /**

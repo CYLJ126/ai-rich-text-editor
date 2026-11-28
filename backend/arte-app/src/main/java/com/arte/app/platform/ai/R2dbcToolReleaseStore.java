@@ -51,7 +51,7 @@ import static com.arte.app.platform.ai.R2dbcToolCatalogStore.MAX_RECORD_BYTES;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
 public final class R2dbcToolReleaseStore implements ToolReleaseStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

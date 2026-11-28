@@ -26,7 +26,7 @@ import java.util.function.Function;
  * @since 2026/10/7 16:28 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class AiHttpContext {
 
     private final ExecutionContextFactory executionContextFactory;

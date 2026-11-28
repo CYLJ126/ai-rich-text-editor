@@ -31,9 +31,9 @@ import java.util.Set;
  * @since 2026/10/17 07:25 ✾
  */
 @RestController
-@RequestMapping("/ai-new/conversation")
+@RequestMapping("/ai/conversation")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(name = {"arte.ai-new.enabled", "arte.ai-new-search.enabled", "arte.ai-new-search.query-enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-search.enabled", "arte.ai-search.query-enabled"}, havingValue = "true")
 public class AiConversationSearchController {
 
     private final ConversationSearchService service;

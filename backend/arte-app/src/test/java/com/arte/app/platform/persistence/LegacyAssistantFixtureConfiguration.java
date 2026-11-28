@@ -37,7 +37,7 @@ import java.time.Clock;
  * @since 2026/11/21 19:55 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-assistant.enabled", "platform.identity.enabled",
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.identity.enabled",
         "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 class LegacyAssistantFixtureConfiguration {
 
@@ -78,7 +78,7 @@ class LegacyAssistantFixtureConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-execution", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-execution", name = "enabled", havingValue = "true")
     AssistantTrialService assistantTrialService(ObjectProvider<JdbcAssistantStore> store, ObjectProvider<PlatformAssistantExecutionAccess> access,
                                                 ObjectProvider<PlatformPersistenceExecutor> executor, ObjectProvider<MybatisPayloadPersistence> payloads,
                                                 ObjectProvider<MybatisExecutionPersistence> executions,

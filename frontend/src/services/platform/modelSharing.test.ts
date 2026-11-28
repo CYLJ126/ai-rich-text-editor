@@ -36,7 +36,7 @@ it('submits exact scope targets and original key without implicit ACL or credent
     version: 1
   })));
   await executeSharingCommand(command, 'original');
-  expect(postResult).toHaveBeenCalledWith('updateModelUseScopes', command.request, undefined, 'original', '/arte/ai-new/model-sharing');
+  expect(postResult).toHaveBeenCalledWith('updateModelUseScopes', command.request, undefined, 'original', '/arte/ai/model-sharing');
   expect(postResult).toHaveBeenCalledTimes(1);
 });
 it('rejects forged subjects, versions and secrets before transport', async () => {

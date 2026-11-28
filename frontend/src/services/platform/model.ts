@@ -136,7 +136,7 @@ const createdDraftSchema = z.object({
 
 /** 当前归属创建资格快照；服务端提交仍重新核验。 */
 export const getModelCreationOptions = (scope: WorkspaceScope, options?: AiRequestOptions) =>
-  call('ai-new/model-resource', 'getModelCreationOptions', {scope}, z.array(modelKindSchema).max(2), options);
+  call('ai/model-resource', 'getModelCreationOptions', {scope}, z.array(modelKindSchema).max(2), options);
 
 export const modelListFilterSchema = z.object({
   search: z.string().trim().max(100).optional(),
@@ -149,7 +149,7 @@ export async function listManagedModels(scope: WorkspaceScope, cursor: string | 
                                         options?: AiRequestOptions, filter: ModelListFilter = {}) {
   const {search, modelKind, state} = filter;
   const ownershipType = modelKind === 'PERSONAL' ? 'WORKSPACE' : modelKind;
-  const result = await call('ai-new/model-draft', 'listModelResources', {
+  const result = await call('ai/model-draft', 'listModelResources', {
       scope,
       cursor,
       size: 20, ...(search ? {search} : {}), ...(modelKind ? {modelKind} : {}), ...(state ? {state} : {})
@@ -161,10 +161,10 @@ export async function listManagedModels(scope: WorkspaceScope, cursor: string | 
   return result;
 }
 
-export const listModelTemplates = (scope: WorkspaceScope, options?: AiRequestOptions) => call('ai-new/model-draft', 'listConnectionTemplates', {scope}, z.array(templateSchema).max(256), options);
+export const listModelTemplates = (scope: WorkspaceScope, options?: AiRequestOptions) => call('ai/model-draft', 'listConnectionTemplates', {scope}, z.array(templateSchema).max(256), options);
 
 export async function getManagedModel(scope: WorkspaceScope, resourceId: string, options?: AiRequestOptions) {
-  const result = await call('ai-new/model-resource', 'getModelResource', {
+  const result = await call('ai/model-resource', 'getModelResource', {
     scope,
     resourceId
   }, modelResourceSchema, options);
@@ -173,7 +173,7 @@ export async function getManagedModel(scope: WorkspaceScope, resourceId: string,
 }
 
 export async function getModelDraft(scope: WorkspaceScope, resourceId: string, options?: AiRequestOptions) {
-  const result = await call('ai-new/model-draft', 'getModelDraft', {scope, resourceId}, modelDraftSchema, options);
+  const result = await call('ai/model-draft', 'getModelDraft', {scope, resourceId}, modelDraftSchema, options);
   const value = result.body.data;
   assertResponse(value.credential.resourceId === resourceId && (!value.draft || sameScope(value.draft.scope, scope)
     && value.draft.resource.tenantId === scope.tenantId && value.draft.resource.resourceId === resourceId));
@@ -181,7 +181,7 @@ export async function getModelDraft(scope: WorkspaceScope, resourceId: string, o
 }
 
 export async function listModelVersions(scope: WorkspaceScope, resourceId: string, current = 1, options?: AiRequestOptions) {
-  const result = await call('ai-new/model-resource', 'listModelResourceVersions', {
+  const result = await call('ai/model-resource', 'listModelResourceVersions', {
     scope,
     resourceId,
     current,
@@ -211,7 +211,7 @@ async function readPlanOptions(path: string, target: { scope: WorkspaceScope; re
   const seen = new Set<string>();
   const seenCursors = new Set<string>();
   do {
-    const response = await call('ai-new/model-draft', path, {...target, cursor, size: 100},
+    const response = await call('ai/model-draft', path, {...target, cursor, size: 100},
       z.object({
         records: z.array(draftSchema.shape.plan).max(100),
         catalogRevision: positive,
@@ -242,7 +242,7 @@ async function readPlanOptions(path: string, target: { scope: WorkspaceScope; re
 }
 
 export async function getPublicationStatus(scope: WorkspaceScope, resourceId: string, binding: ModelVersion['binding'], options?: AiRequestOptions) {
-  const result = await call('ai-new/model-resource', 'getModelPublicationStatus', {
+  const result = await call('ai/model-resource', 'getModelPublicationStatus', {
     scope,
     resourceId,
     binding
@@ -253,7 +253,7 @@ export async function getPublicationStatus(scope: WorkspaceScope, resourceId: st
 }
 
 export async function getModelValidation(scope: WorkspaceScope, validationId: string, options?: AiRequestOptions) {
-  const result = await call('ai-new/model-draft', 'getModelValidation', {
+  const result = await call('ai/model-draft', 'getModelValidation', {
     scope,
     validationId
   }, modelValidationSchema, options);
@@ -346,9 +346,9 @@ export async function executeModelCommand(command: ModelCommand, token?: string)
   const {kind, key, request} = modelCommandSchema.parse(command);
   switch (kind) {
     case 'create':
-      return (await call('ai-new/model-resource', 'createModelResource', request, receipt(modelResourceSchema), undefined, key)).body.data;
+      return (await call('ai/model-resource', 'createModelResource', request, receipt(modelResourceSchema), undefined, key)).body.data;
     case 'createDraft': {
-      const result = (await call('ai-new/model-draft', 'createModelDraft', request, receipt(createdDraftSchema), undefined, key)).body.data;
+      const result = (await call('ai/model-draft', 'createModelDraft', request, receipt(createdDraftSchema), undefined, key)).body.data;
       const {model, draft} = result.value;
       assertResponse(sameScope(model.scope, request.scope) && sameScope(draft.scope, request.scope)
         && model.resourceId === draft.resource.resourceId && draft.resource.tenantId === request.scope.tenantId
@@ -358,24 +358,24 @@ export async function executeModelCommand(command: ModelCommand, token?: string)
       return result;
     }
     case 'save':
-      return (await call('ai-new/model-draft', 'saveModelDraft', request, receipt(draftSchema), undefined, key)).body.data;
+      return (await call('ai/model-draft', 'saveModelDraft', request, receipt(draftSchema), undefined, key)).body.data;
     case 'credential': {
       if (!token || token.length > 8192 || /[^\x21-\x7e]/.test(token)) throw new TypeError('请填写原操作使用的有效密钥');
-      return (await call('ai-new/model-draft', 'replaceModelCredential', {
+      return (await call('ai/model-draft', 'replaceModelCredential', {
         ...request,
         token
       }, receipt(credentialSchema), undefined, key)).body.data;
     }
     case 'revoke':
-      return (await call('ai-new/model-draft', 'revokeModelCredential', request, receipt(credentialSchema), undefined, key)).body.data;
+      return (await call('ai/model-draft', 'revokeModelCredential', request, receipt(credentialSchema), undefined, key)).body.data;
     case 'validate':
-      return (await call('ai-new/model-draft', 'validateModelDraft', request,
+      return (await call('ai/model-draft', 'validateModelDraft', request,
         z.object({receipt: receipt(modelValidationSchema), current: modelValidationSchema}), undefined, key)).body.data;
     case 'publish':
-      return (await call('ai-new/model-resource', 'publishModel', request, receipt(modelVersionSchema), undefined, key)).body.data;
+      return (await call('ai/model-resource', 'publishModel', request, receipt(modelVersionSchema), undefined, key)).body.data;
     case 'disable':
-      return (await call('ai-new/model-resource', 'disableModelResource', request, receipt(modelResourceSchema), undefined, key)).body.data;
+      return (await call('ai/model-resource', 'disableModelResource', request, receipt(modelResourceSchema), undefined, key)).body.data;
     case 'versionState':
-      return (await call('ai-new/model-resource', 'setModelResourceVersionEnabled', request, receipt(modelResourceSchema), undefined, key)).body.data;
+      return (await call('ai/model-resource', 'setModelResourceVersionEnabled', request, receipt(modelResourceSchema), undefined, key)).body.data;
   }
 }

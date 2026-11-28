@@ -36,7 +36,7 @@ import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
  */
 @Service
 @ConditionalOnProperty(name = {"arte.article.mcp.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled",
-        "arte.ai-new.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
+        "arte.ai.enabled", "arte.ai-execution.enabled"}, havingValue = "true")
 public class ArticleKnowledgeMcpTools {
 
     private final ArticleWritingQueries queries;

@@ -45,7 +45,7 @@ public class WorkspaceLifecycleConfiguration {
     @Bean
     WorkspaceClosureInspector workspaceAiRetentionInspector(@Qualifier("appDataSource") DataSource platform,
                                                             Environment environment, ListableBeanFactory beans) {
-        String name = environment.getProperty("arte.ai-new.data-source-bean", "appDataSource");
+        String name = environment.getProperty("arte.ai.data-source-bean", "appDataSource");
         if (!beans.containsBean(name)) return new WorkspaceClosureInspector() {
             public String domain() {
                 return "ai";
@@ -56,7 +56,7 @@ public class WorkspaceLifecycleConfiguration {
             }
         };
         return new JdbcWorkspaceRetentionInspector(beans.getBean(name, DataSource.class), platform, new JacksonExecutionRecordCodec(),
-                environment.getProperty("arte.ai-new.enabled", Boolean.class, false));
+                environment.getProperty("arte.ai.enabled", Boolean.class, false));
     }
 
     @Bean

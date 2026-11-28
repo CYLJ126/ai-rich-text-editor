@@ -74,7 +74,7 @@ import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
  * @since 2026/11/21 13:10 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-assistant.enabled", "platform.identity.enabled",
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.identity.enabled",
         "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public final class R2dbcAssistantManagement {
     private static final int SCAN_SIZE = 100;

@@ -24,8 +24,8 @@ class ToolObservationAccessIntegrationTest {
         try (var rig = new ToolAcceptanceRig()) {
             var latency = new AtomicLong();
             var recorded = new DatabaseAiControlIntegrationTest.SqlRecorder(delayed(rig.base.f.source, latency));
-            rig.context(recorded).withPropertyValues("arte.ai-new-execution.scheduling.subject-queued=150",
-                    "arte.ai-new-execution.scheduling.workspace-queued=150").run(c -> {
+            rig.context(recorded).withPropertyValues("arte.ai-execution.scheduling.subject-queued=150",
+                    "arte.ai-execution.scheduling.workspace-queued=150").run(c -> {
                 assertNull(c.getStartupFailure());
                 var client = rig.client(c);
                 rig.publish(client);

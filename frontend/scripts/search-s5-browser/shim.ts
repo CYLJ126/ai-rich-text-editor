@@ -22,7 +22,7 @@ export const metrics: Record<string, number> = {};
 export async function request(url: string, options: any) {
   const path = url.split('/').pop()!;
   metrics[path] = (metrics[path] ?? 0) + 1;
-  if (url.includes('/ai-new/conversation/') || path === 'getInvocationSnapshots') {
+  if (url.includes('/ai/conversation/') || path === 'getInvocationSnapshots') {
     const response = await fetch(url, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},

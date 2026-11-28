@@ -14,7 +14,7 @@ import java.util.Set;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 00:05 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-new-tool-approval", ignoreUnknownFields = false)
+@ConfigurationProperties(prefix = "arte.ai-tool-approval", ignoreUnknownFields = false)
 public record AiToolApprovalProperties(boolean enabled, Duration pollInterval, int batchSize,
                                           List<Approvers> approvers) {
 

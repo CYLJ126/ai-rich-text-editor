@@ -63,8 +63,8 @@ class ModelConfigurationM5IntegrationTest {
                         context.getBean(ModelAclMigrationService.class)))) {
                     Authentication auth = ManagementHttpHarness.login(fixture.f.f.f.f.jdbc, 1, "alice");
                     String body = "{\"scope\":" + fixture.f.f.f.f.json.write(scope) + "}";
-                    assertEquals("PERSONAL", http.ok("/ai-new/model-resource/getModelCreationOptions", body, null, auth).getJSONArray("data").getStr(0));
-                    http.rejected("/ai-new/model-resource/getModelCreationOptions", body.substring(0, body.length() - 1) + ",\"extra\":true}", null, auth, 400, "INVALID_ARGUMENT");
+                    assertEquals("PERSONAL", http.ok("/ai/model-resource/getModelCreationOptions", body, null, auth).getJSONArray("data").getStr(0));
+                    http.rejected("/ai/model-resource/getModelCreationOptions", body.substring(0, body.length() - 1) + ",\"extra\":true}", null, auth, 400, "INVALID_ARGUMENT");
                 }
             });
         } finally {

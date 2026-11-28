@@ -171,7 +171,7 @@ describe('新 AI 接口封装', () => {
       scope,
       invocationId: 'invocation'
     }, 'cancel-key', {signal: controller.signal})).toEqual({httpStatus: 202, body: {...metadata, data: receipt}});
-    expect(request).toHaveBeenCalledWith('/arte/ai-new/invocation/cancelInvocation', expect.objectContaining({
+    expect(request).toHaveBeenCalledWith('/arte/ai/invocation/cancelInvocation', expect.objectContaining({
       method: 'POST', data: {scope, invocationId: 'invocation'}, signal: controller.signal,
       headers: {'Content-Type': 'application/json', 'Idempotency-Key': 'cancel-key'},
     }));
@@ -264,7 +264,7 @@ describe('新 AI 接口封装', () => {
       });
       await call();
       expect(request).toHaveBeenCalledExactlyOnceWith(
-        `/arte/ai-new/${path}`,
+        `/arte/ai/${path}`,
         expect.objectContaining({
           method: 'POST',
           data,
@@ -504,7 +504,7 @@ describe('重新生成和费用核对请求契约', () => {
     });
     const data = {scope, originalInvocationId: 'invocation-1', expectedConversationVersion: 3, timeoutSeconds: 60};
     await regenerateChat(data, 'regen-key');
-    expect(requestMock).toHaveBeenCalledWith('/arte/ai-new/chat/regenerate', expect.objectContaining({
+    expect(requestMock).toHaveBeenCalledWith('/arte/ai/chat/regenerate', expect.objectContaining({
       data,
       headers: expect.objectContaining({'Idempotency-Key': 'regen-key'})
     }));
@@ -517,12 +517,12 @@ describe('重新生成和费用核对请求契约', () => {
       evidenceRef: 'bill', note: 'verified', executionEnded: true
     };
     await confirmReconciliation(data, 'bill-key');
-    expect(requestMock).toHaveBeenLastCalledWith('/arte/ai-new/budget/confirmReconciliation', expect.objectContaining({
+    expect(requestMock).toHaveBeenLastCalledWith('/arte/ai/budget/confirmReconciliation', expect.objectContaining({
       data,
       headers: expect.objectContaining({'Idempotency-Key': 'bill-key'})
     }));
     await pendingReconciliations({...budgetQuery, current: 1, size: 10});
-    expect(requestMock).toHaveBeenLastCalledWith('/arte/ai-new/budget/pendingReconciliations', expect.objectContaining({
+    expect(requestMock).toHaveBeenLastCalledWith('/arte/ai/budget/pendingReconciliations', expect.objectContaining({
       data: {
         ...budgetQuery,
         current: 1,
@@ -551,7 +551,7 @@ describe('会话目录游标与元数据契约', () => {
       size: 20,
       cursor: 'original-cursor'
     }, {signal})).body.data).toEqual(page);
-    expect(request).toHaveBeenLastCalledWith('/arte/ai-new/conversation/listConversationsCursor', expect.objectContaining({
+    expect(request).toHaveBeenLastCalledWith('/arte/ai/conversation/listConversationsCursor', expect.objectContaining({
       data: {scope, pinned: false, size: 20, cursor: 'original-cursor'}, signal: expect.any(AbortSignal),
     }));
     const window = {
@@ -581,7 +581,7 @@ describe('会话目录游标与元数据契约', () => {
       expectedMetadataVersion: 1,
       title: '名称'
     }, 'same-key');
-    expect(request).toHaveBeenLastCalledWith('/arte/ai-new/conversation/renameConversation', expect.objectContaining({
+    expect(request).toHaveBeenLastCalledWith('/arte/ai/conversation/renameConversation', expect.objectContaining({
       data: {scope, conversationId: 'conversation-1', expectedMetadataVersion: 1, title: '名称'},
       headers: expect.objectContaining({'Idempotency-Key': 'same-key'}),
     }));
@@ -600,7 +600,7 @@ describe('会话目录游标与元数据契约', () => {
   });
   it('creates default date names with only scope while keeping the caller original key', async () => {
     await createDefaultConversation({scope}, 'date-key');
-    expect(request).toHaveBeenLastCalledWith('/arte/ai-new/conversation/createDefaultConversation', expect.objectContaining({
+    expect(request).toHaveBeenLastCalledWith('/arte/ai/conversation/createDefaultConversation', expect.objectContaining({
       data: {scope}, headers: expect.objectContaining({'Idempotency-Key': 'date-key'}),
     }));
   });

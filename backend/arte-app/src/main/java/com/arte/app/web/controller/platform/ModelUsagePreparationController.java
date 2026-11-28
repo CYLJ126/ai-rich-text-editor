@@ -29,9 +29,9 @@ import java.util.Locale;
  * @since 2026/11/02 21:30 ✾
  */
 @RestController
-@RequestMapping("/ai-new/model-resource")
+@RequestMapping("/ai/model-resource")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.ai-new-model-publication", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-model-publication", name = "enabled", havingValue = "true")
 public class ModelUsagePreparationController {
 
     private final R2dbcModelUsagePreparation reactive;

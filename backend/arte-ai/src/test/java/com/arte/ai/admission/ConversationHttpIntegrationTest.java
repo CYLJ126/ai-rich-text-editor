@@ -46,7 +46,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * 真实 WebFlux 参数绑定、响应序列化、认证上下文与隔离数据库分页；不调用外部模型。
  */
 public class ConversationHttpIntegrationTest {
-    private static final String ROOT = "/ai-new/conversation/";
+    private static final String ROOT = "/ai/conversation/";
     private static final String SCOPE = "\"scope\":{\"tenantId\":\"tenant\",\"workspaceId\":\"workspace\"}";
     private final JsonMapper json = JsonMapper.builder().build();
     private JdbcTemplate jdbc;

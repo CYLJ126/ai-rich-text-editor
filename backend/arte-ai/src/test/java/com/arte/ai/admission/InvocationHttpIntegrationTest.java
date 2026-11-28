@@ -94,9 +94,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * @since 2026/10/7 15:24 ✾
  */
 public class InvocationHttpIntegrationTest {
-    private static final String STATUS = "/ai-new/invocation/getInvocationStatus";
-    private static final String RESULT = "/ai-new/invocation/getInvocationResult";
-    private static final String EVENTS = "/ai-new/invocation/invocationEvent";
+    private static final String STATUS = "/ai/invocation/getInvocationStatus";
+    private static final String RESULT = "/ai/invocation/getInvocationResult";
+    private static final String EVENTS = "/ai/invocation/invocationEvent";
     private static final Map<String, String> SCOPE = Map.of("tenantId", "tenant", "workspaceId", "workspace");
     private static final String OUTPUT = "你好 世界\n  保留空白  ";
     private final JsonMapper json = JsonMapper.builder().build();
@@ -280,14 +280,14 @@ public class InvocationHttpIntegrationTest {
     }
 
     private FluxExchangeResult<byte[]> watch(Map<String, ?> request) {
-        return post("/ai-new/invocation/watchInvocation").accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
+        return post("/ai/invocation/watchInvocation").accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
                 .bodyValue(request).exchange()
                 .expectStatus().isOk().expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
                 .returnResult(byte[].class);
     }
 
     private JsonNode cancelHttp(String id, String key, int status) {
-        return read(post("/ai-new/invocation/cancelInvocation").header("Idempotency-Key", key).bodyValue(query(id)), status);
+        return read(post("/ai/invocation/cancelInvocation").header("Idempotency-Key", key).bodyValue(query(id)), status);
     }
 
     @Test
@@ -311,7 +311,7 @@ public class InvocationHttpIntegrationTest {
         cancelHttp(id, "foreign", 404);
         cancelHttp("missing", "missing", 404);
         login("alice");
-        read(post("/ai-new/invocation/cancelInvocation").bodyValue(query(id)), 400);
+        read(post("/ai/invocation/cancelInvocation").bodyValue(query(id)), 400);
         cancelHttp(id, " ", 400);
         assertEquals("ACCEPTED", send(STATUS, query(id), 200).path("data").path("state").asString());
     }
@@ -321,14 +321,14 @@ public class InvocationHttpIntegrationTest {
     }
 
     private String submit(String text) throws Exception {
-        var created = read(post("/ai-new/conversation/createConversation").header("Idempotency-Key", "create-" + UUID.randomUUID())
+        var created = read(post("/ai/conversation/createConversation").header("Idempotency-Key", "create-" + UUID.randomUUID())
                 .bodyValue(Map.of("scope", SCOPE, "title", "HTTP invocation")), 200);
         var conversationId = created.path("data").path("conversationId").asString();
         var request = Map.of("scope", SCOPE, "conversationId", conversationId, "expectedVersion", 0,
                 "text", text, "capability", AdmissionFixture.CAP, "binding", AdmissionFixture.BINDING,
                 "budgetRef", "alice-budget", "maxInputTokens", 768,
                 "generationOptions", Map.of("maxOutputTokens", 128, "stopSequences", List.of()), "timeoutSeconds", 60);
-        var accepted = read(post("/ai-new/chat/turnsForChat").header("Idempotency-Key", "submit-" + UUID.randomUUID())
+        var accepted = read(post("/ai/chat/turnsForChat").header("Idempotency-Key", "submit-" + UUID.randomUUID())
                 .bodyValue(request), 202);
         return accepted.path("data").path("invocationId").asString();
     }
@@ -338,7 +338,7 @@ public class InvocationHttpIntegrationTest {
     }
 
     private String submitThinking(String text, String effort, int maxOutputTokens) {
-        var created = read(post("/ai-new/conversation/createConversation").header("Idempotency-Key", "create-thinking")
+        var created = read(post("/ai/conversation/createConversation").header("Idempotency-Key", "create-thinking")
                 .bodyValue(Map.of("scope", SCOPE, "title", "HTTP thinking")), 200);
         String conversationId = created.path("data").path("conversationId").asString();
         var context = fixture.context("alice", "submit-thinking");
@@ -384,7 +384,7 @@ public class InvocationHttpIntegrationTest {
             assertTrue(tokens > 0 && tokens <= (id.equals(plain) ? 128 : 256));
         }
 
-        var thinkingEndpoint = "/ai-new/invocation/getInvocationThinking";
+        var thinkingEndpoint = "/ai/invocation/getInvocationThinking";
         assertEquals("DISABLED", send(thinkingEndpoint, query(plain), 200).path("data").path("state").asString());
         var block = send(thinkingEndpoint, query(thought), 200).path("data").path("snapshot").path("blocks").get(0);
         assertNotNull(block);
@@ -416,17 +416,17 @@ public class InvocationHttpIntegrationTest {
             var revoked = watchThinking(id).filter(frame -> "error".equals(frame.event())).next().toFuture();
             thinkingReadable.set(false);
             assertEquals(403, json.readTree(revoked.get(5, TimeUnit.SECONDS).data()).path("httpStatus").asInt());
-            send("/ai-new/invocation/getInvocationThinking", query(id), 403);
+            send("/ai/invocation/getInvocationThinking", query(id), 403);
             thinkingReadable.set(true);
 
             login("bob");
-            send("/ai-new/invocation/getInvocationThinking", query(id), 404);
+            send("/ai/invocation/getInvocationThinking", query(id), 404);
             login("alice");
 
             controlled.tryEmitNext(new GenerationSignal.ThinkingText(" 接续内容"));
             finishThinkingTestModel();
             assertEquals(1, work.get(5, TimeUnit.SECONDS));
-            var view = send("/ai-new/invocation/getInvocationThinking", query(id), 200).path("data");
+            var view = send("/ai/invocation/getInvocationThinking", query(id), 200).path("data");
             assertEquals("COMPLETE", view.path("state").asString());
             assertTrue(view.path("terminal").asBoolean());
             assertEquals("私有思考😀 接续内容", view.path("snapshot").path("blocks").get(0).path("text").asString());
@@ -455,7 +455,7 @@ public class InvocationHttpIntegrationTest {
         assertEquals("SUCCEEDED", state.path("state").asString());
         assertEquals("SETTLED", state.path("budgetState").asString());
         assertTrue(send(RESULT, query(id), 200).toString().contains("保留空白"));
-        assertEquals("UNAVAILABLE", send("/ai-new/invocation/getInvocationThinking", query(id), 200)
+        assertEquals("UNAVAILABLE", send("/ai/invocation/getInvocationThinking", query(id), 200)
                 .path("data").path("state").asString());
         assertEquals(1, modelCalls.get());
     }
@@ -471,7 +471,7 @@ public class InvocationHttpIntegrationTest {
     }
 
     private Flux<org.springframework.http.codec.ServerSentEvent<String>> watchThinking(String id) {
-        return post("/ai-new/invocation/watchInvocationThinking").accept(MediaType.TEXT_EVENT_STREAM)
+        return post("/ai/invocation/watchInvocationThinking").accept(MediaType.TEXT_EVENT_STREAM)
                 .bodyValue(query(id)).exchange().expectStatus().isOk()
                 .returnResult(new org.springframework.core.ParameterizedTypeReference<org.springframework.http.codec.ServerSentEvent<String>>() {
                 })
@@ -810,12 +810,12 @@ public class InvocationHttpIntegrationTest {
         login("bob");
         var request = query(id);
         request.put("afterSequence", 0);
-        send("/ai-new/invocation/watchInvocation", request, 404);
+        send("/ai/invocation/watchInvocation", request, 404);
         login("alice");
         dispatch();
         publisher.pollOnce().block();
         assertTrue(fixture.executions.discardThrough(AdmissionFixture.owner("alice-id"), id, 1).block().successful());
-        read(post("/ai-new/invocation/watchInvocation").accept(MediaType.TEXT_EVENT_STREAM).bodyValue(request), 410);
+        read(post("/ai/invocation/watchInvocation").accept(MediaType.TEXT_EVENT_STREAM).bodyValue(request), 410);
     }
 
     private BudgetReservation terminalWithReservedBudget(String id) {
@@ -879,7 +879,7 @@ public class InvocationHttpIntegrationTest {
     }
 
     private RedissonClient isolatedRedis() {
-        String address = System.getProperty("arte.ai-new.test.redis-address");
+        String address = System.getProperty("arte.ai.test.redis-address");
         Assumptions.assumeTrue(address != null && address.startsWith("redis://127.0.0.1:"), "Run with an isolated Redis test endpoint");
         var config = new Config();
         config.useSingleServer().setAddress(address).setConnectionMinimumIdleSize(1).setConnectionPoolSize(2)
@@ -1257,7 +1257,7 @@ public class InvocationHttpIntegrationTest {
         statements.clear();
         assertNull(service.snapshots(List.of(first), fixture.context("bob", "batch-other-owner")).block().getFirst().invocation());
         assertEquals(1, statements.size());
-        var http = send("/ai-new/invocation/getInvocationSnapshots", Map.of("scope", SCOPE, "invocationIds", List.of(first, "missing")), 200).path("data");
+        var http = send("/ai/invocation/getInvocationSnapshots", Map.of("scope", SCOPE, "invocationIds", List.of(first, "missing")), 200).path("data");
         assertEquals("SUCCEEDED", http.get(0).path("status").path("state").asString());
         assertTrue(http.get(0).path("status").has("blocksConversation"));
         assertFalse(http.get(0).path("status").path("blocksConversation").asBoolean());
@@ -1265,8 +1265,8 @@ public class InvocationHttpIntegrationTest {
         assertTrue(http.get(1).path("missing").asBoolean());
         assertFalse(http.toString().contains("private user input"));
         assertFalse(http.get(0).path("status").has("context"));
-        send("/ai-new/invocation/getInvocationSnapshots", Map.of("scope", SCOPE, "invocationIds", List.of()), 400);
-        send("/ai-new/invocation/getInvocationSnapshots", Map.of("scope", SCOPE, "invocationIds", Collections.nCopies(21, first)), 400);
+        send("/ai/invocation/getInvocationSnapshots", Map.of("scope", SCOPE, "invocationIds", List.of()), 400);
+        send("/ai/invocation/getInvocationSnapshots", Map.of("scope", SCOPE, "invocationIds", Collections.nCopies(21, first)), 400);
         jdbc.update("UPDATE arte_ai_result SET payload_digest=?", "0".repeat(64));
         assertThrows(IllegalStateException.class, () -> service.snapshots(List.of(first), fixture.context("alice", "batch-corrupt")).block());
         assertEquals(2, modelCalls.get());
@@ -1488,9 +1488,9 @@ public class InvocationHttpIntegrationTest {
 
     @Test
     public void controllerIsAbsentUnlessBothAdmissionAndExecutionAreEnabled() {
-        for (var properties : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai-new.enabled", "true"),
-                Map.<String, Object>of("arte.ai-new-execution.enabled", "true"),
-                Map.<String, Object>of("arte.ai-new.enabled", "true", "arte.ai-new-execution.enabled", "false"))) {
+        for (var properties : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai.enabled", "true"),
+                Map.<String, Object>of("arte.ai-execution.enabled", "true"),
+                Map.<String, Object>of("arte.ai.enabled", "true", "arte.ai-execution.enabled", "false"))) {
             try (var context = new AnnotationConfigApplicationContext()) {
                 context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("flags", properties));
                 context.register(AiInvocationController.class);

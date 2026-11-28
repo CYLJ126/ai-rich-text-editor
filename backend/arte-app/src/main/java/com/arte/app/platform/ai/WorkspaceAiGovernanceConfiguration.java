@@ -29,7 +29,7 @@ import java.util.Map;
  * @since 2026/11/03 15:30 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public class WorkspaceAiGovernanceConfiguration {
 
     @Bean

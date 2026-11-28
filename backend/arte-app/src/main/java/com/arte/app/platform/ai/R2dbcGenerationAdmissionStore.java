@@ -42,7 +42,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  * @since 2026/11/20 00:10 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionStore {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcGenerationAdmissionStore.class);
     private final DatabaseClient database;
@@ -58,7 +58,7 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
     public R2dbcGenerationAdmissionStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                          R2dbcContextSnapshotStore snapshots, R2dbcBudgetSettlementService execution,
                                          R2dbcExecutionOutboxStore outbox, LocalDispatchNotifier dispatch,
-                                         @Value("${arte.ai-new-chat-command.gate-enabled:false}") boolean commandGateEnabled,
+                                         @Value("${arte.ai-chat-command.gate-enabled:false}") boolean commandGateEnabled,
                                          ObjectProvider<R2dbcToolDispatchPreparation> runDispatch) {
         this.database = database;
         this.transactions = transactions;

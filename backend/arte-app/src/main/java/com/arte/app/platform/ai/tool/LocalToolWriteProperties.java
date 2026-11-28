@@ -8,6 +8,6 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 09:48 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-new-tool-write", ignoreUnknownFields = false)
+@ConfigurationProperties(prefix = "arte.ai-tool-write", ignoreUnknownFields = false)
 public record LocalToolWriteProperties(boolean enabled) {
 }

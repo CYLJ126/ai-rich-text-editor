@@ -24,8 +24,8 @@ public class AiWebScanningTest {
     private Set<String> discoverControllers(boolean enabled, boolean executionEnabled) {
         var environment = new StandardEnvironment();
         environment.getPropertySources().addFirst(new MapPropertySource("web-scan-test", Map.of(
-                "arte.ai-new.enabled", enabled,
-                "arte.ai-new-execution.enabled", executionEnabled)));
+                "arte.ai.enabled", enabled,
+                "arte.ai-execution.enabled", executionEnabled)));
         var scanner = new ClassPathScanningCandidateComponentProvider(false, environment);
         scanner.addIncludeFilter(new AnnotationTypeFilter(RestController.class));
         var controllers = new HashSet<String>();

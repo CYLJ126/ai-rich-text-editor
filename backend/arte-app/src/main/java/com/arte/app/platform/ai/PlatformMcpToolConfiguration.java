@@ -27,7 +27,7 @@ import java.util.Map;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({McpHealthToolProperties.class, AiHttpProperties.class})
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-tool-mcp.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-tool-mcp.enabled"}, havingValue = "true")
 public class PlatformMcpToolConfiguration {
 
     private static ConnectionDefinition connection(McpHealthToolProperties properties) {

@@ -11,7 +11,7 @@ import java.util.Map;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/31 15:55 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-new-model-management", ignoreUnknownFields = false)
+@ConfigurationProperties(prefix = "arte.ai-model-management", ignoreUnknownFields = false)
 public record ModelManagementProperties(boolean enabled, String activeKeyId, String fingerprintKeyId,
                                         Map<String, String> encryptionKeys) {
 

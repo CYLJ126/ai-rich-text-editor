@@ -16,7 +16,7 @@ import java.time.Duration;
  * @param limits 执行限制的部署上限
  * @param automation 写作自动化开关
  */
-@ConfigurationProperties(prefix = "arte.ai-new", ignoreUnknownFields = false)
+@ConfigurationProperties(prefix = "arte.ai", ignoreUnknownFields = false)
 public record AiProperties(boolean enabled, String dataSourceBean, String releaseRef,
                               Persistence persistence, Limits limits, Automation automation) {
 

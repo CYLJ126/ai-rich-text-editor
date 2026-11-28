@@ -34,9 +34,9 @@ class ToolPlatformBrowserAcceptanceTest {
                         "tool/prepareDefaultBinding", "tool/previewInvocation", "tool/invokeTool", "tool/cancelToolInvocation",
                         "invocation/getInvocationStatus", "invocation/getInvocationResult");
                 var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 15219), 0);
-                server.createContext("/arte/ai-new/", exchange -> {
+                server.createContext("/arte/ai/", exchange -> {
                     try {
-                        String path = exchange.getRequestURI().getPath().substring("/arte/ai-new/".length());
+                        String path = exchange.getRequestURI().getPath().substring("/arte/ai/".length());
                         byte[] output;
                         int status;
                         if (path.equals("fixture") && exchange.getRequestMethod().equals("GET")) {

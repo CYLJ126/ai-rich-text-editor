@@ -51,7 +51,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class ToolInvocationIntegrationTest {
     private static final Duration WAIT = Duration.ofSeconds(12);
-    private static final String ROOT = "/ai-new/invocation/";
+    private static final String ROOT = "/ai/invocation/";
 
     private static final class Rig implements AutoCloseable {
         final ToolExecutionFixture f = new ToolExecutionFixture();
@@ -440,10 +440,10 @@ public class ToolInvocationIntegrationTest {
             var status = perform(client, ROOT + "getInvocationStatus", query(), null);
             assertEquals(200, status.getStatus().value());
             assertTrue(status.getResponseBody().contains("TOOL"));
-            var cancelled = perform(client, "/ai-new/tool/cancelToolInvocation", query(), "stop");
+            var cancelled = perform(client, "/ai/tool/cancelToolInvocation", query(), "stop");
             assertEquals(202, cancelled.getStatus().value());
             assertTrue(cancelled.getResponseBody().contains("ACCEPTED"));
-            assertEquals(202, perform(client, "/ai-new/tool/cancelToolInvocation", query(), "stop").getStatus().value());
+            assertEquals(202, perform(client, "/ai/tool/cancelToolInvocation", query(), "stop").getStatus().value());
             assertEquals(Invocation.State.CANCELLED, r.f.invocation("one").state());
             assertEquals(0, r.f.invocations.get());
         }
@@ -458,8 +458,8 @@ public class ToolInvocationIntegrationTest {
             assertEquals(403, perform(client, ROOT + "getInvocationStatus", query(), null).getStatus().value());
             r.read.set(true);
             r.cancel.set(false);
-            assertEquals(403, perform(client, "/ai-new/tool/cancelToolInvocation", query(), "stop").getStatus().value());
-            assertEquals(400, perform(client, "/ai-new/tool/cancelToolInvocation", query(), null).getStatus().value());
+            assertEquals(403, perform(client, "/ai/tool/cancelToolInvocation", query(), "stop").getStatus().value());
+            assertEquals(400, perform(client, "/ai/tool/cancelToolInvocation", query(), null).getStatus().value());
             assertEquals(Invocation.State.ACCEPTED, r.f.invocation("one").state());
         }
     }
@@ -602,10 +602,10 @@ public class ToolInvocationIntegrationTest {
             WebTestClient client = r.client();
             var forged = new java.util.HashMap<String, Object>(query());
             forged.put("owner", "other");
-            assertEquals(400, perform(client, "/ai-new/tool/cancelToolInvocation", forged, "stop").getStatus().value());
+            assertEquals(400, perform(client, "/ai/tool/cancelToolInvocation", forged, "stop").getStatus().value());
             var scope = new java.util.HashMap<String, Object>(Map.of("tenantId", "tenant", "workspaceId", "workspace"));
             scope.put("subjectId", "other");
-            assertEquals(400, perform(client, "/ai-new/tool/cancelToolInvocation", Map.of("scope", scope, "invocationId", "one"), "stop").getStatus().value());
+            assertEquals(400, perform(client, "/ai/tool/cancelToolInvocation", Map.of("scope", scope, "invocationId", "one"), "stop").getStatus().value());
             assertEquals(Invocation.State.ACCEPTED, r.f.invocation("one").state());
         }
     }

@@ -33,9 +33,9 @@ import java.util.Set;
  * @since 2026/10/19 09:47 ✾
  */
 @RestController
-@RequestMapping("/ai-new/tool")
+@RequestMapping("/ai/tool")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled"}, havingValue = "true")
 public class AiToolSubmissionController {
     private final ObjectProvider<ToolAdmissionService> services;
     private final AiHttpContext contexts;

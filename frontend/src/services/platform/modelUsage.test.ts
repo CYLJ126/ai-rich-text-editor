@@ -38,7 +38,7 @@ it('uses exact identities and the caller key, keeping server fields whitelisted 
   vi.mocked(request).mockResolvedValueOnce(answer(state)).mockResolvedValueOnce(answer(receipt(state)));
   expect((await getModelUsagePreparation(target)).approvedLimit?.amount).toBe('10.123456789012345678');
   expect(JSON.stringify(await prepareModelUsage(target, 'same-key'))).not.toContain('hidden');
-  expect(request).toHaveBeenLastCalledWith('/arte/ai-new/model-resource/prepareModelUsage', expect.objectContaining({
+  expect(request).toHaveBeenLastCalledWith('/arte/ai/model-resource/prepareModelUsage', expect.objectContaining({
     data: target, headers: expect.objectContaining({'Idempotency-Key': 'same-key'}),
   }));
 });

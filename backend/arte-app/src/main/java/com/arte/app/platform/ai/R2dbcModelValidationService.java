@@ -50,7 +50,7 @@ import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
  * @since 2026/11/20 23:32 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new-model-management.enabled", "ai-new.enabled", "platform.identity.enabled",
+@ConditionalOnProperty(prefix = "arte", name = {"ai-model-management.enabled", "ai.enabled", "platform.identity.enabled",
         "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public final class R2dbcModelValidationService {
     private static final String RESULT_SCHEMA = "model:validation:v1";

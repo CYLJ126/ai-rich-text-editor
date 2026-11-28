@@ -728,7 +728,7 @@ public class ToolManagementHttpTest {
     }
 
     private JsonNode raw(String path, String body, String key, String name, String language, int expected) throws Exception {
-        var request = http.post().uri("/ai-new/tool/" + path).contentType(MediaType.APPLICATION_JSON)
+        var request = http.post().uri("/ai/tool/" + path).contentType(MediaType.APPLICATION_JSON)
                 .header("Accept-Language", language);
         if (key != null) request.header("Idempotency-Key", key);
         if (name != null) request.header(TEST_SUBJECT_HEADER, name);

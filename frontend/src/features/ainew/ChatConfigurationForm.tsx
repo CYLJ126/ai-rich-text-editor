@@ -354,7 +354,7 @@ export default function ChatConfigurationForm({
   return (
     <Form
       form={form}
-      name="ai-new-chat-config"
+      name="ai-chat-config"
       className="ai-chat-configuration-form"
       aria-label={t('configuration')}
       layout="vertical"

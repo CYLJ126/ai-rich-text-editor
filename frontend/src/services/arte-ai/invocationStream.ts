@@ -117,7 +117,7 @@ export async function streamAiEvents(
   touch();
   try {
     const token = currentAiCredential();
-    const response = await fetch(`/arte/ai-new/invocation/${endpoint}`, {
+    const response = await fetch(`/arte/ai/invocation/${endpoint}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

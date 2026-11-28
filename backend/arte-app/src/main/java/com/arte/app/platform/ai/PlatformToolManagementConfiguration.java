@@ -26,7 +26,7 @@ import java.time.Clock;
  * @since 2026/10/18 12:52 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
 public class PlatformToolManagementConfiguration {
     @Bean
     PlatformToolManagementAccess toolManagementAccess(ObjectProvider<RbacIdentityProvider> identities,

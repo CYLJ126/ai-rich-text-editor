@@ -78,7 +78,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
  * @since 2026/11/20 15:03 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"},
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"},
         havingValue = "true")
 public final class R2dbcModelAclOperations {
     private static final DefaultActionRegistry ACTIONS = DefaultActionRegistry.standard();
@@ -106,7 +106,7 @@ public final class R2dbcModelAclOperations {
     public R2dbcModelAclOperations(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                    PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock, R2dbcCommandReceiptStore receipts,
                                    PublicOutboxStore outbox, PlatformIdGenerator ids,
-                                   @Value("${arte.ai-new-model-sharing.enabled:false}") boolean sharingEnabled) {
+                                   @Value("${arte.ai-model-sharing.enabled:false}") boolean sharingEnabled) {
         this.database = database;
         this.json = json;
         this.clock = clock;

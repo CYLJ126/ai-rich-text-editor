@@ -35,9 +35,9 @@ import java.util.Set;
  * @since 2026/11/16 14:00 ✾
  */
 @RestController
-@RequestMapping("/ai-new/action")
+@RequestMapping("/ai/action")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-action.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-action.enabled", "ai-execution.enabled"}, havingValue = "true")
 public class AiActionTemplateTrialController {
 
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(10);

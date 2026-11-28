@@ -101,7 +101,7 @@ async function call<T extends z.ZodType>(base: string, path: string, request: un
 }
 
 export async function getModelSharing(scope: WorkspaceScope, resourceId: string, options?: AiRequestOptions) {
-  const value = await call('ai-new/model-sharing', 'getModelSharing', {scope, resourceId}, viewSchema, options);
+  const value = await call('ai/model-sharing', 'getModelSharing', {scope, resourceId}, viewSchema, options);
   if (!same(value.policy.scope, scope) || value.policy.resourceId !== resourceId || value.credential.resourceId !== resourceId) throw invalid();
   return value;
 }
@@ -130,7 +130,7 @@ export async function listModelGrants(scope: WorkspaceScope, resourceId: string,
 }
 
 export const listTenantModelMembers = (scope: WorkspaceScope, current = 1, options?: AiRequestOptions) =>
-  call('ai-new/model-sharing', 'listTenantModelMembers', {scope, current}, page(z.object({
+  call('ai/model-sharing', 'listTenantModelMembers', {scope, current}, page(z.object({
     subjectId: id,
     role: z.string(),
     state: z.string()
@@ -148,7 +148,7 @@ export async function executeSharingCommand(command: SharingCommand, key: string
     operationId: id, status: z.literal(1), delivery: z.union([z.literal(0), z.literal(1)]), resultVersion: version,
     acceptedAt: z.string(), completedAt: z.string().nullable(), value: z.unknown().optional()
   });
-  const result = await call(value.kind === 'create' ? 'ai-new/model-resource' : shared ? 'ai-new/model-sharing' : 'resource/access', path,
+  const result = await call(value.kind === 'create' ? 'ai/model-resource' : shared ? 'ai/model-sharing' : 'resource/access', path,
     value.kind === 'create' ? {...value.request, modelKind: 'TENANT'} : value.request, envelope, undefined, key);
   if (value.kind === 'create') {
     const model = modelResourceSchema.safeParse(result.value);

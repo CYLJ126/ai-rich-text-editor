@@ -39,7 +39,7 @@ import static java.util.stream.Collectors.toMap;
  * @since 2026/11/21 15:26 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled"}, havingValue = "true")
 public final class R2dbcToolObservationStore implements ToolObservationStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

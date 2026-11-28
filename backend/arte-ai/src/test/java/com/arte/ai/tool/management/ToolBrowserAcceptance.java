@@ -21,7 +21,7 @@ public class ToolBrowserAcceptance extends ToolManagementHttpTest {
         var allowed = Set.of("listTools", "getTool", "listBindings", "getBinding", "prepareDefaultBinding",
                 "saveBinding", "setBindingState", "previewBindingUpgrade", "upgradeBinding", "getBindingHistory");
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 15217), 0);
-        server.createContext("/arte/ai-new/tool/", exchange -> {
+        server.createContext("/arte/ai/tool/", exchange -> {
             try {
                 String path = exchange.getRequestURI().getPath();
                 if (!"POST".equals(exchange.getRequestMethod()) || !allowed.contains(path.substring(path.lastIndexOf('/') + 1))) {

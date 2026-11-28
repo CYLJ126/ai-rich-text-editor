@@ -47,7 +47,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
  * @since 2026/11/20 07:17 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
 public final class R2dbcToolUseAuthorization {
     private static final Set<String> EXECUTION_SCOPES = Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE);
     private final DatabaseClient database;

@@ -35,7 +35,7 @@ beforeEach(() => {
 it('uses the current scope and opaque cursor, preserving empty readable pages with continuation', async () => {
   vi.mocked(request).mockResolvedValue(answer({records: [], nextCursor: 'next'}));
   expect((await api.listManagedModels(scope)).body.data).toEqual({records: [], nextCursor: 'next'});
-  expect(request).toHaveBeenCalledWith('/arte/ai-new/model-draft/listModelResources', expect.objectContaining({
+  expect(request).toHaveBeenCalledWith('/arte/ai/model-draft/listModelResources', expect.objectContaining({
     data: {
       scope,
       cursor: null,
@@ -47,7 +47,7 @@ it('sends server filters with the continuation and rejects a mismatched returned
   const filter = {search: '精确模型', modelKind: 'TENANT', state: 'PUBLISHED'} as const;
   vi.mocked(request).mockResolvedValue(answer({records: [], nextCursor: 'after'}));
   await api.listManagedModels(scope, 'before', undefined, filter);
-  expect(request).toHaveBeenCalledWith('/arte/ai-new/model-draft/listModelResources', expect.objectContaining({
+  expect(request).toHaveBeenCalledWith('/arte/ai/model-draft/listModelResources', expect.objectContaining({
     data: {scope, cursor: 'before', size: 20, ...filter},
   }));
   vi.mocked(request).mockResolvedValue(answer({records: [{...model, ownershipType: 'TENANT'}], nextCursor: null}));
@@ -96,7 +96,7 @@ it('sends a private credential only in its dedicated request and keeps the calle
     mayMaintain: true
   })));
   await api.executeModelCommand(command, 'private-fixture-key');
-  expect(request).toHaveBeenCalledWith('/arte/ai-new/model-draft/replaceModelCredential', expect.objectContaining({
+  expect(request).toHaveBeenCalledWith('/arte/ai/model-draft/replaceModelCredential', expect.objectContaining({
     data: {...command.request, token: 'private-fixture-key'},
     headers: expect.objectContaining({'Idempotency-Key': 'same-key'}),
   }));
@@ -125,7 +125,7 @@ it('uses ordinary creation without platform catalog endpoints or client-owned id
     key: 'create-key',
     request: {scope, name: '私有模型', modelKind: 'PERSONAL'}
   });
-  expect(request).toHaveBeenCalledWith('/arte/ai-new/model-resource/createModelResource', expect.objectContaining({
+  expect(request).toHaveBeenCalledWith('/arte/ai/model-resource/createModelResource', expect.objectContaining({
     data: {
       scope,
       name: '私有模型', modelKind: 'PERSONAL'
@@ -141,7 +141,7 @@ it('previews plans before a resource exists and submits one atomic initial draft
   };
   vi.mocked(request).mockResolvedValueOnce(answer({records: [plan], catalogRevision: 7, nextCursor: null}));
   expect((await api.listModelCreationPlans(scope, 'PERSONAL')).body.data).toEqual([plan]);
-  expect(request).toHaveBeenNthCalledWith(1, '/arte/ai-new/model-draft/listModelCreationPlans', expect.objectContaining({
+  expect(request).toHaveBeenNthCalledWith(1, '/arte/ai/model-draft/listModelCreationPlans', expect.objectContaining({
     data: {scope, modelKind: 'PERSONAL', cursor: null, size: 100}
   }));
   const settings = {
@@ -161,7 +161,7 @@ it('previews plans before a resource exists and submits one atomic initial draft
   const created = {...model, ownershipType: 'WORKSPACE', allowedActions: ['model:edit']};
   vi.mocked(request).mockResolvedValueOnce(answer(receipt({model: created, draft})));
   expect(await api.executeModelCommand(command)).toMatchObject({value: {model: created}});
-  expect(request).toHaveBeenNthCalledWith(2, '/arte/ai-new/model-draft/createModelDraft', expect.objectContaining({
+  expect(request).toHaveBeenNthCalledWith(2, '/arte/ai/model-draft/createModelDraft', expect.objectContaining({
     data: command.request, headers: expect.objectContaining({'Idempotency-Key': command.key}),
   }));
   expect(request).toHaveBeenCalledTimes(2);
@@ -212,7 +212,7 @@ it('loads reviewed plans without a saved draft and rejects a repeated continuati
   vi.mocked(request).mockResolvedValue(answer({records: [], catalogRevision: 7, nextCursor: 'same-cursor'}));
   await expect(api.listPublicationOptions(scope, 'new-model')).rejects.toThrow();
   expect(request).toHaveBeenCalledTimes(2);
-  expect(request).toHaveBeenNthCalledWith(1, '/arte/ai-new/model-draft/listReviewedModelPlans', expect.objectContaining({
+  expect(request).toHaveBeenNthCalledWith(1, '/arte/ai/model-draft/listReviewedModelPlans', expect.objectContaining({
     data: {scope, resourceId: 'new-model', cursor: null, size: 100}
   }));
 });
@@ -226,7 +226,7 @@ it('rejects a reviewed catalog revision change between pages instead of publishi
 it('reads scoped creation choices from the server and rejects malformed permission snapshots', async () => {
   vi.mocked(request).mockResolvedValue(answer(['PERSONAL']));
   expect((await api.getModelCreationOptions(scope)).body.data).toEqual(['PERSONAL']);
-  expect(request).toHaveBeenLastCalledWith('/arte/ai-new/model-resource/getModelCreationOptions', expect.objectContaining({data: {scope}}));
+  expect(request).toHaveBeenLastCalledWith('/arte/ai/model-resource/getModelCreationOptions', expect.objectContaining({data: {scope}}));
   vi.mocked(request).mockResolvedValue(answer(['ADMIN']));
   await expect(api.getModelCreationOptions(scope)).rejects.toThrow();
 });

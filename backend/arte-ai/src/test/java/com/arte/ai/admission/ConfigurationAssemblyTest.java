@@ -81,7 +81,7 @@ public class ConfigurationAssemblyTest {
     public void enabledConfigurationBindsDeploymentParametersAndStartsWithoutDdlAccountsOrModelClients() {
         try (var context = new AnnotationConfigApplicationContext()) {
             var values = new LinkedHashMap<String, Object>();
-            flatten("arte.ai-new", AdmissionFixture.properties(), values);
+            flatten("arte.ai", AdmissionFixture.properties(), values);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("new-ai-test", values));
             context.registerBean("appDataSource", DataSource.class, () -> forbidden("physical app datasource"));
             context.registerBean("chatService", String.class, () -> "existing-bean");
@@ -116,10 +116,10 @@ public class ConfigurationAssemblyTest {
     public void automationSwitchesBindWithStrictAdmissionConfiguration() {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("automation", Map.of(
-                    "arte.ai-new.enabled", "true",
-                    "arte.ai-new.release-ref", "release-v1",
-                    "arte.ai-new.automation.enabled", "true",
-                    "arte.ai-new.automation.agent-enabled", "true")));
+                    "arte.ai.enabled", "true",
+                    "arte.ai.release-ref", "release-v1",
+                    "arte.ai.automation.enabled", "true",
+                    "arte.ai.automation.agent-enabled", "true")));
             context.registerBean("appDataSource", DataSource.class, () -> forbidden("automation datasource"));
             context.register(AiAdmissionConfiguration.class);
             TestSources.install(context);
@@ -134,8 +134,8 @@ public class ConfigurationAssemblyTest {
     public void fixedGenerationConfigurationDoesNotSilentlyAcceptNewTargetFields() {
         try (var context = new AnnotationConfigApplicationContext()) {
             var values = new LinkedHashMap<String, Object>();
-            flatten("arte.ai-new", AdmissionFixture.properties(), values);
-            values.put("arte.ai-new.bindings[0].target.kind", "REMOTE");
+            flatten("arte.ai", AdmissionFixture.properties(), values);
+            values.put("arte.ai.bindings[0].target.kind", "REMOTE");
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("unsupported-target", values));
             context.registerBean("appDataSource", DataSource.class, () -> forbidden("strict target configuration"));
             context.register(AiAdmissionConfiguration.class);
@@ -147,8 +147,8 @@ public class ConfigurationAssemblyTest {
     public void removedMetadataBackfillPropertyFailsStrictBinding() {
         try (var context = new AnnotationConfigApplicationContext()) {
             var values = new LinkedHashMap<String, Object>();
-            flatten("arte.ai-new", AdmissionFixture.properties(), values);
-            String key = "arte.ai-new.conversation-metadata-backfill.enabled";
+            flatten("arte.ai", AdmissionFixture.properties(), values);
+            String key = "arte.ai.conversation-metadata-backfill.enabled";
             values.put(key, "true");
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("removed-backfill-property", values));
             context.registerBean("appDataSource", DataSource.class, () -> forbidden("invalid configuration datasource"));
@@ -163,7 +163,7 @@ public class ConfigurationAssemblyTest {
     @Test
     public void optedInButIncompleteConfigurationFailsInsteadOfPretendingReady() {
         try (var context = new AnnotationConfigApplicationContext()) {
-            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("incomplete", Map.of("arte.ai-new.enabled", "true")));
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("incomplete", Map.of("arte.ai.enabled", "true")));
             context.register(AiAdmissionConfiguration.class);
             assertThrows(org.springframework.beans.BeansException.class, context::refresh);
         }
@@ -176,9 +176,9 @@ public class ConfigurationAssemblyTest {
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-new-ddl-mysql.sql")).execute(physical);
         try (var context = new AnnotationConfigApplicationContext()) {
             var values = new LinkedHashMap<String, Object>();
-            flatten("arte.ai-new", AdmissionFixture.properties(), values);
-            values.put("arte.ai-new-chat-command.gate-enabled", true);
-            values.put("arte.ai-new-chat-command.send-enabled", false);
+            flatten("arte.ai", AdmissionFixture.properties(), values);
+            values.put("arte.ai-chat-command.gate-enabled", true);
+            values.put("arte.ai-chat-command.send-enabled", false);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixed-config", values));
             context.registerBean("appDataSource", DataSource.class, () -> physical);
             context.register(AiAdmissionConfiguration.class);

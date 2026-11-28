@@ -50,7 +50,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class R2dbcReconciliationStore implements ReconciliationStore {
     private static final String PENDING = """
             FROM arte_ai_reservation r JOIN arte_ai_account a ON a.id_key = r.account_key

@@ -26,9 +26,9 @@ import reactor.core.scheduler.Scheduler;
  * @since 2026/10/17 07:25 ✾
  */
 @AutoConfiguration(after = AiSearchConfiguration.class)
-@ConditionalOnProperty(prefix = "arte.ai-new-search", name = "enabled", havingValue = "true")
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
-@ConditionalOnExpression("${arte.ai-new-search.initialize-on-startup:false} || ${arte.ai-new-search.scan-enabled:false} || ${arte.ai-new-search.backfill-enabled:false} || ${arte.ai-new-search.reconcile-enabled:false}")
+@ConditionalOnProperty(prefix = "arte.ai-search", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
+@ConditionalOnExpression("${arte.ai-search.initialize-on-startup:false} || ${arte.ai-search.scan-enabled:false} || ${arte.ai-search.backfill-enabled:false} || ${arte.ai-search.reconcile-enabled:false}")
 public class AiSearchSyncConfiguration {
 
     @Bean
@@ -38,7 +38,7 @@ public class AiSearchSyncConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-search", name = "initialize-on-startup", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-search", name = "initialize-on-startup", havingValue = "true")
     ConversationSearchBootstrap searchBootstrap(ReactiveElasticsearchClient client, ObjectProvider<ConversationSearchIndexLock> lock,
                                                 AiSearchProperties p, ObjectProvider<ConversationSearchSyncStore> store,
                                                 ObjectProvider<ConversationSearchIndexLock.Reactive> reactiveLock,

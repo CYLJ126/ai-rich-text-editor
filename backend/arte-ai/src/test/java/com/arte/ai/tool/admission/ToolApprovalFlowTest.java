@@ -164,7 +164,7 @@ public class ToolApprovalFlowTest {
         }
 
         EntityExchangeResult<String> post(String name, Map<String, ?> body, String key, String user) {
-            var request = http.post().uri("/ai-new/tool/" + name).contentType(MediaType.APPLICATION_JSON)
+            var request = http.post().uri("/ai/tool/" + name).contentType(MediaType.APPLICATION_JSON)
                     .header("X-Test-User", user);
             if (key != null) {
                 request.header("Idempotency-Key", key);

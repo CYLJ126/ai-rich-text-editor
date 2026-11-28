@@ -25,7 +25,7 @@ import java.util.concurrent.TimeoutException;
  * @since 2026/10/31 20:55 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class ModelPublicationStartupSafety implements SmartInitializingSingleton {
 
     private final DatabaseClient database;
@@ -49,7 +49,7 @@ public final class ModelPublicationStartupSafety implements SmartInitializingSin
         this.runtime = runtime;
         this.reactivePublications = reactivePublications;
         this.reactiveAuthority = reactiveAuthority;
-        this.executionEnabled = environment.getProperty("arte.ai-new-execution.enabled", Boolean.class, false);
+        this.executionEnabled = environment.getProperty("arte.ai-execution.enabled", Boolean.class, false);
         this.acl = acl;
         this.entitlements = entitlements;
         this.credentials = credentials;

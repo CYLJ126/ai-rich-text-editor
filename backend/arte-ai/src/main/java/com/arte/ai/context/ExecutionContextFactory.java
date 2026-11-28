@@ -148,8 +148,8 @@ public final class ExecutionContextFactory {
                 request.tenantId(), request.workspaceId(), request.scopes(), deadline));
         RequestObservation observation = RequestObservation.current();
         // 仅 TOOL 提交／预览增加入口分段；已有 HTTP 初始授权汇总继续独立统计。
-        boolean tool = observation != null && ("/ai-new/tool/invokeTool".equals(observation.path)
-                || "/ai-new/tool/previewInvocation".equals(observation.path));
+        boolean tool = observation != null && ("/ai/tool/invokeTool".equals(observation.path)
+                || "/ai/tool/previewInvocation".equals(observation.path));
         Mono<ExecutionAuthorization> entryAuthorization = tool
                 ? OperationObservation.observe("ENTRY_AUTHORIZATION", executionId, traceId, deadline, ignored -> authorized) : authorized;
         return entryAuthorization.map(authorization -> new ExecutionContext(executionId, traceId,

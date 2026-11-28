@@ -53,7 +53,7 @@ public class ConversationSearchHttpTest {
     }
 
     private String send(String endpoint, String body, int status) {
-        return http.post().uri("/ai-new/conversation/" + endpoint).contentType(MediaType.APPLICATION_JSON)
+        return http.post().uri("/ai/conversation/" + endpoint).contentType(MediaType.APPLICATION_JSON)
                 .header("Accept-Language", "en-US").bodyValue(body).exchange()
                 .expectStatus().isEqualTo(status).expectBody(String.class).returnResult().getResponseBody();
     }

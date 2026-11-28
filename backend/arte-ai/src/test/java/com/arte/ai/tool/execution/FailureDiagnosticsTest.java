@@ -87,7 +87,7 @@ public class FailureDiagnosticsTest {
     public void httpUnexpectedFailureHasSafeCauseFramesAndExpectedRejectionHasNoStack() {
         try (var logs = new Capture(ConversationExceptionHandler.class)) {
             var request = org.springframework.mock.web.server.MockServerWebExchange.from(
-                    org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/arte/ai-new/tool-chat/submitToolChat")
+                    org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/arte/ai/tool-chat/submitToolChat")
                             .header("Authorization", "Bearer private-header").body("private-body"));
             var handler = new ConversationExceptionHandler();
             var failure = new IllegalStateException("private-model", new java.sql.SQLException("private-sql", "08006", 11));
@@ -106,7 +106,7 @@ public class FailureDiagnosticsTest {
 
     @Test
     void invocationStatusReportsUnavailableDatabaseWithoutChangingUnexpectedErrors() {
-        var request = MockServerWebExchange.from(MockServerHttpRequest.post("/arte/ai-new/invocation/getInvocationStatus"));
+        var request = MockServerWebExchange.from(MockServerHttpRequest.post("/arte/ai/invocation/getInvocationStatus"));
         var handler = new ConversationExceptionHandler();
         for (var failure : List.of(new DataAccessResourceFailureException("Connection closed"),
                 new CannotCreateTransactionException("Could not open transaction"))) {

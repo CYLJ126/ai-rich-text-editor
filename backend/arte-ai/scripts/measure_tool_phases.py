@@ -30,7 +30,7 @@ def read_events(paths):
                         if not isinstance(value, dict):
                             raise ValueError("Invalid phase record")
                         if kind == "http":
-                            if value.get("path") != "/ai-new/tool/invokeTool":
+                            if value.get("path") != "/ai/tool/invokeTool":
                                 break
                         elif not isinstance(value.get("stage"), str):
                             raise ValueError("Invalid stage name")

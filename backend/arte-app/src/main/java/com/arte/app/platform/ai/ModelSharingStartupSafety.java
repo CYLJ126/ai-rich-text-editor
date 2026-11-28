@@ -19,7 +19,7 @@ import java.util.stream.Collectors;
  * @since 2026/11/01 19:25 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class ModelSharingStartupSafety implements SmartInitializingSingleton {
 
     private final DatabaseClient database;
@@ -28,8 +28,8 @@ public final class ModelSharingStartupSafety implements SmartInitializingSinglet
 
     public ModelSharingStartupSafety(
             DatabaseClient database,
-            @Value("${arte.ai-new-model-sharing.enabled:false}") boolean enabled,
-            @Value("${arte.ai-new-model-publication.enabled:false}") boolean publicationEnabled) {
+            @Value("${arte.ai-model-sharing.enabled:false}") boolean enabled,
+            @Value("${arte.ai-model-publication.enabled:false}") boolean publicationEnabled) {
         this.database = database;
         this.enabled = enabled;
         this.publicationEnabled = publicationEnabled;

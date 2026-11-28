@@ -94,11 +94,11 @@ final class ToolAcceptanceRig implements AutoCloseable {
                         PlatformToolExecutionConfiguration.class)
                 .withConfiguration(AutoConfigurations.of(AiToolConfiguration.class, AiToolGatewayConfiguration.class,
                         AiToolExecutionConfiguration.class, AiToolManagementConfiguration.class, AiExecutionConfiguration.class))
-                .withPropertyValues("arte.ai-new-tool.enabled=true", "arte.ai-new-tool.discovery.refresh-on-startup=true", "arte.ai-new-execution.enabled=true", "arte.ai-new-execution.worker-enabled=false",
-                        "arte.ai-new-execution.concurrency=6", "arte.ai-new-execution.scheduling.enabled=true",
-                        "arte.ai-new-execution.scheduling.slots.generation=2", "arte.ai-new-execution.scheduling.slots.tool-short=2",
-                        "arte.ai-new-execution.scheduling.slots.tool-long=1", "arte.ai-new-execution.scheduling.slots.outcome-check=1",
-                        "arte.ai-new-execution.scheduling.tool-manifest=" + tools.manifest());
+                .withPropertyValues("arte.ai-tool.enabled=true", "arte.ai-tool.discovery.refresh-on-startup=true", "arte.ai-execution.enabled=true", "arte.ai-execution.worker-enabled=false",
+                        "arte.ai-execution.concurrency=6", "arte.ai-execution.scheduling.enabled=true",
+                        "arte.ai-execution.scheduling.slots.generation=2", "arte.ai-execution.scheduling.slots.tool-short=2",
+                        "arte.ai-execution.scheduling.slots.tool-long=1", "arte.ai-execution.scheduling.slots.outcome-check=1",
+                        "arte.ai-execution.scheduling.tool-manifest=" + tools.manifest());
     }
 
     void setAiEnabled(boolean enabled) {
@@ -147,7 +147,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
     }
 
     EntityExchangeResult<String> requestAs(ManagementHttpHarness client, String path, String body, String key, long userId, String userName) {
-        return client.execute("/ai-new/" + path, body, key, ManagementHttpHarness.login(base.f.jdbc, userId, userName));
+        return client.execute("/ai/" + path, body, key, ManagementHttpHarness.login(base.f.jdbc, userId, userName));
     }
 
     void publish(ManagementHttpHarness client) throws Exception {

@@ -62,7 +62,7 @@ class ToolDeadlinePolicyIntegrationTest {
     @Test
     void previewAndAcceptedDeadlineUseSameCapsWithoutChangingFixedToolOrManifest() throws Exception {
         try (var rig = new ToolAcceptanceRig()) {
-            rig.context().withPropertyValues("arte.ai-new.limits.maximum-timeout=2s").run(c -> {
+            rig.context().withPropertyValues("arte.ai.limits.maximum-timeout=2s").run(c -> {
                 assertNull(c.getStartupFailure());
                 var client = rig.client(c);
                 rig.publish(client);

@@ -52,7 +52,7 @@ it('隔离账号与空间，重新挂载后以原请求及原键恢复待确认�
   const restored = renderHook(() => useAssistantCommand(context, accepted));
   await act(() => restored.result.current.submit());
   const [initial, retry] = vi.mocked(request).mock.calls as unknown as [string, { headers: unknown; data: unknown }][];
-  expect(initial[0]).toBe('/arte/ai-new/assistant/trialAssistantDraft');
+  expect(initial[0]).toBe('/arte/ai/assistant/trialAssistantDraft');
   expect(initial[1]?.headers).toEqual(retry[1]?.headers);
   expect(initial[1]?.data).toEqual(retry[1]?.data);
   expect(restored.result.current.pending).toBeNull();

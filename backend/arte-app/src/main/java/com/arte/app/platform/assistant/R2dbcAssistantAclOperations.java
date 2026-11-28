@@ -52,7 +52,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RESOURCE
  * @since 2026/11/21 12:55 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-assistant.enabled", "platform.identity.enabled",
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.identity.enabled",
         "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public final class R2dbcAssistantAclOperations {
     private final DatabaseClient database;

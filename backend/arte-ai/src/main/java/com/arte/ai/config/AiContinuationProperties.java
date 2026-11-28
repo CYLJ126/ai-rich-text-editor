@@ -10,7 +10,7 @@ import java.util.Map;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/27 17:13 ✾
  */
-@ConfigurationProperties("arte.ai-new-continuation")
+@ConfigurationProperties("arte.ai-continuation")
 public record AiContinuationProperties(String activeKeyId, Map<String, String> keys) {
 
     public AiContinuationProperties {

@@ -12,7 +12,7 @@ import java.time.Duration;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/17 07:25 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-new-search", ignoreUnknownFields = false)
+@ConfigurationProperties(prefix = "arte.ai-search", ignoreUnknownFields = false)
 public record AiSearchProperties(boolean enabled, boolean queryEnabled, boolean scanEnabled,
                                     boolean backfillEnabled, boolean reconcileEnabled,
                                     Index index, Session session, Limits limits, Sync sync,
@@ -138,7 +138,7 @@ public record AiSearchProperties(boolean enabled, boolean queryEnabled, boolean 
     public record Session(String namespace, Duration idleTimeout, Duration maxLifetime,
                           Integer maxPerSubject, Duration redisTimeout) {
         public Session {
-            namespace = namespace == null ? "arte:ai-new:conversation-search:v1" : namespace;
+            namespace = namespace == null ? "arte:ai:conversation-search:v1" : namespace;
             ContractChecks.require(namespace.matches("[a-zA-Z0-9:_-]{1,128}"), "Invalid Redis namespace");
             idleTimeout = duration(idleTimeout, Duration.ofMinutes(10), Duration.ofSeconds(1), Duration.ofHours(1));
             maxLifetime = duration(maxLifetime, Duration.ofMinutes(30), idleTimeout, Duration.ofHours(24));

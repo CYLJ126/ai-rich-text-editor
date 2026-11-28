@@ -96,14 +96,14 @@ public class AiManualIT {
         }
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("local-data-source", dataSource));
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("manual-only",
-                Map.of("arte.ai-new-execution.worker-enabled", "false")));
+                Map.of("arte.ai-execution.worker-enabled", "false")));
     }
 
     private ExecutionContext executionContext(AnnotationConfigApplicationContext context, Set<String> scopes, String key) {
         var properties = context.getBean(AiProperties.class);
-        var name = System.getProperty("arte.ai-new.manual.subject", "zhangsc");
-        String tenantId = Objects.requireNonNull(System.getProperty("arte.ai-new.manual.tenant"), "Set arte.ai-new.manual.tenant");
-        String workspaceId = Objects.requireNonNull(System.getProperty("arte.ai-new.manual.workspace"), "Set arte.ai-new.manual.workspace");
+        var name = System.getProperty("arte.ai.manual.subject", "zhangsc");
+        String tenantId = Objects.requireNonNull(System.getProperty("arte.ai.manual.tenant"), "Set arte.ai.manual.tenant");
+        String workspaceId = Objects.requireNonNull(System.getProperty("arte.ai.manual.workspace"), "Set arte.ai.manual.workspace");
         // 只有测试在本地构造已认证身份，仍由数据库来源核验当前身份和空间资格。
         var authentication = UsernamePasswordAuthenticationToken.authenticated(name, "unused", List.of());
         return Objects.requireNonNull(context.getBean(ExecutionContextFactory.class).create(authentication,

@@ -1,4 +1,4 @@
--- 在启用 arte.ai-new-chat-command.gate-enabled 前，对 AI 执行数据库执行本脚本。
+-- 在启用 arte.ai-chat-command.gate-enabled 前，对 AI 执行数据库执行本脚本。
 -- 启用 send-enabled 前，先在所有受理会话写入的节点启用会话门控。
 -- 回退时先关闭 send-enabled，保留会话门控和可处理已登记命令的执行节点。
 

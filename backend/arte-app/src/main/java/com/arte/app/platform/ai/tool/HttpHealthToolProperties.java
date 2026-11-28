@@ -18,7 +18,7 @@ import java.util.List;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/21 12:50 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-new-tool-http", ignoreUnknownFields = false)
+@ConfigurationProperties(prefix = "arte.ai-tool-http", ignoreUnknownFields = false)
 public record HttpHealthToolProperties(boolean enabled, String version, URI endpoint, List<URI> allowedOrigins) {
 
     public HttpHealthToolProperties {

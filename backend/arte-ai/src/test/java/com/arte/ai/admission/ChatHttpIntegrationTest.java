@@ -71,7 +71,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * @since 2026/10/7 16:28 ✾
  */
 public class ChatHttpIntegrationTest {
-    private static final String SUBMIT = "/ai-new/chat/turnsForChat";
+    private static final String SUBMIT = "/ai/chat/turnsForChat";
     private static final Map<String, String> SCOPE = Map.of("tenantId", "tenant", "workspaceId", "workspace");
     private final JsonMapper json = JsonMapper.builder().build();
     private JdbcDataSource dataSource;
@@ -160,7 +160,7 @@ public class ChatHttpIntegrationTest {
     }
 
     private String create() throws Exception {
-        return body(send(post("/ai-new/conversation/createConversation").header("Idempotency-Key", "create-" + UUID.randomUUID())
+        return body(send(post("/ai/conversation/createConversation").header("Idempotency-Key", "create-" + UUID.randomUUID())
                 .bodyValue(json.writeValueAsString(Map.of("scope", SCOPE, "title", "HTTP chat"))), 200))
                 .path("data").path("conversationId").asString();
     }
@@ -277,7 +277,7 @@ public class ChatHttpIntegrationTest {
     }
 
     private JsonNode command(String action, Map<String, ?> payload, String key, int status) throws Exception {
-        var request = post("/ai-new/chat/commands/" + action).bodyValue(json.writeValueAsString(payload));
+        var request = post("/ai/chat/commands/" + action).bodyValue(json.writeValueAsString(payload));
         if (key != null) request.header("Idempotency-Key", key);
         return body(send(request, status)).path("data");
     }
@@ -286,7 +286,7 @@ public class ChatHttpIntegrationTest {
     public void publicPreviewAndOriginalReceiptAreReadAcrossRequests() throws Exception {
         configurePublicCommands();
         String id = create();
-        var detail = body(send(post("/ai-new/conversation/getConversation")
+        var detail = body(send(post("/ai/conversation/getConversation")
                 .bodyValue(json.writeValueAsString(Map.of("scope", SCOPE, "conversationId", id))), 200));
         assertTrue(detail.path("data").path("publicChatCommands").asBoolean());
         var intent = publicIntent(id, "公共发送");
@@ -429,7 +429,7 @@ public class ChatHttpIntegrationTest {
 
     private int competingSend(Map<String, ?> payload, String key, CountDownLatch start) throws Exception {
         assertTrue(start.await(5, TimeUnit.SECONDS));
-        return post("/ai-new/chat/commands/send").header("Idempotency-Key", key)
+        return post("/ai/chat/commands/send").header("Idempotency-Key", key)
                 .bodyValue(payload).exchange().expectBody().returnResult().getStatus().value();
     }
 
@@ -704,7 +704,7 @@ public class ChatHttpIntegrationTest {
     @Test
     public void discoveryIsNotAnAuthorizationSnapshotForLaterChatSubmission() throws Exception {
         var id = create();
-        var discovered = body(send(post("/ai-new/configuration/discoverChatOptions")
+        var discovered = body(send(post("/ai/configuration/discoverChatOptions")
                 .bodyValue(json.writeValueAsString(Map.of("scope", SCOPE))), 200));
         var option = discovered.path("data").path("modelOptions").get(0);
         assertEquals(json.valueToTree(AdmissionFixture.BINDING), option.path("binding"));
@@ -859,7 +859,7 @@ public class ChatHttpIntegrationTest {
         assertNotNull(authorization);
         assertEquals("isAuthenticated()", authorization.value());
         var conditional = AiChatController.class.getAnnotation(ConditionalOnProperty.class);
-        assertEquals("arte.ai-new", conditional.prefix());
+        assertEquals("arte.ai", conditional.prefix());
         assertEquals("true", conditional.havingValue());
     }
 }

@@ -33,7 +33,7 @@ import java.util.Objects;
  */
 @Primary
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class R2dbcExecutionReadStore implements ExecutionReadStore, ExecutionLookupStore, ContextSnapshotReader, ToolExecutionSnapshotReader {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

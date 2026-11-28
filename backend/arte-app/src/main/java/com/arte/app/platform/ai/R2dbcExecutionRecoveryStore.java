@@ -35,7 +35,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled"}, havingValue = "true")
 public final class R2dbcExecutionRecoveryStore implements ExecutionRecoveryStore {
     private static final String CANCEL_REQUEST_KEY = key("control-cancel-requested", "v1");
     private final DatabaseClient database;

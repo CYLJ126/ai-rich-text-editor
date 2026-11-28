@@ -54,8 +54,8 @@ class ModelDraftAssemblyIntegrationTest {
     @Test
     void preparationWiresRealStoresAndListsPrivateDraftWithoutAiTemplateOrPlatformPermission() {
         f.context().withUserConfiguration(LegacyModelDraftConfiguration.class).withPropertyValues(
-                        "arte.ai-new-model-management.enabled=true", "arte.ai-new-model-management.active-key-id=primary",
-                        "arte.ai-new-model-management.fingerprint-key-id=primary", "arte.ai-new-model-management.encryption-keys.primary=" + Base64.getEncoder().encodeToString(new byte[16]))
+                        "arte.ai-model-management.enabled=true", "arte.ai-model-management.active-key-id=primary",
+                        "arte.ai-model-management.fingerprint-key-id=primary", "arte.ai-model-management.encryption-keys.primary=" + Base64.getEncoder().encodeToString(new byte[16]))
                 .run(c -> {
                     assertNull(c.getStartupFailure());
                     f.f.f.jdbc.update("DELETE FROM arte_rbac_relation");
@@ -68,7 +68,7 @@ class ModelDraftAssemblyIntegrationTest {
 
     @Test
     void explicitlyEnabledPreparationRejectsMissingEncryptionKeysAtStartup() {
-        f.context().withUserConfiguration(LegacyModelDraftConfiguration.class).withPropertyValues("arte.ai-new-model-management.enabled=true")
+        f.context().withUserConfiguration(LegacyModelDraftConfiguration.class).withPropertyValues("arte.ai-model-management.enabled=true")
                 .run(c -> assertNotNull(c.getStartupFailure()));
     }
 }

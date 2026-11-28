@@ -54,14 +54,14 @@ logging.level.com.arte.app.diagnostics.AiHttpObservationFilter=INFO
 # 存储类型
 # ======================== 嵌入模型配置 ========================
 # bge-large（1024 维度）或 bge-small（Bge 512 维度），bge 需要配置 onnx 文件
-arte.ai-new-local-embedding.provider=bge-large
+arte.ai-local-embedding.provider=bge-large
 # 注：在 bge-small 时需要
 # 注：以下配置在 bge-large 时需
 # onnx文件
-arte.ai-new-local-embedding.model-uri=file://your-onnx-model-path-here
-arte.ai-new-local-embedding.tokenizer-uri=file://your-tokenizer-path-here
+arte.ai-local-embedding.model-uri=file://your-onnx-model-path-here
+arte.ai-local-embedding.tokenizer-uri=file://your-tokenizer-path-here
 # -1 表示使用 CPU，Mac 上可尝试 0 调用 GPU（需配合 CoreML）
-arte.ai-new-local-embedding.gpu-device-id=-1
+arte.ai-local-embedding.gpu-device-id=-1
 # 重要，防止输入长度不一致报错
 # ======================== Spring AI 配置 ========================
 # 旧版 Spring AI 从应用进程的环境变量读取密钥，构建资源只保存变量引用。
@@ -98,8 +98,8 @@ arte.article.writing.enabled=false
 arte.article.organization.enabled=false
 arte.article.governance.enabled=false
 arte.article.automation.enabled=false
-arte.ai-new.automation.enabled=false
-arte.ai-new.automation.agent-enabled=false
+arte.ai.automation.enabled=false
+arte.ai.automation.agent-enabled=false
 arte.article.collaboration.enabled=false
 arte.article.search.enabled=false
 # AC5 固定文章资料适配。启用前确认空间政策、资料授权和同库事务。
@@ -107,7 +107,7 @@ arte.article.ai-context.enabled=false
 # 安装 AC6 表并启用 ainew 执行和固定文章资料后再开放文章 AI 面板。
 arte.article.ai-writing.enabled=false
 # 新版续写、标题建议及续写消息模板共用此开关。已有任务配置表先应用消息模板升级 SQL，启用前迁移准备凭证并升级生成 Worker。
-arte.ai-new-action.enabled=false
+arte.ai-action.enabled=false
 # AC12 的聊天提案随文章 AI 启用。已有库先执行 arte-article-ac12-chat-proposal-migration.sql。
 arte.article.ai-chat-proposal.enabled=true
 # 新文章受权 MCP 查询和编辑预检
@@ -136,92 +136,92 @@ arte.article.attachments.qiniu.domain=
 # 3. 由平台配置人员在「供应商连接」发布审核连接，再到「模型方案与费率」发布审核方案。
 #    空目录可直接发布第一条连接。随后在「模型管理」按审核方案创建、验证和发布实际模型。
 #    出口安装与授权详情见 ../arte-app/docs/PLATFORM_AI_CONTROL.md 的「平台模型出口策略」。
-arte.ai-new.enabled=true
+arte.ai.enabled=true
 # 新库使用 ainew 全量 DDL，已有库先执行 arte-ai-chat-command-migration.sql。
-arte.ai-new-chat-command.gate-enabled=true
-arte.ai-new-chat-command.send-enabled=true
+arte.ai-chat-command.gate-enabled=true
+arte.ai-chat-command.send-enabled=true
 # 试用、发布和助手会话需要开启
-arte.ai-new-assistant.enabled=true
+arte.ai-assistant.enabled=true
 # TOOL 显式登记与手动发现；开启前须部署目录表并提供 StaticToolRegistry Bean。
-arte.ai-new-tool.enabled=true
-arte.ai-new-tool.discovery.refresh-on-startup=true
+arte.ai-tool.enabled=true
+arte.ai-tool.discovery.refresh-on-startup=true
 # 工具聊天。开启前确认数据库已包含 S4 的 Run、会话历史和预算表。
 # 旧库按需执行 ../arte-ai/scripts/arte-ai-tool-chat-{run,history,budget}-migration.sql 中尚未应用的增量。
-# 入口要求 arte.ai-new.enabled、arte.ai-new-tool.enabled、arte.ai-new-execution.enabled 和
-# arte.ai-new-tool-chat.enabled 同时为 true。模型步骤还需要已装配的生成网关和可用模型。
-# 自动推进 Run 要求 arte.ai-new-tool-chat.worker-enabled 和 arte.ai-new-execution.worker-enabled 同时为 true。
+# 入口要求 arte.ai.enabled、arte.ai-tool.enabled、arte.ai-execution.enabled 和
+# arte.ai-tool-chat.enabled 同时为 true。模型步骤还需要已装配的生成网关和可用模型。
+# 自动推进 Run 要求 arte.ai-tool-chat.worker-enabled 和 arte.ai-execution.worker-enabled 同时为 true。
 # 当前示例的总执行 Worker 为 false，因此工具聊天 Worker 不会自动启动。
 # 自动执行工具子任务还需启用下方分类调度，并配置与健康工具发现快照一致的 tool-manifest。
-arte.ai-new-tool-chat.enabled=true
-arte.ai-new-tool-chat.worker-enabled=true
+arte.ai-tool-chat.enabled=true
+arte.ai-tool-chat.worker-enabled=true
 # 工具聊天的轮询间隔、租约和批量大小由 common.properties 提供默认值。
-arte.ai-new.data-source-bean=appDataSource
-arte.ai-new.release-ref=example-release-v1
+arte.ai.data-source-bean=appDataSource
+arte.ai.release-ref=example-release-v1
 
 # 审核配置、实际模型、授权及预算均由数据库保存；仅保留部署参数和执行硬上限。
 
 # 下方是环境变量凭据引用。使用这些引用的部署将 ARTE_DEEPSEEK_API_KEY 注入实际 Java 进程。
 # DATABASE 模式下，实际模型的个人或租户凭据在「模型管理」中维护。
-# HTTP 资源参数由 common.properties 的 arte.ai-new-http.model / tool-http / tool-mcp 三组分别提供。
+# HTTP 资源参数由 common.properties 的 arte.ai-http.model / tool-http / tool-mcp 三组分别提供。
 # 配置迁移与职责说明见 ../arte-app/docs/HTTP_RUNTIME_CONFIGURATION.md。
-arte.ai-new-generation.enabled=true
-arte.ai-new-generation.secrets[0].reference.type=secret
-arte.ai-new-generation.secrets[0].reference.id=example-credential
-arte.ai-new-generation.secrets[0].reference.version=v1
-arte.ai-new-generation.secrets[0].environment-variable=ARTE_DEEPSEEK_API_KEY
+arte.ai-generation.enabled=true
+arte.ai-generation.secrets[0].reference.type=secret
+arte.ai-generation.secrets[0].reference.id=example-credential
+arte.ai-generation.secrets[0].reference.version=v1
+arte.ai-generation.secrets[0].environment-variable=ARTE_DEEPSEEK_API_KEY
 
 # 示例采用手动派发。设置 worker-enabled=true 后，Worker 自动轮询数据库。
 # 启动前按部署说明安装表结构，调用前按需准备对应预算账户。
 # 工具聊天部署也在这里开启总执行 Worker，和上方工具聊天 Worker 开关配合使用。
-arte.ai-new-execution.enabled=true
-arte.ai-new-execution.worker-enabled=false
+arte.ai-execution.enabled=true
+arte.ai-execution.worker-enabled=false
 # Worker 调优、派发限流和重试参数的默认值见 common.properties。
 
 # AI 实时事件传输。Redis 模式复用应用的 RedissonClient。
-arte.ai-new-events.transport=local
+arte.ai-events.transport=local
 # Redis 部署可覆盖 common.properties 中的通道和发布超时。
 
 # 会话搜索。启动前安装搜索所需的 MySQL 表结构。
 # 以下开关分别控制索引初始化、查询开放、增量同步、历史回填及定期校准。
-arte.ai-new-search.enabled=${ARTE_AI_NEW_SEARCH_ENABLED:true}
-arte.ai-new-search.initialize-on-startup=${ARTE_AI_NEW_SEARCH_INITIALIZE_ON_STARTUP:true}
-arte.ai-new-search.query-enabled=${ARTE_AI_NEW_SEARCH_QUERY_ENABLED:true}
-arte.ai-new-search.scan-enabled=${ARTE_AI_NEW_SEARCH_SCAN_ENABLED:true}
-arte.ai-new-search.backfill-enabled=${ARTE_AI_NEW_SEARCH_BACKFILL_ENABLED:true}
-arte.ai-new-search.reconcile-enabled=${ARTE_AI_NEW_SEARCH_RECONCILE_ENABLED:true}
-arte.ai-new-search.sync.generation=${ARTE_AI_NEW_SEARCH_GENERATION:conversation-search-v2-g01}
+arte.ai-search.enabled=${ARTE_AI_SEARCH_ENABLED:true}
+arte.ai-search.initialize-on-startup=${ARTE_AI_SEARCH_INITIALIZE_ON_STARTUP:true}
+arte.ai-search.query-enabled=${ARTE_AI_SEARCH_QUERY_ENABLED:true}
+arte.ai-search.scan-enabled=${ARTE_AI_SEARCH_SCAN_ENABLED:true}
+arte.ai-search.backfill-enabled=${ARTE_AI_SEARCH_BACKFILL_ENABLED:true}
+arte.ai-search.reconcile-enabled=${ARTE_AI_SEARCH_RECONCILE_ENABLED:true}
+arte.ai-search.sync.generation=${ARTE_AI_SEARCH_GENERATION:conversation-search-v2-g01}
 
 # 执行工具子任务前，旧库先按需应用 ../arte-ai/scripts/arte-ai-dispatch-scheduling-migration.sql。
 # 升级时先排空旧 DISPATCH，再统一启用分类调度。所有 Worker 的工具清单应与所在调度池匹配。
-# arte.ai-new-execution.concurrency 必须等于四类槽位之和，采用 common.properties 默认槽位时为 6。
-# arte.ai-new-execution.scheduling.tool-manifest 填写本部署已审核的工具发现快照 SHA-256。
-arte.ai-new-execution.scheduling.enabled=false
+# arte.ai-execution.concurrency 必须等于四类槽位之和，采用 common.properties 默认槽位时为 6。
+# arte.ai-execution.scheduling.tool-manifest 填写本部署已审核的工具发现快照 SHA-256。
+arte.ai-execution.scheduling.enabled=false
 
 # 业务写工具和人工审批是独立功能，按实际启用的工具和审批策略设置。
-arte.ai-new-tool-write.enabled=true
+arte.ai-tool-write.enabled=true
 # 工具审批功能待完善 TODO
-arte.ai-new-tool-approval.enabled=true
+arte.ai-tool-approval.enabled=true
 
 # S5-01 匿名 HTTP 工具。核对固定端点、网络出口和部署清单后再启用。
-arte.ai-new-tool-http.enabled=false
+arte.ai-tool-http.enabled=false
 # HTTP 工具开启前，在部署配置中填写 endpoint 和 allowed-origins。
 # S5-02 工具计费。应用计费迁移并升级消费者后再启用。
-arte.ai-new-tool-billing.enabled=false
+arte.ai-tool-billing.enabled=false
 
 # 外发 MCP 健康检查工具默认关闭。启用前填写 endpoint 和 allowed-origins。
 # 增减工具后按部署流程更新已审核清单和消费者。
-arte.ai-new-tool-mcp.enabled=false
-arte.ai-new-tool-mcp.version=v1
-arte.ai-new-tool-mcp.endpoint=
-arte.ai-new-tool-mcp.allowed-origins=
+arte.ai-tool-mcp.enabled=false
+arte.ai-tool-mcp.version=v1
+arte.ai-tool-mcp.endpoint=
+arte.ai-tool-mcp.allowed-origins=
 
 # 开启模型管理功能
-arte.ai-new-model-management.enabled=true
-arte.ai-new-model-publication.enabled=true
+arte.ai-model-management.enabled=true
+arte.ai-model-publication.enabled=true
 # 安装 arte-ai-model-sharing-ddl-mysql.sql 并升级全部节点后，才可开启租户模型。
-arte.ai-new-model-sharing.enabled=true
+arte.ai-model-sharing.enabled=true
 # 本地填入已有的 16 字节 SM4 密钥（Base64），或由启动环境的 ARTE_MODEL_CREDENTIAL_KEY 提供。
-arte.ai-new-model-management.encryption-keys.primary=
+arte.ai-model-management.encryption-keys.primary=
 
 
 # AC11 第二批：先执行 arte-article-ac11-b2-canvas-ddl-mysql.sql，再分别开放白板和画布 AI。
@@ -229,4 +229,4 @@ arte.ai-new-model-management.encryption-keys.primary=
 # arte.article.canvas.handwriting.enabled=true
 # arte.article.canvas.ai.enabled=true
 
-arte.ai-new-local-embedding.enabled=false
+arte.ai-local-embedding.enabled=false

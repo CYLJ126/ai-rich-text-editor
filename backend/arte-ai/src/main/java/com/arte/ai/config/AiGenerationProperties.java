@@ -19,7 +19,7 @@ import java.util.Objects;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/6 14:01 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-new-generation", ignoreUnknownFields = false)
+@ConfigurationProperties(prefix = "arte.ai-generation", ignoreUnknownFields = false)
 public record AiGenerationProperties(boolean enabled, List<SecretEnvironment> secrets,
                                         Duration completedStreamDrainTimeout) {
 

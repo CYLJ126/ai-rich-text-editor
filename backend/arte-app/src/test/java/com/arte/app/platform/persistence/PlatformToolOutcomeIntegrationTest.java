@@ -68,7 +68,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void committedWriteLostResultIsRecoveredFromOriginalReceiptExactlyOnce() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var s = unknown(r, c);
                 var before = work(r, s);
                 assertEquals(ToolOutcomeCheck.State.CHECKING, before.state());
@@ -101,7 +101,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void missingReceiptStaysUnknownAndSixChecksEndInNeedsReviewWithoutRedispatch() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.NO_RECEIPT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.NO_RECEIPT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var s = unknown(r, c);
                 long originalWindow = work(r, s).validUntil();
                 for (int n = 1; n <= 6; n++) {
@@ -128,7 +128,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void onlyOneWorkerClaimsAndForeignEvidenceCannotCompleteOriginalInvocation() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var s = unknown(r, c);
                 due(r, c);
                 var both = Mono.zip(s.store.claim("outcome-A", 1), s.store.claim("outcome-B", 1)).block(WAIT);
@@ -151,7 +151,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void abandonedQueryKeepsCountAndDeadlineAndRejectsOldWorker() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var s = unknown(r, c);
                 due(r, c);
                 var old = s.store.claim("outcome-old", 1).block(WAIT).getFirst();
@@ -178,7 +178,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void revokedInvokeAndDisabledAiDoNotBlockRestrictedReceiptCleanup() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var s = unknown(r, c);
                 r.base.f.jdbc.update("DELETE FROM arte_rbac_relation WHERE target='aiTool:invoke'");
                 r.setAiEnabled(false);
@@ -198,7 +198,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void elapsedWindowStopsWithoutQueryAndHistoricalScanDoesNotRenewIt() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var s = unknown(r, c);
                 long first = work(r, s).createdAt();
                 r.base.f.jdbc.update("DELETE FROM arte_ai_tool_outcome_check");
@@ -220,7 +220,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void evidenceWriteFailureRollsBackResultTerminalAndEventsThenSameClaimCanCommit() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var s = unknown(r, c);
                 due(r, c);
                 var claim = s.store.claim("atomic-outcome", 1).block(WAIT).getFirst();
@@ -246,7 +246,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
     void trustedFailureAndNotExecutedEvidencePreserveTheirDistinctFacts() throws Exception {
         for (var decision : List.of(ToolOutcomeEvidence.Decision.CONFIRMED_FAILED, ToolOutcomeEvidence.Decision.PROVEN_NOT_EXECUTED)) {
             try (var r = new ToolAcceptanceRig()) {
-                context(r, Fault.NO_RECEIPT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+                context(r, Fault.NO_RECEIPT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                     var s = unknown(r, c);
                     due(r, c);
                     var claim = s.store.claim("trusted-failure", 1).block(WAIT).getFirst();
@@ -269,7 +269,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void corruptDomainReceiptRequiresReviewInsteadOfClaimingSuccess() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var s = unknown(r, c);
                 r.base.f.jdbc.update("UPDATE arte_platform_command SET request_digest=? WHERE command_type='workspace:rename'", "0".repeat(64));
                 due(r, c);
@@ -287,7 +287,7 @@ class PlatformToolOutcomeIntegrationTest extends ToolWriteAcceptanceRig {
     void provenNotExecutedAfterCancelCanConvergeToCancelled() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
             var active = new java.util.concurrent.atomic.AtomicReference<ApplicationContext>();
-            context(r, Fault.NONE).withPropertyValues("arte.ai-new-tool-outcome.enabled=true")
+            context(r, Fault.NONE).withPropertyValues("arte.ai-tool-outcome.enabled=true")
                     .withBean("cancelDuringDispatch", org.springframework.beans.factory.config.BeanPostProcessor.class,
                             () -> new org.springframework.beans.factory.config.BeanPostProcessor() {
                                 public Object postProcessAfterInitialization(Object bean, String name) {

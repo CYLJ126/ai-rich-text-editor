@@ -25,7 +25,7 @@ import java.time.Clock;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(AiGenerationProperties.class)
-@ConditionalOnProperty(prefix = "arte.ai-new-model-publication", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-model-publication", name = "enabled", havingValue = "true")
 public class PlatformModelPublicationConfiguration {
 
     @Bean

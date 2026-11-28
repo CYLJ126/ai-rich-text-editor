@@ -29,9 +29,9 @@ import java.util.Set;
  * @since 2026/10/8 10:20 ✾
  */
 @RestController
-@RequestMapping("/ai-new/budget")
+@RequestMapping("/ai/budget")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public class AiReconciliationController {
 
     private final ManualReconciliationService manualReconciliationService;

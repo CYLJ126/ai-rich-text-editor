@@ -46,12 +46,12 @@ import static com.arte.ai.api.entry.ActionMessageTemplate.RequiredWhen.*;
  */
 @Configuration(proxyBeanMethods = false)
 @Import(ArticleKnowledgeMcpTools.class)
-@ConditionalOnProperty(name = {"arte.article.ai-writing.enabled", "arte.article.ai-context.enabled", "arte.ai-new.enabled",
-        "arte.ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.article.ai-writing.enabled", "arte.article.ai-context.enabled", "arte.ai.enabled",
+        "arte.ai-execution.enabled"}, havingValue = "true")
 class ArticleAiConfiguration {
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-action", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-action", name = "enabled", havingValue = "true")
     ActionPresetDefinition articleContinuationPreset() {
         var nodes = JsonNodeFactory.instance;
         return new ActionPresetDefinition(new DefinitionRef("action", "continue", "2"), "续写", Map.of(
@@ -104,7 +104,7 @@ class ArticleAiConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-action", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-action", name = "enabled", havingValue = "true")
     com.arte.ai.api.entry.ActionTemplateSample articleContinuationSample() {
         return new com.arte.ai.api.entry.ActionTemplateSample("continue", "calligraphy-v1", "中国书法历史", "1",
                 "书法的生命力在于流动与生长。真正的传承，是在敬畏传统的同时，让笔墨回应时代的呼吸。",
@@ -113,7 +113,7 @@ class ArticleAiConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-action", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-action", name = "enabled", havingValue = "true")
     WritingActionDefinition articleContinuationAction(@Qualifier("articleContinuationPreset") ActionPresetDefinition articleContinuationPreset) {
         return new WritingActionDefinition(articleContinuationPreset.definitionRef(), """
                 根据 target 写出可以直接接续的正文，目标字数为 {{@task.target_chars@}}。
@@ -125,7 +125,7 @@ class ArticleAiConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-action", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-action", name = "enabled", havingValue = "true")
     ActionPresetDefinition articleTitlePreset() {
         var nodes = JsonNodeFactory.instance;
         return new ActionPresetDefinition(new DefinitionRef("action", "title", "2"), "标题建议", Map.of(
@@ -137,7 +137,7 @@ class ArticleAiConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-action", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-action", name = "enabled", havingValue = "true")
     WritingActionDefinition articleTitleAction(@Qualifier("articleTitlePreset") ActionPresetDefinition preset) {
         return new WritingActionDefinition(preset.definitionRef(), """
                 根据 target 提出 {{@task.candidate_count@}} 条不同的文章标题，单条最多 {{@task.target_chars@}} 字。
@@ -181,7 +181,7 @@ class ArticleAiConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.article.automation.enabled", "arte.ai-new.automation.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = {"arte.article.automation.enabled", "arte.ai.automation.enabled"}, havingValue = "true")
     ArticleAutomationController articleAutomationController(WorkflowRuntime workflow, ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
                                                             ArticleAiExecutionContext contexts, ArticleActorResolver actors,
                                                             @Qualifier("aiPersistenceScheduler") Scheduler scheduler,

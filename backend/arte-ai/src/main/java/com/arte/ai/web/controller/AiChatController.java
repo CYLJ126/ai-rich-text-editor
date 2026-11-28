@@ -44,9 +44,9 @@ import java.util.UUID;
  * @since 2026/10/6 21:38 ✾
  **/
 @RestController
-@RequestMapping("/ai-new/chat")
+@RequestMapping("/ai/chat")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public class AiChatController {
 
     private final AiExecutionProperties executionProperties;

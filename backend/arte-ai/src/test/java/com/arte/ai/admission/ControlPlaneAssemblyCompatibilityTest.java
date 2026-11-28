@@ -99,9 +99,9 @@ public class ControlPlaneAssemblyCompatibilityTest {
     private AnnotationConfigApplicationContext context(String mode, boolean fixedLists, DataSource dataSource) {
         var c = new AnnotationConfigApplicationContext();
         var values = new HashMap<String, Object>();
-        if (fixedLists) ConfigurationAssemblyTest.flatten("arte.ai-new", AUTHORITY, values);
-        values.put("arte.ai-new.enabled", "true");
-        values.put("arte.ai-new.release-ref", AUTHORITY.releaseRef());
+        if (fixedLists) ConfigurationAssemblyTest.flatten("arte.ai", AUTHORITY, values);
+        values.put("arte.ai.enabled", "true");
+        values.put("arte.ai.release-ref", AUTHORITY.releaseRef());
         c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("control-assembly", values));
         c.registerBean("appDataSource", DataSource.class, () -> dataSource);
         c.register(AiAdmissionConfiguration.class);
@@ -115,7 +115,7 @@ public class ControlPlaneAssemblyCompatibilityTest {
     @Test
     public void removedFixedModeFailsStrictBinding() {
         try (var c = context("FIXED", true, forbidden())) {
-            c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("removed-mode", Map.of("arte.ai-new.configuration-mode", "FIXED")));
+            c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("removed-mode", Map.of("arte.ai.configuration-mode", "FIXED")));
             var source = new Source();
             c.registerBean(AiControlConfigurationSource.class, () -> source);
             assertThrows(RuntimeException.class, c::refresh);
@@ -151,7 +151,7 @@ public class ControlPlaneAssemblyCompatibilityTest {
             var source = new Source();
             resolver(c);
             c.registerBean(AiControlConfigurationSource.class, () -> source);
-            c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("generation", Map.of("arte.ai-new-generation.enabled", "true")));
+            c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("generation", Map.of("arte.ai-generation.enabled", "true")));
             c.register(AiGenerationConfiguration.class);
             c.refresh();
             assertTrue(c.getBeansOfType(TestControlCatalog.class).isEmpty());

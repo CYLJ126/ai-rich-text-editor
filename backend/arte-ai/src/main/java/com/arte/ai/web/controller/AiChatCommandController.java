@@ -30,9 +30,9 @@ import java.util.Set;
  * @since 2026/11/14 19:12 ✾
  */
 @RestController
-@RequestMapping("/ai-new/chat/commands")
+@RequestMapping("/ai/chat/commands")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-chat-command.gate-enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-chat-command.gate-enabled"}, havingValue = "true")
 public class AiChatCommandController {
     private static final Set<String> READ = Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ);
     private static final Set<String> SEND = Set.of(AdmissionAuthorization.CONVERSATION, AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE);

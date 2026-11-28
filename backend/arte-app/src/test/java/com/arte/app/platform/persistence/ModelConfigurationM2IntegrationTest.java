@@ -134,10 +134,10 @@ class ModelConfigurationM2IntegrationTest {
                 String located = "\"scope\":" + f.f.f.f.json.write(f.f.scope) + ",\"resourceId\":\"" + f.model.resource().resourceId() + "\"";
                 String body = "{" + located + ",\"expectedVersion\":1,\"name\":\"Updated\",\"settings\":{\"planRef\":"
                         + f.f.f.f.json.write(f.f.f.ref("model-plan", "text")) + ",\"contextWindowTokens\":8192,\"maxOutputTokens\":128}}";
-                http.ok("/ai-new/model-draft/saveModelDraft", body, "http-v2", auth);
-                http.rejected("/ai-new/model-draft/saveModelDraft", body.replace("\"contextWindowTokens\":8192", "\"remoteModel\":\"forged\",\"contextWindowTokens\":8192"), "http-forged", auth, 400, "INVALID_ARGUMENT");
+                http.ok("/ai/model-draft/saveModelDraft", body, "http-v2", auth);
+                http.rejected("/ai/model-draft/saveModelDraft", body.replace("\"contextWindowTokens\":8192", "\"remoteModel\":\"forged\",\"contextWindowTokens\":8192"), "http-forged", auth, 400, "INVALID_ARGUMENT");
                 long versions = f.f.count("arte_ai_model_version");
-                org.springframework.test.web.reactive.server.EntityExchangeResult<String> removed = http.execute("/ai-new/model-resource/publishPersonalModel", "{" + located + "}", "old-key", auth);
+                org.springframework.test.web.reactive.server.EntityExchangeResult<String> removed = http.execute("/ai/model-resource/publishPersonalModel", "{" + located + "}", "old-key", auth);
                 assertEquals(404, removed.getStatus().value());
                 assertEquals(versions, f.f.count("arte_ai_model_version"));
                 assertTrue(java.util.Arrays.stream(ModelPublicationController.class.getDeclaredMethods()).noneMatch(method -> {
@@ -203,9 +203,9 @@ class ModelConfigurationM2IntegrationTest {
                         models, c.getBean(com.arte.ai.api.model.ModelAclMigrationService.class)))) {
                     org.springframework.security.core.Authentication auth = ManagementHttpHarness.login(tenant.f.f.f.f.jdbc, 1, "alice");
                     String base = "{\"scope\":" + tenant.f.f.f.f.json.write(scope) + ",\"name\":\"HTTP personal\"";
-                    http.rejected("/ai-new/model-resource/createModelResource", base + "}", "missing-kind", auth, 400, "INVALID_ARGUMENT");
-                    http.rejected("/ai-new/model-resource/createModelResource", base + ",\"modelKind\":\"PERSONAL\",\"ownershipType\":\"TENANT\"}", "forged-owner", auth, 400, "INVALID_ARGUMENT");
-                    cn.hutool.json.JSONObject resource = http.ok("/ai-new/model-resource/createModelResource", base + ",\"modelKind\":\"PERSONAL\"}", "http-create-m2", auth)
+                    http.rejected("/ai/model-resource/createModelResource", base + "}", "missing-kind", auth, 400, "INVALID_ARGUMENT");
+                    http.rejected("/ai/model-resource/createModelResource", base + ",\"modelKind\":\"PERSONAL\",\"ownershipType\":\"TENANT\"}", "forged-owner", auth, 400, "INVALID_ARGUMENT");
+                    cn.hutool.json.JSONObject resource = http.ok("/ai/model-resource/createModelResource", base + ",\"modelKind\":\"PERSONAL\"}", "http-create-m2", auth)
                             .getJSONObject("data").getJSONObject("value");
                     assertEquals("WORKSPACE", resource.getStr("ownershipType"));
                     assertEquals("PERSONAL", resource.getStr("credentialKind"));

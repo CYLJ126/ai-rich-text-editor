@@ -70,7 +70,7 @@ try:
     while True:
         try:
             probe = http.client.HTTPConnection('127.0.0.1', port, timeout=.5)
-            probe.request('GET', '/arte/ai-new/health')
+            probe.request('GET', '/arte/ai/health')
             ready = probe.getresponse(); ready.read(); probe.close()
             if ready.status == 200: break
         except (OSError, http.client.HTTPException):
@@ -80,7 +80,7 @@ try:
     measurements = []
     for _ in range(2):
         began = time.monotonic()
-        client.request('POST', '/arte/ai-new/invocation/watchInvocation', '{}',
+        client.request('POST', '/arte/ai/invocation/watchInvocation', '{}',
                        {'Content-Type': 'application/json', 'Accept-Encoding': 'gzip'})
         response = client.getresponse(); assert response.status == 200
         frame = b''

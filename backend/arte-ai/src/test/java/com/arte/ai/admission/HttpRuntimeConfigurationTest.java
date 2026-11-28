@@ -50,9 +50,9 @@ public class HttpRuntimeConfigurationTest {
 
     @Test
     public void partialOverridesKeepTheirOwnGroupDefaultsAndDoNotAffectOtherRuntimes() {
-        var http = bind(Map.of("arte.ai-new-http.model.max-pools", "12",
-                "arte.ai-new-http.tool-http.connections-per-pool", "2",
-                "arte.ai-new-http.tool-mcp.max-in-memory-bytes", "131072"));
+        var http = bind(Map.of("arte.ai-http.model.max-pools", "12",
+                "arte.ai-http.tool-http.connections-per-pool", "2",
+                "arte.ai-http.tool-mcp.max-in-memory-bytes", "131072"));
         assertEquals(new HttpRuntimeOptions(12, 8, 32, Duration.ofSeconds(5), 65_536), http.model());
         assertEquals(new HttpRuntimeOptions(8, 2, 8, Duration.ofSeconds(2), 65_536), http.toolHttp());
         assertEquals(new HttpRuntimeOptions(8, 4, 8, Duration.ofSeconds(2), 131_072), http.toolMcp());
@@ -63,13 +63,13 @@ public class HttpRuntimeConfigurationTest {
         for (var entry : Map.of("max-pools", "257", "connections-per-pool", "65",
                 "pending-acquires", "1025", "acquire-timeout", "31s", "max-in-memory-bytes", "1023").entrySet()) {
             assertThrows(BeansException.class,
-                    () -> bind(Map.of("arte.ai-new-http.tool-http." + entry.getKey(), entry.getValue())));
+                    () -> bind(Map.of("arte.ai-http.tool-http." + entry.getKey(), entry.getValue())));
         }
     }
 
     @Test
     public void unknownGroupsAndFieldsCannotSilentlyChangeDefaults() {
-        assertThrows(BeansException.class, () -> bind(Map.of("arte.ai-new-http.shared.max-pools", "1")));
-        assertThrows(BeansException.class, () -> bind(Map.of("arte.ai-new-http.model.allowed-origins[0]", "https://example.invalid")));
+        assertThrows(BeansException.class, () -> bind(Map.of("arte.ai-http.shared.max-pools", "1")));
+        assertThrows(BeansException.class, () -> bind(Map.of("arte.ai-http.model.allowed-origins[0]", "https://example.invalid")));
     }
 }

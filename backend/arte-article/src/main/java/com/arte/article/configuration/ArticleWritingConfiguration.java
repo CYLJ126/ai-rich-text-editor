@@ -52,7 +52,7 @@ class ArticleWritingConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.article.ai-context.enabled", "arte.ai-new.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = {"arte.article.ai-context.enabled", "arte.ai.enabled"}, havingValue = "true")
     ArticleAiExecutionContext articleAiExecutionContext(ExecutionContextFactory factory) {
         return new ArticleAiExecutionContext(factory);
     }

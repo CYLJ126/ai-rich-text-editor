@@ -116,7 +116,7 @@ public class SearchQualityAcceptanceTest {
         StandardEnvironment deployment = new StandardEnvironment();
         new SpringApplicationJsonEnvironmentPostProcessor().postProcessEnvironment(deployment, new SpringApplication());
         Binder binder = Binder.get(deployment);
-        String syncPrefix = "arte.ai-new-search.sync.";
+        String syncPrefix = "arte.ai-search.sync.";
         Duration tick = binder.bind(syncPrefix + "tick", Duration.class).orElse(null);
         Duration idleMax = binder.bind(syncPrefix + "idle-max", Duration.class).orElse(null);
         Integer workPerTick = binder.bind(syncPrefix + "work-per-tick", Integer.class).orElse(null);
@@ -333,7 +333,7 @@ public class SearchQualityAcceptanceTest {
     }
 
     private EntityExchangeResult<byte[]> request(String endpoint, String body) {
-        return client.post().uri("/ai-new/" + endpoint).contentType(MediaType.APPLICATION_JSON)
+        return client.post().uri("/ai/" + endpoint).contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body).exchange().expectBody().returnResult();
     }
 
@@ -482,9 +482,9 @@ public class SearchQualityAcceptanceTest {
         var executor = Executors.newFixedThreadPool(4);
         server.setExecutor(executor);
         var allowed = Set.of("conversation/searchConversations", "conversation/closeSearch", "conversation/queryTurnsAround", "conversation/getConversation", "conversation/getConversationMetadata", "conversation/queryConversationWindow", "conversation/listConversationsCursor", "conversation/queryTurnsOfConversation", "invocation/getInvocationSnapshots");
-        server.createContext("/arte/ai-new/", exchange -> {
+        server.createContext("/arte/ai/", exchange -> {
             try {
-                String endpoint = exchange.getRequestURI().getPath().substring("/arte/ai-new/".length());
+                String endpoint = exchange.getRequestURI().getPath().substring("/arte/ai/".length());
                 if (!exchange.getRequestMethod().equals("POST") || !allowed.contains(endpoint)) {
                     exchange.sendResponseHeaders(404, -1);
                     return;
@@ -509,7 +509,7 @@ public class SearchQualityAcceptanceTest {
         Files.deleteIfExists(stop);
         try {
             server.start();
-            Files.writeString(ready, "http://127.0.0.1:" + port + "/arte/ai-new/\n");
+            Files.writeString(ready, "http://127.0.0.1:" + port + "/arte/ai/\n");
             long deadline = System.currentTimeMillis() + 900_000;
             while (!Files.exists(stop)) {
                 assertTrue(System.currentTimeMillis() < deadline, "Browser acceptance timed out");

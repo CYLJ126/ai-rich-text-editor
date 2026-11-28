@@ -50,7 +50,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  * @since 2026/11/20 07:29 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled", "ai-tool.enabled"}, havingValue = "true")
 public final class R2dbcToolApprovalDecisionStore implements ToolApprovalDecisionStore {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcToolApprovalDecisionStore.class);
     private final DatabaseClient database;

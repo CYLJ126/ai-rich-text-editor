@@ -74,7 +74,7 @@ class ToolPhaseObservationIntegrationTest {
             dataSource.setProxyFilters(List.of(new AiJdbcObservationFilter()));
             dataSource.init();
             var runner = rig.context(dataSource).withUserConfiguration(AiObservationConfiguration.class);
-            if (baseline) runner = runner.withPropertyValues("arte.ai-new-execution.worker-enabled=true");
+            if (baseline) runner = runner.withPropertyValues("arte.ai-execution.worker-enabled=true");
             runner.run(c -> {
                 assertNull(c.getStartupFailure());
                 // 宿主启动可能重载日志配置；在启动完成后启用本测试采集，避免将日志关闭误判为零 SQL。

@@ -70,7 +70,7 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void independentReviewerClaimsVerifiesAndConfirmsWithIdempotentAudit() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var v = prepare(r, c);
                 var d = detail(r, v);
                 assertTrue(d.get("mayClaim").asBoolean());
@@ -106,7 +106,7 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void missingOrForgedReceiptCannotBecomeSuccessAndUnresolvableKeepsUnknown() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.NO_RECEIPT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.NO_RECEIPT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var v = prepare(r, c);
                 post(r, v, "claimReconciliation", command(r, detail(r, v)), "claim", 200);
                 var proposal = command(r, detail(r, v));
@@ -127,7 +127,7 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void requesterCannotSelfReviewAndCheckRequestsDoNotRenewAutomaticBudget() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var v = prepare(r, c);
                 r.base.f.jdbc.update("INSERT INTO arte_rbac_relation(source,binding_type,target) VALUES('alice','user_to_operation','aiTool:reconcile')");
                 var d = detail(r, v);
@@ -161,7 +161,7 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void failedAuditInsertionRollsBackManualResultAndCanRetryOriginalCommand() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var v = prepare(r, c);
                 var body = confirmation(r, v);
                 var before = detail(r, v);
@@ -184,7 +184,7 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void originalAutomaticLeaseBlocksManualTakeoverAndScopeReadsRemainPrivate() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var v = prepare(r, c);
                 r.base.f.jdbc.update("UPDATE arte_ai_tool_outcome_check SET next_check=0");
                 var store = c.getBean(MybatisToolOutcomeStore.class);
@@ -202,7 +202,7 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void manualEvidenceWorksAfterAutomaticWindowWithoutRenewingItAndRechecksDigest() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.LOSE_RESULT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var v = prepare(r, c);
                 long past = System.currentTimeMillis() - 2000000;
                 r.base.f.jdbc.update("UPDATE arte_ai_tool_outcome_check SET state='NEEDS_REVIEW',created_at=?,valid_until=?,check_count=6", past, past + 1800000);
@@ -228,7 +228,7 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void roleRevocationAfterInitialPermitRejectsInTransactionAndAlertsAreThrottled() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            context(r, Fault.NO_RECEIPT).withPropertyValues("arte.ai-new-tool-outcome.enabled=true").run(c -> {
+            context(r, Fault.NO_RECEIPT).withPropertyValues("arte.ai-tool-outcome.enabled=true").run(c -> {
                 var v = prepare(r, c);
                 var d = detail(r, v);
                 var created = r.base.f.jdbc.queryForObject("SELECT create_time FROM arte_rbac_user WHERE id=2", (rs, n) -> rs.getObject(1, java.time.LocalDateTime.class));
@@ -250,7 +250,7 @@ class PlatformToolReviewIntegrationTest extends ToolWriteAcceptanceRig {
     @Test
     void managementAuthorityDoesNotExposeOtherUsersUnreviewedPrivateArguments() throws Exception {
         try (var r = new ToolAcceptanceRig()) {
-            r.context().withPropertyValues("arte.ai-new-tool-outcome.enabled=true")
+            r.context().withPropertyValues("arte.ai-tool-outcome.enabled=true")
                     .withBean("unknownText", org.springframework.beans.factory.config.BeanPostProcessor.class, () -> new org.springframework.beans.factory.config.BeanPostProcessor() {
                         public Object postProcessAfterInitialization(Object bean, String name) {
                             return bean instanceof com.arte.ai.spi.gateway.ToolGateway ? (com.arte.ai.spi.gateway.ToolGateway) call -> reactor.core.publisher.Mono.error(new IllegalStateException("Injected read uncertainty")) : bean;

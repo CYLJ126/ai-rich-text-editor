@@ -38,10 +38,10 @@ class AiManualConfigurationTest {
             // 示例 profile 同样只有 bindings 的构建参数，没有运行资源中的嵌套 capability。
             AiManualIT.loadConfiguration(context, new FileSystemResource("../profile/app.properties.example"));
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test-only", Map.of(
-                    "arte.ai-new.enabled", "true",
-                    "arte.ai-new-generation.enabled", "true",
-                    "arte.ai-new-execution.enabled", "true",
-                    "arte.ai-new-execution.worker-enabled", "false",
+                    "arte.ai.enabled", "true",
+                    "arte.ai-generation.enabled", "true",
+                    "arte.ai-execution.enabled", "true",
+                    "arte.ai-execution.worker-enabled", "false",
                     "spring.datasource.druid.app.url", "jdbc:mysql://127.0.0.1:1/no_connection_expected",
                     "spring.datasource.druid.app.username", "test-user",
                     "spring.datasource.druid.app.password", "test-password",
@@ -49,8 +49,8 @@ class AiManualConfigurationTest {
                     "spring.datasource.druid.app.max-active", "3")));
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("identity-test",
                     Map.of("arte.platform.identity.enabled", identityEnabled, "arte.platform.identity.legacy-user-id-ceiling", "0",
-                            "arte.ai-new-chat-command.gate-enabled", "false",
-                            "arte.ai-new-events.transport", "LOCAL")));
+                            "arte.ai-chat-command.gate-enabled", "false",
+                            "arte.ai-events.transport", "LOCAL")));
             context.registerBean("testCredentialResolver", ConnectionCredentialResolver.class,
                     () -> (secret, execution) -> Mono.error(new AssertionError("Assembly must not read credentials")));
             context.register(AiManualIT.PhysicalDataSourceConfiguration.class,
@@ -83,18 +83,18 @@ class AiManualConfigurationTest {
     void localProfileOnlySuppliesPhysicalDataSourceAndCannotOverrideAiListsOrStartWorker() throws Exception {
         var profile = """
                 spring.datasource.druid.app.url=jdbc:mysql://127.0.0.1:1/local_test
-                arte.ai-new.bindings[0].remote-operation=must-not-override-runtime
-                arte.ai-new-execution.worker-enabled=true
+                arte.ai.bindings[0].remote-operation=must-not-override-runtime
+                arte.ai-execution.worker-enabled=true
                 """;
         try (var context = new AnnotationConfigApplicationContext()) {
             AiManualIT.loadConfiguration(context, new ByteArrayResource(profile.getBytes(StandardCharsets.UTF_8)));
             var local = context.getEnvironment().getPropertySources().get("local-data-source");
             assertNotNull(local);
             assertEquals("jdbc:mysql://127.0.0.1:1/local_test", local.getProperty("spring.datasource.druid.app.url"));
-            assertNull(local.getProperty("arte.ai-new.bindings[0].remote-operation"));
-            assertNull(context.getEnvironment().getProperty("arte.ai-new.bindings[0].remote-operation"));
-            assertNull(context.getEnvironment().getProperty("arte.ai-new.bindings[0].capability.definition.type"));
-            assertEquals("false", context.getEnvironment().getProperty("arte.ai-new-execution.worker-enabled"));
+            assertNull(local.getProperty("arte.ai.bindings[0].remote-operation"));
+            assertNull(context.getEnvironment().getProperty("arte.ai.bindings[0].remote-operation"));
+            assertNull(context.getEnvironment().getProperty("arte.ai.bindings[0].capability.definition.type"));
+            assertEquals("false", context.getEnvironment().getProperty("arte.ai-execution.worker-enabled"));
         }
     }
 }

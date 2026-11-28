@@ -45,7 +45,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class R2dbcExecutionCompletionStore implements ExecutionCompletionStore {
 
     private final DatabaseClient database;

@@ -13,7 +13,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/7 14:25 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-new-http", ignoreUnknownFields = false)
+@ConfigurationProperties(prefix = "arte.ai-http", ignoreUnknownFields = false)
 public record AiHttpProperties(HttpRuntimeOptions model, HttpRuntimeOptions toolHttp, HttpRuntimeOptions toolMcp) {
 
     public AiHttpProperties {

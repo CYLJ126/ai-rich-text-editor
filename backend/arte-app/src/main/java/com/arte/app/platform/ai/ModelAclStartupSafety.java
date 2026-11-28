@@ -22,7 +22,7 @@ import java.util.concurrent.TimeoutException;
  * @since 2026/10/31 12:00 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class ModelAclStartupSafety implements SmartInitializingSingleton {
 
     private final DatabaseClient database;

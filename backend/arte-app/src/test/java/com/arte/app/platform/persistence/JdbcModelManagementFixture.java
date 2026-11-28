@@ -109,7 +109,7 @@ class JdbcModelManagementFixture {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-model-management", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-model-management", name = "enabled", havingValue = "true")
     ModelDraftService modelDraftService(ModelResourceStore models, ModelDraftStore store, ObjectProvider<ModelPublicationStore> publications, ModelConnectionTemplates templates,
                                         ModelCredentialCipher cipher, ReviewedModelPlanSource plans, ObjectProvider<ModelGateway> gateway, @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                         IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
@@ -120,7 +120,7 @@ class JdbcModelManagementFixture {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-model-publication", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-model-publication", name = "enabled", havingValue = "true")
     DatabaseModelUsagePreparationService modelUsagePreparationService(DatabaseAiControlService control, WorkspaceAiGovernanceService governance,
             DefaultModelPublicationService publications, ModelPublicationRuntimeAdapter runtime, ModelPublicationStore releases, ModelResourceStore models,
             @Qualifier("platformAuthorizationService") AuthorizationService authorization,

@@ -103,7 +103,7 @@ async function transport<T extends AiResultMetadata>(
   data: unknown,
   options: AiRequestOptions | undefined,
   idempotencyKey?: string,
-  basePath = '/arte/ai-new',
+  basePath = '/arte/ai',
 ): Promise<AiHttpResponse<T>> {
   const response = await request<unknown>(`${basePath}/${path}`, {
     method: 'POST',
@@ -162,8 +162,8 @@ export function shareAiRead<T>(resource: unknown, signal: AbortSignal | undefine
 }
 
 export async function post<T extends AiResultMetadata>(path: string, data: unknown, options: AiRequestOptions | undefined,
-                                                idempotencyKey?: string, basePath = '/arte/ai-new'): Promise<AiHttpResponse<T>> {
-  if (basePath !== '/arte/ai-new' || idempotencyKey || !readPaths.has(path))
+                                                idempotencyKey?: string, basePath = '/arte/ai'): Promise<AiHttpResponse<T>> {
+  if (basePath !== '/arte/ai' || idempotencyKey || !readPaths.has(path))
     return transport<T>(path, data, options, idempotencyKey, basePath);
   return shareAiRead([basePath, path, data], options?.signal, signal => transport<T>(path, data, {signal}, undefined, basePath));
 }
@@ -173,7 +173,7 @@ export async function postResult<T>(
   data: unknown,
   options?: AiRequestOptions,
   idempotencyKey?: string,
-  basePath = '/arte/ai-new',
+  basePath = '/arte/ai',
 ): Promise<AiHttpResponse<AiResult<T>>> {
   const response = await post<AiResult<T>>(path, data, options, idempotencyKey, basePath);
   if (response.body.data === undefined || response.body.data === null) {
@@ -195,7 +195,7 @@ export async function postPage<T>(
   path: string,
   data: unknown,
   options?: AiRequestOptions,
-  basePath = '/arte/ai-new',
+  basePath = '/arte/ai',
 ): Promise<AiHttpResponse<AiPage<T>>> {
   const response = await post<AiPage<T>>(path, data, options, undefined, basePath);
   const {records, current, size, total} = response.body;

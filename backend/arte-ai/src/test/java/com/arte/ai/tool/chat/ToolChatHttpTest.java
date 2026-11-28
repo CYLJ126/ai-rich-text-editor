@@ -71,7 +71,7 @@ public class ToolChatHttpTest {
     }
 
     String send(String endpoint, String body, int status) {
-        var result = http.post().uri("/ai-new/tool-chat/" + endpoint).contentType(MediaType.APPLICATION_JSON)
+        var result = http.post().uri("/ai/tool-chat/" + endpoint).contentType(MediaType.APPLICATION_JSON)
                 .header("Accept-Language", "en-US").bodyValue(body).exchange().expectBody(String.class).returnResult();
         assertEquals(status, result.getStatus().value(), result.getResponseBody());
         return result.getResponseBody();

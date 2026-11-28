@@ -13,7 +13,7 @@ import java.time.Duration;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/18 21:47 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-new-execution.scheduling", ignoreUnknownFields = false)
+@ConfigurationProperties(prefix = "arte.ai-execution.scheduling", ignoreUnknownFields = false)
 public record AiSchedulingProperties(boolean enabled, Slots slots, int generationConcurrency, int shortConcurrency,
                                         int longConcurrency, int outcomeConcurrency, int workspaceConcurrency,
                                         int providerConcurrency,

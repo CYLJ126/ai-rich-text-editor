@@ -74,7 +74,7 @@ class PersonalModelBrowserAcceptanceTest {
         String origin = "http://127.0.0.1:" + provider.port();
         f.f.f.allowOrigins(origin);
         try {
-            f.realGenerationContext().withPropertyValues("arte.ai-new.connections[0].endpoint=" + origin + "/v1").run(c -> {
+            f.realGenerationContext().withPropertyValues("arte.ai.connections[0].endpoint=" + origin + "/v1").run(c -> {
                 assertNull(c.getStartupFailure());
                 DatabaseAiControlService control = c.getBean(DatabaseAiControlService.class);
                 DatabaseAiTestCatalog.publish(control, c, f.f.f.f.actor, f.f.f.meta("browser-import"));

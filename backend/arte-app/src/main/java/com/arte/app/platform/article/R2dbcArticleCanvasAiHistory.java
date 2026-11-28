@@ -119,8 +119,8 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
  * @since 2026/11/21 07:42 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled", "arte.ai-new.enabled",
-        "arte.ai-new-execution.enabled", "arte.ai-new-action.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled", "arte.ai.enabled",
+        "arte.ai-execution.enabled", "arte.ai-action.enabled"}, havingValue = "true")
 public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     private static final String DUE = """
             (execution_state IN ('SUBMITTING', 'QUEUED', 'RUNNING', 'CANCEL_REQUESTED', 'UNKNOWN')

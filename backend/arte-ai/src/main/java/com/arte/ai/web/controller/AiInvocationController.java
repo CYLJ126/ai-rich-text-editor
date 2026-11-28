@@ -56,9 +56,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @since 2026/10/6 21:38 ✾
  **/
 @RestController
-@RequestMapping(value = "/ai-new/invocation", produces = MediaType.APPLICATION_JSON_VALUE)
+@RequestMapping(value = "/ai/invocation", produces = MediaType.APPLICATION_JSON_VALUE)
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(name = {"arte.ai-new.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-execution.enabled"}, havingValue = "true")
 public class AiInvocationController {
     /**
      * SSE 使用独立的紧凑 UTF-8 JSON，避免全局 pretty-print／非 ASCII 转义放大每个小片段。

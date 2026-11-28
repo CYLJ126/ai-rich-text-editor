@@ -139,7 +139,7 @@ class PlatformToolBillingIntegrationTest {
     void paidPublicFlowUsesApprovedToolAccountAndCurrentRbac() throws Exception {
         try (var rig = new ToolAcceptanceRig()) {
             var metadata = new Contract(new LocalTextTools(Clock.systemUTC()));
-            rig.context().withUserConfiguration(Registration.class).withPropertyValues("arte.ai-new-tool-billing.enabled=true", "arte.ai-new-execution.scheduling.tool-manifest=" + metadata.manifest()).run(c -> {
+            rig.context().withUserConfiguration(Registration.class).withPropertyValues("arte.ai-tool-billing.enabled=true", "arte.ai-execution.scheduling.tool-manifest=" + metadata.manifest()).run(c -> {
                 assertNull(c.getStartupFailure());
                 prepareBudget(rig, c);
                 var client = rig.client(c);
@@ -174,7 +174,7 @@ class PlatformToolBillingIntegrationTest {
     void billingFlagIsClosedForApprovedPaidTools() throws Exception {
         try (var rig = new ToolAcceptanceRig()) {
             var metadata = new Contract(new LocalTextTools(Clock.systemUTC()));
-            rig.context().withUserConfiguration(Registration.class).withPropertyValues("arte.ai-new-execution.scheduling.tool-manifest=" + metadata.manifest()).run(c -> {
+            rig.context().withUserConfiguration(Registration.class).withPropertyValues("arte.ai-execution.scheduling.tool-manifest=" + metadata.manifest()).run(c -> {
                 assertNull(c.getStartupFailure());
                 prepareBudget(rig, c);
                 var client = rig.client(c);

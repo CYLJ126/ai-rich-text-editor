@@ -40,7 +40,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled"}, havingValue = "true")
 public final class R2dbcToolDispatchPreparation implements DispatchPreparationStore {
     private static final String CANCEL_REQUEST_KEY = key("control-cancel-requested", "v1");
 

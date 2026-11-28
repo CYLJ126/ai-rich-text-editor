@@ -20,7 +20,7 @@ it('reads a typed invocation or run, including same-version occupancy changes wi
     expect((await getConversationExecutionState(query)).body.data).toEqual({...state, activeExecution});
   }
   expect(request).toHaveBeenCalledTimes(3);
-  expect(request).toHaveBeenLastCalledWith('/arte/ai-new/conversation/getConversationExecutionState', expect.objectContaining({
+  expect(request).toHaveBeenLastCalledWith('/arte/ai/conversation/getConversationExecutionState', expect.objectContaining({
     method: 'POST', data: query, headers: {'Content-Type': 'application/json'},
   }));
 });

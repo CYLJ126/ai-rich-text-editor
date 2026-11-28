@@ -795,35 +795,35 @@ public class RegenerationReconciliationIntegrationTest {
             reservation = pending(reservation);
             var request = billRequest(id, reservation);
             var query = Map.of("scope", request.get("scope"), "budgetRef", "alice-budget", "current", 1, "size", 10);
-            var listed = http(client, "/ai-new/budget/pendingReconciliations", query, null, 200).path("data");
+            var listed = http(client, "/ai/budget/pendingReconciliations", query, null, 200).path("data");
             assertTrue(listed.path("canReconcile").asBoolean());
             assertEquals(1, listed.path("page").path("total").asLong());
             assertTrue(listed.path("page").path("records").get(0).path("reserved").path("amount").isString());
-            http(client, "/ai-new/budget/confirmReconciliation", request, null, 400);
+            http(client, "/ai/budget/confirmReconciliation", request, null, 400);
             for (String bad : List.of("-1", "1e-9", "0.1234567890123456789", "not-money")) {
                 var invalid = new LinkedHashMap<>(request);
                 invalid.put("actualCharge", bad);
-                http(client, "/ai-new/budget/confirmReconciliation", invalid, "invalid", 400);
+                http(client, "/ai/budget/confirmReconciliation", invalid, "invalid", 400);
             }
             var notEnded = new LinkedHashMap<>(request);
             notEnded.put("executionEnded", false);
-            http(client, "/ai-new/budget/confirmReconciliation", notEnded, "not-ended", 400);
+            http(client, "/ai/budget/confirmReconciliation", notEnded, "not-ended", 400);
             assertEquals(AdmissionFixture.money("1"), account().held());
             assertEquals(Invocation.State.UNKNOWN, find(id).state());
-            var receipt = http(client, "/ai-new/budget/confirmReconciliation", request, "verify-http", 200).path("data");
+            var receipt = http(client, "/ai/budget/confirmReconciliation", request, "verify-http", 200).path("data");
             assertTrue(receipt.path("charge").path("amount").isString());
             assertEquals("0.123456789012345678", receipt.path("charge").path("amount").asString());
             assertEquals("alice-id", receipt.path("reviewer").path("subjectId").asString());
             assertFalse(receipt.path("reviewer").has("subjectName"));
-            assertEquals(receipt, http(client, "/ai-new/budget/confirmReconciliation", request, "verify-http", 200).path("data"));
-            assertEquals(receipt, http(client, "/ai-new/budget/reconciliationReceipt", Map.of("scope", request.get("scope"),
+            assertEquals(receipt, http(client, "/ai/budget/confirmReconciliation", request, "verify-http", 200).path("data"));
+            assertEquals(receipt, http(client, "/ai/budget/reconciliationReceipt", Map.of("scope", request.get("scope"),
                     "budgetRef", "alice-budget", "invocationId", id, "key", "verify-http"), null, 200).path("data"));
-            http(client, "/ai-new/budget/reconciliationReceipt", Map.of("scope", request.get("scope"), "budgetRef", "alice-budget", "invocationId", "missing", "key", "verify-http"), null, 404);
-            assertEquals(0, http(client, "/ai-new/budget/pendingReconciliations", query, null, 200).path("data").path("page").path("total").asLong());
+            http(client, "/ai/budget/reconciliationReceipt", Map.of("scope", request.get("scope"), "budgetRef", "alice-budget", "invocationId", "missing", "key", "verify-http"), null, 404);
+            assertEquals(0, http(client, "/ai/budget/pendingReconciliations", query, null, 200).path("data").path("page").path("total").asLong());
             login("bob");
-            http(client, "/ai-new/budget/confirmReconciliation", request, "foreign", 404);
+            http(client, "/ai/budget/confirmReconciliation", request, "foreign", 404);
             authentication = null;
-            http(client, "/ai-new/budget/pendingReconciliations", query, null, 401);
+            http(client, "/ai/budget/pendingReconciliations", query, null, 401);
         } finally {
             authentication = null;
         }
@@ -849,14 +849,14 @@ public class RegenerationReconciliationIntegrationTest {
             WebTestClient client = client(restricted);
             var request = billRequest(id, reservation);
             var query = Map.of("scope", request.get("scope"), "budgetRef", "alice-budget", "current", 1, "size", 10);
-            assertFalse(http(client, "/ai-new/budget/pendingReconciliations", query, null, 200).path("data").path("canReconcile").asBoolean());
-            http(client, "/ai-new/budget/confirmReconciliation", request, "forbidden", 403);
+            assertFalse(http(client, "/ai/budget/pendingReconciliations", query, null, 200).path("data").path("canReconcile").asBoolean());
+            http(client, "/ai/budget/confirmReconciliation", request, "forbidden", 403);
             var regen = Map.of("scope", request.get("scope"), "originalInvocationId", id, "expectedConversationVersion", 1, "timeoutSeconds", 30);
-            http(client, "/ai-new/chat/regenerate", regen, null, 400);
-            var accepted = http(client, "/ai-new/chat/regenerate", regen, "regenerate-http", 202).path("data");
+            http(client, "/ai/chat/regenerate", regen, null, 400);
+            var accepted = http(client, "/ai/chat/regenerate", regen, "regenerate-http", 202).path("data");
             assertEquals("INVOCATION", accepted.path("kind").asString());
             assertNotEquals(id, accepted.path("executionId").asString());
-            assertEquals(accepted, http(client, "/ai-new/chat/regenerate", regen, "regenerate-http", 202).path("data"));
+            assertEquals(accepted, http(client, "/ai/chat/regenerate", regen, "regenerate-http", 202).path("data"));
         } finally {
             authentication = null;
         }
@@ -872,7 +872,7 @@ public class RegenerationReconciliationIntegrationTest {
             reservation = pending(reservation);
             var request = billRequest(id, reservation);
             request.put("actualCharge", "0.000000000000000001");
-            var receipt = http(client(first.properties), "/ai-new/budget/confirmReconciliation", request, "tiny-bill", 200).path("data");
+            var receipt = http(client(first.properties), "/ai/budget/confirmReconciliation", request, "tiny-bill", 200).path("data");
             assertEquals("0.000000000000000001", receipt.path("charge").path("amount").asString());
             assertEquals(AdmissionFixture.money("0.000000000000000001"), account().charged());
         } finally {
@@ -1095,7 +1095,7 @@ public class RegenerationReconciliationIntegrationTest {
             var body = billRequest(id, reservation);
             body.put("accountRef", ref);
             var query = Map.of("scope", body.get("scope"), "accountRef", ref, "current", 1, "size", 10);
-            var page = http(client, "/ai-new/budget/managedPendingReconciliations", query, null, 200).path("data");
+            var page = http(client, "/ai/budget/managedPendingReconciliations", query, null, 200).path("data");
             assertTrue(page.path("canReconcile").asBoolean());
             var row = page.path("page").path("records").get(0);
             assertTrue(row.path("conversationId").isNull());
@@ -1105,21 +1105,21 @@ public class RegenerationReconciliationIntegrationTest {
             assertFalse(row.has("credential"));
             var bad = new LinkedHashMap<>(body);
             bad.put("executionEnded", false);
-            http(client, "/ai-new/budget/confirmManagedReconciliation", bad, "bad-end", 400);
+            http(client, "/ai/budget/confirmManagedReconciliation", bad, "bad-end", 400);
             bad = new LinkedHashMap<>(body);
             bad.put("evidenceRef", "");
-            http(client, "/ai-new/budget/confirmManagedReconciliation", bad, "no-evidence", 400);
+            http(client, "/ai/budget/confirmManagedReconciliation", bad, "no-evidence", 400);
             bad = new LinkedHashMap<>(body);
             bad.put("accountRef", Map.of("tenantId", "tenant", "type", "model", "resourceId", "alice-budget"));
-            http(client, "/ai-new/budget/confirmManagedReconciliation", bad, "wrong-type", 400);
-            var receipt = http(client, "/ai-new/budget/confirmManagedReconciliation", body, "managed-http", 200).path("data");
+            http(client, "/ai/budget/confirmManagedReconciliation", bad, "wrong-type", 400);
+            var receipt = http(client, "/ai/budget/confirmManagedReconciliation", body, "managed-http", 200).path("data");
             assertEquals("bob-id", receipt.path("reviewer").path("subjectId").asString());
-            assertEquals(receipt, http(client, "/ai-new/budget/confirmManagedReconciliation", body, "managed-http", 200).path("data"));
-            assertEquals(receipt, http(client, "/ai-new/budget/managedReconciliationReceipt", Map.of("scope", body.get("scope"), "accountRef", ref,
+            assertEquals(receipt, http(client, "/ai/budget/confirmManagedReconciliation", body, "managed-http", 200).path("data"));
+            assertEquals(receipt, http(client, "/ai/budget/managedReconciliationReceipt", Map.of("scope", body.get("scope"), "accountRef", ref,
                     "invocationId", id, "key", "managed-http"), null, 200).path("data"));
             access.allowed = false;
-            http(client, "/ai-new/budget/managedPendingReconciliations", query, null, 403);
-            http(client, "/ai-new/budget/managedReconciliationReceipt", Map.of("scope", body.get("scope"), "accountRef", ref,
+            http(client, "/ai/budget/managedPendingReconciliations", query, null, 403);
+            http(client, "/ai/budget/managedReconciliationReceipt", Map.of("scope", body.get("scope"), "accountRef", ref,
                     "invocationId", id, "key", "managed-http"), null, 403);
             assertEquals(1, access.audits.size());
         } finally {

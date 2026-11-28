@@ -58,7 +58,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * @since 2026/10/7 17:38 ✾
  */
 public class BudgetHttpIntegrationTest {
-    private static final String PATH = "/ai-new/budget/getBudget";
+    private static final String PATH = "/ai/budget/getBudget";
     private static final Map<String, String> SCOPE = Map.of("tenantId", "tenant", "workspaceId", "workspace");
     private final JsonMapper json = JsonMapper.builder().build();
     private JdbcTemplate jdbc;
@@ -345,7 +345,7 @@ public class BudgetHttpIntegrationTest {
 
     @Test
     public void disabledFeatureRequiresNoDependencies() {
-        for (var properties : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai-new.enabled", "false"))) {
+        for (var properties : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai.enabled", "false"))) {
             try (var context = new AnnotationConfigApplicationContext()) {
                 context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("flags", properties));
                 context.register(AiBudgetController.class);

@@ -69,7 +69,7 @@ it('requires the current owner budget response to carry a matching account refer
 it('keeps the managed route, account and key explicit without substituting an owner or starting a model', async () => {
   vi.mocked(request).mockResolvedValue(response({ok: true}));
   await managedPendingReconciliations({scope, accountRef, current: 1, size: 10});
-  expect(request).toHaveBeenLastCalledWith('/arte/ai-new/budget/managedPendingReconciliations', expect.objectContaining({
+  expect(request).toHaveBeenLastCalledWith('/arte/ai/budget/managedPendingReconciliations', expect.objectContaining({
     data: {
       scope,
       accountRef,
@@ -92,12 +92,12 @@ it('keeps the managed route, account and key explicit without substituting an ow
     executionEnded: true
   };
   await confirmManagedReconciliation(bill, 'bill-key');
-  expect(request).toHaveBeenLastCalledWith('/arte/ai-new/budget/confirmManagedReconciliation', expect.objectContaining({
+  expect(request).toHaveBeenLastCalledWith('/arte/ai/budget/confirmManagedReconciliation', expect.objectContaining({
     data: bill,
     headers: expect.objectContaining({'Idempotency-Key': 'bill-key'})
   }));
   await managedReconciliationReceipt({scope, accountRef, invocationId: 'invocation', key: 'bill-key'});
-  expect(request).toHaveBeenLastCalledWith('/arte/ai-new/budget/managedReconciliationReceipt', expect.objectContaining({
+  expect(request).toHaveBeenLastCalledWith('/arte/ai/budget/managedReconciliationReceipt', expect.objectContaining({
     data: {
       scope,
       accountRef,

@@ -52,7 +52,7 @@ import static com.arte.app.platform.ai.DatabaseAiControlService.MANAGE_EGRESS;
  * @since 2026/11/21 00:35 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class R2dbcAiConfigurationService {
     private static final String EGRESS_RESULT = "ai:egress:view:v1";
     private static final String CATALOG_RESULT = "ai:catalog:view:v1";

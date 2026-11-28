@@ -25,7 +25,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled", "ai-tool.enabled"}, havingValue = "true")
 public final class R2dbcToolApprovalReadStore implements ToolApprovalReadStore {
     private static final String APPROVALS = """
             SELECT a.invocation_key, a.owner_key, a.approval_key, a.state, a.version_no, a.expires_at, a.payload_digest, a.snapshot

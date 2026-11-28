@@ -76,7 +76,7 @@ class ModelDraftIntegrationTest {
     ModelResource model;
     MutableClock clock = new MutableClock();
     static final String TOKEN = "test-private-api-key-DO-NOT-RETURN";
-    static final String ROOT = "/ai-new/model-draft/";
+    static final String ROOT = "/ai/model-draft/";
     Settings settings = new Settings(new com.arte.core.pojo.reference.DefinitionRef("model-plan", "test-plan", "v1"), 8192, 1024);
 
     static class MutableClock extends Clock {

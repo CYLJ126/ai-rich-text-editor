@@ -54,7 +54,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  * @since 2026/11/20 07:19 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled"}, havingValue = "true")
 public final class R2dbcToolAdmissionStore implements ReactiveToolAdmissionStore {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcToolAdmissionStore.class);
     private final DatabaseClient database;

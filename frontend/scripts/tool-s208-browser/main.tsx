@@ -4,7 +4,7 @@ import {ConfigProvider, Typography} from 'antd';
 import ToolRunPanel from '../../src/features/aitool/ToolRunPanel';
 import '../../src/features/aitool/tools.css';
 
-const {binding} = await fetch('/arte/ai-new/fixture').then(response => response.json());
+const {binding} = await fetch('/arte/ai/fixture').then(response => response.json());
 const noop = () => {
 };
 createRoot(document.getElementById('root')!).render(

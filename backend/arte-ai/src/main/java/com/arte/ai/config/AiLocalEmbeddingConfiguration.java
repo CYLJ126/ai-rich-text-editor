@@ -20,22 +20,22 @@ import java.util.Map;
  * @since 2026/11/18 20:26 ✾
  */
 @AutoConfiguration
-@ConditionalOnProperty(prefix = "arte.ai-new-local-embedding", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-local-embedding", name = "enabled", havingValue = "true")
 public class AiLocalEmbeddingConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(LocalEmbeddingModel.class)
-    @ConditionalOnProperty(prefix = "arte.ai-new-local-embedding", name = "provider", havingValue = "bge-small")
+    @ConditionalOnProperty(prefix = "arte.ai-local-embedding", name = "provider", havingValue = "bge-small")
     LocalEmbeddingModel smallLocalEmbeddingModel() {
         return new BgeSmallZhEmbeddingServiceImpl();
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-local-embedding", name = "provider", havingValue = "bge-large", matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "arte.ai-local-embedding", name = "provider", havingValue = "bge-large", matchIfMissing = true)
     TransformersEmbeddingModel localTransformerEmbeddingModel(
-            @Value("${arte.ai-new-local-embedding.model-uri}") Resource weights,
-            @Value("${arte.ai-new-local-embedding.tokenizer-uri}") Resource tokenizer,
-            @Value("${arte.ai-new-local-embedding.gpu-device-id:-1}") int device) throws Exception {
+            @Value("${arte.ai-local-embedding.model-uri}") Resource weights,
+            @Value("${arte.ai-local-embedding.tokenizer-uri}") Resource tokenizer,
+            @Value("${arte.ai-local-embedding.gpu-device-id:-1}") int device) throws Exception {
         if (!weights.exists() || !tokenizer.exists()
                 || !"file".equals(weights.getURI().getScheme()) || !"file".equals(tokenizer.getURI().getScheme())) {
             throw new IllegalArgumentException("Local embedding requires readable local model and tokenizer files");
@@ -50,7 +50,7 @@ public class AiLocalEmbeddingConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(LocalEmbeddingModel.class)
-    @ConditionalOnProperty(prefix = "arte.ai-new-local-embedding", name = "provider", havingValue = "bge-large", matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "arte.ai-local-embedding", name = "provider", havingValue = "bge-large", matchIfMissing = true)
     LocalEmbeddingModel largeLocalEmbeddingModel(TransformersEmbeddingModel model) {
         return new BgeLargeZhEmbeddingServiceImpl(model);
     }

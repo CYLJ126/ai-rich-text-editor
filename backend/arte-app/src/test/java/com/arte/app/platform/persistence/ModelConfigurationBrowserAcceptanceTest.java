@@ -120,7 +120,7 @@ class ModelConfigurationBrowserAcceptanceTest {
         fixture.f.f.allowOrigins(origin);
         try {
             fixture.realGenerationContext(false).withUserConfiguration(PlatformModelSharingConfiguration.class, JdbcModelSharingFixture.class)
-                    .withPropertyValues("arte.ai-new-model-sharing.enabled=true").run(context -> {
+                    .withPropertyValues("arte.ai-model-sharing.enabled=true").run(context -> {
                         assertNull(context.getStartupFailure());
                         fixture.policy(context, "127.0.0.1", true);
                         DefaultWorkspaceServices services = context.getBean(DefaultWorkspaceServices.class);

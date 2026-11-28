@@ -46,10 +46,10 @@ public class ToolExecutionAssemblyTest {
         try (var context = base()) {
             ports(context, true, true);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("approval", Map.of(
-                    "arte.ai-new-tool-approval.enabled", true,
-                    "arte.ai-new-tool-approval.approvers[0].tenant-id", "tenant",
-                    "arte.ai-new-tool-approval.approvers[0].workspace-id", "workspace",
-                    "arte.ai-new-tool-approval.approvers[0].subject-ids[0]", "reviewer")));
+                    "arte.ai-tool-approval.enabled", true,
+                    "arte.ai-tool-approval.approvers[0].tenant-id", "tenant",
+                    "arte.ai-tool-approval.approvers[0].workspace-id", "workspace",
+                    "arte.ai-tool-approval.approvers[0].subject-ids[0]", "reviewer")));
             context.registerBean(com.arte.ai.spi.auth.ToolApprovalAccess.class, () -> new com.arte.ai.spi.auth.ToolApprovalAccess() {
                 public reactor.core.publisher.Mono<PlanPermit> authorizePlan(com.arte.ai.pojo.tool.ToolExecutionSnapshot s,
                                                                              com.arte.ai.pojo.tool.ToolApproval.Plan p, com.arte.ai.common.execution.ExecutionContext c) {
@@ -102,7 +102,7 @@ public class ToolExecutionAssemblyTest {
 
     @Test
     public void eachOfTheThreeSwitchesIsRequiredForToolExecutionAssembly() {
-        for (var disabled : List.of("arte.ai-new.enabled", "arte.ai-new-tool.enabled", "arte.ai-new-execution.enabled")) {
+        for (var disabled : List.of("arte.ai.enabled", "arte.ai-tool.enabled", "arte.ai-execution.enabled")) {
             try (var context = new AnnotationConfigApplicationContext()) {
                 var flags = flags();
                 flags.put(disabled, false);
@@ -179,11 +179,11 @@ public class ToolExecutionAssemblyTest {
 
     private static Map<String, Object> flags() {
         var flags = new HashMap<String, Object>();
-        flags.put("arte.ai-new.enabled", true);
-        flags.put("arte.ai-new.release-ref", "tool-only");
-        flags.put("arte.ai-new-tool.enabled", true);
-        flags.put("arte.ai-new-execution.enabled", true);
-        flags.put("arte.ai-new-execution.worker-enabled", false);
+        flags.put("arte.ai.enabled", true);
+        flags.put("arte.ai.release-ref", "tool-only");
+        flags.put("arte.ai-tool.enabled", true);
+        flags.put("arte.ai-execution.enabled", true);
+        flags.put("arte.ai-execution.worker-enabled", false);
         return flags;
     }
 

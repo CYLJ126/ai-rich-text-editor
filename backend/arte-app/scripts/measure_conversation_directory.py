@@ -12,7 +12,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--base-url', default='http://localhost:8080/arte/ai-new')
+    parser.add_argument('--base-url', default='http://localhost:8080/arte/ai')
     parser.add_argument('--auth-header-file', required=True)
     parser.add_argument('--tenant-id', required=True)
     parser.add_argument('--workspace-id', required=True)

@@ -183,7 +183,7 @@ class ActionConfigurationIntegrationTest {
     }
 
     private static WebTestClient.RequestBodySpec request(WebTestClient client, String path) {
-        return client.post().uri("/ai-new/action/" + path).contentType(MediaType.APPLICATION_JSON);
+        return client.post().uri("/ai/action/" + path).contentType(MediaType.APPLICATION_JSON);
     }
 
     private ActionConfigurationService service() {

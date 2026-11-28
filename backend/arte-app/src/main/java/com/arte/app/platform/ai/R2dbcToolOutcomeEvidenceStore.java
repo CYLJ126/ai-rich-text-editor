@@ -47,7 +47,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-execution.enabled", "ai-new-tool-outcome.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled", "ai-tool-outcome.enabled"}, havingValue = "true")
 public final class R2dbcToolOutcomeEvidenceStore implements ToolOutcomeEvidenceStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

@@ -47,7 +47,7 @@ class PlatformProfileConfigurationTest {
             var source = context.getEnvironment().getPropertySources().stream()
                     .filter(value -> value.getName().contains("platform/config/application.properties"))
                     .findFirst().orElseThrow();
-            var enabled = source.getProperty("arte.ai-new-action.enabled");
+            var enabled = source.getProperty("arte.ai-action.enabled");
             assertTrue("true".equals(enabled) || "false".equals(enabled));
         });
     }

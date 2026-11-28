@@ -3,7 +3,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import ToolWorkspace from '../../src/features/aitool/ToolWorkspace';
 
-const fixture = await fetch('/arte/ai-new/fixture').then((response) =>
+const fixture = await fetch('/arte/ai/fixture').then((response) =>
   response.json(),
 );
 const root = document.getElementById('root');

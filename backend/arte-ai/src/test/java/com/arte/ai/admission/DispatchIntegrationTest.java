@@ -740,7 +740,7 @@ public class DispatchIntegrationTest {
                         + ",\"discoveryMs\":" + discovered / 1_000_000.0 + ",\"handlerMs\":" + elapsed.get() / 1_000_000.0
                         + ",\"afterEligibleMs\":" + (discovered + elapsed.get()) / 1_000_000.0 + ",\"providerRequests\":0,\"status\":\"PASS\"}";
                 System.out.println("ER6_WORKER_RECOVERY " + report);
-                String destination = System.getProperty("arte.ai-new.test.er6-report");
+                String destination = System.getProperty("arte.ai.test.er6-report");
                 if (destination != null)
                     java.nio.file.Files.writeString(java.nio.file.Path.of(destination), report + "\n");
             } finally {

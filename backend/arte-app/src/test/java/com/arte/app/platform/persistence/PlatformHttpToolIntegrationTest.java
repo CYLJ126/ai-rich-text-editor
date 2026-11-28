@@ -51,27 +51,27 @@ class PlatformHttpToolIntegrationTest {
         }
         String resource = new org.springframework.core.io.ClassPathResource("ai/config/application.properties")
                 .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        assertFalse(resource.contains("@arte.ai-new-tool-http"));
+        assertFalse(resource.contains("@arte.ai-tool-http"));
         var runtime = new java.util.Properties();
         runtime.load(new java.io.StringReader(resource));
         for (String field : List.of("enabled", "version", "endpoint", "allowed-origins")) {
-            String key = "arte.ai-new-tool-http." + field;
+            String key = "arte.ai-tool-http." + field;
             assertNotNull(defaults.getProperty(key));
             assertNotNull(runtime.getProperty(key));
         }
         var environment = new org.springframework.core.env.StandardEnvironment();
         environment.getPropertySources().addFirst(new org.springframework.core.env.PropertiesPropertySource("runtime", runtime));
         var bound = org.springframework.boot.context.properties.bind.Binder.get(environment)
-                .bind("arte.ai-new-tool-http", org.springframework.boot.context.properties.bind.Bindable.of(HttpHealthToolProperties.class)).get();
+                .bind("arte.ai-tool-http", org.springframework.boot.context.properties.bind.Bindable.of(HttpHealthToolProperties.class)).get();
         assertNotNull(bound.version());
         // 示例可以继承 common 参数；运维提供端点及白名单后才具备启用条件。
         defaults.putAll(example);
-        defaults.setProperty("arte.ai-new-tool-http.enabled", "true");
-        defaults.setProperty("arte.ai-new-tool-http.endpoint", "https://tools.example/health");
-        defaults.setProperty("arte.ai-new-tool-http.allowed-origins", "https://tools.example");
+        defaults.setProperty("arte.ai-tool-http.enabled", "true");
+        defaults.setProperty("arte.ai-tool-http.endpoint", "https://tools.example/health");
+        defaults.setProperty("arte.ai-tool-http.allowed-origins", "https://tools.example");
         environment.getPropertySources().addFirst(new org.springframework.core.env.PropertiesPropertySource("explicit-example", defaults));
         var configured = org.springframework.boot.context.properties.bind.Binder.get(environment)
-                .bind("arte.ai-new-tool-http", org.springframework.boot.context.properties.bind.Bindable.of(HttpHealthToolProperties.class)).get();
+                .bind("arte.ai-tool-http", org.springframework.boot.context.properties.bind.Bindable.of(HttpHealthToolProperties.class)).get();
         assertTrue(configured.enabled());
         assertEquals(URI.create("https://tools.example/health"), configured.endpoint());
         assertEquals(List.of(URI.create("https://tools.example")), configured.allowedOrigins());
@@ -111,8 +111,8 @@ class PlatformHttpToolIntegrationTest {
                         java.util.stream.Stream.concat(localDefinitions.tools().stream(), remoteDefinitions.tools().stream()).toList()));
             }
             rig.context().withUserConfiguration(PlatformHttpToolConfiguration.class).withPropertyValues(
-                    "arte.ai-new-tool-http.enabled=true", "arte.ai-new-tool-http.endpoint=" + origin + "/health",
-                    "arte.ai-new-tool-http.allowed-origins[0]=" + origin, "arte.ai-new-http.tool-http.connections-per-pool=3", "arte.ai-new-execution.scheduling.tool-manifest=" + manifest).run(c -> {
+                    "arte.ai-tool-http.enabled=true", "arte.ai-tool-http.endpoint=" + origin + "/health",
+                    "arte.ai-tool-http.allowed-origins[0]=" + origin, "arte.ai-http.tool-http.connections-per-pool=3", "arte.ai-execution.scheduling.tool-manifest=" + manifest).run(c -> {
                 assertNull(c.getStartupFailure());
                 assertTrue(c.getBeansOfType(com.arte.ai.config.AiGenerationProperties.class).isEmpty());
                 var options = c.getBean(com.arte.ai.config.AiHttpProperties.class);

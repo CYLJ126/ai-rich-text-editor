@@ -33,7 +33,7 @@ import java.util.List;
  * @since 2026/10/6 14:01 ✾
  */
 @AutoConfiguration(after = AiAdmissionConfiguration.class)
-@ConditionalOnProperty(prefix = "arte.ai-new-generation", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-generation", name = "enabled", havingValue = "true")
 @ConditionalOnBean(AdmissionAuthorization.class)
 @ConditionalOnMissingBean(ModelGateway.class)
 @EnableConfigurationProperties({AiGenerationProperties.class, AiHttpProperties.class})

@@ -21,8 +21,8 @@ public class AiLocalEmbeddingConfigurationTest {
     public void smallModelNeedsOnlyTheCurrentConfiguration() {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
-                    "arte.ai-new-local-embedding.enabled", "true",
-                    "arte.ai-new-local-embedding.provider", "bge-small")));
+                    "arte.ai-local-embedding.enabled", "true",
+                    "arte.ai-local-embedding.provider", "bge-small")));
             context.register(AiLocalEmbeddingConfiguration.class);
             context.refresh();
             var model = context.getBean(LocalEmbeddingModel.class);
@@ -35,10 +35,10 @@ public class AiLocalEmbeddingConfigurationTest {
     public void largeModelRequiresExplicitLocalResources() {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
-                    "arte.ai-new-local-embedding.enabled", "true",
-                    "arte.ai-new-local-embedding.provider", "bge-large",
-                    "arte.ai-new-local-embedding.model-uri", "file:/missing/arte-model.onnx",
-                    "arte.ai-new-local-embedding.tokenizer-uri", "file:/missing/arte-tokenizer.json")));
+                    "arte.ai-local-embedding.enabled", "true",
+                    "arte.ai-local-embedding.provider", "bge-large",
+                    "arte.ai-local-embedding.model-uri", "file:/missing/arte-model.onnx",
+                    "arte.ai-local-embedding.tokenizer-uri", "file:/missing/arte-tokenizer.json")));
             context.register(AiLocalEmbeddingConfiguration.class);
             assertThrows(RuntimeException.class, context::refresh);
         }

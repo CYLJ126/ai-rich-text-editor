@@ -14,7 +14,7 @@ import java.time.Duration;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/6 16:14 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-new-execution", ignoreUnknownFields = false)
+@ConfigurationProperties(prefix = "arte.ai-execution", ignoreUnknownFields = false)
 public record AiExecutionProperties(boolean enabled, boolean workerEnabled, int concurrency,
                                        Duration pollInterval, Duration outboxLease, Duration attemptLease,
                                        Duration reservationRetention, DispatchLimits dispatchLimits, Retry retry,

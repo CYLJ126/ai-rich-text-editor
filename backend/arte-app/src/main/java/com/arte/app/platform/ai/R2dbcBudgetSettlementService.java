@@ -58,7 +58,7 @@ import static com.arte.ai.serialization.CanonicalJson.sha256;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class R2dbcBudgetSettlementService implements BudgetService, ToolBillingStore {
     private static final Logger log = LoggerFactory.getLogger(R2dbcBudgetSettlementService.class);
     private final DatabaseClient database;

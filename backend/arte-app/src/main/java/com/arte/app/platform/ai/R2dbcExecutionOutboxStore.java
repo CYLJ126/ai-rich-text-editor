@@ -59,7 +59,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, DispatchLimitStore, DispatchSchedulingStore {
     private static final String DISPATCH_LIMIT_LOCK = ContentDigests.key("dispatch-limits", "global");
 

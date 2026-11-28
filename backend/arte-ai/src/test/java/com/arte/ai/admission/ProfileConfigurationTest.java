@@ -43,7 +43,7 @@ public class ProfileConfigurationTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             sources.forEach(source -> context.getEnvironment().getPropertySources().addLast(source));
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("manual-test",
-                    Map.of("arte.ai-new-execution.worker-enabled", "false", "arte.ai-new-events.transport", "local")));
+                    Map.of("arte.ai-execution.worker-enabled", "false", "arte.ai-events.transport", "local")));
             context.registerBean("appDataSource", DataSource.class, () -> new AbstractDataSource() {
                 @Override
                 public Connection getConnection() {
@@ -74,7 +74,7 @@ public class ProfileConfigurationTest {
             context.register(AiAdmissionConfiguration.class, AiGenerationConfiguration.class, AiExecutionConfiguration.class);
             com.arte.ai.testing.TestSources.install(context);
             context.refresh();
-            assertEquals(context.getEnvironment().getProperty("arte.ai-new-chat-command.gate-enabled", Boolean.class, false),
+            assertEquals(context.getEnvironment().getProperty("arte.ai-chat-command.gate-enabled", Boolean.class, false),
                     schemaChecked.get());
             assertNotNull(context.getBean(ChatService.class));
             assertTrue(context.getBean(InvocationCoordinator.class) instanceof DefaultInvocationCoordinator);
@@ -93,7 +93,7 @@ public class ProfileConfigurationTest {
     public void mavenFilteredProfileConfigurationIsCompleteAndCanAssemble() throws Exception {
         var resource = new ClassPathResource(RESOURCE);
         var text = resource.getContentAsString(StandardCharsets.UTF_8);
-        assertFalse(text.contains("@arte.ai-new"), "Unresolved Maven profile parameters");
+        assertFalse(text.contains("@arte.ai"), "Unresolved Maven profile parameters");
         verifyAssembly(new PropertiesPropertySourceLoader().load("filtered-profile", resource));
     }
 

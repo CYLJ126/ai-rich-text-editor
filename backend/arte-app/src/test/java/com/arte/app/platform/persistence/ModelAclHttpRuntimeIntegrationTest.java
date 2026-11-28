@@ -41,7 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 class ModelAclHttpRuntimeIntegrationTest {
 
     final ModelAclRuntimeIntegrationTest f = new ModelAclRuntimeIntegrationTest();
-    static final String MODEL = "/ai-new/model-resource/", ACL = "/resource/access/";
+    static final String MODEL = "/ai/model-resource/", ACL = "/resource/access/";
     static final Duration WAIT = Duration.ofSeconds(15);
     Authentication alice;
 

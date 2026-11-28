@@ -32,8 +32,8 @@ import static org.junit.jupiter.api.Assertions.*;
 public class ToolChatRuntimeAssemblyTest {
 
     static Map<String, Object> flags() {
-        return Map.of("arte.ai-new.enabled", true, "arte.ai-new-tool.enabled", true,
-                "arte.ai-new-execution.enabled", true, "arte.ai-new-tool-chat.enabled", true);
+        return Map.of("arte.ai.enabled", true, "arte.ai-tool.enabled", true,
+                "arte.ai-execution.enabled", true, "arte.ai-tool-chat.enabled", true);
     }
 
     @Test

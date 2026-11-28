@@ -68,7 +68,7 @@ public class ExecutionAssemblyTest {
     public void explicitlyEnabledExecutionAssemblesWithoutAutomaticallyPolling() throws Exception {
         try (var context = context(true)) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("execution",
-                    Map.of("arte.ai-new-execution.enabled", "true")));
+                    Map.of("arte.ai-execution.enabled", "true")));
             refresh(context);
             assertEquals(1, context.getBeansOfType(InvocationCoordinator.class).size());
             assertTrue(context.getBean(InvocationCoordinator.class) instanceof DefaultInvocationCoordinator);
@@ -84,7 +84,7 @@ public class ExecutionAssemblyTest {
     public void enabledExecutionWithoutGatewayFailsRatherThanKeepingAnAdmissionOnlyCoordinator() throws Exception {
         try (var context = context(true)) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("execution",
-                    Map.of("arte.ai-new-execution.enabled", "true", "arte.ai-new-generation.enabled", "false")));
+                    Map.of("arte.ai-execution.enabled", "true", "arte.ai-generation.enabled", "false")));
             assertThrows(org.springframework.beans.BeansException.class, () -> refresh(context));
         }
     }
@@ -93,12 +93,12 @@ public class ExecutionAssemblyTest {
     public void invalidLeaseAndUnknownExecutionOptionFailStrictly() throws Exception {
         try (var context = context(true)) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("bad-execution",
-                    Map.of("arte.ai-new-execution.enabled", "true", "arte.ai-new-execution.attempt-lease", "1s")));
+                    Map.of("arte.ai-execution.enabled", "true", "arte.ai-execution.attempt-lease", "1s")));
             assertThrows(org.springframework.beans.BeansException.class, () -> refresh(context));
         }
         try (var context = context(true)) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("typo",
-                    Map.of("arte.ai-new-execution.enabled", "true", "arte.ai-new-execution.max-retries", "3")));
+                    Map.of("arte.ai-execution.enabled", "true", "arte.ai-execution.max-retries", "3")));
             assertThrows(org.springframework.beans.BeansException.class, () -> refresh(context));
         }
     }
@@ -107,7 +107,7 @@ public class ExecutionAssemblyTest {
     public void redisTransportWithoutExistingClientFailsClearly() throws Exception {
         try (var context = context(true)) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("events",
-                    Map.of("arte.ai-new-execution.enabled", "true", "arte.ai-new-events.transport", "redis")));
+                    Map.of("arte.ai-execution.enabled", "true", "arte.ai-events.transport", "redis")));
             var error = assertThrows(org.springframework.beans.BeansException.class, () -> refresh(context));
             assertTrue(error.getMessage().contains("RedissonClient"), error.getMessage());
         }
@@ -121,7 +121,7 @@ public class ExecutionAssemblyTest {
 
     @Test
     public void redisHttpOnlyNodeAutomaticallySubscribesWithoutDatabaseAccess() throws Exception {
-        String address = System.getProperty("arte.ai-new.test.redis-address");
+        String address = System.getProperty("arte.ai.test.redis-address");
         org.junit.jupiter.api.Assumptions.assumeTrue(address != null && address.startsWith("redis://127.0.0.1:"), "Use an isolated local test Redis");
         var redisConfig = new org.redisson.config.Config();
         redisConfig.useSingleServer().setAddress(address).setConnectionMinimumIdleSize(1).setConnectionPoolSize(2)
@@ -130,8 +130,8 @@ public class ExecutionAssemblyTest {
         try (var context = context(true)) {
             context.registerBean(org.redisson.api.RedissonClient.class, () -> client);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("events",
-                    Map.of("arte.ai-new-execution.enabled", "true", "arte.ai-new-execution.worker-enabled", "false",
-                            "arte.ai-new-events.transport", "redis", "arte.ai-new-events.channel", "arte-test:" + java.util.UUID.randomUUID())));
+                    Map.of("arte.ai-execution.enabled", "true", "arte.ai-execution.worker-enabled", "false",
+                            "arte.ai-events.transport", "redis", "arte.ai-events.channel", "arte-test:" + java.util.UUID.randomUUID())));
             refresh(context);
             var bus = context.getBean(com.arte.ai.application.execution.RedisExecutionEventBroadcast.class);
             long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);

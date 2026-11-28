@@ -25,7 +25,7 @@ import reactor.core.scheduler.Schedulers;
  * @since 2026/10/17 07:25 ✾
  */
 @AutoConfiguration(after = AiAdmissionConfiguration.class)
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(AiSearchProperties.class)
 public class AiSearchConfiguration {
     @Bean
@@ -41,14 +41,14 @@ public class AiSearchConfiguration {
     }
 
     @Bean(name = "aiSearchScheduler", destroyMethod = "dispose")
-    @ConditionalOnProperty(prefix = "arte.ai-new-search", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-search", name = "enabled", havingValue = "true")
     Scheduler searchScheduler(AiSearchProperties p) {
-        return Schedulers.newBoundedElastic(p.limits().ioThreads(), p.limits().queuedTasks(), "arte-ainew-search");
+        return Schedulers.newBoundedElastic(p.limits().ioThreads(), p.limits().queuedTasks(), "arte-ai-search");
     }
 
     @Bean
     @ConditionalOnMissingBean(ConversationSearchIndex.class)
-    @ConditionalOnProperty(prefix = "arte.ai-new-search", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-search", name = "enabled", havingValue = "true")
     ConversationSearchIndex conversationSearchIndex(ReactiveElasticsearchClient es, RedissonClient requiredRedis,
                                                     AiSearchProperties p,
                                                     ObjectProvider<ConversationSearchBootstrap> bootstrap) {

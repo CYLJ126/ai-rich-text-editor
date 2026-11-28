@@ -69,7 +69,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/13 17:22 ✾
  */
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public class DatabaseAiControlService implements ExecutionReadAuthorizationResolver, ExecutionPreparationAuthorizationResolver, AiControlConfigurationSource {
 
     static final String MANAGE_EGRESS = "aiSecurity:manageEgress";

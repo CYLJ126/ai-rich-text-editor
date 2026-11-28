@@ -26,9 +26,9 @@ import java.util.Locale;
  * @since 2026/10/20 12:28 ✾
  */
 @RestController
-@RequestMapping("/ai-new/tool")
+@RequestMapping("/ai/tool")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-execution.enabled", "ai-new-tool-outcome.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled", "ai-tool-outcome.enabled"}, havingValue = "true")
 public class AiToolReconciliationController {
 
     private final ObjectProvider<ToolReconciliationService> services;

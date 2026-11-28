@@ -18,7 +18,7 @@ describe('TOOL 请求沿用统一传输', () => {
       data: unknown;
       headers: Record<string, string>
     }];
-    expect(call[0]).toBe('/arte/ai-new/tool/saveBinding');
+    expect(call[0]).toBe('/arte/ai/tool/saveBinding');
     expect(call[1]?.data).toBe(body);
     expect(call[1]?.headers).toMatchObject({'Idempotency-Key': 'same-key'});
     expect(body).toContain('0.123456789012345678901');

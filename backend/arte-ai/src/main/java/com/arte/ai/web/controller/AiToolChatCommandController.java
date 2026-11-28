@@ -30,9 +30,9 @@ import java.util.Set;
  * @since 2026/10/20 22:00 ✾
  */
 @RestController
-@RequestMapping("/ai-new/tool-chat")
+@RequestMapping("/ai/tool-chat")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-execution.enabled", "ai-new-tool-chat.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled", "ai-tool-chat.enabled"}, havingValue = "true")
 public class AiToolChatCommandController {
 
     private final ToolChatService service;

@@ -2721,7 +2721,7 @@ describe('原版文章内容页', () => {
           return ok(link);
         case '/arte/article/ai/conversations/origin':
           return ok({link});
-        case '/arte/ai-new/conversation/getConversation':
+        case '/arte/ai/conversation/getConversation':
           return ok(conversation);
         default:
           return {status: 404, data: {success: false, code: '404', desc: '夹具未提供此接口'}};

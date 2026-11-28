@@ -46,8 +46,8 @@ class ArticleSearchConfiguration {
         @Bean
         @ConditionalOnProperty(prefix = "arte.article.search.semantic", name = "enabled", havingValue = "true")
         LocalArticleEmbedding localArticleEmbedding(LocalEmbeddingModel model, ResourceLoader resources,
-                                                    @Value("${arte.ai-new-local-embedding.model-uri:}") String weights,
-                                                    @Value("${arte.ai-new-local-embedding.tokenizer-uri:}") String tokenizer) throws IOException {
+                                                    @Value("${arte.ai-local-embedding.model-uri:}") String weights,
+                                                    @Value("${arte.ai-local-embedding.tokenizer-uri:}") String tokenizer) throws IOException {
             return new LocalArticleEmbedding(model, resources.getResource(weights), resources.getResource(tokenizer));
         }
 

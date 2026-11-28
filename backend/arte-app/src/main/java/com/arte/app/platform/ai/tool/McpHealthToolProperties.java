@@ -18,7 +18,7 @@ import java.util.List;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/21 12:50 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-new-tool-mcp", ignoreUnknownFields = false)
+@ConfigurationProperties(prefix = "arte.ai-tool-mcp", ignoreUnknownFields = false)
 public record McpHealthToolProperties(boolean enabled, String version, URI endpoint, List<URI> allowedOrigins) {
 
     public McpHealthToolProperties {

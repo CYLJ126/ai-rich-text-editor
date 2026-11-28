@@ -20,7 +20,7 @@ import java.time.Duration;
  * @since 2026/11/01 13:50 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class DatabaseAiControlStartupSafety implements SmartInitializingSingleton {
 
     private final ObjectProvider<DatabaseAiControlService> legacy;

@@ -67,7 +67,7 @@ public class ToolSubmissionHttpTest {
         }
 
         EntityExchangeResult<String> postTo(String path, String body, String key) {
-            var request = http.post().uri("/ai-new/tool/" + path).contentType(MediaType.APPLICATION_JSON);
+            var request = http.post().uri("/ai/tool/" + path).contentType(MediaType.APPLICATION_JSON);
             if (key != null) {
                 request.header("Idempotency-Key", key);
             }

@@ -23,7 +23,7 @@ import static com.arte.ai.api.entry.ActionPresetDefinition.Kind.*;
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = {"arte.article.ai-writing.enabled", "arte.article.ai-context.enabled",
-        "arte.ai-new.enabled", "arte.ai-new-execution.enabled", "arte.ai-new-action.enabled"}, havingValue = "true")
+        "arte.ai.enabled", "arte.ai-execution.enabled", "arte.ai-action.enabled"}, havingValue = "true")
 class ArticleWritingActions {
 
     @Bean

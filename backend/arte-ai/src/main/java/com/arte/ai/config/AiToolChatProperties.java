@@ -12,7 +12,7 @@ import java.time.Duration;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 22:00 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-new-tool-chat", ignoreUnknownFields = false)
+@ConfigurationProperties(prefix = "arte.ai-tool-chat", ignoreUnknownFields = false)
 public record AiToolChatProperties(boolean enabled, boolean workerEnabled, Duration pollInterval,
                                       Duration lease, int batchSize, boolean deepseekThinkingEnabled) {
 

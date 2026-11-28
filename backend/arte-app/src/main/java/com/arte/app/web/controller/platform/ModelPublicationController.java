@@ -35,9 +35,9 @@ import java.util.Locale;
  * @since 2026/10/31 20:55 ✾
  */
 @RestController
-@RequestMapping("/ai-new/model-resource")
+@RequestMapping("/ai/model-resource")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.ai-new-model-publication", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-model-publication", name = "enabled", havingValue = "true")
 public class ModelPublicationController {
 
     private final PlatformAuthenticatedExecutor executor;

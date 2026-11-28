@@ -31,9 +31,9 @@ import java.util.Set;
  * @since 2026/10/8 05:52 ✾
  */
 @RestController
-@RequestMapping("/ai-new/configuration")
+@RequestMapping("/ai/configuration")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public class AiConfigurationController {
     private final ChatConfigurationQueryService configurations;
     private final AiHttpContext httpContext;

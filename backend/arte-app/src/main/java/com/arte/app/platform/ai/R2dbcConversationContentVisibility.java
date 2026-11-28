@@ -36,8 +36,8 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  * @since 2026/11/21 07:23 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
-@ConditionalOnExpression("${arte.ai-new-tool.enabled:false} || (${arte.ai-new-search.enabled:false} && (${arte.ai-new-search.query-enabled:false} || ${arte.ai-new-search.initialize-on-startup:false} || ${arte.ai-new-search.scan-enabled:false} || ${arte.ai-new-search.backfill-enabled:false} || ${arte.ai-new-search.reconcile-enabled:false}))")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
+@ConditionalOnExpression("${arte.ai-tool.enabled:false} || (${arte.ai-search.enabled:false} && (${arte.ai-search.query-enabled:false} || ${arte.ai-search.initialize-on-startup:false} || ${arte.ai-search.scan-enabled:false} || ${arte.ai-search.backfill-enabled:false} || ${arte.ai-search.reconcile-enabled:false}))")
 public final class R2dbcConversationContentVisibility implements ConversationContentVisibility {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

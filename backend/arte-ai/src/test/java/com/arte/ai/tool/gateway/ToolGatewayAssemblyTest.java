@@ -38,8 +38,8 @@ public class ToolGatewayAssemblyTest {
 
     @Test
     public void bothSwitchesAreRequired() {
-        for (var flags : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai-new.enabled", true),
-                Map.<String, Object>of("arte.ai-new-tool.enabled", true))) {
+        for (var flags : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai.enabled", true),
+                Map.<String, Object>of("arte.ai-tool.enabled", true))) {
             try (var context = new AnnotationConfigApplicationContext()) {
                 context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", flags));
                 access(context);
@@ -101,7 +101,7 @@ public class ToolGatewayAssemblyTest {
     private AnnotationConfigApplicationContext context() {
         var context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test",
-                Map.of("arte.ai-new.enabled", true, "arte.ai-new-tool.enabled", true)));
+                Map.of("arte.ai.enabled", true, "arte.ai-tool.enabled", true)));
         return context;
     }
 

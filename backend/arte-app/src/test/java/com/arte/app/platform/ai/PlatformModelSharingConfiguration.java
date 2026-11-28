@@ -20,14 +20,14 @@ import org.springframework.core.env.Environment;
  * @since 2026/11/01 19:25 ✾
  */
 @TestConfiguration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.ai-new-model-sharing", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-model-sharing", name = "enabled", havingValue = "true")
 public class PlatformModelSharingConfiguration {
 
     @Bean
     ModelSharingStore modelSharingStore(PlatformModelResourceMapper resources, PlatformModelSharingMapper mapper,
                                         @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json,
                                         AiProperties properties, Environment environment) {
-        if (!environment.getProperty("arte.ai-new-model-publication.enabled", Boolean.class, false)) {
+        if (!environment.getProperty("arte.ai-model-publication.enabled", Boolean.class, false)) {
             throw new IllegalStateException("Tenant models require DATABASE and enabled model publication");
         }
         return new ModelSharingStoreServiceImpl(resources, mapper, tx, json);

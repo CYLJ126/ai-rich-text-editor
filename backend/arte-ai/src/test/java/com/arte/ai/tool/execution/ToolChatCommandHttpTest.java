@@ -74,7 +74,7 @@ public class ToolChatCommandHttpTest {
     }
 
     String send(String endpoint, String body, String key, int status) {
-        var result = http.post().uri("/ai-new/tool-chat/" + endpoint).header("Idempotency-Key", key)
+        var result = http.post().uri("/ai/tool-chat/" + endpoint).header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange().expectBody(String.class).returnResult();
         assertEquals(status, result.getStatus().value(), result.getResponseBody());
         return result.getResponseBody();

@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * @since 2026/10/21 09:00 ✾
  */
 public class ToolChatProfileConfigurationTest {
-    private static final String PREFIX = "arte.ai-new-tool-chat";
+    private static final String PREFIX = "arte.ai-tool-chat";
 
     private Properties profile(String name) throws IOException {
         var result = new Properties();

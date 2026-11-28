@@ -473,7 +473,7 @@ it('registers a business view with one chat session and one shared configuration
   fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: '你好'}});
   await waitFor(() => expect(screen.getByRole('button', {name: '发送'})).toBeEnabled());
   expect(document.querySelectorAll('.ainew-chat')).toHaveLength(1);
-  expect(document.querySelectorAll('form#ai-new-chat-config')).toHaveLength(1);
+  expect(document.querySelectorAll('form#ai-chat-config')).toHaveLength(1);
 });
 it('applies a selected catalog model immediately and allows sending without a second confirmation', async () => {
   const second = {...model, displayName: '另一个模型', binding: {...model.binding, id: 'second'}};
@@ -534,7 +534,7 @@ it('opens personal management inside the existing right tab and refreshes withou
   fireEvent.click(screen.getByRole('button', {name: '确认个人发布'}));
   await waitFor(() => expect(api.discoverChatOptions).toHaveBeenCalledTimes(calls + 1));
   expect(api.turnsForChat).not.toHaveBeenCalled();
-  expect(document.querySelectorAll('form#ai-new-chat-config')).toHaveLength(1);
+  expect(document.querySelectorAll('form#ai-chat-config')).toHaveLength(1);
 });
 it('restores a full pending operation after refresh and never sends automatically', async () => {
   render(<ChatNewPage/>);
@@ -663,7 +663,7 @@ it('keeps the chat draft and single configuration form when collapsing regions a
   expect(outputLimit).toHaveValue('1024');
   expect(screen.getByLabelText('输入问题')).toBe(composer);
   expect(composer).toHaveValue('切换布局后保留');
-  expect(document.querySelectorAll('form#ai-new-chat-config')).toHaveLength(1);
+  expect(document.querySelectorAll('form#ai-chat-config')).toHaveLength(1);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(document.querySelector('.ant-drawer-open')).toBeNull();
   expect(api.queryConversationWindow).toHaveBeenCalledTimes(reads);

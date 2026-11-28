@@ -31,7 +31,7 @@ it('keeps repeated new searches separate and forwards signed cursors and cancell
   await Promise.all([searchConversations(query), searchConversations(query)]);
   expect(request).toHaveBeenCalledTimes(2);
   await searchConversations({...query, cursor: 'signed'}, {signal: controller.signal});
-  expect(request).toHaveBeenLastCalledWith('/arte/ai-new/conversation/searchConversations', expect.objectContaining({
+  expect(request).toHaveBeenLastCalledWith('/arte/ai/conversation/searchConversations', expect.objectContaining({
     data: {
       ...query,
       cursor: 'signed'
@@ -43,5 +43,5 @@ it('reads history independently and preserves structured HTTP failures', async (
   const history = {scope, conversationId: 'conversation', size: 5, historyCursor: 'signed-history'};
   vi.mocked(request).mockResolvedValue({status: 409, data: {...metadata, success: false, code: '205030'}});
   await expect(queryTurnsAround(history)).rejects.toMatchObject({httpStatus: 409, code: '205030'});
-  expect(request).toHaveBeenLastCalledWith('/arte/ai-new/conversation/queryTurnsAround', expect.objectContaining({data: history}));
+  expect(request).toHaveBeenLastCalledWith('/arte/ai/conversation/queryTurnsAround', expect.objectContaining({data: history}));
 });

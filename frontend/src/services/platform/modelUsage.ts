@@ -58,7 +58,7 @@ function checkIdentity(value: Pick<ModelUsagePreparation, 'scope' | 'resource' |
 /** 返回安全白名单字段；准备回执仅证明原操作，不作为当前可执行授权。 */
 export async function getModelUsagePreparation(target: ModelUsageRequest, options?: AiRequestOptions) {
   const request = modelUsageRequestSchema.parse(target);
-  const response = await postResult<unknown>('getModelUsagePreparation', request, options, undefined, '/arte/ai-new/model-resource');
+  const response = await postResult<unknown>('getModelUsagePreparation', request, options, undefined, '/arte/ai/model-resource');
   const value = preparationSchema.safeParse(response.body.data);
   if (!value.success) throw new AiApiError(response.httpStatus, {code: 'INVALID_MODEL_USAGE_RESPONSE'}, '模型准备状态无效');
   checkIdentity(value.data, request);
@@ -68,7 +68,7 @@ export async function getModelUsagePreparation(target: ModelUsageRequest, option
 /** 只读取指定执行空间与固定版本的检查结果，不创建预算或写入授权。 */
 export async function getModelUsageChecks(target: ModelUsageRequest, options?: AiRequestOptions) {
   const request = modelUsageRequestSchema.parse(target);
-  const response = await postResult<unknown>('getModelUsageChecks', request, options, undefined, '/arte/ai-new/model-resource');
+  const response = await postResult<unknown>('getModelUsageChecks', request, options, undefined, '/arte/ai/model-resource');
   const value = checksSchema.safeParse(response.body.data);
   if (!value.success) throw new AiApiError(response.httpStatus, {code: 'INVALID_MODEL_USAGE_RESPONSE'}, '模型使用条件响应无效');
   checkIdentity(value.data, request);
@@ -78,7 +78,7 @@ export async function getModelUsageChecks(target: ModelUsageRequest, options?: A
 export async function prepareModelUsage(target: ModelUsageRequest, key: string) {
   requireIdempotencyKey(key);
   const request = modelUsageRequestSchema.parse(target);
-  const response = await postResult<unknown>('prepareModelUsage', request, undefined, key, '/arte/ai-new/model-resource');
+  const response = await postResult<unknown>('prepareModelUsage', request, undefined, key, '/arte/ai/model-resource');
   const value = receiptSchema.safeParse(response.body.data);
   if (!value.success) throw new AiApiError(response.httpStatus, {code: 'INVALID_MODEL_USAGE_RESPONSE'}, '模型准备回执无效');
   checkIdentity(value.data.value, request);

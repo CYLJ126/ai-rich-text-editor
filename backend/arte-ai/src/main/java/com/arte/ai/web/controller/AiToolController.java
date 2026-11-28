@@ -37,9 +37,9 @@ import static com.arte.ai.web.ToolManagementValues.*;
  * @since 2026/10/18 12:52 ✾
  */
 @RestController
-@RequestMapping("/ai-new/tool")
+@RequestMapping("/ai/tool")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
 public class AiToolController {
 
     private final ToolManagementService service;

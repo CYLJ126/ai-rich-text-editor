@@ -63,7 +63,7 @@ import static com.arte.core.enums.ResultCodeEnum.AI_VERSION_CONFLICT;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-execution.enabled", "ai-new-tool-outcome.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled", "ai-tool-outcome.enabled"}, havingValue = "true")
 public final class R2dbcToolReconciliationStore implements ToolReconciliationStore {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcToolReconciliationStore.class);
     private static final long ALERT_COOLDOWN = Duration.ofMinutes(5).toMillis();

@@ -74,8 +74,8 @@ public final class R2dbcWorkspaceRetentionChecks {
             if (!configured.add(inspector.domain())) throw new IllegalArgumentException("Duplicate closure domain");
         }
         this.installedDomains = Set.copyOf(configured);
-        this.aiEnabled = environment.getProperty("arte.ai-new.enabled", Boolean.class, false);
-        String aiSource = environment.getProperty("arte.ai-new.data-source-bean", "appDataSource");
+        this.aiEnabled = environment.getProperty("arte.ai.enabled", Boolean.class, false);
+        String aiSource = environment.getProperty("arte.ai.data-source-bean", "appDataSource");
         this.aiSourceBlocker = "appDataSource".equals(aiSource) ? null
                 : beans.containsBean(aiSource) ? "AI_SEPARATE_DATASOURCE" : "AI_DATASOURCE_UNAVAILABLE";
         var all = new TreeSet<>(configured);

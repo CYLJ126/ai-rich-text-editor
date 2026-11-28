@@ -213,7 +213,7 @@ class AssistantControlIntegrationTest {
         });
         var scheduler = reactor.core.scheduler.Schedulers.newBoundedElastic(2, 16, "assistant-http-test");
         var executor = new PlatformAuthenticatedExecutor(identity, new PlatformPersistenceExecutor(scheduler, fixture.tx));
-        String root = "/ai-new/assistant/";
+        String root = "/ai/assistant/";
         try (var http = new ManagementHttpHarness(new AssistantManagementController(executor, assistants))) {
             var alice = ManagementHttpHarness.login(fixture.jdbc, 1, "alice");
             var bob = ManagementHttpHarness.login(fixture.jdbc, 2, "bob");
@@ -243,7 +243,7 @@ class AssistantControlIntegrationTest {
         var runner = PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner())
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class,
                         PlatformMybatisConfiguration.class, LegacyAssistantFixtureConfiguration.class)
-                .withPropertyValues("arte.ai-new.enabled=true", "arte.platform.identity.enabled=true",
+                .withPropertyValues("arte.ai.enabled=true", "arte.platform.identity.enabled=true",
                         "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> fixture.source)
                 .withBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> fixture.tx)
@@ -269,7 +269,7 @@ class AssistantControlIntegrationTest {
             assertNull(context.getStartupFailure());
             assertTrue(context.getBeansOfType(AssistantManager.class).isEmpty());
         });
-        runner.withPropertyValues("arte.ai-new-assistant.enabled=true").run(context -> {
+        runner.withPropertyValues("arte.ai-assistant.enabled=true").run(context -> {
             assertNull(context.getStartupFailure());
             var manager = context.getBean(AssistantManager.class);
             var created = manager.create(fixture.actor, scope, FIRST, meta("configured")).value();

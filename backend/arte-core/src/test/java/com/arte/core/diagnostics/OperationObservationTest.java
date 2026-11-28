@@ -80,7 +80,7 @@ public class OperationObservationTest {
 
     @Test
     public void detachedWorkerDoesNotChargeSqlToTheWakingHttpRequest() {
-        var request = new RequestObservation("POST", "/ai-new/tool/invokeTool", null);
+        var request = new RequestObservation("POST", "/ai/tool/invokeTool", null);
         try (var ignored = RequestObservation.bind(request)) {
             RequestObservation.observe(RequestObservation.background(stage("WORKER_LOAD", () -> Mono.fromCallable(() -> {
                 assertNull(RequestObservation.current());

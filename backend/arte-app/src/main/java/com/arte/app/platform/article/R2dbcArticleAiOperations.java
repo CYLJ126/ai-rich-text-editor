@@ -151,7 +151,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
  */
 @Component
 @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled",
-        "arte.ai-new.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
+        "arte.ai.enabled", "arte.ai-execution.enabled"}, havingValue = "true")
 public final class R2dbcArticleAiOperations implements ReactiveOperations, ReactiveAdoptions, ArticleAutomationDrafts.ReactiveWrite {
     private static final int COLLECTION_MEMBER_PAGE_SIZE = 100;
     private static final int COLLECTION_REFERENCE_LIMIT = 8;

@@ -136,7 +136,7 @@ class DatabaseAiControlIntegrationTest {
         var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
         var value = mapper.readValue(f.json.write(new AiProperties(true, "appDataSource", seed().releaseRef(), null, seed().limits())), Map.class);
         var values = new ArrayList<String>();
-        flatten("arte.ai-new", value, values);
+        flatten("arte.ai", value, values);
         return values.toArray(String[]::new);
     }
 
@@ -157,7 +157,7 @@ class DatabaseAiControlIntegrationTest {
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformIdentityConfiguration.class,
                         PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, DatabaseAiControlService.class, Stores.class, AiAdmissionConfiguration.class)
                 .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
-                        "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai-new.enabled=true")
+                        "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> source)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(source, new RbacAccountMapperConfiguration().identityUserMapper(source)))
                 .withPropertyValues(seedProperties())
@@ -192,8 +192,8 @@ class DatabaseAiControlIntegrationTest {
         Scope scope = f.initialize().value().workspace().scope();
         f.jdbc.execute("CREATE TABLE test_chat_link (conversation_id VARCHAR(64) PRIMARY KEY)");
         context().withUserConfiguration(AiExecutionConfiguration.class)
-                .withPropertyValues("arte.ai-new-chat-command.gate-enabled=true", "arte.ai-new-chat-command.send-enabled=true",
-                        "arte.ai-new-execution.enabled=true").run(c -> {
+                .withPropertyValues("arte.ai-chat-command.gate-enabled=true", "arte.ai-chat-command.send-enabled=true",
+                        "arte.ai-execution.enabled=true").run(c -> {
                     assertNull(c.getStartupFailure());
                     DatabaseAiControlService source = c.getBean(DatabaseAiControlService.class);
                     DatabaseAiTestCatalog.publish(source, c, f.actor, meta("import"));

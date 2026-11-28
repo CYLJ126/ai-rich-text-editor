@@ -47,10 +47,10 @@ import java.util.function.Supplier;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({AiToolApprovalProperties.class, LocalToolWriteProperties.class})
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
 public class PlatformToolExecutionConfiguration {
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-tool-chat", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-tool-chat", name = "enabled", havingValue = "true")
     ToolChatAccess toolChatAccess(PlatformToolManagementAccess platform, ToolInvocationAccess controls,
                                  ObjectProvider<R2dbcToolUseAuthorization> reactiveTools) {
         var reactive = reactiveTools.getIfAvailable();
@@ -108,7 +108,7 @@ public class PlatformToolExecutionConfiguration {
 
     @Bean
     @ConditionalOnProperty(name = {"arte.article.local-edit-tool.enabled", "arte.article.ai-writing.enabled",
-            "arte.article.ai-context.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
+            "arte.article.ai-context.enabled", "arte.ai-execution.enabled"}, havingValue = "true")
     LocalArticleEditTool localArticleEditTool(R2dbcArticleRevisionCommands revisions, @Qualifier("aiClock") Clock clock) {
         return new LocalArticleEditTool(revisions, clock);
     }
@@ -238,7 +238,7 @@ public class PlatformToolExecutionConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-tool-billing", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-tool-billing", name = "enabled", havingValue = "true")
     PlatformPaidToolAccess paidToolAccess(PlatformToolManagementAccess platform, StaticToolRegistry registry,
                                           com.arte.ai.spi.control.PublishedAiCatalog published,
                                           com.arte.ai.spi.control.BudgetDefinitionProvider budgets,

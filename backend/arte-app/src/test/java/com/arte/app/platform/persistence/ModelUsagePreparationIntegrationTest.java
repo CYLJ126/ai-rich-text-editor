@@ -381,7 +381,7 @@ class ModelUsagePreparationIntegrationTest {
             try (var http = new ManagementHttpHarness(JdbcModelManagementFixture.usageController(executor, service(c)))) {
                 var auth = ManagementHttpHarness.login(jdbc(), 1, "alice");
                 Map<String, Object> request = Map.of("scope", scope(), "resourceId", f.model.resource().resourceId(), "binding", binding());
-                String prefix = "/ai-new/model-resource/";
+                String prefix = "/ai/model-resource/";
                 String body = f.f.f.f.json.write(request);
                 assertEquals("PREPARABLE", http.ok(prefix + "getModelUsagePreparation", body, null, auth).getJSONObject("data").getStr("state"));
                 int commands = count("arte_platform_command"), events = count("arte_platform_outbox"), audits = count("arte_platform_audit");

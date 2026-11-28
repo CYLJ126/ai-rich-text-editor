@@ -29,9 +29,9 @@ import java.util.Map;
  * @since 2026/11/16 11:14 ✾
  */
 @RestController
-@RequestMapping("/ai-new/action")
+@RequestMapping("/ai/action")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-action.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-action.enabled"}, havingValue = "true")
 public class AiActionConfigurationController {
 
     private final ActionConfigurationService configurations;

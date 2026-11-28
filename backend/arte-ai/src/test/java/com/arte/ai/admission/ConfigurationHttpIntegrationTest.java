@@ -65,7 +65,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * @since 2026/10/8 05:52 ✾
  */
 public class ConfigurationHttpIntegrationTest {
-    private static final String PATH = "/ai-new/configuration/discoverChatOptions";
+    private static final String PATH = "/ai/configuration/discoverChatOptions";
     private static final Map<String, Object> QUERY = Map.of("scope", Map.of("tenantId", "tenant", "workspaceId", "workspace"));
     private final JsonMapper json = JsonMapper.builder().build();
     private final Clock clock = Clock.systemUTC();
@@ -403,7 +403,7 @@ public class ConfigurationHttpIntegrationTest {
 
     @Test
     public void disabledFeatureRequiresNoDependencies() {
-        for (var flags : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai-new.enabled", "false"))) {
+        for (var flags : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai.enabled", "false"))) {
             try (var context = new AnnotationConfigApplicationContext()) {
                 context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("flags", flags));
                 context.register(AiConfigurationController.class);

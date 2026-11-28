@@ -52,7 +52,7 @@ public class R2dbcTransactionConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.ai-new.enabled", "arte.ai-new-execution.enabled", "arte.ai-new.automation.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-execution.enabled", "arte.ai.automation.enabled"}, havingValue = "true")
     ConnectionFactoryInitializer aiAutomationSchemaCheck(ConnectionFactory connectionFactory) {
         var initializer = new ConnectionFactoryInitializer();
         initializer.setConnectionFactory(connectionFactory);

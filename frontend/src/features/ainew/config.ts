@@ -94,7 +94,7 @@ export const DEFAULT_CHAT_CONFIG: ChatConfigValues = {
   topP: null,
 };
 
-export const CHAT_CONFIG_STORAGE_KEY = 'arte.ai-new.chat.config.v1';
+export const CHAT_CONFIG_STORAGE_KEY = 'arte.ai.chat.config.v1';
 export type ConfigStorageWarning =
   | 'invalid'
   | 'unavailable'

@@ -52,7 +52,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  * @since 2026/11/20 07:08 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
 public final class R2dbcToolBindingCurrentReader implements ToolBindingCurrentReader {
     private static final int MAX_RECORD_BYTES = 1_000_000;
     static final int MAX_CHAIN_LENGTH = 128;

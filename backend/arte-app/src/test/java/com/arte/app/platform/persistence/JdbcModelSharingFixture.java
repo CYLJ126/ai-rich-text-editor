@@ -40,7 +40,7 @@ import static org.mockito.Mockito.when;
  * @since 2026/11/20 22:14 ✾
  */
 @TestConfiguration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.ai-new-model-sharing", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai-model-sharing", name = "enabled", havingValue = "true")
 class JdbcModelSharingFixture {
     @Bean
     DefaultModelSharingService modelSharingService(ModelResourceStore models, ModelDraftStore drafts, ModelSharingStore store,

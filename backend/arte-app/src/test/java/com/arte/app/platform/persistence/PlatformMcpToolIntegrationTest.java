@@ -51,27 +51,27 @@ class PlatformMcpToolIntegrationTest {
         }
         String resource = new org.springframework.core.io.ClassPathResource("ai/config/application.properties")
                 .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        assertFalse(resource.contains("@arte.ai-new-tool-mcp"));
+        assertFalse(resource.contains("@arte.ai-tool-mcp"));
         var runtime = new java.util.Properties();
         runtime.load(new java.io.StringReader(resource));
         for (String field : List.of("enabled", "version", "endpoint", "allowed-origins")) {
-            String key = "arte.ai-new-tool-mcp." + field;
+            String key = "arte.ai-tool-mcp." + field;
             assertNotNull(defaults.getProperty(key));
             assertNotNull(runtime.getProperty(key));
         }
         var environment = new org.springframework.core.env.StandardEnvironment();
         environment.getPropertySources().addFirst(new org.springframework.core.env.PropertiesPropertySource("runtime", runtime));
         var bound = org.springframework.boot.context.properties.bind.Binder.get(environment)
-                .bind("arte.ai-new-tool-mcp", org.springframework.boot.context.properties.bind.Bindable.of(McpHealthToolProperties.class)).get();
+                .bind("arte.ai-tool-mcp", org.springframework.boot.context.properties.bind.Bindable.of(McpHealthToolProperties.class)).get();
         assertNotNull(bound.version());
         // 示例可以继承 common 参数；运维提供端点及白名单后才具备启用条件。
         defaults.putAll(example);
-        defaults.setProperty("arte.ai-new-tool-mcp.enabled", "true");
-        defaults.setProperty("arte.ai-new-tool-mcp.endpoint", "https://tools.example/mcp");
-        defaults.setProperty("arte.ai-new-tool-mcp.allowed-origins", "https://tools.example");
+        defaults.setProperty("arte.ai-tool-mcp.enabled", "true");
+        defaults.setProperty("arte.ai-tool-mcp.endpoint", "https://tools.example/mcp");
+        defaults.setProperty("arte.ai-tool-mcp.allowed-origins", "https://tools.example");
         environment.getPropertySources().addFirst(new org.springframework.core.env.PropertiesPropertySource("explicit-example", defaults));
         var configured = org.springframework.boot.context.properties.bind.Binder.get(environment)
-                .bind("arte.ai-new-tool-mcp", org.springframework.boot.context.properties.bind.Bindable.of(McpHealthToolProperties.class)).get();
+                .bind("arte.ai-tool-mcp", org.springframework.boot.context.properties.bind.Bindable.of(McpHealthToolProperties.class)).get();
         assertTrue(configured.enabled());
         assertEquals(URI.create("https://tools.example/mcp"), configured.endpoint());
         assertEquals(List.of(URI.create("https://tools.example")), configured.allowedOrigins());
@@ -134,8 +134,8 @@ class PlatformMcpToolIntegrationTest {
                         java.util.stream.Stream.of(localDefinitions, remoteDefinitions, bingDefinitions).flatMap(value -> value.tools().stream()).toList()));
             }
             rig.context().withUserConfiguration(PlatformMcpToolConfiguration.class).withPropertyValues(
-                    "arte.ai-new-tool-mcp.enabled=true", "arte.ai-new-tool-mcp.endpoint=" + origin + "/health",
-                    "arte.ai-new-tool-mcp.allowed-origins[0]=" + origin, "arte.ai-new-http.tool-mcp.connections-per-pool=3", "arte.ai-new-execution.scheduling.tool-manifest=" + manifest).run(c -> {
+                    "arte.ai-tool-mcp.enabled=true", "arte.ai-tool-mcp.endpoint=" + origin + "/health",
+                    "arte.ai-tool-mcp.allowed-origins[0]=" + origin, "arte.ai-http.tool-mcp.connections-per-pool=3", "arte.ai-execution.scheduling.tool-manifest=" + manifest).run(c -> {
                 assertNull(c.getStartupFailure());
                 assertTrue(c.getBeansOfType(com.arte.ai.config.AiGenerationProperties.class).isEmpty());
                 var options = c.getBean(com.arte.ai.config.AiHttpProperties.class);

@@ -72,7 +72,7 @@ import java.util.List;
  * @since 2026/10/5 16:22 ✾
  */
 @AutoConfiguration
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties({AiProperties.class, AiExecutionProperties.class, AiHttpProperties.class})
 public class AiAdmissionConfiguration {
 
@@ -101,7 +101,7 @@ public class AiAdmissionConfiguration {
      */
     @Bean(name = "aiPersistenceScheduler", destroyMethod = "dispose")
     Scheduler scheduler(AiProperties properties) {
-        return Schedulers.newBoundedElastic(properties.persistence().threads(), properties.persistence().queuedTasks(), "arte-ainew-db");
+        return Schedulers.newBoundedElastic(properties.persistence().threads(), properties.persistence().queuedTasks(), "arte-ai-db");
     }
 
     /**
@@ -401,7 +401,7 @@ public class AiAdmissionConfiguration {
      * 当前仅实现 submit，派发、核对和控制尚未启用；受理阶段不预留预算或调用模型。
      */
     @Bean("aiInvocationCoordinator")
-    @ConditionalOnProperty(prefix = "arte.ai-new-execution", name = "enabled", havingValue = "false", matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "arte.ai-execution", name = "enabled", havingValue = "false", matchIfMissing = true)
     InvocationCoordinator invocationCoordinator(AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
                                                 BudgetService budgets, ObjectProvider<MybatisExecutionPersistence> executions,
                                                 ObjectProvider<MybatisPayloadPersistence> snapshots, AiProperties properties, @Qualifier("aiClock") Clock clock,
@@ -472,7 +472,7 @@ public class AiAdmissionConfiguration {
     }
 
     @Bean(initMethod = "verifySchema")
-    @ConditionalOnProperty(prefix = "arte.ai-new-chat-command", name = "gate-enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-chat-command", name = "gate-enabled", havingValue = "true")
     @ConditionalOnMissingBean(ChatCommandService.ReactiveChatStore.class)
     JdbcChatCommandStore chatCommandStore(AiProperties properties, ListableBeanFactory beans, ExecutionRecordCodec codec,
                                           @Qualifier("aiPersistenceScheduler") Scheduler scheduler) {
@@ -480,14 +480,14 @@ public class AiAdmissionConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-chat-command", name = "gate-enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-chat-command", name = "gate-enabled", havingValue = "true")
     @ConditionalOnBean(ChatCommandService.ReactiveChatStore.class)
     SmartInitializingSingleton aiChatCommandSchema(ChatCommandService.ReactiveChatStore commands) {
         return () -> commands.verifySchema().block(Duration.ofSeconds(30));
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-chat-command", name = "gate-enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-chat-command", name = "gate-enabled", havingValue = "true")
     ChatCommandService chatCommandService(ObjectProvider<JdbcChatCommandStore> commands, ConversationService conversations, DefaultChatService chat,
                                           InvocationCoordinator coordinator,
                                           ObjectProvider<com.arte.ai.application.tool.chat.ToolChatService> tools,
@@ -500,7 +500,7 @@ public class AiAdmissionConfiguration {
                                           @Qualifier("aiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
                                           @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
                                           @Qualifier("aiClock") Clock clock, AiProperties properties,
-                                          @org.springframework.beans.factory.annotation.Value("${arte.ai-new-chat-command.send-enabled:false}") boolean enabled,
+                                          @org.springframework.beans.factory.annotation.Value("${arte.ai-chat-command.send-enabled:false}") boolean enabled,
                                           AiExecutionProperties execution) {
         var reactive = reactiveChatStore.getIfAvailable();
         return new ChatCommandService(reactive == null ? commands.getObject() : null, reactive, conversations, chat, coordinator,
@@ -509,7 +509,7 @@ public class AiAdmissionConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-new-chat-command", name = "gate-enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-chat-command", name = "gate-enabled", havingValue = "true")
     ChatCommandExpiry chatCommandExpiry(ObjectProvider<JdbcChatCommandStore> commands,
                                         ObjectProvider<ChatCommandService.ReactiveChatStore> reactiveChatStore) {
         var reactive = reactiveChatStore.getIfAvailable();

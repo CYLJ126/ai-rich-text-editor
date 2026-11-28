@@ -32,14 +32,14 @@ import java.util.Set;
  * @since 2026/10/20 18:20 ✾
  */
 @RestController
-@RequestMapping("/ai-new/tool-chat")
+@RequestMapping("/ai/tool-chat")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
 public class AiToolChatController {
 
-    @org.springframework.beans.factory.annotation.Value("${arte.ai-new-execution.enabled:false}")
+    @org.springframework.beans.factory.annotation.Value("${arte.ai-execution.enabled:false}")
     private boolean executionEnabled;
-    @org.springframework.beans.factory.annotation.Value("${arte.ai-new-tool-chat.enabled:false}")
+    @org.springframework.beans.factory.annotation.Value("${arte.ai-tool-chat.enabled:false}")
     private boolean chatEnabled;
 
     private final ToolChatQueryService queries;

@@ -29,7 +29,7 @@ server {
     }
 
     # SSE 和 AI API 禁止响应缓冲、缓存及压缩，心跳使连接在空闲时仍及时刷新。
-    location ^~ /arte/ai-new/ {
+    location ^~ /arte/ai/ {
         proxy_pass ${NGINX_BACKEND_SCHEME}://arte_backend;
         proxy_request_buffering off;
         proxy_buffering off;

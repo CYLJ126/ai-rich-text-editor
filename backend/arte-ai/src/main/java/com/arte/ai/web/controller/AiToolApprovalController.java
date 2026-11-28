@@ -30,9 +30,9 @@ import java.util.Set;
  * @since 2026/10/20 09:05 ✾
  */
 @RestController
-@RequestMapping("/ai-new/tool")
+@RequestMapping("/ai/tool")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled", "ai-new-execution.enabled", "ai-new-tool-approval.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled", "ai-tool-approval.enabled"}, havingValue = "true")
 public class AiToolApprovalController {
 
     private final ObjectProvider<ToolApprovalService> services;

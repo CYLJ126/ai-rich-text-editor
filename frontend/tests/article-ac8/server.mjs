@@ -359,12 +359,12 @@ export async function startArticleFixture() {
                 mode: 'DATABASE', configuration: null, workspaceVersion: 1, canManage: false,
                 needsImport: false, templateVersion: 0, models: [], defaults: null
               }));
-            case '/arte/ai-new/conversation/getConversation':
+            case '/arte/ai/conversation/getConversation':
               if (body.conversationId !== conversation.conversationId || body.scope?.workspaceId !== scope.workspaceId)
                 return send(failure('会话不可读'), 404);
               state.articleConversationOpens.push(body.conversationId);
               return send(envelope({...conversation, publicChatCommands: state.mode === 'shared-chat'}));
-            case '/arte/ai-new/conversation/getConversationExecutionState':
+            case '/arte/ai/conversation/getConversationExecutionState':
               return send(envelope({
                 conversationId: conversation.conversationId,
                 version: 1,
@@ -378,12 +378,12 @@ export async function startArticleFixture() {
                 } : null,
                 observedAt: at
               }));
-            case '/arte/ai-new/conversation/queryConversationWindow':
+            case '/arte/ai/conversation/queryConversationWindow':
               return send(envelope({
                 pinned: directoryPage([]), normal: directoryPage([directoryItem]),
                 anchorConversationId: null, anchorFallback: false
               }));
-            case '/arte/ai-new/conversation/queryTurnsOfConversation':
+            case '/arte/ai/conversation/queryTurnsOfConversation':
               return send({
                 ...envelope(null), records: state.runThinkingScenario
                   ? [...history.slice(0, -1), {
@@ -399,13 +399,13 @@ export async function startArticleFixture() {
                   }]
                   : history, current: 1, size: 20, total: history.length
               });
-            case '/arte/ai-new/chat/commands/defaults/get':
+            case '/arte/ai/chat/commands/defaults/get':
               return send(envelope({version: 0, settings: {assistant: null, tools: []}}));
-            case '/arte/ai-new/chat/commands/recent':
+            case '/arte/ai/chat/commands/recent':
               return send(envelope([]));
-            case '/arte/ai-new/chat/commands/confirmation/get':
+            case '/arte/ai/chat/commands/confirmation/get':
               return send(envelope(null));
-            case '/arte/ai-new/chat/commands/preflight':
+            case '/arte/ai/chat/commands/preflight':
               state.preflightEffort = body.intent.generation.thinkingEffort;
               return send(envelope({
                 confirmation: 'fixture-ticket',
@@ -422,7 +422,7 @@ export async function startArticleFixture() {
                 materials: null,
                 expiresAt: new Date(Date.now() + 60000).toISOString()
               }));
-            case '/arte/ai-new/chat/commands/send':
+            case '/arte/ai/chat/commands/send':
               state.aiSubmits++;
               state.sentEffort = body.intent.generation.thinkingEffort;
               state.thinkingReceipt = {
@@ -436,25 +436,25 @@ export async function startArticleFixture() {
                 executionId: invocationId
               };
               return send(envelope(state.thinkingReceipt));
-            case '/arte/ai-new/chat/commands/status':
+            case '/arte/ai/chat/commands/status':
               return send(envelope(body.operationKey === state.thinkingReceipt?.operationKey ? state.thinkingReceipt : null));
-            case '/arte/ai-new/budget/getBudget':
+            case '/arte/ai/budget/getBudget':
               return send(envelope({
                 budgetRef: 'budget', currency: 'CNY', limit: '10', held: '0', charged: '0', available: '10', version: 1,
                 accountRef: {type: 'budget-account', resourceId: 'budget', tenantId: scope.tenantId},
                 reconciliationHandling: {status: 'UNASSIGNED', responsible: null}
               }));
-            case '/arte/ai-new/invocation/getInvocationSnapshots':
+            case '/arte/ai/invocation/getInvocationSnapshots':
               return send(envelope(body.invocationIds.map(id => ({
                 invocationId: id, status: status(), result: state.thinkingStage >= 3 ? result : null, missing: false
               }))));
-            case '/arte/ai-new/invocation/getInvocationResult':
+            case '/arte/ai/invocation/getInvocationResult':
               return send(envelope(result));
-            case '/arte/ai-new/tool-chat/getRunStatus':
+            case '/arte/ai/tool-chat/getRunStatus':
               return body.runId === runId ? send(envelope(runStatus())) : send(failure('Run 不可读'), 404);
-            case '/arte/ai-new/tool-chat/getRunBudget':
+            case '/arte/ai/tool-chat/getRunBudget':
               return send(envelope([]));
-            case '/arte/ai-new/tool-chat/replayRunEvents': {
+            case '/arte/ai/tool-chat/replayRunEvents': {
               const current = runStatus();
               return send(envelope(Array.from({length: current.version + 1 - body.afterSequence}, (_, index) => ({
                 runId,
@@ -464,7 +464,7 @@ export async function startArticleFixture() {
                 occurredAt: at,
               }))));
             }
-            case '/arte/ai-new/tool-chat/getRunResult':
+            case '/arte/ai/tool-chat/getRunResult':
               return send(envelope({
                 runId, finalInvocationId: modelIds[1], result: {
                   ...result.result, value: {
@@ -473,7 +473,7 @@ export async function startArticleFixture() {
                   }
                 }
               }));
-            case '/arte/ai-new/invocation/getInvocationThinking':
+            case '/arte/ai/invocation/getInvocationThinking':
               if (state.thinkingDenied) return send(failure('无权读取思考'), 403);
               if (modelIds.includes(body.invocationId)) {
                 const {view, block, available} = runThinking(body.invocationId);
@@ -495,8 +495,8 @@ export async function startArticleFixture() {
                   blocks: [{blockId: 'block', blockIndex: 0, kind: 'TEXT', text: thought}]
                 } : null
               }));
-            case '/arte/ai-new/invocation/watchInvocation':
-            case '/arte/ai-new/invocation/watchInvocationThinking': {
+            case '/arte/ai/invocation/watchInvocation':
+            case '/arte/ai/invocation/watchInvocationThinking': {
               const thinking = path.endsWith('watchInvocationThinking');
               if (modelIds.includes(body.invocationId)) {
                 res.setHeader('Content-Type', 'text/event-stream');
@@ -591,7 +591,7 @@ export async function startArticleFixture() {
               }
               state.automationAdvances++;
               return send(envelope({...automation, revision: 4, state: 'RUNNING', next: null}));
-            case '/arte/ai-new/configuration/discoverChatOptions':
+            case '/arte/ai/configuration/discoverChatOptions':
               return send(envelope({modelOptions: state.thinkingScenario ? [model] : []}));
             default:
               if (path.startsWith('/arte/richText')) state.legacyCalls++;

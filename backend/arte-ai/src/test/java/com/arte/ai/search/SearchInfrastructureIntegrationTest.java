@@ -213,7 +213,7 @@ public class SearchInfrastructureIntegrationTest {
         String password = System.getenv("ARTE_SEARCH_IT_REDIS_PASSWORD");
         if (password != null && !password.isEmpty()) single.setPassword(password);
         var redis = Redisson.create(config);
-        String key = "arte:ai-new:conversation-search:s1-proof:" + UUID.randomUUID();
+        String key = "arte:ai:conversation-search:s1-proof:" + UUID.randomUUID();
         try {
             var bucket = redis.<String>getBucket(key);
             bucket.set("s1-ready", Duration.ofSeconds(30));

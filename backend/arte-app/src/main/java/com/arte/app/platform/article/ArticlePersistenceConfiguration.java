@@ -72,11 +72,11 @@ public class ArticlePersistenceConfiguration {
 
     @Bean
     @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled",
-            "arte.ai-new.enabled", "arte.ai-new-execution.enabled"}, havingValue = "true")
+            "arte.ai.enabled", "arte.ai-execution.enabled"}, havingValue = "true")
     ConnectionFactoryInitializer articleAiSchemaCheck(ConnectionFactory connectionFactory,
-                                                       @Value("${arte.ai-new-action.enabled:false}") boolean actions,
+                                                       @Value("${arte.ai-action.enabled:false}") boolean actions,
                                                        @Value("${arte.article.ai-chat-proposal.enabled:false}") boolean proposals,
-                                                       @Value("${arte.ai-new-chat-command.gate-enabled:false}") boolean chatCommands) {
+                                                       @Value("${arte.ai-chat-command.gate-enabled:false}") boolean chatCommands) {
         var initializer = new ConnectionFactoryInitializer();
         initializer.setConnectionFactory(connectionFactory);
         initializer.setDatabasePopulator(connection -> Flux.just(
@@ -110,8 +110,8 @@ public class ArticlePersistenceConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled", "arte.ai-new.enabled",
-            "arte.ai-new-execution.enabled", "arte.ai-new-action.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled", "arte.ai.enabled",
+            "arte.ai-execution.enabled", "arte.ai-action.enabled"}, havingValue = "true")
     public ConnectionFactoryInitializer articleCanvasAiSchemaCheck(ConnectionFactory connectionFactory, R2dbcArticleCanvasAiHistory canvas,
                                                                      @Value("${arte.article.canvas.ai.enabled:false}") boolean required) {
         var initializer = new ConnectionFactoryInitializer();

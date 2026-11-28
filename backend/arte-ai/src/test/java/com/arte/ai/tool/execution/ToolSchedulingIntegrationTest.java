@@ -503,7 +503,7 @@ public class ToolSchedulingIntegrationTest {
     @Test
     public void fullQueueMapsTo429WithRetryAfterAndUnavailableMapsTo503() throws Exception {
         var handler = new com.arte.ai.web.ConversationExceptionHandler();
-        var request = org.springframework.mock.web.server.MockServerWebExchange.from(org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/ai-new/tool/schedule"));
+        var request = org.springframework.mock.web.server.MockServerWebExchange.from(org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/ai/tool/schedule"));
         var full = handler.handle(new DispatchSchedulingException(DispatchSchedulingException.Reason.QUEUE_FULL), request, Locale.SIMPLIFIED_CHINESE);
         assertEquals(429, full.getStatusCode().value());
         assertEquals("5", full.getHeaders().getFirst("Retry-After"));
@@ -520,10 +520,10 @@ public class ToolSchedulingIntegrationTest {
         for (boolean typo : List.of(false, true))
             try (var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
                 var flags = new HashMap<String, Object>();
-                flags.put("arte.ai-new-execution.enabled", true);
-                flags.put("arte.ai-new-execution.concurrency", 6);
-                flags.put("arte.ai-new-execution.scheduling.enabled", true);
-                if (typo) flags.put("arte.ai-new-execution.scheduling.short-concurency", 2);
+                flags.put("arte.ai-execution.enabled", true);
+                flags.put("arte.ai-execution.concurrency", 6);
+                flags.put("arte.ai-execution.scheduling.enabled", true);
+                if (typo) flags.put("arte.ai-execution.scheduling.short-concurency", 2);
                 context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("test", flags));
                 context.register(BindingConfiguration.class);
                 if (typo) assertThrows(org.springframework.beans.BeansException.class, context::refresh);

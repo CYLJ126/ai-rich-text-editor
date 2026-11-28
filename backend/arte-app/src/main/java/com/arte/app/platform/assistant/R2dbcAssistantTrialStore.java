@@ -60,7 +60,7 @@ import static com.arte.core.enums.ResultCodeEnum.*;
  * @since 2026/11/20 00:37 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-execution.enabled", "ai-new-assistant.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled", "ai-assistant.enabled"}, havingValue = "true")
 public final class R2dbcAssistantTrialStore implements AssistantContextAccess {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

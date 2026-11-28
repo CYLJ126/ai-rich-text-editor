@@ -69,7 +69,7 @@ public class AiRequestObservationTest {
 
     @Test
     public void capturesInitialFactoryAuthorizationSqlQueueConnectionAndTraceAcrossTimerAndAsyncDispatch() throws Exception {
-        var result = mvc.perform(post("/ai-new/probe").header("X-Arte-Measurement-Id", "single-1")).andReturn();
+        var result = mvc.perform(post("/ai/probe").header("X-Arte-Measurement-Id", "single-1")).andReturn();
         String trace = result.getResponse().getHeader("X-Arte-Trace-Id");
         var metric = (RequestObservation) result.getRequest().getAttribute(AiHttpObservationFilter.ATTRIBUTE);
         result.getAsyncResult(5000);
@@ -103,7 +103,7 @@ public class AiRequestObservationTest {
             }
         });
         assertTrue(holding.await(1, TimeUnit.SECONDS));
-        var metric = new RequestObservation("POST", "/ai-new/probe", null);
+        var metric = new RequestObservation("POST", "/ai/probe", null);
         var ran = new CountDownLatch(1);
         try (var ignored = RequestObservation.bind(metric)) {
             scheduler.schedule(ran::countDown);
@@ -127,7 +127,7 @@ public class AiRequestObservationTest {
 
     @Test
     public void countsFailedJdbcExecutionsAndDoesNotRecordParameters() {
-        var metric = new RequestObservation("POST", "/ai-new/probe", "unsafe\nheader");
+        var metric = new RequestObservation("POST", "/ai/probe", "unsafe\nheader");
         try (var ignored = RequestObservation.bind(metric)) {
             assertThrows(org.springframework.dao.DataAccessException.class, () -> new JdbcTemplate(dataSource).queryForObject("SELECT CAST(? AS INTEGER)", Integer.class, "private-secret"));
         }
@@ -155,7 +155,7 @@ public class AiRequestObservationTest {
 
     @Test
     public void cancelledRequestReportsItsInFlightSqlWithoutPretendingItHasCompleted() {
-        var metric = new RequestObservation("POST", "/ai-new/probe", null);
+        var metric = new RequestObservation("POST", "/ai/probe", null);
         assertTrue(metric.sqlStarted());
         var report = metric.finish(504);
         assertEquals(1L, report.get("sqlCount"));
@@ -167,7 +167,7 @@ public class AiRequestObservationTest {
 
     @Test
     public void streamSubscribedAfterControllerReturnKeepsItsRequestTraceAndJdbcCounters() throws Exception {
-        var result = mvc.perform(post("/ai-new/stream")).andReturn();
+        var result = mvc.perform(post("/ai/stream")).andReturn();
         String trace = result.getResponse().getHeader("X-Arte-Trace-Id");
         var metric = (RequestObservation) result.getRequest().getAttribute(AiHttpObservationFilter.ATTRIBUTE);
         result.getAsyncResult(5000);
@@ -208,7 +208,7 @@ public class AiRequestObservationTest {
             jdbc.queryForObject("SELECT 1", Integer.class);
         }
 
-        @PostMapping(value = "/ai-new/probe", produces = MediaType.TEXT_PLAIN_VALUE)
+        @PostMapping(value = "/ai/probe", produces = MediaType.TEXT_PLAIN_VALUE)
         Mono<String> probe() {
             var request = new ExecutionContextRequest("tenant", "workspace", Set.of("read"), Duration.ofSeconds(10), RequestObservation.currentTraceId(), null, null, null);
             return RequestObservation.observe(factory.create(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request).flatMap(context -> Mono.delay(Duration.ofMillis(25))
@@ -218,7 +218,7 @@ public class AiRequestObservationTest {
                     }).subscribeOn(scheduler))));
         }
 
-        @PostMapping(value = "/ai-new/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+        @PostMapping(value = "/ai/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
         Mono<org.springframework.http.ResponseEntity<reactor.core.publisher.Flux<org.springframework.http.codec.ServerSentEvent<String>>>> stream() {
             var request = new ExecutionContextRequest("tenant", "workspace", Set.of("read"), Duration.ofSeconds(10), RequestObservation.currentTraceId(), null, null, null);
             return RequestObservation.observe(factory.create(org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(), request).map(context -> {

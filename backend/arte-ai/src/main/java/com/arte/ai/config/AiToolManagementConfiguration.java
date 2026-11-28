@@ -23,7 +23,7 @@ import reactor.core.scheduler.Scheduler;
  * @since 2026/10/18 12:52 ✾
  */
 @AutoConfiguration(after = AiToolConfiguration.class)
-@ConditionalOnProperty(prefix = "arte", name = {"ai-new.enabled", "ai-new-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
 public class AiToolManagementConfiguration {
 
     /**

@@ -29,7 +29,7 @@ public class ToolManagementAssemblyTest {
 
     @Test
     public void bothSwitchesAreRequiredWithoutDependenciesOrStartupSideEffects() {
-        for (var flags : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai-new.enabled", true), Map.<String, Object>of("arte.ai-new-tool.enabled", true))) {
+        for (var flags : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai.enabled", true), Map.<String, Object>of("arte.ai-tool.enabled", true))) {
             try (var c = new AnnotationConfigApplicationContext()) {
                 c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", flags));
                 c.register(AiToolController.class, AiToolManagementConfiguration.class);
@@ -73,7 +73,7 @@ public class ToolManagementAssemblyTest {
 
     private AnnotationConfigApplicationContext context() {
         var c = new AnnotationConfigApplicationContext();
-        c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("arte.ai-new.enabled", true, "arte.ai-new-tool.enabled", true)));
+        c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("arte.ai.enabled", true, "arte.ai-tool.enabled", true)));
         c.registerBean(ToolManagementService.class, () -> new ToolManagementService(null, null, null, null, null, null, null, null));
         return c;
     }

@@ -58,9 +58,9 @@ class AIRichTextEditorApplicationTest {
                         R2dbcThinkingSnapshotStore.class, R2dbcProviderContinuationStore.class)
                 .withPropertyValues("spring.r2dbc.url=r2dbc:mysql://127.0.0.1:1/single_app_source",
                         "spring.r2dbc.username=pool-test", "spring.r2dbc.pool.initial-size=0",
-                        "arte.ai-new.enabled=true", "arte.ai-new.release-ref=fixture",
-                        "arte.ai-new-execution.enabled=true", "arte.ai-new-execution.worker-enabled=false",
-                        "arte.ai-new-continuation.active-key-id=fixture", "arte.ai-new-continuation.keys.fixture=AAAAAAAAAAAAAAAAAAAAAA==")
+                        "arte.ai.enabled=true", "arte.ai.release-ref=fixture",
+                        "arte.ai-execution.enabled=true", "arte.ai-execution.worker-enabled=false",
+                        "arte.ai-continuation.active-key-id=fixture", "arte.ai-continuation.keys.fixture=AAAAAAAAAAAAAAAAAAAAAA==")
                 .withBean("aiClock", Clock.class, Clock::systemUTC)
                 .withBean(ExecutionRecordCodec.class, JacksonExecutionRecordCodec::new)
                 .withBean(LocalDispatchNotifier.class, LocalDispatchNotifier::new)
@@ -76,7 +76,7 @@ class AIRichTextEditorApplicationTest {
             runner = withMock(runner, dependency);
         }
         for (boolean continuation : List.of(false, true)) {
-            runner.withPropertyValues("arte.ai-new-continuation.enabled=" + continuation).run(context -> {
+            runner.withPropertyValues("arte.ai-continuation.enabled=" + continuation).run(context -> {
                 if (context.getStartupFailure() != null)
                     throw new AssertionError("AI dispatcher context failed to start", context.getStartupFailure());
                 assertTrue(context.getBeansOfType(DataSource.class).isEmpty());

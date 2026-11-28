@@ -9535,7 +9535,7 @@ class R2dbcMySqlIT {
         var nativeGates = new StaticListableBeanFactory(new LinkedHashMap<>(Map.of("acl", acl, "entitlement", entitlements,
                 "publication", org.mockito.Mockito.mock(R2dbcModelPublicationCommands.class),
                 "credential", org.mockito.Mockito.mock(ModelPublicationCredentialResolver.class))));
-        var execution = new org.springframework.mock.env.MockEnvironment().withProperty("arte.ai-new-execution.enabled", "true");
+        var execution = new org.springframework.mock.env.MockEnvironment().withProperty("arte.ai-execution.enabled", "true");
         var nativePublication = new ModelPublicationStartupSafety(db, configured, nativeGates.getBeanProvider(ModelPublicationRuntime.class),
                 nativeGates.getBeanProvider(ModelAclAccess.class), nativeGates.getBeanProvider(AiResourceEntitlementService.class),
                 nativeGates.getBeanProvider(ConnectionCredentialResolver.class), nativeGates.getBeanProvider(R2dbcModelPublicationCommands.class),

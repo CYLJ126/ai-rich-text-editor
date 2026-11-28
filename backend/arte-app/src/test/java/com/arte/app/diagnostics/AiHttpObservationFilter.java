@@ -37,7 +37,7 @@ public final class AiHttpObservationFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !request.getRequestURI().substring(request.getContextPath().length()).startsWith("/ai-new/");
+        return !request.getRequestURI().substring(request.getContextPath().length()).startsWith("/ai/");
     }
 
     @Override

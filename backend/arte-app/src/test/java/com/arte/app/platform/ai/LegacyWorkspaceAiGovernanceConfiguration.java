@@ -26,7 +26,7 @@ import java.time.Clock;
  * @since 2026/11/21 22:09 ✾
  */
 @TestConfiguration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.ai-new", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public class LegacyWorkspaceAiGovernanceConfiguration {
 
     @Bean("aiModelEgressPolicy")
