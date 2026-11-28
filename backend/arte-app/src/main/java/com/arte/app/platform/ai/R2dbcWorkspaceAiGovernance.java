@@ -6,21 +6,11 @@ import com.arte.ainew.pojo.budget.BudgetCommands.Account;
 import com.arte.ainew.pojo.control.ControlConfiguration.Budget;
 import com.arte.ainew.pojo.model.ModelSelection;
 import com.arte.ainew.spi.persistence.ExecutionRecordCodec;
-import com.arte.app.platform.ai.AiControlData.BudgetPreset;
-import com.arte.app.platform.ai.AiControlData.BudgetRateOptions;
-import com.arte.app.platform.ai.AiControlData.BudgetRules;
-import com.arte.app.platform.ai.AiControlData.BudgetRulesView;
-import com.arte.app.platform.ai.AiControlData.Catalog;
-import com.arte.app.platform.ai.AiControlData.Model;
-import com.arte.app.platform.ai.AiControlData.ModelOptions;
-import com.arte.app.platform.ai.AiControlData.PolicyConnectionOptions;
-import com.arte.app.platform.ai.AiControlData.Preset;
-import com.arte.app.platform.ai.AiControlData.WorkspaceConfiguration;
-import com.arte.app.platform.ai.AiControlData.WorkspaceView;
+import com.arte.app.platform.ai.AiControlData.*;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
-import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.service.platform.PlatformUtcTimes;
@@ -39,13 +29,7 @@ import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceDescriptor;
 import com.arte.core.pojo.access.ResourceOwnership;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.ExecutionOwner;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.pojo.workspace.Workspace;
 import com.arte.core.spi.platform.PlatformIdGenerator;
@@ -72,10 +56,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import static com.arte.core.constant.platform.PlatformActions.MODEL_READ;
-import static com.arte.core.constant.platform.PlatformActions.TENANT_POLICY_WRITE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
+import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**
  * 使用 R2DBC 管理并核验租户、工作区的 AI 治理配置。
@@ -208,7 +189,9 @@ public final class R2dbcWorkspaceAiGovernance {
                     var configuration = new WorkspaceConfiguration(scope, enabled, proposed.models(), old.templateVersion(), Math.incrementExact(old.version()));
                     return R2dbcModelDispatchControl.currentCatalog(database, json).flatMap(current ->
                             modelCandidates(snapshot, configuration).flatMap(candidates -> {
-                                var available = candidates.stream().map(model -> new ModelSelection(model.resourceId(), model.binding())).collect(Collectors.toSet());
+                                var available = candidates.stream()
+                                        .filter(model -> !model.versionDisabled() || old.models().contains(new ModelSelection(model.resourceId(), model.binding())))
+                                        .map(model -> new ModelSelection(model.resourceId(), model.binding())).collect(Collectors.toSet());
                                 if (!available.containsAll(configuration.models())) return Mono.error(error(PlatformErrorCodeEnum.ACCESS_DENIED));
                                 var persist = writeOne(scopeSql(scope, """
                                         UPDATE arte_ai_workspace_configuration SET payload = :payload, version = :version
@@ -297,6 +280,7 @@ public final class R2dbcWorkspaceAiGovernance {
                         .flatMap(allowed -> operations.lockedPublicationVersion(release).map(version ->
                                 WorkspaceAiGovernanceService.modelCandidate(model, release, ModelPublicationRuntimeAdapter.requireVersion(release, version),
                                         snapshot.tenant().policy().rules(), snapshot.policy().rules(), selections)))), 1)
+                .filter(model -> !model.versionDisabled() || model.enabled())
                 .sort(Comparator.comparing(Model::resourceId).thenComparing(model -> model.binding().version())).collectList().map(List::copyOf);
     }
 

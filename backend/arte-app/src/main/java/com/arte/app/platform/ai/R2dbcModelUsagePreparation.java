@@ -130,7 +130,7 @@ public final class R2dbcModelUsagePreparation {
                     String selection = WorkspaceAiGovernanceService.selectionBlocker(state.configuration(), ref.resourceId(), binding);
                     String rule = catalog.isEmpty() ? "CATALOG_NOT_INITIALIZED"
                             : budgetRuleBlocker(approvedRule(state.rules(), rate, catalog.orElseThrow()));
-                    boolean canConfigure = read && canManage(snapshot) && state.rules() != null && !"MODEL_DISABLED".equals(facts.blocker());
+                    boolean canConfigure = read && canManage(snapshot) && state.rules() != null && model.versionEnabled(binding);
                     if (facts.blocker() != null) return Mono.just(checkView(snapshot, ref, binding, true, spaceUse, modelUse, canConfigure,
                             facts.blocker(), null, null, selection, rule, null, null));
                     return currentConditions(snapshot, publication, facts, state, catalog.orElseThrow(), canConfigure, spaceUse, modelUse, selection, rule);
@@ -301,6 +301,8 @@ public final class R2dbcModelUsagePreparation {
 
     private Mono<PublicationFacts> publicationFacts(ModelResource model, ModelPublications.Release release, AiControlData.Catalog catalog) {
         if (model.state() != ModelResource.State.PUBLISHED) return Mono.just(new PublicationFacts(null, null, "MODEL_DISABLED"));
+        if (!model.versionEnabled(release.binding()))
+            return Mono.just(new PublicationFacts(null, null, "MODEL_VERSION_DISABLED"));
         var kind = model.ownership().workspaceId() == null ? ModelDrafts.CredentialKind.TENANT : ModelDrafts.CredentialKind.PERSONAL;
         return models.currentCredential(release.scope(), release.resource()).filter(credential ->
                         !credential.revoked() && credential.version() == release.credentialVersion()

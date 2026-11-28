@@ -39,6 +39,7 @@ export interface AiModel {
   kind: 'PERSONAL' | 'TENANT';
   enabled: boolean;
   binding: DefinitionRef;
+  versionDisabled?: boolean;
   name: string;
   connection: DefinitionRef;
   rate: DefinitionRef;

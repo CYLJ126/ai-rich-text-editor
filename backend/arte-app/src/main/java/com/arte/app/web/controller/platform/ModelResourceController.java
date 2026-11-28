@@ -12,18 +12,20 @@ import com.arte.app.web.platform.ModelResourcePayload.*;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.PlatformHttpViews;
 import com.arte.core.enums.ResultCodeEnum;
+import com.arte.core.enums.platform.PlatformErrorCodeEnum;
+import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.PageQuery;
 import com.arte.core.pojo.platform.PageResult;
-import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -107,9 +109,11 @@ public class ModelResourceController {
     public Mono<ResultContext<PageResult<Version>>> listModelResourceVersions(Authentication auth, @Valid @RequestBody VersionsRequest request, Locale locale) {
         var ref = ModelResourcePayload.ref(request.scope(), request.resourceId());
         var page = new PageQuery(request.current(), request.size());
-        var result = queries == null ? executor.call(auth, actor -> models.versions(actor, request.scope(), ref, page))
-                : queries.managedVersions(auth, request.scope(), ref, page);
-        return result.map(value -> ResultContext.success(PlatformHttpViews.page(value, Version::from), ResultCodeEnum.SUCCESS, locale));
+        var result = queries == null
+                ? executor.call(auth, actor -> models.versions(actor, request.scope(), ref, page).map(Version::from))
+                : queries.managedVersions(auth, request.scope(), ref, page).map(value ->
+                value.map(version -> Version.from(version.version(), version.enabled())));
+        return result.map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 
     /**
@@ -133,6 +137,17 @@ public class ModelResourceController {
         ModelResourceCommands.Disable command = new ModelResourceCommands.Disable(meta(key, http), request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()), request.expectedVersion());
         var result = queries == null ? executor.call(auth, actor -> models.disable(actor, command)) : queries.disableModel(auth, command);
         return result.map(value -> ResultContext.success(PlatformHttpViews.receipt(value, Resource::from), ResultCodeEnum.SUCCESS, locale));
+    }
+
+    @PostMapping("/setModelResourceVersionEnabled")
+    public Mono<ResultContext<CommandReceipt<Resource>>> setModelResourceVersionEnabled(Authentication auth,
+                                                                                        @Valid @RequestBody VersionStateRequest request, @RequestHeader("Idempotency-Key") String key, ServerWebExchange http, Locale locale) {
+        var meta = meta(key, http);
+        if (queries == null)
+            return Mono.error(new PlatformException(PlatformErrorCodeEnum.CAPABILITY_NOT_ENABLED, meta.traceId()));
+        return queries.setVersionEnabled(auth, meta, request.scope(), ModelResourcePayload.ref(request.scope(), request.resourceId()),
+                        request.binding(), request.expectedVersion(), request.enabled())
+                .map(value -> ResultContext.success(PlatformHttpViews.receipt(value, Resource::from), ResultCodeEnum.SUCCESS, locale));
     }
 
     /**

@@ -69,6 +69,7 @@ export default function WorkspaceAiGovernanceEditor({
   const writing = useRef(false);
   const reader = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(false);
+  const loadedRevision = useRef(refreshRevision);
   const unsafe = blocked || uncertain || saving || dirty;
   useConfigurationDraft({
     group: 'workspace-ai', label: dirtyKind === 'rules' ? '空间预算规则' : '空间 AI 配置', order: 20,
@@ -210,6 +211,14 @@ export default function WorkspaceAiGovernanceEditor({
     };
   }, [scope, context.userId]);
 
+  useEffect(() => {
+    if (refreshRevision === loadedRevision.current || saving || uncertain || blocked) return;
+    loadedRevision.current = refreshRevision;
+    void load(undefined, true).catch(() => {
+      if (live.current) setError('空间配置有更新，暂时无法读取最新版本状态。请重新读取。');
+    });
+  }, [refreshRevision, saving, uncertain, blocked]);
+
   async function run(kind: Operation['kind'], request: unknown) {
     if (!live.current || writing.current || blocked) return false;
     const operation = pending.current ?? {kind, request, key: crypto.randomUUID()};
@@ -293,6 +302,7 @@ export default function WorkspaceAiGovernanceEditor({
   const savedRules = ruleView?.configuration?.rules;
   const rateByKey = new Map(rates.map(rate => [refKey(rate.rate), rate]));
   const modelRows = models.map((selection, index) => ({selection, model: readModel(selection), index}));
+  const modelLabel = (model: AiModel) => `${model.name} · ${model.kind === 'PERSONAL' ? '个人' : '租户'} · ${model.binding.version}`;
   const modelChanges = [...savedSelections.filter(item => !models.some(next => next.resourceId === item.resourceId
     && refKey(next.binding) === refKey(item.binding))).map(item => ({item, action: '移除'})),
     ...models.filter(item => !savedSelections.some(previous => previous.resourceId === item.resourceId
@@ -305,8 +315,8 @@ export default function WorkspaceAiGovernanceEditor({
     return Number(rule.limit.amount) > 0 ? '已有正额度规则' : '规则额度为零';
   };
   const focusedKey = focusedModel ? refKey(focusedModel.binding) : '';
-  const availableFocus = focusedModel && view?.models.some(item =>
-    item.resourceId === focusedModel.resourceId && refKey(item.binding) === focusedKey);
+  const currentFocus = focusedModel ? readModel(focusedModel) : undefined;
+  const availableFocus = currentFocus && !currentFocus.versionDisabled;
   const savedFocus = focusedModel && view?.configuration?.models.some(item =>
     item.resourceId === focusedModel.resourceId && refKey(item.binding) === focusedKey);
   const draftFocus = focusedModel && models.some(item =>
@@ -321,6 +331,7 @@ export default function WorkspaceAiGovernanceEditor({
     {focusedModel && <Flex vertical gap={8} aria-label="定位模型版本">
       <Typography.Text strong>{focusedModel.name} · 版本 {focusedModel.binding.version}</Typography.Text>
       {!view ? <Typography.Text type="secondary">等待读取执行空间配置。</Typography.Text>
+        : currentFocus?.versionDisabled ? <Alert type="warning" title="此模型版本已停用，无法发起新调用。"/>
         : !availableFocus ? <Alert type="warning" title="该精确版本已不在此空间的可配置目录中。"/>
           : <>
             <Typography.Text>{view.configuration
@@ -341,7 +352,6 @@ export default function WorkspaceAiGovernanceEditor({
       <Alert type="info" title="当前无法定位此版本的预算规则。请核对空间治理权限、首次准备状态及费率。"/>}
     {dirty && <Typography.Text>请先保存当前修改，或重新读取放弃修改后，再编辑另一项。</Typography.Text>}
     {saved && <Alert type="success" title={saved}/>}
-    {refreshRevision > 0 && <Typography.Text>空间配置有更新，请按需重新读取；当前草稿保持不变。</Typography.Text>}
     {error && <Alert type="warning" title={error}/>}
     {blocked && <Alert type="warning" title="原操作记录暂不可用，请恢复浏览器存储后确认。"/>}
     {uncertain && <Button loading={saving} disabled={blocked}
@@ -369,21 +379,28 @@ export default function WorkspaceAiGovernanceEditor({
       </Card>
       <Card size="small" title="启用模型">
         <Flex vertical gap={12}>
+          {modelRows.some(row => row.model?.versionDisabled) && <Alert type="warning" showIcon
+                                                                       title="已停用的模型版本无法发起新调用。请移除或选择其他版本。"/>}
           <Form layout="vertical">
             <Form.Item label="空间可用模型">
               <Select aria-label="空间可用模型" mode="multiple" disabled={!canEditModels}
                       value={models.filter(readModel).map(model => refKey(model.binding))}
-                      options={view.models.map(model => ({
+                      options={view.models.filter(model => !model.versionDisabled).map(model => ({
                         value: refKey(model.binding),
-                        label: `${model.name} · ${model.kind === 'PERSONAL' ? '个人' : '租户'} · ${model.binding.version}`
+                        label: modelLabel(model)
                       }))}
+                      labelRender={({value, label}) => {
+                        const model = visibleModels.get(String(value));
+                        return model?.versionDisabled ? `${modelLabel(model)} · 已停用` : label;
+                      }}
                       onChange={keys => {
                         const selected = new Map<string, ModelSelection>(
                           models.filter(item => !readModel(item)).map(item => [item.resourceId, item])
                         );
                         for (const key of keys) {
                           const model = visibleModels.get(key);
-                          if (model) selected.set(model.resourceId, {
+                          if (!model || (model.versionDisabled && !models.some(item => refKey(item.binding) === key))) continue;
+                          selected.set(model.resourceId, {
                             resourceId: model.resourceId,
                             binding: model.binding
                           });
@@ -397,7 +414,10 @@ export default function WorkspaceAiGovernanceEditor({
                  rowKey={row => row.model ? refKey(row.model.binding) : `unreadable-${row.index}`}
                  dataSource={modelRows} locale={{emptyText: '尚未选择模型版本。'}} columns={[
             {title: '模型', key: 'name', render: (_, row) => row.model?.name ?? '当前不可读的已配置模型'},
-            {title: '固定版本', key: 'version', render: (_, row) => row.model?.binding.version ?? '未核验'},
+            {
+              title: '固定版本', key: 'version', render: (_, row) => row.model
+                ? `${row.model.binding.version}${row.model.versionDisabled ? ' · 已停用' : ''}` : '未核验'
+            },
             {
               title: '精确费率', key: 'rate', render: (_, row) => row.model
                 ? `${row.model.rate.id}@${row.model.rate.version}` : '未核验'
@@ -425,7 +445,7 @@ export default function WorkspaceAiGovernanceEditor({
             },
             {
               title: '操作', key: 'actions', render: (_, row) => {
-                if (!row.model) return <Button disabled={!canEditModels} onClick={() => {
+                if (!row.model || row.model.versionDisabled) return <Button disabled={!canEditModels} onClick={() => {
                   setModels(models.filter(item => item !== row.selection));
                   setDirtyKind('models');
                 }}>从草稿移除</Button>;

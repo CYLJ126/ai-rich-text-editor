@@ -150,10 +150,11 @@ export default function BusinessChatPanel({
   const [toolSettingsOpen, setToolSettingsOpen] = useState(false);
   const showToolSettings = () => toolSettingsContainer ? onOpenToolSettings() : setToolSettingsOpen(true);
   const [confirmation, confirmationContext] = Modal.useModal();
+  const configurationUnavailable = presentation?.configurationUnavailableMessage;
   const readingConfig = config ?? {...DEFAULT_CHAT_CONFIG, ...context.scope, temperature: null, topP: null};
   const option = options.find(item => config && matchesModel(config, item));
   const chat = useChatSession(readingConfig, conversation, onUpdated, option?.limits.maxInputBytes, onConfigurationRejected, context,
-    !!config && writable && (publicSend || !assistantUnavailable), writable, onTitleUpdated, undefined, !publicSend);
+    !!config && !configurationUnavailable && writable && (publicSend || !assistantUnavailable), writable, onTitleUpdated, undefined, !publicSend);
   const draftState = useChatComposerDraft(context, conversationId, workArea, presentation?.initialMaterials ?? []);
   const draft = publicSend ? draftState.draft.text : chat.draft;
   const changeDraft = publicSend ? (text: string) => draftState.patch({text}) : chat.setDraft;
@@ -165,14 +166,14 @@ export default function BusinessChatPanel({
   const thinkingValue = thinkingChoice?.model === thinkingModel ? thinkingChoice.value : thinkingCapability?.defaultValue;
   const thinkingEffort = thinkingValue === 'off' ? undefined : thinkingValue;
   const command = useChatCommands(context, conversationId, workArea, publicSend, draftState.draft.revision,
-    JSON.stringify([config, dirty, writable, conversation.state, !!location, thinkingCapability, thinkingValue]), (receipt, revision, observeImmediately) => {
+    JSON.stringify([config, dirty, writable, conversation.state, !!location, thinkingCapability, thinkingValue, configurationUnavailable]), (receipt, revision, observeImmediately) => {
       if (revision) draftState.syncAccepted(revision);
       if (receipt.kind === 'INVOCATION') chat.observePublicInvocation(receipt.executionId, observeImmediately);
       else {
         if (observeImmediately) setAcceptedRun(receipt.executionId);
         chat.refreshAfterExternalExecution();
       }
-    }, chat.refreshAfterExternalExecution);
+    }, chat.refreshAfterExternalExecution, presentation?.onConfigurationUnavailable);
   const directory = useChatSelectionDirectory(context, publicSend);
   const [settingsNotice, setSettingsNotice] = useState('');
   const originalPublicSend = !!command.pending || command.unregistered;
@@ -234,6 +235,7 @@ export default function BusinessChatPanel({
   const incompatibleMaterials = publicSend && effectiveTools.length > 0 && (currentChoices.materials.length > 0 || !!currentChoices.rewriteSource);
 
   function sendMessage() {
+    if (configurationUnavailable) return;
     if (publicSend) {
       if (!config || !chat.executionState || thinkingProblem || !draftState.persist()) return;
       void command.start({
@@ -448,10 +450,10 @@ export default function BusinessChatPanel({
   const publicBlocked = command.available && (originalPublicSend || command.busy || command.storageError);
   const draftBlocked = publicSend && (!command.ready || draftState.storageError || incompatibleMaterials || incompleteSelection || !!thinkingProblem);
   const blocked = (!publicSend && assistantUnavailable) || executionBusy || historyUnavailable || publicBlocked || draftBlocked ||
-    toolChoiceInvalid || toolModelUnsupported || !config || !writable || dirty || conversation.state !== 'ACTIVE' ||
+    toolChoiceInvalid || toolModelUnsupported || !config || !!configurationUnavailable || !writable || dirty || conversation.state !== 'ACTIVE' ||
     chat.budgetLoading || !!chat.budgetError || !available;
   const regenerationBlocked = publicBlocked || (!publicSend && assistantUnavailable) || executionBusy ||
-    historyUnavailable || !writable || dirty || conversation.state !== 'ACTIVE';
+    historyUnavailable || !!configurationUnavailable || !writable || dirty || conversation.state !== 'ACTIVE';
   const tooLarge = !!option && new TextEncoder().encode(draft.trim()).length > option.limits.maxInputBytes;
 
   useEffect(() => {
@@ -588,6 +590,7 @@ export default function BusinessChatPanel({
   const hasPendingFees = pendingFees.budgetRef === config?.budgetRef && pendingFees.count > 0;
   const reason = !writable ? '此空间当前只读，不能创建新调用。' : chat.recoveryBlocked ? t('recovery.damaged')
     : originalPublicSend ? '原消息待确认。'
+      : configurationUnavailable ? configurationUnavailable
       : draftState.storageError && publicSend ? '草稿保存失败，请检查浏览器存储。'
         : incompleteSelection ? '请选择本轮指定的助手或工具。'
           : publicSend && !command.ready ? '正在核对会话配置与原发送。'

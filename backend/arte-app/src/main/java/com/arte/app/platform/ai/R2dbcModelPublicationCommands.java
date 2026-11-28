@@ -235,7 +235,7 @@ public final class R2dbcModelPublicationCommands {
                 credential.kind(), command.catalogRevision(), draft.version(), credential.version(), secret, command.validationId(),
                 draft.settings().maxOutputTokens(), identity.actorSubjectId(), now);
         var updated = new ModelResource(ref, old.ownership(), draft.name(), old.createdBy(), ModelResource.State.PUBLISHED, binding.id(),
-                modelVersion, old.createdAt(), old.managementScope());
+                modelVersion, old.createdAt(), old.managementScope(), old.disabledVersions(), modelVersion);
         String operation = ids.nextId();
         return verifyDirectory(scope, publication, catalog).then(models.checkReleaseSharing(locked, release))
                 .then(Mono.defer(() -> writeVersion(version, release)))

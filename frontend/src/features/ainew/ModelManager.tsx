@@ -13,6 +13,7 @@ import {
   Select,
   Spin,
   Steps,
+  Switch,
   Tag,
   Typography
 } from 'antd';
@@ -68,7 +69,8 @@ const commandName = {
   revoke: '撤销凭据',
   validate: '连接验证',
   publish: '发布版本',
-  disable: '停用模型'
+  disable: '停用模型',
+  versionState: '变更模型版本状态'
 };
 
 /**
@@ -664,12 +666,35 @@ function ModelManager({
                   size="small" title="发布版本与依赖状态">
               <Flex vertical gap={8}>
                 {!detail.versions.length && <Typography.Text type="secondary">尚无发布版本。</Typography.Text>}
-                {detail.versions.map(item =>
-                  <Button key={refKey(item.binding)} disabled={!canMove}
-                          aria-pressed={!!version && refKey(item.binding) === refKey(version.binding)}
-                          onClick={() => void vm.selectVersion(item)}>
-                    {item.remoteOperation} ·查看版本 {item.binding.version}
-                  </Button>)}
+                {detail.versions.map(item => {
+                  const enabled = detail.model.state === 'PUBLISHED' && item.enabled !== false;
+                  const canToggle = canMove && !disabled && detail.model.state === 'PUBLISHED'
+                    && item.source === 'RESOURCE' && item.enabled !== undefined && detail.actions.has('model:disable');
+                  const setEnabled = (next: boolean) => submit('versionState', {
+                    ...located, binding: item.binding, expectedVersion: detail.model.version, enabled: next
+                  });
+                  return <Flex key={refKey(item.binding)} align="center" justify="space-between" gap={12} wrap>
+                    <Button disabled={!canMove}
+                            aria-pressed={!!version && refKey(item.binding) === refKey(version.binding)}
+                            onClick={() => void vm.selectVersion(item)}>
+                      {item.remoteOperation} · 查看版本 {item.binding.version}
+                    </Button>
+                    <Flex align="center" gap={8}>
+                      <Tag color={enabled ? 'green' : 'default'}>{enabled ? '已启用' : '已停用'}</Tag>
+                      {item.source === 'RESOURCE' && item.enabled !== undefined &&
+                        <Popconfirm title={`停用 ${item.remoteOperation} ${item.binding.version}？`}
+                                    description="所有使用该版本的空间将无法发起新调用。已经派发的调用可继续，历史记录仍可查看。"
+                                    disabled={!canToggle || !enabled} okText="确认停用" cancelText="取消"
+                                    onConfirm={() => setEnabled(false)}>
+                          <Switch size="small" checked={enabled} disabled={!canToggle}
+                                  aria-label={`启用 ${item.remoteOperation} ${item.binding.version}`}
+                                  onChange={() => {
+                                    if (!enabled && canToggle) void setEnabled(true);
+                                  }}/>
+                        </Popconfirm>}
+                    </Flex>
+                  </Flex>;
+                })}
 
                 {detail.totalVersions > 10 && <Flex gap={8} wrap>
                   <Button disabled={!canMove || detail.versionPage <= 1}
@@ -678,7 +703,8 @@ function ModelManager({
                           onClick={() => void vm.open(detail.model.resourceId, detail.versionPage + 1)}>下一页版本</Button>
                 </Flex>}
 
-                {version && onConfigureWorkspace && <Button disabled={!canMove || useInChatDisabled}
+                {version && onConfigureWorkspace &&
+                  <Button disabled={!canMove || useInChatDisabled || version.enabled === false}
                                                             onClick={() => onConfigureWorkspace({
                                                               resourceId: version.resourceId,
                                                               binding: version.binding

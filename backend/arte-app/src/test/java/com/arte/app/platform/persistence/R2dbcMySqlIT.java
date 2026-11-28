@@ -7353,6 +7353,8 @@ class R2dbcMySqlIT {
                 com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
         var read = new ResourceGrant(RUN + "-model-read", ref, grant.target(), PlatformActions.MODEL_READ,
                 GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
+        var stopVersion = new ResourceGrant(RUN + "-model-stop-version", ref, grant.target(), PlatformActions.MODEL_DISABLE,
+                GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
         var tenantRef = new ResourceRef(scope.tenantId(), ref.type(), RUN + "-tenant-model");
         var tenantOwnership = new ResourceOwnership(ResourceOwnershipTypeEnum.TENANT, scope.tenantId(), null);
         var tenantResource = new ModelResource(tenantRef, tenantOwnership, "Tenant fixture", subject, ModelResource.State.PUBLISHED,
@@ -7365,6 +7367,7 @@ class R2dbcMySqlIT {
                 com.arte.core.constant.platform.PlatformActions.MODEL_USE, GrantStateEnum.ACTIVE, null, GrantSourceEnum.CREATION, RUN, subject, at, 0);
         var managedQueries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, Clock.systemUTC(),
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
+        var governance = workspaceAiGovernance(json, Clock.systemUTC(), identities, managedQueries);
         var aclBeans = new StaticListableBeanFactory(Map.of("modelAclOperations", managedQueries));
         var http = new com.arte.app.web.controller.platform.ResourceAccessController(null, null, null, null, null,
                 aclBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), null);
@@ -7496,6 +7499,45 @@ class R2dbcMySqlIT {
                             assertEquals(1L, result.total());
                             assertTrue(result.records().isEmpty());
                         }))
+                        .then(db.sql("""
+                                        INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)
+                                        VALUES (:id, :key, :source, :payload, 0)
+                                        """).bind("id", stopVersion.id()).bind("key", resourceKey).bind("source", PlatformJson.resourceGrantSourceKey(stopVersion))
+                                .bind("payload", json.write(stopVersion)).then())
+                        .then(managedQueries.setVersionEnabled(authentication, new CommandMeta(RUN + "-toggle-off", RUN),
+                                scope, ref, binding.definition(), 1, false).doOnNext(result -> {
+                            assertEquals(ModelResource.State.PUBLISHED, result.value().state());
+                            assertEquals(1, result.value().latestPublicationVersion());
+                        }))
+                        .then(managedQueries.setVersionEnabled(authentication, new CommandMeta(RUN + "-toggle-off", RUN),
+                                scope, ref, binding.definition(), 1, false).doOnNext(result -> assertEquals(CommandDeliveryEnum.REPLAYED, result.delivery())))
+                        .then(modelHttp.listModelResourceVersions(authentication, versionsRequest, locale).doOnNext(result ->
+                                assertFalse(result.getData().records().getFirst().enabled())))
+                        .then(assertModelDispatchDenied(check))
+                        .then(governance.configuration(authentication, scope).flatMap(stopped -> {
+                            var selection = new ModelSelection(ref.resourceId(), binding.definition());
+                            assertEquals(List.of(selection), stopped.configuration().models());
+                            assertTrue(stopped.models().getFirst().versionDisabled());
+                            var unselected = new AiControlData.WorkspaceConfiguration(scope, true, List.of(), 1, 0);
+                            var changeSelection = """
+                                    UPDATE arte_ai_workspace_configuration SET payload = :payload
+                                    WHERE tenant_id = :tenant AND workspace_id = :workspace
+                                    """;
+                            return scopeSql(scope, changeSelection).bind("payload", json.write(unselected)).then()
+                                    .then(governance.modelOptions(authentication, scope, null)
+                                            .doOnNext(options -> assertTrue(options.items().isEmpty())))
+                                    .then(governance.updateConfiguration(authentication, new CommandMeta(RUN + "-add-stopped-model", RUN),
+                                                    scope, stopped.workspaceVersion(), 0, true, List.of(selection))
+                                            .doOnNext(unexpected -> fail("A stopped version cannot be added to a workspace"))
+                                            .onErrorResume(PlatformException.class, failure -> {
+                                                assertEquals(PlatformErrorCodeEnum.ACCESS_DENIED, failure.getCode());
+                                                return Mono.empty();
+                                            }))
+                                    .then(scopeSql(scope, changeSelection).bind("payload", json.write(stopped.configuration())).then());
+                        }))
+                        .then(managedQueries.setVersionEnabled(authentication, new CommandMeta(RUN + "-toggle-on", RUN),
+                                scope, ref, binding.definition(), 2, true).doOnNext(result -> assertTrue(result.value().versionEnabled(binding.definition()))))
+                        .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", stopVersion.id()).then())
                         .then(db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", read.id()).then())
                         .then(db.sql("""
                                 INSERT INTO arte_platform_resource_grant (id, resource_key, source_identity_digest, payload, version)

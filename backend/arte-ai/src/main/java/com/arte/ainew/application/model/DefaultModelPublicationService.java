@@ -238,7 +238,7 @@ public final class DefaultModelPublicationService implements ModelPublicationSer
                     check(models.insertVersion(value));
                     check(releases.insert(release));
                     check(models.replace(new ModelResource(resource, old.ownership(), draft.name(), old.createdBy(), ModelResource.State.PUBLISHED,
-                            bindingRef.id(), nextVersion, old.createdAt(), old.managementScope()), old.version()));
+                            bindingRef.id(), nextVersion, old.createdAt(), old.managementScope(), old.disabledVersions(), nextVersion), old.version()));
                     // 在提交前校验实际目录容量和精确引用冲突，不提交无法装配的版本。
                     mergeDefinitions(new ControlConfiguration(false, reviewed.releaseRef(), null, List.of(), List.of(), List.of(), List.of(),
                             reviewed.rates().stream().map(item -> new ControlConfiguration.Rate(item.definition(), item.inputPerMillion(), item.outputPerMillion(), item.toolPerCall())).toList(), List.of()), releases.list(scope, true).stream()

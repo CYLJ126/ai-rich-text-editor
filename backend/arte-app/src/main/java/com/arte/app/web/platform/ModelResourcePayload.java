@@ -58,6 +58,11 @@ public final class ModelResourcePayload {
                                  @NotNull @Min(0) Long expectedVersion) implements StrictPlatformRequest {
     }
 
+    public record VersionStateRequest(@NotNull Scope scope, @NotBlank @Size(max = 256) String resourceId,
+                                      @NotNull DefinitionRef binding, @NotNull @Min(0) Long expectedVersion,
+                                      @NotNull Boolean enabled) implements StrictPlatformRequest {
+    }
+
     public record ScopeRequest(@NotNull Scope scope) implements StrictPlatformRequest {
     }
 
@@ -94,14 +99,18 @@ public final class ModelResourcePayload {
     public record Version(String resourceId, DefinitionRef binding, DefinitionRef capability, DefinitionRef connection,
                           String providerId, String remoteOperation, Long contextWindowTokens, DefinitionRef rate,
                           String source, Long catalogRevision, String releaseRef, String linkedBy, Instant linkedAt,
-                          DefinitionRef planRef, String credentialKind) {
+                          DefinitionRef planRef, String credentialKind, boolean enabled) {
         public static Version from(ModelResourceVersion value) {
+            return from(value, true);
+        }
+
+        public static Version from(ModelResourceVersion value, boolean enabled) {
             ModelPublication publication = value.publication();
             return new Version(value.resource().resourceId(), publication.binding().definition(), publication.binding().capability().definition(),
                     publication.connection().definition(), publication.connection().providerId(), publication.binding().remoteOperation(),
                     publication.binding().contextWindowTokens(), publication.rate().definition(), publication.source().name(), publication.catalogRevision(),
                     publication.releaseRef(), value.linkedBy(), value.linkedAt(), publication.planRef(),
-                    publication.credentialKind() == null ? null : publication.credentialKind().name());
+                    publication.credentialKind() == null ? null : publication.credentialKind().name(), enabled);
         }
     }
 

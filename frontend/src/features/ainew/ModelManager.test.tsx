@@ -366,6 +366,39 @@ it('requires confirmation before disabling all versions and submits the manageme
     request: {scope, resourceId: 'model', expectedVersion: 7}
   }), undefined));
 });
+it('confirms disabling one version, leaves its sibling enabled and can re-enable it', async () => {
+  const published = {...model, state: 'PUBLISHED' as const, version: 7};
+  const second = {...release, binding: {...release.binding, version: 'v2'}, enabled: true};
+  const versions = (enabled: boolean) => response({
+    records: [{...release, enabled}, second],
+    current: 1,
+    size: 10,
+    total: 2
+  });
+  vi.mocked(api.getManagedModel).mockResolvedValue(response(published));
+  vi.mocked(api.listModelVersions).mockResolvedValue(versions(true));
+  vi.mocked(api.executeModelCommand).mockImplementation(async command => {
+    if (command.kind !== 'versionState') throw new Error('Unexpected command');
+    const current = {...published, version: command.request.expectedVersion + 1};
+    vi.mocked(api.getManagedModel).mockResolvedValue(response(current));
+    vi.mocked(api.listModelVersions).mockResolvedValue(versions(command.request.enabled));
+    return receipt(current) as never;
+  });
+  manager();
+  await open();
+  fireEvent.click(screen.getByRole('switch', {name: '启用 reviewed-model v1'}));
+  await screen.findByText('停用 reviewed-model v1？');
+  expect(api.executeModelCommand).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name: '确认停用'}));
+  await waitFor(() => expect(screen.getByRole('switch', {name: '启用 reviewed-model v1'})).not.toBeChecked());
+  expect(screen.getByRole('switch', {name: '启用 reviewed-model v2'})).toBeChecked();
+  expect(api.executeModelCommand).toHaveBeenCalledWith(expect.objectContaining({
+    kind: 'versionState',
+    request: {scope, resourceId: 'model', binding: release.binding, expectedVersion: 7, enabled: false}
+  }), undefined);
+  fireEvent.click(screen.getByRole('switch', {name: '启用 reviewed-model v1'}));
+  await waitFor(() => expect(screen.getByRole('switch', {name: '启用 reviewed-model v1'})).toBeChecked());
+});
 it('validates once then publishes exact dependencies and never applies a chat selection', async () => {
   manager();
   await open();

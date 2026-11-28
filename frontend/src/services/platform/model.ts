@@ -66,6 +66,7 @@ export const modelVersionSchema = z.object({
   linkedAt: z.string(),
   planRef: ref('model-plan').nullable(),
   credentialKind: z.enum(['PERSONAL', 'TENANT']).nullable(),
+  enabled: z.boolean().optional(),
 });
 const templateSchema = z.object({reference: connectionRefSchema, providerId: id, protocol: ref('protocol')});
 const optionSchema = z.object({
@@ -302,6 +303,11 @@ export const modelCommandSchema = z.discriminatedUnion('kind', [
     key: id,
     request: z.object({...located, expectedVersion: version}).strict()
   }).strict(),
+  z.object({
+    kind: z.literal('versionState'),
+    key: id,
+    request: z.object({...located, binding: modelRefSchema, expectedVersion: version, enabled: z.boolean()}).strict()
+  }).strict(),
 ]);
 export type ModelCommand = z.infer<typeof modelCommandSchema>;
 
@@ -328,5 +334,7 @@ export async function executeModelCommand(command: ModelCommand, token?: string)
       return (await call('ai-new/model-resource', 'publishModel', request, receipt(modelVersionSchema), undefined, key)).body.data;
     case 'disable':
       return (await call('ai-new/model-resource', 'disableModelResource', request, receipt(modelResourceSchema), undefined, key)).body.data;
+    case 'versionState':
+      return (await call('ai-new/model-resource', 'setModelResourceVersionEnabled', request, receipt(modelResourceSchema), undefined, key)).body.data;
   }
 }

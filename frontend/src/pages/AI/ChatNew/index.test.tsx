@@ -8,6 +8,8 @@ import ChatNewPage from './index';
 import messages from '@/locales/zh-CN/aiChat';
 import {readModelChatHandoff, saveModelChatHandoff} from '@/features/ainew/modelUsageRecovery';
 import ConfigurationBoundary, {useConfigurationNavigation} from '@/features/configuration/ConfigurationBoundary';
+import {getWorkspaceAi, type WorkspaceAiView} from '@/services/platform/ai';
+import {notifyAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
 
 const state = vi.hoisted(() => ({workspace: null as WorkspaceView | null, userId: 'page-user'}));
 vi.mock('@umijs/max', () => ({
@@ -388,6 +390,22 @@ async function chooseConversation() {
   fireEvent.click(await screen.findByRole('button', {name: '打开会话：我的会话'}));
   await screen.findByLabelText('输入问题');
 }
+
+it('blocks new messages and explains when the applied model version is disabled', async () => {
+  render(<ChatNewPage/>);
+  await chooseConversation();
+  fireEvent.change(screen.getByLabelText('输入问题'), {target: {value: '保留这条消息'}});
+  await waitFor(() => expect(screen.getByRole('button', {name: '发送'})).toBeEnabled());
+  vi.mocked(api.discoverChatOptions).mockResolvedValue(reply({modelOptions: []}));
+  vi.mocked(getWorkspaceAi).mockResolvedValue(reply({
+    models: [{binding: model.binding, versionDisabled: true}],
+  } as WorkspaceAiView));
+  act(() => notifyAiConfiguration(state.userId, scope, true));
+  await screen.findByText('当前模型版本已停用，请切换模型。');
+  expect(screen.getByRole('button', {name: '发送'})).toBeDisabled();
+  expect(screen.getByLabelText('输入问题')).toHaveValue('保留这条消息');
+  expect(api.turnsForChat).not.toHaveBeenCalled();
+});
 
 function LeaveChat({onLeave}: { onLeave: () => void }) {
   const navigation = useConfigurationNavigation();

@@ -24,6 +24,8 @@ export interface ChatPanelOptions {
   modelPlacement?: 'composer' | 'host';
   scrollComposerActions?: boolean;
   configurationPendingMessage?: string;
+  configurationUnavailableMessage?: string;
+  onConfigurationUnavailable?: () => void;
   initialMaterials?: ComposerMaterial[];
   renderMaterialPicker?: (controls: {
     materials: ComposerMaterial[];

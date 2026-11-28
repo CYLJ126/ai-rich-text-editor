@@ -47,6 +47,7 @@ export function useChatCommands(
     state: 'ACCEPTED'
   }>, draftRevision: string | undefined, observeImmediately: boolean) => void,
   onVersionChanged: () => void,
+  onConfigurationUnavailable?: () => void,
 ) {
   const query = {scope: context.scope, conversationId};
   const key = storageKey(context, 'public-chat-send', conversationId);
@@ -72,8 +73,14 @@ export function useChatCommands(
   const foreignKey = useRef<string | undefined>(undefined);
   const active = useRef<AbortController | null>(null);
   const mounted = useRef<AbortController | null>(null);
-  const callbacks = useRef({onAccepted, onVersionChanged, draftRevision, configurationIdentity});
-  callbacks.current = {onAccepted, onVersionChanged, draftRevision, configurationIdentity};
+  const callbacks = useRef({
+    onAccepted,
+    onVersionChanged,
+    onConfigurationUnavailable,
+    draftRevision,
+    configurationIdentity
+  });
+  callbacks.current = {onAccepted, onVersionChanged, onConfigurationUnavailable, draftRevision, configurationIdentity};
   const available = enabled || !!initial.saved || initial.damaged;
 
   function accept(value: ChatSendReceipt, observeImmediately = true) {
@@ -199,6 +206,7 @@ export function useChatCommands(
             : error instanceof AiApiError ? error.message : fallback);
         }
         if (versionChanged(error)) callbacks.current.onVersionChanged();
+        if (error instanceof AiApiError && error.code === '205001') callbacks.current.onConfigurationUnavailable?.();
       }
     } finally {
       if (active.current === controller) {

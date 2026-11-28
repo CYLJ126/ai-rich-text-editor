@@ -84,6 +84,7 @@ public final class R2dbcModelAclOperations {
     private static final DefaultActionRegistry ACTIONS = DefaultActionRegistry.standard();
     private static final List<Action> MANAGEMENT_ACTIONS = List.of(MODEL_READ, MODEL_EDIT, MODEL_VALIDATE, MODEL_PUBLISH, MODEL_DISABLE, MODEL_USE);
     private static final String MODEL_DISABLE_RESULT = "model:resource:v1";
+    private static final String MODEL_VERSION_STATE_COMMAND = "model:version:set-enabled";
     private static final String MODEL_CREATE_RESULT = "model:resource:v2";
     private static final String MODEL_SHARING_RESULT = "model:sharing:v1";
     private static final String CREDENTIAL_RESULT = "model:credential:view:v1";
@@ -337,7 +338,7 @@ public final class R2dbcModelAclOperations {
         if (!enabled || model.state() != ModelResource.State.PUBLISHED || !DefaultModelPublicationService.family(ref).equals(model.bindingId())) {
             return Mono.empty();
         }
-        var binding = DefaultModelPublicationService.binding(ref, model.version());
+        var binding = DefaultModelPublicationService.binding(ref, model.latestPublicationVersion());
         return storedManagementRelease(scope, binding).flatMap(release -> {
             if (!ref.equals(release.resource())) return Mono.error(error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
             return checkReleaseSharing(locked, release).thenReturn(release);
@@ -380,6 +381,9 @@ public final class R2dbcModelAclOperations {
     private Mono<ModelPublications.Status> publicationReadiness(LockedModel locked, ModelPublications.Release release) {
         if (locked.model().state() != ModelResource.State.PUBLISHED) {
             return Mono.just(publicationStatus(release, "MODEL_DISABLED"));
+        }
+        if (!locked.model().versionEnabled(release.binding())) {
+            return Mono.just(publicationStatus(release, "MODEL_VERSION_DISABLED"));
         }
         var kind = tenantModel(locked) ? ModelDrafts.CredentialKind.TENANT : ModelDrafts.CredentialKind.PERSONAL;
         return currentCredential(release.scope(), release.resource())
@@ -780,8 +784,13 @@ public final class R2dbcModelAclOperations {
                 }).all().collectList().map(records -> new PageResult<>(page.current(), page.size(), total, records)));
     }
 
-    public Mono<PageResult<ModelResourceVersion>> managedVersions(Authentication authentication, Scope scope, ResourceRef ref, PageQuery page) {
-        return transactions.required(() -> readManagementModel(authentication, scope, ref, false).then(Mono.defer(() -> versions(ref, page))));
+    public Mono<PageResult<ManagedVersion>> managedVersions(Authentication authentication, Scope scope, ResourceRef ref, PageQuery page) {
+        return transactions.required(() -> readManagementModel(authentication, scope, ref, false).flatMap(model ->
+                versions(ref, page).map(result -> result.map(version -> new ManagedVersion(version,
+                        model.resource().versionEnabled(version.publication().binding().definition()))))));
+    }
+
+    public record ManagedVersion(ModelResourceVersion version, boolean enabled) {
     }
 
     public Mono<List<ModelKind>> creationOptions(Authentication authentication, Scope scope) {
@@ -1045,6 +1054,58 @@ public final class R2dbcModelAclOperations {
         }));
     }
 
+    public Mono<CommandReceipt<ModelResource>> setVersionEnabled(Authentication authentication, CommandMeta meta, Scope scope,
+                                                                 ResourceRef ref, DefinitionRef binding, long expectedVersion, boolean enabled) {
+        binding.requireType("binding");
+        var digest = DefaultCommandExecutor.digest(List.of(ref.resourceId(), binding.id(), binding.version(),
+                Long.toString(expectedVersion), Boolean.toString(enabled)));
+        return transactions.required(() -> lockManagementModel(authentication, scope, ref).flatMap(locked ->
+                requireModelAction(locked, MODEL_DISABLE).then(Mono.defer(() -> {
+                    var identity = new CommandIdentity(locked.snapshot().tenant().principal().subjectId(),
+                            new CommandScope(scope.tenantId(), scope.workspaceId()), MODEL_VERSION_STATE_COMMAND, meta.operationKey());
+                    return receipts.findCurrent(identity).map(saved -> {
+                        if (!digest.equals(saved.requestDigest())) {
+                            throw new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId());
+                        }
+                        var receipt = saved.receipt();
+                        if (!MODEL_DISABLE_RESULT.equals(saved.resultSchema()) || receipt.status() != CommandStatusEnum.APPLIED
+                                || !(receipt.value() instanceof ModelResource result) || !ref.equals(result.resource())
+                                || result.version() != receipt.resultVersion() || result.versionEnabled(binding) != enabled) {
+                            throw error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE);
+                        }
+                        return new CommandReceipt<>(receipt.operationId(), receipt.status(), CommandDeliveryEnum.REPLAYED,
+                                result, receipt.resultVersion(), receipt.acceptedAt(), receipt.completedAt());
+                    }).switchIfEmpty(Mono.defer(() -> changeVersionState(locked, binding, expectedVersion, enabled, identity, digest)));
+                }))));
+    }
+
+    private Mono<CommandReceipt<ModelResource>> changeVersionState(LockedModel locked, DefinitionRef binding, long expectedVersion,
+                                                                   boolean enabled, CommandIdentity identity, String digest) {
+        var model = locked.model();
+        if (model.version() != expectedVersion) return Mono.error(error(PlatformErrorCodeEnum.VERSION_CONFLICT));
+        if (model.state() != ModelResource.State.PUBLISHED || !binding.id().equals(model.bindingId())) {
+            return Mono.error(error(PlatformErrorCodeEnum.INVALID_ARGUMENT));
+        }
+        return version(model.resource(), binding, false).filter(version -> version.publication().source() == ModelPublication.Source.RESOURCE)
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.NOT_FOUND))).flatMap(version -> {
+                    var at = PlatformTimes.businessNow(clock);
+                    var operation = ids.nextId();
+                    if (model.versionEnabled(binding) == enabled) {
+                        return saveReceipt(identity, MODEL_DISABLE_RESULT, digest, operation, at, model, model.version());
+                    }
+                    var disabled = new HashSet<>(model.disabledVersions());
+                    if (enabled) disabled.remove(binding.version());
+                    else disabled.add(binding.version());
+                    var next = new ModelResource(model.resource(), model.ownership(), model.name(), model.createdBy(), model.state(),
+                            model.bindingId(), Math.incrementExact(expectedVersion), model.createdAt(), model.managementScope(),
+                            disabled, model.latestPublicationVersion());
+                    return replaceModel(next, expectedVersion).then(Mono.defer(() -> acl.appendChange(
+                                    identity, enabled ? "model:version:enabled" : "model:version:disabled", operation, at, next.version(), ids, outbox,
+                                    Map.of("resourceId", model.resource().resourceId(), "bindingVersion", binding.version(), "operationId", operation))))
+                            .then(Mono.defer(() -> saveReceipt(identity, MODEL_DISABLE_RESULT, digest, operation, at, next, next.version())));
+                });
+    }
+
     private Mono<CommandReceipt<ModelResource>> replayModelDisable(LockedModel locked, StoredCommandReceipt saved, String digest, CommandMeta meta) {
         if (!digest.equals(saved.requestDigest())) return Mono.error(new PlatformException(PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT, meta.traceId()));
         var receipt = saved.receipt();
@@ -1067,17 +1128,23 @@ public final class R2dbcModelAclOperations {
             return saveReceipt(identity, MODEL_DISABLE_RESULT, digest, operation, accepted, model, model.version());
         }
         var next = new ModelResource(model.resource(), model.ownership(), model.name(), model.createdBy(), ModelResource.State.DISABLED,
-                model.bindingId(), Math.incrementExact(model.version()), model.createdAt(), model.managementScope());
-        return database.sql("""
-                        UPDATE arte_ai_model_resource SET payload = :payload, version = :version
-                        WHERE resource_key = :key AND version = :expected
-                        """).bind("payload", json.write(next)).bind("version", next.version()).bind("key", resourceKey(model.resource()))
-                .bind("expected", model.version()).fetch().rowsUpdated().filter(updated -> updated == 1)
-                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)))
+                model.bindingId(), Math.incrementExact(model.version()), model.createdAt(), model.managementScope(),
+                model.disabledVersions(), model.latestPublicationVersion());
+        return replaceModel(next, model.version())
                 .then(Mono.defer(() -> acl.publishChange(locked.root(), locked.snapshot(), identity, "model:disabled", operation,
                         PlatformTimes.businessNow(clock), next.version(), ids, outbox,
                         Map.of("resourceId", model.resource().resourceId(), "operationId", operation))))
                 .then(Mono.defer(() -> saveReceipt(identity, MODEL_DISABLE_RESULT, digest, operation, accepted, next, next.version())));
+    }
+
+    private Mono<Void> replaceModel(ModelResource next, long expectedVersion) {
+        return database.sql("""
+                        UPDATE arte_ai_model_resource SET payload = :payload, version = :version
+                        WHERE resource_key = :key AND version = :expected
+                        """).bind("payload", json.write(next)).bind("version", next.version()).bind("key", resourceKey(next.resource()))
+                .bind("expected", expectedVersion).fetch().rowsUpdated().filter(updated -> updated == 1)
+                .switchIfEmpty(Mono.error(() -> error(PlatformErrorCodeEnum.VERSION_CONFLICT)))
+                .then();
     }
 
     private static PlatformException actionDenied(AccessReasonEnum reason) {

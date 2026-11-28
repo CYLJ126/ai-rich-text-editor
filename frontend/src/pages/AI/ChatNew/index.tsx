@@ -50,6 +50,7 @@ import {clearModelChatHandoff, type ModelChatHandoff, readModelChatHandoff} from
 import type {ModelChange} from '@/features/ainew/useModelManagement';
 import {registerWorkspaceGuard, useCurrentWorkspace} from '@/features/workspace/useWorkspace';
 import {getWorkspace, type WorkspaceView} from '@/services/platform/workspace';
+import {getWorkspaceAi} from '@/services/platform/ai';
 import {type ArticleAiLink, articleConversationOrigin} from '@/services/arte-article/ai';
 import ChatConfigurationForm, {type ConfigurationDraft} from '@/features/ainew/ChatConfigurationForm';
 import ChatConversationDefaults from '@/features/ainew/ChatConversationDefaults';
@@ -62,6 +63,7 @@ import {
   chatConfigSchema,
   chatScopeSchema,
   type ChatTestConfig,
+  matchesModel,
   modelOptionKey,
   selectedChatConfigSchema
 } from '@/features/ainew/config';
@@ -233,6 +235,25 @@ function WorkspaceChat({
     };
   }, [selectedId, context]);
   const discovery = useConfigurationDiscovery(true);
+  const configuredModel = config ?? cache.value;
+  const missingModel = selectedId && configuredModel && sameScope(discovery.scope, workspace.scope) &&
+  !discovery.loading && !discovery.error && !discovery.options.some(option => matchesModel(configuredModel, option))
+    ? configuredModel : null;
+  const missingModelStatus = useAssistantRead(missingModel ? JSON.stringify([
+    selectedId, missingModel.bindingId, missingModel.bindingVersion, discoveryRefresh.revision
+  ]) : null, async signal => {
+    if (!missingModel) return false;
+    const {body} = await getWorkspaceAi(workspace.scope, {signal});
+    return body.data.models.some(item => item.versionDisabled && item.binding.id === missingModel.bindingId
+      && item.binding.version === missingModel.bindingVersion);
+  });
+  const configurationUnavailableMessage = missingModel
+    ? missingModelStatus.value ? '当前模型版本已停用，请切换模型。' : '当前模型版本已不在可用目录中，请重新选择模型。'
+    : undefined;
+
+  function reloadChatOptions() {
+    setDiscoveryRefresh(value => ({id: selectedId, revision: value.id === selectedId ? value.revision + 1 : 1}));
+  }
 
   function activate(value: ChatTestConfig, option: ChatModelOption) {
     if (interaction.unsafeToLeave) {
@@ -325,6 +346,10 @@ function WorkspaceChat({
       assistantIdentity.reload();
       setDiscoveryRefresh(value => ({id: selectedId, revision: value.id === selectedId ? value.revision + 1 : 1}));
       setWarning('请核对助手版本的使用资格、当前模型及预算。');
+      return;
+    }
+    if (error.code === '205001' && config && request.binding.id === config.bindingId && request.binding.version === config.bindingVersion) {
+      reloadChatOptions();
       return;
     }
     if (config && (error.httpStatus === 401 || error.httpStatus === 403 || (request.binding.id === config.bindingId && request.binding.version === config.bindingVersion && request.budgetRef === config.budgetRef))) {
@@ -884,6 +909,8 @@ function WorkspaceChat({
               presentation={{
                 workArea: 'chat', publicSend, modelPlacement: 'composer',
                 configurationPendingMessage,
+                configurationUnavailableMessage,
+                onConfigurationUnavailable: reloadChatOptions,
                 renderMaterialPicker: controls => <ChatArticlePicker {...controls} scope={context.scope}/>,
               }}
               toolbarEnd={articleOrigin?.conversationId === selectedId &&

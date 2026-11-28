@@ -116,6 +116,20 @@ it('shows the precise route model and only adds it to the draft on explicit requ
   expect(api.updateWorkspaceAi).not.toHaveBeenCalled();
   expect(api.updateWorkspaceBudgetRules).not.toHaveBeenCalled();
 });
+it('keeps a configured stopped version visible and removable but leaves it out of the picker', async () => {
+  const stopped = {...view.models[0], versionDisabled: true};
+  const next = {...view.models[0], enabled: false, binding: {...binding, version: 'v2'}};
+  vi.mocked(api.getWorkspaceAi).mockResolvedValue(response({...view, models: [stopped, next]}));
+  render(<WorkspaceAiGovernanceEditor scope={scope} context={context} onUpdated={vi.fn()}/>);
+  await screen.findByText('已停用的模型版本无法发起新调用。请移除或选择其他版本。');
+  expect(screen.getByText('Model · 个人 · v1 · 已停用')).toBeInTheDocument();
+  fireEvent.mouseDown(screen.getByRole('combobox', {name: '空间可用模型'}));
+  await screen.findByText('Model · 个人 · v2', {selector: '.ant-select-item-option-content'});
+  expect(screen.queryByText(/Model · 个人 · v1/, {selector: '.ant-select-item-option-content'})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: '从草稿移除'}));
+  fireEvent.click(screen.getByRole('button', {name: '保存空间 AI 配置'}));
+  await waitFor(() => expect(api.updateWorkspaceAi).toHaveBeenCalledWith(expect.objectContaining({models: []}), expect.any(String)));
+});
 it('preserves the original operation and CAS fields after network uncertainty and remount', async () => {
   vi.mocked(api.updateWorkspaceAi).mockRejectedValueOnce(new TypeError('network'));
   render(<WorkspaceAiGovernanceEditor scope={scope} context={context} onUpdated={vi.fn()}/>);

@@ -161,7 +161,7 @@ public final class AiControlData {
      */
     public record Model(String resourceId, DefinitionRef binding, String name, ModelKind kind,
                         DefinitionRef connection, DefinitionRef rate, boolean enabled,
-                        List<String> policyRestrictions) {
+                        List<String> policyRestrictions, boolean versionDisabled) {
     }
 
     /**

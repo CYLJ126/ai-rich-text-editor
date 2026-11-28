@@ -34,9 +34,9 @@ import com.arte.core.spi.workspace.WorkspaceStore;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.math.BigDecimal;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.net.URI;
 import java.time.Clock;
 import java.util.*;
 import java.util.function.BooleanSupplier;
@@ -176,6 +176,7 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
                     rules(scope, true);
                     check(old.version() == expectedVersion && workspace(scope).version() == expectedWorkspaceVersion);
                     Set<ModelSelection> available = new HashSet<>(candidates(actor, scope).stream()
+                            .filter(model -> !model.versionDisabled() || model.enabled())
                             .map(model -> new ModelSelection(model.resourceId(), model.binding())).toList());
                     if (!available.containsAll(proposed.models())) {
                         throw error(PlatformErrorCodeEnum.ACCESS_DENIED);
@@ -467,7 +468,8 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
             }
             ModelResource model = resources.getObject().findCurrent(release.resource()).orElseThrow(() -> error(PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE));
             ModelResourceVersion version = runtime.getObject().version(release, true);
-            result.add(modelCandidate(model, release, version, tenantPolicy, spacePolicy, selected));
+            var candidate = modelCandidate(model, release, version, tenantPolicy, spacePolicy, selected);
+            if (!candidate.versionDisabled() || candidate.enabled()) result.add(candidate);
         }
         return result.stream().sorted(Comparator.comparing(Model::resourceId).thenComparing(model -> model.binding().version())).toList();
     }
@@ -486,7 +488,8 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
         // 门控只检查读取与目标范围；配置者无需拥有 MODEL_USE 或消费租户凭据。
         return new Model(release.resource().resourceId(), release.binding(), model.name(), model.ownership().workspaceId() == null
                 ? ModelKind.TENANT : ModelKind.PERSONAL, connection.definition(), version.publication().rate().definition(),
-                selected.contains(new ModelSelection(release.resource().resourceId(), release.binding())), restrictions);
+                selected.contains(new ModelSelection(release.resource().resourceId(), release.binding())), restrictions,
+                !model.versionEnabled(release.binding()));
     }
 
     private List<BudgetPreset> caps(WorkspaceConfiguration configuration, BudgetRules rules, CatalogView current) {

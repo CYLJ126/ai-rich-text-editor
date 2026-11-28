@@ -3,6 +3,7 @@ import * as api from '@/services/platform/model';
 import {AiApiError} from '@/services/arte-ai/request';
 import {type BrowserContext, readValue, storageKey, writeValue} from './storage';
 import {modelFailure, readModelCommand, saveModelCommand, uncertainModelFailure} from './modelManagementState';
+import {notifyAiConfiguration} from '@/features/workspace/aiConfigurationEvents';
 
 const optionsReadError = '当前无法取得审核方案，请重新打开下拉列表再试。';
 
@@ -346,9 +347,10 @@ export function useModelManagement(context: BrowserContext, onUpdated: (change: 
       secret.current = null;
       setHasTemporarySecret(false);
       setNotice(operation.kind === 'publish' ? '发布已确认。请检查版本的当前状态；发布不会自动应用到会话或创建预算。' : '原操作已确认，当前内容已重新读取。');
+      if (operation.kind === 'versionState') notifyAiConfiguration(context.userId, context.scope, true);
       update.current({kind: operation.kind, resourceId});
       await loadList();
-      if (resourceId) await open(resourceId);
+      if (resourceId) await open(resourceId, operation.kind === 'versionState' ? detail?.versionPage : undefined);
       return true;
     } catch (failure) {
       if (!live.current) return false;

@@ -242,7 +242,7 @@ public final class R2dbcModelDispatchEligibility {
                 .orElseThrow(R2dbcModelDispatchEligibility::unavailable);
         if (!ReviewedModelPlanChecks.digest(plan).equals(release.planDigest())) return Mono.error(unavailable());
         var gateway = gateways.getIfAvailable();
-        if (model.state() != ModelResource.State.PUBLISHED || !release.scope().equals(model.managementScope())
+        if (!model.versionEnabled(release.binding()) || !release.scope().equals(model.managementScope())
                 || !scope.tenantId().equals(model.ownership().tenantId())
                 || !publication.binding().definition().id().equals(model.bindingId())
                 || model.ownership().workspaceId() != null && !scope.workspaceId().equals(model.ownership().workspaceId())
