@@ -69,6 +69,8 @@ public class AiManualIT {
         try {
             // Maven 默认工作目录为 backend/arte-app；IDE 也应设置成这个目录。
             loadConfiguration(context, new FileSystemResource("../profile/app.properties"));
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("manual-execution-fixture",
+                    Map.of("arte.ai-execution.dispatch-limits.enabled", "false")));
             context.register(PhysicalDataSourceConfiguration.class, AiAdmissionConfiguration.class, com.arte.ai.testing.AiStorageFixtureConfiguration.class,
                     com.arte.ai.testing.JdbcChatCommandFixtureConfiguration.class,
                     AiGenerationConfiguration.class, AiExecutionConfiguration.class);

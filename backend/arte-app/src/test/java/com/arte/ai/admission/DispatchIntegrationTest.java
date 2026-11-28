@@ -1,5 +1,9 @@
 package com.arte.ai.admission;
 
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
+import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
+import com.arte.ai.application.execution.LocalExecutionEventNotifier;
 import com.arte.ai.api.execution.BudgetService;
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.entry.DefaultChatService;
@@ -121,6 +125,7 @@ public class DispatchIntegrationTest {
         final DefaultExecutionControl control;
         final DefaultExecutionEventService reading;
         final InvocationDispatchWorker worker;
+        final R2dbcExecutionOutboxStore outbox;
 
         Rig() throws Exception {
             this(false);
@@ -159,6 +164,10 @@ public class DispatchIntegrationTest {
                 throw exception;
             }
             jdbc = new JdbcTemplate(dataSource);
+            var database = AiR2dbcTestDatabase.connect(dataSource);
+            var settlement = new R2dbcBudgetSettlementService(database.client(), database.transactions(),
+                    new JacksonExecutionRecordCodec(), new LocalExecutionEventNotifier());
+            outbox = new R2dbcExecutionOutboxStore(database.client(), database.transactions(), settlement, settings);
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.setExecutor(httpThreads);
             server.createContext("/", exchange -> {
@@ -212,7 +221,7 @@ public class DispatchIntegrationTest {
             chat = new DefaultChatService(authorization, fixture.conversations, fixture.catalog, fixture.contexts, coordinator, clock, fixture.executions, fixture.executions, fixture.properties.deployment());
             control = new DefaultExecutionControl(authorization, fixture.executions, coordinator);
             reading = new DefaultExecutionEventService(authorization, fixture.executions, fixture.executions, fixture.payloads);
-            worker = new InvocationDispatchWorker(fixture.executions, fixture.executions, coordinator, settings, timer, dispatchNotifier);
+            worker = new InvocationDispatchWorker(outbox, fixture.executions, coordinator, settings, timer, dispatchNotifier);
             fixture.initializeBudget("alice");
         }
 
@@ -221,7 +230,7 @@ public class DispatchIntegrationTest {
         }
 
         DefaultInvocationCoordinator coordinator(BudgetService budgets, ExecutionLookupStore lookups) {
-            var dispatcher = new GenerationDispatcher(authorization, fixture.catalog, fixture.catalog, fixture.catalog.readAdapter(), fixture.catalog.policyProvider(), fixture.catalog.admissionGuard(), fixture.executions, fixture.executions, fixture.executions, fixture.payloads, fixture.payloads, budgets, gateway, fixture.properties.deployment(), settings, Clock.systemUTC(), null)
+            var dispatcher = new GenerationDispatcher(authorization, fixture.catalog, fixture.catalog, fixture.catalog.readAdapter(), fixture.catalog.policyProvider(), fixture.catalog.admissionGuard(), fixture.executions, fixture.executions, outbox, fixture.payloads, fixture.payloads, budgets, gateway, fixture.properties.deployment(), settings, Clock.systemUTC(), null)
                     .executionLookups(lookups);
             return new DefaultInvocationCoordinator(fixture.coordinator, dispatcher, fixture.executions, null);
         }
@@ -720,7 +729,7 @@ public class DispatchIntegrationTest {
                     return rig.coordinator.control(request, context);
                 }
             };
-            var replacement = new InvocationDispatchWorker(rig.fixture.executions, rig.fixture.executions, measured, settings, rig.timer);
+            var replacement = new InvocationDispatchWorker(rig.outbox, rig.fixture.executions, measured, settings, rig.timer);
             replacement.start();
             try {
                 assertTrue(done.await(10, java.util.concurrent.TimeUnit.SECONDS), "automatic recovery must complete");
@@ -794,7 +803,7 @@ public class DispatchIntegrationTest {
                 }
             };
             var accepted = rig.submit(rig.conversation(), "slow-cancel-read");
-            var worker = new InvocationDispatchWorker(rig.fixture.executions, rig.fixture.executions,
+            var worker = new InvocationDispatchWorker(rig.outbox, rig.fixture.executions,
                     rig.coordinator(rig.fixture.executions, lookups), rig.settings, rig.timer);
 
             worker.pollOnce().block(WAIT);
@@ -815,9 +824,9 @@ public class DispatchIntegrationTest {
             var accepted = rig.submit(rig.conversation(), "submit");
             var secondStore = new com.arte.ai.persistence.mybatis.MybatisExecutionPersistence(rig.dataSource, rig.fixture.codec, rig.db);
             var secondPayloads = new com.arte.ai.persistence.mybatis.MybatisPayloadPersistence(rig.dataSource, rig.fixture.codec, rig.db);
-            var secondDispatcher = new GenerationDispatcher(rig.authorization, rig.fixture.catalog, rig.fixture.catalog, rig.fixture.catalog.readAdapter(), rig.fixture.catalog.policyProvider(), rig.fixture.catalog.admissionGuard(), secondStore, secondStore, secondStore, secondPayloads, secondPayloads, secondStore, rig.gateway, rig.fixture.properties.deployment(), rig.settings, Clock.systemUTC(), null);
+            var secondDispatcher = new GenerationDispatcher(rig.authorization, rig.fixture.catalog, rig.fixture.catalog, rig.fixture.catalog.readAdapter(), rig.fixture.catalog.policyProvider(), rig.fixture.catalog.admissionGuard(), secondStore, secondStore, rig.outbox, secondPayloads, secondPayloads, secondStore, rig.gateway, rig.fixture.properties.deployment(), rig.settings, Clock.systemUTC(), null);
             var secondCoordinator = new DefaultInvocationCoordinator(rig.fixture.coordinator, secondDispatcher, secondStore, null);
-            var secondWorker = new InvocationDispatchWorker(secondStore, secondStore, secondCoordinator, rig.settings, rig.timer);
+            var secondWorker = new InvocationDispatchWorker(rig.outbox, secondStore, secondCoordinator, rig.settings, rig.timer);
             var counts = Mono.zip(rig.worker.pollOnce(), secondWorker.pollOnce()).block(WAIT);
             assertEquals(1, counts.getT1() + counts.getT2());
             assertEquals(Invocation.State.SUCCEEDED, rig.invocation(accepted).state());
@@ -850,7 +859,7 @@ public class DispatchIntegrationTest {
                 Duration.ofMinutes(2), Duration.ofDays(1));
         try (var rig = new Rig(false, settings)) {
             var notifier = rig.dispatchNotifier;
-            var worker = new InvocationDispatchWorker(rig.fixture.executions, rig.fixture.executions,
+            var worker = new InvocationDispatchWorker(rig.outbox, rig.fixture.executions,
                     rig.coordinator(rig.fixture.executions), settings, rig.timer, notifier);
             var committed = new java.util.concurrent.CountDownLatch(1);
             var wake = notifier.commits().subscribe(ignored -> committed.countDown());
@@ -896,7 +905,7 @@ public class DispatchIntegrationTest {
     public void atomicPreparationSendsHttpOnceAndSettlesTheReservation() throws Exception {
         try (var rig = new Rig()) {
             var accepted = rig.submit(rig.conversation(), "atomic-http");
-            var worker = new InvocationDispatchWorker(rig.fixture.executions, rig.fixture.executions,
+            var worker = new InvocationDispatchWorker(rig.outbox, rig.fixture.executions,
                     rig.coordinator(rig.fixture.executions), rig.settings, rig.timer);
             assertEquals(Integer.valueOf(1), worker.pollOnce().block(WAIT));
             assertEquals(1, rig.requests.get());
@@ -912,7 +921,7 @@ public class DispatchIntegrationTest {
     public void atomicPreparationWithInsufficientBudgetNeverSendsHttp() throws Exception {
         try (var rig = new Rig(true)) {
             var accepted = rig.submit(rig.conversation(), "atomic-budget");
-            var worker = new InvocationDispatchWorker(rig.fixture.executions, rig.fixture.executions,
+            var worker = new InvocationDispatchWorker(rig.outbox, rig.fixture.executions,
                     rig.coordinator(rig.fixture.executions), rig.settings, rig.timer);
             worker.pollOnce().block(WAIT);
             assertEquals(0, rig.requests.get());
@@ -1120,7 +1129,7 @@ public class DispatchIntegrationTest {
                     oldAttempt.budgetReservationId()).block(WAIT).state());
             rig.jdbc.update("UPDATE arte_ai_outbox SET lease_until=0 WHERE kind='DISPATCH'");
             Thread.sleep(230);
-            var replacement = new InvocationDispatchWorker(rig.fixture.executions, rig.fixture.executions, rig.coordinator, rig.settings, rig.timer);
+            var replacement = new InvocationDispatchWorker(rig.outbox, rig.fixture.executions, rig.coordinator, rig.settings, rig.timer);
             replacement.pollOnce().block(WAIT);
             assertEquals(Invocation.State.SUCCEEDED, rig.invocation(accepted).state());
             assertEquals(2, rig.requests.get());
@@ -1140,8 +1149,8 @@ public class DispatchIntegrationTest {
             rig.worker.pollOnce().block(WAIT);
             rig.jdbc.update("UPDATE arte_ai_outbox SET lease_until=0 WHERE kind='DISPATCH'");
             var reduced = retrySettings(null);
-            var replacement = new InvocationDispatchWorker(rig.fixture.executions, rig.fixture.executions,
-                    new DefaultInvocationCoordinator(rig.fixture.coordinator, new GenerationDispatcher(rig.authorization, rig.fixture.catalog, rig.fixture.catalog, rig.fixture.catalog.readAdapter(), rig.fixture.catalog.policyProvider(), rig.fixture.catalog.admissionGuard(), rig.fixture.executions, rig.fixture.executions, rig.fixture.executions, rig.fixture.payloads, rig.fixture.payloads, rig.fixture.executions, rig.gateway, rig.fixture.properties.deployment(), reduced, Clock.systemUTC(), null), rig.fixture.executions, null), reduced, rig.timer);
+            var replacement = new InvocationDispatchWorker(rig.outbox, rig.fixture.executions,
+                    new DefaultInvocationCoordinator(rig.fixture.coordinator, new GenerationDispatcher(rig.authorization, rig.fixture.catalog, rig.fixture.catalog, rig.fixture.catalog.readAdapter(), rig.fixture.catalog.policyProvider(), rig.fixture.catalog.admissionGuard(), rig.fixture.executions, rig.fixture.executions, rig.outbox, rig.fixture.payloads, rig.fixture.payloads, rig.fixture.executions, rig.gateway, rig.fixture.properties.deployment(), reduced, Clock.systemUTC(), null), rig.fixture.executions, null), reduced, rig.timer);
             replacement.pollOnce().block(WAIT);
             assertEquals(Invocation.State.QUEUED, rig.invocation(accepted).state());
             assertEquals(1, rig.requests.get());

@@ -281,7 +281,7 @@ class ModelConfigurationBrowserAcceptanceTest {
         MybatisPayloadPersistence payloads = context.getBean(MybatisPayloadPersistence.class);
         GenerationDispatcher dispatcher = new GenerationDispatcher(context.getBean(AdmissionAuthorization.class), context.getBean(CapabilityCatalog.class), context.getBean(BindingManager.class),
                 context.getBean(PublishedAiCatalog.class), context.getBean(AiExecutionPolicyProvider.class), context.getBean(AiAdmissionAuthorizationGuard.class), executions, executions, executions,
-                payloads, payloads, executions, context.getBean(ModelGateway.class), context.getBean(AiProperties.class), new AiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
+                payloads, payloads, executions, context.getBean(ModelGateway.class), context.getBean(AiProperties.class), new AiExecutionProperties(true, false, 0, null, null, null, null, com.arte.ai.testing.TestAiConfiguration.noDispatchLimit(), null), Clock.systemUTC(), null);
         OutboxMessage message = executions.claim(OutboxMessage.Kind.DISPATCH, "m5-worker", Duration.ofSeconds(60), 1).block(WAIT).getFirst();
         Invocation acceptedInvocation = executions.find(ExecutionOwners.from(execution), accepted.executionId()).block(WAIT);
         dispatcher.dispatch(message, ExecutionRuntimeContext.start(acceptedInvocation.request().context())).block(WAIT);

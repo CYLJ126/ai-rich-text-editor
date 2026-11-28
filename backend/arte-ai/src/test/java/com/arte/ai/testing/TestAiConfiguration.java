@@ -38,6 +38,10 @@ public record TestAiConfiguration(boolean enabled, String dataSourceBean, String
         budgets = budgets == null ? List.of() : List.copyOf(budgets);
     }
 
+    public static com.arte.ai.config.AiExecutionProperties.DispatchLimits noDispatchLimit() {
+        return new com.arte.ai.config.AiExecutionProperties.DispatchLimits(false, 0, 0, 0, 0, 0, 0, 0, 0, null);
+    }
+
     public AiProperties deployment() {
         return new AiProperties(enabled, dataSourceBean, releaseRef, persistence, limits);
     }

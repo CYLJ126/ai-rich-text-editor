@@ -16007,8 +16007,8 @@ class R2dbcMySqlIT {
 
     @Test
     void aiOrdinaryDispatchSharesFencingAndUpdatesFixedWindowAndPermitAtomically() {
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), new JacksonExecutionRecordCodec(), Schedulers.boundedElastic());
         var outbox = aiOutbox(aiExecutionProperties());
+        var otherWorker = aiOutbox(aiExecutionProperties());
         var owner = new ExecutionOwner(RUN + "-dispatch-tenant", RUN + "-dispatch-space", RUN + "-dispatch-user");
         String firstExecution = RUN + "-dispatch-1";
         String secondExecution = RUN + "-dispatch-2";
@@ -16025,12 +16025,12 @@ class R2dbcMySqlIT {
         try {
             seedAiOutboxNotification(owner, firstExecution, firstKey, kind)
                     .then(seedAiOutboxNotification(owner, secondExecution, secondKey, kind)).block(DEADLINE);
-            var competing = Mono.zip(outbox.claim(kind, "reactive-dispatch", lease, 1), legacy.claim(kind, "jdbc-dispatch", lease, 1)).block(DEADLINE);
+            var competing = Mono.zip(outbox.claim(kind, "reactive-dispatch", lease, 1), otherWorker.claim(kind, "other-reactive-dispatch", lease, 1)).block(DEADLINE);
             var first = competing.getT1().getFirst();
             var second = competing.getT2().getFirst();
             assertEquals(Set.of(firstKey, secondKey), Set.of(first.messageId(), second.messageId()));
             assertEquals(StoreOutcome.Code.APPLIED, outbox.validateClaim(second).block(DEADLINE).code());
-            assertEquals(StoreOutcome.Code.APPLIED, legacy.validateClaim(first).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.APPLIED, otherWorker.validateClaim(first).block(DEADLINE).code());
             var userWindow = db.sql("SELECT requests FROM arte_ai_dispatch_rate WHERE bucket_key = :bucket")
                     .bind("bucket", CanonicalJson.key("dispatch-rate", "user", CanonicalJson.key(owner.tenantId(), owner.subjectId())))
                     .mapValue(Integer.class).one();
@@ -16061,7 +16061,7 @@ class R2dbcMySqlIT {
             assertEquals(first.fencingToken() + 1, next.fencingToken());
             assertEquals(StoreOutcome.Code.LEASE_LOST, outbox.acknowledge(first).block(DEADLINE).code());
             assertEquals(StoreOutcome.Code.APPLIED, outbox.acknowledge(next).block(DEADLINE).code());
-            assertEquals(StoreOutcome.Code.REPLAYED, legacy.acknowledge(next).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.REPLAYED, otherWorker.acknowledge(next).block(DEADLINE).code());
         } finally {
             db.sql("DELETE FROM arte_ai_outbox WHERE message_key IN (:first, :second)")
                     .bind("first", firstKey).bind("second", secondKey).then().block(DEADLINE);

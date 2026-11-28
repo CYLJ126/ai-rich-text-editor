@@ -893,7 +893,7 @@ public class ResourceContextIntegrationTest {
 
     private void dispatch(AcceptedExecution accepted, ModelGateway gateway) {
         var properties = new AiExecutionProperties(true, false, 2, Duration.ofMillis(100), Duration.ofSeconds(10),
-                Duration.ofSeconds(10), Duration.ofDays(1));
+                Duration.ofSeconds(10), Duration.ofDays(1), com.arte.ai.testing.TestAiConfiguration.noDispatchLimit(), null);
         var dispatcher = new GenerationDispatcher(fixture.authorization, fixture.catalog, fixture.catalog, fixture.catalog.readAdapter(),
                 fixture.catalog.policyProvider(), fixture.catalog.admissionGuard(), fixture.executions, fixture.executions,
                 fixture.executions, fixture.payloads, fixture.payloads, fixture.executions, gateway,

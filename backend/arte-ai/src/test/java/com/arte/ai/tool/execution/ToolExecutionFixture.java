@@ -101,7 +101,7 @@ final class ToolExecutionFixture implements AutoCloseable {
     final ToolGateway gateway;
     final ToolDispatcher dispatcher;
     final AiExecutionProperties executionProperties = new AiExecutionProperties(true, false, 4,
-            Duration.ofMillis(100), Duration.ofSeconds(3), Duration.ofSeconds(3), Duration.ofDays(1));
+            Duration.ofMillis(100), Duration.ofSeconds(3), Duration.ofSeconds(3), Duration.ofDays(1), com.arte.ai.testing.TestAiConfiguration.noDispatchLimit(), null);
     final Scheduler toolIo = Schedulers.newBoundedElastic(4, 32, "tool-business-test");
     final Scheduler timer = Schedulers.newSingle("tool-worker-test");
     final AtomicInteger invocations = new AtomicInteger();

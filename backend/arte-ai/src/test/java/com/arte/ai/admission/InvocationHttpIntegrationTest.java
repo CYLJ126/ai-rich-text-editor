@@ -182,7 +182,7 @@ public class InvocationHttpIntegrationTest {
             qwenGateway = null;
         }
         var settings = new AiExecutionProperties(true, false, 4, Duration.ofSeconds(1),
-                Duration.ofMinutes(1), Duration.ofMinutes(1), Duration.ofDays(1));
+                Duration.ofMinutes(1), Duration.ofMinutes(1), Duration.ofDays(1), com.arte.ai.testing.TestAiConfiguration.noDispatchLimit(), null);
         var previewStore = new com.arte.ai.spi.persistence.ExecutionEventStore() {
             public Mono<StoreOutcome<List<ExecutionEvent<?>>>> appendBatch(ExecutionCommands.Append command) {
                 return Mono.defer(() -> (outputGate == null ? Mono.<Void>empty() : outputGate.asMono())

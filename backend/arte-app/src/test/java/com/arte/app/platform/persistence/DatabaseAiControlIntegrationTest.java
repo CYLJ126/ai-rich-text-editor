@@ -193,7 +193,7 @@ class DatabaseAiControlIntegrationTest {
         f.jdbc.execute("CREATE TABLE test_chat_link (conversation_id VARCHAR(64) PRIMARY KEY)");
         context().withUserConfiguration(AiExecutionConfiguration.class, com.arte.ai.testing.JdbcChatCommandFixtureConfiguration.class)
                 .withPropertyValues("arte.ai-chat-command.gate-enabled=true", "arte.ai-chat-command.send-enabled=true",
-                        "arte.ai-execution.enabled=true").run(c -> {
+                        "arte.ai-execution.enabled=true", "arte.ai-execution.dispatch-limits.enabled=false").run(c -> {
                     assertNull(c.getStartupFailure());
                     DatabaseAiControlService source = c.getBean(DatabaseAiControlService.class);
                     DatabaseAiTestCatalog.publish(source, c, f.actor, meta("import"));

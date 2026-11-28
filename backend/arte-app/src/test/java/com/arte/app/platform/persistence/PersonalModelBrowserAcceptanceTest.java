@@ -127,7 +127,7 @@ class PersonalModelBrowserAcceptanceTest {
                                 MybatisPayloadPersistence payloads = c.getBean(MybatisPayloadPersistence.class);
                                 GenerationDispatcher dispatcher = new GenerationDispatcher(c.getBean(AdmissionAuthorization.class), c.getBean(CapabilityCatalog.class), c.getBean(BindingManager.class),
                                         c.getBean(PublishedAiCatalog.class), c.getBean(AiExecutionPolicyProvider.class), c.getBean(AiAdmissionAuthorizationGuard.class), executions, executions, executions, payloads, payloads, executions,
-                                        c.getBean(ModelGateway.class), c.getBean(AiProperties.class), new AiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
+                                        c.getBean(ModelGateway.class), c.getBean(AiProperties.class), new AiExecutionProperties(true, false, 0, null, null, null, null, com.arte.ai.testing.TestAiConfiguration.noDispatchLimit(), null), Clock.systemUTC(), null);
                                 OutboxMessage message = executions.claim(OutboxMessage.Kind.DISPATCH, "browser-worker", Duration.ofSeconds(60), 1).block(Duration.ofSeconds(15)).getFirst();
                                 dispatcher.dispatch(message, ExecutionRuntimeContext.start(accepted.request().context())).block(Duration.ofSeconds(20));
                                 Invocation complete = executions.find(ExecutionOwners.from(accepted.request().context()), accepted.request().context().executionId()).block(Duration.ofSeconds(15));

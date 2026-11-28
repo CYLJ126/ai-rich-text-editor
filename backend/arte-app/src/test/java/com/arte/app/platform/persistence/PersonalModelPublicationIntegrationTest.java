@@ -495,7 +495,7 @@ class PersonalModelPublicationIntegrationTest {
                 GenerationDispatcher dispatcher = new GenerationDispatcher(c.getBean(AdmissionAuthorization.class), c.getBean(CapabilityCatalog.class), c.getBean(BindingManager.class),
                         c.getBean(PublishedAiCatalog.class), c.getBean(AiExecutionPolicyProvider.class), c.getBean(AiAdmissionAuthorizationGuard.class), executions, executions, executions, payloads, payloads, executions,
                         c.getBean(com.arte.ai.spi.gateway.ModelGateway.class), infrastructure,
-                        new AiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
+                        new AiExecutionProperties(true, false, 0, null, null, null, null, com.arte.ai.testing.TestAiConfiguration.noDispatchLimit(), null), Clock.systemUTC(), null);
                 OutboxMessage message = executions.claim(OutboxMessage.Kind.DISPATCH, "independent-worker", Duration.ofSeconds(60), 1).block(WAIT).getFirst();
                 dispatcher.dispatch(message, ExecutionRuntimeContext.start(accepted.request().context())).block(WAIT);
                 Invocation complete = executions.find(message.owner(), message.invocationId()).block(WAIT);
@@ -591,7 +591,7 @@ class PersonalModelPublicationIntegrationTest {
                     assertInstanceOf(ModelPublicationCredentialResolver.class, c.getBean(ConnectionCredentialResolver.class));
                     GenerationDispatcher dispatcher = new GenerationDispatcher(c.getBean(AdmissionAuthorization.class), c.getBean(CapabilityCatalog.class), c.getBean(BindingManager.class),
                             c.getBean(PublishedAiCatalog.class), c.getBean(AiExecutionPolicyProvider.class), c.getBean(AiAdmissionAuthorizationGuard.class), executions, executions, executions, payloads, payloads, executions,
-                            gateway, c.getBean(AiProperties.class), new AiExecutionProperties(true, false, 0, null, null, null, null), Clock.systemUTC(), null);
+                            gateway, c.getBean(AiProperties.class), new AiExecutionProperties(true, false, 0, null, null, null, null, com.arte.ai.testing.TestAiConfiguration.noDispatchLimit(), null), Clock.systemUTC(), null);
                     OutboxMessage message = executions.claim(OutboxMessage.Kind.DISPATCH, "personal-test-worker", Duration.ofSeconds(60), 1).block(WAIT).getFirst();
                     dispatcher.dispatch(message, ExecutionRuntimeContext.start(accepted.request().context())).block(WAIT);
                     Invocation complete = executions.find(message.owner(), message.invocationId()).block(WAIT);

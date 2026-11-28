@@ -103,7 +103,7 @@ class AssistantExecutionIntegrationTest {
                     .withBean(ResourceContextAdapter.class, () -> source)
                     .withConfiguration(AutoConfigurations.of(AiExecutionConfiguration.class))
                     .withPropertyValues("arte.ai-assistant.enabled=true", "arte.ai-execution.enabled=true",
-                            "arte.ai-execution.worker-enabled=false")
+                            "arte.ai-execution.worker-enabled=false", "arte.ai-execution.dispatch-limits.enabled=false")
                     .run(context -> {
                         assertNull(context.getStartupFailure(), () -> String.valueOf(context.getStartupFailure()));
                         fixture.prepare(context, "127.0.0.1", true);

@@ -114,7 +114,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
                 })
                 .withConfiguration(AutoConfigurations.of(AiToolConfiguration.class, AiToolGatewayConfiguration.class,
                         AiToolExecutionConfiguration.class, AiToolManagementConfiguration.class, AiExecutionConfiguration.class))
-                .withPropertyValues("arte.ai-tool.enabled=true", "arte.ai-tool.discovery.refresh-on-startup=true", "arte.ai-execution.enabled=true", "arte.ai-execution.worker-enabled=false",
+                .withPropertyValues("arte.ai-tool.enabled=true", "arte.ai-tool.discovery.refresh-on-startup=true", "arte.ai-execution.enabled=true", "arte.ai-execution.worker-enabled=false", "arte.ai-execution.dispatch-limits.enabled=false",
                         "arte.ai-execution.concurrency=6", "arte.ai-execution.scheduling.enabled=true",
                         "arte.ai-execution.scheduling.slots.generation=2", "arte.ai-execution.scheduling.slots.tool-short=2",
                         "arte.ai-execution.scheduling.slots.tool-long=1", "arte.ai-execution.scheduling.slots.outcome-check=1",

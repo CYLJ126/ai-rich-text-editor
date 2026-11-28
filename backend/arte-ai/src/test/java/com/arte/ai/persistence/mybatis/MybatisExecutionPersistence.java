@@ -12,7 +12,6 @@ import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.common.execution.ExecutionEvent;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.validation.ContractChecks;
-import com.arte.ai.config.AiExecutionProperties.DispatchLimits;
 import com.arte.ai.config.AiSchedulingProperties;
 import com.arte.ai.persistence.mybatis.mapper.*;
 import com.arte.ai.persistence.mybatis.mapper.PersistenceRows.OperationRow;
@@ -63,7 +62,7 @@ import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
  */
 @Slf4j
 public final class MybatisExecutionPersistence implements TransactionalExecutionReads, ToolBillingStore, ExecutionStore, ExecutionReadStore, ExecutionEventStore,
-        ExecutionOutboxStore, AdmissionCatalogStore, BudgetService, ReconciliationStore, DispatchLimitStore, DispatchPreparationStore, ToolRecoveryStore, DispatchSchedulingStore {
+        ExecutionOutboxStore, AdmissionCatalogStore, BudgetService, ReconciliationStore, DispatchPreparationStore, ToolRecoveryStore, DispatchSchedulingStore {
 
     @FunctionalInterface
     public interface ChatCommandGate {
@@ -87,7 +86,6 @@ public final class MybatisExecutionPersistence implements TransactionalExecution
     private final ToolChatBudgetPersistence runBudgets;
     private final EventMapper event;
     private final OutboxMapper outbox;
-    private final DispatchLimitMapper dispatchLimits;
     private final PayloadMapper payload;
     private final TransactionTemplate transaction;
     private final TransactionTemplate readTransaction;
@@ -145,7 +143,6 @@ public final class MybatisExecutionPersistence implements TransactionalExecution
         this.runBudgets = new ToolChatBudgetPersistence(sessions, codec);
         this.event = sessions.getMapper(EventMapper.class);
         this.outbox = sessions.getMapper(OutboxMapper.class);
-        this.dispatchLimits = sessions.getMapper(DispatchLimitMapper.class);
         this.payload = sessions.getMapper(PayloadMapper.class);
         this.schedulingMapper = sessions.getMapper(SchedulingMapper.class);
         this.toolApprovals = sessions.getMapper(ToolApprovalMapper.class);
@@ -1807,10 +1804,6 @@ public final class MybatisExecutionPersistence implements TransactionalExecution
             var expiry = now().plus(lease);
             outbox.claimMessage(message.workerId(), message.fencingToken(), expiry.toEpochMilli(), message.messageId());
             scheduling.renew(message, expiry.toEpochMilli());
-            // 限流表随 DDL 一起部署；不存在 Permit 时 UPDATE 不产生行。
-            if (message.kind() == OutboxMessage.Kind.DISPATCH) {
-                dispatchLimits.renew(message.messageId(), message.fencingToken(), expiry.toEpochMilli());
-            }
             return StoreOutcome.applied(new OutboxMessage(message.messageId(), message.executionId(), message.owner(), message.kind(),
                     message.eventSequence(), message.workerId(), message.fencingToken(), expiry, message.workClass()));
         });
@@ -1828,60 +1821,6 @@ public final class MybatisExecutionPersistence implements TransactionalExecution
             scheduling.release(message);
             return StoreOutcome.applied(message);
         });
-    }
-
-    @Override
-    public Mono<DispatchLimitStore.Decision> acquireDispatchPermit(OutboxMessage message, String modelKey,
-                                                                   DispatchLimits limits) {
-        return tx(() -> {
-            require(message.kind() == OutboxMessage.Kind.DISPATCH, INVALID_STATE);
-            lock(hash("dispatch-limits", "global"));
-            var rows = outbox.lockMessage(message.messageId());
-            require(!rows.isEmpty(), NOT_FOUND);
-            var row = rows.getFirst();
-            claimed(message, row);
-            long current = now().toEpochMilli();
-            dispatchLimits.expire(current);
-            var existing = dispatchLimits.permit(message.messageId());
-            if (!existing.isEmpty()) {
-                require(existing.getFirst().token() == message.fencingToken(), LEASE_LOST);
-                return new DispatchLimitStore.Decision(true, Duration.ZERO);
-            }
-            String tenant = hash(message.owner().tenantId());
-            String user = hash(message.owner().tenantId(), message.owner().subjectId());
-            String model = hash(modelKey);
-            String[] dimensions = {"global", "tenant", "user", "model"};
-            String[] scopes = {"global", tenant, user, model};
-            int[] concurrency = {limits.globalConcurrency(), limits.tenantConcurrency(), limits.userConcurrency(), limits.modelConcurrency()};
-            int[] rates = {limits.globalRequests(), limits.tenantRequests(), limits.userRequests(), limits.modelRequests()};
-            long delay = 0;
-            var windows = new ArrayList<DispatchLimitMapper.Window>();
-            for (int i = 0; i < dimensions.length; i++) {
-                if (dispatchLimits.active(dimensions[i], scopes[i], current) >= concurrency[i])
-                    delay = Math.max(delay, 250);
-                String bucket = hash("dispatch-rate", dimensions[i], scopes[i]);
-                var stored = dispatchLimits.window(bucket);
-                var window = stored.isEmpty() || stored.getFirst().startsAt() + limits.window().toMillis() <= current
-                        ? new DispatchLimitMapper.Window(current, 0) : stored.getFirst();
-                windows.add(window);
-                if (window.requests() >= rates[i])
-                    delay = Math.max(delay, window.startsAt() + limits.window().toMillis() - current);
-            }
-            if (delay > 0) return new DispatchLimitStore.Decision(false, Duration.ofMillis(delay));
-            for (int i = 0; i < dimensions.length; i++) {
-                String bucket = hash("dispatch-rate", dimensions[i], scopes[i]);
-                if (dispatchLimits.window(bucket).isEmpty()) dispatchLimits.insertWindow(bucket, current);
-                var window = windows.get(i);
-                dispatchLimits.saveWindow(bucket, window.startsAt(), window.requests() + 1);
-            }
-            dispatchLimits.insertPermit(message.messageId(), message.fencingToken(), tenant, user, model, row.leaseUntil());
-            return new DispatchLimitStore.Decision(true, Duration.ZERO);
-        }).onErrorMap(Rejected.class, error -> AdmissionException.fromStoreRejection(error.code));
-    }
-
-    @Override
-    public Mono<Void> releaseDispatchPermit(OutboxMessage message) {
-        return tx(() -> dispatchLimits.release(message.messageId(), message.fencingToken())).then();
     }
 
     @Override
