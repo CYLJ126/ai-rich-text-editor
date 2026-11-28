@@ -410,6 +410,42 @@
   display: none;
 }
 
+/* 模型面板的横向滚动条使用 tiny 样式，竖向滚动仍可用但不显示滚动条。 */
+.ainew-models-pane :where(*)::-webkit-scrollbar:vertical,
+.ainew-models-popup :where(*)::-webkit-scrollbar:vertical {
+  display: none;
+  width: 0;
+}
+
+.ainew-models-popup .ant-select-dropdown-list-holder {
+  scrollbar-width: none;
+}
+
+.ainew-models-popup .ant-select-dropdown-list-scrollbar-vertical {
+  display: none !important;
+}
+
+.ainew-models-popup .ant-select-dropdown-list-scrollbar-horizontal .ant-select-dropdown-list-scrollbar-thumb {
+  background: var(--tiny-scrollbar-color) !important;
+  border: 1px solid transparent;
+  border-radius: 8px !important;
+  background-clip: padding-box !important;
+}
+
+.ainew-models-pane > .ant-segmented {
+  margin-bottom: 8px;
+}
+
+.ainew-model-catalog:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ainew-model-catalog > .ant-typography {
+  margin-bottom: 0;
+}
+
 /* 侧栏主标签等宽分配，图标尺寸与间距不影响内容区内的其他 Tabs。 */
 .ainew-settings-tabs > .ant-tabs-nav .ant-tabs-nav-list {
   flex: 1;
@@ -446,7 +482,7 @@
 }
 
 .ainew-model-card.ant-card {
-  margin-bottom: 12px;
+  margin-bottom: 0;
   min-width: 0;
   border: 1px solid var(--ant-color-border);
   border-radius: 8px;

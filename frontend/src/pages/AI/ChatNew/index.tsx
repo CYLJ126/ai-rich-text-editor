@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   Collapse,
+  ConfigProvider,
   Descriptions,
   Empty,
   Flex,
@@ -739,10 +740,10 @@ function WorkspaceChat({
       {
         key: 'models',
         label: '',
-        className: 'ainew-models-pane',
+        className: 'ainew-models-pane tiny-scrollbar-scope',
         icon: <Tooltip title='模型管理'><AppstoreOutlined aria-label="模型管理"/></Tooltip>,
         forceRender: true,
-        children: <>
+        children: <ConfigProvider select={{classNames: {popup: {root: 'ainew-models-popup tiny-scrollbar-scope'}}}}>
           <Segmented block aria-label="模型视图" value={modelMode} disabled={aiSettingsUnsafe || modelManagementUnsafe}
                      options={[{label: '可用模型', value: 'catalog'}, {label: '我可管理', value: 'manage'}]}
                      onChange={value => {
@@ -750,7 +751,7 @@ function WorkspaceChat({
                        if (value === 'manage') setModelManagementVisited(true);
                      }}/>
           {/* 可用模型 Tab页 */}
-          <div hidden={modelMode !== 'catalog'} className='scrollbar-none'>
+          <div hidden={modelMode !== 'catalog'} className="ainew-model-catalog">
             <Typography.Paragraph>当前可用目录；可在“我可管理”中维护个人／租户模型。</Typography.Paragraph>
             <WorkspaceAiUsagePanel context={context}
                                    automaticTarget={automaticBudgetTarget}
@@ -822,7 +823,7 @@ function WorkspaceChat({
                 recheckAccess();
               }}/>
           </div>}
-        </>
+        </ConfigProvider>
       },
       {
         key: 'assistants',
