@@ -4,10 +4,7 @@ import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.application.search.ConversationSearchEvidence;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.search.SearchFailure;
-import com.arte.ai.persistence.mybatis.mapper.PayloadMapper;
-import com.arte.ai.persistence.mybatis.mapper.PersistenceRows;
 import com.arte.ai.persistence.mybatis.mapper.SearchReadMapper;
-import com.arte.ai.persistence.mybatis.mapper.ToolChatRunMapper;
 import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.pojo.conversation.Turn;
 import com.arte.ai.pojo.execution.Invocation;
@@ -43,8 +40,6 @@ import static com.arte.ai.serialization.CanonicalJson.key;
 public final class MybatisConversationSearchReads implements ConversationSearchReads {
 
     private final SearchReadMapper mapper;
-    private final PayloadMapper payloads;
-    private final ToolChatRunMapper runs;
     private final ExecutionRecordCodec codec;
     private final ConversationArchiveReader archives;
     private final TransactionTemplate read;
@@ -55,8 +50,7 @@ public final class MybatisConversationSearchReads implements ConversationSearchR
     public MybatisConversationSearchReads(DataSource dataSource, ExecutionRecordCodec codec, ConversationArchiveReader archives) {
         var sessions = new SqlSessionTemplate(SearchSqlSessionFactory.create(dataSource));
         mapper = sessions.getMapper(SearchReadMapper.class);
-        payloads = sessions.getMapper(PayloadMapper.class);
-        runs = sessions.getMapper(ToolChatRunMapper.class);
+
         this.codec = codec;
         this.archives = archives;
         read = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
@@ -123,11 +117,11 @@ public final class MybatisConversationSearchReads implements ConversationSearchR
             excluded.forEach(conversations::remove);
             var turns = turns(conversations.keySet(), candidates.stream().map(h -> ConversationSearchEvidence.field(h.source(), "turnId")).filter(Objects::nonNull).collect(Collectors.toSet()));
             var invocations = invocations(owner, candidates.stream().map(h -> ConversationSearchEvidence.field(h.source(), "invocationId")).filter(Objects::nonNull).collect(Collectors.toSet()));
-            var runLinks = ToolChatProjection.finalChats(runs, codec, invocations.values());
+            var runLinks = ToolChatProjection.finalChats(mapper, codec, invocations.values());
             var resultIds = invocations.values().stream().filter(i -> i.result() != null && i.state().terminal()).map(i -> i.result().resultId()).distinct().toList();
-            var results = new HashMap<String, PersistenceRows.ResultBatchRow>();
+            var results = new HashMap<String, SearchReadMapper.ResultBatchRow>();
             if (!resultIds.isEmpty())
-                for (var r : payloads.results(ownerKey(owner), resultIds)) results.put(r.idKey(), r);
+                for (var r : mapper.results(ownerKey(owner), resultIds)) results.put(r.idKey(), r);
             var titles = conversations.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().title()));
             return ConversationSearchEvidence.visible(owner, candidates, titles, turns, invocations,
                     (invocation, turn) -> linked(invocation, turn.conversationId(), turn.turnId(),
@@ -138,7 +132,7 @@ public final class MybatisConversationSearchReads implements ConversationSearchR
         });
     }
 
-    private InvocationResult.Generation generation(ExecutionOwner owner, Invocation i, PersistenceRows.ResultBatchRow row) {
+    private InvocationResult.Generation generation(ExecutionOwner owner, Invocation i, SearchReadMapper.ResultBatchRow row) {
         if (i.request().input() instanceof GenerationRequest request && !request.sources().isEmpty()) {
             return null;
         }
@@ -156,7 +150,7 @@ public final class MybatisConversationSearchReads implements ConversationSearchR
         return g;
     }
 
-    private static boolean linked(Invocation i, String conv, String turn, ToolChatRunMapper.Chat chat) {
+    private static boolean linked(Invocation i, String conv, String turn, SearchReadMapper.Chat chat) {
         if (i.conversation() != null)
             return i.conversation().conversationId().equals(conv) && i.conversation().turnId().equals(turn);
         return chat != null && chat.conversationId().equals(conv) && chat.turnId().equals(turn);
@@ -166,13 +160,13 @@ public final class MybatisConversationSearchReads implements ConversationSearchR
     public Set<String> readableInvocations(ExecutionOwner owner, Map<String, Invocation> invocations) {
         if (invocations.size() > 20) throw new IllegalArgumentException("Invocation visibility batch exceeds limit");
         // 先取得父 Run 归属以批量校验归档；事务内再次核验最终子调用及 Turn，避免孤儿 ID 绕过会话可见性。
-        var links = ToolChatProjection.finalChats(runs, codec, invocations.values());
+        var links = ToolChatProjection.finalChats(mapper, codec, invocations.values());
         var ids = new HashSet<String>();
         invocations.values().stream().filter(i -> i.conversation() != null).forEach(i -> ids.add(i.conversation().conversationId()));
         links.values().forEach(c -> ids.add(c.conversationId()));
         var excluded = archived(owner, ids);
         return read.execute(status -> {
-            var currentLinks = ToolChatProjection.finalChats(runs, codec, invocations.values());
+            var currentLinks = ToolChatProjection.finalChats(mapper, codec, invocations.values());
             var cs = conversations(owner, ids);
             excluded.forEach(cs::remove);
             var turnIds = new HashSet<String>();

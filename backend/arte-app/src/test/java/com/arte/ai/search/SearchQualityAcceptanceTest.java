@@ -15,8 +15,6 @@ import com.arte.ai.config.AiSearchProperties;
 import com.arte.ai.context.ExecutionContextFactory;
 import com.arte.ai.infrastructure.search.ElasticsearchConversationSearchIndex;
 import com.arte.ai.persistence.mybatis.MybatisConversationSearchReads;
-import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
 import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.pojo.execution.Attempt;
 import com.arte.ai.pojo.execution.InvocationResult;
@@ -127,17 +125,17 @@ public class SearchQualityAcceptanceTest {
         var reads = new MybatisConversationSearchReads(f.ds, f.codec, (o, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet())));
         service = new DefaultConversationSearchService(new ElasticsearchConversationSearchIndex(new ReactiveElasticsearchClient(env.es._transport()), config), env.sessions, reads,
                 new SearchReadAuthorization(resolver, clock), config, env.app, clock);
-        var store = new MybatisExecutionPersistence(f.ds, f.codec, env.app);
+        var stores = SearchExecutionTestStores.connect(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                pool.getJdbcUrl(), pool.getUsername(), pool.getPassword()), f.codec);
         var props = new TestAiConfiguration(true, "appDataSource", "release", new AiProperties.Persistence(2, 100), new AiProperties.Limits(1000, 1000, 10000, Duration.ofSeconds(30), Duration.ofMinutes(5)), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
-        conversations = new DefaultConversationService(store, com.arte.ai.testing.TestAuthorizations.create(resolver, props, clock), clock,
+        conversations = new DefaultConversationService(stores.states(), com.arte.ai.testing.TestAuthorizations.create(resolver, props, clock), clock,
                 (o, ids) -> Mono.just(ids.stream().filter(f.archived::contains).collect(java.util.stream.Collectors.toSet())));
-        events = new DefaultExecutionEventService(com.arte.ai.testing.TestAuthorizations.create(resolver, props, clock), store, store,
-                new MybatisPayloadPersistence(f.ds, f.codec, env.app), null, clock, null, null,
+        events = stores.events(com.arte.ai.testing.TestAuthorizations.create(resolver, props, clock), clock,
                 (owner, ids) -> Mono.fromCallable(() -> reads.readableInvocations(owner, ids)).subscribeOn(env.app));
         var http = new AiHttpContext(new ExecutionContextFactory(resolver, clock), props.deployment());
         client = WebTestClient.bindToController(new AiConversationSearchController(service, http, props.deployment()),
                         new AiConversationController(conversations, new ConversationHttpContext(http, props.deployment())),
-                        new AiInvocationController(null, events, http, props.deployment(), null, new com.arte.ai.application.conversation.ConversationExecutionPolicy(store)))
+                        new AiInvocationController(null, events, http, props.deployment(), null, new com.arte.ai.application.conversation.ConversationExecutionPolicy(stores.states())))
                 .controllerAdvice(new ConversationExceptionHandler())
                 .webFilter((exchange, chain) -> {
                     var auth = UsernamePasswordAuthenticationToken.authenticated("alice", "test", List.of());

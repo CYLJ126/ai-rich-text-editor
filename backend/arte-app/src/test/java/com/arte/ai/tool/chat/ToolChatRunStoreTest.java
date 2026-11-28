@@ -5,7 +5,12 @@ import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ai.persistence.mybatis.MybatisToolChatRunStore;
+import com.arte.ai.application.execution.LocalExecutionEventNotifier;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
+import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
+import com.arte.app.platform.ai.R2dbcToolChatRunStore;
+import com.arte.app.platform.persistence.AiR2dbcTestDatabase;
 import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
@@ -25,7 +30,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
@@ -55,7 +60,10 @@ public class ToolChatRunStoreTest {
         final reactor.core.scheduler.Scheduler io = Schedulers.newBoundedElastic(8, 64, "tool-chat-db-test");
         final JdbcTemplate jdbc;
         final JacksonExecutionRecordCodec codec = new JacksonExecutionRecordCodec();
-        final MybatisToolChatRunStore store;
+        final AiR2dbcTestDatabase database;
+        final R2dbcBudgetSettlementService budgets;
+        final R2dbcExecutionOutboxStore outbox;
+        final R2dbcToolChatRunStore store;
         final ExecutionOwner owner = new ExecutionOwner("tenant", "workspace", "subject");
         final AtomicBoolean allowed = new AtomicBoolean(true);
         final Fixture fixture = fixture("text", "v1");
@@ -64,17 +72,21 @@ public class ToolChatRunStoreTest {
             source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000");
             jdbc = new JdbcTemplate(source);
             new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).execute(source);
+            database = AiR2dbcTestDatabase.connect(source);
+            budgets = new R2dbcBudgetSettlementService(database.client(), database.transactions(), codec, new LocalExecutionEventNotifier());
+            outbox = new R2dbcExecutionOutboxStore(database.client(), database.transactions(), budgets,
+                    new AiExecutionProperties(true, false, 0, null, null, null, null));
             store = restart();
         }
 
-        MybatisToolChatRunStore restart() {
-            return new MybatisToolChatRunStore(source, codec, io);
+        R2dbcToolChatRunStore restart() {
+            return new R2dbcToolChatRunStore(database.client(), database.transactions(), codec, budgets, Optional.of(outbox), false);
         }
 
-        void authorize() {
-            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
-            assertTrue(TransactionSynchronizationManager.hasResource(source));
-            if (!allowed.get()) throw new AccessDeniedException("Test qualification revoked");
+        Mono<Void> authorize() {
+            return database.transactions().requireWritable()
+                    .then(Mono.defer(() -> allowed.get() ? Mono.empty()
+                            : Mono.error(new AccessDeniedException("Test qualification revoked"))));
         }
 
         ToolChatRunSnapshot input(String runId, String key) {
@@ -104,7 +116,7 @@ public class ToolChatRunStoreTest {
         }
 
         ToolChatRun accept(ToolChatRunSnapshot input) {
-            return store.accept(input, ignored -> authorize()).block(WAIT).value();
+            return store.acceptReactive(input, ignored -> authorize()).block(WAIT).value();
         }
 
         ToolChatCommands.Lease claim() {
@@ -117,7 +129,7 @@ public class ToolChatRunStoreTest {
         }
 
         StoreOutcome<ToolChatCommands.Receipt> advance(ToolChatCommands.Advance command) {
-            return store.advance(command, ignored -> authorize()).block(WAIT);
+            return store.advanceReactive(command, ignored -> authorize()).block(WAIT);
         }
 
         ToolChatCommands.Advance tools(ToolChatCommands.Lease lease, long version, String key, String... callIds) {
@@ -155,16 +167,16 @@ public class ToolChatRunStoreTest {
             var first = r.input("run", "key");
             var accepted = r.accept(first);
             var retried = r.input("new-id", "key");
-            assertEquals(REPLAYED, r.store.accept(retried, ignored -> r.authorize()).block(WAIT).code());
+            assertEquals(REPLAYED, r.store.acceptReactive(retried, ignored -> r.authorize()).block(WAIT).code());
             assertEquals(accepted, r.run());
             assertEquals(first, r.restart().snapshot(r.owner, "run").block(WAIT));
             assertEquals(1, r.count("arte_ai_tool_chat_run_work"));
             assertEquals(0, r.count("arte_ai_invocation"));
             assertEquals(0, r.count("arte_ai_tool_chat_run_step"));
             var conflict = r.input("other", "key", 2, 5);
-            assertEquals(IDEMPOTENCY_CONFLICT, r.store.accept(conflict, ignored -> r.authorize()).block(WAIT).code());
+            assertEquals(IDEMPOTENCY_CONFLICT, r.store.acceptReactive(conflict, ignored -> r.authorize()).block(WAIT).code());
             r.allowed.set(false);
-            assertThrows(AccessDeniedException.class, () -> r.store.accept(retried, ignored -> r.authorize()).block(WAIT));
+            assertThrows(AccessDeniedException.class, () -> r.store.acceptReactive(retried, ignored -> r.authorize()).block(WAIT));
         }
     }
 
@@ -172,18 +184,18 @@ public class ToolChatRunStoreTest {
     public void concurrentAcceptanceAndAdvanceCreateOnlyOneLogicalChildAndReplayOriginalReceipt() {
         try (var r = new Rig()) {
             var input = r.input("run", "key");
-            var accepted = Flux.range(0, 8).flatMap(i -> r.store.accept(input, ignored -> r.authorize()), 8).collectList().block(WAIT);
+            var accepted = Flux.range(0, 8).flatMap(i -> r.store.acceptReactive(input, ignored -> r.authorize()), 8).collectList().block(WAIT);
             assertEquals(1, accepted.stream().filter(o -> o.code() == APPLIED).count());
             assertEquals(7, accepted.stream().filter(o -> o.code() == REPLAYED).count());
             var command = r.model(input, r.claim(), "model-0");
-            var outcomes = Flux.range(0, 8).flatMap(i -> r.store.advance(command, ignored -> r.authorize()), 8).collectList().block(WAIT);
+            var outcomes = Flux.range(0, 8).flatMap(i -> r.store.advanceReactive(command, ignored -> r.authorize()), 8).collectList().block(WAIT);
             assertEquals(1, outcomes.stream().filter(o -> o.code() == APPLIED).count());
             assertEquals(7, outcomes.stream().filter(o -> o.code() == REPLAYED).count());
             var original = outcomes.getFirst().value();
             assertEquals(1, r.count("arte_ai_tool_chat_run_step"));
             assertEquals(1, r.count("arte_ai_tool_chat_run_command"));
             assertEquals(1, r.run().version());
-            assertEquals(original, r.restart().advance(command, ignored -> r.authorize()).block(WAIT).value());
+            assertEquals(original, r.restart().advanceReactive(command, ignored -> r.authorize()).block(WAIT).value());
             assertEquals(ToolChatStep.childId("run", command.plans().getFirst()), original.steps().getFirst().childExecutionId());
         }
     }
@@ -199,7 +211,7 @@ public class ToolChatRunStoreTest {
             var tools = r.tools(r.claim(), 1, "tools-0", "call-1", "call-2");
             var original = r.advance(tools).value();
             var restored = r.restart();
-            assertEquals(original, restored.advance(tools, ignored -> r.authorize()).block(WAIT).value());
+            assertEquals(original, restored.advanceReactive(tools, ignored -> r.authorize()).block(WAIT).value());
             assertEquals(3, restored.steps(r.owner, "run").block(WAIT).size());
             assertEquals(2, r.run().toolSteps());
             assertEquals(input.tools(), restored.snapshot(r.owner, "run").block(WAIT).tools());

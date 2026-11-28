@@ -10,8 +10,6 @@ import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.persistence.mybatis.MybatisConversationSearchReads;
 import com.arte.ai.persistence.mybatis.MybatisConversationSearchSource;
-import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
 import com.arte.ai.pojo.context.ContextRequest;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ControlConfiguration;
@@ -30,6 +28,13 @@ import com.arte.ai.pojo.tool.ToolChatRun;
 import com.arte.ai.pojo.tool.ToolChatRunSnapshot;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.conversation.ConversationArchiveReader;
+import com.arte.ai.application.execution.LocalDispatchNotifier;
+import com.arte.app.platform.ai.R2dbcContextSnapshotStore;
+import com.arte.app.platform.ai.R2dbcConversationStateStore;
+import com.arte.app.platform.ai.R2dbcExecutionReadStore;
+import com.arte.app.platform.ai.R2dbcExecutionResultStore;
+import com.arte.app.platform.ai.R2dbcGenerationAdmissionStore;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import com.arte.ai.spi.search.ConversationSearchIndex;
 import com.arte.ai.testing.TestAiConfiguration;
 import com.arte.ai.testing.TestAuthorizationResolver;
@@ -81,8 +86,14 @@ public class ToolChatHistoryStoreTest {
 
     static final class Chat implements AutoCloseable {
         final ToolChatRunStoreTest.Rig r = new ToolChatRunStoreTest.Rig();
-        final MybatisExecutionPersistence executions = new MybatisExecutionPersistence(r.source, r.codec, r.io);
-        final MybatisPayloadPersistence payloads = new MybatisPayloadPersistence(r.source, r.codec, r.io);
+        final R2dbcConversationStateStore states = new R2dbcConversationStateStore(r.database.client(),
+                r.database.transactions(), r.codec, r.outbox, r.budgets);
+        final R2dbcExecutionReadStore executions = new R2dbcExecutionReadStore(r.database.client(), r.database.transactions(), r.codec);
+        final R2dbcExecutionResultStore payloads = new R2dbcExecutionResultStore(r.database.client(), r.database.transactions(), r.codec, r.budgets);
+        final R2dbcGenerationAdmissionStore admission = new R2dbcGenerationAdmissionStore(r.database.client(),
+                r.database.transactions(), r.codec, new R2dbcContextSnapshotStore(r.database.client(), r.database.transactions(), r.codec),
+                r.budgets, r.outbox, new LocalDispatchNotifier(), false,
+                new StaticListableBeanFactory().getBeanProvider(com.arte.app.platform.ai.R2dbcToolDispatchPreparation.class));
         final AtomicBoolean archived = new AtomicBoolean();
         final ConversationArchiveReader archives = (o, ids) -> Mono.just(archived.get() ? ids : Set.of());
         final MybatisConversationSearchSource search = new MybatisConversationSearchSource(r.source, r.codec, archives);
@@ -101,24 +112,24 @@ public class ToolChatHistoryStoreTest {
             var grant = new ControlConfiguration.Grant("user", "subject", ExecutionPrincipal.Kind.USER, "tenant", "workspace", "grant", true, scopes, Set.of(), Set.of());
             var properties = new TestAiConfiguration(true, "test", "release", null, null, List.of(grant), List.of(), List.of(), List.of(), List.of(), List.of());
             var authorization = com.arte.ai.testing.TestAuthorizations.create(new TestAuthorizationResolver(properties), properties, Clock.systemUTC());
-            conversations = new DefaultConversationService(executions, authorization, Clock.systemUTC(), archives);
-            history = new ChatHistoryLoader(conversations, authorization, executions, payloads, payloads, r.store);
+            conversations = new DefaultConversationService(states, authorization, Clock.systemUTC(), archives);
+            history = new ChatHistoryLoader(conversations, authorization, null, executions, payloads, r.store).executionReads(executions, admission);
             queries = new ToolChatQueryService(r.store, conversations, authorization, executions, payloads);
             var at = input.receivedAt();
-            executions.createConversation(new Conversation("conversation", r.owner, "test", 0, null, List.of(), Conversation.State.ACTIVE, at, at)).block(WAIT);
+            states.createConversationOnce(new Conversation("conversation", r.owner, "test", 0, null, List.of(), Conversation.State.ACTIVE, at, at), "create-conversation", key("create-conversation")).block(WAIT);
             turn = Turn.typed("turn", "conversation", 1, null, null, input.initialContext().messages().getLast(), List.of(AnswerCandidate.run("run")), null, 0, at, at);
         }
 
         StoreOutcome<ToolChatRun> accept() {
-            return r.store.acceptChat(input, turn, 0, ignored -> r.authorize()).block(WAIT);
+            return r.store.acceptChatReactive(input, turn, 0, ignored -> r.authorize()).block(WAIT);
         }
 
         Turn turn() {
-            return executions.findTurn(r.owner, "conversation", "turn").block(WAIT);
+            return states.findTurn(r.owner, "conversation", "turn").block(WAIT);
         }
 
         long version() {
-            return executions.findConversation(r.owner, "conversation").block(WAIT).version();
+            return states.findConversation(r.owner, "conversation").block(WAIT).version();
         }
 
         Object gate() {
@@ -177,7 +188,7 @@ public class ToolChatHistoryStoreTest {
             assertEquals(1, c.r.count("arte_ai_outbox"));
             assertEquals(1, c.r.count("arte_ai_conversation_message_fact"));
             var other = Turn.typed("turn2", "conversation2", 1, null, null, c.turn.userMessage(), c.turn.candidates(), null, 0, c.turn.createdAt(), c.turn.updatedAt());
-            assertEquals(IDEMPOTENCY_CONFLICT, c.r.store.acceptChat(c.input, other, 0, s -> c.r.authorize()).block(WAIT).code());
+            assertEquals(IDEMPOTENCY_CONFLICT, c.r.store.acceptChatReactive(c.input, other, 0, s -> c.r.authorize()).block(WAIT).code());
             c.r.allowed.set(false);
             assertThrows(org.springframework.security.access.AccessDeniedException.class, c::accept);
         }
@@ -204,14 +215,14 @@ public class ToolChatHistoryStoreTest {
             c.accept();
             var next = c.r.input("run2", "submit2");
             var turn = Turn.typed("turn2", "conversation", 2, null, null, next.initialContext().messages().getLast(), List.of(AnswerCandidate.run("run2")), null, 0, next.receivedAt(), next.receivedAt());
-            assertEquals(CONVERSATION_BUSY, c.r.store.acceptChat(next, turn, 1, s -> c.r.authorize()).block(WAIT).code());
+            assertEquals(CONVERSATION_BUSY, c.r.store.acceptChatReactive(next, turn, 1, s -> c.r.authorize()).block(WAIT).code());
             var request = new InvocationRequest<>(next.model().capability().definition(), next.model().definition(), CapabilityDescriptor.Kind.GENERATION,
                     new GenerationRequest(next.initialContext().messages(), next.generation(), List.of(), new GenerationRequest.TextOutput()),
                     new ExecutionOptions(next.context().deadline(), 1, 4096, 0, 0), next.context());
             var invocation = new Invocation(request, "0".repeat(64), new Invocation.ConversationLink("conversation", 1, "plain-turn"), next.initialContext().snapshotId(), null,
                     Invocation.State.ACCEPTED, 0, null, null, null, next.receivedAt(), next.receivedAt());
             var plain = new Turn("plain-turn", "conversation", 2, null, null, turn.userMessage(), List.of("run2"), null, 0, next.receivedAt(), next.receivedAt());
-            assertEquals(CONVERSATION_BUSY, c.executions.accept(new ExecutionCommands.Accept(invocation, plain)).block(WAIT).code());
+            assertEquals(CONVERSATION_BUSY, c.admission.accept(new ExecutionCommands.Accept(invocation, plain), next.initialContext(), c.r::authorize).block(WAIT).code());
             assertEquals(1, c.r.count("arte_ai_turn"));
             assertThrows(AdmissionException.class, c::load);
         }
@@ -326,7 +337,7 @@ public class ToolChatHistoryStoreTest {
             candidates.add(AnswerCandidate.run("run2"));
             var turn = Turn.typed(previous.turnId(), previous.conversationId(), previous.sequence(), previous.parentTurnId(), previous.supersedesTurnId(),
                     previous.userMessage(), candidates, previous.effectiveCandidate(), previous.version() + 1, previous.createdAt(), Instant.now());
-            assertEquals(APPLIED, c.r.store.acceptChat(input, turn, c.version(), ignored -> c.r.authorize()).block(WAIT).code());
+            assertEquals(APPLIED, c.r.store.acceptChatReactive(input, turn, c.version(), ignored -> c.r.authorize()).block(WAIT).code());
             assertEquals(2, c.r.count("arte_ai_conversation_message_fact"));
             var cancel = new ToolChatCommands.Advance(c.r.claim(), 0, "cancel-second", ToolChatRun.State.CANCELLED, FINISHED, 0, List.of(), null, null, null);
             assertEquals(APPLIED, c.r.advance(cancel).code());
@@ -340,14 +351,14 @@ public class ToolChatHistoryStoreTest {
     public void renamePreservesRunGateAndFinalAnswerAddsOneMessageFact() {
         try (var c = new Chat()) {
             c.accept();
-            long version = c.executions.conversationMetadata(c.r.owner, "conversation").block(WAIT).metadataVersion();
-            assertTrue(c.executions.changeConversationMetadata(c.r.owner, new ConversationList.Command("conversation", version, "renamed", null, "rename")).block(WAIT).successful());
+            long version = c.states.conversationMetadata(c.r.owner, "conversation").block(WAIT).metadataVersion();
+            assertTrue(c.states.changeConversationMetadata(c.r.owner, new ConversationList.Command("conversation", version, "renamed", null, "rename")).block(WAIT).successful());
             assertEquals("TOOL_CHAT_RUN", c.r.jdbc.queryForObject("SELECT active_kind FROM arte_ai_conversation", String.class));
             assertEquals(key("run"), c.gate());
             var child = c.finalModel(ModelResult.FinishReason.STOP);
             assertTrue(c.r.advance(c.finish(ToolChatRun.State.SUCCEEDED, child.result())).successful());
             assertEquals(2, c.r.count("arte_ai_conversation_message_fact"));
-            assertEquals("renamed", c.executions.findConversation(c.r.owner, "conversation").block(WAIT).title());
+            assertEquals("renamed", c.states.findConversation(c.r.owner, "conversation").block(WAIT).title());
         }
     }
 
@@ -355,16 +366,16 @@ public class ToolChatHistoryStoreTest {
     public void runOutboxHasTypedTargetIndependentCursorAndSafeGenericLeaseLifecycle() {
         try (var c = new Chat()) {
             c.accept();
-            assertTrue(c.executions.claim(OutboxMessage.Kind.EVENT, "events", Duration.ofSeconds(10), 10).block(WAIT).isEmpty());
-            assertTrue(c.executions.claim(OutboxMessage.Kind.DISPATCH, "dispatch", Duration.ofSeconds(10), 10).block(WAIT).isEmpty());
-            var event = c.executions.claim(OutboxMessage.Kind.RUN_EVENT, "runs", Duration.ofSeconds(10), 10).block(WAIT).getFirst();
+            assertTrue(c.r.outbox.claim(OutboxMessage.Kind.EVENT, "events", Duration.ofSeconds(10), 10).block(WAIT).isEmpty());
+            assertTrue(c.r.outbox.claim(OutboxMessage.Kind.DISPATCH, "dispatch", Duration.ofSeconds(10), 10).block(WAIT).isEmpty());
+            var event = c.r.outbox.claim(OutboxMessage.Kind.RUN_EVENT, "runs", Duration.ofSeconds(10), 10).block(WAIT).getFirst();
             assertEquals(AnswerCandidate.run("run"), event.target());
             assertEquals("run", event.executionId());
             assertThrows(IllegalArgumentException.class, event::invocationId);
-            assertTrue(c.executions.validateClaim(event).block(WAIT).successful());
-            assertTrue(c.executions.renewClaim(event, Duration.ofSeconds(10)).block(WAIT).successful());
-            assertEquals(APPLIED, c.executions.acknowledge(event).block(WAIT).code());
-            assertEquals(REPLAYED, c.executions.acknowledge(event).block(WAIT).code());
+            assertTrue(c.r.outbox.validateClaim(event).block(WAIT).successful());
+            assertTrue(c.r.outbox.renewClaim(event, Duration.ofSeconds(10)).block(WAIT).successful());
+            assertEquals(APPLIED, c.r.outbox.acknowledge(event).block(WAIT).code());
+            assertEquals(REPLAYED, c.r.outbox.acknowledge(event).block(WAIT).code());
             assertEquals(1, c.queries.events("run", 0, 10, c.context).block(WAIT).size());
             assertTrue(c.queries.events("run", 1, 10, c.context).block(WAIT).isEmpty());
             assertThrows(IllegalArgumentException.class, () -> c.queries.events("run", 2, 10, c.context).block(WAIT));

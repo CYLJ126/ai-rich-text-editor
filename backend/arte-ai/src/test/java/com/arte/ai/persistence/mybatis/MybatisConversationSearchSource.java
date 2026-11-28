@@ -2,9 +2,8 @@ package com.arte.ai.persistence.mybatis;
 
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.config.AiSearchProperties;
-import com.arte.ai.persistence.mybatis.mapper.PayloadMapper;
+import com.arte.ai.persistence.mybatis.mapper.SearchReadMapper;
 import com.arte.ai.persistence.mybatis.mapper.SearchSourceMapper;
-import com.arte.ai.persistence.mybatis.mapper.ToolChatRunMapper;
 import com.arte.ai.pojo.conversation.Conversation;
 import com.arte.ai.pojo.conversation.Turn;
 import com.arte.ai.pojo.execution.Invocation;
@@ -39,8 +38,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
 public final class MybatisConversationSearchSource implements ConversationSearchSource {
 
     private final SearchSourceMapper source;
-    private final PayloadMapper payloads;
-    private final ToolChatRunMapper runs;
+    private final SearchReadMapper reads;
     private final ExecutionRecordCodec codec;
     private final ConversationArchiveReader archives;
 
@@ -52,8 +50,7 @@ public final class MybatisConversationSearchSource implements ConversationSearch
                                            AiSearchProperties.Diagnostics diagnostics) {
         var sessions = new SqlSessionTemplate(SearchSqlSessionFactory.create(dataSource, diagnostics));
         source = sessions.getMapper(SearchSourceMapper.class);
-        payloads = sessions.getMapper(PayloadMapper.class);
-        runs = sessions.getMapper(ToolChatRunMapper.class);
+        reads = sessions.getMapper(SearchReadMapper.class);
         this.codec = Objects.requireNonNull(codec);
         this.archives = Objects.requireNonNull(archives);
     }
@@ -176,7 +173,7 @@ public final class MybatisConversationSearchSource implements ConversationSearch
                 throw new IllegalStateException("Invocation owner mismatch");
             if (i.request().kind() != com.arte.ai.pojo.control.CapabilityDescriptor.Kind.GENERATION)
                 return new Snapshot(unit, scope, Disposition.LIVE, List.of());
-            var chat = i.conversation() == null ? ToolChatProjection.finalChat(runs, codec, i) : null;
+            var chat = i.conversation() == null ? ToolChatProjection.finalChat(reads, codec, i) : null;
             String turnId = i.conversation() != null ? i.conversation().turnId() : chat == null ? null : chat.turnId();
             var turn = turnId == null ? null : read(Kind.T, key(turnId), Turn.class);
             int ordinal = turn == null ? -1 : turn.candidates().indexOf(ToolChatProjection.candidate(i));
@@ -185,7 +182,7 @@ public final class MybatisConversationSearchSource implements ConversationSearch
             if (ordinal >= 0 && i.state().terminal() && i.result() != null
                     && (!(i.request().input() instanceof GenerationRequest request) || request.sources().isEmpty())) {
                 var ref = i.result();
-                var row = payloads.result(ref.resultId());
+                var row = reads.result(ref.resultId());
                 String ownerKey = key(c.owner().tenantId(), c.owner().workspaceId(), c.owner().subjectId());
                 if (row == null) throw new MissingResult(scope);
                 if (!ownerKey.equals(row.ownerKey()) || !unit.key().equals(row.invocationKey())
@@ -215,7 +212,7 @@ public final class MybatisConversationSearchSource implements ConversationSearch
 
     private String conversationId(Invocation i) {
         if (i.conversation() != null) return i.conversation().conversationId();
-        var chat = ToolChatProjection.finalChat(runs, codec, i);
+        var chat = ToolChatProjection.finalChat(reads, codec, i);
         return chat == null ? null : chat.conversationId();
     }
 

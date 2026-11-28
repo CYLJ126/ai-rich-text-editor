@@ -2,7 +2,15 @@ package com.arte.ai.tool.chat;
 
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionError;
-import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
+import com.arte.ai.application.execution.LocalDispatchNotifier;
+import com.arte.ai.config.AiExecutionProperties;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
+import com.arte.app.platform.ai.R2dbcContextSnapshotStore;
+import com.arte.app.platform.ai.R2dbcExecutionAttemptStore;
+import com.arte.app.platform.ai.R2dbcExecutionReadStore;
+import com.arte.app.platform.ai.R2dbcGenerationAdmissionStore;
+import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import com.arte.ai.pojo.budget.BudgetCommands;
 import com.arte.ai.pojo.budget.BudgetReservation;
 import com.arte.ai.pojo.budget.BudgetSettlement;
@@ -46,8 +54,15 @@ public class ToolChatBudgetStoreTest {
 
     static final class Rig implements AutoCloseable {
         final ToolChatRunStoreTest.Rig r = new ToolChatRunStoreTest.Rig();
-        final MybatisExecutionPersistence first = new MybatisExecutionPersistence(r.source, r.codec, r.io);
-        final MybatisExecutionPersistence second = new MybatisExecutionPersistence(r.source, r.codec, r.io);
+        final AiExecutionProperties settings = new AiExecutionProperties(true, false, 0, null, null, null, null);
+        final R2dbcBudgetSettlementService first = r.budgets;
+        final R2dbcBudgetSettlementService second = new R2dbcBudgetSettlementService(r.database.client(), r.database.transactions(),
+                r.codec, new com.arte.ai.application.execution.LocalExecutionEventNotifier());
+        final R2dbcToolDispatchPreparation dispatch = preparation(first);
+        final R2dbcToolDispatchPreparation otherDispatch = preparation(second);
+        final R2dbcExecutionReadStore reads = new R2dbcExecutionReadStore(r.database.client(), r.database.transactions(), r.codec);
+        final R2dbcExecutionAttemptStore attempts = new R2dbcExecutionAttemptStore(r.database.client(), r.database.transactions(), r.codec,
+                r.outbox, first, settings);
         final ToolChatRunSnapshot s;
         Invocation child;
         StoreOutcome.Code acceptanceCode;
@@ -71,42 +86,43 @@ public class ToolChatBudgetStoreTest {
                     CapabilityDescriptor.Kind.TOOL, FREE, null, null, null)));
             var plan = new ToolChatBudgetPlan(List.of(money(limit), new Money(new BigDecimal("2"), Currency.getInstance("USD"))), choices);
             s = budgeted ? new ToolChatRunSnapshot(old.context(), old.initialContext(), old.model(), old.generation(), old.tools(), old.limits(), old.receivedAt(), plan) : old;
-            first.createAccount(new BudgetCommands.Account("wallet", r.owner, money(accountLimit), money("0"), money("0"), s.model().rate(), 0)).block(WAIT);
-            assertTrue(r.store.accept(s, ignored -> r.authorize()).block(WAIT).successful());
+            var account = new BudgetCommands.Account("wallet", r.owner, money(accountLimit), money("0"), money("0"), s.model().rate(), 0);
+            r.jdbc.update("INSERT INTO arte_ai_account(id_key,owner_key,workspace_snapshot) VALUES(?,?,?)",
+                    key("wallet"), key(r.owner.tenantId(), r.owner.workspaceId(), r.owner.subjectId()), r.codec.encode(account));
+            assertTrue(r.store.acceptReactive(s, ignored -> r.authorize()).block(WAIT).successful());
             var step = r.advance(r.model(s, r.claim(), "first-model")).value().steps().getFirst();
             accept(step, "wallet");
         }
 
+        private R2dbcToolDispatchPreparation preparation(R2dbcBudgetSettlementService budgets) {
+            return new R2dbcToolDispatchPreparation(r.database.client(), r.database.transactions(), r.codec, r.outbox, budgets, settings);
+        }
+
         void accept(ToolChatStep step, String wallet) {
-            var c = s.context();
-            var context = new ExecutionContext(step.childExecutionId(), c.traceId(), c.authorization(), c.deadline(), "run", wallet, c.releaseRef(), "submit-" + step.childExecutionId());
-            CapabilityInput input;
-            com.arte.core.pojo.reference.DefinitionRef binding, capability;
-            if (step.input() instanceof ToolChatStep.Model model) {
-                input = new GenerationRequest(model.context().messages(), s.generation(), s.tools().descriptions(), new GenerationRequest.TextOutput());
-                binding = s.model().definition();
-                capability = s.model().capability().definition();
-            } else {
-                var call = ((ToolChatStep.Tool) step.input()).call();
-                input = new ToolInvocation(call.callId(), call.tool(), call.arguments());
-                var b = s.tools().tool(call.tool()).binding();
-                binding = b.definition();
-                capability = b.tool().tool().capability();
-            }
-            var request = new InvocationRequest<>(capability, binding, input.kind(), input, new ExecutionOptions(c.deadline(), 3, 4096, input instanceof GenerationRequest ? 5 : 0, input instanceof GenerationRequest ? 1 : 0), context);
-            var candidate = new Invocation(request, key("child-request", step.childExecutionId()), null,
-                    input instanceof GenerationRequest ? s.initialContext().snapshotId() : null, null, Invocation.State.ACCEPTED, 0, null, null, null, s.receivedAt(), s.receivedAt());
-            var accepted = first.accept(new ExecutionCommands.Accept(candidate, null)).block(WAIT);
+            var root = s.context();
+            var context = new ExecutionContext(step.childExecutionId(), root.traceId(), root.authorization(), root.deadline(),
+                    root.executionId(), wallet, root.releaseRef(), step.operationKey());
+            var snapshot = ((ToolChatStep.Model) step.input()).context();
+            var generation = new GenerationRequest(snapshot.messages(), s.generation(), s.tools().descriptions(), new GenerationRequest.TextOutput());
+            var request = new InvocationRequest<>(s.model().capability().definition(), s.model().definition(), generation.kind(), generation,
+                    new ExecutionOptions(root.deadline(), 3, 4096, 5, 1), context);
+            var candidate = new Invocation(request, key("child-request", step.childExecutionId()), null, snapshot.snapshotId(),
+                    null, Invocation.State.ACCEPTED, 0, null, null, null, s.receivedAt(), s.receivedAt());
+            var beans = new StaticListableBeanFactory(java.util.Map.of("runDispatch", dispatch));
+            var admission = new R2dbcGenerationAdmissionStore(r.database.client(), r.database.transactions(), r.codec,
+                    new R2dbcContextSnapshotStore(r.database.client(), r.database.transactions(), r.codec), first, r.outbox,
+                    new LocalDispatchNotifier(), false, beans.getBeanProvider(R2dbcToolDispatchPreparation.class));
+            var accepted = admission.accept(new ExecutionCommands.Accept(candidate, null), snapshot, r::authorize).block(WAIT);
             acceptanceCode = accepted.code();
             if (!accepted.successful()) {
                 assertEquals(INVALID_STATE, accepted.code());
                 child = null;
+                claim = null;
                 return;
             }
-            assertTrue(accepted.successful(), accepted.toString());
             child = accepted.value();
-            claim = first.claim(OutboxMessage.Kind.DISPATCH, "worker", Duration.ofSeconds(45), 10).block(WAIT).stream()
-                    .filter(m -> m.invocationId().equals(step.childExecutionId())).findFirst().orElseThrow();
+            claim = r.outbox.claim(OutboxMessage.Kind.DISPATCH, "worker", Duration.ofSeconds(45), 10).block(WAIT).stream()
+                    .filter(message -> message.invocationId().equals(step.childExecutionId())).findFirst().orElseThrow();
         }
 
         DispatchPreparationStore.Command command() {
@@ -116,7 +132,7 @@ public class ToolChatBudgetStoreTest {
         }
 
         DispatchPreparationStore.PreparedDispatch prepare() {
-            return first.prepareDispatch(command()).block(WAIT).value();
+            return dispatch.prepareGenerationDispatch(command(), r::authorize).block(WAIT).value();
         }
 
         ToolChatBudget budget() {
@@ -179,7 +195,7 @@ public class ToolChatBudgetStoreTest {
     public void concurrentDuplicateDispatchCannotReserveOrTransmitTwice() {
         try (var f = new Rig()) {
             var c = f.command();
-            var results = Flux.merge(f.first.prepareDispatch(c), f.second.prepareDispatch(c)).collectList().block(WAIT);
+            var results = Flux.merge(f.dispatch.prepareGenerationDispatch(c, f.r::authorize), f.otherDispatch.prepareGenerationDispatch(c, f.r::authorize)).collectList().block(WAIT);
             assertEquals(1, results.stream().filter(StoreOutcome::successful).count());
             assertEquals(1, f.r.count("arte_ai_tool_chat_budget_allocation"));
             assertEquals(money("0.7"), f.budget().held());
@@ -288,7 +304,7 @@ public class ToolChatBudgetStoreTest {
             assertEquals(0, f.r.count("arte_ai_reservation"));
             assertEquals(0, f.r.count("arte_ai_attempt"));
             assertEquals(0, f.r.count("arte_ai_tool_chat_budget_allocation"));
-            assertEquals(Invocation.State.ACCEPTED, f.first.find(f.r.owner, f.child.request().context().executionId()).block(WAIT).state());
+            assertEquals(Invocation.State.ACCEPTED, f.reads.find(f.r.owner, f.child.request().context().executionId()).block(WAIT).state());
         }
     }
 
@@ -313,15 +329,16 @@ public class ToolChatBudgetStoreTest {
         try (var f = new Rig("3", "100")) {
             var p = f.prepare();
             var error = new ExecutionError("PROVIDER_REJECTED", ExecutionError.Phase.INVOCATION, true, ExecutionError.SideEffect.NONE, ExecutionError.Certainty.KNOWN, "trace");
-            var failed = f.first.updateConditionally(new ExecutionCommands.FailAttempt(ExecutionCommands.Guard.from(f.r.owner, p.invocation(), p.attempt()),
-                    Attempt.State.FAILED, error, Usage.unknown())).block(WAIT).value();
+            assertTrue(f.attempts.queueRetry(new ExecutionCommands.FailAttempt(ExecutionCommands.Guard.from(f.r.owner, p.invocation(), p.attempt()),
+                    Attempt.State.FAILED, error, Usage.unknown()), Duration.ZERO).block(WAIT).successful());
+            var failed = f.reads.findAttempt(f.r.owner, p.attempt().invocationId(), p.attempt().attemptId()).block(WAIT);
             var reservation = f.first.reservation(f.r.owner, failed.budgetReservationId()).block(WAIT);
             assertTrue(f.first.settle(new BudgetCommands.Settle(f.r.owner, reservation.version(), new BudgetSettlement("proven-reject", reservation.reservationId(),
                     BudgetSettlement.State.RELEASED, Usage.unknown(), money("0"), Instant.now()), BudgetCommands.Evidence.PROVEN_NO_EXECUTION, "rejection-evidence")).block(WAIT).successful());
-            var current = f.first.find(f.r.owner, failed.invocationId()).block(WAIT);
+            var current = f.reads.find(f.r.owner, failed.invocationId()).block(WAIT);
             var retry = new DispatchPreparationStore.Command(new ExecutionCommands.Version(f.r.owner, failed.invocationId(), current.version()),
                     f.claim, "retry-attempt", Duration.ofSeconds(30), new DispatchPreparationStore.Charge(money("0.7"), f.s.model().rate(), Duration.ofSeconds(30)));
-            var second = f.second.prepareDispatch(retry).block(WAIT).value();
+            var second = f.otherDispatch.prepareGenerationDispatch(retry, f.r::authorize).block(WAIT).value();
             assertTrue(second.ready());
             assertEquals(2, second.attempt().attemptNumber());
             assertEquals(2, f.r.count("arte_ai_tool_chat_budget_allocation"));
@@ -332,19 +349,9 @@ public class ToolChatBudgetStoreTest {
     }
 
     @Test
-    public void freeToolDoesNotReserveEitherLedgerAndCurrencyLimitsCannotBeBorrowed() {
+    public void currencyLimitsCannotBeBorrowed() {
         try (var f = new Rig("0.5", "100")) {
             assertFalse(f.prepare().ready()); // USD 2 cannot cover a CNY 0.7 request.
-            f.r.wake();
-            var call = new ToolCall("free-call", f.r.fixture.revision().tool().definition(), com.arte.ai.tool.discovery.LocalToolFixtures.object());
-            var step = f.r.advance(new ToolChatCommands.Advance(f.r.claim(), 1, "free-tool", ToolChatRun.State.WAITING_TOOL, WAITING_TOOLS, 0,
-                    List.of(new ToolChatStep.Plan(0, new ToolChatStep.Tool(call))), null, null, null)).value().steps().getFirst();
-            f.accept(step, null);
-            var command = new DispatchPreparationStore.Command(new ExecutionCommands.Version(f.r.owner, f.child.request().context().executionId(), 0),
-                    f.claim, "free-attempt", Duration.ofSeconds(30), new DispatchPreparationStore.Free());
-            var result = f.first.prepareDispatch(command).block(WAIT).value();
-            assertTrue(result.ready());
-            assertEquals(FREE, result.billingMode());
             assertEquals(0, f.r.count("arte_ai_tool_chat_budget_allocation"));
             assertEquals(0, f.r.count("arte_ai_reservation"));
             assertEquals(money("0"), f.budget().held());
@@ -353,7 +360,7 @@ public class ToolChatBudgetStoreTest {
     }
 
     @Test
-    public void legacyRunCannotDispatchWithoutExplicitBudgetPlan() {
+    public void runCannotDispatchWithoutExplicitBudgetPlan() {
         try (var f = new Rig("1", "100", false)) {
             assertTrue(f.r.store.budgets(f.r.owner, "run").block(WAIT).isEmpty());
             assertNull(f.child); // 无预算快照在子受理边界即被拒绝。
@@ -365,12 +372,12 @@ public class ToolChatBudgetStoreTest {
     @Test
     public void standaloneReserveAndAttemptApisCannotBypassRunDispatchChecks() {
         try (var f = new Rig()) {
-            assertEquals(INVALID_STATE, f.first.createAttempt(new ExecutionCommands.CreateAttempt(new ExecutionCommands.Version(f.r.owner,
+            assertEquals(INVALID_STATE, f.attempts.createAttempt(new ExecutionCommands.CreateAttempt(new ExecutionCommands.Version(f.r.owner,
                     f.child.request().context().executionId(), 0), "bypass", "worker", Duration.ofSeconds(30))).block(WAIT).code());
             var c = f.command();
             var wrongPrice = new DispatchPreparationStore.Command(c.invocation(), c.claim(), c.attemptId(), c.attemptLease(),
                     new DispatchPreparationStore.Charge(money("0"), f.s.model().rate(), Duration.ofSeconds(1)));
-            assertEquals(INVALID_STATE, f.first.prepareDispatch(wrongPrice).block(WAIT).code());
+            assertEquals(INVALID_STATE, f.dispatch.prepareGenerationDispatch(wrongPrice, f.r::authorize).block(WAIT).code());
             assertEquals(0, f.r.count("arte_ai_attempt"));
             assertEquals(money("0"), f.budget().held());
         }

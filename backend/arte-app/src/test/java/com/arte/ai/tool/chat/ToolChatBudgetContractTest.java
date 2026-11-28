@@ -63,8 +63,7 @@ public class ToolChatBudgetContractTest {
             var other = new ToolChatRunSnapshot(s.context(), s.initialContext(), s.model(), s.generation(), s.tools(), s.limits(), s.receivedAt(), changed);
             assertNotEquals(ToolChatRunDigests.submission(s), ToolChatRunDigests.submission(other));
             assertEquals(com.arte.ai.pojo.execution.StoreOutcome.Code.IDEMPOTENCY_CONFLICT,
-                    f.r.store.accept(other, ignored -> {
-                    }).block(ToolChatBudgetStoreTest.WAIT).code());
+                    f.r.store.acceptReactive(other, ignored -> f.r.authorize()).block(ToolChatBudgetStoreTest.WAIT).code());
             assertEquals(2, f.r.count("arte_ai_tool_chat_budget"));
             assertThrows(IllegalArgumentException.class, () -> new ToolChatBudgetPlan(List.of(limits.getFirst(), limits.getFirst()), selections));
         }
@@ -84,8 +83,7 @@ public class ToolChatBudgetContractTest {
             var old = f.r.input("another", "another-key");
             var other = new ToolChatRunSnapshot(old.context(), old.initialContext(), old.model(), old.generation(), old.tools(), old.limits(), old.receivedAt(), f.s.budgetPlan());
             f.r.jdbc.execute("ALTER TABLE arte_ai_tool_chat_budget ADD CONSTRAINT fail_new_budget CHECK (run_key <> '" + com.arte.ai.serialization.CanonicalJson.key("another") + "')");
-            assertThrows(RuntimeException.class, () -> f.r.store.accept(other, ignored -> {
-            }).block(ToolChatBudgetStoreTest.WAIT));
+            assertThrows(RuntimeException.class, () -> f.r.store.acceptReactive(other, ignored -> f.r.authorize()).block(ToolChatBudgetStoreTest.WAIT));
             assertEquals(1, f.r.count("arte_ai_tool_chat_run"));
             assertEquals(1, f.r.count("arte_ai_tool_chat_run_work"));
             assertEquals(2, f.r.count("arte_ai_tool_chat_budget"));

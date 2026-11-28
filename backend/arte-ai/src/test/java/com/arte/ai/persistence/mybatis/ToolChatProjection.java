@@ -1,7 +1,7 @@
 package com.arte.ai.persistence.mybatis;
 
 import com.arte.ai.common.execution.ExecutionOwners;
-import com.arte.ai.persistence.mybatis.mapper.ToolChatRunMapper;
+import com.arte.ai.persistence.mybatis.mapper.SearchReadMapper;
 import com.arte.ai.pojo.conversation.AnswerCandidate;
 import com.arte.ai.pojo.execution.Invocation;
 import com.arte.ai.pojo.tool.ToolChatRun;
@@ -24,23 +24,23 @@ final class ToolChatProjection {
     private ToolChatProjection() {
     }
 
-    static ToolChatRunMapper.Chat finalChat(ToolChatRunMapper mapper, ExecutionRecordCodec codec, Invocation child) {
+    static SearchReadMapper.Chat finalChat(SearchReadMapper mapper, ExecutionRecordCodec codec, Invocation child) {
         var parent = child.request().context().parentExecutionId();
         if (parent == null || child.conversation() != null) return null;
-        var row = mapper.find(CanonicalJson.key(parent), false);
+        var row = mapper.findRun(CanonicalJson.key(parent));
         return finalChat(row, mapper.chat(CanonicalJson.key(parent)), codec, child);
     }
 
     /**
      * 一页多个助手消息共享根读取，最多两次 SQL，避免逐命中查 Run／关联。
      */
-    static Map<String, ToolChatRunMapper.Chat> finalChats(ToolChatRunMapper mapper, ExecutionRecordCodec codec, Collection<Invocation> children) {
+    static Map<String, SearchReadMapper.Chat> finalChats(SearchReadMapper mapper, ExecutionRecordCodec codec, Collection<Invocation> children) {
         var ids = children.stream().filter(i -> i.conversation() == null && i.request().context().parentExecutionId() != null)
                 .map(i -> CanonicalJson.key(i.request().context().parentExecutionId())).distinct().toList();
         if (ids.isEmpty()) return Map.of();
-        var rows = mapper.findMany(ids).stream().collect(Collectors.toMap(ToolChatRunMapper.Row::runKey, r -> r));
-        var chats = mapper.chats(ids).stream().collect(Collectors.toMap(ToolChatRunMapper.Chat::runKey, r -> r));
-        var result = new HashMap<String, ToolChatRunMapper.Chat>();
+        var rows = mapper.findRuns(ids).stream().collect(Collectors.toMap(SearchReadMapper.Run::runKey, r -> r));
+        var chats = mapper.chats(ids).stream().collect(Collectors.toMap(SearchReadMapper.Chat::runKey, r -> r));
+        var result = new HashMap<String, SearchReadMapper.Chat>();
         for (var child : children) {
             var parent = child.request().context().parentExecutionId();
             if (child.conversation() != null || parent == null) continue;
@@ -50,7 +50,7 @@ final class ToolChatProjection {
         return Map.copyOf(result);
     }
 
-    private static ToolChatRunMapper.Chat finalChat(ToolChatRunMapper.Row row, ToolChatRunMapper.Chat chat, ExecutionRecordCodec codec, Invocation child) {
+    private static SearchReadMapper.Chat finalChat(SearchReadMapper.Run row, SearchReadMapper.Chat chat, ExecutionRecordCodec codec, Invocation child) {
         if (row == null) return null;
         var parent = child.request().context().parentExecutionId();
         if (!CanonicalJson.sha256(row.stateSnapshot()).equals(row.stateDigest()))
