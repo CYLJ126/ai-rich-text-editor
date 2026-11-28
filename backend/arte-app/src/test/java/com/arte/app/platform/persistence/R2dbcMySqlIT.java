@@ -40,8 +40,6 @@ import com.arte.ai.infrastructure.search.ElasticsearchConversationSearchIndex;
 import com.arte.ai.infrastructure.search.ElasticsearchConversationSearchWriter;
 import com.arte.ai.infrastructure.search.SearchIndexSchema;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
-import com.arte.ai.persistence.mybatis.MybatisExecutionPersistence;
-import com.arte.ai.persistence.mybatis.MybatisPayloadPersistence;
 import com.arte.ai.pojo.assistant.Assistants.Content;
 import com.arte.ai.pojo.assistant.Assistants.Draft;
 import com.arte.ai.pojo.automation.Automation;
@@ -6447,12 +6445,11 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void conversationMetadataReadsKeepLegacyCursorScopeAndReceipt() {
+    void conversationMetadataReadsPreserveCursorScopeAndReceipt() {
         var codec = new JacksonExecutionRecordCodec();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var states = new R2dbcConversationStateStore(db, transactions, codec,
                 new R2dbcExecutionOutboxStore(db, transactions, budgets, aiExecutionProperties()), budgets);
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var owner = new ExecutionOwner(RUN + "-metadata-tenant", RUN + "-metadata-space", RUN + "-metadata-user");
         var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-metadata-other");
         String ownerKey = CanonicalJson.key(owner.tenantId(), owner.workspaceId(), owner.subjectId());
@@ -6474,7 +6471,7 @@ class R2dbcMySqlIT {
             }
             String pinned = conversations.get(2).conversationId();
             String older = conversations.get(1).conversationId();
-            var pin = legacy.changeConversationMetadata(owner, new ConversationList.Command(pinned, 0, null, true, command)).block(DEADLINE);
+            var pin = states.changeConversationMetadata(owner, new ConversationList.Command(pinned, 0, null, true, command)).block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, pin.code());
             assertEquals(pin.value(), states.conversationMetadataReceipt(owner, command).block(DEADLINE).receipt());
             assertNull(states.conversationMetadataReceipt(other, command).block(DEADLINE));
@@ -6483,8 +6480,8 @@ class R2dbcMySqlIT {
             assertNull(states.conversationMetadata(other, pinned).block(DEADLINE));
 
             var request = new ConversationList.Query(false, 1, null, true);
-            var first = legacy.conversationList(owner, request).block(DEADLINE);
-            assertEquals(first, states.conversationList(owner, request).block(DEADLINE));
+            var first = states.conversationList(owner, request).block(DEADLINE);
+            assertEquals(conversations.getFirst().conversationId(), first.records().getFirst().conversationId());
             assertEquals(2L, first.total());
             var next = new ConversationList.Query(false, 1, first.nextCursor(), false);
             assertEquals(older, states.conversationList(owner, next).block(DEADLINE).records().getFirst().conversationId());
@@ -10694,16 +10691,14 @@ class R2dbcMySqlIT {
                             .bind("invocation", invocationKey).bind("attempt", attemptKey).bind("data", codec.encode(reservation)).then())
                     .block(DEADLINE);
             List<String> batch = List.of(executionId, RUN + "-missing", executionId);
-            var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
             var actual = reads.snapshots(owner, batch).block(DEADLINE);
             assertNotNull(actual);
-            assertEquals(legacy.snapshots(owner, batch).block(DEADLINE), actual);
             assertEquals(1, actual.size());
             assertEquals(InvocationBudgetState.PENDING_RECONCILIATION, actual.getFirst().budgetState());
             var stranger = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-stranger");
             assertEquals(List.of(), reads.snapshots(stranger, batch).block(DEADLINE));
-            assertEquals(legacy.find(owner, executionId).block(DEADLINE), reads.find(owner, executionId).block(DEADLINE));
-            assertEquals(legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE), reads.findAttempt(owner, executionId, attemptId).block(DEADLINE));
+            assertEquals(invocation, reads.find(owner, executionId).block(DEADLINE));
+            assertEquals(attempt, reads.findAttempt(owner, executionId, attemptId).block(DEADLINE));
             assertNull(reads.find(stranger, executionId).block(DEADLINE));
             assertNull(reads.findAttempt(stranger, executionId, attemptId).block(DEADLINE));
             assertNull(reads.findAttempt(owner, RUN + "-other", attemptId).block(DEADLINE));
@@ -10713,7 +10708,6 @@ class R2dbcMySqlIT {
                             VALUES (:id, :cancel, :digest, 0, 0, NULL)
                             """).bind("id", invocationKey).bind("cancel", CanonicalJson.key("control-cancel-requested", "v1"))
                     .bind("digest", "1".repeat(64)).then().block(DEADLINE);
-            assertTrue(legacy.cancellationRequested(owner, executionId).block(DEADLINE));
             assertTrue(reads.cancellationRequested(owner, executionId).block(DEADLINE));
             assertFalse(reads.cancellationRequested(stranger, executionId).block(DEADLINE));
             assertFalse(reads.cancellationRequested(owner, RUN + "-missing").block(DEADLINE));
@@ -10737,7 +10731,7 @@ class R2dbcMySqlIT {
     void eventReadChecksInheritedToolEvidenceThroughIndependentSnapshotStore() {
         var codec = new JacksonExecutionRecordCodec();
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
-        var payloads = new MybatisPayloadPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var payloads = new R2dbcContextSnapshotStore(db, transactions, codec);
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var results = new R2dbcExecutionResultStore(db, transactions, codec, budgets);
         var auth = org.mockito.Mockito.mock(AdmissionAuthorization.class);
@@ -10774,7 +10768,7 @@ class R2dbcMySqlIT {
         String snapshotKey = CanonicalJson.key(ownerKey, snapshot.snapshotId());
         var keys = List.of(CanonicalJson.key(modelId), CanonicalJson.key(childId));
         try {
-            assertEquals(StoreOutcome.Code.APPLIED, payloads.put(owner, snapshot).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.APPLIED, transactions.required(() -> payloads.putInCurrentTransaction(owner, snapshot)).block(DEADLINE).code());
             Flux.just(derived, source).concatMap(invocation -> db.sql("""
                     INSERT INTO arte_ai_invocation (id_key, owner_key, workspace_snapshot, next_attempt, next_fence,
                         next_sequence, retained_after, written_bytes) VALUES (:id, :owner, :snapshot, 0, 0, 0, 0, 0)
@@ -10798,7 +10792,6 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var writer = new R2dbcContextSnapshotStore(db, transactions, codec);
-        var payloads = new com.arte.ai.persistence.mybatis.MybatisPayloadPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var owner = new ExecutionOwner(RUN + "-dispatch-context-tenant", RUN + "-dispatch-context-space", RUN + "-dispatch-context-user");
         Instant now = Instant.now();
         var snapshot = new ContextSnapshot(RUN + "-dispatch-context", null, new DefinitionRef("binding", RUN, "1"), List.of(
@@ -10816,13 +10809,12 @@ class R2dbcMySqlIT {
                             .then(Mono.error(new IllegalStateException("rollback input snapshot")))).block(DEADLINE)).getMessage());
             assertNull(reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
             assertEquals(StoreOutcome.Code.APPLIED, transactions.required(() -> write).block(DEADLINE).code());
-            assertEquals(StoreOutcome.Code.REPLAYED, payloads.put(owner, snapshot).block(DEADLINE).code());
             assertEquals(StoreOutcome.Code.REPLAYED, transactions.required(() -> write).block(DEADLINE).code());
             var changed = new ContextSnapshot(snapshot.snapshotId(), null, snapshot.modelBinding(), snapshot.messages(), List.of(),
                     snapshot.budget(), 11, true, snapshot.tokenizerVersion(), List.of(), snapshot.contentDigest(), now, snapshot.expiresAt());
             assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT,
                     transactions.required(() -> writer.putInCurrentTransaction(owner, changed)).block(DEADLINE).code());
-            assertEquals(payloads.find(owner, snapshot.snapshotId()).block(DEADLINE), reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
+            assertEquals(snapshot, reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
             assertNull(reads.findSnapshot(new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other"), snapshot.snapshotId()).block(DEADLINE));
             assertNull(reads.findSnapshot(owner, RUN + "-missing").block(DEADLINE));
             db.sql("UPDATE arte_ai_context_snapshot SET payload_digest = :digest WHERE id_key = :id")
@@ -10970,7 +10962,7 @@ class R2dbcMySqlIT {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"standalone", "legacy-chat", "registered-chat"})
+    @ValueSource(strings = {"standalone", "unregistered-chat", "registered-chat"})
     void generationAdmissionCommitsSnapshotReceiptEventsAndDispatchAtomically(String scenario) {
         var codec = new JacksonExecutionRecordCodec();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
@@ -10980,7 +10972,6 @@ class R2dbcMySqlIT {
                 budget, outbox, dispatch, true, new StaticListableBeanFactory().getBeanProvider(R2dbcToolDispatchPreparation.class));
         var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budget);
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var owner = new ExecutionOwner(RUN + "-admit-tenant", RUN + "-admit-space", RUN + "-admit-user");
         String execution = RUN + "-native-accept-" + scenario;
         String invocationKey = CanonicalJson.key(execution);
@@ -11037,11 +11028,11 @@ class R2dbcMySqlIT {
                     assertNull(states.findConversation(owner, conversation.conversationId()).block(DEADLINE));
                     assertEquals(0L, countOrganizationRows("arte_ai_conversation_metadata", "id_key", conversationKey));
                     assertEquals(StoreOutcome.Code.APPLIED, states.createConversationOnce(conversation, createOperation, createDigest).block(DEADLINE).code());
-                    assertEquals(StoreOutcome.Code.REPLAYED, legacy.linkedCreation(owner, createOperation, createDigest).block(DEADLINE).code());
+                    assertEquals(StoreOutcome.Code.REPLAYED, states.linkedCreation(owner, createOperation, createDigest).block(DEADLINE).code());
                     assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT, states.createConversationOnce(conversation, createOperation,
                             "4".repeat(64)).block(DEADLINE).code());
                 } else {
-                    assertEquals(StoreOutcome.Code.APPLIED, legacy.createConversationOnce(conversation, createOperation, createDigest).block(DEADLINE).code());
+                    assertEquals(StoreOutcome.Code.APPLIED, states.createConversationOnce(conversation, createOperation, createDigest).block(DEADLINE).code());
                 }
                 assertEquals(conversation, states.linkedCreation(owner, createOperation, createDigest).block(DEADLINE).value());
                 assertEquals(1L, states.nextTurnSequence(owner, conversation.conversationId()).block(DEADLINE));
@@ -11074,8 +11065,8 @@ class R2dbcMySqlIT {
             assertEquals(0L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
             assertEquals(0L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
             if (chat) {
-                assertNull(legacy.findTurn(owner, conversation.conversationId(), turn.turnId()).block(DEADLINE));
-                assertEquals(conversation, legacy.findConversation(owner, conversation.conversationId()).block(DEADLINE));
+                assertNull(states.findTurn(owner, conversation.conversationId(), turn.turnId()).block(DEADLINE));
+                assertEquals(conversation, states.findConversation(owner, conversation.conversationId()).block(DEADLINE));
                 assertEquals(0L, countOrganizationRows("arte_ai_conversation_message_fact", "conversation_key", conversationKey));
             }
             if (registered) assertEquals("PENDING", db.sql("SELECT state FROM arte_ai_chat_command WHERE active_key = :id")
@@ -11083,7 +11074,7 @@ class R2dbcMySqlIT {
 
             var saved = store.accept(command, snapshot, transactions::requireWritable).block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, saved.code());
-            assertEquals(saved.value(), legacy.findAccepted(owner, capability.id(), actor.idempotencyKey()).block(DEADLINE));
+            assertEquals(saved.value(), store.findAccepted(owner, capability.id(), actor.idempotencyKey()).block(DEADLINE));
             assertEquals(new AcceptedExecution(execution, AcceptedExecution.Kind.INVOCATION, saved.value().acceptedAt()),
                     receipts.find(receiptQuery, actor).block(DEADLINE));
             var differentTarget = new ExecutionReceiptService.Query(capability, chat ? null : new DefinitionRef("action", RUN, "2"),
@@ -11099,10 +11090,9 @@ class R2dbcMySqlIT {
             assertEquals(List.of("DISPATCH", "EVENT"), db.sql("SELECT kind FROM arte_ai_outbox WHERE invocation_key = :id ORDER BY kind")
                     .bind("id", invocationKey).mapValue(String.class).all().collectList().block(DEADLINE));
             if (chat) {
-                var updated = legacy.findConversation(owner, conversation.conversationId()).block(DEADLINE);
+                var updated = states.findConversation(owner, conversation.conversationId()).block(DEADLINE);
                 assertEquals("atomic input", updated.title());
                 assertEquals(1L, updated.version());
-                assertEquals(updated, states.findConversation(owner, conversation.conversationId()).block(DEADLINE));
                 assertEquals(updated, states.createConversationOnce(conversation, createOperation, createDigest).block(DEADLINE).value());
                 assertEquals(List.of(updated), states.listConversations(owner, 1, 10).block(DEADLINE).records());
                 assertEquals(turn, states.findTurn(owner, conversation.conversationId(), turn.turnId()).block(DEADLINE));
@@ -11364,9 +11354,7 @@ class R2dbcMySqlIT {
             var history = releases.history(tool, null, 1).block(DEADLINE);
             assertNotNull(history.nextCursor());
             assertEquals(1, releases.history(tool, history.nextCursor(), 1).block(DEADLINE).items().size());
-            var legacy = new com.arte.ai.persistence.mybatis.MybatisToolReleaseStore(
-                    context.getBean(DataSource.class), codec, Schedulers.boundedElastic(), clock);
-            assertEquals(releases.find(tool).block(DEADLINE), legacy.find(tool).block(DEADLINE));
+            assertEquals(ToolRelease.State.DISABLED, releases.find(tool).block(DEADLINE).state());
         } finally {
             db.sql("DELETE FROM arte_rbac_relation WHERE source=:name AND binding_type='user_to_operation' AND target IN ('aiTool:manage','aiConfiguration:manage')")
                     .bind("name", ACTOR).then()
@@ -11425,15 +11413,6 @@ class R2dbcMySqlIT {
             var preview = bindings.preview(owner, bindingId, first.version(), target).block(DEADLINE);
             assertTrue(preview.compatible());
             assertEquals(List.of(ToolBindingUpgradePreview.Change.NAME), preview.changes());
-            var source = context.getBean(DataSource.class);
-            var legacyCatalog = new com.arte.ai.persistence.mybatis.MybatisToolCatalogStore(source, codec, Schedulers.boundedElastic(), clock);
-            var legacyRelease = new com.arte.ai.persistence.mybatis.MybatisToolReleaseStore(source, codec, Schedulers.boundedElastic(), clock);
-            var limits = runtime.limits();
-            var policy = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(),
-                    limits.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.NONE);
-            var legacy = new com.arte.ai.persistence.mybatis.MybatisToolBindingStore(source, codec, Schedulers.boundedElastic(), clock,
-                    policy, legacyCatalog, legacyRelease);
-            assertEquals(legacy.preview(owner, bindingId, first.version(), target).block(DEADLINE), preview);
             var stale = new ToolBindingCommand(ToolBindingCommand.Action.UPGRADE, bindingId, first.version(), RUN + "-bind-stale", "Verified",
                     target, null, "0".repeat(64), false);
             assertEquals(ToolBindingResult.Rejection.PREVIEW_CHANGED, bindings.executeAuthorized(write, stale, required).block(DEADLINE).value().result().rejection());
@@ -11498,17 +11477,13 @@ class R2dbcMySqlIT {
         var price = scenario.equals("paid") || runChild ? PlatformToolBillingIntegrationTest.PRICE : null;
         var codec = new JacksonExecutionRecordCodec();
         var scheduler = Schedulers.boundedElastic();
-        var source = context.getBean(DataSource.class);
         var clock = Clock.systemUTC();
         var now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        var catalog = new com.arte.ai.persistence.mybatis.MybatisToolCatalogStore(source, codec, scheduler, clock);
-        var releases = new com.arte.ai.persistence.mybatis.MybatisToolReleaseStore(source, codec, scheduler, clock);
+        var catalog = new R2dbcToolCatalogStore(db, transactions, codec, clock);
+        var releases = new R2dbcToolReleaseStore(db, transactions, catalog, codec, clock);
         var runtime = new AiProperties(true, "appDataSource", RUN, null, null);
-        var limits = runtime.limits();
-        var policy = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(),
-                limits.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.NONE);
-        var legacy = new com.arte.ai.persistence.mybatis.MybatisToolBindingStore(source, codec, scheduler, clock, policy, catalog, releases);
         var current = toolBindingReader(codec, clock, runtime, scheduler);
+        var bindings = new R2dbcToolBindingStore(db, transactions, codec, current, catalog, releases, clock);
         var local = new LocalTextTools(clock);
         var base = local.revision();
         var provider = new ToolProviderDefinition(new DefinitionRef("tool-provider", RUN + "-governance", "1"),
@@ -11548,22 +11523,22 @@ class R2dbcMySqlIT {
             var settings = new ToolBindingSettings(toolRef, ToolBindingSettings.VersionPolicy.PINNED, "Fixture", true,
                     tool.defaultConfiguration(), Map.of(), null, null);
             var create = new ToolBindingCommand(ToolBindingCommand.Action.SAVE, null, 0, RUN + "-binding-create", "Fixture", settings, null, null, false);
-            var header = legacy.execute(actor, owner, create).block(DEADLINE).value().result().value();
-            var preview = legacy.inspect(owner, header.bindingId()).block(DEADLINE);
+            var header = bindings.execute(actor, owner, create).block(DEADLINE).value().result().value();
+            var preview = bindings.inspect(owner, header.bindingId()).block(DEADLINE);
             var artifacts = new java.util.concurrent.atomic.AtomicReference<ToolCatalogStore.Batch>();
             assertEquals(preview, current.inspect(owner, header.bindingId(), artifacts::set).block(DEADLINE));
             assertEquals(schemas, artifacts.get().schemas());
             assertEquals(0L, countOrganizationRows("arte_ai_tool_binding_resolution", "tool_key", toolKey));
-            if (scenario.equals("approval")) verifyToolApprovalDecisions(current, codec, preview.value(), schemas, source, scheduler, legacy, catalog, false);
+            if (scenario.equals("approval")) verifyToolApprovalDecisions(current, codec, preview.value(), schemas, scheduler, false);
             else if (!runChild && !runApproval) verifyToolAdmission(current, codec, preview.value(), schemas, false);
             assertEquals(scenario.equals("approval") ? 1L : 0L, countOrganizationRows("arte_ai_tool_binding_resolution", "tool_key", toolKey));
-            var expected = legacy.resolve(owner, header.bindingId()).block(DEADLINE);
+            var expected = bindings.resolve(owner, header.bindingId()).block(DEADLINE);
             var plan = expected.value();
             assertNotNull(plan);
             if (runChild) verifyToolAdmission(current, codec, plan, schemas, true);
-            if (runApproval) verifyToolApprovalDecisions(current, codec, plan, schemas, source, scheduler, legacy, catalog, true);
+            if (runApproval) verifyToolApprovalDecisions(current, codec, plan, schemas, scheduler, true);
             assertEquals(ToolBindingResult.Rejection.VERSION_CONFLICT, current.inspectActive(owner, plan.definition()).block(DEADLINE).rejection());
-            var active = legacy.activate(owner, toolRef.id(), header.revision(), 0, RUN + "-binding-activate", () -> {}, scopes -> {})
+            var active = bindings.activate(owner, toolRef.id(), header.revision(), 0, RUN + "-binding-activate", () -> {}, scopes -> {})
                     .block(DEADLINE).value();
             assertEquals(plan.definition(), active.binding());
             assertEquals(expected, current.inspectActive(owner, active.binding()).block(DEADLINE));
@@ -11603,12 +11578,7 @@ class R2dbcMySqlIT {
     }
 
     private void verifyToolApprovalDecisions(R2dbcToolBindingCurrentReader bindings, JacksonExecutionRecordCodec codec,
-                                             ToolBindingResolution binding, List<ToolSchemaDefinition> schemas, DataSource source, Scheduler scheduler,
-                                             com.arte.ai.persistence.mybatis.MybatisToolBindingStore legacyBindings,
-                                             com.arte.ai.persistence.mybatis.MybatisToolCatalogStore catalog, boolean runChild) {
-        var legacyExecution = new com.arte.ai.persistence.mybatis.MybatisExecutionPersistence(source, codec, scheduler);
-        var legacyAdmission = new com.arte.ai.persistence.mybatis.MybatisToolAdmissionStore(source, codec, scheduler,
-                legacyExecution, legacyBindings, catalog);
+                                             ToolBindingResolution binding, List<ToolSchemaDefinition> schemas, Scheduler scheduler, boolean runChild) {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var policy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
@@ -11660,7 +11630,7 @@ class R2dbcMySqlIT {
             var accepted = admission.awaitApproval(snapshot, pending, ignored -> transactions.requireWritable()).block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, accepted.code());
             assertEquals(Invocation.State.WAITING_APPROVAL, accepted.value().invocation().state());
-            assertEquals(accepted.value(), legacyAdmission.findAccepted(owner, input.bindingId(), actor.idempotencyKey()).block(DEADLINE));
+            assertEquals(accepted.value(), admission.findAccepted(owner, input.bindingId(), actor.idempotencyKey()).block(DEADLINE));
             assertEquals(StoreOutcome.Code.REPLAYED,
                     admission.awaitApproval(snapshot, pending, ignored -> transactions.requireWritable()).block(DEADLINE).code());
             var differentWindow = new ToolApproval.Plan(pending.mode(), pending.approverSubjectIds(), pending.expiresAt().minusSeconds(1), pending.executionMargin());
@@ -11912,13 +11882,9 @@ class R2dbcMySqlIT {
         var tool = revision.tool();
         var provider = local.registration().provider();
         var schemas = local.definitions().schemas();
-        var limits = runtime.limits();
-        var ceiling = new ToolExecutionPolicy(limits.maximumTimeout(), 10, Duration.ZERO, limits.maxInputBytes(),
-                limits.maxOutputBytes(), ToolExecutionPolicy.ApprovalMode.NONE);
-        var source = context.getBean(DataSource.class);
-        var catalog = new com.arte.ai.persistence.mybatis.MybatisToolCatalogStore(source, codec, scheduler, clock);
-        var releases = new com.arte.ai.persistence.mybatis.MybatisToolReleaseStore(source, codec, scheduler, clock);
-        var fixtureBindings = new com.arte.ai.persistence.mybatis.MybatisToolBindingStore(source, codec, scheduler, clock, ceiling, catalog, releases);
+        var catalog = new R2dbcToolCatalogStore(db, transactions, codec, clock);
+        var releases = new R2dbcToolReleaseStore(db, transactions, catalog, codec, clock);
+        var fixtureBindings = new R2dbcToolBindingStore(db, transactions, codec, bindings, catalog, releases, clock);
         var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "aiTool:invoke"))).block(DEADLINE);
         var subject = current.actor().principal().subjectId();
         var scope = new Scope(RUN + "-tool-write-tenant", RUN + "-tool-write-space");
@@ -12693,7 +12659,6 @@ class R2dbcMySqlIT {
                 new R2dbcExecutionResultStore(db, transactions, codec, budget), new StaticListableBeanFactory().getBeanProvider(R2dbcToolOutcomeRegistration.class));
         var control = new R2dbcInvocationControlStore(db, transactions, codec, budget, outbox, completions);
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var owner = new ExecutionOwner(RUN + "-control-tenant", RUN + "-control-workspace", RUN + "-control-subject");
         var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-control-other");
         String execution = RUN + "-control-" + path;
@@ -12740,7 +12705,7 @@ class R2dbcMySqlIT {
             var applied = control.requestControl(owner, request, transactions::requireWritable).block(DEADLINE);
             assertEquals(ControlReceipt.Outcome.ACCEPTED, applied.value().outcome());
             assertTrue(reads.cancellationRequested(owner, execution).block(DEADLINE));
-            assertEquals(applied.value(), legacy.requestControl(owner, request).block(DEADLINE).value());
+            assertEquals(applied.value(), control.requestControl(owner, request, transactions::requireWritable).block(DEADLINE).value());
             assertEquals(StoreOutcome.Code.REPLAYED, control.requestControl(owner, request, transactions::requireWritable).block(DEADLINE).code());
             assertThrows(AccessDeniedException.class, () -> control.requestControl(owner, request,
                     () -> Mono.error(new AccessDeniedException("revoked after cancellation"))).block(DEADLINE));
@@ -12773,8 +12738,7 @@ class R2dbcMySqlIT {
         var props = aiExecutionProperties();
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, props);
         var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budget, props);
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
-        var results = new MybatisPayloadPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var reactiveResults = new R2dbcExecutionResultStore(db, transactions, codec, budget);
         var events = new R2dbcExecutionEventStore(db, transactions, codec, budget, attempts);
         var completions = new R2dbcExecutionCompletionStore(db, transactions, codec, budget, attempts, outbox, reactiveResults,
@@ -12853,7 +12817,7 @@ class R2dbcMySqlIT {
                             VALUES (:key, :owner, :conversation, 'fixture', TRUE, 0, FALSE, TRUE, TRUE, 1, 1, 1, TRUE)
                             """).bind("key", conversationKey).bind("owner", ownerKey).bind("conversation", conversation.conversationId()).then() : Mono.empty())
                     .block(FIXTURE_DEADLINE);
-            if (success) assertDurableOutputBatch(events, legacy, owner, append, conversationKey);
+            if (success) assertDurableOutputBatch(events, owner, append, conversationKey);
             var state = success ? Invocation.State.SUCCEEDED : before || partial ? Invocation.State.FAILED : Invocation.State.UNKNOWN;
             var error = success ? null : new ExecutionError(partial ? "MODEL_OUTPUT_INCOMPLETE" : before ? "BEFORE_DISPATCH" : "UNKNOWN_EXECUTION",
                     partial ? ExecutionError.Phase.OUTPUT : ExecutionError.Phase.DISPATCH, false,
@@ -12872,10 +12836,10 @@ class R2dbcMySqlIT {
                             .then(Mono.error(new IllegalStateException("rollback result bytes")))).block(DEADLINE)).getMessage());
                     assertNull(reactiveResults.staged(owner, execution, attemptId, "generation-result").block(DEADLINE));
                     ref = reactiveWrite.block(DEADLINE).value();
-                    assertEquals(StoreOutcome.Code.REPLAYED, results.put(owner, execution, attemptId, "generation-result", value).block(DEADLINE).code());
-                    assertEquals(value, results.find(owner, execution, ref).block(DEADLINE));
+                    assertEquals(StoreOutcome.Code.REPLAYED, reactiveResults.put(owner, execution, attemptId, "generation-result", value).block(DEADLINE).code());
+                    assertEquals(value, reactiveResults.find(owner, execution, ref).block(DEADLINE));
                 } else {
-                    ref = results.put(owner, execution, attemptId, "generation-result", value).block(DEADLINE).value();
+                    ref = reactiveResults.put(owner, execution, attemptId, "generation-result", value).block(DEADLINE).value();
                     assertEquals(StoreOutcome.Code.REPLAYED, reactiveWrite.block(DEADLINE).code());
                 }
                 assertEquals(value, reactiveResults.staged(owner, execution, attemptId, "generation-result").block(DEADLINE).result());
@@ -12901,16 +12865,16 @@ class R2dbcMySqlIT {
                 var stop = new ExecutionControlRequest(execution + "-cancel", execution, "cancel-race", ControlReceipt.Command.CANCEL);
                 var cancel = control.requestControl(owner, stop, transactions::requireWritable);
                 if (paid) {
-                    assertPaidStopAndCompletionRace(path.equals("paid-stop-first"), owner, invocation, account, held, cancel, write, budget, events, legacy);
+                    assertPaidStopAndCompletionRace(path.equals("paid-stop-first"), owner, invocation, account, held, cancel, write, budget, events, reads);
                 } else {
-                    assertStopAndCompletionRace(cancellationWins, owner, invocation, executionKey, attemptId, cancel, write, events, legacy, ref);
+                    assertStopAndCompletionRace(cancellationWins, owner, invocation, executionKey, attemptId, cancel, write, events, reads, ref);
                 }
                 return;
             }
             assertEquals("terminal rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() -> write
                     .doOnNext(outcome -> assertEquals(StoreOutcome.Code.APPLIED, outcome.code()))
                     .then(Mono.error(new IllegalStateException("terminal rollback")))).block(DEADLINE)).getMessage());
-            assertEquals(invocation, legacy.find(owner, execution).block(DEADLINE));
+            assertEquals(invocation, reads.find(owner, execution).block(DEADLINE));
             assertEquals(success ? 2L : 0L, countOrganizationRows("arte_ai_event", "invocation_key", executionKey));
             assertEquals(executionKey, db.sql("SELECT active_invocation FROM arte_ai_conversation WHERE id_key = :id")
                     .bind("id", conversationKey).mapValue(String.class).one().block(DEADLINE));
@@ -12919,18 +12883,16 @@ class R2dbcMySqlIT {
                     : write.block(DEADLINE).value();
             assertEquals(state, completed.state());
             assertEquals(ref, completed.result());
-            assertEquals(completed, legacy.find(owner, execution).block(DEADLINE));
+            assertEquals(completed, reads.find(owner, execution).block(DEADLINE));
             assertEquals(StoreOutcome.Code.REPLAYED, write.block(DEADLINE).code());
-            var oldReplay = before ? legacy.commitCompletion(completeBefore) : legacy.commitCompletion(complete);
-            assertEquals(StoreOutcome.Code.REPLAYED, oldReplay.block(DEADLINE).code());
             assertEquals(success ? 3L : 1L, countOrganizationRows("arte_ai_event", "invocation_key", executionKey));
             assertEquals(success ? 3L : 1L, countOrganizationRows("arte_ai_outbox", "invocation_key", executionKey));
             assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_ai_conversation WHERE id_key = :id AND active_invocation IS NULL")
                     .bind("id", conversationKey).mapValue(Long.class).one().block(DEADLINE));
             if (success) {
-                assertEquals(Attempt.Dispatch.CONFIRMED, legacy.findAttempt(owner, execution, attemptId).block(DEADLINE).dispatch());
-                assertEquals(execution, legacy.findTurn(owner, conversation.conversationId(), turn.turnId()).block(DEADLINE).selectedInvocationId());
+                assertEquals(Attempt.Dispatch.CONFIRMED, reads.findAttempt(owner, execution, attemptId).block(DEADLINE).dispatch());
                 var states = new R2dbcConversationStateStore(db, transactions, codec, outbox, budget);
+                assertEquals(execution, states.findTurn(owner, conversation.conversationId(), turn.turnId()).block(DEADLINE).selectedInvocationId());
                 verifyReactiveChatAdoptionEvidence(owner, completed, states, reactiveResults, codec);
                 assertEquals(StoreOutcome.Code.INVALID_STATE, events.discardThrough(owner, execution, 2).block(DEADLINE).code());
                 db.sql("""
@@ -13025,7 +12987,7 @@ class R2dbcMySqlIT {
                                                         BudgetCommands.Account account, BudgetReservation reservation,
                                                         Mono<StoreOutcome<ControlReceipt>> cancel, Mono<StoreOutcome<Invocation>> completion,
                                                         R2dbcBudgetSettlementService budgets, R2dbcExecutionEventStore events,
-                                                        MybatisExecutionPersistence reads) {
+                                                        R2dbcExecutionReadStore reads) {
         var written = Sinks.<Void>one();
         var contenderReady = Sinks.<Void>one();
         var stopped = stopFirst ? holdWinner(cancel, written, contenderReady) : awaitWinner(cancel, written, contenderReady);
@@ -13066,7 +13028,7 @@ class R2dbcMySqlIT {
     private static void assertStopAndCompletionRace(boolean cancellationWins, ExecutionOwner owner, Invocation initial, String executionKey,
                                                      String attemptId, Mono<StoreOutcome<ControlReceipt>> cancel,
                                                      Mono<StoreOutcome<Invocation>> completion, R2dbcExecutionEventStore events,
-                                                     MybatisExecutionPersistence reads, ResultRef result) {
+                                                     R2dbcExecutionReadStore reads, ResultRef result) {
         String execution = initial.request().context().executionId();
         var written = Sinks.<Void>one();
         var contenderReady = Sinks.<Void>one();
@@ -13159,7 +13121,7 @@ class R2dbcMySqlIT {
         assertNull(reads.findSnapshot(owner, snapshot.snapshotId()).block(DEADLINE));
     }
 
-    private static void assertDurableOutputBatch(R2dbcExecutionEventStore events, MybatisExecutionPersistence legacy, ExecutionOwner owner,
+    private static void assertDurableOutputBatch(R2dbcExecutionEventStore events, ExecutionOwner owner,
                                                   ExecutionCommands.Append command, String conversationKey) {
         String execution = command.guard().invocation().invocationId();
         String invocationKey = CanonicalJson.key(execution);
@@ -13170,9 +13132,8 @@ class R2dbcMySqlIT {
         assertEquals(0L, countOrganizationRows("arte_ai_conversation_message_fact", "conversation_key", conversationKey));
         var saved = events.appendBatch(command).block(DEADLINE).value();
         assertEquals(List.of(1L, 2L), saved.stream().map(ExecutionEvent::sequence).toList());
-        assertEquals(saved, legacy.appendBatch(command).block(DEADLINE).value());
         assertEquals(StoreOutcome.Code.REPLAYED, events.appendBatch(command).block(DEADLINE).code());
-        assertEquals(saved, legacy.replay(owner, new ExecutionEvent.Cursor(execution, 0), 5).block(DEADLINE).value().events());
+        assertEquals(saved, events.replay(owner, new ExecutionEvent.Cursor(execution, 0), 5).block(DEADLINE).value().events());
         var page = events.replay(owner, new ExecutionEvent.Cursor(execution, 0), 1).block(DEADLINE).value();
         assertEquals(new ExecutionEvent.Cursor(execution, 1), page.next());
         var other = new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-other");
@@ -13195,7 +13156,7 @@ class R2dbcMySqlIT {
         var props = aiExecutionProperties();
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, props);
         var service = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budget, props);
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var owner = new ExecutionOwner(RUN + "-model-start-tenant", RUN + "-model-start-space", RUN + "-model-start-user");
         String id = RUN + "-model-start";
         String attemptId = RUN + "-model-attempt-1";
@@ -13233,9 +13194,9 @@ class R2dbcMySqlIT {
             var started = service.createAttempt(create).block(DEADLINE).value();
             assertEquals(Attempt.Dispatch.NOT_STARTED, started.dispatch());
             assertEquals(1L, started.fencingToken());
-            assertEquals(started, legacy.findAttempt(owner, id, attemptId).block(DEADLINE));
+            assertEquals(started, reads.findAttempt(owner, id, attemptId).block(DEADLINE));
             assertEquals(StoreOutcome.Code.VERSION_CONFLICT, service.createAttempt(create).block(DEADLINE).code());
-            var running = legacy.find(owner, id).block(DEADLINE);
+            var running = reads.find(owner, id).block(DEADLINE);
             var guard = ExecutionCommands.Guard.from(owner, running, started);
             assertEquals(StoreOutcome.Code.INVALID_STATE, service.queue(guard.invocation()).block(DEADLINE).code());
             assertEquals(StoreOutcome.Code.LEASE_LOST, service.renewLease(new ExecutionCommands.Guard(guard.invocation(),
@@ -13244,7 +13205,7 @@ class R2dbcMySqlIT {
             assertEquals("model lease rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     service.renewLease(guard, Duration.ofMinutes(2)).doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
                             .then(Mono.error(new IllegalStateException("model lease rollback")))).block(DEADLINE)).getMessage());
-            assertEquals(started, legacy.findAttempt(owner, id, attemptId).block(DEADLINE));
+            assertEquals(started, reads.findAttempt(owner, id, attemptId).block(DEADLINE));
             var renewed = service.renewLease(guard, Duration.ofMinutes(2)).block(DEADLINE).value();
             assertEquals(1L, renewed.version());
             assertEquals(started.fencingToken(), renewed.fencingToken());
@@ -13275,9 +13236,8 @@ class R2dbcMySqlIT {
             assertNull(service.retryNotBefore(owner, id, attemptId).block(DEADLINE));
             var queued = requeue.block(DEADLINE).value();
             assertEquals(Invocation.State.QUEUED, queued.state());
-            assertEquals(legacy.retryNotBefore(owner, id, attemptId).block(DEADLINE), service.retryNotBefore(owner, id, attemptId).block(DEADLINE));
             assertEquals(queued.updatedAt().plus(backoff), service.retryNotBefore(owner, id, attemptId).block(DEADLINE));
-            var retryable = legacy.findAttempt(owner, id, attemptId).block(DEADLINE);
+            var retryable = reads.findAttempt(owner, id, attemptId).block(DEADLINE);
             var unsafePrevious = new Attempt(attemptId, id, 1, RUN, retryable.fencingToken(), retryable.leaseExpiresAt(),
                     retryable.version(), Attempt.State.FAILED, Attempt.Dispatch.MAY_HAVE_EXECUTED, RUN + "-remote", null, Usage.unknown(),
                     possible, retryable.createdAt(), retryable.updatedAt());
@@ -13307,9 +13267,9 @@ class R2dbcMySqlIT {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void aiBudgetReservationPreservesFencingReplayAndAtomicLedgerWithLegacyReaders(boolean generation) {
+    void aiBudgetReservationPreservesFencingReplayAndAtomicLedger(boolean generation) {
         var codec = new JacksonExecutionRecordCodec();
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var notifier = new LocalExecutionEventNotifier();
         var service = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
         var owner = new ExecutionOwner(RUN + "-reserve-tenant", RUN + "-reserve-space", RUN + "-reserve-subject");
@@ -13382,8 +13342,8 @@ class R2dbcMySqlIT {
                     .doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
                     .then(Mono.error(new IllegalStateException("rollback budget reserve fixture")))).block(DEADLINE));
             assertEquals("rollback budget reserve fixture", rollback.getMessage());
-            assertEquals(account, legacy.account(owner, budgetRef).block(DEADLINE));
-            assertEquals(attempt, legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE));
+            assertEquals(account, service.account(owner, budgetRef).block(DEADLINE));
+            assertEquals(attempt, reads.findAttempt(owner, executionId, attemptId).block(DEADLINE));
             assertEquals(0L, countOrganizationRows("arte_ai_reservation", "invocation_key", invocationKey));
             assertEquals(0L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
             assertEquals(0, wakeups.get());
@@ -13391,13 +13351,13 @@ class R2dbcMySqlIT {
             var results = Mono.zip(service.reserve(command), service.reserve(command)).block(DEADLINE);
             assertEquals(Set.of(StoreOutcome.Code.APPLIED, StoreOutcome.Code.REPLAYED), Set.of(results.getT1().code(), results.getT2().code()));
             assertEquals(results.getT1().value(), results.getT2().value());
-            assertEquals(results.getT1().value(), legacy.reserve(command).block(DEADLINE).value());
+            assertEquals(results.getT1().value(), service.reserve(command).block(DEADLINE).value());
             assertEquals(StoreOutcome.Code.IDEMPOTENCY_CONFLICT, service.reserve(new BudgetCommands.Reserve(guard, reservationId,
                     quote, rate, retention.plusSeconds(1))).block(DEADLINE).code());
-            var updatedAttempt = legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE);
+            var updatedAttempt = reads.findAttempt(owner, executionId, attemptId).block(DEADLINE);
             assertEquals(reservationId, updatedAttempt.budgetReservationId());
             assertEquals(1L, updatedAttempt.version());
-            var updatedAccount = legacy.account(owner, budgetRef).block(DEADLINE);
+            var updatedAccount = service.account(owner, budgetRef).block(DEADLINE);
             assertEquals(quote, updatedAccount.held());
             assertEquals(1L, updatedAccount.version());
             assertEquals(1L, countOrganizationRows("arte_ai_reservation", "invocation_key", invocationKey));
@@ -13405,7 +13365,7 @@ class R2dbcMySqlIT {
             assertEquals(1L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
             assertEquals(1, wakeups.get());
             if (generation) {
-                assertModelDispatchTransaction(attempts, legacy, owner, invocation, attempt, updatedAttempt);
+                assertModelDispatchTransaction(attempts, reads, owner, invocation, attempt, updatedAttempt);
             }
         } finally {
             subscription.dispose();
@@ -13420,7 +13380,7 @@ class R2dbcMySqlIT {
         }
     }
 
-    private static void assertModelDispatchTransaction(R2dbcExecutionAttemptStore attempts, MybatisExecutionPersistence legacy,
+    private static void assertModelDispatchTransaction(R2dbcExecutionAttemptStore attempts, R2dbcExecutionReadStore reads,
                                                        ExecutionOwner owner, Invocation invocation, Attempt beforeReserve, Attempt held) {
         String invocationId = invocation.request().context().executionId();
         String invocationKey = CanonicalJson.key(invocationId);
@@ -13429,7 +13389,7 @@ class R2dbcMySqlIT {
         assertEquals(StoreOutcome.Code.VERSION_CONFLICT, attempts.markGenerationDispatch(stale, transactions::requireWritable).block(DEADLINE).code());
         assertThrows(AccessDeniedException.class, () -> attempts.markGenerationDispatch(command, () -> transactions.requireWritable()
                 .then(Mono.error(new AccessDeniedException("revoked before dispatch")))).block(DEADLINE));
-        assertEquals(held, legacy.findAttempt(owner, invocationId, held.attemptId()).block(DEADLINE));
+        assertEquals(held, reads.findAttempt(owner, invocationId, held.attemptId()).block(DEADLINE));
         String cancel = CanonicalJson.key("control-cancel-requested", "v1");
         var cancellation = db.sql("""
                 INSERT INTO arte_ai_operation (invocation_key, operation_key, digest, first_sequence, event_count)
@@ -13442,14 +13402,14 @@ class R2dbcMySqlIT {
                 attempts.markGenerationDispatch(command, transactions::requireWritable)
                         .doOnNext(value -> assertEquals(Attempt.Dispatch.MAY_HAVE_EXECUTED, value.value().dispatch()))
                         .then(Mono.error(new IllegalStateException("marker rollback")))).block(DEADLINE)).getMessage());
-        assertEquals(held, legacy.findAttempt(owner, invocationId, held.attemptId()).block(DEADLINE));
+        assertEquals(held, reads.findAttempt(owner, invocationId, held.attemptId()).block(DEADLINE));
         var dispatched = attempts.markGenerationDispatch(command, transactions::requireWritable).block(DEADLINE).value();
         assertEquals(Attempt.Dispatch.MAY_HAVE_EXECUTED, dispatched.dispatch());
         assertEquals(command.remoteRequestId(), dispatched.remoteRequestId());
         assertEquals(held.budgetReservationId(), dispatched.budgetReservationId());
         assertEquals(held.fencingToken(), dispatched.fencingToken());
         assertEquals(held.version() + 1, dispatched.version());
-        assertEquals(dispatched, legacy.findAttempt(owner, invocationId, held.attemptId()).block(DEADLINE));
+        assertEquals(dispatched, reads.findAttempt(owner, invocationId, held.attemptId()).block(DEADLINE));
         var duplicate = new ExecutionCommands.Dispatch(ExecutionCommands.Guard.from(owner, invocation, dispatched), command.remoteRequestId());
         assertEquals(StoreOutcome.Code.INVALID_STATE, attempts.markGenerationDispatch(duplicate, transactions::requireWritable).block(DEADLINE).code());
     }
@@ -13458,7 +13418,7 @@ class R2dbcMySqlIT {
     @ValueSource(booleans = {false, true})
     void aiReconciliationCommitsBudgetAndAuditOnlyWithCurrentAccountPermission(boolean generation) {
         var codec = new JacksonExecutionRecordCodec();
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var clock = Clock.systemUTC();
         var rules = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
@@ -13652,7 +13612,6 @@ class R2dbcMySqlIT {
             assertEquals(1L, countOrganizationRows("arte_platform_audit", "operation_id", assignedReceipt.operationId()));
             workspaceState.bind("state", WorkspaceStateEnum.CLOSING.getValue()).then().block(DEADLINE);
             var page = store.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE);
-            assertEquals(legacy.pendingReconciliations(owner, budgetRef, 1, 1).block(DEADLINE), page);
             assertEquals(1L, page.total());
             assertEquals(earliest, page.records().getFirst().pendingSince());
             var later = store.pendingReconciliations(owner, budgetRef, 2, 1).block(DEADLINE);
@@ -13680,18 +13639,18 @@ class R2dbcMySqlIT {
                     .doOnNext(result -> assertEquals(StoreOutcome.Code.APPLIED, result.code()))
                     .then(Mono.error(new IllegalStateException("rollback account review")))).block(DEADLINE));
             assertEquals("rollback account review", rollback.getMessage());
-            assertEquals(account, legacy.account(owner, budgetRef).block(DEADLINE));
-            assertEquals(invocation, legacy.find(owner, execution).block(DEADLINE));
+            assertEquals(account, budgets.account(owner, budgetRef).block(DEADLINE));
+            assertEquals(invocation, reads.find(owner, execution).block(DEADLINE));
             assertEquals(0, countOrganizationRows("arte_platform_audit", "operation_id", execution));
             var settled = store.confirmReconciliation(confirm, permit).block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, settled.code());
             assertEquals(reviewer, settled.value().reviewer());
             assertEquals(owner, settled.value().targetOwner());
             assertEquals(generation ? Invocation.State.FAILED : Invocation.State.UNKNOWN, settled.value().state());
-            assertEquals(generation ? 5L : 4L, legacy.findAttempt(owner, execution, attemptId).block(DEADLINE).fencingToken());
+            assertEquals(generation ? 5L : 4L, reads.findAttempt(owner, execution, attemptId).block(DEADLINE).fencingToken());
             assertEquals(generation ? 2L : 1L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
             assertEquals(1, countOrganizationRows("arte_platform_audit", "operation_id", execution));
-            assertEquals(settled.value(), legacy.reconciliationReceipt(owner, execution, receiptKey).block(DEADLINE));
+            assertEquals(settled.value(), store.reconciliationReceipt(owner, execution, receiptKey).block(DEADLINE));
             assertEquals(settled.value(), store.reconciliationReceipt(owner, execution, receiptKey).block(DEADLINE));
             assertEquals(settled.value(), store.reconciliationReceipt(permit, execution, receiptKey).block(DEADLINE));
             assertEquals(StoreOutcome.Code.REPLAYED, store.confirmReconciliation(confirm, permit).block(DEADLINE).code());
@@ -13748,7 +13707,6 @@ class R2dbcMySqlIT {
     @Test
     void aiBudgetSettlementPreservesUnknownHoldAndCommitsFinalRunLedgerAndOutboxTogether() {
         var codec = new JacksonExecutionRecordCodec();
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
         var notifier = new LocalExecutionEventNotifier();
         var settlements = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
         var owner = new ExecutionOwner(RUN + "-bill-tenant", RUN + "-bill-space", RUN + "-bill-subject");
@@ -13847,7 +13805,6 @@ class R2dbcMySqlIT {
             var pending = Mono.zip(settlements.settle(command), settlements.settle(command)).block(deadline);
             assertEquals(Set.of(StoreOutcome.Code.APPLIED, StoreOutcome.Code.REPLAYED), Set.of(pending.getT1().code(), pending.getT2().code()));
             assertEquals(BudgetReservation.State.PENDING_RECONCILIATION, pending.getT1().value().state());
-            assertEquals(account, legacy.account(owner, budget).block(deadline));
             assertEquals(account, settlements.account(owner, budget).block(deadline));
             assertEquals(pending.getT1().value(), settlements.reservation(owner, reservation).block(deadline));
             assertNull(settlements.finalSettlement(owner, reservation).block(deadline));
@@ -13865,7 +13822,7 @@ class R2dbcMySqlIT {
             Mono.when(settlements.recordToolCharge(owner, execution, attempt, reported),
                     settlements.recordToolCharge(owner, execution, attempt, reported)).block(deadline);
             assertEquals(1L, countOrganizationRows("arte_ai_tool_bill", "invocation_key", invocationKey));
-            assertEquals(reported, legacy.toolCharge(owner, execution, attempt).block(deadline));
+            assertEquals(reported, settlements.toolCharge(owner, execution, attempt).block(deadline));
             assertNull(settlements.toolCharge(outsider, execution, attempt).block(deadline));
             assertThrows(RuntimeException.class, () -> settlements.recordToolCharge(owner, execution, attempt,
                     new ToolCharge(quote, "contradictory-bill")).block(deadline));
@@ -13888,23 +13845,20 @@ class R2dbcMySqlIT {
                     .switchIfEmpty(Mono.error(new AssertionError("Expected to read the settlement in its own transaction")))
                     .doOnNext(value -> assertEquals(finalBill, value))
                     .then(Mono.error(new IllegalStateException("rollback settlement fixture")))).block(deadline));
-            assertEquals(account, legacy.account(owner, budget).block(deadline));
+            assertEquals(account, settlements.account(owner, budget).block(deadline));
             assertEquals(1, wakeups.get());
-            assertNull(legacy.finalSettlement(owner, reservation).block(deadline));
+            assertNull(settlements.finalSettlement(owner, reservation).block(deadline));
             assertEquals(StoreOutcome.Code.APPLIED, settlements.settle(finalCommand).block(deadline).code());
             assertEquals(StoreOutcome.Code.REPLAYED, settlements.settle(finalCommand).block(deadline).code());
             assertEquals(2, wakeups.get());
-            var updated = legacy.account(owner, budget).block(deadline);
+            var updated = settlements.account(owner, budget).block(deadline);
             assertEquals(zero, updated.held());
             assertEquals(charge, updated.charged());
-            assertEquals(finalBill, legacy.finalSettlement(owner, reservation).block(deadline));
-            assertEquals(updated, settlements.account(owner, budget).block(deadline));
             assertEquals(finalBill, settlements.finalSettlement(owner, reservation).block(deadline));
             assertNull(settlements.finalSettlement(outsider, reservation).block(deadline));
             assertEquals(2L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
             assertEquals(2L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
             assertEquals(2L, countOrganizationRows("arte_ai_settlement", "reservation_key", reservationKey));
-            assertTrue(legacy.toolPriceBlocked(rate).block(deadline));
             assertTrue(settlements.toolPriceBlocked(rate).block(deadline));
             var observedSettlement = observations.load(owner, page.records()).block(deadline).getFirst();
             assertEquals(finalBill, observedSettlement.settlements().get(reservation));
@@ -13978,7 +13932,7 @@ class R2dbcMySqlIT {
 
     private void verifyToolPreparation(String scenario) {
         var codec = new JacksonExecutionRecordCodec();
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var properties = aiExecutionProperties();
         var notifier = new LocalExecutionEventNotifier();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
@@ -14083,7 +14037,7 @@ class R2dbcMySqlIT {
                         assertEquals(ready, result.value().ready());
                     }).then(Mono.error(new IllegalStateException("rollback tool preparation")))).block(DEADLINE));
             assertEquals("rollback tool preparation", rolledBack.getMessage());
-            assertEquals(accepted, legacy.find(owner, execution).block(DEADLINE));
+            assertEquals(accepted, reads.find(owner, execution).block(DEADLINE));
             assertEquals(0L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
             assertEquals(0L, countOrganizationRows("arte_ai_reservation", "invocation_key", invocationKey));
             assertEquals(0, wakeups.get());
@@ -14094,15 +14048,15 @@ class R2dbcMySqlIT {
             assertEquals(ready, prepared.ready());
             assertEquals(plan.mode(), prepared.billingMode());
             assertEquals(ready ? Attempt.Dispatch.MAY_HAVE_EXECUTED : Attempt.Dispatch.NOT_STARTED, prepared.attempt().dispatch());
-            assertEquals(prepared.invocation(), legacy.find(owner, execution).block(DEADLINE));
-            assertEquals(prepared.attempt(), legacy.findAttempt(owner, execution, attemptId).block(DEADLINE));
+            assertEquals(prepared.invocation(), reads.find(owner, execution).block(DEADLINE));
+            assertEquals(prepared.attempt(), reads.findAttempt(owner, execution, attemptId).block(DEADLINE));
             assertEquals(StoreOutcome.Code.VERSION_CONFLICT, service.prepareDispatch(command).block(DEADLINE).code());
             int committedEvents = !free && ready ? 2 : 1;
             assertEquals(committedEvents, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
             assertEquals(committedEvents + 1, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
             assertEquals(committedEvents, wakeups.get());
             if (!free) {
-                assertEquals(ready ? quote : zero, legacy.account(owner, budgetRef).block(DEADLINE).held());
+                assertEquals(ready ? quote : zero, budgets.account(owner, budgetRef).block(DEADLINE).held());
                 assertEquals(ready ? reservationId : null, prepared.attempt().budgetReservationId());
             }
             if (runChild) {
@@ -15247,9 +15201,8 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void aiEventOutboxSharesClaimFencingWithJdbcAndCommitsOnlyValidAcknowledgments() {
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class),
-                new JacksonExecutionRecordCodec(), Schedulers.boundedElastic());
+    void aiEventOutboxSharesClaimFencingAcrossWorkersAndCommitsOnlyValidAcknowledgments() {
+        var otherWorker = aiOutbox(aiExecutionProperties());
         var nativeOutbox = aiOutbox(aiExecutionProperties());
         var owner = new ExecutionOwner(RUN + "-event-tenant", RUN + "-event-workspace", RUN + "-event-subject");
         String execution = RUN + "-event-execution";
@@ -15264,7 +15217,7 @@ class R2dbcMySqlIT {
             seedAiOutboxNotification(owner, execution, eventKey, OutboxMessage.Kind.EVENT)
                     .then(seedAiOutboxNotification(owner, execution, runKey, OutboxMessage.Kind.RUN_EVENT)).block(DEADLINE);
             var competing = Mono.zip(nativeOutbox.claim(OutboxMessage.Kind.EVENT, "reactive-worker", lease, 1),
-                    legacy.claim(OutboxMessage.Kind.EVENT, "jdbc-worker", lease, 1)).block(DEADLINE);
+                    otherWorker.claim(OutboxMessage.Kind.EVENT, "other-reactive-worker", lease, 1)).block(DEADLINE);
             assertNotNull(competing);
             var claims = java.util.stream.Stream.concat(competing.getT1().stream(), competing.getT2().stream()).toList();
             assertEquals(1, claims.size());
@@ -15275,21 +15228,21 @@ class R2dbcMySqlIT {
             var renewed = nativeOutbox.renewClaim(event, lease.plusSeconds(30)).block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, renewed.code());
             assertTrue(renewed.value().leaseExpiresAt().isAfter(event.leaseExpiresAt()));
-            assertEquals(StoreOutcome.Code.APPLIED, legacy.validateClaim(event).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.APPLIED, otherWorker.validateClaim(event).block(DEADLINE).code());
 
             var wrongOwner = new OutboxMessage(eventKey, execution, new ExecutionOwner(owner.tenantId(), owner.workspaceId(), RUN + "-wrong"),
                     event.kind(), event.eventSequence(), event.workerId(), event.fencingToken(), event.leaseExpiresAt());
             assertEquals(StoreOutcome.Code.LEASE_LOST, nativeOutbox.acknowledge(wrongOwner).block(DEADLINE).code());
             assertThrows(IllegalStateException.class, () -> transactions.required(() -> nativeOutbox.acknowledge(event)
                     .then(Mono.error(new IllegalStateException("rollback after ack")))).block(DEADLINE));
-            assertEquals(StoreOutcome.Code.APPLIED, legacy.validateClaim(event).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.APPLIED, otherWorker.validateClaim(event).block(DEADLINE).code());
             assertEquals(StoreOutcome.Code.APPLIED, nativeOutbox.defer(event, Duration.ZERO).block(DEADLINE).code());
-            assertEquals(StoreOutcome.Code.LEASE_LOST, legacy.validateClaim(event).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.LEASE_LOST, otherWorker.validateClaim(event).block(DEADLINE).code());
             var reclaimed = nativeOutbox.claim(OutboxMessage.Kind.EVENT, "new-worker", lease, 1).block(DEADLINE).getFirst();
             assertEquals(event.fencingToken() + 1, reclaimed.fencingToken());
             assertEquals(StoreOutcome.Code.LEASE_LOST, nativeOutbox.acknowledge(event).block(DEADLINE).code());
             assertEquals(StoreOutcome.Code.APPLIED, nativeOutbox.acknowledge(reclaimed).block(DEADLINE).code());
-            assertEquals(StoreOutcome.Code.REPLAYED, legacy.acknowledge(reclaimed).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.REPLAYED, otherWorker.acknowledge(reclaimed).block(DEADLINE).code());
             assertEquals(StoreOutcome.Code.REPLAYED, nativeOutbox.acknowledge(reclaimed).block(DEADLINE).code());
             assertEquals(List.of(), nativeOutbox.claim(OutboxMessage.Kind.EVENT, "new-worker", lease, 1).block(DEADLINE));
 
@@ -15343,7 +15296,7 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var notifier = new LocalExecutionEventNotifier();
         var budget = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budget, aiExecutionProperties());
         var recovery = new R2dbcExecutionRecoveryStore(db, transactions, budget, outbox, codec,
                 new StaticListableBeanFactory().getBeanProvider(R2dbcToolOutcomeRegistration.class));
@@ -15418,18 +15371,18 @@ class R2dbcMySqlIT {
                         assertEquals(expected, result.value().state());
                     }).then(Mono.error(new IllegalStateException("rollback expired attempt")))).block(DEADLINE));
             assertEquals("rollback expired attempt", rolledBack.getMessage());
-            assertEquals(invocation, legacy.find(owner, execution).block(DEADLINE));
-            assertEquals(attempt, legacy.findAttempt(owner, execution, attemptId).block(DEADLINE));
+            assertEquals(invocation, reads.find(owner, execution).block(DEADLINE));
+            assertEquals(attempt, reads.findAttempt(owner, execution, attemptId).block(DEADLINE));
             assertEquals(0, wakeups.get());
             var done = recovery.stopExpired(target).block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, done.code());
             assertEquals(expected, done.value().state());
             assertEquals(uncertain ? ExecutionError.Certainty.UNKNOWN : ExecutionError.Certainty.KNOWN, done.value().error().certainty());
             assertEquals(1L, countOrganizationRows("arte_ai_attempt", "invocation_key", invocationKey));
-            var stopped = legacy.findAttempt(owner, execution, attemptId).block(DEADLINE);
+            var stopped = reads.findAttempt(owner, execution, attemptId).block(DEADLINE);
             assertEquals(6L, stopped.fencingToken());
             assertEquals(attempt.dispatch(), stopped.dispatch());
-            assertEquals(held, legacy.reservation(owner, reservationId).block(DEADLINE));
+            assertEquals(held, budget.reservation(owner, reservationId).block(DEADLINE));
             assertEquals(1L, countOrganizationRows("arte_ai_event", "invocation_key", invocationKey));
             assertEquals(1L, countOrganizationRows("arte_ai_outbox", "invocation_key", invocationKey));
             assertEquals(1, wakeups.get());
@@ -15455,7 +15408,7 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var notifier = new LocalExecutionEventNotifier();
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, notifier);
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var properties = aiExecutionProperties();
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
         var preparation = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, properties);
@@ -15567,16 +15520,16 @@ class R2dbcMySqlIT {
                     .doOnNext(value -> assertEquals(StoreOutcome.Code.APPLIED, value.code()))
                     .then(Mono.error(new IllegalStateException("rollback stored tool recovery")))).block(DEADLINE));
             assertEquals("rollback stored tool recovery", rolledBack.getMessage());
-            assertEquals(invocation, legacy.find(owner, executionId).block(DEADLINE));
-            assertEquals(attempt, legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE));
+            assertEquals(invocation, reads.find(owner, executionId).block(DEADLINE));
+            assertEquals(attempt, reads.findAttempt(owner, executionId, attemptId).block(DEADLINE));
             assertEquals(0L, countOrganizationRows("arte_ai_operation", "invocation_key", invocationKey));
             assertEquals(0L, countOrganizationRows("arte_ai_tool_outcome_check", "invocation_key", invocationKey));
             assertEquals(0, wakeups.get());
             var outcome = completion.block(DEADLINE);
             assertEquals(StoreOutcome.Code.APPLIED, outcome.code());
             assertEquals(ref, outcome.value().result());
-            assertEquals(outcome.value(), legacy.find(owner, executionId).block(DEADLINE));
-            var recovered = legacy.findAttempt(owner, executionId, attemptId).block(DEADLINE);
+            assertEquals(outcome.value(), reads.find(owner, executionId).block(DEADLINE));
+            var recovered = reads.findAttempt(owner, executionId, attemptId).block(DEADLINE);
             assertEquals(ordinary ? 4L : 5L, recovered.fencingToken());
             assertEquals(ordinary ? attempt.workerId() : claim.workerId(), recovered.workerId());
             assertEquals(uncertain ? Attempt.Dispatch.MAY_HAVE_EXECUTED : Attempt.Dispatch.CONFIRMED, recovered.dispatch());
@@ -15810,7 +15763,7 @@ class R2dbcMySqlIT {
         var owner = new ExecutionOwner(RUN + "-expire-tenant", RUN + "-expire-space", RUN + "-expire-actor");
         var outbox = aiOutbox(properties);
         var codec = new JacksonExecutionRecordCodec();
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), codec, Schedulers.boundedElastic());
+        var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         String first = RUN + "-expire-initial";
         String second = RUN + "-expire-retry";
         String attemptId = RUN + "-expire-attempt";
@@ -15884,22 +15837,22 @@ class R2dbcMySqlIT {
             var rollback = assertThrows(IllegalStateException.class, () -> transactions.required(() -> outbox.expireQueued(2)
                     .doOnNext(count -> assertEquals(2, count)).then(Mono.error(new IllegalStateException("rollback queue expiry")))).block(DEADLINE));
             assertEquals("rollback queue expiry", rollback.getMessage());
-            assertEquals(Invocation.State.ACCEPTED, legacy.find(owner, first).block(DEADLINE).state());
-            assertEquals(attempt, legacy.findAttempt(owner, second, attemptId).block(DEADLINE));
+            assertEquals(Invocation.State.ACCEPTED, reads.find(owner, first).block(DEADLINE).state());
+            assertEquals(attempt, reads.findAttempt(owner, second, attemptId).block(DEADLINE));
             assertEquals(0, countOrganizationRows("arte_ai_event", "invocation_key", activeId));
             assertEquals(activeId, db.sql("SELECT active_invocation FROM arte_ai_conversation WHERE id_key = :id")
                     .bind("id", conversationKey).mapValue(String.class).one().block(DEADLINE));
             assertEquals(2, outbox.expireQueued(2).block(DEADLINE));
             assertEquals(0, outbox.expireQueued(2).block(DEADLINE));
             for (String execution : workspaces) {
-                var ended = legacy.find(owner, execution).block(DEADLINE);
+                var ended = reads.find(owner, execution).block(DEADLINE);
                 assertEquals(Invocation.State.TIMED_OUT, ended.state());
                 assertEquals("DISPATCH_QUEUE_TIMEOUT", ended.error().code());
                 String key = CanonicalJson.key(execution);
                 assertEquals(1, countOrganizationRows("arte_ai_event", "invocation_key", key));
                 assertEquals(2, countOrganizationRows("arte_ai_outbox", "invocation_key", key));
             }
-            var expired = legacy.findAttempt(owner, second, attemptId).block(DEADLINE);
+            var expired = reads.findAttempt(owner, second, attemptId).block(DEADLINE);
             assertEquals(4L, expired.fencingToken());
             assertEquals(Attempt.State.TIMED_OUT, expired.state());
             assertEquals(1L, db.sql("SELECT COUNT(*) FROM arte_ai_conversation WHERE id_key = :id AND active_invocation IS NULL")
@@ -15925,13 +15878,12 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void aiClassifiedDispatchSharesCapacityCursorAndFencingAcrossAdapters() {
+    void aiClassifiedDispatchSharesCapacityCursorAndFencingAcrossWorkers() {
         String manifest = "a".repeat(64);
         var policy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, manifest);
         var properties = new AiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
-        var legacy = new MybatisExecutionPersistence(context.getBean(DataSource.class), new JacksonExecutionRecordCodec(), Schedulers.boundedElastic(),
-                () -> {}, () -> {}, policy, true);
+        var otherWorker = aiOutbox(properties);
         var nativeStore = aiOutbox(properties);
         var kind = OutboxMessage.WorkClass.GENERATION;
         var spaces = java.util.stream.IntStream.range(0, 3).mapToObj(index -> new ExecutionOwner(RUN + "-classified",
@@ -15968,7 +15920,7 @@ class R2dbcMySqlIT {
             assertEquals(List.of(first, second, finished), batch.stream().map(OutboxMessage::executionId).toList());
             var running = batch.getFirst();
             var cleanup = batch.getLast();
-            assertEquals(StoreOutcome.Code.APPLIED, legacy.validateClaim(running).block(DEADLINE).code());
+            assertEquals(StoreOutcome.Code.APPLIED, otherWorker.validateClaim(running).block(DEADLINE).code());
             assertEquals(StoreOutcome.Code.APPLIED, nativeStore.acknowledge(cleanup).block(DEADLINE).code());
             var wrongClass = new OutboxMessage(running.messageId(), running.executionId(), running.owner(), running.kind(), running.eventSequence(),
                     running.workerId(), running.fencingToken(), running.leaseExpiresAt(), OutboxMessage.WorkClass.TOOL_LONG);
@@ -15979,7 +15931,7 @@ class R2dbcMySqlIT {
             assertEquals(renewed.value().leaseExpiresAt().toEpochMilli(), db.sql("SELECT lease_until FROM arte_ai_scheduling_permit WHERE message_key = :key")
                     .bind("key", running.messageId()).mapValue(Long.class).one().block(DEADLINE));
             assertEquals(StoreOutcome.Code.APPLIED, nativeStore.defer(running, Duration.ZERO).block(DEADLINE).code());
-            var reclaimed = legacy.claimClass(kind, "legacy-worker", lease, 1, null).block(DEADLINE).getFirst();
+            var reclaimed = otherWorker.claimClass(kind, "other-reactive-worker", lease, 1, null).block(DEADLINE).getFirst();
             assertEquals(first, reclaimed.executionId());
             assertEquals(running.fencingToken() + 1, reclaimed.fencingToken());
             assertEquals(StoreOutcome.Code.LEASE_LOST, nativeStore.validateClaim(running).block(DEADLINE).code());
