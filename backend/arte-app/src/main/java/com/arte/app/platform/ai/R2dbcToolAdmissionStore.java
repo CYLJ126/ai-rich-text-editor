@@ -8,11 +8,7 @@ import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.execution.ExecutionPayload;
 import com.arte.ai.pojo.execution.Invocation;
 import com.arte.ai.pojo.execution.StoreOutcome;
-import com.arte.ai.pojo.tool.ToolApproval;
-import com.arte.ai.pojo.tool.ToolBindingResult;
-import com.arte.ai.pojo.tool.ToolExecutionPolicy;
-import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
-import com.arte.ai.pojo.tool.ToolObservationMetadata;
+import com.arte.ai.pojo.tool.*;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.ai.spi.persistence.ReactiveToolAdmissionStore;
@@ -29,8 +25,8 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.reactive.TransactionSynchronization;
 import org.springframework.transaction.reactive.TransactionSynchronizationManager;
-import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
 import java.nio.charset.StandardCharsets;
@@ -54,7 +50,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  * @since 2026/11/20 07:19 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolAdmissionStore implements ReactiveToolAdmissionStore {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcToolAdmissionStore.class);
     private final DatabaseClient database;

@@ -20,7 +20,7 @@ import java.util.Map;
  * @since 2026/11/18 20:26 ✾
  */
 @AutoConfiguration
-@ConditionalOnProperty(prefix = "arte.ai-local-embedding", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class AiLocalEmbeddingConfiguration {
 
     @Bean
@@ -31,7 +31,7 @@ public class AiLocalEmbeddingConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-local-embedding", name = "provider", havingValue = "bge-large", matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "arte.ai-local-embedding", name = "provider", havingValue = "bge-large")
     TransformersEmbeddingModel localTransformerEmbeddingModel(
             @Value("${arte.ai-local-embedding.model-uri}") Resource weights,
             @Value("${arte.ai-local-embedding.tokenizer-uri}") Resource tokenizer,
@@ -50,7 +50,7 @@ public class AiLocalEmbeddingConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(LocalEmbeddingModel.class)
-    @ConditionalOnProperty(prefix = "arte.ai-local-embedding", name = "provider", havingValue = "bge-large", matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "arte.ai-local-embedding", name = "provider", havingValue = "bge-large")
     LocalEmbeddingModel largeLocalEmbeddingModel(TransformersEmbeddingModel model) {
         return new BgeLargeZhEmbeddingServiceImpl(model);
     }

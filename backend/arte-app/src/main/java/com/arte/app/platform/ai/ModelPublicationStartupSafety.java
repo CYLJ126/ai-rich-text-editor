@@ -46,7 +46,7 @@ public final class ModelPublicationStartupSafety implements SmartInitializingSin
         this.runtime = runtime;
         this.reactivePublications = reactivePublications;
         this.reactiveAuthority = reactiveAuthority;
-        this.executionEnabled = environment.getProperty("arte.ai-execution.enabled", Boolean.class, false);
+        this.executionEnabled = environment.getProperty("arte.ai.enabled", Boolean.class, false);
         this.acl = acl;
         this.entitlements = entitlements;
         this.credentials = credentials;

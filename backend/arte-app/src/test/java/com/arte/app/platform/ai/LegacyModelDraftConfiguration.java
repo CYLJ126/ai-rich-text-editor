@@ -28,7 +28,7 @@ import java.util.List;
  */
 @TestConfiguration(proxyBeanMethods = false)
 @Import(PlatformModelDraftConfiguration.class)
-@ConditionalOnProperty(prefix = "arte", name = {"ai-model-management.enabled", "ai.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"test.arte.model-management", "arte.ai.enabled"}, havingValue = "true")
 public class LegacyModelDraftConfiguration {
 
     @Bean

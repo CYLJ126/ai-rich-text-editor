@@ -32,7 +32,7 @@ import java.util.Set;
 @RestController
 @RequestMapping("/ai/tool-chat")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled", "ai-tool-chat.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class AiToolChatCommandController {
 
     private final ToolChatService service;

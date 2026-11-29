@@ -27,13 +27,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class PlatformMcpToolIntegrationTest {
 
     @Test
-    void defaultDisabledDoesNotCreateMcpExecutorOrChangeLocalManifest() throws Exception {
+    void unconfiguredMcpHealthLeavesBuiltInSearchAvailable() throws Exception {
         try (var rig = new ToolAcceptanceRig()) {
             rig.context().withUserConfiguration(PlatformMcpToolConfiguration.class).run(c -> {
                 assertNull(c.getStartupFailure());
                 assertTrue(c.getBeansOfType(McpHealthToolAdapter.class).isEmpty());
-                assertFalse(c.containsBean("aiToolMcpRuntime"));
-                assertEquals(1, c.getBean(StaticToolRegistry.class).registrations().size());
+                assertTrue(c.containsBean("aiToolMcpRuntime"));
+                assertEquals(3, c.getBean(StaticToolRegistry.class).registrations().size());
                 assertFalse(new McpHealthToolProperties(false, null, null, List.of()).enabled());
             });
         }
@@ -54,19 +54,10 @@ class PlatformMcpToolIntegrationTest {
         assertFalse(resource.contains("@arte.ai-tool-mcp"));
         var runtime = new java.util.Properties();
         runtime.load(new java.io.StringReader(resource));
-        for (String field : List.of("enabled", "version", "endpoint", "allowed-origins")) {
-            String key = "arte.ai-tool-mcp." + field;
-            assertNotNull(defaults.getProperty(key));
-            assertNotNull(runtime.getProperty(key));
-        }
+        assertFalse(runtime.containsKey("arte.ai-tool-mcp.enabled"));
+        assertFalse(runtime.containsKey("arte.ai-tool-mcp.endpoint"));
         var environment = new org.springframework.core.env.StandardEnvironment();
-        environment.getPropertySources().addFirst(new org.springframework.core.env.PropertiesPropertySource("runtime", runtime));
-        var bound = org.springframework.boot.context.properties.bind.Binder.get(environment)
-                .bind("arte.ai-tool-mcp", org.springframework.boot.context.properties.bind.Bindable.of(McpHealthToolProperties.class)).get();
-        assertNotNull(bound.version());
-        // 示例可以继承 common 参数；运维提供端点及白名单后才具备启用条件。
         defaults.putAll(example);
-        defaults.setProperty("arte.ai-tool-mcp.enabled", "true");
         defaults.setProperty("arte.ai-tool-mcp.endpoint", "https://tools.example/mcp");
         defaults.setProperty("arte.ai-tool-mcp.allowed-origins", "https://tools.example");
         environment.getPropertySources().addFirst(new org.springframework.core.env.PropertiesPropertySource("explicit-example", defaults));
@@ -121,23 +112,14 @@ class PlatformMcpToolIntegrationTest {
             try (var metadataRuntime = new com.arte.ai.infrastructure.http.HttpConnectionRuntime(null, null, null, limits, java.time.Clock.systemUTC(), new com.arte.ai.infrastructure.http.HttpEgressPolicy(() -> List.of(URI.create(origin))))) {
                 var metadata = new McpHealthToolAdapter(connection, new com.arte.ai.infrastructure.http.McpStreamableHttpTransport(metadataRuntime));
                 metadataHolder.set(metadata);
-                var local = rig.tools.registry().registrations().getFirst();
-                var remote = metadata.registration();
-                var localDefinitions = local.source().discover().block();
-                var remoteDefinitions = remote.source().discover().block();
-                // 部署清单须包含当前装配的全部静态工具；Bing 只登记元数据，本测试不向它发送请求。
-                var bing = new com.arte.ai.infrastructure.http.ModelScopeBingToolAdapter(metadataRuntime).registration();
-                var bingDefinitions = bing.source().discover().block();
-                manifest = com.arte.ai.application.tool.discovery.StaticToolDiscovery.manifest(new com.arte.ai.spi.persistence.ToolCatalogStore.Batch(
-                        List.of(local.provider(), remote.provider(), bing.provider()),
-                        java.util.stream.Stream.of(localDefinitions, remoteDefinitions, bingDefinitions).flatMap(value -> value.schemas().stream()).toList(),
-                        java.util.stream.Stream.of(localDefinitions, remoteDefinitions, bingDefinitions).flatMap(value -> value.tools().stream()).toList()));
+                var bing = new com.arte.ai.infrastructure.http.ModelScopeBingToolAdapter(metadataRuntime);
+                manifest = rig.manifest(metadata.registration(), bing.registration());
             }
             rig.context().withUserConfiguration(PlatformMcpToolConfiguration.class).withPropertyValues(
-                    "arte.ai-tool-mcp.enabled=true", "arte.ai-tool-mcp.endpoint=" + origin + "/health",
+                    "arte.ai-tool-mcp.endpoint=" + origin + "/health",
                     "arte.ai-tool-mcp.allowed-origins[0]=" + origin, "arte.ai-http.tool-mcp.connections-per-pool=3", "arte.ai-execution.scheduling.tool-manifest=" + manifest).run(c -> {
                 assertNull(c.getStartupFailure());
-                assertTrue(c.getBeansOfType(com.arte.ai.config.AiGenerationProperties.class).isEmpty());
+                assertFalse(c.containsBean("aiHttpConnectionRuntime"));
                 var options = c.getBean(com.arte.ai.config.AiHttpProperties.class);
                 assertEquals(3, options.toolMcp().connectionsPerPool());
                 assertEquals(8, options.model().connectionsPerPool());

@@ -34,13 +34,9 @@ import java.util.Set;
 @RestController
 @RequestMapping("/ai/tool-chat")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class AiToolChatController {
 
-    @org.springframework.beans.factory.annotation.Value("${arte.ai-execution.enabled:false}")
-    private boolean executionEnabled;
-    @org.springframework.beans.factory.annotation.Value("${arte.ai-tool-chat.enabled:false}")
-    private boolean chatEnabled;
 
     private final ToolChatQueryService queries;
     private final AiHttpContext contexts;
@@ -65,7 +61,7 @@ public class AiToolChatController {
     @PostMapping("/discoverToolChat")
     public Mono<ResultContext<Availability>> discover(Authentication authentication, @Valid @RequestBody com.arte.ai.web.request.ConfigurationRequests.DiscoverChatOptions request, Locale locale) {
         return contexts.read(authentication, request.scope(), Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.CONVERSATION), timeout, false,
-                        c -> Mono.just(new Availability(executionEnabled && chatEnabled)))
+                        c -> Mono.just(new Availability(true)))
                 .map(value -> ResultContext.success(value, ResultCodeEnum.SUCCESS, locale));
     }
 

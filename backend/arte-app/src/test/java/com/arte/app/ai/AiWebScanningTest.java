@@ -21,11 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 public class AiWebScanningTest {
 
-    private Set<String> discoverControllers(boolean enabled, boolean executionEnabled) {
+    private Set<String> discoverControllers(boolean enabled) {
         var environment = new StandardEnvironment();
         environment.getPropertySources().addFirst(new MapPropertySource("web-scan-test", Map.of(
-                "arte.ai.enabled", enabled,
-                "arte.ai-execution.enabled", executionEnabled)));
+                "arte.ai.enabled", enabled)));
         var scanner = new ClassPathScanningCandidateComponentProvider(false, environment);
         scanner.addIncludeFilter(new AnnotationTypeFilter(RestController.class));
         var controllers = new HashSet<String>();
@@ -46,19 +45,17 @@ public class AiWebScanningTest {
         assertEquals(Set.of(AiConversationController.class.getName(), AiChatController.class.getName(),
                         AiBudgetController.class.getName(), AiInvocationController.class.getName(),
                         AiConfigurationController.class.getName(), AiReconciliationController.class.getName(),
-                        AiToolInvocationController.class.getName(), AiToolObservationController.class.getName()),
-                discoverControllers(true, true));
+                        AiToolInvocationController.class.getName(), AiToolObservationController.class.getName(),
+                        AiToolController.class.getName(), AiToolChatController.class.getName(), AiToolChatCommandController.class.getName(),
+                        AiToolApprovalController.class.getName(), AiToolSubmissionController.class.getName(), AiToolReconciliationController.class.getName(),
+                        AiActionConfigurationController.class.getName(), AiActionTemplateTrialController.class.getName(),
+                        AiConversationSearchController.class.getName(), AiChatCommandController.class.getName()),
+                discoverControllers(true));
     }
 
     @Test
     public void disabledAiDoesNotExposeControllers() {
-        assertEquals(Set.of(), discoverControllers(false, true));
+        assertEquals(Set.of(), discoverControllers(false));
     }
 
-    @Test
-    public void invocationRequiresExecutionButConversationChatAndBudgetRemainAvailable() {
-        assertEquals(Set.of(AiConversationController.class.getName(), AiChatController.class.getName(),
-                AiBudgetController.class.getName(), AiConfigurationController.class.getName(),
-                AiReconciliationController.class.getName()), discoverControllers(true, false));
-    }
 }

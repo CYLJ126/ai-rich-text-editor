@@ -25,7 +25,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled", "ai-tool-outcome.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolOutcomeRecoveryStore implements ToolOutcomeRecoveryStore {
     private static final int BATCH_SIZE = 32;
     private final DatabaseClient database;

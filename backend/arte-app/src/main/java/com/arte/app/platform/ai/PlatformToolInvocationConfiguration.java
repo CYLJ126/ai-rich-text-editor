@@ -21,7 +21,7 @@ import java.time.Clock;
  * @since 2026/10/18 20:47 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class PlatformToolInvocationConfiguration {
 
     /**

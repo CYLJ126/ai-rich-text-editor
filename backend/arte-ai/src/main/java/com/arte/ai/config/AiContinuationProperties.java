@@ -15,6 +15,9 @@ public record AiContinuationProperties(String activeKeyId, Map<String, String> k
 
     public AiContinuationProperties {
         keys = keys == null ? Map.of() : Map.copyOf(keys);
+        if ((activeKeyId != null || !keys.isEmpty()) && (activeKeyId == null || !keys.containsKey(activeKeyId))) {
+            throw new IllegalArgumentException("Provider continuation requires an active key in its key ring");
+        }
     }
 
     @Override

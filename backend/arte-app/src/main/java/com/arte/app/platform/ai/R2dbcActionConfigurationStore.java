@@ -27,7 +27,7 @@ import java.util.Map;
  * @since 2026/11/21 02:58 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-action.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcActionConfigurationStore implements ActionConfigurationStore {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final TypeReference<Map<String, JsonNode>> OVERRIDES = new TypeReference<>() {};

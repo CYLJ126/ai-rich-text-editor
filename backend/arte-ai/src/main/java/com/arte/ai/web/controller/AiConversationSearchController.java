@@ -10,9 +10,9 @@ import com.arte.ai.web.response.ConversationTurnResponse;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import jakarta.validation.Valid;
-import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -33,7 +33,7 @@ import java.util.Set;
 @RestController
 @RequestMapping("/ai/conversation")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-search.enabled", "arte.ai-search.query-enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class AiConversationSearchController {
 
     private final ConversationSearchService service;

@@ -2,7 +2,6 @@ package com.arte.ai.config;
 
 import com.arte.ai.api.context.ContextService;
 import com.arte.ai.api.control.BindingManager;
-import com.arte.ai.api.control.CapabilityCatalog;
 import com.arte.ai.api.control.ConnectionManager;
 import com.arte.ai.api.conversation.ConversationService;
 import com.arte.ai.api.entry.AiActionService;
@@ -19,7 +18,6 @@ import com.arte.ai.application.control.EntitledConnectionManager;
 import com.arte.ai.application.control.ModelControlService;
 import com.arte.ai.application.conversation.DefaultConversationService;
 import com.arte.ai.application.entry.*;
-import com.arte.ai.application.execution.AdmissionInvocationCoordinator;
 import com.arte.ai.application.execution.LocalDispatchNotifier;
 import com.arte.ai.application.execution.LocalExecutionEventNotifier;
 import com.arte.ai.common.execution.ExecutionContext;
@@ -303,27 +301,6 @@ public class AiAdmissionConfiguration {
     }
 
     /**
-     * 可靠受理协调器，复核授权、固定配置、上下文及预算账户，计算语义摘要并处理耐久幂等重放。
-     * 保存快照后原子受理 Invocation、Turn、会话版本、事件及派发 Outbox，提交成功才返回回执。
-     * 当前仅实现 submit，派发、核对和控制尚未启用；受理阶段不预留预算或调用模型。
-     */
-    @Bean("aiInvocationCoordinator")
-    @ConditionalOnProperty(prefix = "arte.ai-execution", name = "enabled", havingValue = "false", matchIfMissing = true)
-    InvocationCoordinator invocationCoordinator(AdmissionAuthorization authorization, CapabilityCatalog capabilities, BindingManager bindings,
-                                                BudgetService budgets, ObjectProvider<ExecutionStore> executions,
-                                                ObjectProvider<ContextSnapshotStore> snapshots, AiProperties properties, @Qualifier("aiClock") Clock clock,
-                                                AiExecutionPolicyProvider policies, AiAdmissionAuthorizationGuard guard,
-                                                PublishedAiCatalog published, BudgetDefinitionProvider definitions,
-                                                ObjectProvider<GenerationAdmissionStore> admissions, ExecutionLookupStore lookups,
-                                                ObjectProvider<InvocationControlStore> controls) {
-        var store = admissions.getIfAvailable();
-        return new AdmissionInvocationCoordinator(authorization, capabilities, bindings, budgets,
-                store == null ? snapshots.getObject() : null, store == null ? executions.getObject() : null,
-                properties, clock, policies, guard, published, definitions)
-                .reactiveAdmission(store).reactiveControl(lookups, store == null ? null : controls.getObject());
-    }
-
-    /**
      * 预算管理员的人工账单核对；授权、账本及审计回执使用现有持久化组件。
      */
     @Bean("aiManualReconciliationService")
@@ -379,14 +356,12 @@ public class AiAdmissionConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-chat-command", name = "gate-enabled", havingValue = "true")
     @ConditionalOnBean(ChatCommandService.ReactiveChatStore.class)
     SmartInitializingSingleton aiChatCommandSchema(ChatCommandService.ReactiveChatStore commands) {
         return () -> commands.verifySchema().block(Duration.ofSeconds(30));
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-chat-command", name = "gate-enabled", havingValue = "true")
     ChatCommandService chatCommandService(ObjectProvider<ChatCommandService.SynchronousChatStore> commands, ConversationService conversations, DefaultChatService chat,
                                           InvocationCoordinator coordinator,
                                           ObjectProvider<com.arte.ai.application.tool.chat.ToolChatService> tools,
@@ -398,17 +373,14 @@ public class AiAdmissionConfiguration {
                                           ObjectProvider<ChatCommandService.ReactiveChatStore> reactiveChatStore,
                                           @Qualifier("aiModelEgressPolicy") ObjectProvider<HttpEgressPolicy> egress,
                                           @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                          @Qualifier("aiClock") Clock clock, AiProperties properties,
-                                          @org.springframework.beans.factory.annotation.Value("${arte.ai-chat-command.send-enabled:false}") boolean enabled,
-                                          AiExecutionProperties execution) {
+                                          @Qualifier("aiClock") Clock clock, AiProperties properties) {
         var reactive = reactiveChatStore.getIfAvailable();
         return new ChatCommandService(reactive == null ? commands.getObject() : null, reactive, conversations, chat, coordinator,
                 tools, toolSets, assistants, authorization, guard, entitlements, catalog, policies, gateways, egress.getIfAvailable(),
-                scheduler, budgets, clock, properties.limits(), enabled && execution.enabled());
+                scheduler, budgets, clock, properties.limits(), true);
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-chat-command", name = "gate-enabled", havingValue = "true")
     ChatCommandExpiry chatCommandExpiry(ObjectProvider<ChatCommandService.SynchronousChatStore> commands,
                                         ObjectProvider<ChatCommandService.ReactiveChatStore> reactiveChatStore) {
         var reactive = reactiveChatStore.getIfAvailable();

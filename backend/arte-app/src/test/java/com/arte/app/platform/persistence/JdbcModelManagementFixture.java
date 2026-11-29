@@ -1,7 +1,5 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.platform.identity.RbacToolPermissionFixture;
-
 import com.arte.ai.api.model.ModelAclMigrationService;
 import com.arte.ai.api.model.ModelDraftService;
 import com.arte.ai.api.model.ModelResourceService;
@@ -10,40 +8,19 @@ import com.arte.ai.application.model.DefaultModelDraftService;
 import com.arte.ai.application.model.DefaultModelPublicationService;
 import com.arte.ai.application.model.DefaultModelResourceService;
 import com.arte.ai.spi.gateway.ModelGateway;
-import com.arte.ai.spi.model.ModelAclScopeStore;
-import com.arte.ai.spi.model.ModelConnectionTemplates;
-import com.arte.ai.spi.model.ModelCredentialCipher;
-import com.arte.ai.spi.model.ModelDraftStore;
-import com.arte.ai.spi.model.ModelPublicationStore;
-import com.arte.ai.spi.model.ReviewedModelPlanSource;
-import com.arte.ai.spi.model.ModelPublicationSource;
-import com.arte.ai.spi.model.ModelResourceStore;
-import com.arte.ai.spi.model.ModelSharingStore;
-import com.arte.app.platform.ai.DatabaseAiControlService;
-import com.arte.app.platform.ai.DatabaseModelUsagePreparationService;
-import com.arte.app.platform.ai.ModelPublicationRuntimeAdapter;
-import com.arte.app.platform.ai.PlatformModelAclMigrationService;
-import com.arte.app.platform.ai.R2dbcModelUsagePreparation;
-import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
+import com.arte.ai.spi.model.*;
+import com.arte.app.platform.ai.*;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.RbacIdentityProvider;
+import com.arte.app.platform.identity.RbacToolPermissionFixture;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import com.arte.app.web.controller.platform.ModelUsagePreparationController;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.access.ResourceRegistrationService;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.spi.platform.AuditSink;
-import com.arte.core.spi.platform.CommandReceiptStore;
-import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.JdbcOutboxStore;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
-import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.workspace.PreferenceStore;
-import com.arte.core.spi.workspace.TenantMembershipStore;
-import com.arte.core.spi.workspace.TenantStore;
-import com.arte.core.spi.workspace.WorkspaceMembershipStore;
-import com.arte.core.spi.workspace.WorkspaceStore;
+import com.arte.core.spi.platform.*;
+import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -111,7 +88,7 @@ class JdbcModelManagementFixture {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-model-management", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(name = "test.arte.model-management", havingValue = "true")
     ModelDraftService modelDraftService(ModelResourceStore models, ModelDraftStore store, ObjectProvider<ModelPublicationStore> publications, ModelConnectionTemplates templates,
                                         ModelCredentialCipher cipher, ReviewedModelPlanSource plans, ObjectProvider<ModelGateway> gateway, @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
                                         IdentityProvider identity, TenantStore tenants, WorkspaceStore workspaces, TenantMembershipStore tenantMembers,
@@ -122,7 +99,7 @@ class JdbcModelManagementFixture {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-model-publication", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(name = "test.arte.model-publication", havingValue = "true")
     DatabaseModelUsagePreparationService modelUsagePreparationService(DatabaseAiControlService control, WorkspaceAiGovernanceService governance,
             DefaultModelPublicationService publications, ModelPublicationRuntimeAdapter runtime, ModelPublicationStore releases, ModelResourceStore models,
             @Qualifier("platformAuthorizationService") AuthorizationService authorization,

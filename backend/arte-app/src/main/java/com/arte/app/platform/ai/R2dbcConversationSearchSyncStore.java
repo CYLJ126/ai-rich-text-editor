@@ -8,7 +8,6 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
@@ -32,8 +31,8 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  * @since 2026/11/21 13:38 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-search.enabled"}, havingValue = "true")
-@ConditionalOnExpression("${arte.ai-search.initialize-on-startup:false} || ${arte.ai-search.scan-enabled:false} || ${arte.ai-search.backfill-enabled:false} || ${arte.ai-search.reconcile-enabled:false}")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
+
 public final class R2dbcConversationSearchSyncStore implements ConversationSearchSyncStore.Reactive {
     private static final List<String> LANES = List.of("C", "T", "I", "E");
     private static final String MILLIS = "CAST(CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) AS DECIMAL(20,3)) * 1000 AS SIGNED)";

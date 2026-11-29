@@ -5,6 +5,7 @@ import com.arte.ai.infrastructure.http.HttpJsonGetTransport;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import java.net.URI;
 import java.time.Duration;
@@ -20,6 +21,11 @@ import java.util.List;
  */
 @ConfigurationProperties(prefix = "arte.ai-tool-http", ignoreUnknownFields = false)
 public record HttpHealthToolProperties(boolean enabled, String version, URI endpoint, List<URI> allowedOrigins) {
+
+    @ConstructorBinding
+    public HttpHealthToolProperties(String version, URI endpoint, List<URI> allowedOrigins) {
+        this(endpoint != null || allowedOrigins != null && !allowedOrigins.isEmpty(), version, endpoint, allowedOrigins);
+    }
 
     public HttpHealthToolProperties {
         version = version == null ? "v1" : version;

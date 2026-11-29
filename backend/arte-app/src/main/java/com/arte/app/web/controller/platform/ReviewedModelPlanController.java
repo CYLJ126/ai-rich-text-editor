@@ -6,8 +6,8 @@ import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.model.ModelCredentialCipher;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
-import com.arte.app.web.platform.ModelPublicationPayload.OptionsRequest;
 import com.arte.app.web.platform.ModelDraftPayload.CreationPlansRequest;
+import com.arte.app.web.platform.ModelPublicationPayload.OptionsRequest;
 import com.arte.app.web.platform.ModelResourcePayload;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
@@ -38,7 +38,7 @@ import java.util.Locale;
 @RestController
 @RequestMapping("/ai/model-draft")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.ai-model-publication", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class ReviewedModelPlanController {
 
     private final PlatformAuthenticatedExecutor executor;

@@ -2,8 +2,7 @@ package com.arte.app.platform.ai;
 
 import com.arte.ai.config.AiContinuationProperties;
 import com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords;
-import com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.Position;
-import com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.Row;
+import com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.*;
 import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.execution.Attempt;
 import com.arte.ai.pojo.execution.ExecutionCommands.Guard;
@@ -30,10 +29,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import static com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.TAG_BYTES;
-import static com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.currentAttempt;
-import static com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.matches;
-import static com.arte.ai.infrastructure.provider.continuation.ProviderContinuationRecords.rejected;
 import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
@@ -45,7 +40,8 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  * @since 2026/11/27 18:35 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled", "ai-continuation.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai-continuation.active-key-id")
 public final class R2dbcProviderContinuationStore implements ProviderContinuationStore {
 
     private final DatabaseClient database;

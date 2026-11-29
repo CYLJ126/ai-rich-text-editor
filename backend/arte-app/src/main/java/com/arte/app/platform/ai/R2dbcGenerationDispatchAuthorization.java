@@ -43,7 +43,7 @@ import java.util.stream.Collectors;
  * @since 2026/11/19 22:15 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-model-publication.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcGenerationDispatchAuthorization implements ReactiveDispatchAuthorization {
     private final R2dbcModelDispatchControl controls;
     private final R2dbcModelDispatchEligibility models;

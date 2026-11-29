@@ -5,14 +5,7 @@ import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.AcceptedExecution;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionOwners;
-import com.arte.ai.pojo.assistant.Assistants.Content;
-import com.arte.ai.pojo.assistant.Assistants.ConversationAssistant;
-import com.arte.ai.pojo.assistant.Assistants.Draft;
-import com.arte.ai.pojo.assistant.Assistants.Page;
-import com.arte.ai.pojo.assistant.Assistants.State;
-import com.arte.ai.pojo.assistant.Assistants.Summary;
-import com.arte.ai.pojo.assistant.Assistants.Trial;
-import com.arte.ai.pojo.assistant.Assistants.TrialHistory;
+import com.arte.ai.pojo.assistant.Assistants.*;
 import com.arte.ai.pojo.context.AssistantSource;
 import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.spi.assistant.AssistantContextAccess;
@@ -47,9 +40,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 
-import static com.arte.core.constant.platform.PlatformActions.ASSISTANT_EDIT;
-import static com.arte.core.constant.platform.PlatformActions.ASSISTANT_READ;
-import static com.arte.core.constant.platform.PlatformActions.ASSISTANT_USE;
+import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;
 import static com.arte.core.enums.ResultCodeEnum.*;
 
@@ -60,7 +51,7 @@ import static com.arte.core.enums.ResultCodeEnum.*;
  * @since 2026/11/20 00:37 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled", "ai-assistant.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcAssistantTrialStore implements AssistantContextAccess, AssistantTrialService.Store {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

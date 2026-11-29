@@ -51,7 +51,7 @@ class ToolWriteAcceptanceRig {
         var providers = new ArrayList<>(text.registry().registrations().stream().map(StaticToolRegistry.Registration::provider).toList());
         providers.add(writes.registration().provider());
         String manifest = StaticToolDiscovery.manifest(new ToolCatalogStore.Batch(providers, schemas, definitions));
-        var context = rig.context().withPropertyValues("arte.ai-tool-write.enabled=true", "arte.ai-tool-approval.enabled=true",
+        var context = rig.context().withPropertyValues(
                 "arte.ai-execution.scheduling.tool-manifest=" + manifest);
         if (fault == Fault.NONE) return context;
         return context.withBean("writeToolFault", BeanPostProcessor.class, () -> new BeanPostProcessor() {

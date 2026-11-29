@@ -10,12 +10,12 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
-import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.util.Locale;
@@ -31,7 +31,7 @@ import java.util.Locale;
 @RestController
 @RequestMapping("/ai/model-resource")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.ai-model-publication", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class ModelUsagePreparationController {
 
     private final R2dbcModelUsagePreparation reactive;

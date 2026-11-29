@@ -29,7 +29,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolApprovalExpiryStore implements ToolApprovalExpiryStore {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcToolApprovalExpiryStore.class);
     private final DatabaseClient database;

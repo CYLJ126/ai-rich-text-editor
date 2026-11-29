@@ -5,15 +5,14 @@ import com.arte.ai.spi.search.ConversationSearchIndexLock;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.Wrapped;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
-import java.util.function.Supplier;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 import static com.arte.ai.serialization.CanonicalJson.key;
 
@@ -24,8 +23,8 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  * @since 2026/11/21 13:44 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-search.enabled"}, havingValue = "true")
-@ConditionalOnExpression("${arte.ai-search.initialize-on-startup:false} || ${arte.ai-search.scan-enabled:false} || ${arte.ai-search.backfill-enabled:false} || ${arte.ai-search.reconcile-enabled:false}")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
+
 public final class R2dbcConversationSearchIndexLock implements ConversationSearchIndexLock.Reactive {
     private final ConnectionFactory connections;
     private final String name;

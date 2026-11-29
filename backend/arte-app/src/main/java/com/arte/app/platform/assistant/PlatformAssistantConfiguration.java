@@ -17,11 +17,10 @@ import org.springframework.context.annotation.Configuration;
  * @since 2026/11/7 00:09 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class PlatformAssistantConfiguration {
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-execution", name = "enabled", havingValue = "true")
     AssistantTrialService assistantTrialService(R2dbcAssistantTrialStore store, TextContextService contexts,
                                                 BindingManager bindings, InvocationCoordinator coordinator,
                                                 AdmissionAuthorization authorization, AiProperties properties,

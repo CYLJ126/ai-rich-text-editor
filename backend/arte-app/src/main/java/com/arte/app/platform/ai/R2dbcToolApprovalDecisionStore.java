@@ -7,16 +7,11 @@ import com.arte.ai.pojo.execution.ExecutionCommands.Version;
 import com.arte.ai.pojo.execution.ExecutionPayload;
 import com.arte.ai.pojo.execution.Invocation;
 import com.arte.ai.pojo.execution.StoreOutcome;
-import com.arte.ai.pojo.tool.ToolApproval;
-import com.arte.ai.pojo.tool.ToolApprovalCommand;
-import com.arte.ai.pojo.tool.ToolApprovalReceipt;
-import com.arte.ai.pojo.tool.ToolExecutionPolicy;
-import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
+import com.arte.ai.pojo.tool.*;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.ai.spi.persistence.ToolApprovalDecisionStore;
-import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
-import com.arte.app.platform.ai.R2dbcBudgetSettlementService.Rejected;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.slf4j.Logger;
@@ -33,15 +28,8 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.function.BiFunction;
 
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.IDEMPOTENCY_CONFLICT;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.NOT_FOUND;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.OWNER_MISMATCH;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.VERSION_CONFLICT;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ai.serialization.CanonicalJson.key;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
  * 原子保存工具审批决定、待办、调用状态和派发，按原顺序锁定调用及审批。
@@ -50,7 +38,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  * @since 2026/11/20 07:29 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolApprovalDecisionStore implements ToolApprovalDecisionStore {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcToolApprovalDecisionStore.class);
     private final DatabaseClient database;

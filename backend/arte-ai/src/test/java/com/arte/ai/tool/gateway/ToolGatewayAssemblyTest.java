@@ -17,6 +17,7 @@ import org.springframework.beans.BeansException;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.ClassPathResource;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
 import java.lang.reflect.Proxy;
@@ -37,9 +38,8 @@ import static org.junit.jupiter.api.Assertions.*;
 public class ToolGatewayAssemblyTest {
 
     @Test
-    public void bothSwitchesAreRequired() {
-        for (var flags : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai.enabled", true),
-                Map.<String, Object>of("arte.ai-tool.enabled", true))) {
+    public void aiMustBeEnabled() {
+        for (var flags : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai.enabled", false))) {
             try (var context = new AnnotationConfigApplicationContext()) {
                 context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", flags));
                 access(context);
@@ -64,7 +64,7 @@ public class ToolGatewayAssemblyTest {
     }
 
     @Test
-    public void explicitAccessAssemblesWithoutStartupEffectsAndDisposesResources() {
+    public void explicitAccessAssemblesWithDiscoveryAndDisposesResources() {
         Scheduler invocation, metadata;
         try (var context = context()) {
             dependencies(context);
@@ -72,7 +72,7 @@ public class ToolGatewayAssemblyTest {
             context.register(AiToolConfiguration.class, AiToolGatewayConfiguration.class);
             context.refresh();
             assertTrue(context.getBean(ToolGateway.class) instanceof DefaultToolGateway);
-            assertNull(context.getBean(StaticToolDiscovery.class).state().snapshot());
+            assertNotNull(context.getBean(StaticToolDiscovery.class).state().snapshot());
             invocation = context.getBean("aiToolInvocationScheduler", Scheduler.class);
             metadata = context.getBean("aiToolDiscoveryScheduler", Scheduler.class);
             assertFalse(invocation.isDisposed());
@@ -101,7 +101,7 @@ public class ToolGatewayAssemblyTest {
     private AnnotationConfigApplicationContext context() {
         var context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test",
-                Map.of("arte.ai.enabled", true, "arte.ai-tool.enabled", true)));
+                Map.of("arte.ai.enabled", true)));
         return context;
     }
 
@@ -112,16 +112,20 @@ public class ToolGatewayAssemblyTest {
     }
 
     private void dependencies(AnnotationConfigApplicationContext context) {
-        context.registerBean(ToolCatalogStore.class, () -> noIo(ToolCatalogStore.class));
+        context.registerBean(ToolCatalogStore.class, () -> (ToolCatalogStore) Proxy.newProxyInstance(
+                ToolCatalogStore.class.getClassLoader(), new Class<?>[]{ToolCatalogStore.class}, (proxy, method, args) -> {
+                    if ("put".equals(method.getName())) {
+                        return Mono.just(com.arte.ai.pojo.execution.StoreOutcome.applied(args[0]));
+                    }
+                    throw new AssertionError(method.getName());
+                }));
         context.registerBean(ToolBindingStore.class, () -> noIo(ToolBindingStore.class));
         context.registerBean(ToolReleaseStore.class, () -> noIo(ToolReleaseStore.class));
         context.registerBean(ExecutionRecordCodec.class, JacksonExecutionRecordCodec::new);
         context.registerBean("aiClock", Clock.class, Clock::systemUTC);
         context.registerBean(StaticToolRegistry.class, () -> {
             var fixture = fixture("text", "v1");
-            return new StaticToolRegistry(List.of(fixture.registration(() -> {
-                throw new AssertionError("No startup discovery");
-            })));
+            return new StaticToolRegistry(List.of(fixture.registration()));
         });
     }
 

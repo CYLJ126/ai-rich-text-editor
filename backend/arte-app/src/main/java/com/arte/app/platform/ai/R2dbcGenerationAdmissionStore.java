@@ -29,9 +29,9 @@ import reactor.core.publisher.Mono;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.IDEMPOTENCY_CONFLICT;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
 import static com.arte.ai.serialization.CanonicalJson.key;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
@@ -58,7 +58,7 @@ public final class R2dbcGenerationAdmissionStore implements GenerationAdmissionS
     public R2dbcGenerationAdmissionStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                          R2dbcContextSnapshotStore snapshots, R2dbcBudgetSettlementService execution,
                                          R2dbcExecutionOutboxStore outbox, LocalDispatchNotifier dispatch,
-                                         @Value("${arte.ai-chat-command.gate-enabled:false}") boolean commandGateEnabled,
+                                         @Value("${arte.ai.enabled:false}") boolean commandGateEnabled,
                                          ObjectProvider<R2dbcToolDispatchPreparation> runDispatch) {
         this.database = database;
         this.transactions = transactions;

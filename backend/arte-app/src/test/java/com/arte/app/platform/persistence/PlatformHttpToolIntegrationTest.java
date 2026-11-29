@@ -33,7 +33,7 @@ class PlatformHttpToolIntegrationTest {
                 assertNull(c.getStartupFailure());
                 assertTrue(c.getBeansOfType(HttpHealthToolAdapter.class).isEmpty());
                 assertFalse(c.containsBean("aiToolHttpRuntime"));
-                assertEquals(1, c.getBean(StaticToolRegistry.class).registrations().size());
+                assertEquals(2, c.getBean(StaticToolRegistry.class).registrations().size());
                 assertFalse(new HttpHealthToolProperties(false, null, null, List.of()).enabled());
             });
         }
@@ -54,19 +54,10 @@ class PlatformHttpToolIntegrationTest {
         assertFalse(resource.contains("@arte.ai-tool-http"));
         var runtime = new java.util.Properties();
         runtime.load(new java.io.StringReader(resource));
-        for (String field : List.of("enabled", "version", "endpoint", "allowed-origins")) {
-            String key = "arte.ai-tool-http." + field;
-            assertNotNull(defaults.getProperty(key));
-            assertNotNull(runtime.getProperty(key));
-        }
+        assertFalse(runtime.containsKey("arte.ai-tool-http.enabled"));
+        assertFalse(runtime.containsKey("arte.ai-tool-http.endpoint"));
         var environment = new org.springframework.core.env.StandardEnvironment();
-        environment.getPropertySources().addFirst(new org.springframework.core.env.PropertiesPropertySource("runtime", runtime));
-        var bound = org.springframework.boot.context.properties.bind.Binder.get(environment)
-                .bind("arte.ai-tool-http", org.springframework.boot.context.properties.bind.Bindable.of(HttpHealthToolProperties.class)).get();
-        assertNotNull(bound.version());
-        // 示例可以继承 common 参数；运维提供端点及白名单后才具备启用条件。
         defaults.putAll(example);
-        defaults.setProperty("arte.ai-tool-http.enabled", "true");
         defaults.setProperty("arte.ai-tool-http.endpoint", "https://tools.example/health");
         defaults.setProperty("arte.ai-tool-http.allowed-origins", "https://tools.example");
         environment.getPropertySources().addFirst(new org.springframework.core.env.PropertiesPropertySource("explicit-example", defaults));
@@ -102,19 +93,13 @@ class PlatformHttpToolIntegrationTest {
             var limits = com.arte.ai.config.HttpRuntimeOptions.toolDefaults();
             try (var metadataRuntime = new com.arte.ai.infrastructure.http.HttpConnectionRuntime(null, null, null, limits, java.time.Clock.systemUTC(), new com.arte.ai.infrastructure.http.HttpEgressPolicy(() -> List.of(URI.create(origin))))) {
                 var metadata = new HttpHealthToolAdapter(connection, new com.arte.ai.infrastructure.http.HttpJsonGetTransport(metadataRuntime));
-                var local = rig.tools.registry().registrations().getFirst();
-                var remote = metadata.registration();
-                var localDefinitions = local.source().discover().block();
-                var remoteDefinitions = remote.source().discover().block();
-                manifest = com.arte.ai.application.tool.discovery.StaticToolDiscovery.manifest(new com.arte.ai.spi.persistence.ToolCatalogStore.Batch(
-                        List.of(local.provider(), remote.provider()), java.util.stream.Stream.concat(localDefinitions.schemas().stream(), remoteDefinitions.schemas().stream()).toList(),
-                        java.util.stream.Stream.concat(localDefinitions.tools().stream(), remoteDefinitions.tools().stream()).toList()));
+                manifest = rig.manifest(metadata.registration());
             }
             rig.context().withUserConfiguration(PlatformHttpToolConfiguration.class).withPropertyValues(
-                    "arte.ai-tool-http.enabled=true", "arte.ai-tool-http.endpoint=" + origin + "/health",
+                    "arte.ai-tool-http.endpoint=" + origin + "/health",
                     "arte.ai-tool-http.allowed-origins[0]=" + origin, "arte.ai-http.tool-http.connections-per-pool=3", "arte.ai-execution.scheduling.tool-manifest=" + manifest).run(c -> {
                 assertNull(c.getStartupFailure());
-                assertTrue(c.getBeansOfType(com.arte.ai.config.AiGenerationProperties.class).isEmpty());
+                assertFalse(c.containsBean("aiHttpConnectionRuntime"));
                 var options = c.getBean(com.arte.ai.config.AiHttpProperties.class);
                 assertEquals(3, options.toolHttp().connectionsPerPool());
                 assertEquals(8, options.model().connectionsPerPool());

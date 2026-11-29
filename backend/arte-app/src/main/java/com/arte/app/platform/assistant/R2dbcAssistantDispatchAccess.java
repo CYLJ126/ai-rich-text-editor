@@ -38,7 +38,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;
  * @since 2026/11/19 22:15 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-execution.enabled", "ai-assistant.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcAssistantDispatchAccess {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

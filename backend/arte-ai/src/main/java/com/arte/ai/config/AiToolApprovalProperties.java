@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 安装审批表并统一升级节点后显式开启恢复；开关不开放任何工具或审批 HTTP 权限。
+ * 工具审批恢复参数和部署指定的审批主体。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 00:05 ✾
@@ -35,6 +35,10 @@ public record AiToolApprovalProperties(boolean enabled, Duration pollInterval, i
     }
 
     @ConstructorBinding
+    public AiToolApprovalProperties(List<Approvers> approvers) {
+        this(true, null, 0, approvers);
+    }
+
     public AiToolApprovalProperties {
         pollInterval = pollInterval == null ? Duration.ofSeconds(1) : pollInterval;
         ContractChecks.require(pollInterval.compareTo(Duration.ofMillis(100)) >= 0

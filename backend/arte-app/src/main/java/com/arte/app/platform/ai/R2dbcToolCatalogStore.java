@@ -37,7 +37,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolCatalogStore implements ToolCatalogStore {
     static final int MAX_RECORD_BYTES = 1_000_000;
     private static final int MAX_BATCH_BYTES = 8 * 1024 * 1024;

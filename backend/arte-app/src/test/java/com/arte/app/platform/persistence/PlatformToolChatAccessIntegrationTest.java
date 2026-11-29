@@ -41,7 +41,7 @@ class PlatformToolChatAccessIntegrationTest {
     @Test
     void currentUseIsRecheckedInTransactionAndAiDisabledStillAllowsOwnedStop() throws Exception {
         try (var rig = new ToolAcceptanceRig()) {
-            rig.context().withPropertyValues("arte.ai-tool-chat.enabled=true").run(c -> {
+            rig.context().run(c -> {
                 assertNull(c.getStartupFailure());
                 var client = rig.client(c);
                 rig.publish(client);

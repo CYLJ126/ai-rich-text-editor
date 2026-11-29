@@ -38,13 +38,13 @@ import java.time.Clock;
 /**
  * 显式启用派发路由与读取；生成依赖 ModelGateway，TOOL 依赖宿主授权和 ToolGateway，至少具备一种派发器。
  * 不执行 DDL 或账户初始化。
- * Worker 自动启动另由 worker-enabled 开关控制；默认可手动 pollOnce 做完整集成测试。
+ * Worker 随 AI 自动启动。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/6 16:14 ✾
  */
 @AutoConfiguration(after = {AiAdmissionConfiguration.class, AiGenerationConfiguration.class, AiToolExecutionConfiguration.class})
-@ConditionalOnProperty(prefix = "arte.ai-execution", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 @EnableConfigurationProperties({AiExecutionProperties.class, AiEventProperties.class, AiContinuationProperties.class})
 public class AiExecutionConfiguration {
 

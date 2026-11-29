@@ -18,8 +18,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 
-import static com.arte.ai.spi.persistence.PreparedActionTicketStore.ownerHash;
 import static com.arte.ai.spi.persistence.PreparedActionTicketStore.operationHash;
+import static com.arte.ai.spi.persistence.PreparedActionTicketStore.ownerHash;
 import static com.arte.core.enums.ResultCodeEnum.AI_CONTEXT_EXPIRED_OR_INVALID;
 import static com.arte.core.enums.ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT;
 
@@ -30,7 +30,7 @@ import static com.arte.core.enums.ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT;
  * @since 2026/11/21 02:51 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-action.enabled", "ai-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcPreparedActionTicketStore implements PreparedActionTicketStore {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final DatabaseClient database;

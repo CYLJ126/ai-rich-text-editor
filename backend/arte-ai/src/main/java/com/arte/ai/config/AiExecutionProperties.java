@@ -8,7 +8,7 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import java.time.Duration;
 
 /**
- * 第 5～6 步独立开关；默认不启动 Worker，不创建账户、不执行 DDL。
+ * AI 启用后启动分类 Worker，派发限流始终生效。
  * pollInterval 是统一恢复扫描周期，兜底遗漏提示、延后任务及过期领取；正常提交和空闲槽位由提示即时驱动。
  *
  * @author CYLJ126 ≧◔◡◔≦
@@ -32,6 +32,15 @@ public record AiExecutionProperties(boolean enabled, boolean workerEnabled, int 
     }
 
     @ConstructorBinding
+    public AiExecutionProperties(DispatchLimits dispatchLimits, AiSchedulingProperties scheduling) {
+        this(true, true, classified(scheduling).slots().total(), null, null, null, null,
+                dispatchLimits, null, classified(scheduling));
+    }
+
+    private static AiSchedulingProperties classified(AiSchedulingProperties scheduling) {
+        return scheduling == null ? AiSchedulingProperties.classifiedDefaults() : scheduling;
+    }
+
     public AiExecutionProperties {
         scheduling = scheduling == null ? AiSchedulingProperties.disabled() : scheduling;
         dispatchLimits = dispatchLimits == null ? new DispatchLimits(null, 0, 0, 0, 0, 0, 0, 0, 0, null) : dispatchLimits;
@@ -59,6 +68,13 @@ public record AiExecutionProperties(boolean enabled, boolean workerEnabled, int 
     public record DispatchLimits(Boolean enabled, int globalConcurrency, int tenantConcurrency,
                                  int userConcurrency, int modelConcurrency, int globalRequests,
                                  int tenantRequests, int userRequests, int modelRequests, Duration window) {
+        @ConstructorBinding
+        public DispatchLimits(int globalConcurrency, int tenantConcurrency, int userConcurrency, int modelConcurrency,
+                              int globalRequests, int tenantRequests, int userRequests, int modelRequests, Duration window) {
+            this(true, globalConcurrency, tenantConcurrency, userConcurrency, modelConcurrency,
+                    globalRequests, tenantRequests, userRequests, modelRequests, window);
+        }
+
         public DispatchLimits {
             enabled = enabled == null || enabled;
             globalConcurrency = positive(globalConcurrency, 16);

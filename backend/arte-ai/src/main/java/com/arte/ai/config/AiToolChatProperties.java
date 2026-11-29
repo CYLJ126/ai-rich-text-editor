@@ -1,26 +1,18 @@
 package com.arte.ai.config;
 
 import com.arte.ai.common.validation.ContractChecks;
-import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import java.time.Duration;
 
 /**
- * 工具聊天独立开放与恢复开关；默认关闭，开启前须完成 S4-02～04 DDL 及全部节点升级。
+ * 工具聊天的轮询、租约和领取批量默认值。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 22:00 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-tool-chat", ignoreUnknownFields = false)
 public record AiToolChatProperties(boolean enabled, boolean workerEnabled, Duration pollInterval,
-                                      Duration lease, int batchSize, boolean deepseekThinkingEnabled) {
+                                   Duration lease, int batchSize) {
 
-    public AiToolChatProperties(boolean enabled, boolean workerEnabled, Duration pollInterval, Duration lease, int batchSize) {
-        this(enabled, workerEnabled, pollInterval, lease, batchSize, false);
-    }
-
-    @ConstructorBinding
     public AiToolChatProperties {
         ContractChecks.require(!workerEnabled || enabled, "Run worker requires tool chat to be enabled");
         pollInterval = pollInterval == null ? Duration.ofSeconds(1) : pollInterval;

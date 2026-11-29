@@ -15,9 +15,11 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.security.access.AccessDeniedException;
 import reactor.core.publisher.Mono;
 
+import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.Map;
+import java.util.ArrayList;
+import java.util.HashMap;
 
 /**
  * MCP 工具隔离装配；无启动外联、不自动发现／发布／建绑，不借用模型预算或模型连接资格。
@@ -27,7 +29,7 @@ import java.util.Map;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({McpHealthToolProperties.class, AiHttpProperties.class})
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-tool-mcp.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class PlatformMcpToolConfiguration {
 
     private static ConnectionDefinition connection(McpHealthToolProperties properties) {
@@ -38,9 +40,16 @@ public class PlatformMcpToolConfiguration {
     @Bean(name = "aiToolMcpRuntime", destroyMethod = "close")
     HttpConnectionRuntime runtime(McpHealthToolProperties properties, AiHttpProperties http, PlatformToolManagementAccess platform,
                                   AdmissionAuthorization authorization, @Qualifier("aiClock") Clock clock) {
-        var health = connection(properties);
         var bing = ModelScopeBingToolAdapter.connectionDefinition();
-        var definitions = Map.of(health.definition(), health, bing.definition(), bing);
+        var definitions = new HashMap<DefinitionRef, ConnectionDefinition>();
+        definitions.put(bing.definition(), bing);
+        var origins = new ArrayList<>(properties.allowedOrigins());
+        URI bingOrigin = bing.endpoint().resolve("/");
+        if (!HttpEgressPolicy.allows(origins, bing.endpoint())) origins.add(bingOrigin);
+        if (properties.enabled()) {
+            var health = connection(properties);
+            definitions.put(health.definition(), health);
+        }
         ConnectionManager connections = (reference, context) -> {
             ConnectionDefinition selected = definitions.get(reference);
             if (selected == null || context.budgetRef() != null) return Mono.error(new AccessDeniedException("MCP connection denied"));
@@ -48,10 +57,11 @@ public class PlatformMcpToolConfiguration {
         };
         return new HttpConnectionRuntime(connections, authorization, (reference, context) ->
                 Mono.error(new IllegalStateException("MCP tool credentials unsupported")),
-                http.toolMcp(), clock, new HttpEgressPolicy(properties::allowedOrigins));
+                http.toolMcp(), clock, new HttpEgressPolicy(() -> origins));
     }
 
     @Bean
+    @ConditionalOnProperty(name = "arte.ai-tool-mcp.endpoint")
     McpHealthToolAdapter mcpHealthTool(McpHealthToolProperties properties, @Qualifier("aiToolMcpRuntime") HttpConnectionRuntime runtime) {
         return new McpHealthToolAdapter(connection(properties), new McpStreamableHttpTransport(runtime));
     }

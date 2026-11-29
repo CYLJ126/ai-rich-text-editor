@@ -22,9 +22,7 @@ import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
 import static com.arte.ai.pojo.tool.ToolOutcomeCheck.DELAYS;
 import static com.arte.ai.pojo.tool.ToolOutcomeCheck.WINDOW;
 import static com.arte.ai.serialization.CanonicalJson.key;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 
 /**
  * 在 UNKNOWN 工具终态的原事务内登记一次核对工作项，保留原执行时间窗和证据要求。
@@ -33,7 +31,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  * @since 2026/11/19 19:11 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled", "ai-tool-outcome.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolOutcomeRegistration {
     private final DatabaseClient database;
     private final R2dbcToolDispatchPreparation preparation;

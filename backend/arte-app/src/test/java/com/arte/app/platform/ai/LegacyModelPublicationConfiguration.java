@@ -1,12 +1,9 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ai.application.model.DefaultModelPublicationService;
-import com.arte.ai.config.AiGenerationProperties;
 import com.arte.ai.config.AiProperties;
-import com.arte.ai.infrastructure.http.EnvironmentCredentialResolver;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.model.*;
-import com.arte.ai.spi.persistence.ExecutionReadStore;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformModelPublicationQueries;
 import com.arte.app.platform.persistence.mapper.PlatformModelResourceQueries;
@@ -17,10 +14,9 @@ import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Bean;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import reactor.core.scheduler.Scheduler;
 
 import java.time.Clock;
 
@@ -32,7 +28,7 @@ import java.time.Clock;
  */
 @TestConfiguration(proxyBeanMethods = false)
 @Import(PlatformModelPublicationConfiguration.class)
-@ConditionalOnProperty(prefix = "arte.ai-model-publication", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(name = "test.arte.model-publication", havingValue = "true")
 public class LegacyModelPublicationConfiguration {
 
     @Bean
@@ -40,7 +36,7 @@ public class LegacyModelPublicationConfiguration {
                                                 @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx, PlatformJson json,
                                                 AiProperties properties, ModelManagementProperties management,
                                                 ObjectProvider<ModelSharingStore> sharing, ModelResourceStore models) {
-        if (!properties.enabled() || !management.enabled()) {
+        if (!properties.enabled()) {
             throw new IllegalStateException("Personal model publication requires enabled model management and DATABASE AI on appDataSource");
         }
         ModelPublicationStoreServiceImpl store = new ModelPublicationStoreServiceImpl(resources, mapper, tx, json);
@@ -77,15 +73,4 @@ public class LegacyModelPublicationConfiguration {
         return runtime;
     }
 
-    @Bean
-    ModelPublicationCredentialResolver legacyModelPublicationCredentialResolver(AiGenerationProperties generation, ObjectProvider<ExecutionReadStore> executions,
-                                                                          ModelPublicationStore releases, ModelResourceStore models, ModelDraftStore drafts,
-                                                                          ModelCredentialCipher cipher, DefaultModelPublicationService publications,
-                                                                          ObjectProvider<DatabaseAiControlService> control, IdentityProvider identity,
-                                                                          @Qualifier("platformTransactionRunner") JdbcTransactionRunner tx,
-                                                                          @Qualifier("aiPersistenceScheduler") Scheduler scheduler,
-                                                                          @Qualifier("platformWorkspaceClock") Clock clock) {
-        return new ModelPublicationCredentialResolver(new EnvironmentCredentialResolver(generation.secrets()), executions::getObject,
-                releases, models, drafts, cipher, publications, context -> control.getObject().configurationInCurrentTransaction(context), identity, tx, scheduler, clock);
-    }
 }

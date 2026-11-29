@@ -18,7 +18,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import reactor.core.scheduler.Scheduler;
 
@@ -31,9 +30,13 @@ import java.time.Clock;
  * @since 2026/10/20 22:00 ✾
  */
 @AutoConfiguration(after = {AiToolChatConfiguration.class, AiExecutionConfiguration.class})
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled", "ai-tool-chat.enabled"}, havingValue = "true")
-@EnableConfigurationProperties(AiToolChatProperties.class)
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class AiToolChatExecutionConfiguration {
+
+    @Bean
+    AiToolChatProperties aiToolChatDefaults() {
+        return new AiToolChatProperties(true, true, null, null, 0);
+    }
 
     @Bean
     ToolChatEventPublisher toolChatEventPublisher(ExecutionOutboxStore outbox, ToolChatRunStore runs,
@@ -47,9 +50,9 @@ public class AiToolChatExecutionConfiguration {
                                     AiResourceEntitlementService entitlements, ContextService contexts, ToolSetService sets, ToolChatBudgetSelector budgets,
                                     AdmissionAuthorization authorization, ToolChatAccess access, AiProperties properties,
                                     @Qualifier("aiClock") Clock clock, ObjectProvider<ModelGateway> gateways, AiExecutionPolicyProvider policies,
-                                    AiAdmissionAuthorizationGuard guard, AiToolChatProperties chat) {
+                                    AiAdmissionAuthorizationGuard guard, ObjectProvider<ProviderContinuationStore> continuations) {
         return new ToolChatService(runs, conversations, states, entitlements, contexts, sets, budgets, authorization, access, properties, clock, gateways::getIfAvailable, policies, guard)
-                .thinkingEnabled(chat.deepseekThinkingEnabled());
+                .thinkingEnabled(continuations.getIfAvailable() != null);
     }
 
     @Bean

@@ -24,13 +24,14 @@ class PlatformProfileConfigurationTest {
                     .getCodeSource().getLocation().toExternalForm() + "application.yml");
 
     @Test
-    void importsTheAiActionSwitchFromTheFilteredPlatformConfiguration() {
+    void importsOnlyTheGlobalAiSwitch() {
         runner.run(context -> {
             var source = context.getEnvironment().getPropertySources().stream()
-                    .filter(value -> value.getName().contains("platform/config/application.properties"))
+                    .filter(value -> value.getName().contains("ai/config/application.properties"))
                     .findFirst().orElseThrow();
-            var enabled = source.getProperty("arte.ai-action.enabled");
+            var enabled = source.getProperty("arte.ai.enabled");
             assertTrue("true".equals(enabled) || "false".equals(enabled));
+            assertNull(context.getEnvironment().getProperty("arte.ai-action.enabled"));
         });
     }
 

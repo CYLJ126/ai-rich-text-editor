@@ -11,14 +11,11 @@ import com.arte.ai.common.execution.AcceptedExecution;
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionOwners;
-import com.arte.ai.config.AiAdmissionConfiguration;
-import com.arte.ai.config.AiGenerationConfiguration;
 import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextRequest;
 import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.control.AiEntitlement;
 import com.arte.ai.pojo.control.ChatConfigurationOptions;
-import com.arte.ai.pojo.control.ControlConfiguration;
 import com.arte.ai.pojo.entry.EntryRequests;
 import com.arte.ai.pojo.execution.ExecutionOptions;
 import com.arte.ai.pojo.execution.Invocation;
@@ -32,12 +29,10 @@ import com.arte.ai.pojo.model.*;
 import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
 import com.arte.ai.spi.model.ModelConnectionValidator;
-import com.arte.app.platform.ai.*;
+import com.arte.app.platform.ai.DatabaseAiControlService;
+import com.arte.app.platform.ai.LegacyModelDraftConfiguration;
+import com.arte.app.platform.ai.LegacyModelPublicationConfiguration;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
-import com.arte.app.platform.identity.PlatformIdentityConfiguration;
-import com.arte.app.platform.identity.RbacAccountReader;
-import com.arte.app.platform.identity.RbacAccountTestConfiguration;
-import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.web.controller.platform.ModelPublicationController;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
 import com.arte.core.pojo.platform.TrustedActor;
@@ -103,49 +98,9 @@ class PersonalModelPublicationIntegrationTest {
 
     ApplicationContextRunner personalConfiguration(ApplicationContextRunner base) {
         return base.withUserConfiguration(LegacyModelDraftConfiguration.class, LegacyModelPublicationConfiguration.class)
-                .withPropertyValues("arte.ai-model-management.enabled=true", "arte.ai-model-publication.enabled=true",
+                .withPropertyValues("test.arte.model-management=true", "test.arte.model-publication=true",
                         "arte.ai-model-management.active-key-id=primary", "arte.ai-model-management.fingerprint-key-id=primary",
                         "arte.ai-model-management.encryption-keys.primary=" + Base64.getEncoder().encodeToString(new byte[16]));
-    }
-
-    private ControlConfiguration runtimeSeed;
-
-    void useLoopbackSeed(String origin, boolean tools) {
-        var seed = f.f.seed();
-        var old = seed.connections().getFirst();
-        var connection = new com.arte.ai.pojo.control.ConnectionDefinition(old.definition(), old.providerId(), old.protocol(),
-                java.net.URI.create(origin + "/v1"), old.credential(), old.state(), old.connectTimeout(), old.responseTimeout(), old.maxResponseBytes());
-        var previous = seed.capabilities().getFirst();
-        var features = new java.util.HashSet<>(previous.features());
-        if (tools) features.add(com.arte.ai.pojo.control.CapabilityDescriptor.Feature.TOOL_CALLS);
-        var capability = new com.arte.ai.pojo.control.CapabilityDescriptor(previous.definition(), previous.kind(), previous.inputSchema(), previous.outputSchema(),
-                features, previous.sideEffect(), previous.availability());
-        var oldBinding = seed.bindings().getFirst();
-        var binding = new com.arte.ai.pojo.control.ResolvedBinding(oldBinding.definition(), capability, oldBinding.target(), oldBinding.contextWindowTokens(), oldBinding.rate());
-        runtimeSeed = new ControlConfiguration(seed.enabled(), seed.releaseRef(), seed.limits(), seed.grants(), List.of(capability),
-                List.of(binding), List.of(connection), seed.rates(), seed.budgets());
-    }
-
-    ApplicationContextRunner realGenerationContext() {
-        return realGenerationContext(true);
-    }
-
-    ApplicationContextRunner realGenerationContext(boolean fileSeed) {
-        ApplicationContextRunner base = PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner()).withUserConfiguration(
-                        PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class,
-                        PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class,
-                        DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class, AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class,
-                        PlatformModelResourceConfiguration.class, PlatformModelAclConfiguration.class, JdbcModelManagementFixture.class)
-                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(AiGenerationConfiguration.class))
-                .withPropertyValues("arte.ai-generation.enabled=true")
-                .withBean("appDataSource", javax.sql.DataSource.class, () -> f.f.f.source)
-                .withBean(ControlConfiguration.class, () -> runtimeSeed == null ? f.f.seed() : runtimeSeed)
-                .withBean(RbacAccountReader.class, () -> new RbacAccountReader(f.f.f.source,
-                        new RbacAccountTestConfiguration().accountQueries(f.f.f.source)))
-                .withBean(org.redisson.api.RedissonClient.class, () -> org.mockito.Mockito.mock(org.redisson.api.RedissonClient.class));
-        base = fileSeed ? base.withPropertyValues(f.f.seedProperties()) : base.withPropertyValues(
-                "arte.ai.enabled=true", "arte.ai.release-ref=release-v1");
-        return personalConfiguration(base);
     }
 
     void policy(ApplicationContext c, String host, boolean allowed) {

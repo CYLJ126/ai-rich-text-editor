@@ -105,7 +105,7 @@ public final class R2dbcModelAclOperations {
     public R2dbcModelAclOperations(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                    PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock, R2dbcCommandReceiptStore receipts,
                                    PublicOutboxStore outbox, PlatformIdGenerator ids,
-                                   @Value("${arte.ai-model-sharing.enabled:false}") boolean sharingEnabled) {
+                                   @Value("${arte.ai.enabled:false}") boolean sharingEnabled) {
         this.database = database;
         this.json = json;
         this.clock = clock;

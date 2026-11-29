@@ -5,6 +5,7 @@ import com.arte.ai.pojo.control.ConnectionDefinition;
 import com.arte.ai.pojo.tool.ToolDefinitionRevision;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import java.net.URI;
 import java.time.Duration;
@@ -20,6 +21,11 @@ import java.util.List;
  */
 @ConfigurationProperties(prefix = "arte.ai-tool-mcp", ignoreUnknownFields = false)
 public record McpHealthToolProperties(boolean enabled, String version, URI endpoint, List<URI> allowedOrigins) {
+
+    @ConstructorBinding
+    public McpHealthToolProperties(String version, URI endpoint, List<URI> allowedOrigins) {
+        this(endpoint != null || allowedOrigins != null && !allowedOrigins.isEmpty(), version, endpoint, allowedOrigins);
+    }
 
     public McpHealthToolProperties {
         version = version == null ? "v1" : version;

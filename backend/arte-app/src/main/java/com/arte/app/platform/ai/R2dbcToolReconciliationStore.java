@@ -13,18 +13,12 @@ import com.arte.ai.pojo.tool.ToolOutcomeCheck.Claim;
 import com.arte.ai.pojo.tool.ToolOutcomeCheck.State;
 import com.arte.ai.pojo.tool.ToolOutcomeEvidence;
 import com.arte.ai.pojo.tool.ToolReconciliation;
-import com.arte.ai.pojo.tool.ToolReconciliation.Action;
-import com.arte.ai.pojo.tool.ToolReconciliation.Audit;
-import com.arte.ai.pojo.tool.ToolReconciliation.Command;
-import com.arte.ai.pojo.tool.ToolReconciliation.Detail;
-import com.arte.ai.pojo.tool.ToolReconciliation.Receipt;
-import com.arte.ai.pojo.tool.ToolReconciliation.Review;
+import com.arte.ai.pojo.tool.ToolReconciliation.*;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.auth.ToolManagementAccess.Operation;
 import com.arte.ai.spi.auth.ToolManagementAccess.Permit;
 import com.arte.ai.spi.persistence.ToolReconciliationStore;
-import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
-import com.arte.app.platform.ai.R2dbcBudgetSettlementService.Rejected;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
@@ -48,12 +42,7 @@ import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
 import static com.arte.ai.pojo.execution.StoreOutcome.Code.NOT_FOUND;
 import static com.arte.ai.pojo.tool.ToolOutcomeCheck.DELAYS;
 import static com.arte.ai.serialization.CanonicalJson.key;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
-import static com.arte.core.enums.ResultCodeEnum.AI_IDEMPOTENCY_CONFLICT;
-import static com.arte.core.enums.ResultCodeEnum.AI_NOT_FOUND;
-import static com.arte.core.enums.ResultCodeEnum.AI_VERSION_CONFLICT;
+import static com.arte.core.enums.ResultCodeEnum.*;
 
 /**
  * 在原调用锁内处理人工认领、证据复核、决定、审计和提醒。
@@ -63,7 +52,7 @@ import static com.arte.core.enums.ResultCodeEnum.AI_VERSION_CONFLICT;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled", "ai-tool-outcome.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolReconciliationStore implements ToolReconciliationStore {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcToolReconciliationStore.class);
     private static final long ALERT_COOLDOWN = Duration.ofMinutes(5).toMillis();

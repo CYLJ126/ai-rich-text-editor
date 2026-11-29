@@ -14,20 +14,15 @@ import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.ai.spi.search.ConversationSearchSource;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-import java.time.Instant;
 import java.time.Duration;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.time.Instant;
+import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.arte.ai.serialization.CanonicalJson.key;
@@ -39,8 +34,8 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  * @since 2026/11/21 13:40 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-search.enabled"}, havingValue = "true")
-@ConditionalOnExpression("${arte.ai-search.initialize-on-startup:false} || ${arte.ai-search.scan-enabled:false} || ${arte.ai-search.backfill-enabled:false} || ${arte.ai-search.reconcile-enabled:false}")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
+
 public final class R2dbcConversationSearchSource implements ConversationSearchSource.Reactive {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

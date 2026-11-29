@@ -22,7 +22,7 @@ class Sm4ModelCredentialCipherTest {
     }
 
     Sm4ModelCredentialCipher cipher(String active, Map<String, String> keys) {
-        return new Sm4ModelCredentialCipher(new ModelManagementProperties(true, active, "old", keys));
+        return new Sm4ModelCredentialCipher(new ModelManagementProperties(active, "old", keys));
     }
 
     @Test
@@ -62,7 +62,7 @@ class Sm4ModelCredentialCipherTest {
         String invalid = "invalid-key-value";
         var failure = assertThrows(IllegalArgumentException.class, () -> cipher("old", Map.of("old", invalid)));
         assertFalse(failure.toString().contains(invalid));
-        assertFalse(new ModelManagementProperties(true, "old", "old", Map.of("old", key(1))).toString().contains(key(1)));
+        assertFalse(new ModelManagementProperties("old", "old", Map.of("old", key(1))).toString().contains(key(1)));
         assertThrows(IllegalArgumentException.class, () -> cipher("old", Map.of("old", Base64.getEncoder().encodeToString(new byte[32]))));
         assertThrows(IllegalArgumentException.class, () -> cipher("old", Map.of("old", key(1), "unused-aes", Base64.getEncoder().encodeToString(new byte[32]))));
     }

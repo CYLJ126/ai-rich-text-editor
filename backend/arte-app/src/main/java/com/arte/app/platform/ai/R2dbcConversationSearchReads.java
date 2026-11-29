@@ -20,12 +20,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.arte.ai.serialization.CanonicalJson.key;
@@ -37,7 +32,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  * @since 2026/11/21 13:33 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-search.enabled", "arte.ai-search.query-enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcConversationSearchReads implements ConversationSearchReads {
     private static final String TURN = "SELECT id_key, conversation_key, sequence_no, workspace_snapshot FROM arte_ai_turn WHERE conversation_key = :conversation";
     private final DatabaseClient database;

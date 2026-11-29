@@ -21,7 +21,7 @@ public class AiLocalEmbeddingConfigurationTest {
     public void smallModelNeedsOnlyTheCurrentConfiguration() {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
-                    "arte.ai-local-embedding.enabled", "true",
+                    "arte.ai.enabled", "true",
                     "arte.ai-local-embedding.provider", "bge-small")));
             context.register(AiLocalEmbeddingConfiguration.class);
             context.refresh();
@@ -35,7 +35,7 @@ public class AiLocalEmbeddingConfigurationTest {
     public void largeModelRequiresExplicitLocalResources() {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
-                    "arte.ai-local-embedding.enabled", "true",
+                    "arte.ai.enabled", "true",
                     "arte.ai-local-embedding.provider", "bge-large",
                     "arte.ai-local-embedding.model-uri", "file:/missing/arte-model.onnx",
                     "arte.ai-local-embedding.tokenizer-uri", "file:/missing/arte-tokenizer.json")));

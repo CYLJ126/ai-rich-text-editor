@@ -1,10 +1,7 @@
 package com.arte.ai.admission;
 
-import com.arte.ai.config.AiGenerationProperties;
-import com.arte.ai.infrastructure.http.EnvironmentCredentialResolver;
 import com.arte.ai.infrastructure.http.GenerationException;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
-import com.arte.core.pojo.reference.DefinitionRef;
 import io.netty.util.concurrent.DefaultEventExecutor;
 import org.junit.jupiter.api.Test;
 
@@ -13,7 +10,6 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -76,26 +72,4 @@ public class GenerationEgressTest {
                 policy.requireAllowedRevision(URI.create("https://other.example/v1"), scheduler, () -> denied, () -> changed).block()));
     }
 
-    @Test
-    public void secretLookupIsColdExplicitAndDoesNotCacheValuesOrExposeThem() {
-        var ref = new DefinitionRef("secret", "deepseek", "v1");
-        var count = new AtomicInteger();
-        var value = new AtomicReference<>("credential-one");
-        var resolver = new EnvironmentCredentialResolver(
-                List.of(new AiGenerationProperties.SecretEnvironment(ref, "ARTE_TEST_KEY")), name -> {
-            assertEquals("ARTE_TEST_KEY", name);
-            count.incrementAndGet();
-            return value.get();
-        });
-        var cold = resolver.resolve(ref, null);
-        assertEquals(0, count.get());
-        assertFalse(cold.block().toString().contains("credential-one"));
-        value.set("credential-two");
-        assertEquals("credential-two", cold.block().token());
-        assertEquals(2, count.get());
-        assertThrows(GenerationException.class, () -> resolver.resolve(new DefinitionRef("secret", "other", "v1"), null).block());
-        assertEquals(2, count.get());
-        value.set("bad\r\nAuthorization");
-        assertThrows(GenerationException.class, cold::block);
-    }
 }

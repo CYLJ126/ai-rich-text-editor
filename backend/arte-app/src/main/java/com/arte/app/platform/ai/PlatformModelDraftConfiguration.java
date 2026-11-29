@@ -16,7 +16,7 @@ import org.springframework.context.annotation.Configuration;
 import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte", name = {"ai-model-management.enabled", "ai.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 @EnableConfigurationProperties({ModelManagementProperties.class, AiHttpProperties.class})
 public class PlatformModelDraftConfiguration {
 

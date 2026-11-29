@@ -116,7 +116,7 @@ class ModelDraftIntegrationTest {
         var cfg = new PlatformFixtureSqlConfiguration();
         var session = cfg.platformFixtureSql(f.f.source);
         store = new ModelDraftStoreServiceImpl(cfg.platformModelResourceQueries(session), cfg.platformModelDraftQueries(session), f.f.tx, f.f.json);
-        cipher = new Sm4ModelCredentialCipher(new ModelManagementProperties(true, "primary",
+        cipher = new Sm4ModelCredentialCipher(new ModelManagementProperties("primary",
                 "primary", Map.of("primary", Base64.getEncoder().encodeToString(new byte[16]))));
         var http = List.of(URI.create("https://example.invalid"));
         templates = new ReviewedModelConnectionTemplates(() -> f.seed, f.stores.policies(), new HttpEgressPolicy(() -> http));

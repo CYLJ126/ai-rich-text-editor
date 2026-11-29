@@ -51,7 +51,7 @@ import static com.arte.core.constant.platform.PlatformActions.MODEL_USE;
  * @since 2026/11/19 22:12 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-model-publication.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcModelDispatchEligibility {
     private static final int MAX_PUBLICATIONS = 256;
 
@@ -66,7 +66,7 @@ public final class R2dbcModelDispatchEligibility {
 
     public R2dbcModelDispatchEligibility(DatabaseClient database, PublicTransactionRunner transactions, R2dbcModelDispatchControl control,
                                          PlatformJson json, @Qualifier("platformWorkspaceClock") Clock clock,
-                                         @Value("${arte.ai-model-sharing.enabled:false}") boolean sharingEnabled,
+                                         @Value("${arte.ai.enabled:false}") boolean sharingEnabled,
                                          ObjectProvider<ModelGateway> gateways) {
         this.database = database;
         this.transactions = transactions;

@@ -33,26 +33,13 @@ import java.util.List;
  * @since 2026/10/6 14:01 ✾
  */
 @AutoConfiguration(after = AiAdmissionConfiguration.class)
-@ConditionalOnProperty(prefix = "arte.ai-generation", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 @ConditionalOnBean(AdmissionAuthorization.class)
 @ConditionalOnMissingBean(ModelGateway.class)
-@EnableConfigurationProperties({AiGenerationProperties.class, AiHttpProperties.class})
+@EnableConfigurationProperties(AiHttpProperties.class)
 public class AiGenerationConfiguration {
 
-    /**
-     * 默认凭据解析器，仅在未提供自定义 ConnectionCredentialResolver 时注册。
-     * <p>
-     * 装配时登记固定版本 SecretRef 与环境变量名称的映射；实际凭据值在发送时读取，不缓存到配置或连接句柄中。
-     * 可通过自定义 Bean 接入 Vault／KMS 等凭据来源。
-     *
-     * @param properties 单次生成配置，包含 SecretRef 与环境变量名称的映射
-     * @return 默认环境变量凭据解析器
-     */
-    @Bean("aiConnectionCredentialResolver")
-    @ConditionalOnMissingBean(ConnectionCredentialResolver.class)
-    ConnectionCredentialResolver credentials(AiGenerationProperties properties) {
-        return new EnvironmentCredentialResolver(properties.secrets());
-    }
+    private static final ChatCompletionsSseOptions SSE_OPTIONS = ChatCompletionsSseOptions.defaults(null);
 
     /**
      * 受控 HTTP 连接运行时，负责连接借用、释放、失效及发送边界的授权和凭据解析。
@@ -82,12 +69,11 @@ public class AiGenerationConfiguration {
      * 仅登记本地 Schema 支持，精确目录在实际使用时通过数据库端口读取。
      * 新发布能力可复用已登记 Schema 及适配器支持的特性，精确版本与当前资格仍由控制目录逐次验证。
      *
-     * @param generation 单次生成配置，包含响应帧解析上限
      * @return DeepSeek 请求及响应语义适配器
      */
     @Bean("aiDeepSeekProviderAdapter")
-    DeepSeekGenerationProviderAdapter provider(AiGenerationProperties generation) {
-        return new DeepSeekGenerationProviderAdapter(GenerationJson.mapper(generation.protocolOptions().maxFrameBytes()));
+    DeepSeekGenerationProviderAdapter provider() {
+        return new DeepSeekGenerationProviderAdapter(GenerationJson.mapper(SSE_OPTIONS.maxFrameBytes()));
     }
 
     /**
@@ -96,12 +82,11 @@ public class AiGenerationConfiguration {
      * 使用连接运行时提供的 Lease 执行交换，保留 [DONE] 结束标记，并落实请求和响应帧字节上限。
      * DeepSeek 专有请求 DTO 保留在内部泛型边界，装配阶段不发送请求。
      *
-     * @param properties 单次生成的请求及响应帧上限配置
      * @return DeepSeek 请求使用的 SSE 协议适配器
      */
     @Bean("aiChatCompletionsSseProtocolAdapter")
-    ChatCompletionsSseProtocolAdapter<DeepSeekWire.Request> protocol(AiGenerationProperties properties) {
-        return new ChatCompletionsSseProtocolAdapter<>(GenerationJson.mapper(properties.protocolOptions().maxFrameBytes()), properties.protocolOptions());
+    ChatCompletionsSseProtocolAdapter<DeepSeekWire.Request> protocol() {
+        return new ChatCompletionsSseProtocolAdapter<>(GenerationJson.mapper(SSE_OPTIONS.maxFrameBytes()), SSE_OPTIONS);
     }
 
     @Bean("aiDeepSeekGenerationRoute")
@@ -113,11 +98,10 @@ public class AiGenerationConfiguration {
 
     @Bean("aiQwenGenerationRoute")
     GenerationRoute<QwenWire.Request, SseFrame, HttpConnectionRuntime.Handle> qwenRoute(
-            @Qualifier("aiHttpConnectionRuntime") HttpConnectionRuntime runtime, AiGenerationProperties properties) {
-        var options = properties.protocolOptions();
-        var json = GenerationJson.mapper(options.maxFrameBytes());
+            @Qualifier("aiHttpConnectionRuntime") HttpConnectionRuntime runtime) {
+        var json = GenerationJson.mapper(SSE_OPTIONS.maxFrameBytes());
         return new GenerationRoute<>(new QwenGenerationProviderAdapter(json),
-                new ChatCompletionsSseProtocolAdapter<>(json, options), runtime);
+                new ChatCompletionsSseProtocolAdapter<>(json, SSE_OPTIONS), runtime);
     }
 
     /**

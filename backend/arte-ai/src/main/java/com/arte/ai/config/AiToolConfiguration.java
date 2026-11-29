@@ -7,19 +7,19 @@ import com.arte.ai.application.tool.discovery.ToolStartupDiscovery;
 import com.arte.ai.application.tool.release.StaticToolPublicationValidator;
 import com.arte.ai.application.tool.release.ToolReleaseService;
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
-import com.arte.ai.spi.persistence.ToolBindingStore;
 import com.arte.ai.spi.persistence.ToolBindingCurrentReader;
+import com.arte.ai.spi.persistence.ToolBindingStore;
 import com.arte.ai.spi.persistence.ToolCatalogStore;
 import com.arte.ai.spi.persistence.ToolReleaseStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
+import java.time.Duration;
 
 /**
  * 显式启用静态 TOOL 发现及内部生命周期治理；组合模块必须提供 StaticToolRegistry，不搜集任意来源／执行器 Bean。
@@ -29,9 +29,10 @@ import java.time.Clock;
  * @since 2026/10/18 09:30
  */
 @AutoConfiguration(after = AiAdmissionConfiguration.class)
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
-@EnableConfigurationProperties(AiToolProperties.class)
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class AiToolConfiguration {
+
+    static final Duration SOURCE_TIMEOUT = Duration.ofSeconds(10);
 
     /**
      * 隔离本地元数据读取与 Schema 编译；最多两条线程、每线程 16 个排队任务，关闭时释放。
@@ -48,13 +49,12 @@ public class AiToolConfiguration {
     @Bean("aiStaticToolDiscovery")
     StaticToolDiscovery staticToolDiscovery(StaticToolRegistry registry, ToolCatalogStore store,
                                           @Qualifier("aiToolDiscoveryScheduler") Scheduler scheduler,
-                                          @Qualifier("aiClock") Clock clock, AiToolProperties properties) {
+                                            @Qualifier("aiClock") Clock clock) {
         return new StaticToolDiscovery(registry, store, new ToolSchemaValidator(), scheduler, clock,
-                properties.discovery().sourceTimeout());
+                SOURCE_TIMEOUT);
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-tool.discovery", name = "refresh-on-startup", havingValue = "true")
     ToolStartupDiscovery toolStartupDiscovery(StaticToolDiscovery discovery) {
         return new ToolStartupDiscovery(discovery);
     }
@@ -65,9 +65,9 @@ public class AiToolConfiguration {
     @Bean("aiToolPublicationValidator")
     StaticToolPublicationValidator publicationValidator(StaticToolDiscovery discovery, StaticToolRegistry registry,
                                                        @Qualifier("aiToolDiscoveryScheduler") Scheduler scheduler,
-                                                       @Qualifier("aiClock") Clock clock, AiToolProperties properties) {
+                                                        @Qualifier("aiClock") Clock clock) {
         return new StaticToolPublicationValidator(discovery, registry, new ToolSchemaValidator(), scheduler, clock,
-                properties.discovery().sourceTimeout());
+                SOURCE_TIMEOUT);
     }
 
     /**
@@ -83,7 +83,7 @@ public class AiToolConfiguration {
      */
     @Bean("aiToolBindingService")
     ToolBindingService toolBindingService(ToolBindingStore store, ToolBindingCurrentReader current, StaticToolDiscovery discovery, StaticToolRegistry registry,
-                                          @Qualifier("aiToolDiscoveryScheduler") Scheduler scheduler, AiToolProperties properties) {
-        return new ToolBindingService(store, current, discovery, registry, scheduler, properties.discovery().sourceTimeout());
+                                          @Qualifier("aiToolDiscoveryScheduler") Scheduler scheduler) {
+        return new ToolBindingService(store, current, discovery, registry, scheduler, SOURCE_TIMEOUT);
     }
 }

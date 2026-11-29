@@ -26,7 +26,7 @@ import java.time.Clock;
  * @since 2026/10/17 07:25 ✾
  */
 @AutoConfiguration(after = AiSearchConfiguration.class)
-@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-search.enabled", "arte.ai-search.query-enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class AiSearchQueryConfiguration {
 
     @Bean(name = "aiSearchApplicationScheduler", destroyMethod = "dispose")

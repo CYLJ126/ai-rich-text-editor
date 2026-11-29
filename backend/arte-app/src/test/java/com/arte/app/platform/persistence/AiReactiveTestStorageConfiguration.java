@@ -41,11 +41,11 @@ public class AiReactiveTestStorageConfiguration {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
-    @ConditionalOnProperty(prefix = "arte.ai-tool", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(name = "test.arte.tools", havingValue = "true")
     @Import({R2dbcToolAdmissionStore.class, R2dbcToolApprovalDecisionStore.class, R2dbcToolApprovalExpiryStore.class,
             R2dbcToolApprovalReadStore.class, R2dbcToolBindingCurrentReader.class, R2dbcToolBindingStore.class,
             R2dbcToolCatalogStore.class, R2dbcToolChatRunStore.class, R2dbcToolDispatchPreparation.class,
-            R2dbcToolOutcomeClaimStore.class, R2dbcToolOutcomeRegistration.class, R2dbcToolOutcomeEvidenceStore.class,
+            R2dbcToolOutcomeClaimStore.class, R2dbcToolOutcomeRecoveryStore.class, R2dbcToolOutcomeRegistration.class, R2dbcToolOutcomeEvidenceStore.class,
             R2dbcToolReconciliationStore.class, R2dbcToolReleaseStore.class, R2dbcToolRecovery.class,
             R2dbcToolUseAuthorization.class, R2dbcRbacIdentityService.class})
     static class Tools {

@@ -14,7 +14,7 @@ import java.time.Clock;
  * @since 2026/10/18 12:52 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class PlatformToolManagementConfiguration {
     @Bean
     PlatformToolManagementAccess toolManagementAccess(R2dbcToolUseAuthorization authorization, @Qualifier("aiClock") Clock clock) {

@@ -64,7 +64,6 @@ class ToolManifestCalculatorTest {
         }
         environment.getPropertySources().addLast(new PropertiesPropertySource("filtered-platform", articleProperties));
         assertTrue(environment.getRequiredProperty("arte.ai.enabled", Boolean.class), "当前配置未启用 AI 模块");
-        assertTrue(environment.getRequiredProperty("arte.ai-tool.enabled", Boolean.class), "当前配置未启用 TOOL");
 
         var runtimes = new ArrayList<HttpConnectionRuntime>();
         var scheduler = Schedulers.newSingle("tool-manifest-calculator");
@@ -110,31 +109,30 @@ class ToolManifestCalculatorTest {
         var binder = Binder.get(environment);
         var clock = Clock.systemUTC();
         var text = new LocalTextTools(clock);
-        var writeProperties = binder.bind("arte.ai-tool-write", Bindable.of(LocalToolWriteProperties.class))
-                .orElse(new LocalToolWriteProperties(false));
+        var writeProperties = new LocalToolWriteProperties(true);
         var writes = new LocalWorkspaceTools(writeProperties, null, null, null, null, null, null, null, null, clock);
         var beans = new DefaultListableBeanFactory();
-        if (environment.getProperty("arte.ai-tool-http.enabled", Boolean.class, false)) {
+        if (environment.containsProperty("arte.ai-tool-http.endpoint")) {
             var properties = binder.bind("arte.ai-tool-http", Bindable.of(HttpHealthToolProperties.class)).get();
             var runtime = metadataRuntime(properties.allowedOrigins());
             runtimes.add(runtime);
             beans.registerSingleton("httpHealth", new PlatformHttpToolConfiguration().httpHealthTool(properties, runtime));
         }
-        if (environment.getProperty("arte.ai-tool-mcp.enabled", Boolean.class, false)) {
-            var properties = binder.bind("arte.ai-tool-mcp", Bindable.of(McpHealthToolProperties.class)).get();
-            var runtime = metadataRuntime(properties.allowedOrigins());
-            runtimes.add(runtime);
-            var configuration = new PlatformMcpToolConfiguration();
-            beans.registerSingleton("mcpHealth", configuration.mcpHealthTool(properties, runtime));
-            beans.registerSingleton("bing", configuration.modelScopeBingToolAdapter(runtime));
-            new HttpEgressPolicy(properties::allowedOrigins).validateOrigin(ModelScopeBingToolAdapter.connectionDefinition().endpoint());
+        var mcp = binder.bind("arte.ai-tool-mcp", Bindable.of(McpHealthToolProperties.class))
+                .orElseGet(() -> new McpHealthToolProperties(null, null, null));
+        var mcpRuntime = metadataRuntime(mcp.allowedOrigins());
+        runtimes.add(mcpRuntime);
+        var mcpConfiguration = new PlatformMcpToolConfiguration();
+        beans.registerSingleton("bing", mcpConfiguration.modelScopeBingToolAdapter(mcpRuntime));
+        if (mcp.enabled()) {
+            beans.registerSingleton("mcpHealth", mcpConfiguration.mcpHealthTool(mcp, mcpRuntime));
         }
         if (List.of("arte.article.local-edit-tool.enabled", "arte.article.ai-writing.enabled",
-                        "arte.article.ai-context.enabled", "arte.ai-execution.enabled").stream()
+                        "arte.article.ai-context.enabled").stream()
                 .allMatch(key -> environment.getProperty(key, Boolean.class, false))) {
             beans.registerSingleton("articleEdit", new LocalArticleEditTool(null, clock));
         }
-        return new PlatformToolExecutionConfiguration().staticToolRegistry(text, writes, writeProperties,
+        return new PlatformToolExecutionConfiguration().staticToolRegistry(text, writes,
                 beans.getBeanProvider(HttpHealthToolAdapter.class), beans.getBeanProvider(McpHealthToolAdapter.class),
                 beans.getBeanProvider(ModelScopeBingToolAdapter.class), beans.getBeanProvider(LocalArticleEditTool.class));
     }

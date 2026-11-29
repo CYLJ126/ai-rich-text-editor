@@ -3,9 +3,9 @@ package com.arte.app.web.controller.platform;
 import com.arte.ai.api.model.ModelPublicationService;
 import com.arte.ai.pojo.model.ModelPublications;
 import com.arte.ai.pojo.model.ModelResourceVersion;
-import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.ai.R2dbcModelPublicationCommands;
+import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.ModelPublicationPayload.PublishRequest;
 import com.arte.app.web.platform.ModelPublicationPayload.StatusRequest;
 import com.arte.app.web.platform.ModelResourcePayload;
@@ -15,13 +15,13 @@ import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
-import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.util.Locale;
@@ -37,7 +37,7 @@ import java.util.Locale;
 @RestController
 @RequestMapping("/ai/model-resource")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.ai-model-publication", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class ModelPublicationController {
 
     private final PlatformAuthenticatedExecutor executor;

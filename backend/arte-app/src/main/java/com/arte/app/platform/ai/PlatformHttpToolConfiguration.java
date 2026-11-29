@@ -28,7 +28,7 @@ import java.time.Duration;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({HttpHealthToolProperties.class, AiHttpProperties.class})
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-tool-http.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class PlatformHttpToolConfiguration {
 
     private static ConnectionDefinition connection(HttpHealthToolProperties properties) {
@@ -37,6 +37,7 @@ public class PlatformHttpToolConfiguration {
     }
 
     @Bean(name = "aiToolHttpRuntime", destroyMethod = "close")
+    @ConditionalOnProperty(name = "arte.ai-tool-http.endpoint")
     HttpConnectionRuntime runtime(HttpHealthToolProperties properties, AiHttpProperties http, PlatformToolManagementAccess platform,
                                   AdmissionAuthorization authorization, @Qualifier("aiClock") Clock clock) {
         var definition = connection(properties);
@@ -52,6 +53,7 @@ public class PlatformHttpToolConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "arte.ai-tool-http.endpoint")
     HttpHealthToolAdapter httpHealthTool(HttpHealthToolProperties properties, @Qualifier("aiToolHttpRuntime") HttpConnectionRuntime runtime) {
         return new HttpHealthToolAdapter(connection(properties), new HttpJsonGetTransport(runtime));
     }

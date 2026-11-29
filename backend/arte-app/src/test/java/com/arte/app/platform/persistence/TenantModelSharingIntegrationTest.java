@@ -18,13 +18,11 @@ import com.arte.ai.pojo.execution.Invocation;
 import com.arte.ai.pojo.generation.ChatMessage;
 import com.arte.ai.pojo.generation.GenerationOptions;
 import com.arte.ai.pojo.model.*;
-import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
 import com.arte.ai.spi.control.BudgetDefinitionProvider;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.PlatformModelSharingConfiguration;
 import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.core.api.access.ResourceAccessService;
 import com.arte.core.api.workspace.WorkspacePolicyService;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
@@ -34,8 +32,13 @@ import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.access.*;
-import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.access.GrantRecipient;
+import com.arte.core.pojo.access.ResourceAccessCommands;
+import com.arte.core.pojo.access.ResourceOwnership;
+import com.arte.core.pojo.access.ResourceRef;
+import com.arte.core.pojo.platform.CommandMeta;
+import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.workspace.*;
 import com.arte.core.serialize.SerializerFactory;
 import com.arte.core.spi.access.ResourceGrantStore;
@@ -44,8 +47,6 @@ import com.arte.core.spi.workspace.*;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.io.ByteArrayResource;
@@ -153,7 +154,7 @@ class TenantModelSharingIntegrationTest {
 
     ApplicationContextRunner context() {
         return f.context().withUserConfiguration(PlatformModelSharingConfiguration.class, JdbcModelSharingFixture.class)
-                .withPropertyValues("arte.ai-model-sharing.enabled=true");
+                .withPropertyValues("test.arte.model-sharing=true");
     }
 
     TrustedActor actor() {

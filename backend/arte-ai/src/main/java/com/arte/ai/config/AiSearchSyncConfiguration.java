@@ -1,6 +1,5 @@
 package com.arte.ai.config;
 
-import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import com.arte.ai.application.search.ConversationSearchMaintenance;
 import com.arte.ai.application.search.ConversationSearchSyncWorker;
 import com.arte.ai.infrastructure.search.ConversationSearchBootstrap;
@@ -12,10 +11,10 @@ import com.arte.ai.spi.search.ConversationSearchWriter;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import reactor.core.scheduler.Scheduler;
 
 
@@ -26,9 +25,8 @@ import reactor.core.scheduler.Scheduler;
  * @since 2026/10/17 07:25 ✾
  */
 @AutoConfiguration(after = AiSearchConfiguration.class)
-@ConditionalOnProperty(prefix = "arte.ai-search", name = "enabled", havingValue = "true")
 @ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
-@ConditionalOnExpression("${arte.ai-search.initialize-on-startup:false} || ${arte.ai-search.scan-enabled:false} || ${arte.ai-search.backfill-enabled:false} || ${arte.ai-search.reconcile-enabled:false}")
+
 public class AiSearchSyncConfiguration {
 
     @Bean
@@ -38,7 +36,6 @@ public class AiSearchSyncConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-search", name = "initialize-on-startup", havingValue = "true")
     ConversationSearchBootstrap searchBootstrap(ReactiveElasticsearchClient client, ObjectProvider<ConversationSearchIndexLock> lock,
                                                 AiSearchProperties p, ObjectProvider<ConversationSearchSyncStore> store,
                                                 ObjectProvider<ConversationSearchIndexLock.Reactive> reactiveLock,

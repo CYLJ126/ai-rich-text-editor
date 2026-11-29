@@ -1,10 +1,9 @@
-# 数据库控制面部署示例；需由宿主提供数据库配置来源及当前授权解析器。
-# 模型、连接、费率、预算和成员资格在管理界面配置，不从文件加载。
-# S1-06 装配显式本地来源、手动发现及内部生命周期治理，不开放管理 HTTP、绑定或执行入口。
-# 先升级读端并显式部署 S1-04 目录、S1-06 生命周期增量，再由组合模块提供 StaticToolRegistry Bean。
-# arte.ai.enabled 也须开启；这里保持 TOOL 默认关闭，不内置生产示例工具。
-arte:
-  ai-tool:
-    enabled: false
-    discovery:
-      source-timeout: 10s
+# 工具随 arte.ai.enabled 装配，发布、权限、审批和预算由数据库管理。
+# 需要远程健康检查工具时，配置真实端点和明确允许的来源。
+# arte:
+#   ai-tool-http:
+#     endpoint: https://tools.example/health
+#     allowed-origins: [https://tools.example]
+#   ai-tool-mcp:
+#     endpoint: https://tools.example/mcp
+#     allowed-origins: [https://tools.example]

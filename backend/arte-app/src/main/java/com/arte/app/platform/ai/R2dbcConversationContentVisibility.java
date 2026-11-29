@@ -15,7 +15,6 @@ import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -37,7 +36,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  */
 @Component
 @ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
-@ConditionalOnExpression("${arte.ai-tool.enabled:false} || (${arte.ai-search.enabled:false} && (${arte.ai-search.query-enabled:false} || ${arte.ai-search.initialize-on-startup:false} || ${arte.ai-search.scan-enabled:false} || ${arte.ai-search.backfill-enabled:false} || ${arte.ai-search.reconcile-enabled:false}))")
+
 public final class R2dbcConversationContentVisibility implements ConversationContentVisibility {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

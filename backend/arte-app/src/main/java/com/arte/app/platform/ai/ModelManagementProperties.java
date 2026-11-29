@@ -12,7 +12,7 @@ import java.util.Map;
  * @since 2026/10/31 15:55 ✾
  */
 @ConfigurationProperties(prefix = "arte.ai-model-management", ignoreUnknownFields = false)
-public record ModelManagementProperties(boolean enabled, String activeKeyId, String fingerprintKeyId,
+public record ModelManagementProperties(String activeKeyId, String fingerprintKeyId,
                                         Map<String, String> encryptionKeys) {
 
     public ModelManagementProperties {

@@ -4,15 +4,7 @@ import com.arte.ai.application.tool.binding.ToolBindingConstraints;
 import com.arte.ai.application.tool.binding.ToolBindingPlanner;
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.config.AiProperties;
-import com.arte.ai.pojo.tool.ToolBindingDefinition;
-import com.arte.ai.pojo.tool.ToolBindingResolution;
-import com.arte.ai.pojo.tool.ToolBindingResult;
-import com.arte.ai.pojo.tool.ToolExecutionPolicy;
-import com.arte.ai.pojo.tool.ToolRelease;
-import com.arte.ai.pojo.tool.ActiveToolBinding;
-import com.arte.ai.pojo.tool.ToolBindingRevision;
-import com.arte.ai.pojo.tool.ToolBindingSettings;
-import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
+import com.arte.ai.pojo.tool.*;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.serialization.ToolBindingDigests;
 import com.arte.ai.serialization.ToolCatalogDigests;
@@ -24,6 +16,7 @@ import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
+import io.r2dbc.spi.Row;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -31,14 +24,13 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import tools.jackson.databind.json.JsonMapper;
-import io.r2dbc.spi.Row;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -52,7 +44,7 @@ import static com.arte.ai.serialization.CanonicalJson.key;
  * @since 2026/11/20 07:08 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolBindingCurrentReader implements ToolBindingCurrentReader {
     private static final int MAX_RECORD_BYTES = 1_000_000;
     static final int MAX_CHAIN_LENGTH = 128;

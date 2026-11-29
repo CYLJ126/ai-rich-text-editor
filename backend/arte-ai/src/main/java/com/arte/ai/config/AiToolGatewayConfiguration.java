@@ -28,7 +28,7 @@ import java.time.Clock;
  * @since 2026/10/18 15:21 ✾
  */
 @AutoConfiguration(after = AiToolConfiguration.class)
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 @ConditionalOnBean(ToolExecutionAccess.class)
 public class AiToolGatewayConfiguration {
 

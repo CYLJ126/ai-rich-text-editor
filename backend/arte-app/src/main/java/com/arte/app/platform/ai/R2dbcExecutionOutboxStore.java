@@ -9,13 +9,8 @@ import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.config.AiExecutionProperties;
 import com.arte.ai.config.AiExecutionProperties.DispatchLimits;
 import com.arte.ai.config.AiSchedulingProperties;
-import com.arte.ai.pojo.execution.Attempt;
-import com.arte.ai.pojo.execution.DispatchPlan;
-import com.arte.ai.pojo.execution.ExecutionPayload;
-import com.arte.ai.pojo.execution.Invocation;
-import com.arte.ai.pojo.execution.OutboxMessage;
+import com.arte.ai.pojo.execution.*;
 import com.arte.ai.pojo.execution.OutboxMessage.WorkClass;
-import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.spi.persistence.DispatchLimitStore;
 import com.arte.ai.spi.persistence.DispatchSchedulingStore;
@@ -34,20 +29,15 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Map;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiFunction;
 
-import static com.arte.ai.application.execution.DispatchSchedulingException.Reason.NODE_NOT_READY;
-import static com.arte.ai.application.execution.DispatchSchedulingException.Reason.PLAN_REQUIRED;
-import static com.arte.ai.application.execution.DispatchSchedulingException.Reason.QUEUE_FULL;
-import static com.arte.ai.application.execution.DispatchSchedulingException.Reason.UNAVAILABLE;
+import static com.arte.ai.application.execution.DispatchSchedulingException.Reason.*;
 import static com.arte.ai.pojo.execution.ExecutionCommands.validLease;
 import static com.arte.ai.pojo.execution.OutboxMessage.Kind.DISPATCH;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.LEASE_LOST;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.NOT_FOUND;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ai.serialization.CanonicalJson.key;
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
 
@@ -200,11 +190,12 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
         return lockKey(key("dispatch-scheduling", "v1")).then(requirePool())
                 .then(database.sql("""
                         SELECT counter_key, reservations FROM arte_ai_queue_capacity WHERE counter_key IN (:keys) ORDER BY counter_key FOR UPDATE
-                        """).bind("keys", keys).map((row, metadata) -> Map.entry(row.get("counter_key", String.class), row.get("reservations", Long.class)))
+                                """).bind("keys", keys).map((row, metadata) -> Map.entry(row.get("counter_key", String.class), row.get("reservations", Integer.class)))
                         .all().collectMap(Map.Entry::getKey, Map.Entry::getValue))
                 .flatMap(counts -> {
                     for (int i = 0; i < keys.size(); i++) {
-                        if (counts.getOrDefault(keys.get(i), 0L) >= limits.get(i)) return Mono.error(new DispatchSchedulingException(QUEUE_FULL));
+                        if (counts.getOrDefault(keys.get(i), 0) >= limits.get(i))
+                            return Mono.error(new DispatchSchedulingException(QUEUE_FULL));
                     }
                     return Flux.fromIterable(keys.stream().filter(key -> !counts.containsKey(key)).sorted().toList())
                             .concatMap(key -> R2dbcBudgetSettlementService.writeOne(database.sql("""
@@ -382,7 +373,7 @@ public final class R2dbcExecutionOutboxStore implements ExecutionOutboxStore, Di
                     return database.sql("""
                                     SELECT reservations FROM arte_ai_queue_capacity WHERE counter_key IN (:keys)
                                     ORDER BY counter_key FOR UPDATE
-                                    """).bind("keys", keys).mapValue(Long.class).all().collectList()
+                                    """).bind("keys", keys).mapValue(Integer.class).all().collectList()
                             .flatMap(counts -> {
                                 require(counts.size() == keys.size() && counts.stream().allMatch(count -> count > 0), INVALID_STATE);
                                 return database.sql("""

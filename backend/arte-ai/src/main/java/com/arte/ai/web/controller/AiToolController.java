@@ -1,10 +1,9 @@
 package com.arte.ai.web.controller;
 
-import com.arte.ai.application.tool.management.ToolManagementService;
 import com.arte.ai.application.support.AdmissionException;
-import com.arte.ai.pojo.tool.ActiveToolBinding;
-import com.arte.core.pojo.reference.DefinitionRef;
+import com.arte.ai.application.tool.management.ToolManagementService;
 import com.arte.ai.common.validation.ContractChecks;
+import com.arte.ai.pojo.tool.ActiveToolBinding;
 import com.arte.ai.pojo.tool.ToolBindingCommand;
 import com.arte.ai.pojo.tool.ToolReleaseCommand;
 import com.arte.ai.spi.auth.ToolManagementAccess;
@@ -13,7 +12,11 @@ import com.arte.ai.web.request.ToolManagementRequests;
 import com.arte.ai.web.response.ToolManagementResponses;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
+import com.arte.core.pojo.reference.DefinitionRef;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -21,11 +24,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 
-import java.util.Locale;
 import java.util.List;
-import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
-import jakarta.validation.constraints.NotBlank;
+import java.util.Locale;
 
 import static com.arte.ai.web.ToolManagementValues.*;
 
@@ -39,7 +39,7 @@ import static com.arte.ai.web.ToolManagementValues.*;
 @RestController
 @RequestMapping("/ai/tool")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class AiToolController {
 
     private final ToolManagementService service;

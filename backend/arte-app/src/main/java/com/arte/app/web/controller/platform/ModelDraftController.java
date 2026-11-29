@@ -53,7 +53,7 @@ import java.util.Locale;
 @RestController
 @RequestMapping("/ai/model-draft")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-model-management.enabled", "ai.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class ModelDraftController {
 
     private final PlatformAuthenticatedExecutor executor;
@@ -74,7 +74,7 @@ public class ModelDraftController {
     public ModelDraftController(ModelConnectionValidator validator, R2dbcModelAclOperations reactiveModels,
                                 ModelCredentialCipher credentialCipher, ObjectProvider<ModelGateway> gateways,
                                 R2dbcModelValidationService reactiveValidation,
-                                @Value("${arte.ai-model-publication.enabled:false}") boolean publicationEnabled) {
+                                @Value("${arte.ai.enabled:false}") boolean publicationEnabled) {
         this(null, null, validator, null, reactiveModels, credentialCipher, gateways, reactiveValidation, publicationEnabled);
     }
 

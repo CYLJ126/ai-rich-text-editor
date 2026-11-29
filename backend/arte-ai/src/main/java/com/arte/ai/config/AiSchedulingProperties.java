@@ -3,11 +3,12 @@ package com.arte.ai.config;
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.pojo.execution.OutboxMessage.WorkClass;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import java.time.Duration;
 
 /**
- * 显式启用分类调度后才使用新索引／许可；默认关闭，部署增量并统一升级消费者后开启。
+ * 按工作类型配置派发槽位、队列和共享许可。
  * 不允许自动降级为无容量限制；生成的原模型并发／频率校验仍独立生效。
  *
  * @author CYLJ126 ≧◔◡◔≦
@@ -22,6 +23,20 @@ public record AiSchedulingProperties(boolean enabled, Slots slots, int generatio
                                         int workspaceQueued, int subjectQueued, Duration shortThreshold,
                                         Duration shortQueueTimeout,
                                         Duration longQueueTimeout, String toolManifest) {
+
+    @ConstructorBinding
+    public AiSchedulingProperties(Slots slots, int generationConcurrency, int shortConcurrency, int longConcurrency,
+                                  int outcomeConcurrency, int workspaceConcurrency, int providerConcurrency,
+                                  int maxQueued, int generationQueued, int shortQueued, int longQueued,
+                                  int outcomeQueued, int workspaceQueued, int subjectQueued, String toolManifest) {
+        this(true, slots, generationConcurrency, shortConcurrency, longConcurrency, outcomeConcurrency,
+                workspaceConcurrency, providerConcurrency, maxQueued, generationQueued, shortQueued, longQueued,
+                outcomeQueued, workspaceQueued, subjectQueued, null, null, null, toolManifest);
+    }
+
+    public static AiSchedulingProperties classifiedDefaults() {
+        return new AiSchedulingProperties(null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null);
+    }
 
     public AiSchedulingProperties {
         slots = slots == null ? new Slots(0, 0, 0, 0) : slots;

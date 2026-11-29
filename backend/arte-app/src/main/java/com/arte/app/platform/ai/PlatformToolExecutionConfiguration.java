@@ -46,11 +46,10 @@ import java.util.function.Supplier;
  * @since 2026/10/19 11:18 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({AiToolApprovalProperties.class, LocalToolWriteProperties.class})
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@EnableConfigurationProperties(AiToolApprovalProperties.class)
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class PlatformToolExecutionConfiguration {
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-tool-chat", name = "enabled", havingValue = "true")
     ToolChatAccess toolChatAccess(PlatformToolManagementAccess platform, ToolInvocationAccess controls,
                                  ObjectProvider<R2dbcToolUseAuthorization> reactiveTools) {
         var reactive = reactiveTools.getIfAvailable();
@@ -107,14 +106,13 @@ public class PlatformToolExecutionConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.article.local-edit-tool.enabled", "arte.article.ai-writing.enabled",
-            "arte.article.ai-context.enabled", "arte.ai-execution.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = {"arte.article.local-edit-tool.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled", "arte.ai.enabled"}, havingValue = "true")
     LocalArticleEditTool localArticleEditTool(R2dbcArticleRevisionCommands revisions, @Qualifier("aiClock") Clock clock) {
         return new LocalArticleEditTool(revisions, clock);
     }
 
     @Bean
-    LocalWorkspaceTools localWorkspaceTools(LocalToolWriteProperties properties, ObjectProvider<WorkspaceService> workspaces,
+    LocalWorkspaceTools localWorkspaceTools(ObjectProvider<WorkspaceService> workspaces,
                                            ObjectProvider<PlatformToolManagementAccess> platform, ObjectProvider<RbacIdentityProvider> identities,
                                            @Qualifier("platformAuthorizationService") ObjectProvider<AuthorizationService> authorization,
                                            @Qualifier("platformTransactionRunner") ObjectProvider<JdbcTransactionRunner> transactions,
@@ -129,16 +127,16 @@ public class PlatformToolExecutionConfiguration {
                                            ObjectProvider<R2dbcWorkspaceWriteService> workspaceWrites) {
         var dispatchPreparation = dispatch.getIfAvailable();
         if (dispatchPreparation != null) {
-            return new LocalWorkspaceTools(properties, codec, reactiveWorkspaceToolWrite(reactiveTransactions.getObject(),
+            return new LocalWorkspaceTools(new LocalToolWriteProperties(true), codec, reactiveWorkspaceToolWrite(reactiveTransactions.getObject(),
                     dispatchPreparation, toolAccess.getObject(), bindings.getObject(), workspaceWrites.getObject()));
         }
         var legacyWorkspace = workspaces.getIfAvailable();
         if (legacyWorkspace == null) {
-            return new LocalWorkspaceTools(properties, codec, (call, command, result) ->
+            return new LocalWorkspaceTools(new LocalToolWriteProperties(true), codec, (call, command, result) ->
                     Mono.error(new AccessDeniedException("Reactive workspace write authority is unavailable")));
         }
         var tx = transactions.getObject();
-        return new LocalWorkspaceTools(properties, legacyWorkspace, platform.getObject(), identities.getObject(), authorization.getObject(),
+        return new LocalWorkspaceTools(new LocalToolWriteProperties(true), legacyWorkspace, platform.getObject(), identities.getObject(), authorization.getObject(),
                 new WorkspaceGovernanceLocks(tx, tenants.getObject(), spaces.getObject(), tenantMembers.getObject(),
                         workspaceMembers.getObject(), preferences.getObject()), tx, approvals, codec, clock);
     }
@@ -223,13 +221,13 @@ public class PlatformToolExecutionConfiguration {
     }
 
     @Bean
-    StaticToolRegistry staticToolRegistry(LocalTextTools tools, LocalWorkspaceTools writes, LocalToolWriteProperties properties,
+    StaticToolRegistry staticToolRegistry(LocalTextTools tools, LocalWorkspaceTools writes,
                                           ObjectProvider<HttpHealthToolAdapter> http,
                                           ObjectProvider<McpHealthToolAdapter> mcp,
                                           ObjectProvider<ModelScopeBingToolAdapter> bing,
                                           ObjectProvider<LocalArticleEditTool> articleEdit) {
         var registrations = new java.util.ArrayList<>(tools.registry().registrations());
-        if (properties.enabled()) registrations.add(writes.registration());
+        registrations.add(writes.registration());
         http.ifAvailable(remote -> registrations.add(remote.registration()));
         mcp.ifAvailable(remote -> registrations.add(remote.registration()));
         bing.ifAvailable(remote -> registrations.add(remote.registration()));
@@ -238,7 +236,6 @@ public class PlatformToolExecutionConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-tool-billing", name = "enabled", havingValue = "true")
     PlatformPaidToolAccess paidToolAccess(PlatformToolManagementAccess platform, StaticToolRegistry registry,
                                           com.arte.ai.spi.control.PublishedAiCatalog published,
                                           com.arte.ai.spi.control.BudgetDefinitionProvider budgets,

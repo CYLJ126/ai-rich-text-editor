@@ -33,7 +33,7 @@ import java.util.Set;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolDiscoveryManagementStore implements ToolDiscoveryManagementStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

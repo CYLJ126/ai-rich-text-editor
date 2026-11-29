@@ -6,55 +6,29 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.article.application.ArticleAiContextAdapter.Excerpt;
-import com.arte.article.application.ArticleCanvasAiService.CandidateView;
-import com.arte.article.application.ArticleCanvasAiService.PreparationHistory;
-import com.arte.article.application.ArticleCanvasAiService.PreparationInputs;
-import com.arte.article.application.ArticleCanvasAiService.PreparationTurn;
-import com.arte.article.application.ArticleCanvasAiService.ReactiveHistory;
-import com.arte.article.application.ArticleCanvasAiService.TurnUpdate;
+import com.arte.article.application.ArticleCanvasAiService.*;
 import com.arte.article.application.ArticleCanvasAiSource;
 import com.arte.article.application.ArticleCanvasService;
 import com.arte.article.contract.ArticleCanvas;
-import com.arte.article.contract.ArticleCanvasAi.Adopt;
+import com.arte.article.contract.ArticleCanvasAi.*;
 import com.arte.article.contract.ArticleCanvasAi.Adoption;
-import com.arte.article.contract.ArticleCanvasAi.AdoptionQuery;
-import com.arte.article.contract.ArticleCanvasAi.DraftRef;
-import com.arte.article.contract.ArticleCanvasAi.Cancel;
-import com.arte.article.contract.ArticleCanvasAi.Operation;
-import com.arte.article.contract.ArticleCanvasAi.Options;
-import com.arte.article.contract.ArticleCanvasAi.Prepare;
-import com.arte.article.contract.ArticleCanvasAi.Query;
-import com.arte.article.contract.ArticleCanvasAi.Submit;
-import com.arte.article.contract.ArticleCanvasAi.TargetRef;
-import com.arte.article.contract.ArticleCanvasAi.Turn;
-import com.arte.article.contract.ArticleCanvasAi.Undo;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.infrastructure.ArticleCanvasAiStore;
-import com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate;
-import com.arte.article.infrastructure.ArticleCanvasAiStore.Material;
+import com.arte.article.infrastructure.ArticleCanvasAiStore.*;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Thread;
-import com.arte.article.infrastructure.ArticleCanvasAiStore.Work;
-import com.arte.article.infrastructure.ArticleCanvasAiStore.WorkerInput;
-import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
+import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.Action;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.PublicEvent;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
-import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.ResourceVersionRef;
-import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -71,44 +45,12 @@ import tools.jackson.databind.JsonNode;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-import static com.arte.article.application.ArticleCanvasAiService.CANCEL_COMMAND;
-import static com.arte.article.application.ArticleCanvasAiService.ADOPTION_SCHEMA;
-import static com.arte.article.application.ArticleCanvasAiService.ADOPT_COMMAND;
-import static com.arte.article.application.ArticleCanvasAiService.OPERATION_SCHEMA;
-import static com.arte.article.application.ArticleCanvasAiService.SUBMIT_COMMAND;
-import static com.arte.article.application.ArticleCanvasAiService.UNDO_COMMAND;
-import static com.arte.article.application.ArticleCanvasAiService.emptyDraftSource;
-import static com.arte.article.application.ArticleCanvasAiService.checkPreparationDraft;
-import static com.arte.article.application.ArticleCanvasAiService.checkPreparationParent;
-import static com.arte.article.application.ArticleCanvasAiService.checkPreparationReference;
-import static com.arte.article.application.ArticleCanvasAiService.checkPreparationThread;
-import static com.arte.article.application.ArticleCanvasAiService.includePreparationTurn;
-import static com.arte.article.application.ArticleCanvasAiService.preparationBasis;
-import static com.arte.article.application.ArticleCanvasAiService.preparationHistoryStart;
-import static com.arte.article.application.ArticleCanvasAiService.settled;
-import static com.arte.article.application.ArticleCanvasAiService.usesCandidateBasis;
-import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
-import static com.arte.article.contract.ArticleErrorCode.AI_OPERATION_EXPIRED;
-import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_BASE_CHANGED;
-import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_CANDIDATE_EXPIRED;
-import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_INVALID_OUTPUT;
-import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_THREAD_BUSY;
-import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
-import static com.arte.article.contract.ArticleErrorCode.CANVAS_TARGET_MISSING;
-import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
-import static com.arte.article.contract.ArticleErrorCode.IDEMPOTENCY_CONFLICT;
-import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
-import static com.arte.article.contract.ArticleErrorCode.OPERATION_PENDING;
+import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 
@@ -119,8 +61,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
  * @since 2026/11/21 07:42 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled", "arte.ai.enabled",
-        "arte.ai-execution.enabled", "arte.ai-action.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled", "arte.ai.enabled"}, havingValue = "true")
 public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     private static final String DUE = """
             (execution_state IN ('SUBMITTING', 'QUEUED', 'RUNNING', 'CANCEL_REQUESTED', 'UNKNOWN')

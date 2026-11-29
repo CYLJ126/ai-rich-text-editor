@@ -1,6 +1,6 @@
 # 数据库控制面部署示例；需由宿主提供数据库配置来源及当前授权解析器。
 # 模型、连接、费率、预算和成员资格在管理界面配置，不从文件加载。
-# 仅保存凭据引用和环境变量名称。预算仍由 BudgetAccountInitializer 显式初始化。
+# 模型凭据在模型管理中加密保存。模型发布后按工作区配置准备预算账户。
 arte:
   ai:
     enabled: true
@@ -11,15 +11,3 @@ arte:
       max-output-bytes: 1048576
       maximum-timeout: 2m
       snapshot-retention: 15m
-  ai-http:
-    model:
-      max-pools: 32
-      connections-per-pool: 8
-      pending-acquires: 32
-      acquire-timeout: 5s
-      max-in-memory-bytes: 65536
-  ai-generation:
-    enabled: true
-    secrets:
-      - reference: {type: secret, id: example-credential, version: v1}
-        environment-variable: ARTE_DEEPSEEK_API_KEY

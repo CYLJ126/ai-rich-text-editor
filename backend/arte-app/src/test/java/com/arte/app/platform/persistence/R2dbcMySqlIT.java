@@ -8907,7 +8907,7 @@ class R2dbcMySqlIT {
         var gateways = new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class);
         var plansHttp = new com.arte.app.web.controller.platform.ReviewedModelPlanController(models, cipher, gateways);
         var credentialCipher = new com.arte.app.platform.ai.Sm4ModelCredentialCipher(
-                new com.arte.app.platform.ai.ModelManagementProperties(true, "fixture", "fixture",
+                new com.arte.app.platform.ai.ModelManagementProperties("fixture", "fixture",
                         Map.of("fixture", java.util.Base64.getEncoder().encodeToString(new byte[16]))));
         var writer = new com.arte.app.web.controller.platform.ModelDraftController(null, models, credentialCipher, gateways, null, false);
         var draftSettings = new com.arte.app.web.platform.ModelDraftPayload.DraftSettings(plans.get(1).planRef(), 4096L, 128);
@@ -9465,7 +9465,7 @@ class R2dbcMySqlIT {
         var nativeGates = new StaticListableBeanFactory(new LinkedHashMap<>(Map.of("acl", acl, "entitlement", entitlements,
                 "publication", org.mockito.Mockito.mock(R2dbcModelPublicationCommands.class),
                 "credential", org.mockito.Mockito.mock(ModelPublicationCredentialResolver.class))));
-        var execution = new org.springframework.mock.env.MockEnvironment().withProperty("arte.ai-execution.enabled", "true");
+        var execution = new org.springframework.mock.env.MockEnvironment().withProperty("arte.ai.enabled", "true");
         var nativePublication = new ModelPublicationStartupSafety(db, nativeGates.getBeanProvider(ModelPublicationRuntime.class),
                 nativeGates.getBeanProvider(ModelAclAccess.class), nativeGates.getBeanProvider(AiResourceEntitlementService.class),
                 nativeGates.getBeanProvider(ConnectionCredentialResolver.class), nativeGates.getBeanProvider(R2dbcModelPublicationCommands.class),
@@ -9721,9 +9721,7 @@ class R2dbcMySqlIT {
         var cipher = org.mockito.Mockito.mock(ModelCredentialCipher.class);
         org.mockito.Mockito.when(cipher.decrypt(org.mockito.ArgumentMatchers.any(ModelDrafts.Credential.class), org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn("fixture-token");
-        var credentialResolver = new ModelPublicationCredentialResolver((secret, context) -> Mono.error(new AssertionError("Unexpected fallback")),
-                () -> invocationReads, null, null, null, cipher, null, null, null, null, Schedulers.immediate(), Clock.systemUTC());
-        ReflectionTestUtils.invokeMethod(credentialResolver, "reactive", nativeGuard, transactions);
+        var credentialResolver = new ModelPublicationCredentialResolver(invocationReads, cipher, nativeGuard, transactions, Clock.systemUTC());
         var quote = new Money(BigDecimal.ONE, rate.inputPerMillion().currency());
         var zero = new Money(BigDecimal.ZERO, quote.currency());
         var budget = new ControlConfiguration.Budget(actor.budgetRef(), owner, quote, rate.definition());
@@ -9768,6 +9766,12 @@ class R2dbcMySqlIT {
                 .then(credentialResolver.resolve(new DefinitionRef("secret", release.secret().id(), "v2"), actor)
                         .flatMap(credential -> Mono.<Void>error(new AssertionError("Incorrect credential version was decrypted")))
                         .onErrorResume(GenerationException.class, denied -> Mono.empty()))
+                .then(credentialResolver.resolve(new DefinitionRef("secret", "example-credential", "v1"), actor)
+                        .<Void>flatMap(credential -> Mono.error(new AssertionError("A non-resource credential was resolved")))
+                        .onErrorResume(GenerationException.class, denied -> {
+                            assertEquals("CREDENTIAL_NOT_AVAILABLE", denied.getMessage());
+                            return Mono.empty();
+                        }))
                 .then(Mono.fromRunnable(() -> org.mockito.Mockito.verify(cipher, org.mockito.Mockito.times(1))
                         .decrypt(org.mockito.ArgumentMatchers.any(ModelDrafts.Credential.class), org.mockito.ArgumentMatchers.anyString())));
     }

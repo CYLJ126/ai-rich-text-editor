@@ -2,6 +2,7 @@ package com.arte.ai.config;
 
 import com.arte.ai.common.validation.ContractChecks;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import java.time.Duration;
 
@@ -26,6 +27,11 @@ public record AiEventProperties(Transport transport, String channel, Duration pu
      * 配置项由 {@see org.springframework.boot.convert.LenientStringToEnumConverterFactory} 解析，支持大小写不敏感。
      */
     public enum Transport {LOCAL, REDIS}
+
+    @ConstructorBinding
+    public AiEventProperties(Transport transport, String channel) {
+        this(transport, channel, null);
+    }
 
     public AiEventProperties {
         transport = transport == null ? Transport.LOCAL : transport;

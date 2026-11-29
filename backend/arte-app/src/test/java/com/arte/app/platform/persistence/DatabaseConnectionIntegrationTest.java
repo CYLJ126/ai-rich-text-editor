@@ -111,13 +111,14 @@ class DatabaseConnectionIntegrationTest {
                         com.arte.app.platform.identity.PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class,
                         DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class,
                         com.arte.ai.config.AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class, DatabaseAiControlStartupSafety.class)
-                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(com.arte.ai.config.AiGenerationConfiguration.class))
+                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(com.arte.ai.config.AiGenerationConfiguration.class, com.arte.ai.config.AiExecutionConfiguration.class))
+                .withBean(com.arte.ai.spi.credential.ConnectionCredentialResolver.class, () -> (secret, context) ->
+                        reactor.core.publisher.Mono.error(new AssertionError("Assembly must not resolve credentials")))
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.f.source)
                 .withBean(com.arte.app.platform.identity.RbacAccountReader.class, () -> new com.arte.app.platform.identity.RbacAccountReader(
                         f.f.source, new com.arte.app.platform.identity.RbacAccountTestConfiguration().accountQueries(f.f.source)))
                 .withBean(org.redisson.api.RedissonClient.class, () -> org.mockito.Mockito.mock(org.redisson.api.RedissonClient.class))
-                .withPropertyValues("arte.ai.enabled=true", "arte.ai.release-ref=empty-database",
-                        "arte.ai-generation.enabled=true")
+                .withPropertyValues("arte.ai.enabled=true", "arte.ai.release-ref=empty-database")
                 .run(c -> {
                     assertNull(c.getStartupFailure());
                     assertNotNull(c.getBean(com.arte.ai.spi.gateway.ModelGateway.class));

@@ -1,12 +1,12 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ai.application.auth.AdmissionAuthorization;
-import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.pojo.tool.ToolApproval;
 import com.arte.ai.pojo.tool.ToolExecutionSnapshot;
 import com.arte.ai.spi.auth.ToolManagementAccess;
-import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
 import com.arte.app.platform.identity.R2dbcCurrentOperations;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
@@ -25,8 +25,8 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
-import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -36,9 +36,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Supplier;
 
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
+import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**
  * 在工具受理的物理事务中复核当前账户、空间 AI 开关、RBAC 和领域写权限。
@@ -47,7 +45,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_UPDATE;
  * @since 2026/11/20 07:17 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolUseAuthorization {
     private static final Set<String> EXECUTION_SCOPES = Set.of(AdmissionAuthorization.READ, AdmissionAuthorization.INVOKE);
     private final DatabaseClient database;

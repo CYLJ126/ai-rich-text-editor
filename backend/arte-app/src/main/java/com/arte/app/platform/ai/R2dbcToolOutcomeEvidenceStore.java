@@ -3,7 +3,6 @@ package com.arte.app.platform.ai;
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
 import com.arte.ai.common.execution.ExecutionError;
 import com.arte.ai.common.validation.ContractChecks;
-import com.arte.ai.pojo.execution.Attempt;
 import com.arte.ai.pojo.execution.ExecutionCommands;
 import com.arte.ai.pojo.execution.ExecutionPayload;
 import com.arte.ai.pojo.execution.Invocation;
@@ -35,9 +34,7 @@ import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
 import static com.arte.ai.pojo.execution.StoreOutcome.Code.LEASE_LOST;
 import static com.arte.ai.pojo.tool.ToolOutcomeCheck.DELAYS;
 import static com.arte.ai.serialization.CanonicalJson.key;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 
 /**
  * 复核原操作、执行围栏与容量许可，在同一物理事务内写入证据和终态。
@@ -47,7 +44,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled", "ai-tool-outcome.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolOutcomeEvidenceStore implements ToolOutcomeEvidenceStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

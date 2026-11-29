@@ -11,11 +11,7 @@ import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.security.access.prepost.PreAuthorize;
 
-import java.util.Arrays;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -28,8 +24,8 @@ import static org.junit.jupiter.api.Assertions.*;
 public class ToolManagementAssemblyTest {
 
     @Test
-    public void bothSwitchesAreRequiredWithoutDependenciesOrStartupSideEffects() {
-        for (var flags : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai.enabled", true), Map.<String, Object>of("arte.ai-tool.enabled", true))) {
+    public void aiMustBeEnabledWithoutDependenciesOrStartupSideEffects() {
+        for (var flags : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai.enabled", false))) {
             try (var c = new AnnotationConfigApplicationContext()) {
                 c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", flags));
                 c.register(AiToolController.class, AiToolManagementConfiguration.class);
@@ -73,7 +69,7 @@ public class ToolManagementAssemblyTest {
 
     private AnnotationConfigApplicationContext context() {
         var c = new AnnotationConfigApplicationContext();
-        c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("arte.ai.enabled", true, "arte.ai-tool.enabled", true)));
+        c.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("arte.ai.enabled", true)));
         c.registerBean(ToolManagementService.class, () -> new ToolManagementService(null, null, null, null, null, null, null, null));
         return c;
     }

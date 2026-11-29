@@ -93,7 +93,7 @@ public final class R2dbcWorkspaceAiGovernance {
                                       R2dbcCommandReceiptStore receipts, PublicOutboxStore outbox, PlatformIdGenerator ids,
                                       ExecutionRecordCodec codec, AiProperties infrastructure,
                                       ObjectProvider<R2dbcModelAclOperations> models,
-                                      @Value("${arte.ai-model-publication.enabled:false}") boolean publicationEnabled) {
+                                      @Value("${arte.ai.enabled:false}") boolean publicationEnabled) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;

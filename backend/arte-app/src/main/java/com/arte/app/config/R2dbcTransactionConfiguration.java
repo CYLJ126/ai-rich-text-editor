@@ -58,14 +58,14 @@ public class R2dbcTransactionConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-execution.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
     R2dbcToolObservationStore aiToolObservationStore(DatabaseClient database, PublicTransactionRunner transactions,
                                                       ExecutionRecordCodec codec) {
         return new R2dbcToolObservationStore(database, transactions, codec);
     }
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-execution.enabled", "arte.ai.automation.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai.automation.enabled"}, havingValue = "true")
     ConnectionFactoryInitializer aiAutomationSchemaCheck(ConnectionFactory connectionFactory) {
         var initializer = new ConnectionFactoryInitializer();
         initializer.setConnectionFactory(connectionFactory);

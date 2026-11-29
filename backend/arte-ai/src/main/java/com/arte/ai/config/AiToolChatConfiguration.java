@@ -6,12 +6,12 @@ import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.tool.binding.ToolBindingService;
 import com.arte.ai.application.tool.chat.ToolChatBudgetSelector;
 import com.arte.ai.application.tool.chat.ToolChatQueryService;
-import com.arte.ai.spi.persistence.ToolChatRunStore;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
 import com.arte.ai.spi.control.BudgetDefinitionProvider;
 import com.arte.ai.spi.control.PublishedAiCatalog;
-import com.arte.ai.spi.persistence.ExecutionResultStore;
 import com.arte.ai.spi.persistence.ExecutionLookupStore;
+import com.arte.ai.spi.persistence.ExecutionResultStore;
+import com.arte.ai.spi.persistence.ToolChatRunStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -28,7 +28,7 @@ import java.time.Clock;
  * @since 2026/10/20 16:20 ✾
  */
 @AutoConfiguration(after = AiAdmissionConfiguration.class, before = AiSearchQueryConfiguration.class)
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class AiToolChatConfiguration {
 
     @Bean

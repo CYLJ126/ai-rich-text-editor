@@ -41,14 +41,12 @@ public class AiSearchConfiguration {
     }
 
     @Bean(name = "aiSearchScheduler", destroyMethod = "dispose")
-    @ConditionalOnProperty(prefix = "arte.ai-search", name = "enabled", havingValue = "true")
     Scheduler searchScheduler(AiSearchProperties p) {
         return Schedulers.newBoundedElastic(p.limits().ioThreads(), p.limits().queuedTasks(), "arte-ai-search");
     }
 
     @Bean
     @ConditionalOnMissingBean(ConversationSearchIndex.class)
-    @ConditionalOnProperty(prefix = "arte.ai-search", name = "enabled", havingValue = "true")
     ConversationSearchIndex conversationSearchIndex(ReactiveElasticsearchClient es, RedissonClient requiredRedis,
                                                     AiSearchProperties p,
                                                     ObjectProvider<ConversationSearchBootstrap> bootstrap) {

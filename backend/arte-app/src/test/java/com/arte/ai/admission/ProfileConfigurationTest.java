@@ -1,7 +1,5 @@
 package com.arte.ai.admission;
 
-import com.arte.app.platform.persistence.AiReactiveTestStorageConfiguration;
-
 import com.arte.ai.api.entry.ChatService;
 import com.arte.ai.api.execution.InvocationCoordinator;
 import com.arte.ai.application.entry.ChatCommandService.ReactiveChatStore;
@@ -9,6 +7,7 @@ import com.arte.ai.application.execution.DefaultInvocationCoordinator;
 import com.arte.ai.application.execution.InvocationDispatchWorker;
 import com.arte.ai.config.*;
 import com.arte.ai.spi.credential.ConnectionCredentialResolver;
+import com.arte.app.platform.persistence.AiReactiveTestStorageConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.PropertiesPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -45,7 +44,7 @@ public class ProfileConfigurationTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             sources.forEach(source -> context.getEnvironment().getPropertySources().addLast(source));
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("manual-test",
-                    Map.of("arte.ai-execution.worker-enabled", "false", "arte.ai-events.transport", "local")));
+                    Map.of("arte.ai-events.transport", "local")));
             context.registerBean("appDataSource", DataSource.class, () -> new AbstractDataSource() {
                 @Override
                 public Connection getConnection() {
@@ -79,16 +78,15 @@ public class ProfileConfigurationTest {
             context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class, AiGenerationConfiguration.class, AiExecutionConfiguration.class);
             com.arte.ai.testing.TestSources.install(context);
             context.refresh();
-            assertEquals(context.getEnvironment().getProperty("arte.ai-chat-command.gate-enabled", Boolean.class, false),
-                    schemaChecked.get());
+            assertTrue(schemaChecked.get());
             assertNotNull(context.getBean(ChatService.class));
             assertTrue(context.getBean(InvocationCoordinator.class) instanceof DefaultInvocationCoordinator);
             assertNotNull(context.getBean(AiProperties.class).limits());
-            assertEquals("ARTE_DEEPSEEK_API_KEY", context.getBean(AiGenerationProperties.class)
-                    .secrets().getFirst().environmentVariable());
-            assertFalse(context.getBean(InvocationDispatchWorker.class).isRunning());
+            assertTrue(context.getBean(InvocationDispatchWorker.class).isRunning());
             var execution = context.getBean(AiExecutionProperties.class);
             assertTrue(execution.dispatchLimits().enabled());
+            assertTrue(execution.scheduling().enabled());
+            assertEquals(execution.scheduling().slots().total(), execution.concurrency());
             assertEquals(16, execution.dispatchLimits().globalConcurrency());
             assertEquals(3, execution.retry().maxAttempts());
         }
@@ -99,6 +97,7 @@ public class ProfileConfigurationTest {
         var resource = new ClassPathResource(RESOURCE);
         var text = resource.getContentAsString(StandardCharsets.UTF_8);
         assertFalse(text.contains("@arte.ai"), "Unresolved Maven profile parameters");
+        assertFalse(text.contains("arte.ai-generation."));
         verifyAssembly(new PropertiesPropertySourceLoader().load("filtered-profile", resource));
     }
 

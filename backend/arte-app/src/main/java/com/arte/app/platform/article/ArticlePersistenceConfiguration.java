@@ -70,12 +70,9 @@ public class ArticlePersistenceConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled",
-            "arte.ai.enabled", "arte.ai-execution.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled", "arte.ai.enabled"}, havingValue = "true")
     ConnectionFactoryInitializer articleAiSchemaCheck(ConnectionFactory connectionFactory,
-                                                       @Value("${arte.ai-action.enabled:false}") boolean actions,
-                                                       @Value("${arte.article.ai-chat-proposal.enabled:false}") boolean proposals,
-                                                       @Value("${arte.ai-chat-command.gate-enabled:false}") boolean chatCommands) {
+                                                      @Value("${arte.article.ai-chat-proposal.enabled:false}") boolean proposals) {
         var initializer = new ConnectionFactoryInitializer();
         initializer.setConnectionFactory(connectionFactory);
         initializer.setDatabasePopulator(connection -> Flux.just(
@@ -83,9 +80,8 @@ public class ArticlePersistenceConfiguration {
                         "SELECT plan_json, invocation_id FROM arte_article_ai_operation WHERE 1 = 0",
                         "SELECT section_digest FROM arte_article_section_summary WHERE 1 = 0")
                 .concatMap(sql -> probe(connection, sql), 1)
-                .then(Mono.defer(() -> actions
-                        ? probe(connection, "SELECT plan_json FROM arte_article_ai_preparation WHERE 1 = 0") : Mono.empty()))
-                .then(Mono.defer(() -> proposals && chatCommands
+                .then(Mono.defer(() -> probe(connection, "SELECT plan_json FROM arte_article_ai_preparation WHERE 1 = 0")))
+                .then(Mono.defer(() -> proposals
                         ? probe(connection, "SELECT id, expires_ms, payload FROM arte_article_chat_proposal WHERE 1 = 0") : Mono.empty())));
         return initializer;
     }
@@ -109,8 +105,7 @@ public class ArticlePersistenceConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled", "arte.ai.enabled",
-            "arte.ai-execution.enabled", "arte.ai-action.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled", "arte.ai.enabled"}, havingValue = "true")
     public ConnectionFactoryInitializer articleCanvasAiSchemaCheck(ConnectionFactory connectionFactory, R2dbcArticleCanvasAiHistory canvas,
                                                                      @Value("${arte.article.canvas.ai.enabled:false}") boolean required) {
         var initializer = new ConnectionFactoryInitializer();

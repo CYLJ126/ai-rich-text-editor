@@ -1,15 +1,13 @@
 package com.arte.app.platform.ai;
 
 import com.arte.ai.api.control.BindingManager;
-import com.arte.ai.api.entry.ActionPresetDefinition;
-import com.arte.ai.api.entry.PreparedActionService;
-import com.arte.ai.api.entry.WritingActionDefinition;
-import com.arte.ai.api.entry.WritingActionRegistration;
+import com.arte.ai.api.entry.*;
 import com.arte.ai.api.execution.BudgetService;
 import com.arte.ai.api.execution.ExecutionControl;
 import com.arte.ai.api.execution.InvocationCoordinator;
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.entry.ActionConfigurationService;
+import com.arte.ai.application.entry.ActionTemplateSamples;
 import com.arte.ai.application.entry.DefaultPreparedActionService;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.infrastructure.http.HttpEgressPolicy;
@@ -20,11 +18,11 @@ import com.arte.ai.spi.control.PublishedAiCatalog;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.spi.persistence.ContextSnapshotReader;
 import com.arte.ai.spi.persistence.ExecutionLookupStore;
-import com.arte.ai.spi.persistence.GenerationAdmissionStore;
 import com.arte.ai.spi.persistence.ExecutionResultStore;
+import com.arte.ai.spi.persistence.GenerationAdmissionStore;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
-import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.platform.persistence.PlatformJson;
+import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.application.access.DefaultRolePermissions;
 import com.arte.core.enums.access.AccessReasonEnum;
@@ -44,8 +42,6 @@ import org.springframework.security.authentication.AuthenticationCredentialsNotF
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
-import com.arte.ai.api.entry.ActionTemplateSample;
-import com.arte.ai.application.entry.ActionTemplateSamples;
 
 import java.time.Clock;
 import java.util.List;
@@ -59,7 +55,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
  * @since 2026/11/16 11:14 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-action.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class PlatformActionConfiguration {
 
     @Bean
@@ -77,7 +73,6 @@ public class PlatformActionConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-execution", name = "enabled", havingValue = "true")
     PreparedActionService preparedActionService(ObjectProvider<WritingActionDefinition> definitions,
                                                 ObjectProvider<WritingActionRegistration> registrations, ActionConfigurationService configurations,
                                                 AdmissionAuthorization authorization,

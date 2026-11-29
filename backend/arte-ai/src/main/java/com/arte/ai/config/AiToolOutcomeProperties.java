@@ -1,7 +1,6 @@
 package com.arte.ai.config;
 
 import com.arte.ai.common.validation.ContractChecks;
-import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
 
@@ -11,7 +10,6 @@ import java.time.Duration;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/20 10:48 ✾
  */
-@ConfigurationProperties(prefix = "arte.ai-tool-outcome", ignoreUnknownFields = false)
 public record AiToolOutcomeProperties(boolean enabled, Duration pollInterval, int batchSize) {
 
     public AiToolOutcomeProperties {

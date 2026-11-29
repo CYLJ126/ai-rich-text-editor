@@ -23,7 +23,7 @@ import reactor.core.scheduler.Scheduler;
  * @since 2026/10/18 12:52 ✾
  */
 @AutoConfiguration(after = AiToolConfiguration.class)
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public class AiToolManagementConfiguration {
 
     /**
@@ -31,9 +31,8 @@ public class AiToolManagementConfiguration {
      */
     @Bean
     ToolSetService toolSetService(ToolBindingService bindings, ToolCatalogStore catalog,
-                                  @Qualifier("aiToolDiscoveryScheduler") Scheduler scheduler,
-                                  AiToolProperties properties) {
-        return new ToolSetService(bindings, catalog, scheduler, properties.discovery().sourceTimeout());
+                                  @Qualifier("aiToolDiscoveryScheduler") Scheduler scheduler) {
+        return new ToolSetService(bindings, catalog, scheduler, AiToolConfiguration.SOURCE_TIMEOUT);
     }
 
     @Bean

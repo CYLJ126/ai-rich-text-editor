@@ -1,27 +1,21 @@
 package com.arte.app.platform.ai;
 
+import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.application.tool.binding.ToolBindingConstraints;
 import com.arte.ai.application.tool.chat.ToolChatRunTransition;
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
 import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.common.validation.ContractChecks;
-import com.arte.ai.application.support.AdmissionException;
-import com.arte.core.enums.ResultCodeEnum;
 import com.arte.ai.pojo.budget.Money;
 import com.arte.ai.pojo.conversation.Turn;
 import com.arte.ai.pojo.execution.StoreOutcome;
-import com.arte.ai.pojo.tool.ToolChatBudget;
-import com.arte.ai.pojo.tool.ToolChatCommands;
-import com.arte.ai.pojo.tool.ToolChatLink;
-import com.arte.ai.pojo.tool.ToolChatRun;
-import com.arte.ai.pojo.tool.ToolChatRunEvent;
-import com.arte.ai.pojo.tool.ToolChatRunSnapshot;
-import com.arte.ai.pojo.tool.ToolChatStep;
+import com.arte.ai.pojo.tool.*;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.serialization.ToolCatalogDigests;
 import com.arte.ai.serialization.ToolChatRunDigests;
 import com.arte.ai.spi.persistence.ExecutionRecordCodec;
 import com.arte.ai.spi.persistence.ToolChatRunStore;
+import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
@@ -47,16 +41,9 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.IDEMPOTENCY_CONFLICT;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.LEASE_LOST;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.NOT_FOUND;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.OWNER_MISMATCH;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.VERSION_CONFLICT;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ai.serialization.CanonicalJson.key;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 
 /**
  * 响应式存储工具 Run、固定输入、停止命令及工作信号。
@@ -66,7 +53,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolChatRunStore implements ToolChatRunStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
@@ -79,7 +66,7 @@ public final class R2dbcToolChatRunStore implements ToolChatRunStore {
     public R2dbcToolChatRunStore(DatabaseClient database, PublicTransactionRunner transactions, ExecutionRecordCodec codec,
                                  R2dbcBudgetSettlementService budgets,
                                  Optional<R2dbcExecutionOutboxStore> locks,
-                                 @Value("${arte.ai-chat-command.gate-enabled:false}") boolean commandGateEnabled) {
+                                 @Value("${arte.ai.enabled:false}") boolean commandGateEnabled) {
         this.database = database;
         this.transactions = transactions;
         this.codec = codec;

@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Bean;
 import java.time.Clock;
 
 @AutoConfiguration(after = {AiAdmissionConfiguration.class, AiExecutionConfiguration.class})
-@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-execution.enabled", "arte.ai.automation.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai.automation.enabled"}, havingValue = "true")
 public class AiAutomationConfiguration {
 
     @Bean

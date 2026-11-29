@@ -20,11 +20,11 @@ import com.arte.ai.spi.search.*;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import org.junit.jupiter.api.Test;
 import org.redisson.api.RedissonClient;
-import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchClient;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -52,32 +52,13 @@ public class SearchConfigurationTest {
         }
     }
 
-    @Test
-    public void aiEnabledSearchDisabledNeedsNoRemoteDependencies() {
-        try (var c = context(Map.of("arte.ai.enabled", true))) {
-            c.refresh();
-            assertNotNull(c.getBean(ConversationArchiveReader.class));
-            assertFalse(c.getBean(ConversationArchiveCommands.class).isSupported());
-            assertTrue(c.getBeansOfType(ConversationSearchIndex.class).isEmpty());
-            var p = c.getBean(AiSearchProperties.class);
-            assertFalse(p.enabled());
-            assertFalse(p.queryEnabled());
-            assertFalse(p.scanEnabled());
-            assertFalse(p.initializeOnStartup());
-            assertEquals(Duration.ofMinutes(10), p.session().idleTimeout());
-            assertEquals(Duration.ofMinutes(30), p.session().maxLifetime());
-            assertEquals(3, p.session().maxPerSubject().intValue());
-            assertFalse(p.diagnostics().sqlEnabled());
-            assertEquals(Duration.ofMillis(500), p.diagnostics().slowSqlThreshold());
-            assertEquals(Duration.ofSeconds(5), p.sync().idleMax());
-        }
-    }
 
     @Test
     public void backgroundSqlDiagnosticsBindSeparatelyAndRejectInvalidThreshold() {
         try (var c = context(Map.of("arte.ai.enabled", true,
                 "arte.ai-search.diagnostics.sql-enabled", true,
                 "arte.ai-search.diagnostics.slow-sql-threshold", "2s"))) {
+            c.registerBean("index", ConversationSearchIndex.class, () -> proxy(ConversationSearchIndex.class));
             c.refresh();
             var p = c.getBean(AiSearchProperties.class);
             assertTrue(p.diagnostics().sqlEnabled());
@@ -89,6 +70,7 @@ public class SearchConfigurationTest {
     @Test
     public void idleBackoffBindsAndCannotBeShorterThanActiveTick() {
         try (var c = context(Map.of("arte.ai.enabled", true, "arte.ai-search.sync.idle-max", "2s"))) {
+            c.registerBean("index", ConversationSearchIndex.class, () -> proxy(ConversationSearchIndex.class));
             c.refresh();
             assertEquals(Duration.ofSeconds(2), c.getBean(AiSearchProperties.class).sync().idleMax());
         }
@@ -127,6 +109,7 @@ public class SearchConfigurationTest {
         try (var c = context(Map.of("arte.ai.enabled", true))) {
             c.registerBean("realArchiveReader", ConversationArchiveReader.class, () -> reader);
             c.registerBean("realArchiveCommands", ConversationArchiveCommands.class, () -> commands);
+            c.registerBean("index", ConversationSearchIndex.class, () -> proxy(ConversationSearchIndex.class));
             c.refresh();
             assertEquals(1, c.getBeansOfType(ConversationArchiveReader.class).size());
             assertSame(reader, c.getBean(ConversationArchiveReader.class));
@@ -137,7 +120,7 @@ public class SearchConfigurationTest {
 
     @Test
     public void enabledSearchAssemblesWithoutProbingEsOrRedis() {
-        try (var c = context(Map.of("arte.ai.enabled", true, "arte.ai-search.enabled", true))) {
+        try (var c = context(Map.of("arte.ai.enabled", true))) {
             var transport = (ElasticsearchTransport) Proxy.newProxyInstance(getClass().getClassLoader(),
                     new Class[]{ElasticsearchTransport.class}, (p, m, args) -> {
                         throw new AssertionError("No ES call at startup: " + m.getName());
@@ -157,15 +140,17 @@ public class SearchConfigurationTest {
     }
 
     @Test
-    public void scanAssemblyRequiresFixedGenerationAndDoesNotStartBeforeApplicationReady() {
-        try (var c = context(Map.of("arte.ai.enabled", true, "arte.ai-search.enabled", true,
-                "arte.ai-search.scan-enabled", true, "arte.ai-search.sync.generation", "conversation-search-v2-g01"))) {
+    public void scanAssemblyRequiresFixedGenerationAndDoesNotStartBeforeApplicationReady() throws Exception {
+        var rest = Rest5Client.builder(org.apache.hc.core5.http.HttpHost.create("http://127.0.0.1:1")).build();
+        var transport = new Rest5ClientTransport(rest, new Jackson3JsonpMapper(JsonMapper.builder().build()));
+        try (transport; var c = context(Map.of("arte.ai.enabled", true, "arte.ai-search.sync.generation", "conversation-search-v2-g01"))) {
             c.register(AiSearchSyncConfiguration.class);
             c.registerBean("rawRead", ConversationSearchIndex.class, () -> proxy(ConversationSearchIndex.class));
             c.registerBean("source", ConversationSearchSource.class, () -> proxy(ConversationSearchSource.class));
             c.registerBean("progress", ConversationSearchSyncStore.class, () -> proxy(ConversationSearchSyncStore.class));
             c.registerBean("writer", ConversationSearchWriter.class, () -> proxy(ConversationSearchWriter.class));
             c.registerBean("indexLock", ConversationSearchIndexLock.class, () -> proxy(ConversationSearchIndexLock.class));
+            c.registerBean(ReactiveElasticsearchClient.class, () -> new ReactiveElasticsearchClient(transport));
             c.refresh();
             assertNotNull(c.getBean(ConversationSearchScanLifecycle.class));
             assertNotNull(c.getBean(ConversationSearchMaintenance.class));
@@ -184,13 +169,13 @@ public class SearchConfigurationTest {
     }
 
     @Test
-    public void querySwitchSeparatelyAssemblesWithoutRemoteCallsAndDefaultsRemainClosed() {
-        try (var c = context(Map.of("arte.ai.enabled", true))) {
+    public void queryAssemblesWithAiWithoutRemoteCalls() {
+        try (var c = context(Map.of("arte.ai.enabled", false))) {
             c.register(AiSearchQueryConfiguration.class);
             c.refresh();
             assertTrue(c.getBeansOfType(ConversationSearchService.class).isEmpty());
         }
-        try (var c = context(Map.of("arte.ai.enabled", true, "arte.ai-search.enabled", true, "arte.ai-search.query-enabled", true))) {
+        try (var c = context(Map.of("arte.ai.enabled", true))) {
             c.register(AiSearchQueryConfiguration.class);
             c.registerBean("index", ConversationSearchIndex.class, () -> proxy(ConversationSearchIndex.class));
             c.registerBean("sessions", ConversationSearchSessions.class, () -> proxy(ConversationSearchSessions.class));
@@ -216,29 +201,12 @@ public class SearchConfigurationTest {
         }
     }
 
-    @Test
-    public void initializationBindsSeparatelyFromScanningAndIsGatedByBothMasters() {
-        try (var c = context(Map.of("arte.ai.enabled", true, "arte.ai-search.enabled", true,
-                "arte.ai-search.initialize-on-startup", true, "arte.ai-search.sync.generation", "conversation-search-v2-g01"))) {
-            c.registerBean("index", ConversationSearchIndex.class, () -> proxy(ConversationSearchIndex.class));
-            c.refresh();
-            assertTrue(c.getBean(AiSearchProperties.class).initializeOnStartup());
-            assertFalse(c.getBean(AiSearchProperties.class).scanEnabled());
-        }
-        try (var c = context(Map.of("arte.ai.enabled", true))) {
-            c.register(AiSearchSyncConfiguration.class);
-            c.refresh();
-            assertTrue(c.getBeansOfType(com.arte.ai.infrastructure.search.ConversationSearchBootstrap.class).isEmpty());
-            assertTrue(c.getBeansOfType(ConversationSearchScanLifecycle.class).isEmpty());
-        }
-    }
 
     @Test
-    public void initializationOnlyAssemblyDefersAllRemoteOperationsUntilApplicationReady() throws Exception {
+    public void searchDefersRemoteOperationsUntilApplicationReady() throws Exception {
         var rest = Rest5Client.builder(org.apache.hc.core5.http.HttpHost.create("http://127.0.0.1:1")).build();
         var transport = new Rest5ClientTransport(rest, new Jackson3JsonpMapper(JsonMapper.builder().build()));
-        try (transport; var c = context(Map.of("arte.ai.enabled", true, "arte.ai-search.enabled", true,
-                "arte.ai-search.initialize-on-startup", true, "arte.ai-search.sync.generation", "conversation-search-v2-g01",
+        try (transport; var c = context(Map.of("arte.ai.enabled", true, "arte.ai-search.sync.generation", "conversation-search-v2-g01",
                 "arte.ai.release-ref", "test-release"))) {
             c.register(AiSearchSyncConfiguration.class);
             c.register(PropertiesBinding.class);

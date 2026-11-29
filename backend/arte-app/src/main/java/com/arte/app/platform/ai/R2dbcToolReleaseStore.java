@@ -3,7 +3,10 @@ package com.arte.app.platform.ai;
 import com.arte.ai.application.tool.release.ToolReleaseRules;
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.pojo.execution.StoreOutcome;
-import com.arte.ai.pojo.tool.*;
+import com.arte.ai.pojo.tool.ToolPublicationValidation;
+import com.arte.ai.pojo.tool.ToolRelease;
+import com.arte.ai.pojo.tool.ToolReleaseCommand;
+import com.arte.ai.pojo.tool.ToolReleaseReceipt;
 import com.arte.ai.serialization.CanonicalJson;
 import com.arte.ai.serialization.ToolReleaseDigests;
 import com.arte.ai.spi.auth.ToolManagementAccess.Permit;
@@ -29,13 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
-import java.util.TreeSet;
+import java.util.*;
 
 import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ai.pojo.tool.ToolRelease.State.*;
@@ -51,7 +48,7 @@ import static com.arte.app.platform.ai.R2dbcToolCatalogStore.MAX_RECORD_BYTES;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolReleaseStore implements ToolReleaseStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

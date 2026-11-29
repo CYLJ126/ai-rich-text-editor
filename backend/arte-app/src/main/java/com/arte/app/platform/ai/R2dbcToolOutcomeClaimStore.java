@@ -7,12 +7,9 @@ import com.arte.ai.config.AiExecutionProperties;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.execution.Attempt;
 import com.arte.ai.pojo.execution.Invocation;
-import com.arte.ai.pojo.tool.ToolOutcomeCheck.Case;
-import com.arte.ai.pojo.tool.ToolOutcomeCheck.Claim;
-import com.arte.ai.pojo.tool.ToolOutcomeCheck.State;
+import com.arte.ai.pojo.tool.ToolOutcomeCheck.*;
 import com.arte.ai.spi.persistence.ToolOutcomeClaimStore;
-import com.arte.app.platform.ai.R2dbcBudgetSettlementService.ExecutionFact;
-import com.arte.app.platform.ai.R2dbcBudgetSettlementService.Rejected;
+import com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
@@ -28,16 +25,8 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.util.List;
 
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.LEASE_LOST;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.NOT_FOUND;
-import static com.arte.ai.pojo.tool.ToolOutcomeCheck.DELAYS;
-import static com.arte.ai.pojo.tool.ToolOutcomeCheck.LEASE;
-import static com.arte.ai.pojo.tool.ToolOutcomeCheck.QUERY_TIMEOUT;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ai.serialization.CanonicalJson.key;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 
 /**
  * 按调用、核对工作项、容量许可、原 Attempt 的顺序领取核对租约。
@@ -47,7 +36,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled", "ai-tool-outcome.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolOutcomeClaimStore implements ToolOutcomeClaimStore {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcToolOutcomeClaimStore.class);
     private static final int CANDIDATE_LIMIT = 256;

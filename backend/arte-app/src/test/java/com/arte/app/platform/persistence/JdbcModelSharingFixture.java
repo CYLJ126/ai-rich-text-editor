@@ -8,17 +8,8 @@ import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.controller.platform.ModelSharingController;
 import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.spi.platform.AuditSink;
-import com.arte.core.spi.platform.CommandReceiptStore;
-import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.JdbcOutboxStore;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
-import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.workspace.PreferenceStore;
-import com.arte.core.spi.workspace.TenantMembershipStore;
-import com.arte.core.spi.workspace.TenantStore;
-import com.arte.core.spi.workspace.WorkspaceMembershipStore;
-import com.arte.core.spi.workspace.WorkspaceStore;
+import com.arte.core.spi.platform.*;
+import com.arte.core.spi.workspace.*;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -27,9 +18,7 @@ import org.springframework.security.core.Authentication;
 
 import java.time.Clock;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -40,7 +29,7 @@ import static org.mockito.Mockito.when;
  * @since 2026/11/20 22:14 ✾
  */
 @TestConfiguration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.ai-model-sharing", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(name = "test.arte.model-sharing", havingValue = "true")
 class JdbcModelSharingFixture {
     @Bean
     DefaultModelSharingService modelSharingService(ModelResourceStore models, ModelDraftStore drafts, ModelSharingStore store,

@@ -65,7 +65,7 @@ public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthoriza
                                        R2dbcModelDispatchControl control,
                                        R2dbcWorkspaceAiGovernance governance, ObjectProvider<R2dbcModelAclOperations> models,
                                        PlatformJson json, AiProperties infrastructure,
-                                       @Value("${arte.ai-model-publication.enabled:false}") boolean publicationEnabled) {
+                                       @Value("${arte.ai.enabled:false}") boolean publicationEnabled) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;

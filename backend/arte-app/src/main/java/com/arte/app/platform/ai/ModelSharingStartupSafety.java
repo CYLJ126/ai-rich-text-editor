@@ -1,7 +1,7 @@
 package com.arte.app.platform.ai;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -28,8 +28,8 @@ public final class ModelSharingStartupSafety implements SmartInitializingSinglet
 
     public ModelSharingStartupSafety(
             DatabaseClient database,
-            @Value("${arte.ai-model-sharing.enabled:false}") boolean enabled,
-            @Value("${arte.ai-model-publication.enabled:false}") boolean publicationEnabled) {
+            @Value("${arte.ai.enabled:false}") boolean enabled,
+            @Value("${arte.ai.enabled:false}") boolean publicationEnabled) {
         this.database = database;
         this.enabled = enabled;
         this.publicationEnabled = publicationEnabled;

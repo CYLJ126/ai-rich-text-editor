@@ -19,6 +19,20 @@ public record AiSearchProperties(boolean enabled, boolean queryEnabled, boolean 
                                     boolean initializeOnStartup, Diagnostics diagnostics) {
 
     @ConstructorBinding
+    public AiSearchProperties(Index index, Session session, Limits limits, Sync sync, Diagnostics diagnostics) {
+        this(true, true, true, true, true, index, session, limits,
+                withGeneration(index, sync), true, diagnostics);
+    }
+
+    private static Sync withGeneration(Index index, Sync sync) {
+        if (sync != null && sync.generation() != null) return sync;
+        String generation = (index == null ? "conversation-search-v2" : index.generationPrefix()) + "-g01";
+        return sync == null ? new Sync(generation, null, null, null, null, null, null, null, null)
+                : new Sync(generation, sync.tick(), sync.batchSize(), sync.workPerTick(), sync.lease(),
+                sync.reconcileInterval(), sync.retryInitial(), sync.retryMax(), sync.errorThreshold(),
+                sync.tickBudget(), sync.idleMax());
+    }
+
     public AiSearchProperties {
         diagnostics = diagnostics == null ? new Diagnostics(null, null) : diagnostics;
         sync = sync == null ? new Sync(null, null, null, null, null, null, null, null, null) : sync;

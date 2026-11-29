@@ -53,7 +53,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
  * @since 2026/11/21 01:58 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.ai-model-publication", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcModelUsagePreparation {
     private static final String SCHEMA = "model:usage:preparation:v1";
     private final DatabaseClient database;

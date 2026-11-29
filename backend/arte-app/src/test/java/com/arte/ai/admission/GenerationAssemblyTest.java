@@ -4,11 +4,9 @@ import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.control.ChatConfigurationQueryService;
 import com.arte.ai.config.AiAdmissionConfiguration;
 import com.arte.ai.config.AiGenerationConfiguration;
-import com.arte.ai.config.AiGenerationProperties;
 import com.arte.ai.context.ExecutionContextFactory;
 import com.arte.ai.context.ExecutionContextRequest;
 import com.arte.ai.infrastructure.http.ChatCompletionsSseProtocolAdapter;
-import com.arte.ai.infrastructure.http.EnvironmentCredentialResolver;
 import com.arte.ai.infrastructure.http.HttpConnectionRuntime;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ConnectionDefinition;
@@ -24,7 +22,6 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.datasource.AbstractDataSource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -36,7 +33,6 @@ import java.sql.Connection;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -79,7 +75,7 @@ public class GenerationAssemblyTest {
             });
         }
         NoSqlAssemblyDatabase.install(context);
-        context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class, AiGenerationConfiguration.class);
+        context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class, AiGenerationConfiguration.class, com.arte.ai.config.AiExecutionConfiguration.class);
         return context;
     }
 
@@ -93,15 +89,6 @@ public class GenerationAssemblyTest {
         }
     }
 
-    @Test
-    public void generationAloneCannotBypassAdmissionAssembly() throws Exception {
-        try (var context = context(false)) {
-            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("generation-only", Map.of("arte.ai-generation.enabled", "true")));
-            com.arte.ai.testing.TestSources.install(context);
-            context.refresh();
-            assertTrue(context.getBeansOfType(ModelGateway.class).isEmpty());
-        }
-    }
 
     @Test
     public void documentedExampleBindsAndCreatesGatewayWithoutStartingAnyInteraction() throws Exception {
@@ -136,10 +123,13 @@ public class GenerationAssemblyTest {
             assertEquals("deepseek-chat", options.options().getFirst().displayName());
             assertEquals(List.of("alice-budget"), options.options().getFirst().budgetRefs());
             assertEquals(0, credentialReads.get());
-            var generation = context.getBean(AiGenerationProperties.class);
-            assertEquals("ARTE_DEEPSEEK_API_KEY", generation.secrets().getFirst().environmentVariable());
-            assertEquals(64 * 1024, generation.protocolOptions().maxFrameBytes());
-            assertEquals(1024 * 1024, generation.protocolOptions().maxRequestBytes());
+            var protocol = context.getBean("aiChatCompletionsSseProtocolAdapter");
+            var optionsUsed = (com.arte.ai.config.ChatCompletionsSseOptions)
+                    org.springframework.test.util.ReflectionTestUtils.getField(protocol, "properties");
+            assertNotNull(optionsUsed);
+            assertEquals(64 * 1024, optionsUsed.maxFrameBytes());
+            assertEquals(1024 * 1024, optionsUsed.maxRequestBytes());
+            assertEquals(Duration.ofMillis(100), optionsUsed.completedStreamDrainTimeout());
         }
     }
 
@@ -148,6 +138,8 @@ public class GenerationAssemblyTest {
         for (var names : List.of(List.of("aiToolMcpRuntime"),
                 List.of("aiToolMcpRuntime", "aiToolHttpRuntime"))) {
             try (var context = context(true)) {
+                context.registerBean(ConnectionCredentialResolver.class, () -> (secret, execution) ->
+                        Mono.error(new AssertionError("Assembly must not resolve model credentials")));
                 for (String name : names) {
                     context.registerBean(name, HttpConnectionRuntime.class, () -> new HttpConnectionRuntime(
                             (reference, execution) -> Mono.error(new AssertionError("Assembly must not resolve tool connections")),
@@ -168,18 +160,10 @@ public class GenerationAssemblyTest {
     }
 
     @Test
-    public void defaultEnvironmentResolverIsInstalledAndUnknownOptionsFailStrictly() throws Exception {
+    public void enabledGatewayRequiresAnExplicitCredentialResolver() throws Exception {
         try (var context = context(true)) {
-            com.arte.ai.testing.TestSources.install(context);
-            context.refresh();
-            assertTrue(context.getBean(ConnectionCredentialResolver.class) instanceof EnvironmentCredentialResolver);
-        }
-        for (var property : List.of("max-retries", "max-frame-bytes", "max-request-bytes", "max-pools", "connections-per-pool", "pending-acquires", "acquire-timeout", "allowed-origins")) {
-            try (var context = context(true)) {
-                context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("unsupported",
-                        Map.of("arte.ai-generation." + property, "4096")));
-                assertThrows(org.springframework.beans.BeansException.class, context::refresh);
-            }
+            var failure = assertThrows(org.springframework.beans.BeansException.class, context::refresh);
+            assertTrue(failure.getMessage().contains(ConnectionCredentialResolver.class.getName()), failure::getMessage);
         }
     }
 }

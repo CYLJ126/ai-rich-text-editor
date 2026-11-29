@@ -36,9 +36,9 @@ import java.time.Duration;
  * @since 2026/10/18 20:00 ✾
  */
 @AutoConfiguration(after = {AiAdmissionConfiguration.class, AiToolGatewayConfiguration.class})
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 @ConditionalOnBean({ToolAdmissionAccess.class, ToolExecutionAccess.class})
-@EnableConfigurationProperties({AiExecutionProperties.class, AiToolApprovalProperties.class, AiToolOutcomeProperties.class})
+@EnableConfigurationProperties({AiExecutionProperties.class, AiToolApprovalProperties.class})
 public class AiToolExecutionConfiguration {
 
     @Bean
@@ -46,10 +46,9 @@ public class AiToolExecutionConfiguration {
     com.arte.ai.application.tool.billing.ToolBillingService toolBillingService(com.arte.ai.application.auth.AdmissionAuthorization authorization,
                                                                                   PublishedAiCatalog catalog,
                                                                                   BudgetDefinitionProvider definitions, BudgetService budgets,
-                                                                                  ExecutionLookupStore executions, ToolBillingStore bills,
-                                                                                  org.springframework.core.env.Environment environment) {
+                                                                               ExecutionLookupStore executions, ToolBillingStore bills) {
         return new com.arte.ai.application.tool.billing.ToolBillingService(authorization, catalog, definitions, budgets, executions, bills)
-                .enabled(environment.getProperty("arte.ai-tool-billing.enabled", Boolean.class, false));
+                .enabled(true);
     }
 
     @Bean
@@ -59,29 +58,26 @@ public class AiToolExecutionConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-tool-outcome", name = "enabled", havingValue = "true")
     com.arte.ai.application.tool.outcome.ToolOutcomeWorker toolOutcomeWorker(ToolOutcomeRecoveryStore recovery,
                                                                                 com.arte.ai.spi.persistence.ToolOutcomeClaimStore claims,
                                                                                 com.arte.ai.spi.persistence.ToolOutcomeEvidenceStore evidence,
                                                                                 com.arte.ai.spi.persistence.ToolReconciliationStore reviews,
-                                                                                com.arte.ai.application.tool.outcome.ToolOutcomeQueryRegistry registry, AiToolOutcomeProperties properties,
+                                                                             com.arte.ai.application.tool.outcome.ToolOutcomeQueryRegistry registry,
                                                                                 AiExecutionProperties execution, @Qualifier("aiPersistenceScheduler") Scheduler scheduler, @Qualifier("aiClock") Clock clock) {
         if (!execution.scheduling().enabled()) throw new IllegalStateException("Tool outcome requires classified scheduling");
         return new com.arte.ai.application.tool.outcome.ToolOutcomeWorker(recovery, claims, evidence, reviews::alertReviews,
-                registry, properties, scheduler, clock, execution.workerEnabled());
+                registry, new AiToolOutcomeProperties(true, null, 0), scheduler, clock, execution.workerEnabled());
     }
 
     /**
      * 人工核对与自动任务共用原调用和核对工作项。
      */
     @Bean
-    @ConditionalOnProperty(prefix = "arte.ai-tool-outcome", name = "enabled", havingValue = "true")
     com.arte.ai.application.tool.outcome.ToolReconciliationService toolReconciliationService(com.arte.ai.spi.persistence.ToolReconciliationStore store) {
         return new com.arte.ai.application.tool.outcome.ToolReconciliationService(store);
     }
 
     @Bean("aiToolApprovalRecovery")
-    @ConditionalOnProperty(prefix = "arte", name = {"ai-tool-approval.enabled", "ai-execution.worker-enabled"}, havingValue = "true")
     ToolApprovalRecovery toolApprovalRecovery(ToolApprovalExpiryStore store, AiToolApprovalProperties properties,
                                               @Qualifier("aiPersistenceScheduler") Scheduler scheduler) {
         return new ToolApprovalRecovery(store, properties, scheduler);

@@ -46,7 +46,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RESOURCE
  * @since 2026/11/21 12:55 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcAssistantAclOperations {
     private final DatabaseClient database;
     private final R2dbcRbacIdentityService identities;

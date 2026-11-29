@@ -3,19 +3,13 @@ package com.arte.ai.tool.discovery;
 import com.arte.ai.application.tool.discovery.StaticToolDiscovery;
 import com.arte.ai.application.tool.discovery.StaticToolRegistry;
 import com.arte.ai.config.AiToolConfiguration;
-import com.arte.ai.config.AiToolProperties;
 import com.arte.ai.spi.adapter.BusinessToolAdapter;
 import com.arte.ai.spi.adapter.StaticToolDefinitionSource;
 import com.arte.ai.spi.persistence.ToolCatalogStore;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.BeansException;
-import org.springframework.boot.context.properties.bind.Bindable;
-import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
-import org.springframework.core.env.PropertiesPropertySource;
-import org.springframework.core.env.StandardEnvironment;
-import org.springframework.core.io.ClassPathResource;
 import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
@@ -41,9 +35,8 @@ import static org.junit.jupiter.api.Assertions.*;
 public class StaticToolDiscoveryAssemblyTest {
 
     @Test
-    public void bothSwitchesAreRequiredAndDisabledConfigurationNeedsNoDependencies() {
-        for (var properties : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai.enabled", true),
-                Map.<String, Object>of("arte.ai-tool.enabled", true))) {
+    public void aiDisabledConfigurationNeedsNoDependencies() {
+        for (var properties : List.of(Map.<String, Object>of(), Map.<String, Object>of("arte.ai.enabled", false))) {
             try (var context = new AnnotationConfigApplicationContext()) {
                 configure(context, properties);
                 context.refresh();
@@ -55,7 +48,7 @@ public class StaticToolDiscoveryAssemblyTest {
     }
 
     @Test
-    public void enabledAssemblyDoesNotReadSourcesWriteSqlOrAutoRegisterUnlistedBeans() {
+    public void enabledAssemblyDiscoversExplicitSourcesOnly() {
         var reads = new AtomicInteger();
         var fixture = fixture("text", "v1");
         var store = new StaticToolDiscoveryTest.MemoryStore();
@@ -72,17 +65,16 @@ public class StaticToolDiscoveryAssemblyTest {
             context.registerBean("unlistedAdapter", BusinessToolAdapter.class, () -> adapter(fixture("other", "v1").revision().tool().discoveredCapability()));
             configure(context, enabled());
             context.refresh();
-            assertEquals(0, reads.get());
-            assertEquals(0, store.calls.get());
+            assertEquals(1, reads.get());
+            assertEquals(1, store.calls.get());
             assertNotNull(context.getBean(StaticToolDiscovery.class));
             assertNotNull(context.getBean(com.arte.ai.application.tool.release.ToolReleaseService.class));
             assertNotNull(context.getBean(com.arte.ai.application.tool.release.StaticToolPublicationValidator.class));
-            assertEquals(Duration.ofSeconds(10), context.getBean(AiToolProperties.class).discovery().sourceTimeout());
             scheduler = context.getBean("aiToolDiscoveryScheduler", reactor.core.scheduler.Scheduler.class);
             assertFalse(scheduler.isDisposed());
-            assertEquals(StaticToolDiscovery.Code.APPLIED, context.getBean(StaticToolDiscovery.class).refresh().block(Duration.ofSeconds(10)).code());
-            assertEquals(1, reads.get());
-            assertEquals(1, store.calls.get());
+            assertEquals(StaticToolDiscovery.Code.REPLAYED, context.getBean(StaticToolDiscovery.class).refresh().block(Duration.ofSeconds(10)).code());
+            assertEquals(2, reads.get());
+            assertEquals(2, store.calls.get());
         }
         assertTrue(scheduler.isDisposed());
     }
@@ -97,35 +89,7 @@ public class StaticToolDiscoveryAssemblyTest {
         }
     }
 
-    @Test
-    public void strictBindingRejectsUnknownSettingsAndInvalidTimeout() {
-        for (var extra : List.of(Map.<String, Object>of("arte.ai-tool.discovery.source-timout", "10s"),
-                Map.<String, Object>of("arte.ai-tool.discovery.source-timeout", "0ms"),
-                Map.<String, Object>of("arte.ai-tool.discovery.source-timeout", "61s"),
-                Map.<String, Object>of("arte.ai-tool.discovery.auto-sync-enabled", true))) {
-            try (var context = new AnnotationConfigApplicationContext()) {
-                dependencies(context, new StaticToolDiscoveryTest.MemoryStore());
-                context.registerBean(StaticToolRegistry.class, () -> new StaticToolRegistry(List.of(fixture("text", "v1").registration())));
-                var values = new java.util.LinkedHashMap<>(enabled());
-                values.putAll(extra);
-                configure(context, values);
-                assertThrows(BeansException.class, context::refresh);
-            }
-        }
-    }
 
-    @Test
-    public void explicitSourceTimeoutBindsWithUnits() {
-        try (var context = new AnnotationConfigApplicationContext()) {
-            dependencies(context, new StaticToolDiscoveryTest.MemoryStore());
-            context.registerBean(StaticToolRegistry.class, () -> new StaticToolRegistry(List.of(fixture("text", "v1").registration())));
-            var values = new java.util.LinkedHashMap<>(enabled());
-            values.put("arte.ai-tool.discovery.source-timeout", "250ms");
-            configure(context, values);
-            context.refresh();
-            assertEquals(Duration.ofMillis(250), context.getBean(AiToolProperties.class).discovery().sourceTimeout());
-        }
-    }
 
     @Test
     public void toolProfileDefaultsExampleAndFilteredResourceStayConsistent() throws Exception {
@@ -138,30 +102,16 @@ public class StaticToolDiscoveryAssemblyTest {
             example.load(reader);
         }
         var template = Files.readString(Path.of("src/main/resources/ai/config/application.properties"));
-        for (String key : List.of("arte.ai-tool.enabled", "arte.ai-tool.discovery.source-timeout", "arte.ai-tool.discovery.refresh-on-startup")) {
-            assertTrue(template.contains(key + "=@" + key + "@"));
+        for (var key : List.of("arte.ai-tool.enabled", "arte.ai-tool.discovery.source-timeout",
+                "arte.ai-tool.discovery.refresh-on-startup")) {
+            assertFalse(defaults.containsKey(key));
+            assertFalse(example.containsKey(key));
+            assertFalse(template.contains(key));
         }
-        assertEquals("false", defaults.getProperty("arte.ai-tool.enabled"));
-        assertEquals("10s", defaults.getProperty("arte.ai-tool.discovery.source-timeout"));
-        assertEquals("false", defaults.getProperty("arte.ai-tool.discovery.refresh-on-startup"));
-        assertEquals("true", example.getProperty("arte.ai-tool.enabled"));
-        assertEquals("true", example.getProperty("arte.ai-tool.discovery.refresh-on-startup"));
-        assertEquals("10s", example.getProperty("arte.ai-tool.discovery.source-timeout",
-                defaults.getProperty("arte.ai-tool.discovery.source-timeout")));
-        var resource = new ClassPathResource("ai/config/application.properties").getContentAsString(StandardCharsets.UTF_8);
-        assertFalse(resource.contains("@arte.ai-tool"));
-        var runtime = new Properties();
-        runtime.load(new java.io.StringReader(resource));
-        var environment = new StandardEnvironment();
-        environment.getPropertySources().addFirst(new PropertiesPropertySource("filtered-tool", runtime));
-        var properties = Binder.get(environment).bind("arte.ai-tool", Bindable.of(AiToolProperties.class)).orElseThrow(AssertionError::new);
-        assertEquals(Boolean.parseBoolean(runtime.getProperty("arte.ai-tool.enabled")), properties.enabled());
-        assertEquals(Boolean.parseBoolean(runtime.getProperty("arte.ai-tool.discovery.refresh-on-startup")), properties.discovery().refreshOnStartup());
-        assertEquals(Duration.ofSeconds(10), properties.discovery().sourceTimeout());
     }
 
     private static Map<String, Object> enabled() {
-        return Map.of("arte.ai.enabled", true, "arte.ai-tool.enabled", true);
+        return Map.of("arte.ai.enabled", true);
     }
 
     private static void dependencies(AnnotationConfigApplicationContext context, ToolCatalogStore store) {

@@ -6,6 +6,7 @@ import com.arte.ai.application.control.ChatConfigurationQueryService;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.common.execution.ExecutionPrincipal;
 import com.arte.ai.config.AiAdmissionConfiguration;
+import com.arte.ai.config.AiExecutionConfiguration;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.infrastructure.control.ControlDefinitionChecks;
 import com.arte.ai.pojo.budget.BudgetCommands;
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.redisson.api.RedissonClient;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
@@ -152,6 +154,7 @@ class DatabaseAiControlIntegrationTest {
         return PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner())
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformIdentityConfiguration.class,
                         PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, DatabaseAiControlService.class, Stores.class, AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class)
+                .withConfiguration(AutoConfigurations.of(AiExecutionConfiguration.class))
                 .withPropertyValues("arte.ai.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> source)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source)))

@@ -5,11 +5,14 @@ import com.arte.ai.api.execution.ExecutionEventService;
 import com.arte.ai.application.execution.InvocationBudgetStatusResolver;
 import com.arte.ai.application.tool.admission.ToolAdmissionService;
 import com.arte.ai.application.tool.approval.ToolApprovalService;
+import com.arte.ai.application.tool.discovery.StaticToolDiscovery;
+import com.arte.ai.application.tool.discovery.StaticToolRegistry;
 import com.arte.ai.application.tool.management.ToolManagementService;
 import com.arte.ai.config.*;
 import com.arte.ai.context.ExecutionContextFactory;
 import com.arte.ai.persistence.r2dbc.R2dbcToolObservationStore;
 import com.arte.ai.spi.auth.ToolManagementAccess;
+import com.arte.ai.spi.persistence.ToolCatalogStore;
 import com.arte.ai.spi.persistence.ToolDiscoveryManagementStore;
 import com.arte.ai.spi.persistence.ToolObservationStore;
 import com.arte.ai.web.AiHttpContext;
@@ -18,6 +21,8 @@ import com.arte.ai.web.ToolManagementExceptionHandler;
 import com.arte.ai.web.controller.*;
 import com.arte.app.platform.ai.*;
 import com.arte.app.platform.ai.tool.LocalTextTools;
+import com.arte.app.platform.ai.tool.LocalToolWriteProperties;
+import com.arte.app.platform.ai.tool.LocalWorkspaceTools;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.core.i18n.MessageUtils;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -28,9 +33,12 @@ import io.r2dbc.h2.H2ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
@@ -111,7 +119,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
     ApplicationContextRunner context(DataSource source, ExecuteFunction observationQueries) {
         var discoveryDatabase = AiR2dbcTestDatabase.connect(base.f.source);
         return base.context(source).withUserConfiguration(ToolAuthorizationJdbcFixtures.class,
-                        PlatformToolExecutionConfiguration.class, AiReactiveTestStorageConfiguration.Tools.class)
+                        PlatformToolExecutionConfiguration.class, AiReactiveTestStorageConfiguration.Tools.class, ManualDispatch.class)
                 .withBean(ToolObservationStore.class, () -> {
                     var connection = observationConnection();
                     return new R2dbcToolObservationStore(DatabaseClient.builder().connectionFactory(connection).executeFunction(observationQueries).build(),
@@ -127,11 +135,37 @@ final class ToolAcceptanceRig implements AutoCloseable {
                 })
                 .withConfiguration(AutoConfigurations.of(AiToolConfiguration.class, AiToolGatewayConfiguration.class,
                         AiToolExecutionConfiguration.class, AiToolManagementConfiguration.class, AiExecutionConfiguration.class))
-                .withPropertyValues("arte.ai-tool.enabled=true", "arte.ai-tool.discovery.refresh-on-startup=true", "arte.ai-execution.enabled=true", "arte.ai-execution.worker-enabled=false", "arte.ai-execution.dispatch-limits.enabled=false",
-                        "arte.ai-execution.concurrency=6", "arte.ai-execution.scheduling.enabled=true",
-                        "arte.ai-execution.scheduling.slots.generation=2", "arte.ai-execution.scheduling.slots.tool-short=2",
-                        "arte.ai-execution.scheduling.slots.tool-long=1", "arte.ai-execution.scheduling.slots.outcome-check=1",
-                        "arte.ai-execution.scheduling.tool-manifest=" + tools.manifest());
+                .withPropertyValues("test.arte.tools=true",
+                        "arte.ai-execution.scheduling.tool-manifest=" + manifest());
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class ManualDispatch {
+        @Bean
+        static BeanPostProcessor manualToolDispatch() {
+            return new BeanPostProcessor() {
+                @Override
+                public Object postProcessAfterInitialization(Object bean, String name) {
+                    if (!(bean instanceof AiExecutionProperties properties)) return bean;
+                    return new AiExecutionProperties(true, false, properties.concurrency(), properties.pollInterval(),
+                            properties.outboxLease(), properties.attemptLease(), properties.reservationRetention(),
+                            properties.dispatchLimits(), properties.retry(), properties.scheduling());
+                }
+            };
+        }
+    }
+
+    String manifest(StaticToolRegistry.Registration... extra) {
+        var registrations = new ArrayList<>(tools.registry().registrations());
+        var writes = new LocalWorkspaceTools(new LocalToolWriteProperties(true), null, null, null, null, null,
+                null, null, null, Clock.systemUTC());
+        registrations.add(writes.registration());
+        registrations.addAll(List.of(extra));
+        var definitions = registrations.stream().map(registration -> registration.source().discover().block()).toList();
+        return StaticToolDiscovery.manifest(new ToolCatalogStore.Batch(
+                registrations.stream().map(StaticToolRegistry.Registration::provider).toList(),
+                definitions.stream().flatMap(value -> value.schemas().stream()).toList(),
+                definitions.stream().flatMap(value -> value.tools().stream()).toList()));
     }
 
     private ConnectionFactory observationConnection() {
@@ -230,7 +264,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
     void publish(ManagementHttpHarness client) throws Exception {
         var refresh = post(client, "tool/refreshLocalCatalog", Map.of("scope", scope, "reason", "本机验收发现"), UUID.randomUUID().toString(), 200);
         assertTrue(refresh.get("nodeDiscoveryHealthy").asBoolean());
-        assertEquals(tools.manifest(), refresh.get("nodeChecksum").asString());
+        assertEquals(manifest(), refresh.get("nodeChecksum").asString());
         var review = Map.of("examples", List.of(Map.of("input", Map.of("text", "A😀中"), "output", Map.of("codePoints", 3))),
                 "riskEvidence", "仅处理本次文本；无文件、网络、模型或业务资源访问；固定本地免费策略", "minimumApproval", "NONE");
         var result = post(client, "tool/publishTool", Map.of("scope", scope, "tool", LocalTextTools.TOOL, "expectedVersion", "0",

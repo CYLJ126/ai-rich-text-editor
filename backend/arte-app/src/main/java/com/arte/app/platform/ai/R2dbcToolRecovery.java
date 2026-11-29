@@ -19,14 +19,9 @@ import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.INVALID_STATE;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.LEASE_LOST;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.NOT_FOUND;
-import static com.arte.ai.pojo.execution.StoreOutcome.Code.VERSION_CONFLICT;
+import static com.arte.ai.pojo.execution.StoreOutcome.Code.*;
 import static com.arte.ai.serialization.CanonicalJson.key;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.rejected;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.require;
-import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
+import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.*;
 
 /**
  * 在原 Attempt 上原子恢复已保存的工具调用终态及所需核对工作项。
@@ -36,7 +31,7 @@ import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-tool.enabled", "ai-execution.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 public final class R2dbcToolRecovery implements ToolRecoveryStore {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

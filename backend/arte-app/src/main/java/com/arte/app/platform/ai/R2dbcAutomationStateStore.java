@@ -30,7 +30,7 @@ import java.util.function.Supplier;
  * @since 2026/11/21 10:32 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai-execution.enabled", "arte.ai.automation.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.ai.enabled", "arte.ai.automation.enabled"}, havingValue = "true")
 public final class R2dbcAutomationStateStore implements AutomationStateStore {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String SKILL_COLUMNS = "version_no, state, definition, trial_run_id, updated_at";
