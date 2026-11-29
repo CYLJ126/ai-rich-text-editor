@@ -1,4 +1,4 @@
--- 独立模型管理入口：复用 /AI/Models，与新版聊天并列显示在应用顶部 Tab。
+-- 独立模型管理入口：使用 /AI/Models，与 AI 聊天并列显示在应用顶部 Tab。
 -- 已有同码／同路径（含停用状态）原样保留；执行前暂停菜单写入并核对冲突。
 -- SQL 不刷新 Redis 用户／角色权限缓存；重启后端或重新登录也不会清除这些缓存。
 -- 执行后须刷新受影响的权限缓存，再重载页面；角色可在角色管理中查看详情，触发数据库重读并刷新该角色缓存。
@@ -21,7 +21,7 @@ SELECT 'aiModels',
        'system',
        CURRENT_TIMESTAMP WHERE NOT EXISTS (SELECT 1 FROM arte_rbac_menu WHERE menu_code = 'aiModels' OR menu_url = '/AI/Models');
 
--- 菜单可见性沿用新版聊天已分配的角色／用户关系；不增加模型动作、凭据或预算授权。
+-- 菜单可见性沿用 AI 聊天已分配的角色／用户关系；不增加模型动作、凭据或预算授权。
 -- 重复执行不重复插入关系；后续角色／用户分配仍通过菜单管理维护。
 INSERT INTO arte_rbac_relation (source, target, binding_type, create_by, create_time)
 SELECT DISTINCT binding.source, 'aiModels', binding.binding_type, 'system', CURRENT_TIMESTAMP

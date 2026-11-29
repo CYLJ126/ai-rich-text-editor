@@ -63,7 +63,7 @@ class ToolManifestCalculatorTest {
             articleProperties.load(input);
         }
         environment.getPropertySources().addLast(new PropertiesPropertySource("filtered-platform", articleProperties));
-        assertTrue(environment.getRequiredProperty("arte.ai.enabled", Boolean.class), "当前配置未启用 New-AI");
+        assertTrue(environment.getRequiredProperty("arte.ai.enabled", Boolean.class), "当前配置未启用 AI 模块");
         assertTrue(environment.getRequiredProperty("arte.ai-tool.enabled", Boolean.class), "当前配置未启用 TOOL");
 
         var runtimes = new ArrayList<HttpConnectionRuntime>();

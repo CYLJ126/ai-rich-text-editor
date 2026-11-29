@@ -76,7 +76,7 @@ public class ConfigurationAssemblyTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             var values = new LinkedHashMap<String, Object>();
             flatten("arte.ai", AdmissionFixture.properties(), values);
-            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("new-ai-test", values));
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("ai-test", values));
             context.registerBean("appDataSource", DataSource.class, () -> forbidden("physical app datasource"));
             context.registerBean("chatService", String.class, () -> "existing-bean");
             NoSqlAssemblyDatabase.install(context);

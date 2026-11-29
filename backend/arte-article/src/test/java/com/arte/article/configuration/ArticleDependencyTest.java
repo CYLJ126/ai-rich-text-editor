@@ -31,7 +31,7 @@ class ArticleDependencyTest {
 
         Pattern app = Pattern.compile("(?m)^import\\s+(?:static\\s+)?com\\.arte\\.app\\.");
         Pattern infrastructureImports = Pattern.compile(
-                "(?m)^import\\s+(?:static\\s+)?(?:org\\.(?:springframework|apache\\.ibatis|elasticsearch|redisson)|com\\.(?:arte\\.(?:ai|ainew)|qiniu|baomidou))\\.");
+                "(?m)^import\\s+(?:static\\s+)?(?:org\\.(?:springframework|apache\\.ibatis|elasticsearch|redisson)|com\\.(?:arte\\.ai|qiniu|baomidou))\\.");
         try (Stream<Path> files = Files.walk(Path.of("src/main/java"))) {
             for (Path path : files.filter(p -> p.toString().endsWith(".java")).toList()) {
                 String source = Files.readString(path);
