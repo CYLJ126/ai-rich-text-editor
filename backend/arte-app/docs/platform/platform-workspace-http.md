@@ -1,18 +1,20 @@
-# 公共空间 HTTP：第 3 步第 4 批
+# 公共空间 HTTP 接口
 
-当前共 14 个端点：`com.arte.app.web.controller.platform.WorkspaceController` 提供空间、偏好和命令回执；同包的
-`WorkspaceAccessController` 提供单项／批量权限检查。路径使用完整主体与操作，便于浏览器网络面板识别。 两个 Controller 均调用
-`ReactiveWorkspaceOperations`，身份／授权／幂等／事务由已装配的公共服务负责。 本次补充 core 的
-`DefaultCommandReceiptQueryService`，复用现有回执 Store、身份与治理门控，不增加表或另一套权限算法。
+> 状态：现行 · 适用范围：基础工作空间、偏好、授权查询及命令回执 · 最后核对：2026-11-29
+
+[WorkspaceController](../../src/main/java/com/arte/app/web/controller/platform/WorkspaceController.java)
+和 [WorkspaceAccessController](../../src/main/java/com/arte/app/web/controller/platform/WorkspaceAccessController.java)
+通过响应式公共操作提供下列入口。租户、邀请／成员、资源治理和生命周期由各自 Controller
+承接，部署和操作入口见 [ARTE 配置](../../../../docs/design/workspace/ARTE%20配置.md)。
 
 ## 启用和接口
 
-沿用 [platform-workspace.md](platform-workspace.md) 的身份核对、DDL 和三项 enabled 配置。
-`arte.platform.workspace.enabled=true` 同时启用已装配服务和本批 Controller；关闭时不注册空间 HTTP。Controller 路径为
+按 [工作空间装配](platform-workspace.md)准备公共 DDL、身份和持久化。`arte.platform.workspace.enabled=true` 启用对应服务与
+Controller。Controller 路径为
 `/workspace`，部署 `context-path=/arte` 时完整地址如下。
 
-所有操作为 POST，使用现有登录 Bearer Token。类级 `@PreAuthorize("isAuthenticated()")` 满足现有入口安全扫描；公共服务在数据库工作线程
-重新核验当前账号与目标资格，旧 RBAC 的 admin 不绕过空间授权。
+所有操作为 POST，使用现有登录 Bearer Token。类级 `@PreAuthorize("isAuthenticated()")` 满足现有入口安全扫描；公共服务通过当前认证身份和
+R2DBC 数据核对账号、空间及业务资格。
 
 | 完整 URL                                         | 请求体                                                        | 响应                                                   |
 |--------------------------------------------------|---------------------------------------------------------------|--------------------------------------------------------|
@@ -30,7 +32,7 @@
 政策治理新增 `/getTenantPolicy`、`/getWorkspacePolicy`、`/updateTenantPolicy`、`/updateWorkspacePolicy` 四个端点，
 查询视图提供政策及更新所需的父版本。完整请求、治理资格和事务语义见 [政策治理与个人租户模板](platform-workspace-policy.md)。
 
-第二批新增下列目录接口，旧 listAccessibleWorkspaces 继续兼容；选择器改用新浏览路径。
+页面选择器使用下列目录浏览和计数接口。
 
 | 完整 URL                                   | 请求体                                                          | ResultContext.data                       |
 |--------------------------------------------|-----------------------------------------------------------------|------------------------------------------|
@@ -90,7 +92,7 @@ operationId、status、delivery、value、 resultVersion、acceptedAt 和 comple
 
 首批只接受 tenant／workspace 根目标，resourceId 和 purpose 由服务端构建，不接受客户端自报归属或授权凭据。 tenant 目标的
 scope 必须只有 tenantId，例如检查 `tenant:workspace:create`；workspace 目标必须提供完整 scope。
-`article:create` 等创建资格在 workspace 根目标上检查；已有文章或模型的正文／使用 ACL 尚未接入，不能传业务资源 ID 或借此取得权限。
+`article:create` 等创建资格在 workspace 根目标上检查。已有文章、模型等业务资源资格使用各自的 ACL 接口。
 
 返回 data 为 scope、resourceType、action、allowed、reason、checkedAt，不返回 Principal、AuthorizationVersions、VerifiedScope 或
 VerifiedAccess。 普通拒绝仍为 HTTP 200／success=true／allowed=false；不可见或不存在均为 reason=NOT_FOUND，合法格式的未知动作返回
@@ -135,27 +137,19 @@ Mono 异步错误均按 HTTP 语义返回， 目录错误仍为 PageView，其�
 
 错误响应 `success=false`，code 为上述稳定字符串；desc 不回传 SQL、请求内容或底层异常消息。所有 Advice 错误响应提供
 X-Trace-Id。 非分页错误的 data 包含 traceId 与 retryableWithSameKey，后者仅在 AUTHORITY_UNAVAILABLE 时为
-true，表示可按原键有限重试，不表示必须自动重试。 若失败发生在安全过滤器、尚未进入 Controller，仍沿用现有认证入口响应；本批不改变全站认证失败格式。
+true，表示可按原键有限重试。安全过滤器在 Controller 之前拒绝时，由全站认证入口处理响应。
 
-写命令 traceId 使用服务端 MDC 标识，缺少时生成，并保存到请求属性以跨越 MVC 异步分发；不信任客户端自报 traceId。 旧 WebAspect
-仅对 platform Controller 保留原异常和最小方法日志，继续清理旧线程上下文，其他 Controller 仍按原处理方式运行。 请求正文和
-Authentication 不进入该分支日志。
+写命令使用服务端生成或解析的追踪标识，客户端自报身份和追踪字段不构成授权依据。服务端按业务错误返回安全摘要，排查时以回执和请求追踪信息关联。
 
 ## 范围和验证
 
-首批不开放邀请、成员治理、资源 ACL、归档、关闭或组织治理。不存在“切换空间”写接口，前端在每个标签保存选择，后续请求携带 scope。
-不迁移旧文章、标签、模型、会话或预算归属，不切换 AI 授权模式。
+本页定义基础空间、偏好及回执接口。邀请、成员及生命周期详见 [成员治理接口](../../src/main/java/com/arte/app/web/controller/platform/MembershipGovernanceController.java)
+和[生命周期接口](../../src/main/java/com/arte/app/web/controller/platform/WorkspaceLifecycleController.java)
+。浏览器选择作用域后，其他请求携带当前 scope 并各自授权。
 
-WorkspaceHttpIntegrationTest 通过 MVC、实际 WebAspect、真实身份与 MyBatis／core 服务验证全部 10 个端点、分页、偏好清空、幂等与版本冲突、
-参数错误、账号停用、越权隐藏、权限批量顺序／上限、历史回执不重复写入、撤权后的回执拒绝以及权威故障／过载 503。
-DefaultCommandReceiptQueryServiceTest 覆盖已交付命令的只读结果、当前读取权限、历史引用撤权、旧身份快照与损坏回执拒绝。
-PlatformExceptionHandlerTest 覆盖全部 16 种公共错误映射和未知错误脱敏。 WebSecurityConfigTest 同时检查空间接口与已有 AI
-接口的安全扫描兼容性。默认使用隔离 H2，不连接业务数据库。
-
-2026-10-10 验证记录（JDK 21）：本轮新增 HTTP 场景 6 项、core 回执查询 6 项；连同公共契约／默认服务／授权／事务门控回归 156 项，
-HTTP／安全／身份会话／应用服务装配／响应式适配／旧 Web 切面／异步认证回归 84 项，共 240 项通过，无失败、错误或跳过。 数据库接口闭环本次使用隔离
-H2；没有连接业务数据库，也没有重跑真实 MySQL／Redis 或完整旧 AI 套件。 测试通过显式加载本地 Mockito Java agent
-运行，避免受当前执行环境的自动 attach 限制；不修改项目测试配置或生产启动参数。
+当前响应式 HTTP
+契约见 [WorkspaceHttpIntegrationTest](../../src/test/java/com/arte/app/platform/persistence/WorkspaceHttpIntegrationTest.java)
+。真实锁、事务、回执及生命周期使用隔离的 [R2DBC MySQL 用例](../../src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)。
 
 ## 公共 ACL 第四批 HTTP 实施记录
 

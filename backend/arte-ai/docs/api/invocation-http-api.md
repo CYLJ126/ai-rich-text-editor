@@ -1,29 +1,21 @@
 # AI 执行查询与停止 HTTP 接口
 
-> 2026-11-08：[会话异常恢复专项 V1.4](../../../../docs/design/ai/ARTE%20AI%20会话异常恢复.md) ER-1～ER-3 已实现。
-> 合格普通文本 UNKNOWN 在原终态事务释放会话占用，原状态及费用事实保留；ER-3 已实现合格失败轮整轮跳过，页面放行仍待 ER-4。
+> 状态：现行 · 适用范围：调用状态、结果、耐久事件、SSE、思考内容及停止 · 最后核对：2026-11-29
 
-> 2026-10-17 TOOL 评审设计关联：[AI TOOL 专项 V0.2](../../../../docs/design/ai/ARTE%20AI%20工具.md)计划复用本说明的单
-> Invocation
-> 查询与取消，新增工具业务结果检查／证据确认及独立 Run 查询。当前核对实现不能直接处理免费 TOOL
-> 结果；业务成功、费用结算和取消确认分别表达。UNKNOWN
-> 界面应展示已知／未知事实、核对时间与责任方，不能提供盲重试；相关新 API 尚未实现。
+[AiInvocationController](../../src/main/java/com/arte/ai/web/controller/AiInvocationController.java) 在 AI
+与执行功能启用时提供查询、SSE
+观察及耐久停止。查询与订阅按当前授权读取状态与结果。停止提交耐久取消命令，客户端按调用查询最终状态。费用证据和人工核对见 [预算接口](budget-http-api.md)
+。工具调用和工具聊天分别通过工具接口和 Run 查询管理。
 
-`AiInvocationController` 提供停止生成、执行状态、结果、单页耐久事件重放和 SSE 通知，沿用已有AI Controller 的 POST、
-`@Valid`、
-`Mono<ResultContext<...>>` 和请求 Locale。只有 `arte.ai.enabled=true` 与 `arte.ai-execution.enabled=true`
-同时满足时才注册；生成、执行配置的前置依赖仍需完整启用。
-
-状态、结果、重放与 SSE 接口只读取，不启动
-Worker、不调用模型，也不触发重新生成。停止接口提交耐久取消命令；生成调用可通过 [预算管理员人工核对](budget-http-api.md)
-收敛执行与费用。供应商自动查询适配器尚未接入。
+普通文本恢复由当前会话占用、执行事实和账本共同决定。ER-4 已接入页面恢复，ER-6
+的隔离技术验证及待试用范围见 [恢复验收记录](../../acceptance/er6/README.md)。
 
 ## 认证与共同参数
 
 所有请求携带 `Authorization: Bearer <登录 Token>` 和 `Content-Type: application/json`，可通过 `Accept-Language` 指定响应语言。应用
 context-path 若为 `/arte`，以下路径均加上 `/arte` 前缀。
 
-`scope` 是选择范围，不是授权凭据。服务器在 MVC 请求线程捕获当前 Authentication，申请 `ai:read`
+`scope` 是选择范围，不是授权凭据。WebFlux 入口从当前认证身份建立可信上下文，申请 `ai:read`
 ，服务层再次检查当前授权及主体／空间归属；不接收客户端声明的 owner、权限或原执行上下文。每次读取使用新查询期限（30 秒与服务器
 maximumTimeout 中较小值），允许读取已经超过原模型执行期限的记录。读取不需要 `Idempotency-Key` 或预算参数。
 
@@ -55,7 +47,7 @@ TOOL Worker 每 200ms 串行读取耐久取消事实，支持 API／Worker 分�
 CANCELLED；进入适配器后，取消订阅不足以证明停止，通常为 UNKNOWN。完成竞争保持真实成功，ACCEPTED 不保证最终 CANCELLED。
 
 重启恢复沿原 DISPATCH 工作项推进；已保存合法结果时只补交原 Attempt 的引用和终态，缺证据且可能执行时为
-UNKNOWN，损坏结果明确报故障并保留未 ACK。 这不提供外部业务查询或人工证据核对，§8.8 的业务核对仍属后续 S3；公开 TOOL
+UNKNOWN，损坏结果明确报故障并保留未 ACK。 这不提供外部业务查询或人工证据核对，`8.8 的业务核对仍属后续 S3；公开 TOOL
 调用提交、分类容量及前端不属于本批。
 
 新调用开关关闭时仍须保持通用执行装配可用；本批未改变至少需要一种派发器的启动约束。
@@ -282,7 +274,7 @@ HTTP 结果覆盖预览。
 - 建连前的参数、归属、权限和过期游标错误使用原 HTTP 错误响应。建连后的错误用 `event:error` 和安全的 `{httpStatus,code}`帧表示。
 - 取得执行终态与预算处理结果后排空事件再关闭。没有预留的终态直接结束；RESERVED
   保持订阅，SETTLED/RELEASED/PENDING_RECONCILIATION 为本次预算处理结果。UNKNOWN 的后续核对可另行订阅；待对账仍保留 held。
-- 慢连接采用有界提示、反压、连接期限和 MVC 有界写入线程池（4～16 线程、256 个待写任务），取消订阅释放监听器，不取消模型执行。
+- 慢连接采用有界提示、反压、连接期限和 WebFlux 响应式写入，取消订阅释放监听器，不取消模型执行。
 - 前端断线／连接不可用时每 10 秒查询一次并尝试重连，45 秒没有心跳则主动结束旧连接；401/403 停止自动请求。 410
   先读取权威状态、结果和历史，然后对该调用采用低频 HTTP，避免不断重连同一已过期游标。
 
@@ -345,7 +337,7 @@ ID、traceId、attemptId、阶段、耗时和事件序号，不记录用户／�
 | FIRST_OUTPUT_COMMITTED                                                                  | 第一批文字耐久提交，phaseMs 含 Guard 读取、冲突重试与事务提交               |
 | SSE_FIRST_LIVE_TEXT_ENQUEUED                                                            | 第一个非耐久文字预览进入 SSE，和 FIRST_TEXT_DELTA 对齐可观察实时通道延迟    |
 | EVENT_PUBLISHED / EVENT_ACKED（DEBUG）                                                  | 对应 sequence 的通知发布与 Outbox 确认完成                                  |
-| SSE_FIRST_TEXT_ENQUEUED（INFO） / SSE_EVENT_ENQUEUED（DEBUG）                           | 文字／事件进入 MVC SSE 响应流；并非浏览器已收到或完成绘制                   |
+| SSE_FIRST_TEXT_ENQUEUED（INFO） / SSE_EVENT_ENQUEUED（DEBUG）                           | 文字／事件进入 SSE 响应流；并非浏览器已收到或完成绘制                       |
 | PROVIDER_STREAM_END_* / GATEWAY_COMPLETED                                               | 协议正文停止消费／适配器信号流正常完成；不是执行成功证明                    |
 | RESULT_STORED / RESULT_NOT_AVAILABLE / TERMINAL_COMMITTED                               | 保存结果或无可用结果、耐久终态提交完成                                      |
 | BUDGET_PROCESSING_DONE / DISPATCH_END_* / SSE_END_*                                     | 预算处理流程、派发订阅与观看连接结束；需结合状态接口确认结果                |
@@ -356,8 +348,7 @@ INFO 记录关键阶段，逐批 OUTPUT_BATCH_COMMITTED、EVENT 发布／确认�
 `[DONE]` 时，takeUntil 会取消上游正文，可能记录 PROVIDER_STREAM_END_CANCEL；它不等同于业务 CANCELLED。 SSE 请求在 DevTools
 的“内容下载”时间包含连接持续时间，不能将它直接解释为模型耗时。
 
-Spring MVC 使用响应式流适配
-SSE，并根据写入需求消费事件，参见 [Spring 官方异步请求文档](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html)。
+SSE 通过 WebFlux 响应式流写入。页面收到通知后可读回权威状态与结果。
 
 ## 错误与测试
 
@@ -372,37 +363,9 @@ SSE，并根据写入需求消费事件，参见 [Spring 官方异步请求文�
 | 410       | 事件游标已过期                                         |
 | 500       | 数据库、结果字节或其他基础设施故障，响应不暴露原始异常 |
 
-`InvocationHttpIntegrationTest` 使用真实 MVC 参数绑定、隔离 H2、现有授权／受理／派发／存储组件和测试网关信号，覆盖状态／结果、SSE
-已完成重放和活动调用推送、提交后唤醒、事务回滚、空页与终态提交竞争、游标过期及身份隔离。不访问当前数据库或真实模型。
-
-```sh
-mvn -o -f backend/pom.xml -pl arte-ai -am \
-  -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
-  -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
-  '-Dtest=InvocationHttpIntegrationTest,ChatHttpIntegrationTest,ConversationHttpIntegrationTest' \
-  -Dsurefire.failIfNoSpecifiedTests=false test
-```
-
-Redis 集成测试仅在显式传入 `-Darte.ai.test.redis-address=redis://127.0.0.1:<临时端口>` 时运行；不读取应用 Redis 连接或真实凭据。
-使用可销毁的独立 Redis 实例，不接生产数据。覆盖双实例通知、订阅断开期间已 ACK 事件的恢复、归属隔离和 HTTP-only 节点自动订阅。
-本地预算测试覆盖终态先于结算、慢订阅者收到最后结算事件、广播失败未 ACK、账本／事件同事务回滚及幂等重放。
-
-### 停止功能回归验证
-
-```sh
-mvn -o -f backend/pom.xml -pl arte-ai -am \
-  -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
-  -Dlog4j2.loggerContextFactory=org.apache.logging.log4j.core.impl.Log4jContextFactory \
-  -Dslf4j.provider=org.apache.logging.slf4j.SLF4JServiceProvider \
-  '-Dtest=com.arte.ai.persistence.*Test,com.arte.ai.admission.*Test,com.arte.ai.execution.*Test,com.arte.ai.context.*Test,com.arte.ai.contract.*Test' \
-  -Dsurefire.failIfNoSpecifiedTests=false test
-npm --prefix frontend test -- src/pages/AI/Chat src/services/arte-ai
-```
-
-真实本机模拟 HTTP/SSE 与 H2 验证跨实例停止、部分回复保存、UNKNOWN／待对账、停止后同会话新问题实际派发、
-停止轮次不进入模型上下文、旧预留不变，以及未派发额度释放失败重投。存储验证旧停止门闩恢复、迟到输出防护、 无取消标记及非生成
-UNKNOWN 仍阻止继续，以及防重、裁剪、竞争、越权与事务回滚。前端验证停止及刷新后的输入恢复、
-新问题独立提交、原调用不重发、重复点击、同键重试、订阅与卸载取消。测试不访问真实模型或生产数据库。
+当前验证入口包括 [R2DBC MySQL 用例](../../../arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)、[恢复测试与浏览器证据](../../acceptance/er6/README.md)
+和 [隔离部署及真实模型执行](../../../../docs/verification/ARTE%20AI%20部署验收.md)
+。早期用例的执行条件与范围见 [HTTP 阶段验证记录](../history/chat-and-invocation-http-baseline.md)。
 
 ### S2-08 TOOL 页面与精确输出
 
@@ -416,7 +379,7 @@ codec 或 ToolExecutionSnapshot v1。状态、结果、事件读取仍按当前�
 ID，未拿到回执的提交由用户使用原请求／原幂等键确认；不自动创建新调用。 UNKNOWN 不解释为失败或可安全重试，明确结束查看仍保留原编号；本会话最多保留最近
 20 个编号，非服务端历史列表。
 
-## 会话异常恢复状态投影（ER-1 已实现）
+## 会话异常恢复状态投影
 
 `InvocationStatusResponse` 已增加必填派生字段 `blocksConversation: boolean`，所有返回此投影的入口与前端类型同步。
 它只表示该调用是否要求保留其直接所属会话的占用，不代表当前用户可以发送、重新生成或读取。
@@ -431,19 +394,12 @@ ID，未拿到回执的提交由用户使用原请求／原幂等键确认；不
 
 普通文本资格须根据耐久请求、直接会话／候选归属、无父编排和无工具声明／消息核验，不能仅用 kind 或错误码推断。
 `state=UNKNOWN`、错误、结果完整性及 budgetState 均保留原事实；新字段不持久化、不接受客户端覆盖，也不返回原请求或凭据。
-`getInvocationStatus` 与 `getInvocationSnapshots` 均返回此字段；前端 HTTP 封装缺字段时报契约错误。通知事件仍不带该字段，页面收到通知后的恢复读取与操作放开归
-ER-4，不能猜测放行。
+`getInvocationStatus` 与 `getInvocationSnapshots` 均返回该字段。终态事务只解除本执行匹配的占用。普通文本执行收敛后，费用可以按原账户独立核对。受理事实未知时先确认原操作。
 
-ER-2 已在完成、租约失效、取消及排队终止等原事务内提交终态、事件和本调用占用释放。UNKNOWN 只放开资格已确认的普通文本，条件 SQL
-仅能清除原 Invocation 占用；旧 Worker／完成重放和费用收尾不能清空新调用或父 Run。 执行观察结束与费用观察分别处理，PENDING_RECONCILIATION
-不单独构成普通文本会话占用；受理结果未知仍先确认原请求。
-详细约束和验收见[会话异常恢复专项](../../../../docs/design/ai/ARTE%20AI%20会话异常恢复.md)第 2、5、6、8 节，ER-1～ER-3
-已完成，ER-4～ER-6 待实施。
-
-V1.1 明确当前会话占用从新增只读 [getConversationExecutionState](conversation-http-api.md#conversation-execution-state)
+当前会话占用从 [getConversationExecutionState](conversation-http-api.md#conversation-execution-state)
 获取，按事务一致读取的会话业务版本和类型化活动引用观察。 旧 Invocation 的 blocksConversation=false
 不能抵消另一个标签创建的新活动执行；同一业务版本也可能发生占用释放，前端须拒绝旧读取响应。 已知调用 ID
-即可按授权恢复读取，不要求重造原写请求；只有原请求和键完整时才可确认原提交，信息不足按专项 §6.4 隔离，不能用空闲或相似文本证明原请求未受理。
-自动恢复只进行有界读取：单次 10 秒上限，最多两次重试（1 秒、3 秒），错误分类及后台暂停按专项 §6.5；无自动新增模型调用。
+即可按授权恢复读取，不要求重造原写请求；只有原请求和键完整时才可确认原提交，信息不足按专项 `6.4 隔离，不能用空闲或相似文本证明原请求未受理。
+自动恢复只进行有界读取：单次 10 秒上限，最多两次重试（1 秒、3 秒），错误分类及后台暂停按专项 `6.5；无自动新增模型调用。
 
-ER-1～ER-3 验证与范围见专项 §9.2～§9.4。独立只读观察器已提供请求序号与取消保护，页面刷新时机、有限重试和发送资格尚待 ER-4 接入。
+页面的有界恢复、保留草稿及继续发送条件见 [聊天页说明](../../../../frontend/src/pages/AI/Chat/README.md#恢复与隔离)。

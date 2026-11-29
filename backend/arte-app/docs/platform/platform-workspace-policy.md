@@ -87,6 +87,15 @@ WORKSPACE=2）。发布指针更新与新租户初始化互斥：初始化取得
 
 ## 验证
 
+当前治理
+HTTP、政策写入与额度规则见 [R2DBC MySQL 用例](../../src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)
+及 [公共空间 HTTP 用例](../../src/test/java/com/arte/app/platform/persistence/WorkspaceHttpIntegrationTest.java)
+。现行工作空间装配和事务边界见 [公共空间服务](platform-workspace.md)。
+
+### 早期阶段验证
+
+下方结果对应原治理批次的测试环境。
+
 单元测试覆盖治理资格、两种版本冲突、全部政策上限字段、幂等、当前读、回执查询及事务失败回滚。 HTTP 与真实 MyBatis／H2
 集成覆盖政策读写、来源版本、审计和权限代次、缺失参数／异常规则、越权和跨租户拒绝。 多实例／Spring
 装配测试覆盖模板发布后仅新租户使用新规则，以及模板缺失或未知版本时初始化失败且原租户不受影响。 MySQL 脚本遵循既有部署迁移方式，测试默认连接隔离

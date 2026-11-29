@@ -20,7 +20,7 @@
 ## 内部契约
 
 - [ExecutionContext 接入说明](docs/contracts/execution-context.md)
-- [最小 AI 数据契约 v1](docs/contracts/data-contracts.md)
+- [AI 数据契约](docs/contracts/data-contracts.md)
 - [AI 执行存储与预算事务契约](docs/contracts/distributed-persistence.md)
 
 ## 运维
@@ -76,6 +76,8 @@
 
 ## 实施历史
 
+- [AI 消息提交与执行查询早期验收](docs/history/chat-and-invocation-http-baseline.md)
+- [AI 数据契约早期演进与验证](docs/history/ai-data-contract-baseline.md)
 - [第一批公共契约迁移](docs/history/public-contracts-migration.md)
 - [第二批迁移：执行主体对齐与公共归属键](docs/history/execution-identity-migration.md)
 - [第 1～3 步：固定配置、字节存储与可靠受理](docs/history/admission-implementation.md)

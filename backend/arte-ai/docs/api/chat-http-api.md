@@ -1,32 +1,37 @@
 # AI 消息提交 HTTP 接口
 
-> 2026-11-08：[会话异常恢复专项 V1.4](../../../../docs/design/ai/ARTE%20AI%20会话异常恢复.md) ER-1～ER-3 已实现。
-> 合格普通文本 UNKNOWN 已在终态事务释放占用，并可作为最新轮次的重新生成来源，原费用独立保留。
-> ER-3 已实现历史跳过与快照固定，后端可显式提交独立新问题；页面放行仍待 ER-4，工具及受理结果未知的恢复规则保持原限制。
+> 状态：现行 · 适用范围：共享聊天命令、纯文本直接受理、重新生成与恢复 · 最后核对：2026-11-29
 
-> 当前界面已由 S4-06 接入，显式后续动作、新增 API
-> 及验证边界见 [Chat 工具聊天说明](../implementation/tools/tool-chat-frontend.md)。下文按原批次记录后端能力。
+`/AI/Chat` 和文章侧边栏使用共享的会话与执行契约。会话响应提供 `publicSend`，页面据此使用共享发送命令。共享命令由
+`arte.ai.enabled` 和 `arte.ai-chat-command.gate-enabled` 装配。纯文本直接受理和重新生成使用独立
+Controller。工具执行见 [工具聊天执行](../implementation/tools/tool-chat-execution.md)。
 
-> 2026-10-17 TOOL 设计关联：当前 turnsForChat／regenerate 保持本说明的纯文本行为，不接受工具绑定集合或 Run
-> 参数。[AI TOOL 需求及设计](../../../../docs/design/ai/ARTE%20AI%20工具.md)第 10、12 章规划独立工具聊天 Run
-> 入口、允许工具集合、带类型的回答候选、工具结果回传和恢复。该阶段需同时扩展上下文、历史、会话活跃执行、列表／搜索投影及前端。
-> 2026-10-20 S4-01 已实现[内部固定集合与单轮模型协议](../implementation/tools/tool-chat-protocol.md)，S4-02
-> 已实现 [Run 存储基础](../implementation/tools/tool-chat-run.md)，S4-03
-> 已完成[类型化 Turn、最终回答投影及独立只读 Run 查询](../implementation/tools/tool-chat-history.md)。本文原提交继续为纯文本；S4-05
->
-已另提供默认关闭的工具聊天提交／停止和后端循环，见 [工具聊天执行 API](../implementation/tools/tool-chat-execution.md#5-http)
-。页面与工具聊天重新生成留
-> S4-06。
-> TOOL 评审修订 V0.2：工具聊天计划区分只重写回答、重新读取最新数据、重新执行操作；来源过期或版本变化需要显式选择，UNKNOWN
-> 写操作禁止通过新键盲重做。Run 结果核对和累计预留按专项 §6.7、§8.8、§10.8 实施，现有纯文本 regenerate 不因此改变。
+## 共享聊天命令
 
-模型绑定、能力固定版本、兼容预算及服务器参数限制可通过
-[聊天配置发现接口](configuration-http-api.md) 获取；提交时仍重新验证授权、配置和预算。
+下表列出 `POST /ai/chat/commands/…`。部署使用 `/arte` 前缀时相应加上该前缀。服务端按登录身份、作用域、会话归属及操作权限核验请求。
 
-`AiChatController` 沿用会话 Controller 的 POST、`@Valid`、方法级认证声明、`Mono<ResultContext<...>>` 和按请求 Locale
-包装的风格。启用条件为 `arte.ai.enabled=true`。
+| 路径                                      | 请求或结果                                                                                             |
+|-------------------------------------------|--------------------------------------------------------------------------------------------------------|
+| `defaults/get`、`defaults/apply`          | 读取或保存会话助手及工具默认项。保存使用预期默认配置版本与操作键。                                     |
+| `confirmation/get`、`confirmation/revoke` | 查询或撤销会话中记住的确认范围。撤销提交确认范围版本。                                                 |
+| `preflight`                               | 传 `scope` 和 `intent`。返回确认凭据、有效选择、执行类别、费用与账户提示、额度、有效期及资料覆盖证据。 |
+| `send`                                    | 传 `scope`、同一 `intent`、`confirmation`、`mode` 及 `Idempotency-Key`。返回耐久操作状态。             |
+| `status`、`recent`                        | 按作用域、会话及原操作键查单次状态，或读取近期操作。单次状态无可读记录时返回 `data:null`。             |
+| `continue`、`withdraw`、`reconcile`       | 按当前权限和原操作键继续或收尾已登记命令。结果以原记录为准。                                           |
+| `result-evidence`                         | 按会话、轮次及类型化候选读取受权结果证据，供提案或采纳使用。                                           |
+
+`intent` 固定会话与默认配置版本、文本、模型与能力引用、模型预算、生成参数、助手与工具选择及历史和资料范围。改动影响确认的参数后重新预检。确认模式为
+`ONCE`、`REMEMBER`、`REUSE`，缺省为 `ONCE`，其余由服务端核对适用条件。
+
+`send` 的成功响应为 HTTP 200，`ResultContext.data` 状态为 `PENDING`、`ACCEPTED` 或 `NOT_ACCEPTED`。`ACCEPTED` 提供
+`executionId`、`turnId`、`acceptedAt` 及执行类别 `INVOCATION` 或 `RUN`。执行与费用状态另行读取。超时或刷新时按原键查询状态并按原意图处理。
+
+字段见 [ChatCommands](../../src/main/java/com/arte/ai/pojo/entry/ChatCommands.java)、[AiChatCommandController](../../src/main/java/com/arte/ai/web/controller/AiChatCommandController.java)
+和[前端客户端](../../../../frontend/src/services/arte-ai/chatCommands.ts)。
 
 ## 请求
+
+本节为 `/ai/chat/turnsForChat` 的纯文本直接受理契约。
 
 ```http
 POST /ai/chat/turnsForChat
@@ -36,8 +41,8 @@ Idempotency-Key: <本次提交操作的唯一键>
 Accept-Language: zh-CN
 ```
 
-应用部署的 context-path 若为 `/arte`，请求地址为 `/arte/ai/chat/turnsForChat`。以下引用对应 `examples/ai-admission.yml`
-的示例定义，须替换为实际授权配置，`conversationId` 使用会话创建接口返回值。
+应用部署的 context-path 若为 `/arte`，请求地址为 `/arte/ai/chat/turnsForChat`
+。模型、能力和预算引用使用 [配置发现](configuration-http-api.md)返回的实际值，会话 ID 使用创建回执。
 
 ```json
 {
@@ -63,16 +68,17 @@ Accept-Language: zh-CN
 ```
 
 - 顶层字段均为必填；生成选项中 `temperature`、`topP` 可不指定，`stopSequences` 使用空数组表示无停止词。
-- `scope`、绑定与预算只是选择参数，不授予权限。MVC 请求线程捕获真实登录身份，申请 `ai:invoke` 和 `ai:conversation`
-  ；授权解析器及现有服务校验当前主体、空间、绑定与预算使用资格。预算账户须事先由管理入口初始化。
+- `scope`、绑定与预算只是选择参数，不授予权限。WebFlux 边界从登录身份建立可信上下文，申请 `ai:invoke`、`ai:conversation` 和
+  `ai:read`
+  ；授权解析器及现有服务校验当前主体、空间、绑定与预算使用资格。预算账户按当前模型使用准备流程建立。
 - `expectedVersion` 从会话创建或详情取得。新请求遇到旧版本或活跃调用返回冲突；重放原提交时须保留原版本、文本及全部生成／容量／超时选择。
 - 服务端分配 USER 消息 ID、ExecutionContext、发布引用及绝对 deadline；仅构造单条 USER 文本，不接收客户端身份、角色、历史内容或模型凭据。
 - `maxInputTokens` 是输入容量上限。输出预留等于 `generationOptions.maxOutputTokens`；二者之和不得超过实际授权绑定的上下文窗口。输入
   UTF-8 字节上限和输出 Token 上限仍由现有 Service 校验。当前 `utf8-estimate-v1` 为保守容量估算，不是计费用量。
 - 输入上限、输出上限分别不能超过绑定窗口，合计超出窗口时明确返回 HTTP 400／`205010`（AI_CONTEXT_CAPACITY_EXCEEDED）；
   合计容量合法但输出超过服务器 `arte.ai.limits.max-output-tokens` 时返回 HTTP 400／`205004`
-  （AI_EXECUTION_LIMIT_EXCEEDED）。 本地 profile 的窗口为 65536、输出上限为 4096，可使用输入 32768／输出
-  512。不能把输入、输出都填成窗口值；这表示需要两倍容量。 拒绝发生在受理前，不创建 Invocation、Turn、快照或派发消息，不调用模型、不预留预算。
+  （AI_EXECUTION_LIMIT_EXCEEDED）。 实际窗口和单项限制以发现结果为准。 拒绝发生在受理前，不创建
+  Invocation、Turn、快照或派发消息，不调用模型、不预留预算。
 - `timeoutSeconds` 是整数秒，范围为 1 秒到服务器配置 `maximumTimeout`，不静默截断。相对超时也写入
   `ExecutionOptions.requestedTimeout`，同键重放不会因重新分配绝对期限而冲突，也不能延长原调用。
 - 尝试次数由服务端 `arte.ai-execution.retry.max-attempts` 固定（默认 3，包含首次），工具步骤和并发固定为
@@ -94,7 +100,8 @@ Accept-Language: zh-CN
 回执只在 Invocation、Turn、会话版本和 DISPATCH Outbox 的受理事务成功后返回。返回 202 不表示模型已完成或预算已结算；Controller
 不调用 Gateway、不主动派发、不等待模型结果。执行需要另外启用生成与执行配置，以及 Worker 自动轮询或显式手动消费。
 
-当前 `AcceptedExecution` 不包含轮次 ID；响应不伪造轮次 ID 或当前会话版本。可通过现有 `queryTurnsOfConversation` 查询轮次的
+直接受理回执提供调用 ID 与受理时间，可能附带 `titleMetadata`。轮次 ID 与当前会话版本通过权威会话及执行查询取得。可通过现有
+`queryTurnsOfConversation` 查询轮次的
 `invocationIds` 与本次调用对应。页面通过 [执行查询接口](invocation-http-api.md) 的 `invocationId`
 查询进度、回答和已持久化事件；状态响应也包含受理关联的轮次 ID。
 
@@ -118,16 +125,9 @@ Accept-Language: zh-CN
 
 ## 验证
 
-`ChatHttpIntegrationTest` 通过真实 MVC 参数绑定、隔离 H2 MySQL
-模式和现有授权／服务／存储组件验证受理事务、相对超时重放、同键内容冲突、并发重复提交、会话版本与活跃调用冲突、跨主体／空间／预算隔离、缺少权限、容量与输出限制及异步身份捕获。测试不访问当前数据库、不调用外部模型。
-
-```sh
-mvn -o -f backend/pom.xml -pl arte-ai -am \
-  -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
-  -Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider \
-  '-Dtest=ChatHttpIntegrationTest,ConversationHttpIntegrationTest' \
-  -Dsurefire.failIfNoSpecifiedTests=false test
-```
+当前受理、回执、预算及并发复验见 [R2DBC MySQL 用例](../../../arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)
+和 [ARTE AI 部署验收](../../../../docs/verification/ARTE%20AI%20部署验收.md)
+。早期验证范围见 [HTTP 阶段验证记录](../history/chat-and-invocation-http-baseline.md)。
 
 ## 重新生成最新一轮
 
@@ -162,25 +162,18 @@ sequence；重新生成受理与成功答案选择会推进会话版本。历史
 
 新调用通过相同 Dispatcher/SSE/取消链路运行，独立预留与结算费用；旧调用待对账金额不会转移或清零。
 页面只在最新轮次显示“重新生成”，可查看各候选回复，标出用于后续聊天的完整答案。
-`RegenerationReconciliationIntegrationTest` 验证独立调用、双实例重放、来源隔离、上下文固定、停止后的原答案保留、费用隔离及超过十轮的序号／分页。
 
-## 会话异常恢复分阶段契约（ER-1～ER-3 已实现）
+## 会话异常恢复
 
-- 只放开专项定义的直接普通文本调用，不能仅以 GENERATION 或 HTTP 500 认定适用；原终态和费用事实保留。
-- `/chat/regenerate` 已允许最新轮次合格 UNKNOWN 为来源，仍沿用原实际输入、模型／能力版本、参数和预算，新调用独立预留；当前表单配置不改变它。
-- “复制问题到输入框”只复制原用户问题到草稿，经显式发送走现有 `/chat/turnsForChat` 新轮次流程，不新增旧消息编辑接口，不自动提交。
-- 按钮提示“发送时使用当前配置”，使用当前历史，可能包含来源问题之后的对话；重新生成仍使用原快照，两者不承诺相同模型输入。
-- 未确认原受理时继续保留原请求原键；确认原提交与主动创建新调用分别处理。复制问题不清除未确认操作，不绕过会话忙或版本冲突。
-- 新问题历史已跳过无完整成功候选的合格失败轮；仍采用的旧完整候选不因新候选失败被丢弃。页面标记实际未采用内容待 ER-4。
-- 后端终态和占用释放、重新生成来源校验、历史加载及前端动作必须一起交付；ER-AC01～ER-AC38 验证前不宣称该目标已实现。
-- 当前占用从新增只读 [getConversationExecutionState](conversation-http-api.md#conversation-execution-state) 获取，不以旧调用
-  blocksConversation=false 推断空闲；提交仍核验会话版本和占用。
-- 恢复信息损坏时按专项 §6.4 处理：已知 ID 恢复读取，原请求原键完整才可确认原提交，信息不足则可保存草稿并隔离离开，不自动新键重发或解除原会话限制。
+- 受理结果未知时保留原请求和原键。已有执行 ID 时按当前权限读取原执行。信息不全时保留草稿，并按恢复规则隔离本地损坏记录。
+- [会话占用读取](conversation-http-api.md#conversation-execution-state)
+  以当前业务版本和类型化活动执行为准。页面在终态及恢复时重读必要历史和占用，受理事务仍校验当前版本及占用。
+- 符合条件的普通文本 UNKNOWN 可以释放本次占用，同时保留原终态及费用待核对事实。最新轮次的重新生成使用原输入快照并产生独立调用。复制问题只写入草稿，用户显式发送才形成新轮次。
+-
+页面标记未纳入模型上下文的结果。合格失败轮和成功候选按权威历史筛选。[会话异常恢复设计](../../../../docs/design/ai/ARTE%20AI%20会话异常恢复.md)
+- ER-4 页面恢复交互已实现。ER-6 的隔离技术验证已执行，五人任务试用仍待完成。[ER-6 验收](../../acceptance/er6/README.md)
 
-ER-1～ER-3 已提供统一派生占用规则、状态字段、会话占用读取、原事务终态释放、合法 UNKNOWN 重新生成来源及失败历史跳过。页面动作仍待
-ER-4，客户端仍须确认当前占用、配置及授权，不能仅用旧调用 false 放行。受理不修复旧停止门闩。验证证据见异常恢复专项 §9.2～§9.4。
-
-## ER-3 历史及重新生成快照（2026-11-08）
+## 历史选择与重新生成快照
 
 后端先取最近最多十个 Turn，再按当前有效候选筛选完整成功的纯文本问答；合格普通文本
 UNKNOWN、已知失败和部分输出整轮跳过，不补更早轮次。活动／不合格未知调用、权威记录缺失、归属错误及成功结果完整性错误明确拒绝。若重新生成失败而旧完整答案仍被选中，继续采用旧完整问答。
@@ -188,11 +181,10 @@ UNKNOWN、已知失败和部分输出整轮跳过，不补更早轮次。活动�
 已受理同键重放先核对原来源、版本及执行选项并检查当前读取权限，返回原
 ID／时间；不读取源快照或再要求模型可执行，因此源快照删除、后续新增消息或模型停用不创建竞争调用。同键改变来源、版本或相对超时仍冲突，新操作的当前授权、模型资格、容量和原子预算预留限制继续生效。
 
-## DeepSeek 无工具聊天的思考参数
+## 思考参数
 
-公共聊天命令的 `preflight` 和 `send` 在 `intent.generation.thinkingEffort` 接收可选的 `off`、`low`、`high` 或 `max`
-。具体可选值取模型发现响应中的 `thinking`，省略或 `off` 表示关闭。开启时必须选择经审核的 DeepSeek
-文本绑定，且助手和工具设置解析后无工具调用。首期要求省略显式 `temperature` 和 `topP`。
+共享命令的 `intent.generation.thinkingEffort`
+采用当前模型发现返回的可选值。开启思考、与工具组合及支持的参数取决于精确绑定和适配器。[思考内容设计](../../../../docs/design/ai/ARTE%20AI%20思考内容.md)
 
-选值随预检票据和执行输入固定。发送时更改选值需要重新预检，重新生成使用原调用中的值。供应商输出 token 总额沿用现有预算预留和计费，不再另加思考
-token。思考内容通过[独立读取与订阅接口](invocation-http-api.md#思考内容读取和订阅)获取。
+选值进入确认与执行材料，变更后重新预检。重新生成沿用来源调用保存的参数。输出额度和计费以实际调用及用量证据为准。思考内容通过 [独立读取与订阅接口](invocation-http-api.md#思考内容读取和订阅)
+获取。

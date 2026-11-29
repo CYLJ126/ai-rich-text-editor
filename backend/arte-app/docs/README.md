@@ -14,13 +14,13 @@
 
 ## 公共平台
 
-- [公共身份适配：第 3 步第 1 批](platform/platform-identity.md)
-- [公共持久化：第 3 步第 2 批](platform/platform-persistence.md)
+- [公共身份与账户确认](platform/platform-identity.md)
+- [公共平台持久化与事务](platform/platform-persistence.md)
 - [公共资源 ACL：第 3 点第 1 批](platform/platform-resource-acl.md)
-- [公共应用服务：第 3 步第 3 批](platform/platform-workspace.md)
-- [公共空间 HTTP：第 3 步第 4 批](platform/platform-workspace-http.md)
+- [公共工作空间服务与宿主装配](platform/platform-workspace.md)
+- [公共空间 HTTP 接口](platform/platform-workspace-http.md)
 - [政策治理与个人租户模板](platform/platform-workspace-policy.md)
-- [工作空间 AI 数据库配置](platform/platform-ai-control.md)
+- [工作空间与平台 AI 数据库控制](platform/platform-ai-control.md)
 
 ## AI 控制与模型接入
 
@@ -53,8 +53,11 @@
 
 ### 工作空间目录
 
+- [公共身份早期适配记录](history/workspace/platform-identity-baseline.md)
+- [公共持久化早期装配与目录测量](history/workspace/platform-persistence-baseline.md)
+- [公共空间应用服务及 HTTP 早期装配](history/workspace/workspace-service-assembly.md)
+- [工作空间 AI 控制面早期导入与验证](history/workspace/workspace-ai-control-baseline.md)
 - [环境配置页面与菜单交付记录](history/workspace/environment-configuration-rollout.md)
-
 - [工作空间目录改造契约与分批交付](history/workspace/workspace-directory-redesign.md)
 - [工作空间目录第一批基线与验收（2026-10-14）](history/workspace/2026-10-14-workspace-directory-baseline.md)
 - [工作空间目录第二批交付（2026-10-14）](history/workspace/2026-10-14-workspace-directory-batch2.md)

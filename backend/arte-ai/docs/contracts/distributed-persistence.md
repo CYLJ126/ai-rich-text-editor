@@ -28,11 +28,13 @@ grant。
 requestDigest，不通过改变定义版本绕开同键防重。字符串键采用 UTF-8 长度前缀 SHA-256，避免拼接歧义及 MySQL
 排序规则造成大小写混淆。requestDigest 仍由可信准入层计算，存储不从客户端自报摘要推断输入正确。
 
-会话受理使用 AdmissionCatalogStore 的独立新表，不读取旧会话表。新 Turn 从 sequence=1 连续递增；已有 Turn 的重新生成仅追加
-Invocation，并比较 Turn.version，保持用户输入、历史路径和已有选中候选。受理增加 Conversation.version；确定终态释放活跃调用门闩，普通
-UNKNOWN 继续占据门闩直至核对收敛。有耐久用户取消标记的 GENERATION／UNKNOWN／INVOCATION_CANCELLED
-只释放会话，结果及预算继续待对账；旧门闩由下一轮受理事务核对后清理。释放按原 activeInvocation 条件更新，旧调用的迟到完成不能解除新调用。
-`findConversation` 和 `findTurn` 提供当前受理快照，不替代完整会话编辑／删除服务。
+会话受理在同一写事务检查会话业务版本和活动执行，固定受理回执、Turn／候选、调用及相应事件和 Outbox。重新生成追加同一 Turn
+的候选，并保持原问题和已选完整答案，直至新完整候选按契约获选。
+
+确定终态按活动引用匹配释放占用。符合直接普通文本恢复条件的 UNKNOWN 可以在完成、取消或失效收尾的原事务释放本调用占用，并保留原
+UNKNOWN 和待核对费用。其他未知执行按其业务规则处理。条件更新只解除原匹配占用，迟到完成、重放、费用核对或子调用终态不能解除新
+Invocation 或父 Run。当前占用与业务版本见 [会话占用接口](../api/conversation-http-api.md#conversation-execution-state)
+，来源资格与恢复规则见 [恢复设计](../../../../docs/design/ai/ARTE%20AI%20会话异常恢复.md)。
 
 `R2dbcToolAdmissionStore` 在持锁前编码并检查 8 MiB 快照上限。写事务使用 owner＋稳定绑定＋幂等键锁定受理请求，复核当前宿主资格、
 工具和绑定治理，提交受理记录及一对一快照。Invocation、capability 防重索引、首事件、 DISPATCH／EVENT Outbox 与工具快照共享同一个
@@ -43,7 +45,8 @@ onError，不降级为空或重新受理。
 owner＋capability.id＋key 防重围栏。重放重新检查当前宿主资格和原固定方案治理，不写第二条快照或 Outbox，也不重置原期限。
 当前宿主权限端口没有默认允许实现。S2-04 已在三个开关和显式宿主受理／执行授权下装配 TOOL 受理与派发，并通过权威 kind 路由； 缺
 TOOL 派发器的生成节点不会将 TOOL 改写为生成失败，工作项保留未 ACK。S2-06 已加入分类领取、耐久许可／队列计数和池摘要门控，
-须按本文开头链接部署增量并显式启用；不支持旧消费者混跑。各批次的历史验证范围以实施记录为准。
+按 [当前初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)准备表结构，分类池和 Worker
+使用匹配的节点配置。各批次的验证范围见实施记录。
 
 ## 2. Worker 与崩溃恢复
 
@@ -88,7 +91,7 @@ fencing、Attempt、Invocation、结果引用、终态事件与 EVENT Outbox，�
 TOOL 活跃 Attempt 及数据库时钟租约；stopExpired 在同一锁下发现已存结果时拒绝丢弃， 避免暂存结果与未知收敛的竞争。过期、已终态或已换
 Attempt 的旧写入不能新增 TOOL 字节。 无结果时按派发事实保持已知中断／UNKNOWN；损坏或不匹配的证据不降级假失败、不 ACK。
 取消回执及耐久停止标记仍复用原事务，TOOL 提交另在该物理事务内重验当前宿主资格；不新增 DDL 或费用事实。 这是本地持久化恢复，外部业务
-UNKNOWN 核对仍未实现，详见 [TOOL 实施记录 §13](../history/tools/tool-implementation.md#13-s2-05查询取消与本地恢复)。
+UNKNOWN 核对仍未实现，详见 [TOOL 实施记录 `13](../history/tools/tool-implementation.md#13-s2-05查询取消与本地恢复)。
 
 ## 3. 预算与费用事实
 

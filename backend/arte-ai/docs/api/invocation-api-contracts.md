@@ -1,44 +1,15 @@
 # AI 调用接口契约
 
-> 2026-10-17 TOOL 设计关联：[AI TOOL 需求及设计](../../../../docs/design/ai/ARTE%20AI%20工具.md)作为本项目新增 TOOL
-> 功能基线。现有
-> ToolGateway.invoke (GatewayCall<ToolInvocation>) 和 BusinessToolAdapter 已有类型化方法，但目录、绑定管理、TOOL
-> 受理／派发和聊天循环尚无完整实现。计划以统一协调链路接入单次工具，使用 ToolResult 保留最终副作用与错误事实；人工等待和多步
-> Run 分别扩展对应状态与契约，不向 Gateway 增加模型继续决策职责。本说明现有接口不因文档更新自动获得新能力。
-> TOOL 评审修订 V0.2：专项 §4.6 列出本地目标、免费派发、子预算、审批状态、Turn 与 Outbox
-> 的契约变更。ToolOutcomeQueryAdapter／核对证据提交是计划端口，不能把当前 invoke 或生成账单核对用作工具结果确认；所有新状态、计划和证据须通过版本化白名单与当前授权。
-> S1-03 已完成本地／远端目标契约及编码兼容：ResolvedBinding.target 为唯一执行位置，本地目标只用于 TOOL；GatewayCall 还要求
-> ToolInvocation 和已有耐久派发身份。原生成路径、费用预留和状态机未放宽；本批不提供 TOOL 受理、免费派发或实际适配器执行。
-> S2-02 实施同步：已实现内部 DefaultToolGateway，复用 S1 固定绑定及 Schema、S2-01 FREE 准备后的调用契约；当前只处理本地免收费只读工具。
-> 通过 ToolExecutionAccess 重新授权后，向 BusinessToolAdapter.invoke (LocalToolCall) 传递固定配置及当前权限；旧执行方法只兼容空配置。
-> 网关 Publisher 只允许一次订阅，不重试、不写执行／预算状态；进入适配器后的异常或无效结果保守为 UNKNOWN。宿主授权与真实领域工具尚未接线，
-> 不代表已有 TOOL HTTP／Worker
-> 闭环。验证及装配边界见 [TOOL 实施记录 §10](../history/tools/tool-implementation.md#10-s2-02本地只读-tool-网关)。
+> 状态：现行 · 适用范围：执行受理、派发、网关、查询及控制端口 · 最后核对：2026-11-29
 
-适用于 `com.arte.ai`。第 1～3
-步的固定配置、字节存储及可靠受理已实现，详见 [受理实现与使用](../history/admission-implementation.md)
-。第 4 步的 ModelGateway、DeepSeek 供应商适配及受控 HTTP／SSE
-交互已实现，详见 [单次模型交互](../history/generation-implementation.md)
-。第 5～6 步的
-Worker、派发与终态协调、预算生命周期、状态／结果／事件重放及完整生成测试已实现，详见 [异步执行与测试入口](../history/execution-implementation.md)
-。会话创建／列表／详情／轮次查询和单条用户文本提交 HTTP API 已接入；消息提交见 [HTTP 接口说明](chat-http-api.md)
-，执行状态／结果及单页事件重放见 [执行查询接口](invocation-http-api.md)，账户汇总见 [预算查询接口](budget-http-api.md)。实时
-watch、耐久控制及远端核对尚未实现。
+`InvocationCoordinator` 受理、派发、控制和核对调用，`ExecutionControl` 读取状态及提交控制，`ExecutionEventService`
+提供结果与耐久重放、响应式观察。对外路径和错误语义见 [执行查询与停止](invocation-http-api.md)。共享聊天命令通过可靠受理产生类型化
+`INVOCATION` 或 `RUN`，并按原操作键提供恢复。[消息提交](chat-http-api.md)
 
-S2-03 的内部 `ToolAdmissionService` 已由 S2-04 接入 TOOL Worker 链路：同库可靠受理 → 原固定快照／当前资格 → FREE
-原子准备 → ToolGateway → 结果字节 → 终态／事件 → Worker ACK。通用协调器按权威 kind 路由，原生成 submit 语义不扩展为 TOOL。
-`arte.ai.enabled`、`arte.ai-tool.enabled`、`arte.ai-execution.enabled` 三开关及显式宿主 `ToolAdmissionAccess`、
-`ToolExecutionAccess` 齐备时才装配；只启用 TOOL 不需要模型网关／费率／预算配置。worker-enabled 仍独立控制自动消费。 公开 TOOL
-提交仍未开放；S2-05 查询／快照／事件复用通用 Invocation HTTP，新增 `/ai/tool/cancelToolInvocation`。 ToolInvocationAccess
-复核当前读取／控制资格，公共平台已有稳定身份／空间／RBAC 适配；缺端口时拒绝工具访问。 新调用的真实受理／资源权限及领域适配仍须由组合模块提供，不能直接绑定客户端
-ExecutionContext。 本批不部署数据库或开启
-TOOL。范围与验证见 [TOOL 实施记录 §13](../history/tools/tool-implementation.md#13-s2-05查询取消与本地恢复)。
+单次工具受理、Run、审批及业务结果核对由各工具应用服务协调。网关执行当前固定绑定下的一次交互。业务执行、费用结算与工具副作用的核对以各自的耐久事实为准。[工具 HTTP](tool-http-api.md) · [工具聊天执行](../implementation/tools/tool-chat-execution.md) · [执行存储与预算](../contracts/distributed-persistence.md)
 
-S2-06 实施同步：分类调度默认关闭。显式部署 `scripts/arte-ai-dispatch-scheduling-migration.sql`，停止旧受理／消费者并排空旧
-DISPATCH 后， 统一启用 `arte.ai-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL 受理要求该门槛，
-Worker 按类别／空间轮转领取，并在数据库仲裁类别、空间和提供者许可；原生成预算／模型限流保持。
-队列准入、原排队期限、取消／终态释放及同构清单门控已接入，OUTCOME_CHECK 仅保留槽位，不冒充已有业务核对。
-详见 [TOOL 实施记录 §14](../history/tools/tool-implementation.md#14-s2-06分类容量与排队)。未执行业务数据库部署、真实多节点或生产性能验收。
+早期 S1／S2 的实现顺序和证据见 [工具实施记录](../history/tools/tool-implementation.md)
+以及 [异步执行阶段记录](../history/execution-implementation.md)。
 
 ## 1. 最小生成链路
 
@@ -85,9 +56,9 @@ flowchart TB
 
     subgraph Access["当前授权下查询、控制与观看"]
         Control["ExecutionControl"] -. "状态查询" .-> Terminal
-        Control -. "耐久控制命令（待实现）" .-> Command["InvocationCoordinator.control"]
+        Control -. "耐久控制命令" .-> Command["InvocationCoordinator.control"]
         Command -. "跨实例通知／运行取消信号" .-> Dispatch
-        Watching["ExecutionEventService"] -. "replay 游标重放<br/>watch 待实现" .-> Events
+        Watching["ExecutionEventService"] -. "replay 游标重放与 watch" .-> Events
         Watching -. "权威状态及结果引用" .-> Terminal
         Watching -. "授权后的结果读取" .-> Results
     end
@@ -129,9 +100,8 @@ flowchart TB
 - GatewayCall 固定请求、绑定、已标记发送的 Attempt 和 runtime；允许刷新授权，不能更换
   owner、扩大原授权范围或延长期限。构造对象不是数据库提交或有效租约的证明。
 - reconcile 只核对 UNKNOWN 的同一次远端操作及费用，有证据才更新，不重发原请求。不支持核对时明确报告无法确认，保留未知结果及待对账预算。
-- control 必须耐久保存命令及幂等事实，再返回回执；跨实例取消不能只依赖本地 cancellation。当前存储尚无控制命令持久化实现，受理协调器明确拒绝
-  control；方法声明不代表该保证已落地。
-- 受理、创建会话需有效幂等键；控制命令使用 commandKey。会话创建防重已落地，历史版本查询仍需后续实现。重复订阅业务命令必须防重；订阅取消不能证明远端未执行。
+- control 必须耐久保存命令及幂等事实，再返回回执；跨实例取消不能只依赖本地 cancellation。已受理的停止由耐久记录、运行信号与后台推进共同处理。
+- 受理、创建会话需有效幂等键；控制命令使用 commandKey。会话创建和写命令分别校验幂等键。轮次查询核对会话业务版本。重复订阅业务命令必须防重；订阅取消不能证明远端未执行。
 
 ## 3. 生成流与供应商边界
 
@@ -150,9 +120,8 @@ subscribe／retry，不把 onComplete 或 GenerationEvent.Finished 当成 Invoca
 结合已提交的发送事实分类，不能默认认为未执行、零费用或允许重试。
 
 ProviderAdapter 的 Q／S 为内部协议／SDK 类型，R 为已登记的平台结果 DTO。纯映射保持无阻塞 I/O；生成流由
-GenerationProviderAdapter 映射。生成装配键为 providerId＋精确 protocol 引用＋kind，注册表拒绝重复键。当前已登记 DeepSeek 与
-`chat-completions-sse@v1`，实际交换前按已解析的固定连接选择路由。装配、能力和 Spring AI
-采用条件见[模型配置设计 §6.4–6.5](../../../../docs/design/ai/ARTE%20AI%20模型配置.md)。 适配器声明能力，应用层分别核验阶段授权并明确拒绝不支持的组合。内部
+GenerationProviderAdapter 映射。生成装配键为 providerId＋精确 protocol 引用＋kind，注册表拒绝重复键。现有 DeepSeek 和 Qwen
+适配器按发布配置、精确协议及能力选择路由。装配、能力和 Spring AI 采用条件见[模型配置设计 `6.4–6.5](../../../../docs/design/ai/ARTE%20AI%20模型配置.md)。 适配器声明能力，应用层分别核验阶段授权并明确拒绝不支持的组合。内部
 `ProviderContinuationRef` 绑定原路由、模型调用及 Attempt。DeepSeek
 的内部续传路径在读取材料、认证解密并核对旧轮次与原助手消息后才领取供应商连接。完整工具提议在子调用标记成功前必须先提交原始续传材料。工具
 Run 在检查点事务中绑定续传引用和稳定工具子执行
@@ -164,7 +133,8 @@ ID，派发前再次核验材料及审批期限。内部捕获信号在输出持
 Attempt 的展示快照。Run 与各子调用各自保有原游标，续传材料只在供应商协议链路内获取。
 
 ConnectionDefinition 首批覆盖 HTTP (S) 配置，使用 SecretRef。结构合法不等于出口安全，发送时仍检查目标、重定向、停用及凭据权限。ResolvedBinding.rate
-缺失表示费率尚未解析，不能据此宣称免费；当前固定受理实现要求绑定能解析已登记费率。受管进程、MCP 会话及协议恢复矩阵后续扩展专用契约。
+缺失表示费率尚未解析。生成受理核对实际发布费率和预算资格。受管 MCP
+工具的连接、会话与恢复条件见 [MCP 工具契约](../implementation/tools/tool-mcp.md)。
 
 ## 4. 查询与字节存储
 
@@ -174,17 +144,12 @@ ConnectionDefinition 首批覆盖 HTTP (S) 配置，使用 SecretRef。结构合
   status 及权威结果，不静默丢弃历史。
 - ExecutionResultStore 使用封闭 InvocationResult；Pending 媒体／远端任务不是已完成结果。先保存字节，再提交终态引用；查询核对
   owner、权威引用、类型白名单、Schema 及摘要。
-- 两个字节存储端口均由 R2DBC 实现。上下文和结果按 `ExecutionRecordCodec` 注册的白名单编码。数据表见完整 DDL
-  及受理增量脚本，部署时显式执行。
+- 两个字节存储端口均由 R2DBC 实现。上下文和结果按 `ExecutionRecordCodec`
+  注册的白名单编码。数据表按 [当前初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)安装。
 - 持久化操作通过 `Mono`／`Flux` 组合，纯映射、注册元数据和句柄访问保持同步。有阻塞调用的外部 SDK 使用有界调度器。
 
-## 5. 后置接口
+## 5. 扩展边界
 
-本次固定默认绑定和最小文本生成链路；其他 Gateway 的声明只固定已有专有类型，不承诺当前启用。
-
-AssistantManager、SkillRegistry、DefinitionRegistry、ReleaseManager、MemoryService、ResourceRetrievalProvider、EvaluationService、WorkflowRuntime、AgentRuntime，以及控制面完整
-CRUD、会话改名／删除／资料修改、动作转追问，保留后续阶段。它们需要专有版本定义、补丁、分页或 Run 契约，不用 Object／任意 Map
-提前填满接口。动作执行入口先固定方法；动作定义、发布解析及运行仍需后续契约。
-
-最小文本生成现已形成 Service 层闭环，并接入会话、消息提交、执行及预算账户查询 HTTP
-API，开启配置并完成账户初始化后可测试。动态路由、独立限流、自动安全重试、实时观看及预算管理 HTTP API 按后续阶段实现；建表本身仍不等于功能启用。
+模型、工具、助手、文章动作和远端任务沿用各自的类型及授权契约。对外开放范围以对应
+Controller、当前装配和已验收入口为准。公共部署的启用与验证见 [运行架构](../../../../docs/architecture/ARTE%20运行架构.md)
+及 [ARTE AI 部署验收](../../../../docs/verification/ARTE%20AI%20部署验收.md)。

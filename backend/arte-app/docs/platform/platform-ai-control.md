@@ -1,118 +1,51 @@
-# 工作空间 AI 数据库配置
+# 工作空间与平台 AI 数据库控制
 
-当前版本仅支持数据库控制面，升级及部署参数清理见 [数据库单一来源](../ai/ai-database-only.md)。下方早期导入记录仅用于说明历史流程。
+> 状态：现行 · 适用范围：数据库模型控制、空间启用、预算及执行授权 · 最后核对：2026-11-29
 
-2026-10-30 第 2 批已增加 `AiResourceEntitlementService`，DATABASE
-模型发现和实际解析共用当前空间精确版本白名单及资格规则，入口支持独立替换；成员撤权或来源失败不会回退固定授权。见 [模型使用资格端口](../../../arte-ai/docs/history/model-entitlements.md)。
-
-2026-10-30 已增加发布目录／预算定义读取端口，现有 DATABASE
-来源通过桥接适配供预算查询、模型发现及报价读取使用；历史结算费率读取独立于当前调用资格。端口、兼容及后续边界见 [AI 控制面读取端口](../../../arte-ai/docs/history/control-read-ports.md)。
+AI 控制配置来自数据库。宿主以 R2DBC
+装配平台目录与空间治理。应用配置提供连接、运行能力、资源和执行上限。完整对象及权限见 [数据库来源](../ai/ai-database-only.md)
+及 [模型配置设计](../../../../docs/design/ai/ARTE%20AI%20模型配置.md)。
 
 ## 平台模型出口策略
 
-DATABASE 模式以应用数据库中的全局白名单为模型出口权威。同一应用库下所有租户、工作空间的个人及租户模型共用这份名单。租户和工作空间政策、模型授权、凭据及预算仍分别校验。旧版
-AI 及 HTTP／MCP 工具使用各自的配置。
+全新部署用 [当前初始化清单](../../../../deploy/mysql/sql/arte-current-schema.sql)创建策略表并登记操作权限。为治理者显式授予
+`aiSecurity:manageEgress` 及「环境配置」「模型配置」菜单。到「环境配置 → 模型配置 → 平台出口策略」维护模型供应商的 origin。
 
-1. 新装或升级时，在 `appDataSource` 对应的 MySQL
-   库执行[建表脚本](../../scripts/arte-ai-model-egress-policy-ddl-mysql.sql)
-   及[权限注册脚本](../../scripts/arte-ai-model-egress-rbac-dml-mysql.sql)，然后启动新版后端。启动时会核验策略表和单例记录可读。
-2. 在「系统管理 → 用户管理」或「角色管理」的「分配权限」中授予 **管理平台模型出口策略**（`aiSecurity:manageEgress`
-   ）。权限脚本只登记操作，持有 `aiConfiguration:manage` 或通用 `admin` 的账号也须显式获得此权限。页面入口还需要「环境配置」和「模型配置」菜单。
-3. 在「环境配置 → 模型配置 → 平台出口策略」保存允许的 origin，每行一项，最多 64 项。按协议、主机、端口匹配，填写
-   `https://api.deepseek.com` 这类地址，省略 `/v1` 等路径。HTTP 仅允许显式登记的 `localhost` 或 `127.0.0.1` 回环地址。
+名单按协议、主机及端口匹配，最多 64 项。填写 origin，例如 `https://api.deepseek.com`。HTTPS origin 省略业务路径，HTTP
+只允许显式登记的受支持回环地址。初始空名单阻止新的模型发送及受该策略约束的连接操作。策略变更后尚未外发的请求照常复核。HTTP
+与 MCP 工具各自使用所属的出口规则。
 
-初始名单为空，版本为 0。DATABASE 模式的模型出口直接读取数据库策略，历史 `arte.ai-generation.allowed-origins`
-不会导入。空名单阻止供应商连接发布、模型连接测试和生成外发。保存后新操作读取当前策略，已排队但尚未发送的请求也受撤销约束。已发往供应商的请求按原执行流程收尾。
+`getConfigurationCapabilities` 返回页签资格。`getEgressPolicy` 和 `updateEgressPolicy` 分别读取和全量保存名单。保存提交
+`expectedVersion`、`origins` 及
+`Idempotency-Key`。[工作空间 AI 配置控制器](../../src/main/java/com/arte/app/web/controller/platform/WorkspaceAiConfigurationController.java)
 
-| POST 路径（部署前缀 `/arte`）                | 用途                                                                                    |
-|----------------------------------------------|-----------------------------------------------------------------------------------------|
-| `/workspace/ai/getConfigurationCapabilities` | 返回当前账号的 `manageEgress`，用于显示页签                                             |
-| `/workspace/ai/getEgressPolicy`              | 凭 `aiSecurity:manageEgress` 读取策略版本和白名单                                       |
-| `/workspace/ai/updateEgressPolicy`           | 凭同一权限全量替换白名单，提交 `expectedVersion`、`origins` 和 `Idempotency-Key` 请求头 |
+## 发布、空间与本人账户
 
-## 早期启用与首次导入记录
+1. 平台人员维护供应商连接、精确版本、审核方案与费率。实际模型维护者创建草稿、验证连接并发布固定模型版本。
+2. 目标空间按资格显式准备 AI 配置，再分别保存开关、启用的实际模型版本与精确费率对应的预算规则。首次采用平台默认配置，后续操作按空间当前规则处理。
+3. 使用者通过模型使用准备接口核对资格与预算条件，并显式准备或维护本人账户。账户按当前主体、执行空间及费率定义隔离。空间预算规则变更保留已预留和已计费用。
+4. 受理、派发及真正外发按当前身份、空间政策、模型版本、凭据用途和预算分别核验。写入以预期版本、原键回执、审计和 Outbox
+   的对应事务约束为准。
 
-本节记录早期首次导入流程。当前版本已移除固定文件配置及其自动回退；新安装使用数据库管理入口创建定义。
+## HTTP 与运行时
 
-1. 确保公共身份、租户／工作空间和AI 执行表已完成原有建表迁移。在 `appDataSource` 所在业务库执行
-   [`arte-platform-ai-control-ddl-mysql.sql`](../../scripts/arte-platform-ai-control-ddl-mysql.sql) 一次，新增四张控制面表。
-   此脚本不应重复执行，不清理历史会话、执行记录或预算账本。
-2. 当前部署删除旧模式选择键，保留 `arte.ai.enabled=true`、
-   `arte.platform.identity.enabled=true`、`arte.platform.persistence.enabled=true`、
-   `arte.platform.workspace.enabled=true`， AI 与公共事务共同使用 `appDataSource`
-   。重新构建配置资源并重启后端；首次导入前保留已有模型、连接、费率、授权和预算配置。
-3. 使用具有 `aiConfiguration:manage` 权限的账号（现有 `admin` 权限也满足）打开“AI 聊天”顶部的 **平台 AI 配置**，点击
-   **导入现有部署配置**。此入口不要求先选中可用公共空间。导入为版本 1，服务启动不会代替管理员执行导入。
-4. 确认“首次准备时启用 AI”、默认模型和默认额度；必要时修改后发布。导入时只将导入者已有稳定主体授权的模型选为公共默认模型；
-   默认额度沿用导入者获准预算，同费率有多个预算时取较小额度。如果导入者没有原模型授权，模板默认关闭，需要管理员明确选模型并启用。
+| 路径组                                                                                    | 职责                                                 |
+|-------------------------------------------------------------------------------------------|------------------------------------------------------|
+| `/workspace/ai/prepareConfiguration`、`getConfiguration`、`updateConfiguration`           | 首次准备、查询及更新目标空间的模型启用配置           |
+| `/workspace/ai/getBudgetRules`、`listBudgetRateOptions`、`updateBudgetRules`              | 空间使用的费率与对应预算规则                         |
+| `/workspace/ai/getCatalog`、`initializeCatalog`、`publishConnection`、`publishModelPlan`  | 查询／初始化平台目录及发布连接、方案等受管配置       |
+| `/ai/model-resource/getModelUsagePreparation`、`getModelUsageChecks`、`prepareModelUsage` | 按实际模型、主体及目标空间读取条件及执行本人使用准备 |
+| `/ai/configuration/discoverChatOptions`                                                   | 返回当前空间可见模型与兼容预算引用                   |
 
-导入完成后，运行时读取数据库中的配置。此阶段文件负责发布标识、线程和传输限制以及 SecretRef 到环境变量的凭据映射。当前模型出口按上节管理。
-供应商密钥值不写入数据库。若清理文件中的资源列表，应保留公共身份稳定绑定所需的字面主体 ID，先替换引用
-`${arte.ai.grants[0].subject-id}` 等资源列表占位符；不要因删列表改变已有主体 ID。
+运行时查询通过 `AiHttpContext.read`
+使用当前受信身份及请求范围。需要控制配置的读取在本次一致性快照中取得当前授权和发布定义。已验证的只读事实在同次订阅中使用，发送和治理写入重新核对当前资格。详见 [配置发现](../../../arte-ai/docs/api/configuration-http-api.md)
+及 [公共持久化](platform-persistence.md)。
 
-## 创建、切换和管理
+## 复验与阶段记录
 
-- 初始化个人默认空间、新建额外空间只写公共平台数据，不读取 AI 模板、不创建 AI 配置或预算。未导入 AI 配置、AI 控制面表不可用或
-  AI 准备失败，不阻断公共空间创建、目录及偏好操作。
-- 公共空间第一次进入AI 聊天或 AI 工具页时，负责人通过 `ensure`
-  按需准备配置，使用该次准备时已发布的默认模板；后续进入不会重置额度。两个入口均在准备成功后挂载业务消费者，空间选择入口保持可用。尚未发布模板时返回
-  `needsImport`，控制面故障则返回错误并允许重试。AI 配置、预算与对应审计／事件在本次同库事务内提交，准备失败整体回滚 AI
-  写入，已创建的公共空间保留。 没有管理权的成员不能为未配置空间自行开通。进入已配置空间时，当前具备 AI 使用权限的成员准备其独立预算账户。
-- 预算按 **租户、空间、稳定主体、费率版本** 隔离，不复制其他空间的余额、预留、费用或会话。当前执行账本是主体拥有的账户，
-  因此空间默认额度应用于各个合格成员的独立账户，并非所有成员共享同一总额池。
-- 设置中的 **空间 AI 配置** 可选用已获批准的模型、启停 AI 和调整预算。负责人可在批准额度内调整；提高额度需要额外的平台配置管理权限。
-  更新保留已预留金额和已计费用，递增配置版本、工作空间版本及权限代次，同事务写审计、事件和幂等回执。
-- 模型调用继续检查公共成员资格、当前政策、稳定身份、固定模型版本及预算归属。禁用空间 AI 拒绝新模型调用；有阅读权限的账号仍能阅读已有会话。
-  通用 403 显示空间功能暂不可用和重新检查入口，不能被解释为模型未配置。
+当前宿主见 [R2DBC AI 配置服务](../../src/main/java/com/arte/app/platform/ai/R2dbcAiConfigurationService.java)
+及 [空间 AI 治理适配](../../src/main/java/com/arte/app/platform/ai/R2dbcWorkspaceAiGovernance.java)
+。隔离复验见 [R2DBC MySQL 用例](../../src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)
+和 [AI 部署验收](../../../../docs/verification/ARTE%20AI%20部署验收.md)。
 
-## 发布模型与默认模板
-
-**平台 AI 配置** 可以发布引用已有审核连接、能力及费率的新模型版本，并修改新空间默认模板。
-所有发布都有预期版本、独立幂等键、当前身份检查和审计；历史资源版本、旧范围授权及预算归属不可覆盖。
-新增连接／供应商协议、能力和费率仍属于受控发布，需要相应运行适配器和出口、凭据配置，本页面不开放任意网络目标或密钥录入。
-
-默认模板发布只影响后续首次准备 AI 的空间，包括已创建但尚未准备的空间；已经有配置的空间保留其模板来源和预算。旧文件范围导入为不可变授权，仍可通过
-“连接已有 AI 工作空间”访问，保留原会话及账本，不自动归并到新公共空间。
-
-## HTTP
-
-以下接口在数据库模式启用，前端路径带应用前缀 `/arte`：
-
-| POST 路径                           | 用途／约束                                                                        |
-|-------------------------------------|-----------------------------------------------------------------------------------|
-| `/workspace/ai/ensure`              | 当前范围资格校验、首次空间配置与主体预算准备                                      |
-| `/workspace/ai/getConfiguration`    | 当前空间设置、允许选择的固定模型引用和版本                                        |
-| `/workspace/ai/updateConfiguration` | 负责人修改；必需 `Idempotency-Key`、`expectedWorkspaceVersion`、`expectedVersion` |
-| `/workspace/ai/getCatalog`          | 平台配置权限读取发布目录                                                          |
-| `/workspace/ai/importConfiguration` | 平台配置权限首次导入；必需 `Idempotency-Key`                                      |
-| `/workspace/ai/publishCatalog`      | 平台配置权限发布不可变修订；必需 `Idempotency-Key`、`expectedVersion`             |
-
-写入结果不明确时，页面保存原请求和原幂等键，允许原操作确认；版本冲突重新读取后再修改，不生成竞争请求。
-
-## 只读授权与写门控
-
-AI 的会话、预算、配置发现、调用状态／结果／事件及对账读取通过 `AiHttpContext.read` 进入一次只读操作。 DATABASE
-来源在独立只读、可重复读事务中按批读取公共资格；配置和预算查询使用不带 `FOR UPDATE` 的 Mapper。 普通会话／调用读取只加载资格和空间
-AI 开通状态，发布目录、模型与预算定义仅在预算／配置读取时加载。
-
-`ExecutionReadAuthorizationResolver.Snapshot` 只保存在本次 Reactor 订阅上下文中，不改变或持久化 `ExecutionContext`。
-Service 权限检查复用已验证的同一主体、scope、权限及 deadline；重新订阅或下一 HTTP 请求重新授权，
-不同执行上下文不可借用该快照。配置发现和预算校验使用同一份已授权配置，不递归回查来源。
-
-提交、控制、预算初始化和人工核对使用 `AdmissionAuthorization.requireWrite`，始终重新检查当前资格； 展示快照不能授权写操作。Worker
-在派发边界同样重查。SSE 的初次预读共享本次只读快照， 响应体后续事件／文字订阅仍独立重新授权，周期撤权检查不复用建连时的快照。
-
-集成测试计数的示例：配置发现 18 条、预算查询 19 条、会话详情 16 条 prepared SQL， 每次只有一次只读授权快照且没有
-`FOR UPDATE`；普通会话不读取发布目录或预算定义。 这包括身份端口的 prepared JDBC 查询，不包括驱动事务控制协议或提交；这些是测试数据库的查询次数，
-不是浏览器接口耗时，实际延迟须重新构建并重启后端后验证。
-
-## 验证范围
-
-集成测试使用隔离数据库和模拟网关，验证真实公共身份、MyBatis 存储、配置发现、独立预算与会话隔离、版本／幂等重放、模板仅影响尚未准备
-AI 的空间、 成员撤权、普通负责人额度限制、HTTP 平台权限以及审计失败的完整回滚。前端验证首次准备门闩、配置操作恢复和授权提示。
-空间独立创建回归另外覆盖 DATABASE 模式下缺少全部四张 AI 控制面表时的并发默认空间初始化、创建重放、目录、改名及偏好；这些公共操作不执行
-AI SQL。AI 准备失败后空间仍可读取，AI 审计失败回滚配置与预算，既有账户的预留和已计费用保持不变。 2026-10-30 本次定向回归：JDK
-21、Mockito 显式 Java Agent 下，core 空间规则 159 项、app 平台／AI 控制面／工具接线 78 项，共 237 项通过；H2
-隔离库及模拟网关，无真实供应商调用。前端空间服务／会话、AI 准备与设置、AI 聊天空间接线、工具入口及工作区共 70 项通过。额外检查的
-`ChatWorkspaceLayout.test.tsx` 有 3 项既有尺寸断言失败（测试预期侧栏最小宽度 300，当前实现为
-350），本次未修改布局实现或测试，不据此宣称前端全量通过。 本次没有执行业务库迁移、重启正在运行的服务或调用真实供应商。
+早期固定配置导入、SQL 次数和旧测试结果见 [空间 AI 控制面阶段记录](../history/workspace/workspace-ai-control-baseline.md)。
