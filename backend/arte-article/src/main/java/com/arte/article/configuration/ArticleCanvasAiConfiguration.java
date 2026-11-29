@@ -38,9 +38,8 @@ class ArticleCanvasAiConfiguration {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final boolean newCalls;
 
-    ArticleCanvasAiConfiguration(@Value("${arte.article.canvas.enabled:false}") boolean canvases,
-                                 @Value("${arte.article.canvas.ai.enabled:false}") boolean ai) {
-        newCalls = canvases && ai;
+    ArticleCanvasAiConfiguration(@Value("${arte.article.canvas.enabled:false}") boolean canvases) {
+        newCalls = canvases;
     }
 
     @Bean
@@ -148,9 +147,8 @@ class ArticleCanvasAiConfiguration {
     ArticleCanvasAiService articleCanvasAiService(ArticleAiContextAdapter texts, ArticleAiExecutionContext contexts,
                                                   PreparedActionService actions, ExecutionControl control, PlatformIdGenerator ids, AiProperties properties,
                                                   ArticleCanvasAiService.ReactiveHistory history,
-                                                  @Value("${arte.article.canvas.ai.enabled:false}") boolean enabled,
                                                   @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled) {
-        return new ArticleCanvasAiService(history, texts, contexts, actions, control, properties, Clock.systemUTC(), ids, enabled, canvasEnabled);
+        return new ArticleCanvasAiService(history, texts, contexts, actions, control, properties, Clock.systemUTC(), ids, true, canvasEnabled);
     }
 
     @Bean

@@ -168,7 +168,7 @@ class ArticleAiConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.article.automation.enabled", "arte.ai.automation.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = "arte.ai.automation.enabled", havingValue = "true")
     ArticleAutomationController articleAutomationController(WorkflowRuntime workflow, ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
                                                             ArticleAiExecutionContext contexts, ArticleActorResolver actors,
                                                             @Qualifier("aiPersistenceScheduler") Scheduler scheduler,

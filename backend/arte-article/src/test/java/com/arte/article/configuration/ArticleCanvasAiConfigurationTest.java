@@ -14,7 +14,7 @@ import static org.mockito.Mockito.mock;
 class ArticleCanvasAiConfigurationTest {
     @Test
     void allFourPublishedSchemasAreAcceptedByThePlatformRegistry() {
-        ArticleCanvasAiConfiguration configuration = new ArticleCanvasAiConfiguration(true, true);
+        ArticleCanvasAiConfiguration configuration = new ArticleCanvasAiConfiguration(true);
         assertDoesNotThrow(() -> new DefaultPreparedActionService(List.of(configuration.articleCanvasDrawioGenerate().action(),
                 configuration.articleCanvasMindmapGenerate().action(), configuration.articleCanvasDrawioPatch().action(),
                 configuration.articleCanvasMindmapPatch().action()), null, null, mock(AdmissionAuthorization.class), null, null,

@@ -1756,7 +1756,7 @@ class R2dbcMySqlIT {
             org.mockito.Mockito.when(embedding.tokenCount(org.mockito.ArgumentMatchers.anyString())).thenReturn(32);
             org.mockito.Mockito.when(embedding.embed(org.mockito.ArgumentMatchers.anyString())).thenReturn(new float[]{1, 0});
             var passages = articleIndexFixture(ArticleSemanticIndex.class);
-            var projection = new com.arte.article.application.ArticleSemanticProjection(embedding, passages, null, null, null, null, clock);
+            var projection = new com.arte.article.application.ArticleSemanticProjection(embedding, passages, clock, org.mockito.Mockito.mock(com.arte.article.application.ArticleSemanticProjection.ReactiveState.class));
             ArticleSemanticIndex.Model model = ReflectionTestUtils.invokeMethod(projection, "model");
             var search = new com.arte.article.application.ArticleSemanticSearchService(projection, passages, null, null, null, null, null, titleIndex, null);
             var semanticBeans = new StaticListableBeanFactory(Map.of("semantic", search));
@@ -1905,7 +1905,7 @@ class R2dbcMySqlIT {
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var articles = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class),
-                new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock, true, true, true, false, false, false, false,
+                new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock, true, true, true, true, false, false, false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
         var scope = new Scope(RUN + "-projection-tenant", RUN + "-projection-space");
         var pollTime = Instant.parse("2000-01-01T00:00:01Z");
@@ -2185,8 +2185,10 @@ class R2dbcMySqlIT {
         org.mockito.Mockito.when(embedding.tokenCount(org.mockito.ArgumentMatchers.anyString())).thenReturn(32);
         org.mockito.Mockito.when(embedding.embed(org.mockito.ArgumentMatchers.anyString())).thenReturn(new float[]{1, 0});
         var clock = Clock.offset(Clock.systemUTC(), Duration.between(Instant.now(), pollTime.plusSeconds(20)));
-        var projection = new com.arte.article.application.ArticleSemanticProjection(embedding, index, null, null, null, null, clock, state);
+        var projection = new com.arte.article.application.ArticleSemanticProjection(embedding, index, clock, state);
         var target = new ArticleWriting.Target(scope, article);
+        db.sql("UPDATE arte_article_semantic_work SET run_at = :time WHERE article_id = :id")
+                .bind("time", pollTime).bind("id", article).then().block(DEADLINE);
         org.mockito.Mockito.doAnswer(call -> {
             assertFalse(call.<List<ArticleSemanticIndex.Vector>>getArgument(1).isEmpty());
             assertEquals("RUNNING", db.sql("""
@@ -5758,13 +5760,13 @@ class R2dbcMySqlIT {
                 deadline, null, null, RUN, null);
         var output = new Automation.Output(RUN + "-automation-invocation", RUN + "-automation-result", "2".repeat(64), "自动化私有草稿内容", List.of(source));
         assertEquals(ArticleErrorCode.SOURCE_CHANGED, assertThrows(ArticleFailure.class, () -> drafts.saveReactive(actor, auth, target, 1,
-                run, output, "3".repeat(64), execution, Schedulers.immediate()).block(DEADLINE)).code());
+                run, output, "3".repeat(64), execution).block(DEADLINE)).code());
         var another = new ResourceVersionRef(source.resourceType(), source.resourceId(), "2", null, null, source.contentDigest());
         var invalid = new Automation.Output(output.invocationId(), output.resultId(), output.digest(), output.text(), List.of(another));
         assertEquals(ArticleErrorCode.PROPAGATION_DENIED, assertThrows(ArticleFailure.class, () -> drafts.saveReactive(actor, auth, target, 1,
-                run, invalid, invalid.digest(), execution, Schedulers.immediate()).block(DEADLINE)).code());
+                run, invalid, invalid.digest(), execution).block(DEADLINE)).code());
 
-        var write = drafts.saveReactive(actor, auth, target, 1, run, output, output.digest(), execution, Schedulers.immediate());
+        var write = drafts.saveReactive(actor, auth, target, 1, run, output, output.digest(), execution);
         var rollback = new IllegalStateException("rollback automation draft");
         assertSame(rollback, assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                 write.then(Mono.error(rollback))).block(FIXTURE_DEADLINE)));
@@ -16213,8 +16215,7 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var tags = new com.arte.app.platform.tag.R2dbcResourceTagQueries(db, transactions, identities, json, Clock.systemUTC());
         var environment = new org.springframework.mock.env.MockEnvironment().withProperty("arte.article.writing.enabled", "true")
-
-                .withProperty("arte.article.organization.enabled", "true").withProperty("arte.article.search.enabled", "true");
+                .withProperty("arte.article.search.elasticsearch.enabled", "true");
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
         PlatformIdGenerator ids = () -> UUID.randomUUID().toString();
@@ -17731,15 +17732,13 @@ class R2dbcMySqlIT {
     }
 
     @Test
-    void workspaceClosurePreviewReadsRetentionAndFailsClosedWhenArticleAuthorityIsMissing() {
+    void workspaceClosurePreviewReadsRetentionWithArticleWritingEnabled() {
         var clock = Clock.systemUTC();
         var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var environment = closureArticleEnvironment();
         var retention = new R2dbcWorkspaceRetentionChecks(db, json, environment, List.of());
         var service = workspaceClosureService(identity, json, clock, retention);
-        var missing = new R2dbcWorkspaceRetentionChecks(db, json, closureArticleEnvironment().withProperty("arte.article.search.enabled", "false"), List.of());
-        var withoutArticle = workspaceClosureService(identity, json, clock, missing);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-closure-preview-tenant", RUN + "-closure-preview-space");
@@ -17762,8 +17761,6 @@ class R2dbcMySqlIT {
             assertEquals(0L, preview.retainedResources().get("article:articles"), () -> preview.blockers().toString());
             assertEquals(1L, preview.retainedResources().get("ai:accounts"), () -> preview.blockers().toString());
             assertTrue(preview.blockers().contains(new ClosureBlocker("ai", "retention", "BUDGET_HELD", true)));
-            assertTrue(withoutArticle.preview(auth, scope).block(DEADLINE).blockers()
-                    .contains(new ClosureBlocker("article", "retention", "PARTICIPANT_UNAVAILABLE", false)));
             assertEquals(PlatformErrorCodeEnum.NOT_FOUND, assertThrows(PlatformException.class,
                     () -> service.preview(authenticationFor(TARGET), scope).block(DEADLINE)).getCode());
             scopeSql(scope, "UPDATE arte_platform_workspace SET state = 2 WHERE tenant_id = :tenant AND id = :workspace").then().block(DEADLINE);
@@ -17776,9 +17773,7 @@ class R2dbcMySqlIT {
     }
 
     private static MockEnvironment closureArticleEnvironment() {
-        return new MockEnvironment().withProperty("arte.article.writing.enabled", "true")
-                .withProperty("arte.article.organization.enabled", "true").withProperty("arte.article.collaboration.enabled", "true")
-                .withProperty("arte.article.search.enabled", "true");
+        return new MockEnvironment().withProperty("arte.article.writing.enabled", "true");
     }
 
     @Test

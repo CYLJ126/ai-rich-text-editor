@@ -7,9 +7,7 @@
 2. 同时设置 `arte.article.writing.enabled=true` 和 `arte.ai.enabled=true`，应用会装配固定文章资料适配。需要自动派发时，部署
    AI 执行 Worker。
 3. 文章上下文按执行空间检查 `article:read`、`article:egress`
-   、租户和空间的外发政策。新文章给创建者登记独立外发授权，外发仍取决于当前政策。对于已有文章，治理人员可在暂停该空间业务写入后，按空间选择是否运行 [已有文章外发授权升级](scripts/arte-article-ac5-existing-egress-grants-mysql.sql)
-   。在同一 MySQL 会话设置 `@ac5_tenant_id` 和 `@ac5_workspace_id`。脚本沿用现有创建者成员代次，跳过已有或曾撤销的授权，增加
-   ACL 版本并记录审计。
+   、租户和空间的外发政策。新文章给创建者登记独立外发授权，外发仍取决于当前政策。
 
 ## 应用契约
 

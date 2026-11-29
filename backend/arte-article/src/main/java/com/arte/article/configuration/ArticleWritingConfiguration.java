@@ -26,23 +26,14 @@ import org.springframework.core.env.Environment;
 class ArticleWritingConfiguration {
 
     @Bean
-    ArticleDocumentCodec articleDocumentCodec(ArticleContentLimits limits, Environment environment) {
-        return new ArticleDocumentCodec(limits, attachmentsEnabled(environment));
+    ArticleDocumentCodec articleDocumentCodec(ArticleContentLimits limits) {
+        return new ArticleDocumentCodec(limits, true);
     }
 
     @Bean
     ArticleCanvasController articleCanvasController(ArticleRevisionCommands revisions, ArticleWritingQueries queries, Environment environment) {
         boolean canvas = environment.getProperty("arte.article.canvas.enabled", Boolean.class, false);
-        boolean handwriting = canvas && environment.getProperty("arte.article.canvas.handwriting.enabled", Boolean.class, false);
-        if (handwriting && !attachmentsEnabled(environment)) {
-            throw new IllegalStateException("手绘白板需要 AC3 附件链，请安装 AC3 表并启用 arte.article.collaboration.enabled");
-        }
-        return new ArticleCanvasController(revisions, queries, canvas, handwriting);
-    }
-
-    private static boolean attachmentsEnabled(Environment environment) {
-        return environment.getProperty("arte.article.organization.enabled", Boolean.class, false)
-                && environment.getProperty("arte.article.collaboration.enabled", Boolean.class, false);
+        return new ArticleCanvasController(revisions, queries, canvas, canvas);
     }
 
     @Bean

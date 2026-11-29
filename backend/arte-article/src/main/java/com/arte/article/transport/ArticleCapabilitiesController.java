@@ -1,14 +1,16 @@
 package com.arte.article.transport;
 
 import com.arte.ai.api.orchestrator.AgentRuntime;
-import com.arte.article.application.*;
+import com.arte.article.application.ArticleAiService;
+import com.arte.article.application.ArticleCanvasAiService;
+import com.arte.article.application.ArticleProjectionService;
+import com.arte.article.application.ArticleSemanticSearchService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.core.pojo.ResultContext;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
-
 import reactor.core.publisher.Mono;
 
 import java.util.Map;
@@ -37,6 +39,7 @@ public class ArticleCapabilitiesController {
     private final ObjectProvider<ArticleOrganizationController> organization;
     private final ObjectProvider<ArticleCollaborationController> collaboration;
     private final ObjectProvider<ArticleProjectionService> projection;
+    private final ObjectProvider<ArticleSemanticSearchService> semanticSearch;
     private final ObjectProvider<ArticleAiService> ai;
     private final ObjectProvider<ArticleAiController> aiController;
     private final ObjectProvider<ArticleGovernanceController> governance;
@@ -48,7 +51,8 @@ public class ArticleCapabilitiesController {
     public ArticleCapabilitiesController(ObjectProvider<ArticleWritingController> writing,
                                          ObjectProvider<ArticleOrganizationController> organization,
                                          ObjectProvider<ArticleCollaborationController> collaboration,
-                                         ObjectProvider<ArticleProjectionService> projection, ObjectProvider<ArticleAiService> ai,
+                                         ObjectProvider<ArticleProjectionService> projection,
+                                         ObjectProvider<ArticleSemanticSearchService> semanticSearch, ObjectProvider<ArticleAiService> ai,
                                          ObjectProvider<ArticleGovernanceController> governance,
                                          ObjectProvider<ArticleAutomationController> automation, ObjectProvider<AgentRuntime> agents,
                                          ObjectProvider<ArticleAiController> aiController,
@@ -57,6 +61,7 @@ public class ArticleCapabilitiesController {
         this.organization = organization;
         this.collaboration = collaboration;
         this.projection = projection;
+        this.semanticSearch = semanticSearch;
         this.ai = ai;
         this.aiController = aiController;
         this.governance = governance;
@@ -80,6 +85,7 @@ public class ArticleCapabilitiesController {
         boolean organized = organizationController != null;
         boolean collaborative = collaboration.getIfAvailable() != null;
         ArticleProjectionService search = projection.getIfAvailable();
+        ArticleSemanticSearchService semantic = semanticSearch.getIfAvailable();
         boolean aiWriting = ai.getIfAvailable() != null;
         var aiSurface = aiController.getIfAvailable();
         boolean governed = governance.getIfAvailable() != null;
@@ -88,7 +94,7 @@ public class ArticleCapabilitiesController {
         return ResultContext.success(new Capabilities(ArticleContracts.SCHEMA_VERSION, governed ? "AC9" : aiWriting ? "AC6" : search != null ? "AC4" : collaborative ? "AC3" : organized ? "AC2" : writing ? "AC1" : "AC0", Map.ofEntries(
                 Map.entry("foundation", true), Map.entry("writing", writing), Map.entry("organization", organized),
                 Map.entry("keywordSearch", search != null), Map.entry("esProjection", search != null && search.available()),
-                Map.entry("semanticSearch", search != null && search.semanticAvailable()), Map.entry("aiWriting", aiWriting),
+                Map.entry("semanticSearch", search != null && semantic != null && semantic.semanticAvailable()), Map.entry("aiWriting", aiWriting),
                 Map.entry("aiSharedChat", aiSurface != null && aiSurface.sharedChatAvailable()),
                 Map.entry("publication", collaborative), Map.entry("publicTags", organized && organizationController.publicTagsEnabled()),
                 Map.entry("collaboration", collaborative), Map.entry("attachments", collaborative), Map.entry("governance", governed),

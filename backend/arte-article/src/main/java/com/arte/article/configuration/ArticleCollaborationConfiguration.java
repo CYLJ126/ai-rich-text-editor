@@ -1,13 +1,12 @@
 package com.arte.article.configuration;
 
 import com.arte.article.infrastructure.ArticleRemoteImages;
-import com.arte.article.spi.ArticleWritingQueries;
-import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.article.spi.ArticlePublicDeliveryQueries;
+import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.article.spi.ArticleRevisionCommands;
+import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.article.transport.ArticleCollaborationController;
 import com.arte.article.transport.ArticlePublicController;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -19,7 +18,6 @@ import org.springframework.context.annotation.Import;
  * @since 2026/11/12 12:50 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.article.collaboration", name = "enabled", havingValue = "true")
 @Import(ArticleSearchConfiguration.class)
 class ArticleCollaborationConfiguration {
 

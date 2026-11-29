@@ -60,7 +60,7 @@ create table if not exists arte_article_section_summary
     engine = InnoDB row_format = dynamic default charset = utf8mb4 collate = utf8mb4_bin
     comment '关联固定正式修订与章节节点的摘要';
 
--- AC12 公共聊天提案。已有库使用 arte-article-ac12-chat-proposal-migration.sql。
+-- AC12 公共聊天提案。
 create table if not exists arte_article_chat_proposal
 (
     id

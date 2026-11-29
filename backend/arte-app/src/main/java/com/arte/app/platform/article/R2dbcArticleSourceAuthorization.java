@@ -29,8 +29,8 @@ import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
@@ -71,10 +71,18 @@ public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAd
     private final ObjectProvider<ArticleCanvasAiService.ReactiveHistory> canvasHistory;
     private final Clock clock;
 
+    @Autowired
     public R2dbcArticleSourceAuthorization(DatabaseClient database, PublicTransactionRunner transactions,
                                           R2dbcRbacIdentityService identities, PlatformJson json,
                                           @Qualifier("platformWorkspaceClock") Clock clock,
-                                          @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
+                                           ObjectProvider<ArticleCanvasAiService.ReactiveHistory> canvasHistory) {
+        this(database, transactions, identities, json, clock, true, canvasHistory);
+    }
+
+    public R2dbcArticleSourceAuthorization(DatabaseClient database, PublicTransactionRunner transactions,
+                                           R2dbcRbacIdentityService identities, PlatformJson json,
+                                           Clock clock,
+                                           boolean organizationEnabled,
                                           ObjectProvider<ArticleCanvasAiService.ReactiveHistory> canvasHistory) {
         this.database = database;
         this.transactions = transactions;

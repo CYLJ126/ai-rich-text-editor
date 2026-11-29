@@ -54,8 +54,7 @@ public final class R2dbcWorkspaceRetentionChecks {
         this.json = json;
         this.articleRequired = environment.getProperty("arte.article.writing.enabled", Boolean.class, false);
         var configured = new HashSet<String>();
-        if (articleRequired && List.of("organization", "collaboration", "search").stream()
-                .allMatch(feature -> environment.getProperty("arte.article." + feature + ".enabled", Boolean.class, false))) {
+        if (articleRequired) {
             configured.add("article");
         }
         for (var inspector : installed) {

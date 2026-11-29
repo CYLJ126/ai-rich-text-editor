@@ -3,7 +3,6 @@ package com.arte.article.transport;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleKnowledgeService;
 import com.arte.article.contract.ArticleEditPlan;
-import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleOrganization.CollectionView;
 import com.arte.article.spi.ArticleRevisionCommands;
 import com.arte.article.spi.ArticleWritingQueries;
@@ -15,7 +14,6 @@ import com.arte.core.pojo.reference.ResourceVersionRef;
 import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.ai.mcp.annotation.context.McpAsyncRequestContext;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -26,7 +24,6 @@ import reactor.core.publisher.Mono;
 
 import java.util.List;
 
-import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
 
 /**
  * 受权的新文章 MCP 查询和编辑预检。
@@ -41,18 +38,12 @@ public class ArticleKnowledgeMcpTools {
     private final ArticleWritingQueries queries;
     private final ArticleAiContextAdapter.ReactiveSources sources;
     private final ArticleRevisionCommands revisions;
-    private final boolean searchEnabled;
-    private final boolean organizationEnabled;
 
     public ArticleKnowledgeMcpTools(ArticleWritingQueries queries, ArticleAiContextAdapter.ReactiveSources sources,
-                                    ArticleRevisionCommands revisions,
-                                    @Value("${arte.article.search.enabled:false}") boolean searchEnabled,
-                                    @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled) {
+                                    ArticleRevisionCommands revisions) {
         this.queries = queries;
         this.sources = sources;
         this.revisions = revisions;
-        this.searchEnabled = searchEnabled;
-        this.organizationEnabled = organizationEnabled;
     }
 
     @McpTool(name = "article.v1.search", description = "在指定工作空间内搜索有权读取的文章")
@@ -64,7 +55,6 @@ public class ArticleKnowledgeMcpTools {
         return Mono.defer(() -> {
             var auth = authentication(context);
             if (limit < 1 || limit > 20) throw new IllegalArgumentException("Search limit must be 1..20");
-            if (!searchEnabled) throw new ArticleFailure(CAPABILITY_NOT_READY);
             return queries.knowledgeSearch(auth, scope, keyword, cursor, limit);
         });
     }
@@ -90,7 +80,6 @@ public class ArticleKnowledgeMcpTools {
         return Mono.defer(() -> {
             var auth = authentication(context);
             if (size < 1 || size > 20) throw new IllegalArgumentException("Collection page size must be 1..20");
-            if (!organizationEnabled) throw new ArticleFailure(CAPABILITY_NOT_READY);
             return queries.collections(auth, scope, new PageQuery(page, size), false);
         });
     }

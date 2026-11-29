@@ -11,7 +11,6 @@ import com.arte.ai.pojo.budget.Money;
 import com.arte.article.application.ArticleAiExecutionContext;
 import com.arte.article.application.ArticleAiExecutionContext.Operation;
 import com.arte.article.application.ArticleAutomationDrafts;
-import com.arte.article.application.ArticleWritingService;
 import com.arte.article.contract.ArticleAi.Reference;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.DraftReceipt;
@@ -61,7 +60,6 @@ public class ArticleAutomationController {
     private final WorkflowRuntime workflow;
     private final ObjectProvider<AgentRuntime> agents;
     private final SkillRegistry skills;
-    private final ArticleWritingService writing;
     private final ArticleWritingQueries queries;
     private final ArticleAiExecutionContext contexts;
     private final ArticleActorResolver actors;
@@ -73,24 +71,10 @@ public class ArticleAutomationController {
                                        ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
                                        ArticleAiExecutionContext contexts, ArticleActorResolver actors, Scheduler scheduler,
                                        ArticleAutomationDrafts drafts, String releaseRef) {
-        this(workflow, agents, skills, null, contexts, actors, scheduler, drafts, releaseRef,
-                java.util.Objects.requireNonNull(queries));
-    }
-
-    public ArticleAutomationController(WorkflowRuntime workflow, ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
-                                       ArticleWritingService writing, ArticleAiExecutionContext contexts, ArticleActorResolver actors,
-                                       Scheduler scheduler, ArticleAutomationDrafts drafts, String releaseRef) {
-        this(workflow, agents, skills, writing, contexts, actors, scheduler, drafts, releaseRef, null);
-    }
-
-    private ArticleAutomationController(WorkflowRuntime workflow, ObjectProvider<AgentRuntime> agents, SkillRegistry skills,
-                                       ArticleWritingService writing, ArticleAiExecutionContext contexts, ArticleActorResolver actors,
-                                       Scheduler scheduler, ArticleAutomationDrafts drafts, String releaseRef, ArticleWritingQueries queries) {
         this.workflow = workflow;
         this.agents = agents;
         this.skills = skills;
-        this.writing = writing;
-        this.queries = queries;
+        this.queries = java.util.Objects.requireNonNull(queries);
         this.contexts = contexts;
         this.actors = actors;
         this.scheduler = scheduler;
@@ -209,7 +193,7 @@ public class ArticleAutomationController {
                                 return Mono.error(new ArticleFailure(PROPAGATION_DENIED));
                             }
                             return workflow.output(run.id(), input.step(), context).flatMap(output ->
-                                    drafts.saveReactive(actor, auth, input.target(), input.baseVersion(), run, output, input.digest(), context, scheduler));
+                                    drafts.saveReactive(actor, auth, input.target(), input.baseVersion(), run, output, input.digest(), context));
                         })));
     }
 
@@ -220,8 +204,7 @@ public class ArticleAutomationController {
     }
 
     private Mono<ResourceVersionRef> fixed(Authentication auth, TrustedActor actor, Target target, long revision) {
-        var stored = queries == null ? Mono.fromSupplier(() -> writing.revision(actor, target, revision)).subscribeOn(scheduler)
-                : queries.revision(auth, target, revision);
+        var stored = queries.revision(auth, target, revision);
         return stored.publishOn(scheduler).map(value -> new ResourceVersionRef(ARTICLE.value(), target.articleId(), Long.toString(revision),
                 null, null, ContentDigests.sha256(value.document().canonicalJson())));
     }
@@ -233,7 +216,7 @@ public class ArticleAutomationController {
 
     private <T> Mono<ResultContext<T>> authorized(Authentication auth, TrustedActor actor, Target target, boolean write, int timeout,
                                                   String key, Function<ExecutionContext, Mono<T>> work) {
-        var visible = queries == null ? Mono.fromSupplier(() -> writing.get(actor, target)).subscribeOn(scheduler) : queries.get(auth, target);
+        var visible = queries.get(auth, target);
         return visible
                 .flatMap(view -> contexts.prepare(auth, target, write ? Operation.AUTOMATION : Operation.ACTION_RECEIPT,
                         Duration.ofSeconds(timeout), null, releaseRef, key == null ? UUID.randomUUID().toString() : key, context -> {

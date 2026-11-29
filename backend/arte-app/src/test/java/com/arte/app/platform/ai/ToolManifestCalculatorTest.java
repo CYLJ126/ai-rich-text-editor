@@ -127,7 +127,7 @@ class ToolManifestCalculatorTest {
         if (mcp.enabled()) {
             beans.registerSingleton("mcpHealth", mcpConfiguration.mcpHealthTool(mcp, mcpRuntime));
         }
-        if (List.of("arte.article.local-edit-tool.enabled", "arte.article.writing.enabled", "arte.ai.enabled").stream()
+        if (List.of("arte.article.writing.enabled", "arte.ai.enabled").stream()
                 .allMatch(key -> environment.getProperty(key, Boolean.class, false))) {
             beans.registerSingleton("articleEdit", new LocalArticleEditTool(null, clock));
         }

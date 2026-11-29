@@ -17,7 +17,6 @@ import com.arte.article.application.ArticleSemanticSearchService.IndexedRevision
 import com.arte.article.application.ArticleSemanticSearchService.VerifiedIndex;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
 import com.arte.article.application.ArticleSharingService.RuleStatus;
-import com.arte.article.configuration.ArticleTagConfiguration;
 import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCollaboration.*;
 import com.arte.article.contract.ArticleContracts;
@@ -140,9 +139,8 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                                        R2dbcCommandReceiptStore receipts, R2dbcArticleRevisionCommands articles, PlatformJson json,
                                        @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled, Environment environment,
                                        ObjectProvider<ArticleSearchIndex> searchIndexes, ObjectProvider<ArticleSemanticSearchService> semanticSearch) {
-        this(database, transactions, identities, receipts, articles, json, canvasEnabled, ArticleTagConfiguration.enabled(environment),
-                environment.getProperty("arte.article.search.enabled", Boolean.class, false)
-                        ? environment.getProperty("arte.article.search.cursor-key") : null, searchIndexes, semanticSearch);
+        this(database, transactions, identities, receipts, articles, json, canvasEnabled, true,
+                environment.getProperty("arte.article.search.cursor-key"), searchIndexes, semanticSearch);
     }
 
     public R2dbcArticleWritingQueries(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
@@ -390,7 +388,12 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         return transactions.required(() -> identities.requireCurrentActor(authentication)).flatMap(current -> {
             var principal = current.actor().principal();
             var semantic = semanticSearch == null ? null : semanticSearch.getIfAvailable();
-            if (semantic != null) return semantic.queryIndexed(principal.subjectId(), query, new CurrentIndexFacts(principal, query));
+            if (semantic != null) {
+                return semantic.queryIndexed(principal.subjectId(), query, new CurrentIndexFacts(principal, query))
+                        .onErrorResume(ArticleFailure.class, failure -> failure.code() == INDEX_NOT_READY
+                                && query.mode() == Mode.INDEXED && query.cursor() == null
+                                ? snapshot(principal, () -> searchSql(principal, query)) : Mono.error(failure));
+            }
             if (query.mode() != Mode.INDEXED) return Mono.error(new ArticleFailure(INDEX_NOT_READY));
             var index = searchIndexes == null ? null : searchIndexes.getIfAvailable();
             if (index == null || query.titleOnly()) return snapshot(principal, () -> searchSql(principal, query));

@@ -3,17 +3,12 @@ package com.arte.article.application;
 import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.application.TiptapJsonParser.Chunk;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.article.infrastructure.ArticleJdbcStore.Head;
 import com.arte.article.infrastructure.ArticleJdbcStore.RevisionData;
-import com.arte.article.infrastructure.ArticleSemanticStore;
 import com.arte.article.infrastructure.ArticleSemanticStore.Cleanup;
 import com.arte.article.infrastructure.ArticleSemanticStore.Work;
 import com.arte.article.spi.ArticleEmbeddingPort;
 import com.arte.article.spi.ArticleSemanticIndex;
 import com.arte.article.spi.ArticleSemanticIndex.*;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
-import com.arte.core.spi.workspace.WorkspaceStore;
 import com.arte.core.utils.ContentDigests;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,11 +22,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-
-import static com.arte.core.enums.workspace.WorkspaceStateEnum.ACTIVE;
-import static com.arte.core.enums.workspace.WorkspaceStateEnum.ARCHIVED;
 
 /**
  * 文章语义投影
@@ -75,10 +66,6 @@ public final class ArticleSemanticProjection {
     private final TiptapJsonParser parser = new TiptapJsonParser();
     private final ArticleEmbeddingPort embedding;
     private final ArticleSemanticIndex index;
-    private final ArticleSemanticStore store;
-    private final ArticleJdbcStore articles;
-    private final WorkspaceStore workspaces;
-    private final JdbcTransactionRunner tx;
     private final Clock clock;
     private final Model model;
     private final ReactiveState reactiveState;
@@ -87,25 +74,10 @@ public final class ArticleSemanticProjection {
     }
 
     public ArticleSemanticProjection(ArticleEmbeddingPort embedding, ArticleSemanticIndex index, Clock clock, ReactiveState reactiveState) {
-        this(embedding, index, null, null, null, null, clock, java.util.Objects.requireNonNull(reactiveState));
-    }
-
-    public ArticleSemanticProjection(ArticleEmbeddingPort embedding, ArticleSemanticIndex index, ArticleSemanticStore store,
-                                     ArticleJdbcStore articles, WorkspaceStore workspaces, JdbcTransactionRunner tx, Clock clock) {
-        this(embedding, index, store, articles, workspaces, tx, clock, null);
-    }
-
-    public ArticleSemanticProjection(ArticleEmbeddingPort embedding, ArticleSemanticIndex index, ArticleSemanticStore store,
-                                     ArticleJdbcStore articles, WorkspaceStore workspaces, JdbcTransactionRunner tx, Clock clock,
-                                     ReactiveState reactiveState) {
         this.embedding = embedding;
         this.index = index;
-        this.store = store;
-        this.articles = articles;
-        this.workspaces = workspaces;
-        this.tx = tx;
         this.clock = clock;
-        this.reactiveState = reactiveState;
+        this.reactiveState = java.util.Objects.requireNonNull(reactiveState);
         int dimension = embedding == null ? 0 : embedding.dimension();
         String modelVersion = embedding == null ? "full-text" : embedding.modelVersion();
         this.model = new Model(ContentDigests.key(modelVersion, Integer.toString(dimension),
@@ -134,29 +106,12 @@ public final class ArticleSemanticProjection {
         return parser.parse(target, document);
     }
 
-    /**
-     * 由现有重建的私有文章分页调用，在同一事务中登记对应正式版本。
-     */
-    void backfill(Target target) {
-        articles.head(target.scope().tenantId(), target.articleId(), true)
-                .filter(head -> head.view().scope().equals(target.scope()))
-                .ifPresent(head -> store.dirty(target, head.view().articleVersion(), model.key(), clock.instant()));
-    }
-
-    @Scheduled(fixedDelayString = "${arte.article.search.semantic.poll-ms:3000}", scheduler = "articleSemanticScheduler")
+    @Scheduled(fixedDelay = 3000, scheduler = "articleSemanticScheduler")
     public Mono<Void> scheduledPoll() {
-        if (reactiveState == null) return Mono.fromRunnable(this::poll).subscribeOn(Schedulers.boundedElastic()).then();
         return Mono.defer(() -> reactiveState.due(clock.instant())).flatMapMany(Flux::fromIterable)
                 .concatMap(work -> reactiveState.claim(work, clock.instant()).flatMap(this::projectReactive), 1).then()
                 .thenMany(Flux.defer(() -> reactiveState.pendingCleanup(model.key()).flatMapMany(Flux::fromIterable)))
                 .concatMap(this::cleanupReactive, 1).then();
-    }
-
-    public void poll() {
-        for (Work due : tx.required(() -> store.due(clock.instant()))) {
-            tx.required(() -> store.claim(due, clock.instant())).ifPresent(this::project);
-        }
-        tx.readOnly(() -> store.pendingCleanup(model.key())).forEach(this::cleanup);
     }
 
     private Mono<Void> projectReactive(Work work) {
@@ -209,55 +164,6 @@ public final class ArticleSemanticProjection {
                 });
     }
 
-    private void project(Work work) {
-        try {
-            RevisionData revision = tx.readOnly(() -> revision(work));
-            if (revision != null) {
-                long revisionNo = revision.view().summary().revisionNo();
-                List<Input> inputs = chunks(work.target(), revision).stream().flatMap(chunk -> inputs(chunk).stream()).toList();
-                for (int i = 0; i < inputs.size(); i += BATCH) {
-                    List<Input> batch = inputs.subList(i, Math.min(i + BATCH, inputs.size()));
-                    if (!renew(work)) return;
-                    index.put(model, work.target(), work.version(), work.fence(), revisionNo,
-                            batch.stream().map(input -> passage(work, input)).toList());
-                }
-                if (embedding != null && !inputs.isEmpty()) {
-                    if (!tx.required(() -> store.publishText(work, model.key(), clock.instant()))) return;
-                    for (int i = 0; i < inputs.size(); i += BATCH) {
-                        List<Input> batch = inputs.subList(i, Math.min(i + BATCH, inputs.size()));
-                        if (!writeVectors(work, batch)) return;
-                    }
-                }
-            }
-            if (!renew(work)) return;
-            tx.required(() -> store.publish(work, model.key(), clock.instant()));
-        } catch (RuntimeException failure) {
-            LOG.warn("Article vector projection failed for {} (attempt {}, {})",
-                    work.target().articleId(), work.attempts(), failure.getClass().getSimpleName());
-            tx.required(() -> {
-                store.retry(work, clock.instant());
-                return null;
-            });
-        }
-    }
-
-    private boolean writeVectors(Work work, List<Input> inputs) {
-        if (!renew(work)) return false;
-        Map<String, float[]> vectors = new HashMap<>(index.existing(model, work.target(),
-                inputs.stream().map(Input::digest).distinct().toList()));
-        List<Vector> updates = new ArrayList<>(inputs.size());
-        for (Input input : inputs) {
-            if (!vectors.containsKey(input.digest())) {
-                if (!renew(work)) return false;
-                vectors.put(input.digest(), vector(input.text()));
-            }
-            updates.add(new Vector(passageId(work, input), vectors.get(input.digest())));
-        }
-        if (!renew(work)) return false;
-        index.putVectors(model, updates);
-        return true;
-    }
-
     private static String passageId(Work work, Input input) {
         return ContentDigests.key(work.target().articleId(), Long.toString(work.version()),
                 Long.toString(work.fence()), input.chunk().id(), Integer.toString(input.from()));
@@ -273,35 +179,6 @@ public final class ArticleSemanticProjection {
         String content = overlap + part;
         return new Passage(passageId(work, input), chunk.id(), chunk.ordinal(), chunk.kind().name(), headingPath,
                 sourceRanges(chunk, input.from(), input.to()), input.from(), input.to(), input.digest(), content);
-    }
-
-    private boolean renew(Work work) {
-        return tx.required(() -> store.renew(work, clock.instant()));
-    }
-
-    private void cleanup(Cleanup work) {
-        try {
-            index.prune(model, work.target(), work.version(), work.fence());
-            tx.required(() -> {
-                store.cleaned(work, model.key());
-                return null;
-            });
-        } catch (RuntimeException failure) {
-            LOG.warn("Article vector cleanup failed for {} ({})", work.target().articleId(), failure.getClass().getSimpleName());
-        }
-    }
-
-    private RevisionData revision(Work work) {
-        Target target = work.target();
-        Head head = articles.head(target.scope().tenantId(), target.articleId(), false)
-                .filter(candidate -> candidate.view().scope().equals(target.scope())).orElse(null);
-        if (head == null) return null;
-        if (head.view().articleVersion() < work.version())
-            throw new IllegalStateException("Article version is unavailable");
-        // ACL 和标签版本可能变化但不需要重算正文。保存和回收操作会更新任务版本。
-        boolean readable = workspaces.find(target.scope()).map(space -> space.state() == ACTIVE || space.state() == ARCHIVED).orElse(false);
-        return readable && "ACTIVE".equals(head.state())
-                ? articles.revision(target, head.view().revisionNo()).orElseThrow() : null;
     }
 
     private List<Input> inputs(Chunk chunk) {

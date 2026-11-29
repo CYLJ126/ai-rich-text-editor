@@ -4,8 +4,7 @@
 
 1. 在已经安装 AC0、AC2 的文章库上执行 [AC9 MySQL DDL](scripts/arte-article-ac9-ddl-mysql.sql)。公开审阅门槛和评论通知同时使用
    AC3 协作能力及其数据表。
-2. 在部署使用的 Maven profile 中启用 `arte.article.writing.enabled`、`arte.article.organization.enabled` 和
-   `arte.article.governance.enabled`。确认过滤后的应用配置，再重新构建并启动应用。AC9 开关默认关闭。
+2. 在部署使用的 Maven profile 中启用 `arte.article.writing.enabled`。确认过滤后的应用配置，再重新构建并启动应用。
 3. 验证 `GET /arte/article/capabilities` 返回 `implementationStage=AC9` 和 `capabilities.governance=true`。若要试用公开发布或文章
    AI，另按 AC3、AC6 核对对应能力、权限和配置。
 

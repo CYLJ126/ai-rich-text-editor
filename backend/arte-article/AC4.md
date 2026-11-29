@@ -3,8 +3,8 @@
 ## 启用
 
 1. 在已安装 AC0、AC2 和 AC3 的应用库执行 [AC4 MySQL DDL](scripts/arte-article-ac4-ddl-mysql.sql)。
-2. 将 `arte.article.search.enabled` 设为 `true`，重建并重启应用。`GET /arte/article/capabilities` 应返回
-   `implementationStage=AC4` 和 `keywordSearch=true`。
+2. 启用 `arte.article.writing.enabled`，重建并重启应用。`GET /arte/article/capabilities` 应返回
+   `keywordSearch=true`。
 3. SQL 检索默认可用。使用 ES 时，将 `arte.article.search.elasticsearch.enabled` 设为 `true`，通过现有应用 ES 客户端连接，并按环境设置
    `arte.article.search.elasticsearch.namespace`。已有文章需要按工作空间重建一次索引，可在文章主页的索引管理中发起。
 4. 多实例部署使用同一个 `arte.article.search.cursor-key` 环境配置值。它是 URL-safe Base64 编码的 32

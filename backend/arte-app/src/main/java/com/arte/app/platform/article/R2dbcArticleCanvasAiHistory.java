@@ -30,6 +30,7 @@ import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -85,11 +86,20 @@ public final class R2dbcArticleCanvasAiHistory implements ReactiveHistory {
     private final boolean canvasEnabled;
     private volatile boolean schemaAvailable;
 
+    @Autowired
+    public R2dbcArticleCanvasAiHistory(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                       PlatformJson json, R2dbcArticleSourceAuthorization sources, R2dbcArticleRevisionCommands revisions,
+                                       R2dbcCommandReceiptStore receipts, PlatformIdGenerator ids, PublicOutboxStore outbox,
+                                       @Qualifier("platformWorkspaceClock") Clock clock,
+                                       @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled) {
+        this(database, transactions, identities, json, sources, revisions, receipts, ids, outbox, clock, true, canvasEnabled);
+    }
+
     public R2dbcArticleCanvasAiHistory(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                       PlatformJson json, R2dbcArticleSourceAuthorization sources, R2dbcArticleRevisionCommands revisions, R2dbcCommandReceiptStore receipts,
-                                      PlatformIdGenerator ids, PublicOutboxStore outbox, @Qualifier("platformWorkspaceClock") Clock clock,
-                                      @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
-                                      @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled) {
+                                       PlatformIdGenerator ids, PublicOutboxStore outbox, Clock clock,
+                                       boolean organizationEnabled,
+                                       boolean canvasEnabled) {
         this.database = database;
         this.transactions = transactions;
         this.identities = identities;

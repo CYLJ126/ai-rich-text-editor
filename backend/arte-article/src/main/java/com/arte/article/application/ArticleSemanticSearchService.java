@@ -1,5 +1,6 @@
 package com.arte.article.application;
 
+import com.arte.article.application.ArticleDocumentCodec.Document;
 import com.arte.article.application.ArticleFeedCursor.ScoreCursor;
 import com.arte.article.application.TiptapJsonParser.Chunk;
 import com.arte.article.contract.ArticleFailure;
@@ -8,9 +9,8 @@ import com.arte.article.contract.ArticleSearch.Match;
 import com.arte.article.contract.ArticleSearch.Mode;
 import com.arte.article.contract.ArticleSearch.Query;
 import com.arte.article.contract.ArticleSearch.Results;
-import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Metadata;
-import com.arte.article.application.ArticleDocumentCodec.Document;
+import com.arte.article.contract.ArticleWriting.Summary;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleJdbcStore.Cursor;
@@ -38,8 +38,8 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.*;
-import java.util.function.Function;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
@@ -80,6 +80,11 @@ public final class ArticleSemanticSearchService {
     private record Ranked(Target target, Hit passage, double score) {
     }
 
+    public ArticleSemanticSearchService(ArticleSemanticProjection projection, ArticleSemanticIndex index,
+                                        ArticleSearchIndex titles, String cursorKey) {
+        this(projection, index, null, null, null, null, cursorKey, titles, null);
+    }
+
     public ArticleSemanticSearchService(ArticleSemanticProjection projection, ArticleSemanticIndex index, ArticleSemanticStore store,
                                         ArticleJdbcStore articles, AuthorizationService authorization, JdbcTransactionRunner tx,
                                         String cursorKey) {
@@ -100,7 +105,7 @@ public final class ArticleSemanticSearchService {
         cursors = new ArticleFeedCursor(cursorKey);
     }
 
-    boolean semanticAvailable() {
+    public boolean semanticAvailable() {
         return projection.semanticAvailable();
     }
 

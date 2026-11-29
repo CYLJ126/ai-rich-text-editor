@@ -37,7 +37,7 @@ public class ArticlePersistenceConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.article", name = {"writing.enabled", "organization.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = "arte.article.writing.enabled", havingValue = "true")
     ConnectionFactoryInitializer articleOrganizationSchemaCheck(ConnectionFactory connectionFactory) {
         var initializer = new ConnectionFactoryInitializer();
         initializer.setConnectionFactory(connectionFactory);
@@ -58,7 +58,7 @@ public class ArticlePersistenceConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.article", name = {"writing.enabled", "organization.enabled", "collaboration.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = "arte.article.writing.enabled", havingValue = "true")
     ConnectionFactoryInitializer articleCollaborationSchemaCheck(ConnectionFactory connectionFactory) {
         var initializer = new ConnectionFactoryInitializer();
         initializer.setConnectionFactory(connectionFactory);
@@ -85,8 +85,7 @@ public class ArticlePersistenceConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.article", name = {"writing.enabled", "organization.enabled", "collaboration.enabled", "search.enabled"},
-            havingValue = "true")
+    @ConditionalOnProperty(name = "arte.article.writing.enabled", havingValue = "true")
     ConnectionFactoryInitializer articleSearchSchemaCheck(ConnectionFactory connectionFactory,
                                                           @Value("${arte.article.search.elasticsearch.enabled:false}") boolean semantic) {
         var initializer = new ConnectionFactoryInitializer();
@@ -105,7 +104,7 @@ public class ArticlePersistenceConfiguration {
     @Bean
     @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.ai.enabled"}, havingValue = "true")
     public ConnectionFactoryInitializer articleCanvasAiSchemaCheck(ConnectionFactory connectionFactory, R2dbcArticleCanvasAiHistory canvas,
-                                                                     @Value("${arte.article.canvas.ai.enabled:false}") boolean required) {
+                                                                   @Value("${arte.article.canvas.enabled:false}") boolean required) {
         var initializer = new ConnectionFactoryInitializer();
         initializer.setConnectionFactory(connectionFactory);
         initializer.setDatabasePopulator(connection -> Flux.just(

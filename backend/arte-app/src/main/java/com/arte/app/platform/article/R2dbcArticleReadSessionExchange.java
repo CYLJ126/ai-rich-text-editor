@@ -1,7 +1,7 @@
 package com.arte.app.platform.article;
 
-import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleDeliveryService;
+import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleFeedCursor;
 import com.arte.article.application.ArticleSearchService;
 import com.arte.article.contract.ArticleCollaboration.Binary;
@@ -19,8 +19,8 @@ import com.arte.article.spi.ArticlePublicDeliveryQueries;
 import com.arte.article.spi.ArticleReadSessionExchange;
 import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.spi.ArticleSearchIndex.Ref;
-import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.platform.DefaultCommandExecutor;
+import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.enums.workspace.TenantStateEnum;
 import com.arte.core.enums.workspace.WorkspaceStateEnum;
 import com.arte.core.pojo.platform.Scope;
@@ -41,18 +41,11 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
-import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
-import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
-import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
-import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
+import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.article.infrastructure.ArticleSearchStore.INITIAL_GENERATION;
 
 /**
@@ -62,7 +55,7 @@ import static com.arte.article.infrastructure.ArticleSearchStore.INITIAL_GENERAT
  * @since 2026/11/19 15:27 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.article.collaboration", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
 public final class R2dbcArticleReadSessionExchange implements ArticleReadSessionExchange, ArticlePublicDeliveryQueries {
     private static final Duration SESSION_TTL = Duration.ofMinutes(10);
     private final DatabaseClient database;
@@ -84,9 +77,13 @@ public final class R2dbcArticleReadSessionExchange implements ArticleReadSession
     @Autowired
     public R2dbcArticleReadSessionExchange(DatabaseClient database, PublicTransactionRunner transactions,
                                            @Qualifier("platformWorkspaceClock") Clock clock,
-                                           @Value("${arte.article.search.enabled:false}") boolean searchEnabled,
                                            @Value("${arte.article.search.cursor-key:}") String cursorKey,
                                            ObjectProvider<ArticleSearchIndex> searchIndexes) {
+        this(database, transactions, clock, true, cursorKey, searchIndexes);
+    }
+
+    public R2dbcArticleReadSessionExchange(DatabaseClient database, PublicTransactionRunner transactions, Clock clock,
+                                           boolean searchEnabled, String cursorKey, ObjectProvider<ArticleSearchIndex> searchIndexes) {
         this.database = database;
         this.transactions = transactions;
         this.clock = clock;

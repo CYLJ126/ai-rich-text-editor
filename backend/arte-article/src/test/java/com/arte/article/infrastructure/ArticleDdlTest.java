@@ -79,16 +79,6 @@ class ArticleDdlTest {
                 VALUES ('doc-a','tenant','space-a','ACTIVE','中文','作者',1,0,'alice','alice',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
                 """);
         assertRestrictionMode(jdbc);
-        // 用现有行模拟 V2.1 安装，核验升级默认值和约束。
-        jdbc.execute("ALTER TABLE arte_article_document DROP CONSTRAINT ck_article_document_restriction_mode");
-        jdbc.execute("ALTER TABLE arte_article_document DROP COLUMN access_restriction_mode");
-        String upgrade = Files.readString(Path.of("scripts/arte-article-ac0-v2.11-upgrade-mysql.sql"))
-                .replace(" character set ascii collate ascii_bin", "")
-                .replaceFirst("(?i),\\s+add constraint", ";\nALTER TABLE arte_article_document ADD CONSTRAINT");
-        try (Connection connection = source.getConnection()) {
-            ScriptUtils.executeSqlScript(connection, new ByteArrayResource(upgrade.getBytes(StandardCharsets.UTF_8)));
-        }
-        assertRestrictionMode(jdbc);
         assertEquals(0L, jdbc.queryForObject("SELECT version FROM arte_article_document WHERE id = 'doc-a'", Long.class));
         String revision = """
                 INSERT INTO arte_article_revision

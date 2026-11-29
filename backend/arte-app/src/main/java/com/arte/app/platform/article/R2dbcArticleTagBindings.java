@@ -72,10 +72,10 @@ public final class R2dbcArticleTagBindings {
         this.ids = ids;
         this.outbox = outbox;
         this.clock = clock;
-        this.enabled = environment.getProperty("arte.article.writing.enabled", Boolean.class, false)
-                && environment.getProperty("arte.article.organization.enabled", Boolean.class, false);
+        this.enabled = environment.getProperty("arte.article.writing.enabled", Boolean.class, false);
         this.access = new R2dbcArticleWriteAccess(database, new R2dbcWorkspaceAccessStore(database, transactions, json, clock), json, clock, enabled);
-        this.projections = new R2dbcArticleRevisionProjections(database, environment.getProperty("arte.article.search.enabled", Boolean.class, false), false, false);
+        boolean indexed = enabled && environment.getProperty("arte.article.search.elasticsearch.enabled", Boolean.class, false);
+        this.projections = new R2dbcArticleRevisionProjections(database, enabled, indexed, false, false);
     }
 
     public Mono<Bindings> get(Authentication auth, ResourceTags.Target resource) {

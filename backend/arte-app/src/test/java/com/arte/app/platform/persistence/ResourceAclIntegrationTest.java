@@ -1,10 +1,5 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ai.common.execution.ExecutionAuthorization;
-import com.arte.ai.common.execution.ExecutionContext;
-import com.arte.ai.common.execution.ExecutionPrincipal;
-import com.arte.ai.pojo.automation.Automation;
-import com.arte.ai.pojo.budget.Money;
 import com.arte.app.service.platform.ResourceGrantStoreServiceImpl;
 import com.arte.article.application.*;
 import com.arte.article.application.access.ArticleResourceStates;
@@ -38,8 +33,6 @@ import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.collection.CollectionMemberChange;
 import com.arte.core.pojo.collection.ResourceCollection;
 import com.arte.core.pojo.platform.*;
-import com.arte.core.pojo.reference.DefinitionRef;
-import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.workspace.*;
 import com.arte.core.serialize.SerializerFactory;
 import com.arte.core.spi.access.DomainAccessConditionProvider;
@@ -49,7 +42,6 @@ import com.arte.core.spi.platform.AuditSink;
 import com.arte.core.spi.platform.IdentityProvider;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.utils.ContentDigests;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -67,7 +59,6 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import reactor.core.publisher.Mono;
 
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -379,8 +370,8 @@ class ResourceAclIntegrationTest {
     private AnnotationConfigApplicationContext governanceContext(boolean collaboration) throws Exception {
         String ddl = Files.readString(Path.of("../arte-article/scripts/arte-article-ac9-ddl-mysql.sql"));
         ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(articleDdlForTestDatabase(ddl).getBytes(StandardCharsets.UTF_8)));
-        return articleContext(Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true",
-                "arte.article.governance.enabled", "true", "arte.article.collaboration.enabled", Boolean.toString(collaboration)));
+        return articleContext(Map.of("arte.article.writing.enabled", "true", "fixture.article.organization.enabled", "true",
+                "fixture.article.governance.enabled", "true", "fixture.article.collaboration.enabled", Boolean.toString(collaboration)));
     }
 
     private static WebTestClient.BodyContentSpec articleCapabilities(ArticleCapabilitiesController controller) {
@@ -538,41 +529,10 @@ class ResourceAclIntegrationTest {
         }
     }
 
-    @Test
-    void articleAutomationDraftRequiresConfirmedResultAndUsesTheExistingPrivateBranch() throws Exception {
-        OrganizationFixture fixture = organizationFixture();
-        String id = createArticle(fixture, "自动化正文").resourceId();
-        ArticleWriting.Target target = new ArticleWriting.Target(scope, id);
-        var initial = fixture.writing().get(alice, target);
-        var persistence = new ArticlePersistenceContext(source, tx);
-        var articles = new ArticleJdbcStore(persistence);
-        var sourceAdapter = new ArticleAiContextAdapter(articles, services.authorization(), services.writeGuard(), identity, tx, clock);
-        var drafts = new ArticleAutomationDrafts(fixture.writing(), sourceAdapter, articles, services.writeGuard(), tx);
-        var fixed = new ResourceVersionRef(ARTICLE.value(), id, "1", null, null, ContentDigests.sha256(initial.document().canonicalJson()));
-        var budget = new Money(BigDecimal.ONE, Currency.getInstance("CNY"));
-        var intent = new Automation.Start(Automation.Kind.DRAFTING, null, fixed, List.of(),
-                new DefinitionRef("capability", "text", "1"), new DefinitionRef("binding", "model", "1"), "budget", budget,
-                100, 50, 3, 4, 180, "起草", "");
-        var run = new Automation.Run("a".repeat(64), "b".repeat(64), 4, intent, now.get().plusSeconds(180),
-                Automation.State.COMPLETED, List.of(), null, null, budget, new DefinitionRef("rate", "rate", "1"),
-                null, null, new DefinitionRef("workflow", "article-drafting", "1"), null);
-        var context = new ExecutionContext("execution", "trace", new ExecutionAuthorization(
-                new ExecutionPrincipal("alice", "alice", ExecutionPrincipal.Kind.USER), scope.tenantId(), scope.workspaceId(),
-                Set.of("ai:read"), "grant"), now.get().plusSeconds(30), null, null, null, null);
-        var output = new Automation.Output("invoke", "result", "c".repeat(64), "待审追加文字", List.of(fixed));
-        assertEquals(ArticleErrorCode.SOURCE_CHANGED, assertThrows(ArticleFailure.class, () -> drafts.save(alice, target,
-                initial.article().articleVersion(), run, output, "d".repeat(64), context)).code());
-        var saved = drafts.save(alice, target, initial.article().articleVersion(), run, output, output.digest(), context);
-        assertEquals(saved.operationId(), drafts.save(alice, target, initial.article().articleVersion(), run, output, output.digest(), context).operationId());
-        assertEquals(1, count("arte_article_draft"));
-        assertEquals(initial.document(), fixture.writing().get(alice, target).document());
-        assertTrue(fixture.writing().draft(alice, target, saved.value().draftId()).document().canonicalJson().contains("待审追加文字"));
-    }
-
     private record CollaborationFixture(ArticleWritingService writing, ArticleCollaborationService collaboration,
                                         ArticleAttachmentService attachments, ArticleDeliveryService deliveries,
                                         ArticleFileExchangeService files, ArticleSearchService search,
-                                        ArticleProjectionService projection, ArticleSearchStore searchStore) {
+                                        JdbcArticleProjectionFixture projection, ArticleSearchStore searchStore) {
     }
 
     private void collaborationSchema() throws Exception {
@@ -629,7 +589,7 @@ class ResourceAclIntegrationTest {
                 commands, services.resources(), tx), attachments, deliveries, new ArticleFileExchangeService(new ArticleExportStore(context),
                 articles, writing, attachments, codec, commands, tx, services.writeGuard(), identity, organizationService, deliveries, locks),
                 new ArticleSearchService(articles, deliveryStore, deliveries, searchStore, services.authorization(), tx, index),
-                new ArticleProjectionService(searchStore, articles, deliveryStore, commands, tx, stores.workspaces(), index), searchStore);
+                new JdbcArticleProjectionFixture(searchStore, articles, deliveryStore, commands, tx, stores.workspaces(), index), searchStore);
     }
 
     private static final class TestArticleIndex implements ArticleSearchIndex {
@@ -802,14 +762,14 @@ class ResourceAclIntegrationTest {
         String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("search-http-doc"), scope, null,
                 "搜索装配", articleDocument("搜索 HTTP 正文"))).value().articleId();
         try (AnnotationConfigApplicationContext context = articleContext(Map.of(
-                "arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true",
-                "arte.article.collaboration.enabled", "true", "arte.article.search.enabled", "true"))) {
+                "arte.article.writing.enabled", "true", "fixture.article.organization.enabled", "true",
+                "fixture.article.collaboration.enabled", "true", "fixture.article.search.enabled", "true"))) {
             assertTrue(context.getBeansOfType(ArticleWorkspaceClosureInspector.class).isEmpty());
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleSearchController.class),
                             context.getBean(ArticlePublicSearchController.class))
                     .setControllerAdvice(new ArticleWritingErrors()).build();
             articleCapabilities(context.getBean(ArticleCapabilitiesController.class))
-                    .jsonPath("$.data.implementationStage").isEqualTo("AC4")
+                    .jsonPath("$.data.implementationStage").isEqualTo("AC9")
                     .jsonPath("$.data.capabilities.keywordSearch").isEqualTo(true)
                     .jsonPath("$.data.capabilities.esProjection").isEqualTo(false);
             mvc.perform(asyncDispatch(mvc.perform(get("/arte/article-public/recent").contextPath("/arte")).andReturn()))
@@ -877,7 +837,7 @@ class ResourceAclIntegrationTest {
             mvc.perform(asyncDispatch(events)).andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].kind").value("REVISION"));
             org.mockito.Mockito.when(queries.projectionStatus(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(scope),
                     org.mockito.ArgumentMatchers.eq(false))).thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() ->
-                    context.getBean(ArticleProjectionService.class).status(alice, scope)));
+                    context.getBean(JdbcArticleProjectionFixture.class).status(alice, scope)));
             var statusRequest = mvc.perform(post("/arte/article/search/status").contextPath("/arte").contentType(MediaType.APPLICATION_JSON)
                     .content(SerializerFactory.buildJsonMapperWithoutTypeProperty().writeValueAsString(scope))).andReturn();
             mvc.perform(asyncDispatch(statusRequest)).andExpect(status().isOk())
@@ -903,16 +863,16 @@ class ResourceAclIntegrationTest {
         context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
         registerLegacyArticleReads(context, publicTags);
         registerLegacyArticleWrites(context);
-        if (context.getEnvironment().getProperty("arte.article.organization.enabled", Boolean.class, false)) {
+        if (context.getEnvironment().getProperty("fixture.article.organization.enabled", Boolean.class, false)) {
             registerLegacyArticleOrganization(context);
         }
-        if (context.getEnvironment().getProperty("arte.article.collaboration.enabled", Boolean.class, false)) {
+        if (context.getEnvironment().getProperty("fixture.article.collaboration.enabled", Boolean.class, false)) {
             context.registerBean(ArticleDeliveryService.class, () -> new ArticleDeliveryService(
                     context.getBean(ArticleDeliveryStore.class), context.getBean(ArticleJdbcStore.class),
                     context.getBean(ArticleOrganizationStore.class), context.getBean(ArticleAttachmentService.class),
                     context.getBean(ArticleOrganizationCommands.class), tx, stores.workspaces(), stores.tenants(),
                     services.writeGuard(), services.resources(), identity, context.getBeanProvider(ArticleGovernanceService.class).getIfAvailable()));
-            if (context.getEnvironment().getProperty("arte.article.search.enabled", Boolean.class, false)) {
+            if (context.getEnvironment().getProperty("fixture.article.search.enabled", Boolean.class, false)) {
                 context.registerBean(ArticleSearchService.class, () -> new ArticleSearchService(
                         context.getBean(ArticleJdbcStore.class), context.getBean(ArticleDeliveryStore.class),
                         context.getBean(ArticleDeliveryService.class), context.getBean(ArticleSearchStore.class), services.authorization(),
@@ -923,6 +883,10 @@ class ResourceAclIntegrationTest {
                     () -> context.getBean(ArticleDeliveryService.class).exchange(id, secret)));
             context.registerBean(ArticlePublicDeliveryQueries.class, () -> publicReads(context.getBean(ArticleDeliveryService.class),
                     () -> context.getBean(ArticleSearchService.class)));
+        }
+        if (!context.getEnvironment().getProperty("fixture.article.collaboration.enabled", Boolean.class, false)) {
+            context.registerBean(ArticlePublicDeliveryQueries.class, () -> org.mockito.Mockito.mock(ArticlePublicDeliveryQueries.class));
+            context.registerBean(ArticleReadSessionExchange.class, () -> org.mockito.Mockito.mock(ArticleReadSessionExchange.class));
         }
         context.registerBean(ArticleWritingSettingsCommands.class, () -> org.mockito.Mockito.mock(ArticleWritingSettingsCommands.class));
         context.registerBean(ArticleWritingQueries.class, () -> org.mockito.Mockito.mock(ArticleWritingQueries.class));
@@ -952,6 +916,16 @@ class ResourceAclIntegrationTest {
             context.register(com.arte.app.platform.tag.JdbcResourceTagFixtureConfiguration.class);
         }
         if (index != null) context.registerBean(ArticleSearchIndex.class, () -> index);
+        context.registerBean(ArticleProjectionService.class, () -> new ArticleProjectionService(index, null,
+                new ArticleProjectionService.ReactiveWork() {
+                    public Mono<Void> poll(ArticleSearchIndex current, boolean includePrivateBody) {
+                        return Mono.fromRunnable(context.getBean(JdbcArticleProjectionFixture.class)::poll);
+                    }
+
+                    public Mono<Void> rebuild(ArticleSearchIndex current, boolean includePrivateBody, String model) {
+                        return Mono.empty();
+                    }
+                }));
         context.register(ArticleModuleConfiguration.class);
         context.refresh();
         var queries = context.getBean(ArticleWritingQueries.class);
@@ -966,7 +940,7 @@ class ResourceAclIntegrationTest {
         context.registerBean(ArticleSharingService.class, () -> new ArticleSharingService(context.getBean(ArticleOrganizationStore.class),
                 context.getBean(ArticleSharingStore.class), context.getBean(ArticleJdbcStore.class), services.authorization(),
                 services.resources(), identity, context.getBean(ArticleOrganizationCommands.class), tx));
-        if (context.getEnvironment().getProperty("arte.article.governance.enabled", Boolean.class, false)) {
+        if (context.getEnvironment().getProperty("fixture.article.governance.enabled", Boolean.class, false)) {
             context.registerBean(ArticleGovernanceStore.class, () -> new ArticleGovernanceStore(context.getBean(ArticlePersistenceContext.class)));
             context.registerBean(ArticleGovernanceService.class, () -> new ArticleGovernanceService(
                     context.getBean(ArticleGovernanceStore.class), context.getBean(ArticleJdbcStore.class),
@@ -993,8 +967,8 @@ class ResourceAclIntegrationTest {
             if (context.getEnvironment().getProperty("arte.article.canvas.enabled", Boolean.class, false)) canvases.verifySchema();
             return canvases;
         });
-        if (context.getEnvironment().getProperty("arte.article.organization.enabled", Boolean.class, false)
-                && context.getEnvironment().getProperty("arte.article.collaboration.enabled", Boolean.class, false)) {
+        if (context.getEnvironment().getProperty("fixture.article.organization.enabled", Boolean.class, false)
+                && context.getEnvironment().getProperty("fixture.article.collaboration.enabled", Boolean.class, false)) {
             context.registerBean(ArticleAttachmentService.class, () -> new ArticleAttachmentService(context.getBean(ArticleAttachmentStore.class),
                     context.getBean(ArticleJdbcStore.class), context.getBean(ArticleOrganizationCommands.class),
                     context.getBean(ArticleResourceAccess.class), services.resources(), tx,
@@ -1011,9 +985,9 @@ class ResourceAclIntegrationTest {
     private void registerLegacyArticleReads(AnnotationConfigApplicationContext context, boolean publicTags) {
         var environment = context.getEnvironment();
         if (!environment.getProperty("arte.article.writing.enabled", Boolean.class, false)) return;
-        boolean organized = environment.getProperty("arte.article.organization.enabled", Boolean.class, false);
-        boolean collaborative = organized && environment.getProperty("arte.article.collaboration.enabled", Boolean.class, false);
-        boolean search = collaborative && environment.getProperty("arte.article.search.enabled", Boolean.class, false);
+        boolean organized = environment.getProperty("fixture.article.organization.enabled", Boolean.class, false);
+        boolean collaborative = organized && environment.getProperty("fixture.article.collaboration.enabled", Boolean.class, false);
+        boolean search = collaborative && environment.getProperty("fixture.article.search.enabled", Boolean.class, false);
         context.registerBean(ArticleJdbcStore.class, () -> {
             var articles = new ArticleJdbcStore(context.getBean(ArticlePersistenceContext.class),
                     context.getBeanProvider(ArticleSearchStore.class).getIfAvailable(), publicTags);
@@ -1034,7 +1008,7 @@ class ResourceAclIntegrationTest {
         }
         if (search) {
             context.registerBean(ArticleSearchStore.class, () -> new ArticleSearchStore(context.getBean(ArticlePersistenceContext.class)));
-            context.registerBean(ArticleProjectionService.class, () -> new ArticleProjectionService(context.getBean(ArticleSearchStore.class),
+            context.registerBean(JdbcArticleProjectionFixture.class, () -> new JdbcArticleProjectionFixture(context.getBean(ArticleSearchStore.class),
                     context.getBean(ArticleJdbcStore.class), context.getBean(ArticleDeliveryStore.class),
                     context.getBean(ArticleOrganizationCommands.class), tx, stores.workspaces(),
                     context.getBeanProvider(ArticleSearchIndex.class).getIfAvailable()));
@@ -1112,7 +1086,7 @@ class ResourceAclIntegrationTest {
         Anchor anchor = new Anchor(1, node, 1, 3, sha("🌱".getBytes(StandardCharsets.UTF_8)));
         String json = mapper.writeValueAsString(Map.of("target", target, "anchor", anchor, "body", "选区批注"));
         try (var context = articleContext(Map.of("arte.article.writing.enabled", "true",
-                "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true"))) {
+                "fixture.article.organization.enabled", "true", "fixture.article.collaboration.enabled", "true"))) {
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleCollaborationController.class))
                     .setMessageConverters(new JacksonJsonHttpMessageConverter(mapper))
                     .setControllerAdvice(new ArticleWritingErrors()).build();
@@ -1337,7 +1311,7 @@ class ResourceAclIntegrationTest {
         final String copiedId;
         final String operationId;
         try (var context = articleContext(Map.of("arte.article.writing.enabled", "true",
-                "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true"), null, () -> bob, false)) {
+                "fixture.article.organization.enabled", "true", "fixture.article.collaboration.enabled", "true"), null, () -> bob, false)) {
             var revisions = context.getBean(ArticleRevisionCommands.class);
             org.mockito.Mockito.when(revisions.copyPublication(org.mockito.ArgumentMatchers.isNull(),
                             org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(destination),
@@ -1441,7 +1415,7 @@ class ResourceAclIntegrationTest {
         Container container = new Container(scope, new ResourceRef(scope.tenantId(), ARTICLE, id));
         String scopeJson = new PlatformJson().write(scope);
         try (AnnotationConfigApplicationContext context = articleContext(Map.of(
-                "arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true", "arte.article.collaboration.enabled", "true"))) {
+                "arte.article.writing.enabled", "true", "fixture.article.organization.enabled", "true", "fixture.article.collaboration.enabled", "true"))) {
             var queries = context.getBean(ArticleWritingQueries.class);
             org.mockito.Mockito.when(queries.deliveryPolicy(null, scope)).thenAnswer(ignored ->
                     reactor.core.publisher.Mono.fromCallable(() -> fixture.deliveries().policy(alice, scope)));
@@ -1467,7 +1441,7 @@ class ResourceAclIntegrationTest {
                     .webFilter((exchange, chain) -> chain.filter(exchange.mutate().request(request -> request.contextPath("/arte")).build()))
                     .build();
             articleCapabilities(context.getBean(ArticleCapabilitiesController.class))
-                    .jsonPath("$.data.implementationStage").isEqualTo("AC3");
+                    .jsonPath("$.data.implementationStage").isEqualTo("AC9");
             String workspacePolicyJson = """
                     {"scope":%s,"tenant":false,"expectedVersion":0,"publicPublication":true,
                      "publicFollowLatest":false,"shareLinks":null,"remoteImageHosts":[]}
@@ -1590,35 +1564,6 @@ class ResourceAclIntegrationTest {
         assertThrows(ArticleFailure.class, () -> fixture.attachments().independent(alice, scope, id));
         assertEquals("DELETE_PENDING", jdbc.queryForObject(
                 "SELECT storage_state FROM arte_article_attachment WHERE id=?", String.class, id));
-    }
-
-    @Test
-    void articleExportGrantUpgradeIsIdempotentAndDoesNotReviveRevokedGrant() throws Exception {
-        org.junit.jupiter.api.Assumptions.assumeTrue(mysql != null);
-        CollaborationFixture fixture = collaborationFixture();
-        allowArticleFiles();
-        String id = fixture.writing().create(alice, new ArticleContracts.Create(meta("pre-ac3-article"), scope, null,
-                "已有文章", articleDocument("正文"))).value().articleId();
-        resource = new ResourceRef(scope.tenantId(), ARTICLE, id);
-        String sql = Files.readString(Path.of("../arte-article/scripts/arte-article-ac3-existing-export-grants-mysql.sql"));
-        String key = jdbc.queryForObject("SELECT resource_key FROM arte_platform_resource_access WHERE resource_id=?", String.class, id);
-        assertEquals(1, jdbc.update("""
-                DELETE FROM arte_platform_resource_grant
-                WHERE resource_key=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.action'))='article:export'
-                """, key));
-        long before = root().aclVersion();
-        assertFalse(services.authorization().check(alice, new AccessRequest(scope, resource, ARTICLE_EXPORT, "ac3-test")).allowed());
-        ByteArrayResource migration = new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8));
-        ScriptUtils.executeSqlScript(articleSchemaSession, migration);
-        ScriptUtils.executeSqlScript(articleSchemaSession, migration);
-        assertEquals(before + 1, root().aclVersion());
-        assertTrue(services.authorization().check(alice, new AccessRequest(scope, resource, ARTICLE_EXPORT, "ac3-test")).allowed());
-        var export = grants.findGrants(resource, new PageQuery(1, 30)).records().stream().filter(grant -> grant.action().equals(ARTICLE_EXPORT)).findFirst().orElseThrow();
-        services.resources().revoke(alice, new ResourceAccessCommands.RevokeGrant(meta("revoke-export"), scope, resource,
-                export.id(), root().aclVersion(), export.version()));
-        ScriptUtils.executeSqlScript(articleSchemaSession, migration);
-        assertEquals(before + 2, root().aclVersion());
-        assertFalse(services.authorization().check(alice, new AccessRequest(scope, resource, ARTICLE_EXPORT, "ac3-test")).allowed());
     }
 
     private static String sha(byte[] bytes) throws Exception {
@@ -1870,7 +1815,7 @@ class ResourceAclIntegrationTest {
         ResourceRef member = createArticle(fixture, "接口文章");
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("ac2-fixture",
-                    Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true")));
+                    Map.of("arte.article.writing.enabled", "true", "fixture.article.organization.enabled", "true")));
             context.registerBean(ArticlePersistenceContext.class, () -> new ArticlePersistenceContext(source, tx));
             registerLegacyArticleReads(context, false);
             registerLegacyArticleWrites(context);
@@ -1887,6 +1832,9 @@ class ResourceAclIntegrationTest {
                         context.getBean(ArticleCollectionService.class).changeMembers(alice, call.getArgument(1), call.getArgument(2))));
                 return revisions;
             });
+            context.registerBean(ArticlePublicDeliveryQueries.class, () -> org.mockito.Mockito.mock(ArticlePublicDeliveryQueries.class));
+            context.registerBean(ArticleReadSessionExchange.class, () -> org.mockito.Mockito.mock(ArticleReadSessionExchange.class));
+            context.registerBean(ArticleWritingSettingsCommands.class, () -> org.mockito.Mockito.mock(ArticleWritingSettingsCommands.class));
             context.registerBean(ArticleWritingQueries.class, () -> org.mockito.Mockito.mock(ArticleWritingQueries.class));
             context.registerBean("platformAuthorizationService", AuthorizationService.class, services::authorization);
             context.registerBean(DefaultResourceAccessService.class, services::resources);
@@ -1903,7 +1851,7 @@ class ResourceAclIntegrationTest {
             assertInstanceOf(ArticleCollectionService.class, context.getBean(ResourceCollectionService.class));
             var mvc = MockMvcBuilders.standaloneSetup(context.getBean(ArticleOrganizationController.class)).setControllerAdvice(new ArticleWritingErrors()).build();
             articleCapabilities(context.getBean(ArticleCapabilitiesController.class))
-                    .jsonPath("$.data.implementationStage").isEqualTo("AC2");
+                    .jsonPath("$.data.implementationStage").isEqualTo("AC9");
             var queries = context.getBean(ArticleWritingQueries.class);
             org.mockito.Mockito.when(queries.detachedCatalog(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.isNull(),
                     org.mockito.ArgumentMatchers.eq(30))).thenAnswer(call -> reactor.core.publisher.Mono.fromCallable(() ->
@@ -1969,7 +1917,7 @@ class ResourceAclIntegrationTest {
         String first = mapper.writeValueAsString(Map.of("target", target, "expectedVersion", 1, "names", List.of("ＡＲＴＥ")));
         String clear = mapper.writeValueAsString(Map.of("target", target, "expectedVersion", 2, "names", List.of()));
         String filter = mapper.writeValueAsString(Map.of("workspaceFilters", List.of(scope), "view", "ALL", "tag", "arte"));
-        try (var context = articleContext(Map.of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true"))) {
+        try (var context = articleContext(Map.of("arte.article.writing.enabled", "true", "fixture.article.organization.enabled", "true"))) {
             var revisions = context.getBean(ArticleRevisionCommands.class);
             org.mockito.Mockito.when(revisions.setTags(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyList()))
@@ -2016,8 +1964,8 @@ class ResourceAclIntegrationTest {
         if (mysql == null) ddl = ddl.replaceAll("(?i)CHARACTER SET [a-z0-9_]+ COLLATE [a-z0-9_]+", "")
                 .replaceAll("(?i)ENGINE=InnoDB", "").replace("resource_id(192)", "resource_id");
         ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        var switches = Map.<String, Object>of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true",
-                "arte.article.collaboration.enabled", "true", "arte.article.search.enabled", "true");
+        var switches = Map.<String, Object>of("arte.article.writing.enabled", "true", "fixture.article.organization.enabled", "true",
+                "fixture.article.collaboration.enabled", "true", "fixture.article.search.enabled", "true");
         return articleContext(switches, index, actor, true);
     }
 
@@ -2029,7 +1977,7 @@ class ResourceAclIntegrationTest {
             var writing = context.getBean(ArticleWritingService.class);
             var organization = context.getBean(ArticleOrganizationService.class);
             var search = context.getBean(ArticleSearchService.class);
-            var projection = context.getBean(ArticleProjectionService.class);
+            var projection = context.getBean(JdbcArticleProjectionFixture.class);
             assertTrue(context.getBean(ArticleCapabilitiesController.class).capabilities().block(java.time.Duration.ofSeconds(5)).getData().capabilities().get("publicTags"));
             String articleId = writing.create(alice, new ArticleContracts.Create(meta("public-tag-create-article"),
                     scope, null, "测试公共标签", articleDocument("公共标签检索正文"))).value().articleId();
@@ -2258,7 +2206,9 @@ class ResourceAclIntegrationTest {
         var fixture = collaborationFixture(null, new TestArticleIndex());
         String ddl = Files.readString(Path.of("../arte-article/scripts/arte-article-ac6-ddl-mysql.sql"));
         ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)));
-        new ArticleAiStore(new ArticlePersistenceContext(source, tx));
+        assertTrue(jdbc.queryForList("SELECT conversation_id FROM arte_article_ai_conversation WHERE 1=0").isEmpty());
+        assertTrue(jdbc.queryForList("SELECT plan_json, invocation_id FROM arte_article_ai_operation WHERE 1=0").isEmpty());
+        assertTrue(jdbc.queryForList("SELECT section_digest FROM arte_article_section_summary WHERE 1=0").isEmpty());
         var first = fixture.writing();
         var created = first.create(alice, new ArticleContracts.Create(meta("restart-create"), scope, null, "复原",
                 articleDocument("初始版本"))).value();

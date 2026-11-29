@@ -4,9 +4,7 @@ import com.arte.ai.api.entry.ActionConfigurations;
 import com.arte.ai.common.validation.ContractChecks;
 import com.arte.ai.pojo.conversation.ConversationList;
 import com.arte.article.contract.ArticleAi.Operation;
-import com.arte.article.contract.ArticleAi.SectionSummary;
 import com.arte.article.contract.ArticleAi.Submit;
-import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleChatProposal;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.core.pojo.platform.Scope;
@@ -14,26 +12,25 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.utils.ContentDigests;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import org.springframework.dao.DuplicateKeyException;
-import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
 
 /**
- * 保存文章与 AI 会话、调用和采纳操作的关联。
+ * 文章 AI 操作、固定资料试用和会话目录的数据库记录格式。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/11/12 16:38 ✾
  */
 public final class ArticleAiStore {
 
-    private final JdbcTemplate jdbc;
     private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private ArticleAiStore() {
+    }
 
     /**
      * 恢复 AI 操作所需的固定请求和输入版本。
@@ -98,28 +95,6 @@ public final class ArticleAiStore {
         }
     }
 
-    public ArticleAiStore(ArticlePersistenceContext context) {
-        this(context, true);
-    }
-
-    public ArticleAiStore(ArticlePersistenceContext context, boolean verifySchema) {
-        jdbc = new JdbcTemplate(context.dataSource());
-        if (verifySchema) {
-            jdbc.queryForList("SELECT conversation_id FROM arte_article_ai_conversation WHERE 1=0");
-            jdbc.queryForList("SELECT plan_json, invocation_id FROM arte_article_ai_operation WHERE 1=0");
-            jdbc.queryForList("SELECT section_digest FROM arte_article_section_summary WHERE 1=0");
-        }
-    }
-
-    public void verifyActionPreparationSchema() {
-        jdbc.queryForList("SELECT plan_json FROM arte_article_ai_preparation WHERE 1=0");
-    }
-
-    public void savePreparation(String subject, Plan plan, Instant now) {
-        insertPreparation(preparationKey(subject, plan.request().target(), plan.prepared().prepareId()),
-                plan.prepared().expiresAt(), plan, now);
-    }
-
     public record TemplateSource(Target target, com.arte.article.contract.ArticleAi.Selection selection,
                                  ResourceVersionRef selected, ResourceVersionRef before, ResourceVersionRef after,
                                  List<ResourceVersionRef> references, String title, Instant expiresAt) {
@@ -136,64 +111,13 @@ public final class ArticleAiStore {
         }
     }
 
-    public void saveTemplateSource(String subject, String sourceId, TemplateSource source, Instant now) {
-        insertPreparation(templateSourceKey(subject, sourceId), source.expiresAt(), source, now);
-    }
-
-    public Optional<TemplateSource> templateSource(String subject, String sourceId, Instant now) {
-        return jdbc.query("SELECT plan_json FROM arte_article_ai_preparation WHERE id = ? AND expires_ms > ?",
-                (r, n) -> decodeTemplateSource(r.getString(1)), templateSourceKey(subject, sourceId), now.toEpochMilli())
-                .stream().findFirst();
-    }
-
     public static String templateSourceKey(String subject, String sourceId) {
         return ContentDigests.key("article-ai-template-source", subject, sourceId);
-    }
-
-    private void insertPreparation(String key, Instant expiry, Object plan, Instant now) {
-        var expired = jdbc.queryForList("""
-                SELECT id FROM arte_article_ai_preparation WHERE expires_ms <= ? ORDER BY expires_ms, id LIMIT 32
-                """, String.class, now.toEpochMilli());
-        if (!expired.isEmpty()) {
-            jdbc.batchUpdate("DELETE FROM arte_article_ai_preparation WHERE id = ? AND expires_ms <= ?",
-                    expired.stream().map(id -> new Object[]{id, now.toEpochMilli()}).toList());
-        }
-        jdbc.update("INSERT INTO arte_article_ai_preparation (id, expires_ms, plan_json) VALUES (?,?,?)",
-                key, expiry.toEpochMilli(),
-                JSON.writeValueAsString(plan));
-    }
-
-    public Optional<Plan> preparation(String subject, Target target, String prepareId) {
-        return jdbc.query("SELECT plan_json FROM arte_article_ai_preparation WHERE id = ?",
-                (r, n) -> decodePlan(r.getString(1)), preparationKey(subject, target, prepareId)).stream().findFirst();
     }
 
     public static String preparationKey(String subject, Target target, String prepareId) {
         return ContentDigests.key("article-ai-preparation", subject, target.scope().tenantId(), target.scope().workspaceId(),
                 target.articleId(), prepareId);
-    }
-
-    public void verifyChatProposalSchema() {
-        jdbc.queryForList("SELECT id,expires_ms,payload FROM arte_article_chat_proposal WHERE 1=0");
-    }
-
-    public void saveChatProposal(String subject, Target target, String proposal, ArticleChatProposal.Fixed fixed) {
-        long now = java.util.Objects.requireNonNull(jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(3)", Timestamp.class))
-                .getTime();
-        var expired = jdbc.queryForList("SELECT id FROM arte_article_chat_proposal WHERE expires_ms<=? ORDER BY expires_ms,id LIMIT 16",
-                String.class, now);
-        for (String expiredId : expired)
-            jdbc.update("DELETE FROM arte_article_chat_proposal WHERE id=? AND expires_ms<=?", expiredId, now);
-        jdbc.update("INSERT INTO arte_article_chat_proposal (id,expires_ms,payload) VALUES (?,?,?)",
-                proposalKey(subject, target, proposal), fixed.expiresAt().toEpochMilli(), encodeChatProposal(fixed));
-    }
-
-    public Optional<ArticleChatProposal.Fixed> chatProposal(String subject, Target target, String proposal, boolean current) {
-        long now = java.util.Objects.requireNonNull(jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(3)", Timestamp.class)).getTime();
-        return jdbc.query("SELECT payload FROM arte_article_chat_proposal WHERE id=? AND expires_ms>?"
-                                + (current ? " FOR UPDATE" : ""),
-                        (r, n) -> decodeChatProposal(r.getString(1)), proposalKey(subject, target, proposal), now)
-                .stream().findFirst();
     }
 
     public static String proposalKey(String subject, Target target, String proposal) {
@@ -207,41 +131,6 @@ public final class ArticleAiStore {
     public static ArticleChatProposal.Fixed decodeChatProposal(String body) {
         return JSON.readValue(body, ArticleChatProposal.Fixed.class);
     }
-
-    public void link(String subject, Target target, String conversation, Instant now) {
-        try {
-            jdbc.update("""
-                    INSERT INTO arte_article_ai_conversation (id,tenant_id,workspace_id,subject_id,article_id,conversation_id,created_at)
-                    VALUES (?,?,?,?,?,?,?)
-                    """, scopedId(subject, target.scope(), conversation), target.scope().tenantId(), target.scope().workspaceId(), subject, target.articleId(), conversation, Timestamp.from(now));
-        } catch (DuplicateKeyException failure) {
-            if (!linkedArticle(subject, target.scope(), conversation, true).filter(target.articleId()::equals).isPresent()) {
-                throw failure;
-            }
-        }
-    }
-
-    public List<String> conversations(String subject, Target target) {
-        return jdbc.queryForList("""
-                SELECT conversation_id FROM arte_article_ai_conversation
-                WHERE tenant_id=? AND workspace_id=? AND subject_id=? AND article_id=?
-                ORDER BY created_at DESC,conversation_id DESC LIMIT 50
-                """, String.class, target.scope().tenantId(), target.scope().workspaceId(), subject, target.articleId());
-    }
-
-    public void requireConversationTransaction() {
-        if (!org.springframework.transaction.support.TransactionSynchronizationManager.hasResource(jdbc.getDataSource()))
-            throw new IllegalStateException("Article association requires the conversation transaction");
-    }
-
-    private static final String DIRECTORY_FROM = """
-            FROM arte_article_ai_conversation r
-            JOIN arte_ai_conversation_metadata m ON m.owner_key=? AND m.conversation_id=r.conversation_id
-            JOIN arte_ai_conversation c ON c.id_key=m.id_key AND c.owner_key=m.owner_key
-            LEFT JOIN arte_ai_chat_command pending ON pending.active_key=m.id_key
-            WHERE r.tenant_id=? AND r.workspace_id=? AND r.subject_id=? AND r.article_id=?
-              AND m.active=true
-            """;
 
     /**
      * 文章会话目录的游标位置和过滤范围。
@@ -264,35 +153,6 @@ public final class ArticleAiStore {
     public static Instant directoryInstant(Long micros) {
         return micros == null ? null : Instant.ofEpochSecond(Math.floorDiv(micros, 1_000_000),
                 Math.floorMod(micros, 1_000_000) * 1000);
-    }
-
-    private static DirectoryRow directoryRow(ResultSet result, int ignored) throws SQLException {
-        var item = new ConversationList.Item(result.getString("conversation_id"), result.getString("title"),
-                result.getLong("metadata_version"), result.getBoolean("pinned"), result.getBoolean("title_manually_edited"),
-                result.getBoolean("auto_title_resolved"), result.getString("preview_text"), result.getObject("user_message_count", Long.class),
-                directoryInstant(result.getObject("last_message_micros", Long.class)), directoryInstant(result.getLong("sort_micros")),
-                directoryInstant(result.getLong("created_micros")), result.getBoolean("statistics_ready"),
-                result.getString("directory_execution"));
-        return new DirectoryRow(item, result.getLong("sort_micros"));
-    }
-
-    private static final String DIRECTORY_SELECT = """
-            SELECT m.*, CASE WHEN pending.active_key IS NOT NULL THEN 'PENDING'
-              WHEN c.active_invocation IS NOT NULL THEN c.active_kind ELSE NULL END AS directory_execution
-            """;
-
-    private record DirectoryFilter(String sql, List<Object> arguments, String key) {
-    }
-
-    private DirectoryFilter filter(String subject, Target target, String title) {
-        var scope = target.scope();
-        String owner = ContentDigests.key(scope.tenantId(), scope.workspaceId(), subject);
-        String normalized = title.toLowerCase(Locale.ROOT);
-        var parameters = new ArrayList<Object>(List.of(owner, scope.tenantId(), scope.workspaceId(), subject, target.articleId()));
-        if (!normalized.isEmpty())
-            parameters.add(directoryTitlePattern(normalized));
-        return new DirectoryFilter(DIRECTORY_FROM + (normalized.isEmpty() ? "" : " AND LOWER(m.title) LIKE ? ESCAPE '!'"),
-                parameters, directoryKey(owner, target.articleId(), normalized));
     }
 
     public static String directoryTitlePattern(String normalized) {
@@ -319,24 +179,6 @@ public final class ArticleAiStore {
         return ContentDigests.key(filterKey, Boolean.toString(pinned));
     }
 
-    private ConversationList.Page directoryPage(DirectoryFilter filter, boolean pinned, int size, DirectoryCursor cursor,
-                                                boolean inclusive, boolean total) {
-        var parameters = new ArrayList<>(filter.arguments());
-        parameters.add(pinned);
-        String sql = filter.sql() + " AND m.pinned=?";
-        Long count = total ? jdbc.queryForObject("SELECT COUNT(*) " + sql, Long.class, parameters.toArray()) : null;
-        if (cursor != null) {
-            sql += " AND (m.sort_micros<? OR (m.sort_micros=? AND m.conversation_id" + (inclusive ? "<=" : "<") + "?))";
-            parameters.add(cursor.activity());
-            parameters.add(cursor.activity());
-            parameters.add(cursor.id());
-        }
-        parameters.add(size + 1);
-        var rows = jdbc.query(DIRECTORY_SELECT + sql + " ORDER BY m.sort_micros DESC,m.conversation_id DESC LIMIT ?",
-                ArticleAiStore::directoryRow, parameters.toArray());
-        return directoryPage(rows, size, directoryCursorScope(filter.key(), pinned), count);
-    }
-
     public static ConversationList.Page directoryPage(List<DirectoryRow> rows, int size, String cursorScope, Long count) {
         boolean more = rows.size() > size;
         var page = more ? rows.subList(0, size) : rows;
@@ -347,102 +189,6 @@ public final class ArticleAiStore {
                     new DirectoryCursor(cursorScope, last.activity(), last.item().conversationId())));
         }
         return new ConversationList.Page(page.stream().map(DirectoryRow::item).toList(), next, more, count);
-    }
-
-    public ConversationList.Page publicPage(String subject, ArticleChatDirectory.Page request) {
-        var filter = filter(subject, request.target(), request.title());
-        var query = request.page();
-        return directoryPage(filter, query.pinned(), query.size(),
-                directoryCursor(query.cursor(), directoryCursorScope(filter.key(), query.pinned())), false, query.includeTotal());
-    }
-
-    public ConversationList.Window publicWindow(String subject, ArticleChatDirectory.Window request) {
-        var filter = filter(subject, request.target(), request.title());
-        var query = request.window();
-        var pinned = directoryPage(filter, true, 7, null, false, true);
-        DirectoryRow anchor = null;
-        if (query.anchorConversationId() != null) {
-            var parameters = new ArrayList<>(filter.arguments());
-            parameters.add(query.anchorConversationId());
-            anchor = jdbc.query(DIRECTORY_SELECT + filter.sql() + " AND m.pinned=false AND m.conversation_id=?",
-                    ArticleAiStore::directoryRow, parameters.toArray()).stream().findFirst().orElse(null);
-        }
-        var cursor = anchor == null ? null : new DirectoryCursor(directoryCursorScope(filter.key(), false), anchor.activity(), anchor.item().conversationId());
-        var normal = directoryPage(filter, false, Math.min(query.normalSize(), 100 - pinned.records().size()), cursor, true, true);
-        return new ConversationList.Window(pinned, normal, cursor == null ? null : cursor.id(),
-                query.anchorConversationId() != null && cursor == null);
-    }
-
-    public Optional<String> linkedArticle(String subject, Scope scope, String id, boolean current) {
-        return jdbc.queryForList("""
-                SELECT article_id FROM arte_article_ai_conversation WHERE id=?
-                """ + (current ? " FOR UPDATE" : ""), String.class, scopedId(subject, scope, id)).stream().findFirst();
-    }
-
-    public Optional<Row> operation(String subject, Scope scope, String key, boolean current) {
-        return jdbc.query("""
-                SELECT operation_key,request_digest,plan_json,invocation_id,accepted_at FROM arte_article_ai_operation WHERE id=?
-                """ + (current ? " FOR UPDATE" : ""), (r, n) -> row(r), scopedId(subject, scope, key)).stream().findFirst();
-    }
-
-    public void insert(String subject, String key, String digest, Plan plan, Instant now) {
-        Target target = plan.request().target();
-        jdbc.update("""
-                        INSERT INTO arte_article_ai_operation (id,tenant_id,workspace_id,subject_id,article_id,operation_key,request_digest,plan_json,created_at)
-                        VALUES (?,?,?,?,?,?,?,?,?)
-                        """, scopedId(subject, target.scope(), key), target.scope().tenantId(), target.scope().workspaceId(), subject,
-                target.articleId(), key, digest, encodePlan(plan), Timestamp.from(now));
-    }
-
-    public void associate(String subject, Scope scope, String key, String invocation, Instant acceptedAt) {
-        int updated = jdbc.update("""
-                UPDATE arte_article_ai_operation SET invocation_id=?,accepted_at=? WHERE id=? AND invocation_id IS NULL
-                """, invocation, Timestamp.from(acceptedAt), scopedId(subject, scope, key));
-        if (updated == 0 && operation(subject, scope, key, true).filter(row -> invocation.equals(row.invocationId())).isEmpty()) {
-            throw new IllegalStateException("Article AI acceptance mismatch");
-        }
-    }
-
-    public List<Row> operations(String subject, Target target) {
-        return jdbc.query("""
-                SELECT operation_key,plan_json,request_digest,invocation_id,accepted_at FROM arte_article_ai_operation
-                WHERE tenant_id=? AND workspace_id=? AND subject_id=? AND article_id=?
-                ORDER BY created_at DESC,id DESC LIMIT 40
-                """, (r, n) -> row(r), target.scope().tenantId(), target.scope().workspaceId(), subject, target.articleId());
-    }
-
-    public Optional<Row> invocation(String subject, Target target, String invocation) {
-        return jdbc.query("""
-                        SELECT operation_key,plan_json,request_digest,invocation_id,accepted_at FROM arte_article_ai_operation
-                        WHERE tenant_id=? AND workspace_id=? AND subject_id=? AND article_id=? AND invocation_id=?
-                        """, (r, n) -> row(r), target.scope().tenantId(), target.scope().workspaceId(), subject, target.articleId(), invocation)
-                .stream().findFirst();
-    }
-
-    public Optional<SectionSummary> section(Target target, String heading, long atRevision) {
-        return jdbc.query("""
-                        SELECT revision_no,section_digest,summary FROM arte_article_section_summary
-                        WHERE tenant_id=? AND workspace_id=? AND article_id=? AND heading_id=? AND revision_no<=?
-                        ORDER BY revision_no DESC LIMIT 1
-                        """, (row, n) -> new SectionSummary(heading, row.getLong("revision_no"), row.getString("section_digest"),
-                        row.getString("summary"), false), target.scope().tenantId(), target.scope().workspaceId(),
-                target.articleId(), heading, atRevision).stream().findFirst();
-    }
-
-    public void saveSection(Target target, SectionSummary section, Instant now) {
-        int updated = jdbc.update("""
-                        UPDATE arte_article_section_summary SET section_digest=?,summary=?,updated_at=?
-                        WHERE tenant_id=? AND workspace_id=? AND article_id=? AND heading_id=? AND revision_no=?
-                        """, section.sectionDigest(), section.summary(), Timestamp.from(now), target.scope().tenantId(), target.scope().workspaceId(),
-                target.articleId(), section.headingId(), section.revisionNo());
-        if (updated == 0) {
-            jdbc.update("""
-                            INSERT INTO arte_article_section_summary
-                                (article_id,tenant_id,workspace_id,heading_id,revision_no,section_digest,summary,updated_at)
-                            VALUES (?,?,?,?,?,?,?,?)
-                            """, target.articleId(), target.scope().tenantId(), target.scope().workspaceId(), section.headingId(), section.revisionNo(),
-                    section.sectionDigest(), section.summary(), Timestamp.from(now));
-        }
     }
 
     public static Plan decodePlan(String body) {
@@ -459,13 +205,6 @@ public final class ArticleAiStore {
 
     public static String encodeTemplateSource(TemplateSource source) {
         return JSON.writeValueAsString(source);
-    }
-
-    private Row row(ResultSet result) throws SQLException {
-        Plan plan = decodePlan(result.getString("plan_json"));
-        Timestamp accepted = result.getTimestamp("accepted_at");
-        return new Row(result.getString("operation_key"), result.getString("request_digest"), plan,
-                result.getString("invocation_id"), accepted == null ? null : accepted.toInstant());
     }
 
     public static String scopedId(String subject, Scope scope, String key) {

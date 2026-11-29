@@ -14,24 +14,18 @@ import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.contract.ArticleCanvasAi.*;
 import com.arte.article.contract.ArticleFailure;
-import com.arte.article.contract.ArticleWriting;
 import com.arte.article.infrastructure.ArticleCanvasAiStore;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Candidate;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Material;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Work;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.WorkerInput;
-import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.core.application.platform.DefaultCommandExecutor;
-import com.arte.core.application.platform.DefaultCommandExecutor.Result;
 import com.arte.core.diagnostics.SafeExceptionDiagnostics;
-import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
@@ -54,13 +48,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 import static com.arte.article.application.ArticleAiExecutionContext.Operation.*;
-import static com.arte.article.application.ArticleOrganizationCommands.request;
 import static com.arte.article.contract.ArticleErrorCode.*;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 
 /**
  * 画布 AI 的业务线程与候选。模型受理、取消和费用事实始终使用公共 AI 运行时。
@@ -78,12 +68,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     public static final String ADOPT_COMMAND = "article:canvas-ai:adopt";
     public static final String UNDO_COMMAND = "article:canvas-ai:undo";
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private final ArticleCanvasAiStore records;
-    private final ArticleCanvasService canvases;
-    private final ArticleWritingService writing;
     private final ArticleAiContextAdapter texts;
-    private final ArticleOrganizationCommands commands;
-    private final JdbcTransactionRunner tx;
     private final ArticleAiExecutionContext contexts;
     private final PreparedActionService actions;
     private final ExecutionControl control;
@@ -101,7 +86,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public boolean historyAvailable() {
-        return reactiveHistory == null ? records.available() : reactiveHistory.available();
+        return reactiveHistory.available();
     }
 
     public record Task(String canvasType, String task, String entryId, boolean available, String reason,
@@ -214,37 +199,17 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     public record Page<T>(List<T> records, String nextCursor) {
     }
 
-    public ArticleCanvasAiService(ArticleCanvasAiStore records, ArticleCanvasService canvases, ArticleWritingService writing,
-                                  ArticleAiContextAdapter texts, ArticleOrganizationCommands commands, JdbcTransactionRunner tx,
-                                  ArticleAiExecutionContext contexts, PreparedActionService actions, ExecutionControl control,
-                                  AiProperties properties, Clock clock, boolean enabled) {
-        this(records, canvases, writing, texts, commands, tx, contexts, actions, control, properties, clock, enabled, canvases.enabled(), commands::id, null);
-    }
-
     public ArticleCanvasAiService(ReactiveHistory history, ArticleAiContextAdapter texts, ArticleAiExecutionContext contexts,
                                   PreparedActionService actions, ExecutionControl control, AiProperties properties, Clock clock,
                                   PlatformIdGenerator ids, boolean enabled, boolean canvasEnabled) {
-        this(null, null, null, texts, null, null, contexts, actions, control, properties, clock, enabled, canvasEnabled, ids, Objects.requireNonNull(history));
-    }
-
-    private ArticleCanvasAiService(ArticleCanvasAiStore records, ArticleCanvasService canvases, ArticleWritingService writing,
-                                   ArticleAiContextAdapter texts, ArticleOrganizationCommands commands, JdbcTransactionRunner tx,
-                                   ArticleAiExecutionContext contexts, PreparedActionService actions, ExecutionControl control,
-                                   AiProperties properties, Clock clock, boolean enabled, boolean canvasEnabled,
-                                   PlatformIdGenerator ids, ReactiveHistory history) {
-        this.records = records;
-        this.canvases = canvases;
-        this.writing = writing;
         this.texts = texts;
-        this.commands = commands;
-        this.tx = tx;
         this.contexts = contexts;
         this.actions = actions;
         this.control = control;
         this.properties = properties;
         this.clock = clock;
         this.ids = ids;
-        this.reactiveHistory = history;
+        this.reactiveHistory = Objects.requireNonNull(history);
         this.enabled = enabled;
         this.canvasEnabled = canvasEnabled;
         worker = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -301,45 +266,11 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     private Mono<Material> loadPreparation(TrustedActor actor, Prepare input, ExecutionContext current) {
-        if (reactiveHistory == null) return database(() -> tx.readOnly(() -> material(actor, input, current)));
         return reactiveHistory.prepareMaterial(actor, input, facts -> composePreparation(actor, input, current, facts, ids.nextId()));
     }
 
     private Mono<Material> persistMaterial(TrustedActor actor, Material material) {
-        if (reactiveHistory != null) return reactiveHistory.persistMaterial(actor, material);
-        return database(() -> tx.required(() -> {
-            if (material.preview() == null) records.insertMaterial(material);
-            else records.prepared(material);
-            return material;
-        }));
-    }
-
-    private Material material(TrustedActor actor, Prepare input, ExecutionContext current) {
-        var target = input.target();
-        requireEdit(actor, target);
-        var draft = draft(actor, target, input.targetDraft());
-        checkPreparationDraft(input, draft.source());
-        var thread = input.threadId() == null ? null : thread(actor, target, input.threadId(), false);
-        checkPreparationThread(input, thread);
-        Turn parent = input.parentTurnId() == null ? null : turn(actor, target, input.parentTurnId(), false);
-        if (parent != null) checkPreparationParent(input, parent);
-
-        Candidate candidate = usesCandidateBasis(input) ? candidate(actor, target, input.basis().candidateId()) : null;
-        String basis = preparationBasis(input, draft.source(), candidate);
-        var basisReferences = candidate == null ? List.<ResourceVersionRef>of() : material(actor, target, candidate.materialId()).references();
-        var history = preparationHistory(actor, input);
-        var clarification = parent != null && "NEEDS_INPUT".equals(parent.candidateState())
-                ? new PreparationTurn(parent, material(actor, target, parent.materialId()), null) : null;
-        var excerpts = input.references().stream().map(ref -> {
-            checkPreparationReference(ref);
-            return preview(actor, target.scope(), ref);
-        }).toList();
-        long revision = target.branch().draftId() == null ? target.branch().revisionNo()
-                : writing.draftInCurrentTransaction(actor, target.target(), target.branch().draftId()).draft().baseRevision();
-        var inputs = new PreparationInputs(basis, basisReferences, history, clarification, excerpts, revision);
-        var composed = composePreparation(actor, input, current, inputs, ids.nextId());
-        composed.references().stream().filter(ref -> !input.references().contains(ref)).forEach(ref -> preview(actor, target.scope(), ref));
-        return composed;
+        return reactiveHistory.persistMaterial(actor, material);
     }
 
     public static void checkPreparationDraft(Prepare input, ArticleCanvas.Source source) {
@@ -399,29 +330,6 @@ public final class ArticleCanvasAiService implements AutoCloseable {
 
     public static boolean includePreparationTurn(Turn turn) {
         return "SUCCEEDED".equals(turn.executionState()) && List.of("READY", "NEEDS_INPUT").contains(turn.candidateState());
-    }
-
-    private PreparationHistory preparationHistory(TrustedActor actor, Prepare input) {
-        String id = preparationHistoryStart(input);
-        List<PreparationTurn> turns = new ArrayList<>();
-        List<String> notes = new ArrayList<>();
-        Set<String> visited = new HashSet<>();
-        while (id != null && visited.size() < 100 && turns.size() < input.history().maxTurns()) {
-            if (!visited.add(id)) throw new ArticleFailure(CANVAS_AI_INVALID_OUTPUT);
-            var turn = turn(actor, input.target(), id, false);
-            checkPreparationParent(input, turn);
-            if (includePreparationTurn(turn)) {
-                var prior = material(actor, input.target(), turn.materialId());
-                String summary = turn.candidateId() == null ? null : records.candidate(input.target(), subject(actor), turn.candidateId())
-                        .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).result().path("summary").asString();
-                turns.add(new PreparationTurn(turn, prior, summary));
-            } else {
-                notes.add("未发送未完成或失败轮次 " + turn.id());
-            }
-            id = turn.parentTurnId();
-        }
-        if (id != null) notes.add("较早历史未发送");
-        return new PreparationHistory(turns.reversed(), notes);
     }
 
     public static Material composePreparation(TrustedActor actor, Prepare input, ExecutionContext current, PreparationInputs facts, String id) {
@@ -505,78 +413,23 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<CommandReceipt<Operation>> submit(TrustedActor actor, Submit input, String key) {
-        if (reactiveHistory != null) {
-            CommandMeta meta = meta(key);
-            return database(() -> JSON.writeValueAsString(input)).flatMap(encoded -> reactiveHistory.submit(actor, meta, input, encoded, enabled()));
-        }
-        return database(() -> commands.execute(actor, input.target().scope(), meta(key), SUBMIT_COMMAND, OPERATION_SCHEMA, Operation.class,
-                List.of(JSON.writeValueAsString(input)), editGates(input.target()), prior -> requireRead(actor, prior.target()), operation -> {
-                    Material material = records.prepared(input.target(), subject(actor), input.prepareId()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-                    if (!enabled()) {
-                        throw new ArticleFailure(CAPABILITY_NOT_READY);
-                    }
-                    if (records.materialTurn(input.target(), subject(actor), material.id()).isPresent()) {
-                        throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
-                    }
-                    if (!input.target().equals(material.request().target())) {
-                        throw new ArticleFailure(NOT_FOUND);
-                    }
-                    if (!material.expiresAt().isAfter(clock.instant()) || !material.preview().contentDigest().equals(input.contentDigest())
-                            || input.expectedThreadVersion() != material.request().expectedThreadVersion()) {
-                        throw new ArticleFailure(AI_OPERATION_EXPIRED);
-                    }
-                    draft(actor, input.target(), material.request().targetDraft());
-                    Prepare request = material.request();
-                    String threadId = request.threadId() == null ? ids.nextId() : request.threadId();
-                    ArticleCanvasAiStore.Thread thread = request.threadId() == null
-                            ? new ArticleCanvasAiStore.Thread(threadId, input.target(), subject(actor), request.canvasType(), request.targetDraft().canvasDraftId(), 0, null, null, clock.instant())
-                            : thread(actor, input.target(), threadId, true);
-                    if (thread.version() != input.expectedThreadVersion()) {
-                        throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-                    }
-                    if (thread.activeTurnId() != null) {
-                        throw new ArticleFailure(CANVAS_AI_THREAD_BUSY);
-                    }
-                    Turn turn = new Turn(operation, threadId, request.parentTurnId(), material.id(), key, ArticleCanvasAiSource.digest(JSON.writeValueAsString(input)),
-                            null, "SUBMITTING", "PENDING", null, null, null, 1, clock.instant());
-                    if (request.threadId() == null) {
-                        records.insertThread(thread);
-                    }
-                    ArticleCanvasAiStore.Thread next = new ArticleCanvasAiStore.Thread(thread.id(), thread.target(), thread.subjectId(), thread.canvasType(), thread.canvasDraftId(),
-                            thread.version() + 1, turn.id(), turn.id(), clock.instant());
-                    if (!records.updateThread(next, thread.version())) {
-                        throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-                    }
-                    records.insertTurn(input.target(), subject(actor), turn);
-                    commands.changed(actor, input.target().scope(), SUBMIT_COMMAND, operation, turn.id(), next.version());
-                    return new Result<>(new Operation(input.target(), threadId, next.version(), turn), next.version());
-                }));
+        CommandMeta meta = meta(key);
+        return Mono.fromCallable(() -> JSON.writeValueAsString(input)).subscribeOn(Schedulers.boundedElastic())
+                .flatMap(encoded -> reactiveHistory.submit(actor, meta, input, encoded, enabled()));
     }
 
     public Mono<Operation> receipt(TrustedActor actor, Authentication auth, Query query) {
-        var turn = reactiveHistory == null ? database(() -> {
-            requireRead(actor, query.target());
-            return records.operation(query.target(), subject(actor), query.operationKey()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-        }) : reactiveHistory.turnForReceipt(actor, query);
+        var turn = reactiveHistory.turnForReceipt(actor, query);
         return turn.flatMap(value -> advance(actor, auth, query.target(), value, null));
     }
 
     public Mono<JsonNode> materials(TrustedActor actor, Query query) {
-        if (reactiveHistory != null) return reactiveHistory.materials(actor, query);
-        return database(() -> {
-            requireRead(actor, query.target());
-            Material material = material(actor, query.target(), query.materialSnapshotId());
-            material.references().forEach(ref -> preview(actor, query.target().scope(), ref));
-            return JSON.readTree(material.inputJson());
-        });
+        return reactiveHistory.materials(actor, query);
     }
 
     public Mono<Page<ArticleCanvasAiStore.Thread>> threads(TrustedActor actor, Query query) {
         int size = limit(query.limit());
-        var lookup = reactiveHistory == null ? database(() -> {
-            requireRead(actor, query.target());
-            return records.threads(query.target(), subject(actor), query.cursor(), size + 1);
-        }) : reactiveHistory.threads(actor, query, size + 1);
+        var lookup = reactiveHistory.threads(actor, query, size + 1);
         return lookup.map(values -> {
             List<ArticleCanvasAiStore.Thread> page = values.stream().limit(size).toList();
             return new Page<>(page, values.size() > size ? ArticleCanvasAiStore.cursor(page.getLast().updatedAt(), page.getLast().id()) : null);
@@ -585,11 +438,7 @@ public final class ArticleCanvasAiService implements AutoCloseable {
 
     public Mono<Page<Turn>> turns(TrustedActor actor, Query query) {
         int size = limit(query.limit());
-        var lookup = reactiveHistory == null ? database(() -> {
-            requireRead(actor, query.target());
-            thread(actor, query.target(), query.threadId(), false);
-            return records.turns(query.target(), subject(actor), query.threadId(), query.cursor(), size + 1);
-        }) : reactiveHistory.turns(actor, query, size + 1);
+        var lookup = reactiveHistory.turns(actor, query, size + 1);
         return lookup.map(values -> {
             List<Turn> page = values.stream().limit(size).toList();
             return new Page<>(page, values.size() > size ? ArticleCanvasAiStore.cursor(page.getLast().createdAt(), page.getLast().id()) : null);
@@ -597,65 +446,27 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     public Mono<JsonNode> selection(TrustedActor actor, Options input) {
-        if (reactiveHistory != null) return reactiveHistory.selection(actor, input);
-        return database(() -> {
-            requireRead(actor, input.target());
-            ArticleCanvasStore.Draft draft = draft(actor, input.target(), input.targetDraft());
-            String source = input.candidateId() == null ? draft.source().source() : candidate(actor, input.target(), input.candidateId()).source();
-            return ArticleCanvasAiSource.options(draft.source().canvasType(), source);
-        });
+        return reactiveHistory.selection(actor, input);
     }
 
     public Mono<ArticleAiContextAdapter.Excerpt> reference(TrustedActor actor, Authentication auth, Reference input) {
         return readable(actor, input.target()).then(Mono.defer(() -> contexts.prepare(auth, input.target().target(), CANVAS_RECOVERY, Duration.ofSeconds(30), null, properties.releaseRef(), UUID.randomUUID().toString(), current -> {
                     same(actor, current);
                     return texts.pin(new ResourceSelection("article", input.articleId(), Long.toString(input.revisionNo()), null, null, input.headingId(), null), current)
-                            .flatMap(ref -> reactiveHistory == null ? database(() -> preview(actor, input.target().scope(), ref))
-                                    : reactiveHistory.reference(actor, input.target(), ref));
+                            .flatMap(ref -> reactiveHistory.reference(actor, input.target(), ref));
                 })));
     }
 
     public Mono<CommandReceipt<?>> adoptionReceipt(TrustedActor actor, AdoptionQuery query) {
-        if (reactiveHistory != null) return reactiveHistory.adoptionReceipt(actor, query);
-        return database(() -> {
-            requireRead(actor, query.target());
-            if (!List.of("adopt", "undo").contains(query.command())) {
-                throw new IllegalArgumentException("invalid command");
-            }
-            CommandReceipt<?> result = commands.receipt(actor, query.target().scope(), "article:canvas-ai:" + query.command(), query.operationKey());
-            if (!(result.value() instanceof Adoption adoption)) {
-                throw new ArticleFailure(NOT_FOUND);
-            }
-            ArticleCanvasAiStore.Adoption stored = records.adoption(query.target(), subject(actor), adoption.adoptionId(), false)
-                    .orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-            thread(actor, query.target(), stored.threadId(), false);
-            return result;
-        });
+        return reactiveHistory.adoptionReceipt(actor, query);
     }
 
     public Mono<CandidateView> candidate(TrustedActor actor, Query query) {
-        if (reactiveHistory != null) return reactiveHistory.candidate(actor, query);
-        return database(() -> {
-            requireRead(actor, query.target());
-            Candidate candidate = candidate(actor, query.target(), query.candidateId());
-            Material material = material(actor, query.target(), candidate.materialId());
-            material.references().forEach(ref -> preview(actor, query.target().scope(), ref));
-            boolean stale;
-            try {
-                draft(actor, query.target(), material.request().targetDraft());
-                stale = false;
-            } catch (ArticleFailure failure) {
-                stale = true;
-            }
-            return new CandidateView(candidate, stale, material.request().targetDraft());
-        });
+        return reactiveHistory.candidate(actor, query);
     }
 
     private Mono<Operation> advance(TrustedActor actor, Authentication auth, TargetRef target, Turn initial, Work lease) {
-        var input = reactiveHistory == null ? database(() -> {
-            requireRead(actor, target);
-            return material(actor, target, initial.materialId());
-        }) : reactiveHistory.advanceMaterial(actor, target, initial.materialId());
+        var input = reactiveHistory.advanceMaterial(actor, target, initial.materialId());
         return input.flatMap(material -> {
             if (settled(initial)) {
                 return contexts.prepare(auth, target.target(), CANVAS_READ, Duration.ofSeconds(30), material.request().budgetRef(), material.releaseRef(), aiKey(initial.operationKey()),
@@ -715,17 +526,11 @@ public final class ArticleCanvasAiService implements AutoCloseable {
     }
 
     private Mono<Operation> readOperation(TrustedActor actor, TargetRef target, String turnId) {
-        return reactiveHistory == null ? database(() -> operation(actor, target, turnId)) : reactiveHistory.operation(actor, target, turnId);
+        return reactiveHistory.operation(actor, target, turnId);
     }
 
     private Mono<Operation> changeTurn(TrustedActor actor, TargetRef target, String turnId, Work lease, Function<Turn, TurnUpdate> change) {
-        if (reactiveHistory != null) return reactiveHistory.changeTurn(actor, target, turnId, lease, change);
-        return database(() -> commands.guarded(actor, readGates(target), () -> {
-            checkLease(lease);
-            Turn current = turn(actor, target, turnId, true);
-            saveTurn(actor, target, current, change.apply(current));
-            return operation(actor, target, turnId);
-        }));
+        return reactiveHistory.changeTurn(actor, target, turnId, lease, change);
     }
 
     private Mono<AcceptedExecution> accepted(TrustedActor actor, Authentication auth, TargetRef target, Turn initial, Material material, Work lease) {
@@ -745,19 +550,8 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         }).flatMap(decision -> !settled(decision.turn()) ? contexts.prepare(auth, target.target(), CANVAS_ACTION, Duration.ofSeconds(material.request().timeoutSeconds()),
                 material.request().budgetRef(), material.releaseRef(), aiKey(initial.operationKey()), material.deadline(), prepared -> {
                     same(actor, prepared);
-                    if (reactiveHistory != null || texts.hasReactiveSources()) {
-                        return actions.submitPreparedReactive(material.preview().prepareId(), prepared,
-                                () -> texts.requireCanvasTarget(target, material.request().targetDraft(), initial.id(), lease, prepared));
-                    }
-                    return actions.submitPrepared(material.preview().prepareId(), prepared, () -> commands.guarded(actor, editGates(target), () -> {
-                        checkLease(lease);
-                        Turn now = turn(actor, target, initial.id(), true);
-                        if ("CANCEL_REQUESTED".equals(now.executionState()) || settled(now)) {
-                            throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-                        }
-                        draft(actor, target, material.request().targetDraft());
-                        return null;
-                    }));
+                    return actions.submitPreparedReactive(material.preview().prepareId(), prepared,
+                            () -> texts.requireCanvasTarget(target, material.request().targetDraft(), initial.id(), lease, prepared));
                 }) : Mono.empty())));
     }
 
@@ -824,11 +618,6 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         };
     }
 
-    private void update(TrustedActor actor, TargetRef target, Turn current, String invocation, String state, String resultState,
-                        String candidateId, JsonNode question, String failure, boolean finished) {
-        saveTurn(actor, target, current, nextTurn(current, invocation, state, resultState, candidateId, question, failure, finished, null));
-    }
-
     private static TurnUpdate nextTurn(Turn current, String invocation, String state, String resultState, String candidateId,
                                        JsonNode question, String failure, boolean finished, Validation validation) {
         if (settled(current)) {
@@ -840,146 +629,25 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         return new TurnUpdate(next, finished);
     }
 
-    private void saveTurn(TrustedActor actor, TargetRef target, Turn current, TurnUpdate change) {
-        if (change.turn() == current) return;
-        if (change.candidate() != null) records.insertCandidate(target, subject(actor), change.candidate());
-        records.updateTurn(target, subject(actor), change.turn());
-        if (change.finished()) {
-            ArticleCanvasAiStore.Thread thread = thread(actor, target, current.threadId(), true);
-            if (current.id().equals(thread.activeTurnId())) {
-                if (!records.updateThread(new ArticleCanvasAiStore.Thread(thread.id(), thread.target(), thread.subjectId(), thread.canvasType(), thread.canvasDraftId(),
-                        thread.version() + 1, thread.headTurnId(), null, clock.instant()), thread.version())) {
-                    throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-                }
-            }
-        }
-    }
-
-    private Operation operation(TrustedActor actor, TargetRef target, String turnId) {
-        Turn turn = turn(actor, target, turnId, false);
-        ArticleCanvasAiStore.Thread thread = thread(actor, target, turn.threadId(), false);
-        return new Operation(target, thread.id(), thread.version(), turn);
-    }
-
     public Mono<CommandReceipt<Operation>> cancel(TrustedActor actor, Cancel input, String key) {
-        if (reactiveHistory != null) {
-            CommandMeta meta = meta(key);
-            return database(() -> DefaultCommandExecutor.digest(List.of(JSON.writeValueAsString(input))))
-                    .flatMap(digest -> reactiveHistory.cancel(actor, meta, input, digest));
-        }
-        return database(() -> commands.execute(actor, input.target().scope(), meta(key), CANCEL_COMMAND, OPERATION_SCHEMA, Operation.class,
-                List.of(JSON.writeValueAsString(input)), readGates(input.target()), prior -> requireRead(actor, input.target()), operation -> {
-                    Turn turn = turn(actor, input.target(), input.turnId(), true);
-                    ArticleCanvasAiStore.Thread thread = thread(actor, input.target(), turn.threadId(), true);
-                    if (thread.version() != input.expectedThreadVersion()) {
-                        throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-                    }
-                    if (!settled(turn)) {
-                        update(actor, input.target(), turn, turn.invocationId(), "CANCEL_REQUESTED", turn.candidateState(), null, null, null, false);
-                    }
-                    return new Result<>(operation(actor, input.target(), turn.id()), thread.version());
-                }));
+        CommandMeta meta = meta(key);
+        return Mono.fromCallable(() -> DefaultCommandExecutor.digest(List.of(JSON.writeValueAsString(input))))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(digest -> reactiveHistory.cancel(actor, meta, input, digest));
     }
 
     public Mono<CommandReceipt<Adoption>> adopt(TrustedActor actor, Adopt input, String key) {
-        if (reactiveHistory != null) {
-            CommandMeta meta = meta(key);
-            return database(() -> DefaultCommandExecutor.digest(List.of(JSON.writeValueAsString(input))))
-                    .flatMap(digest -> reactiveHistory.adopt(actor, meta, input, digest));
-        }
-        return database(() -> commands.execute(actor, input.target().scope(), meta(key), ADOPT_COMMAND, ADOPTION_SCHEMA, Adoption.class,
-                List.of(JSON.writeValueAsString(input)), editGates(input.target()), prior -> requireRead(actor, input.target()), operation -> {
-                    Candidate candidate = candidate(actor, input.target(), input.candidateId());
-                    if (!candidate.resultDigest().equals(input.resultDigest()) || !candidate.sourceDigest().equals(input.candidateSourceDigest())) {
-                        throw new ArticleFailure(CANVAS_AI_INVALID_OUTPUT);
-                    }
-                    Material material = material(actor, input.target(), candidate.materialId());
-                    material.references().forEach(ref -> preview(actor, input.target().scope(), ref));
-                    ArticleCanvasAiStore.Thread thread = thread(actor, input.target(), candidate.threadId(), true);
-                    if (thread.version() != input.expectedThreadVersion()) {
-                        throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-                    }
-                    String before;
-                    String instance;
-                    ArticleCanvas.DraftReceipt receipt;
-                    DraftRef adoptedTarget;
-                    ArticleCanvas.Source source = new ArticleCanvas.Source(material.request().canvasType(), "AI 画布", candidate.source(), candidate.sourceDigest(), 1);
-                    if ("APPLY_DRAFT".equals(input.destination())) {
-                        if (!input.targetDraft().equals(material.request().targetDraft())) {
-                            throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-                        }
-                        ArticleCanvasStore.Draft current;
-                        try {
-                            current = draft(actor, input.target(), input.targetDraft());
-                        } catch (ArticleFailure changed) {
-                            throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-                        }
-                        before = current.source().source();
-                        instance = current.instance();
-                        adoptedTarget = input.targetDraft();
-                        source = new ArticleCanvas.Source(source.canvasType(), current.source().title(), source.source(), source.sourceDigest(), Math.min(current.source().coverPage(), ArticleCanvasSource.validate(source).size()));
-                        receipt = canvases.replaceAiDraft(actor, input.target().target(), input.target().branch(), adoptedTarget.canvasDraftId(), adoptedTarget.canvasDraftVersion(),
-                                adoptedTarget.sourceDigest(), instance, adoptedTarget.targetNode(), source);
-                    } else if ("NEW_DRAFT".equals(input.destination())) {
-                        if ("REPLACE".equals(input.targetDraft().targetNode().kind())) {
-                            throw new ArticleFailure(CANVAS_TARGET_MISSING);
-                        }
-                        before = emptyDraftSource(source.canvasType());
-                        instance = ids.nextId();
-                        receipt = canvases.saveDraft(actor, meta(aiKey("new-" + operation)), new ArticleCanvas.SaveDraft(input.target().scope(), input.target().articleId(), input.target().branch(),
-                                input.targetDraft().targetNode(), instance, null, 0, source)).value();
-                        adoptedTarget = new DraftRef(receipt.canvasDraftId(), 0, instance, ArticleCanvasAiSource.digest(before), input.targetDraft().targetNode());
-                    } else {
-                        throw new IllegalArgumentException("unsupported canvas adoption destination");
-                    }
-                    ArticleCanvasAiStore.Adoption adoption = new ArticleCanvasAiStore.Adoption(operation, candidate.id(), thread.id(), receipt.canvasDraftId(), instance, adoptedTarget,
-                            before, ArticleCanvasAiSource.digest(before), receipt.sourceDigest(), receipt.canvasDraftVersion(), "APPLIED", clock.instant());
-                    records.insertAdoption(input.target(), subject(actor), adoption);
-                    long version = advanceThread(thread);
-                    commands.changed(actor, input.target().scope(), ADOPT_COMMAND, operation, receipt.canvasDraftId(), receipt.canvasDraftVersion());
-                    return new Result<>(new Adoption(operation, version, receipt.canvasDraftId(), receipt.canvasDraftVersion(), receipt.sourceDigest(), source.source(), instance, true), version);
-                }));
+        CommandMeta meta = meta(key);
+        return Mono.fromCallable(() -> DefaultCommandExecutor.digest(List.of(JSON.writeValueAsString(input))))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(digest -> reactiveHistory.adopt(actor, meta, input, digest));
     }
 
     public Mono<CommandReceipt<Adoption>> undo(TrustedActor actor, Undo input, String key) {
-        if (reactiveHistory != null) {
-            CommandMeta meta = meta(key);
-            return database(() -> DefaultCommandExecutor.digest(List.of(JSON.writeValueAsString(input))))
-                    .flatMap(digest -> reactiveHistory.undo(actor, meta, input, digest));
-        }
-        return database(() -> commands.execute(actor, input.target().scope(), meta(key), UNDO_COMMAND, ADOPTION_SCHEMA, Adoption.class,
-                List.of(JSON.writeValueAsString(input)), editGates(input.target()), prior -> requireRead(actor, input.target()), operation -> {
-                    ArticleCanvasAiStore.Adoption old = records.adoption(input.target(), subject(actor), input.adoptionId(), true).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-                    if (!"APPLIED".equals(old.state()) || !old.editorInstance().equals(input.editorInstance()) || old.afterVersion() != input.expectedDraftVersion()
-                            || !old.afterDigest().equals(input.expectedSourceDigest())) {
-                        throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-                    }
-                    ArticleCanvasAiStore.Thread thread = thread(actor, input.target(), old.threadId(), true);
-                    ArticleCanvasStore.Draft currentDraft = canvases.requireAiDraft(actor, input.target().target(), input.target().branch(), old.canvasDraftId(),
-                            old.afterVersion(), old.afterDigest(), old.editorInstance(), old.targetDraft().targetNode());
-                    ArticleCanvas.Source source = new ArticleCanvas.Source(thread.canvasType(), currentDraft.source().title(), old.beforeSource(), old.beforeDigest(),
-                            Math.min(currentDraft.source().coverPage(), ArticleCanvasSource.validate(new ArticleCanvas.Source(thread.canvasType(), currentDraft.source().title(), old.beforeSource(), old.beforeDigest(), 1)).size()));
-                    ArticleCanvas.DraftReceipt receipt;
-                    try {
-                        receipt = canvases.replaceAiDraft(actor, input.target().target(), input.target().branch(), old.canvasDraftId(), old.afterVersion(), old.afterDigest(),
-                                old.editorInstance(), old.targetDraft().targetNode(), source);
-                    } catch (ArticleFailure failure) {
-                        throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-                    }
-                    records.updateAdoption(input.target(), subject(actor), new ArticleCanvasAiStore.Adoption(old.id(), old.candidateId(), old.threadId(), old.canvasDraftId(), old.editorInstance(), old.targetDraft(),
-                            old.beforeSource(), old.beforeDigest(), old.afterDigest(), old.afterVersion(), "UNDONE", old.createdAt()));
-                    long version = advanceThread(thread);
-                    commands.changed(actor, input.target().scope(), UNDO_COMMAND, operation, old.canvasDraftId(), receipt.canvasDraftVersion());
-                    return new Result<>(new Adoption(old.id(), version, receipt.canvasDraftId(), receipt.canvasDraftVersion(), receipt.sourceDigest(), source.source(), old.editorInstance(), false), version);
-                }));
-    }
-
-    private long advanceThread(ArticleCanvasAiStore.Thread thread) {
-        if (!records.updateThread(new ArticleCanvasAiStore.Thread(thread.id(), thread.target(), thread.subjectId(), thread.canvasType(), thread.canvasDraftId(),
-                thread.version() + 1, thread.headTurnId(), thread.activeTurnId(), clock.instant()), thread.version())) {
-            throw new ArticleFailure(CANVAS_AI_BASE_CHANGED);
-        }
-        return thread.version() + 1;
+        CommandMeta meta = meta(key);
+        return Mono.fromCallable(() -> DefaultCommandExecutor.digest(List.of(JSON.writeValueAsString(input))))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(digest -> reactiveHistory.undo(actor, meta, input, digest));
     }
 
     private static boolean settled(Turn turn) {
@@ -994,78 +662,8 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         return ArticleCanvasAiSource.digest("article-canvas-ai:" + key);
     }
 
-    private void checkLease(Work lease) {
-        if (lease != null && !records.leaseCurrent(lease)) {
-            throw new ArticleFailure(OPERATION_PENDING);
-        }
-    }
-
-    private <T> Mono<T> database(Supplier<T> work) {
-        return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
-    }
-
-    private void requireRead(TrustedActor actor, TargetRef target) {
-        article(actor, target);
-    }
-
     private Mono<Void> readable(TrustedActor actor, TargetRef target) {
-        if (reactiveHistory != null) return reactiveHistory.requireRead(actor, target);
-        return Mono.fromRunnable(() -> requireRead(actor, target)).subscribeOn(Schedulers.boundedElastic()).then();
-    }
-
-    private void requireEdit(TrustedActor actor, TargetRef target) {
-        if (!article(actor, target).editable()) {
-            throw new ArticleFailure(ACCESS_DENIED);
-        }
-    }
-
-    private ArticleWriting.Detail article(TrustedActor actor, TargetRef target) {
-        return tx.isTransactionActive() ? writing.getInCurrentTransaction(actor, target.target()) : writing.get(actor, target.target());
-    }
-
-    private ArticleAiContextAdapter.Excerpt preview(TrustedActor actor, Scope scope, ResourceVersionRef reference) {
-        return tx.isTransactionActive() ? texts.previewInCurrentTransaction(actor, scope, reference) : texts.preview(actor, scope, reference);
-    }
-
-    private ArticleCanvasStore.Draft draft(TrustedActor actor, TargetRef target, DraftRef draft) {
-        return canvases.requireAiDraft(actor, target.target(), target.branch(), draft.canvasDraftId(), draft.canvasDraftVersion(), draft.sourceDigest(), draft.editorInstance(), draft.targetNode());
-    }
-
-    private ArticleCanvasAiStore.Thread thread(TrustedActor actor, TargetRef target, String id, boolean lock) {
-        ArticleCanvasAiStore.Thread thread = records.thread(target, subject(actor), id, lock).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-        if (!Objects.equals(thread.target().branch().draftId(), target.branch().draftId())) {
-            throw new ArticleFailure(NOT_FOUND);
-        }
-        return thread;
-    }
-
-    private Material material(TrustedActor actor, TargetRef target, String id) {
-        Material material = records.material(target, subject(actor), id).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-        if (!Objects.equals(material.request().target().branch().draftId(), target.branch().draftId())) {
-            throw new ArticleFailure(NOT_FOUND);
-        }
-        return material;
-    }
-
-    private Turn turn(TrustedActor actor, TargetRef target, String id, boolean lock) {
-        return records.turn(target, subject(actor), id, lock).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-    }
-
-    private Candidate candidate(TrustedActor actor, TargetRef target, String id) {
-        Candidate value = records.candidate(target, subject(actor), id).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-        if (!value.expiresAt().isAfter(clock.instant())) {
-            throw new ArticleFailure(CANVAS_AI_CANDIDATE_EXPIRED);
-        }
-        thread(actor, target, value.threadId(), false);
-        return value;
-    }
-
-    private static List<AccessRequest> editGates(TargetRef target) {
-        return List.of(request(target.scope(), ArticleCollaborationService.ref(target.target()), ARTICLE_EDIT));
-    }
-
-    private static List<AccessRequest> readGates(TargetRef target) {
-        return List.of(request(target.scope(), ArticleCollaborationService.ref(target.target()), ARTICLE_READ));
+        return reactiveHistory.requireRead(actor, target);
     }
 
     private static String subject(TrustedActor actor) {
@@ -1106,20 +704,16 @@ public final class ArticleCanvasAiService implements AutoCloseable {
         if (!running.compareAndSet(false, true)) {
             return;
         }
-        var pending = reactiveHistory == null ? database(records::pending).flatMapMany(Flux::fromIterable) : reactiveHistory.pendingWork();
+        var pending = reactiveHistory.pendingWork();
         pending.concatMap(work -> {
-            var claim = reactiveHistory == null ? database(() -> records.claim(work)) : reactiveHistory.claimWork(work);
+            var claim = reactiveHistory.claimWork(work);
             return claim.filter(Boolean::booleanValue).flatMap(claimed -> recover(work));
         }, 1).doFinally(signal -> running.set(false)).subscribe(ignored -> {
         }, failure -> running.set(false));
     }
 
     private Mono<Void> recover(Work work) {
-        var input = reactiveHistory == null ? database(() -> {
-            Turn turn = records.operation(work.target(), work.subjectId(), work.operationKey()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-            Material material = records.material(work.target(), work.subjectId(), turn.materialId()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-            return new WorkerInput(turn, material);
-        }) : reactiveHistory.workerInput(work);
+        var input = reactiveHistory.workerInput(work);
         return input.flatMap(fixed -> {
             Turn turn = fixed.turn();
             Material material = fixed.material();
@@ -1129,11 +723,10 @@ public final class ArticleCanvasAiService implements AutoCloseable {
                                 if (!work.subjectId().equals(context.authorization().principal().subjectId())) {
                                     return Mono.error(new ArticleFailure(ACCESS_DENIED));
                                 }
-                                return reactiveHistory == null ? database(() -> texts.actor(context)) : reactiveHistory.workerActor(context);
+                        return reactiveHistory.workerActor(context);
                             }).flatMap(actor -> advance(actor, auth, work.target(), turn, work));
         }).timeout(Duration.ofSeconds(25)).onErrorResume(failure -> Mono.empty()).then(Mono.defer(() -> {
-            if (reactiveHistory != null) return reactiveHistory.releaseWork(work);
-            return Mono.fromRunnable(() -> records.release(work)).subscribeOn(Schedulers.boundedElastic()).then();
+            return reactiveHistory.releaseWork(work);
         }));
     }
 

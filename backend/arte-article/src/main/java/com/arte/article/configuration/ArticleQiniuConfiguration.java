@@ -30,7 +30,7 @@ import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
  * @since 2026/11/12 12:50 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.article.collaboration", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
 @ConditionalOnProperty(prefix = "arte.article.attachments", name = "storage", havingValue = "qiniu")
 public class ArticleQiniuConfiguration {
 

@@ -2,19 +2,11 @@
 
 ## 启用
 
-1. 确认已安装 AC0 V2.11、AC2 和平台 ACL 表，执行 [AC3 MySQL DDL](scripts/arte-article-ac3-ddl-mysql.sql)
-   。升级已有写作环境时，暂停业务写入后执行 [已有文章的导出授权迁移](scripts/arte-article-ac3-existing-export-grants-mysql.sql)
-   。迁移只补既有创建者的初始导出授权，保留原成员代次，跳过已有或已撤销的导出授权。
-2. 保持 AC1 写作和 AC2 组织已启用，将 `arte.article.collaboration.enabled` 设为 `true`，重建并启动后端。
-   `GET /arte/article/capabilities` 应返回 `implementationStage=AC3`。
+1. 全新数据库初始化清单执行 [AC3 MySQL DDL](scripts/arte-article-ac3-ddl-mysql.sql)。
+2. 启用 `arte.article.writing.enabled`，能力接口应报告 `collaboration=true`。
 3. 在租户和工作空间的通用政策允许创建文章附件与导出文章。交付政策在文章主页配置，公开发布、免登录链接和远程图片主机分别设置，默认关闭。远程图片还需租户与空间的文章外发政策允许。
 4. 部署前端静态产物，同源保留 `/article-read/` 静态目录及 `/arte/article-public/` API 路由。免登录会话使用 HTTPS 和路径限定的
    `Secure`、`HttpOnly`、`SameSite=Strict` Cookie。
-5. 已安装旧版 AC3
-   表的环境，在部署主页「公开文章」前执行一次 [公开列表升级](scripts/arte-article-ac3-public-feed-upgrade-mysql.sql)。
-   新安装环境使用上面的 AC3 MySQL DDL。历史发布以现存更新时间初始化，新发布及公开快照更新记录实际发布时间。
-6. 已安装 AC3 的实例在升级附件上传前执行 [附件分块升级脚本](scripts/arte-article-ac3-attachment-parts-upgrade-mysql.sql)
-   。原有附件可继续读取。
 
 ## 私有附件上传和下载
 
@@ -56,8 +48,7 @@
 反向代理、七牛私有桶和远程图片白名单。可用慢速客户端下载并中途关闭连接，验证代理会关闭 Java 上游连接，再用带授权的 Range
 请求核对实际七牛数据。
 
-已安装 AC3 的库需执行一次[公开快照另存升级脚本](scripts/arte-article-public-copy-upgrade-mysql.sql)。新安装由 AC3
-建表脚本直接创建相关字段和表。既有公开发布可在发布管理中开启读者另存。副本创建到选定工作空间根目录，附件取自该次发布的快照。
+AC3 建表脚本包含公开快照另存的字段和表。发布管理中可以开启读者另存。副本创建到选定工作空间根目录，附件取自该次发布的快照。
 
 「批量 Markdown（ZIP）」从工作空间的导入入口打开，按包内 Markdown 路径建目录。一次导入最多 50 篇文章和 50 个目录，包上传和解压后的总量分别上限
 24 MiB。目标空间需允许创建文章、目录以及包内有资源时创建附件。普通文件作为私有下载附件，包内单个附件上限 8 MiB。批量导入按

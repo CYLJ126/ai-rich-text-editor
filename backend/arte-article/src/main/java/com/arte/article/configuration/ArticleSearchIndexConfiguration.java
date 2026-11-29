@@ -17,7 +17,7 @@ import org.springframework.data.elasticsearch.client.elc.ReactiveElasticsearchCl
  * @since 2026/11/18 20:26 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.article.search", name = {"enabled", "elasticsearch.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.search.elasticsearch.enabled"}, havingValue = "true")
 public class ArticleSearchIndexConfiguration {
 
     @Bean

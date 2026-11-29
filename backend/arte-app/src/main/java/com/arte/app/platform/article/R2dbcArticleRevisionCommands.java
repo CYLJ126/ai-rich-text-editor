@@ -80,6 +80,7 @@ import com.arte.core.utils.platform.PlatformChecks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -161,16 +162,27 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
     private final R2dbcArticleCanvasWriteStore canvasStore;
     private final R2dbcWhiteboardAssets whiteboardAssets;
 
+    @Autowired
     public R2dbcArticleRevisionCommands(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                        R2dbcCommandReceiptStore receipts, PlatformJson json, PlatformIdGenerator ids, PublicOutboxStore outbox,
                                        ArticleDocumentCodec codec, @Qualifier("platformWorkspaceClock") Clock clock,
-                                       @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
-                                       @Value("${arte.article.collaboration.enabled:false}") boolean collaborationEnabled,
-                                       @Value("${arte.article.search.enabled:false}") boolean searchEnabled,
                                        @Value("${arte.article.search.elasticsearch.enabled:false}") boolean elasticsearchEnabled,
                                        @Value("${arte.article.canvas.enabled:false}") boolean canvasEnabled,
-                                       @Value("${arte.article.canvas.handwriting.enabled:false}") boolean handwritingEnabled,
-                                       @Value("${arte.article.governance.enabled:false}") boolean governanceEnabled,
+                                        ObjectProvider<ArticlePrivateObjectStore> objects) {
+        this(database, transactions, identities, receipts, json, ids, outbox, codec, clock,
+                true, true, true, elasticsearchEnabled, canvasEnabled, canvasEnabled, true, objects);
+    }
+
+    public R2dbcArticleRevisionCommands(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                        R2dbcCommandReceiptStore receipts, PlatformJson json, PlatformIdGenerator ids, PublicOutboxStore outbox,
+                                        ArticleDocumentCodec codec, Clock clock,
+                                        boolean organizationEnabled,
+                                        boolean collaborationEnabled,
+                                        boolean searchEnabled,
+                                        boolean elasticsearchEnabled,
+                                        boolean canvasEnabled,
+                                        boolean handwritingEnabled,
+                                        boolean governanceEnabled,
                                        ObjectProvider<ArticlePrivateObjectStore> objects) {
         this.database = database;
         this.transactions = transactions;
@@ -180,7 +192,8 @@ public final class R2dbcArticleRevisionCommands implements ArticleRevisionComman
                 organizationEnabled);
         this.resourceAcl = new R2dbcResourceAcl(database, json, clock);
         this.bindings = new R2dbcArticleRevisionBindings(database, access, collaborationEnabled);
-        this.projections = new R2dbcArticleRevisionProjections(database, searchEnabled, searchEnabled && elasticsearchEnabled, collaborationEnabled);
+        this.projections = new R2dbcArticleRevisionProjections(database, searchEnabled, searchEnabled && elasticsearchEnabled,
+                searchEnabled && elasticsearchEnabled, collaborationEnabled);
         this.sharing = new R2dbcArticleContainerSharing(database, ids, clock, organizationEnabled);
         this.outbox = outbox;
         this.codec = codec;

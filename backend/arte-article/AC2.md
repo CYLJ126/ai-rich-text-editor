@@ -14,8 +14,8 @@ AC2 在 [AC1 写作与版本](AC1.md) 上增加文章组织和登录后共享。
 
 在隔离环境安装平台 ACL、[AC0 表](scripts/arte-article-ac0-ddl-mysql.sql)
 和 [AC2 表](scripts/arte-article-ac2-ddl-mysql.sql)，然后设置 `arte.article.writing.enabled=true` 与
-`arte.article.organization.enabled=true`，重新构建并启动后端。能力接口应返回 `implementationStage=AC2` 和
-`organization=true`。创建目录还需在租户及空间两级创建政策中允许 `article-folder`。
+`arte.article.writing.enabled=true`，重新构建并启动后端。能力接口应返回 `organization=true`。创建目录还需在租户及空间两级创建政策中允许
+`article-folder`。
 
 正文 Schema 以文章后端资源为权威。更新后在前端目录运行 `npm run article:schema`，生成打包使用的副本。编辑器测试核对两份
 Schema。

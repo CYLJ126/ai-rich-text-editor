@@ -35,7 +35,7 @@ import static com.arte.core.utils.ContentDigests.sha256;
  * @since 2026/11/20 16:02 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.article.collaboration", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
 public final class R2dbcArticleAttachmentStorage {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcArticleAttachmentStorage.class);
 

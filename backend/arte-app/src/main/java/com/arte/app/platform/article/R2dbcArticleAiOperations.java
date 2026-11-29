@@ -49,8 +49,8 @@ import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
@@ -106,11 +106,19 @@ public final class R2dbcArticleAiOperations implements ReactiveOperations, React
     private final boolean organizationEnabled;
     private final Clock clock;
 
+    @Autowired
+    public R2dbcArticleAiOperations(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
+                                    PlatformJson json, R2dbcArticleSourceAuthorization sources, R2dbcArticleRevisionCommands revisions,
+                                    R2dbcCommandReceiptStore receipts, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock,
+                                    ObjectProvider<R2dbcArticleWritingSettingsCommands> writingSettings) {
+        this(database, transactions, identities, json, sources, revisions, receipts, ids, clock, true, writingSettings);
+    }
+
     public R2dbcArticleAiOperations(DatabaseClient database, PublicTransactionRunner transactions, R2dbcRbacIdentityService identities,
                                     PlatformJson json, R2dbcArticleSourceAuthorization sources, R2dbcArticleRevisionCommands revisions,
                                     R2dbcCommandReceiptStore receipts, PlatformIdGenerator ids,
-                                    @Qualifier("platformWorkspaceClock") Clock clock,
-                                    @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
+                                    Clock clock,
+                                    boolean organizationEnabled,
                                     ObjectProvider<R2dbcArticleWritingSettingsCommands> writingSettings) {
         this.database = database;
         this.transactions = transactions;

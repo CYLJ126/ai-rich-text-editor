@@ -212,12 +212,6 @@ class ArticleCanvasServiceTest {
             assertEquals(CAPABILITY_NOT_READY, assertThrows(ArticleFailure.class, () -> save(service, actor, other,
                     new Branch("FORMAL", savedWhiteboard.revisionNo(), null), whiteboards.get(actor, whiteboardLocation).targetNode(), "whiteboard", whiteboard)).code());
 
-            String aiDdl = Files.readString(Path.of("scripts/arte-article-ac11-b2-canvas-ddl-mysql.sql"));
-            aiDdl = aiDdl.substring(aiDdl.indexOf("create table if not exists arte_article_canvas_ai_material"))
-                    .replace(" character set ascii collate ascii_bin", "").replaceAll("(?im)^\\h*engine\\h*=[^;\\r\\n]*(;?)", "$1");
-            ScriptUtils.executeSqlScript(db.getConnection(), new ByteArrayResource(aiDdl.getBytes(StandardCharsets.UTF_8)));
-            ArticleCanvasAiFlowFixture.exercise(context, tx, service, writing, commands, actor, other, clock, allowed);
-
             var disabled = new ArticleCanvasService(data, articles, writing, codec, commands, tx, false);
             assertEquals("READY", disabled.preview(actor, firstLocation, fixedVersion.canvasId(),
                     fixedVersion.canvasVersionId(), 1, "thumbnail").state());

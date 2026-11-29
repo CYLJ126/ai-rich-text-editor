@@ -5,46 +5,15 @@ import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
-import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.application.ArticleAnchors;
 import com.arte.article.application.ArticleAttachmentService;
 import com.arte.article.application.ArticleDocumentCodec;
+import com.arte.article.application.ArticleGovernanceService;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleFailure;
-import com.arte.article.contract.ArticleGovernance.AccessApplication;
-import com.arte.article.contract.ArticleGovernance.ChangeMaintenance;
-import com.arte.article.contract.ArticleGovernance.ChangeProfile;
-import com.arte.article.contract.ArticleGovernance.ChangeTerms;
-import com.arte.article.contract.ArticleGovernance.Changed;
-import com.arte.article.contract.ArticleGovernance.CreateLink;
-import com.arte.article.contract.ArticleGovernance.CreateTemplate;
-import com.arte.article.contract.ArticleGovernance.DisableTemplate;
-import com.arte.article.contract.ArticleGovernance.Fixed;
-import com.arte.article.contract.ArticleGovernance.Link;
-import com.arte.article.contract.ArticleGovernance.Links;
-import com.arte.article.contract.ArticleGovernance.LinkState;
-import com.arte.article.contract.ArticleGovernance.LinkView;
-import com.arte.article.contract.ArticleGovernance.MarkRead;
-import com.arte.article.contract.ArticleGovernance.Maintenance;
-import com.arte.article.contract.ArticleGovernance.MaintenanceState;
-import com.arte.article.contract.ArticleGovernance.MaintenanceView;
-import com.arte.article.contract.ArticleGovernance.Notice;
-import com.arte.article.contract.ArticleGovernance.NoticeKind;
-import com.arte.article.contract.ArticleGovernance.NoticeView;
-import com.arte.article.contract.ArticleGovernance.Profile;
-import com.arte.article.contract.ArticleGovernance.RequestReview;
-import com.arte.article.contract.ArticleGovernance.Review;
-import com.arte.article.contract.ArticleGovernance.ReviewAction;
-import com.arte.article.contract.ArticleGovernance.ReviewNote;
-import com.arte.article.contract.ArticleGovernance.ReviewState;
-import com.arte.article.contract.ArticleGovernance.ReviewView;
-import com.arte.article.contract.ArticleGovernance.Template;
-import com.arte.article.contract.ArticleGovernance.UpdateReview;
-import com.arte.article.contract.ArticleGovernance.UseTemplate;
-import com.arte.article.contract.ArticleGovernance.WorkspaceTerms;
-import com.arte.article.contract.ArticleGovernance.WritingSettings;
+import com.arte.article.contract.ArticleGovernance.*;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleGovernanceStore;
 import com.arte.article.infrastructure.ArticleGovernanceStore.Versioned;
@@ -54,31 +23,19 @@ import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
 import com.arte.core.enums.access.AccessReasonEnum;
-import com.arte.core.enums.platform.CommandDeliveryEnum;
-import com.arte.core.enums.platform.CommandStatusEnum;
-import com.arte.core.enums.platform.PlatformErrorCodeEnum;
-import com.arte.core.enums.platform.PrincipalKindEnum;
-import com.arte.core.enums.platform.PrincipalStatusEnum;
+import com.arte.core.enums.platform.*;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.PageQuery;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.PublicEvent;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.platform.PlatformIdGenerator;
-import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.spi.platform.PublicOutboxStore;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import com.arte.core.utils.platform.PlatformChecks;
 import io.r2dbc.spi.Row;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -101,20 +58,9 @@ import java.util.function.Supplier;
 
 import static com.arte.article.application.ArticleGovernanceService.EMPTY_PROFILE;
 import static com.arte.article.application.ArticleGovernanceService.EMPTY_TERMS;
-import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
-import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
-import static com.arte.article.contract.ArticleErrorCode.PROPAGATION_DENIED;
-import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
-import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
-import static com.arte.article.contract.ArticleGovernance.CHANGE_SCHEMA;
+import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.article.contract.ArticleWriting.SAVE_RESULT_SCHEMA;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_CREATE;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_POLICY_WRITE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
+import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**
  * 读写文章治理的写作设置及通知状态，沿用既有存储标识和命令回执。
@@ -123,7 +69,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
  * @since 2026/11/19 16:22 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.article.governance", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.article.writing", name = "enabled", havingValue = "true")
 public final class R2dbcArticleWritingSettingsCommands implements ArticleWritingSettingsCommands {
     private static final Logger LOG = LoggerFactory.getLogger(R2dbcArticleWritingSettingsCommands.class);
     private static final int MAINTENANCE_PAGE_SIZE = 50;
@@ -147,10 +93,18 @@ public final class R2dbcArticleWritingSettingsCommands implements ArticleWriting
     private final Clock clock;
     private String reminderCursor = "";
 
+    @Autowired
     public R2dbcArticleWritingSettingsCommands(DatabaseClient database, PublicTransactionRunner transactions,
                                                R2dbcRbacIdentityService identities, R2dbcCommandReceiptStore receipts,
                                                PlatformJson json, PlatformIdGenerator ids, @Qualifier("platformWorkspaceClock") Clock clock,
-                                               @Value("${arte.article.organization.enabled:false}") boolean organizationEnabled,
+                                               PublicOutboxStore outbox, ArticleDocumentCodec codec, R2dbcArticleRevisionCommands revisions) {
+        this(database, transactions, identities, receipts, json, ids, clock, true, outbox, codec, revisions);
+    }
+
+    public R2dbcArticleWritingSettingsCommands(DatabaseClient database, PublicTransactionRunner transactions,
+                                               R2dbcRbacIdentityService identities, R2dbcCommandReceiptStore receipts,
+                                               PlatformJson json, PlatformIdGenerator ids, Clock clock,
+                                               boolean organizationEnabled,
                                                PublicOutboxStore outbox, ArticleDocumentCodec codec, R2dbcArticleRevisionCommands revisions) {
         this.database = database;
         this.transactions = transactions;

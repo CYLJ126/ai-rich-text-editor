@@ -2,7 +2,6 @@ package com.arte.app.platform.article;
 
 import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleProjectionService;
-import com.arte.article.configuration.ArticleTagConfiguration;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch.Kind;
 import com.arte.article.contract.ArticleWriting.Target;
@@ -20,7 +19,6 @@ import io.r2dbc.spi.Row;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.core.env.Environment;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
@@ -48,8 +46,7 @@ import static com.arte.article.infrastructure.ArticleSearchStore.INITIAL_GENERAT
  * @since 2026/11/21 10:42 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.organization.enabled",
-        "arte.article.collaboration.enabled", "arte.article.search.enabled", "arte.article.search.elasticsearch.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.search.elasticsearch.enabled"}, havingValue = "true")
 public final class R2dbcArticleProjectionWorker implements ArticleProjectionService.ReactiveWork {
     private static final int INCREMENTAL_BATCH = 12;
     private static final int PRIVATE_BATCH_CONCURRENCY = 2;
@@ -75,8 +72,8 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
 
     @Autowired
     public R2dbcArticleProjectionWorker(DatabaseClient database, PublicTransactionRunner transactions,
-                                        @Qualifier("platformWorkspaceClock") Clock clock, Environment environment) {
-        this(database, transactions, clock, ArticleTagConfiguration.enabled(environment));
+                                        @Qualifier("platformWorkspaceClock") Clock clock) {
+        this(database, transactions, clock, true);
     }
 
     public R2dbcArticleProjectionWorker(DatabaseClient database, PublicTransactionRunner transactions, Clock clock, boolean publicTags) {
@@ -84,7 +81,7 @@ public final class R2dbcArticleProjectionWorker implements ArticleProjectionServ
         this.transactions = transactions;
         this.clock = clock;
         this.publicTags = publicTags;
-        this.revisionProjections = new R2dbcArticleRevisionProjections(database, false, true, false);
+        this.revisionProjections = new R2dbcArticleRevisionProjections(database, false, false, true, false);
     }
 
     @Override

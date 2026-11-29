@@ -106,7 +106,7 @@ public class PlatformToolExecutionConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.article.local-edit-tool.enabled", "arte.article.writing.enabled", "arte.ai.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.ai.enabled"}, havingValue = "true")
     LocalArticleEditTool localArticleEditTool(R2dbcArticleRevisionCommands revisions, @Qualifier("aiClock") Clock clock) {
         return new LocalArticleEditTool(revisions, clock);
     }

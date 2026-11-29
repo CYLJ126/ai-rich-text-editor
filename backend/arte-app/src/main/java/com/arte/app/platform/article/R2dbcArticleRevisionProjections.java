@@ -26,12 +26,14 @@ import static com.arte.article.infrastructure.ArticleSearchStore.INITIAL_GENERAT
 final class R2dbcArticleRevisionProjections {
     private final DatabaseClient database;
     private final boolean searchEnabled;
+    private final boolean indexEnabled;
     private final boolean semanticEnabled;
     private final boolean deliveryEnabled;
 
-    R2dbcArticleRevisionProjections(DatabaseClient database, boolean searchEnabled, boolean semanticEnabled, boolean deliveryEnabled) {
+    R2dbcArticleRevisionProjections(DatabaseClient database, boolean searchEnabled, boolean indexEnabled, boolean semanticEnabled, boolean deliveryEnabled) {
         this.database = database;
         this.searchEnabled = searchEnabled;
+        this.indexEnabled = indexEnabled;
         this.semanticEnabled = semanticEnabled;
         this.deliveryEnabled = deliveryEnabled;
     }
@@ -131,7 +133,7 @@ final class R2dbcArticleRevisionProjections {
     }
 
     private Mono<Void> enqueue(String kind, Scope scope, String id, long version, Instant now) {
-        if (!searchEnabled) return Mono.empty();
+        if (!indexEnabled) return Mono.empty();
         return database.sql("""
                 SELECT source_version FROM arte_article_search_work WHERE kind = :kind AND resource_id = :id FOR UPDATE
                 """).bind("kind", kind).bind("id", id).mapValue(Long.class).one().singleOptional().flatMap(previous -> {

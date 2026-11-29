@@ -16,7 +16,7 @@ AI 使用权，再逐篇校验读取与外发。首版在前 100 个可读成员
   CAS，然后调用正式保存或私有草稿同步。可用原键查询 `article:edit-plan:apply` 的文章命令回执。
 - 计划支持顶级节点前后插入、章节追加、节点替换或删除、标题级别调整，以及稳定文本节点内的选区替换。新增块支持纯文本、受限
   Markdown 及白名单 Tiptap 节点数组。已有 AI 完整结果的带来源采纳沿用 AC6，手工编辑计划接受明确提交的文字或节点。
-- 可选开启 `arte.article.local-edit-tool.enabled`，按 TOOL 静态清单流程重新计算 manifest、发现并发布
+- 文章写作与 AI 均开启时，按 TOOL 静态清单流程重新计算 manifest、发现并发布
   `article.v1.prepare_edit@v1`。它只执行确定性预检，返回确认摘要及影响节点。写入走用户确认入口。
 - 可选开启 `arte.article.mcp.enabled`，以当前 ARTE 登录凭据调用 `article.v1.search`、`article.v1.read_version`、
   `article.v1.list_collections` 或 `article.v1.prepare_edit`。新工具经过文章服务授权和分页，正式写入使用单独的确认接口。
@@ -29,7 +29,7 @@ AI 使用权，再逐篇校验读取与外发。首版在前 100 个可读成员
 ## 站内文章全文与语义检索
 
 1. 在文章数据库执行 `scripts/arte-article-semantic-search-ddl-mysql.sql`。
-2. 在 Elasticsearch 安装与集群版本匹配的 IK 插件。启用 `arte.article.search.enabled` 和
+2. 在 Elasticsearch 安装与集群版本匹配的 IK 插件。启用 `arte.article.writing.enabled` 和
    `arte.article.search.elasticsearch.enabled`。需要语义检索时再启用 `arte.article.search.semantic.enabled`。 本地推理启用
    `arte.ai-local-embedding.enabled`，嵌入模型通过
    `arte.ai-local-embedding.provider`，使用本地 BGE。BGE Large 的模型及 tokenizer 分别由

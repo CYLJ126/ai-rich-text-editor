@@ -28,10 +28,9 @@ Markdown 不走此正式保存分支。
 
 开发环境启用：
 
-1. 在平台身份、持久化和工作空间已就绪的隔离环境，显式安装 [AC0 DDL](scripts/arte-article-ac0-ddl-mysql.sql)。早期 AC0
-   表按 [V2.11 升级脚本](scripts/arte-article-ac0-v2.11-upgrade-mysql.sql)升级。
-2. 在本地部署属性设置 `arte.article.writing.enabled=true`，重建资源并启动 app。默认关闭；启用后启动时检查文章表，
-   `GET /arte/article/capabilities` 应报告 `implementationStage=AC1` 和 `writing=true`。
+1. 使用[全新数据库初始化清单](../../deploy/mysql/sql/arte-current-schema.sql)创建平台、AI 和文章表。
+2. 设置 `arte.article.writing.enabled=true` 并启动后端。启动时会检查文章表，`GET /arte/article/capabilities` 应报告
+   `writing=true`。
 3. 登录后进入原「基础写作」菜单。新工作台使用新文章表和字符串 ID，旧文章迁移另行处理。首次验收建议选用个人空间或具备创建权限的测试空间。
 
 本机验证使用 Spring MVC、H2 平台持久化和真实 core ACL，覆盖创建、受权读取、同基准并发保存、原回执、私有草稿隔离、历史恢复、命名和元信息。前端使用

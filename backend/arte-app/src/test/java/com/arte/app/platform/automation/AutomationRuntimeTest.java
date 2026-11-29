@@ -51,10 +51,8 @@ import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.withSettings;
 import static org.mockito.MockMakers.PROXY;
+import static org.mockito.Mockito.*;
 
 /**
  * 固定版本与运行检查点测试
@@ -300,7 +298,7 @@ class AutomationRuntimeTest {
 
     @Test
     void skillImportRejectsScriptDeclarationsBeforeAnyRegistration() {
-        ArticleAutomationController controller = new ArticleAutomationController(null, null, skills, null, null, null,
+        ArticleAutomationController controller = new ArticleAutomationController(org.mockito.Mockito.mock(com.arte.article.spi.ArticleWritingQueries.class), null, null, skills, null, null,
                 Schedulers.immediate(), null, null);
         var payload = JsonMapper.builder().build().readTree("""
                 {"target": {}, "draft": {"name": "写作规范", "scripts": ["draft.sh"]}}

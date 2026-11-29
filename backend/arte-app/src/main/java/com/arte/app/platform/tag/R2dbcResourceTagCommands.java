@@ -55,8 +55,7 @@ public final class R2dbcResourceTagCommands {
         this.ids = ids;
         this.clock = clock;
         this.articleSearch = environment.getProperty("arte.article.writing.enabled", Boolean.class, false)
-                && environment.getProperty("arte.article.organization.enabled", Boolean.class, false)
-                && environment.getProperty("arte.article.search.enabled", Boolean.class, false);
+                && environment.getProperty("arte.article.search.elasticsearch.enabled", Boolean.class, false);
     }
 
     public Mono<CommandReceipt<Node>> create(Authentication auth, Scope scope, String parent, String name, CommandMeta meta) {

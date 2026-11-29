@@ -5,8 +5,8 @@ import com.arte.app.platform.identity.*;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.web.advice.PlatformExceptionHandler;
 import com.arte.app.web.controller.platform.ResourceTagController;
-import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.application.ArticleWritingService;
+import com.arte.article.application.JdbcArticleProjectionFixture;
 import com.arte.article.configuration.ArticleSearchIndexConfiguration;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.spi.ArticleSearchIndex;
@@ -80,7 +80,7 @@ class ArticleTagBrowserAcceptanceTest {
         try (var client = Rest5Client.builder(new HttpHost("http", "127.0.0.1", Integer.parseInt(port))).build();
              var elastic = new AnnotationConfigApplicationContext()) {
             elastic.getEnvironment().getPropertySources().addFirst(new MapPropertySource("tag-browser", Map.of(
-                    "arte.article.search.enabled", "true", "arte.article.search.elasticsearch.enabled", "true",
+                    "arte.article.search.elasticsearch.enabled", "true",
                     "arte.article.search.elasticsearch.namespace", "tag-accept-" + UUID.randomUUID().toString().substring(0, 8))));
             elastic.registerBean(Rest5Client.class, () -> client, definition ->
                     ((org.springframework.beans.factory.support.AbstractBeanDefinition) definition).setDestroyMethodName(""));
@@ -111,7 +111,7 @@ class ArticleTagBrowserAcceptanceTest {
                             articles.getBean(ArticleCapabilitiesController.class))
                             .setControllerAdvice(new PlatformExceptionHandler(), new ArticleWritingErrors())
                             .setMessageConverters(new JacksonJsonHttpMessageConverter(json)).build();
-                    serve(mvc, id, () -> fixture.revoke(readerGrant, "browser-revoke"), articles.getBean(ArticleProjectionService.class));
+                    serve(mvc, id, () -> fixture.revoke(readerGrant, "browser-revoke"), articles.getBean(JdbcArticleProjectionFixture.class));
                 } finally {
                     scheduler.dispose();
                 }
@@ -121,7 +121,7 @@ class ArticleTagBrowserAcceptanceTest {
         }
     }
 
-    private void serve(MockMvc mvc, String articleId, Runnable revoke, ArticleProjectionService index) throws Exception {
+    private void serve(MockMvc mvc, String articleId, Runnable revoke, JdbcArticleProjectionFixture index) throws Exception {
         Path ready = Path.of(System.getProperty("article.tag.browser.ready"));
         Path stop = ready.resolveSibling(ready.getFileName() + ".stop");
         Files.deleteIfExists(stop);
@@ -142,7 +142,7 @@ class ArticleTagBrowserAcceptanceTest {
         }
     }
 
-    private void handle(HttpExchange exchange, MockMvc mvc, String articleId, Runnable revoke, ArticleProjectionService index) {
+    private void handle(HttpExchange exchange, MockMvc mvc, String articleId, Runnable revoke, JdbcArticleProjectionFixture index) {
         try (exchange) {
             String path = exchange.getRequestURI().getPath();
             var user = switch (exchange.getRequestHeaders().getFirst("X-Fixture-User")) {

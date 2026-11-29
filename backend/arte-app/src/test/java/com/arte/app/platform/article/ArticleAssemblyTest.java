@@ -49,7 +49,8 @@ class ArticleAssemblyTest {
                             .contextWrite(ReactiveSecurityContextHolder.withAuthentication(user)))
                     .build().get().uri("/article/capabilities").exchange().expectStatus().isOk().expectBody()
                     .jsonPath("$.data.implementationStage").isEqualTo("AC0")
-                    .jsonPath("$.data.capabilities.writing").isEqualTo(false);
+                    .jsonPath("$.data.capabilities.writing").isEqualTo(false)
+                    .jsonPath("$.data.capabilities.semanticSearch").isEqualTo(false);
         }
     }
 

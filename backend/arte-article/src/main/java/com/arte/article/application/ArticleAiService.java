@@ -30,31 +30,22 @@ import com.arte.ai.spi.auth.ToolManagementAccess;
 import com.arte.article.contract.ArticleAi.*;
 import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleFailure;
-import com.arte.article.contract.ArticleWriting;
 import com.arte.article.contract.ArticleWriting.Target;
-import com.arte.article.infrastructure.ArticleAiStore;
 import com.arte.article.infrastructure.ArticleAiStore.Plan;
 import com.arte.article.infrastructure.ArticleAiStore.Prepared;
 import com.arte.article.infrastructure.ArticleAiStore.Row;
 import com.arte.article.infrastructure.ArticleAiStore.TemplateSource;
-import com.arte.article.infrastructure.ArticleJdbcStore;
-import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.enums.ResultCodeEnum;
-import com.arte.core.pojo.access.AccessRequest;
-import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.pojo.value.StructuredValue;
-import com.arte.core.spi.access.WorkspaceWriteGuard;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.ContentDigests;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.node.JsonNodeFactory;
 
 import java.time.Clock;
@@ -65,8 +56,6 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleErrorCode.*;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 
 /**
@@ -80,14 +69,6 @@ public final class ArticleAiService {
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(12);
     private static final DefinitionRef EXPLAIN_SELECTED_TEXT = new DefinitionRef("action", "explain", "2");
 
-    private final ArticleAiStore operations;
-    private final ArticleJdbcStore articles;
-    private final ArticleWritingService writing;
-    private final ArticleCollectionService collections;
-    private final ArticleGovernanceService governance;
-    private final AuthorizationService authorization;
-    private final WorkspaceWriteGuard guard;
-    private final JdbcTransactionRunner tx;
     private final ArticleAiExecutionContext contexts;
     private final ConversationService conversations;
     private final ChatService chat;
@@ -163,7 +144,6 @@ public final class ArticleAiService {
     }
 
     public ArticleAiService preparedActions(PreparedActionService service) {
-        if (reactiveOperations == null) operations.verifyActionPreparationSchema();
         this.preparedActions = Objects.requireNonNull(service);
         return this;
     }
@@ -239,9 +219,7 @@ public final class ArticleAiService {
 
     public Mono<TrialSourceView> templateTrialSource(TrustedActor actor, Authentication auth, TemplateSourceRequest body) {
         requireTemplateTrials();
-        var selected = reactiveOperations == null
-                ? database(() -> selections(actor, body.target(), body.selection(), null, null, body.references(), Task.CONTINUE, true))
-                : reactiveOperations.selectionInputs(actor, body.target(), body.selection(), null, null, body.references(), false, false)
+        var selected = reactiveOperations.selectionInputs(actor, body.target(), body.selection(), null, null, body.references(), false, false)
                         .map(input -> selection(body.target(), body.selection(), Task.CONTINUE, true, input));
         return selected
                 .flatMap(fixed -> contexts.prepare(auth, body.target(), ArticleAiExecutionContext.Operation.ACTION,
@@ -251,14 +229,7 @@ public final class ArticleAiService {
                             var id = UUID.randomUUID().toString();
                             var source = new TemplateSource(body.target(), body.selection(), fixed.target(), fixed.before(),
                                     fixed.after(), fixed.references(), null, now.plus(Duration.ofMinutes(5)));
-                            var saved = reactiveOperations == null ? database(() -> tx.required(() -> {
-                                var title = articles.revision(body.target(), body.selection().base().revisionNo())
-                                        .orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().summary().title();
-                                var finalized = source.withTitle(title);
-                                templateSources.requireInCurrentTransaction(finalized.fixedReferences(), Purpose.PREPARE, current);
-                                operations.saveTemplateSource(subject(actor), id, finalized, now);
-                                return finalized;
-                            })) : reactiveOperations.saveTemplateSource(id, source, current);
+                            var saved = reactiveOperations.saveTemplateSource(id, source, current);
                             return saved.map(result -> new TrialSourceView(id, body.target().scope(), result.title(), body.selection(), result.expiresAt()));
                         }));
     }
@@ -269,9 +240,7 @@ public final class ArticleAiService {
         var options = Objects.requireNonNull(body.options());
         if (options.timeoutSeconds() < 1 || Duration.ofSeconds(options.timeoutSeconds()).compareTo(properties.limits().maximumTimeout()) > 0)
             throw new IllegalArgumentException("Invalid trial timeout");
-        var sourceLookup = reactiveOperations == null
-                ? database(() -> operations.templateSource(subject(actor), body.sourceId(), clock.instant()).orElse(null))
-                : reactiveOperations.templateSource(actor, body.sourceId());
+        var sourceLookup = reactiveOperations.templateSource(actor, body.sourceId());
         return sourceLookup.switchIfEmpty(Mono.error(() -> new ArticleFailure(AI_OPERATION_EXPIRED)))
                 .flatMap(source -> contexts.prepare(auth, source.target(), ArticleAiExecutionContext.Operation.ACTION,
                         Duration.ofSeconds(options.timeoutSeconds()), options.budgetRef(), properties.releaseRef(), null, current -> {
@@ -299,11 +268,7 @@ public final class ArticleAiService {
                 .switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND))).flatMap(row -> {
                     var plan = row.plan();
                     requireNewPreparation(plan.request().task());
-                    if (reactiveOperations != null) return reactiveOperations.requirePreparationBase(actor, plan).thenReturn(plan);
-                    return database(() -> {
-                        requireBase(actor, plan, false);
-                        return plan;
-                    });
+                    return reactiveOperations.requirePreparationBase(actor, plan).thenReturn(plan);
                 }).flatMap(original -> contexts.prepare(auth, target, ArticleAiExecutionContext.Operation.AUTOMATION,
                 Duration.ofSeconds(original.request().timeoutSeconds()), original.request().budgetRef(),
                 properties.releaseRef(), null, current -> {
@@ -319,20 +284,7 @@ public final class ArticleAiService {
     }
 
     private Mono<Void> savePreparation(TrustedActor actor, Plan plan, boolean requireEdit) {
-        if (reactiveOperations != null) return reactiveOperations.savePreparation(actor, plan, requireEdit);
-        var request = plan.request();
-        var access = requireEdit ? taskAccess(request) : List.of(read(request.target()));
-        return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, access, () -> {
-            requireBase(actor, plan, true);
-            operations.savePreparation(subject(actor), plan, clock.instant());
-            return Boolean.TRUE;
-        }))).then();
-    }
-
-    private String guidance(TrustedActor actor, Submit request) {
-        boolean personal = Boolean.TRUE.equals(request.usePreferences());
-        if (governance == null && personal) throw new ArticleFailure(CAPABILITY_NOT_READY);
-        return governance == null ? null : governance.guidance(actor, request.target().scope(), personal);
+        return reactiveOperations.savePreparation(actor, plan, requireEdit);
     }
 
     private void requirePreparedActions() {
@@ -344,55 +296,10 @@ public final class ArticleAiService {
         if (task == null || !task.supportsPreparation()) throw new ArticleFailure(CAPABILITY_NOT_READY);
     }
 
-    private void requireBase(TrustedActor actor, Plan plan, boolean current) {
-        Submit request = plan.request();
-        String canonical = base(actor, request.target(), request.selection().base(), current);
-        if (!plan.target().contentDigest().equals(ContentDigests.sha256(canonical)))
-            throw new ArticleFailure(STALE_ANCHOR);
-    }
-
-    public ArticleAiService(ArticleAiStore operations, ArticleJdbcStore articles, ArticleWritingService writing,
-                            AuthorizationService authorization, WorkspaceWriteGuard guard, JdbcTransactionRunner tx,
-                            ArticleAiExecutionContext contexts, ConversationService conversations, ChatService chat, AiActionService actions,
-                            BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
-                            ExecutionEventService events, ContextService snapshots, AiProperties properties, Clock clock,
-                            ArticleCollectionService collections) {
-        this(operations, articles, writing, authorization, guard, tx, contexts, conversations, chat, actions, bindings,
-                receipts, execution, events, snapshots, properties, clock, collections, null);
-    }
-
-    public ArticleAiService(ArticleAiStore operations, ArticleJdbcStore articles, ArticleWritingService writing,
-                            AuthorizationService authorization, WorkspaceWriteGuard guard, JdbcTransactionRunner tx,
-                            ArticleAiExecutionContext contexts, ConversationService conversations, ChatService chat, AiActionService actions,
-                            BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
-                            ExecutionEventService events, ContextService snapshots, AiProperties properties, Clock clock,
-                            ArticleCollectionService collections, ArticleGovernanceService governance) {
-        this(operations, articles, writing, authorization, guard, tx, contexts, conversations, chat, actions, bindings,
-                receipts, execution, events, snapshots, properties, clock, collections, governance, null);
-    }
-
     public ArticleAiService(ReactiveOperations operations, ArticleAiExecutionContext contexts,
                             ConversationService conversations, ChatService chat, AiActionService actions, BindingManager bindings,
                             ExecutionReceiptService receipts, ExecutionControl execution, ExecutionEventService events,
                             ContextService snapshots, AiProperties properties, Clock clock) {
-        this(null, null, null, null, null, null, contexts, conversations, chat, actions, bindings, receipts, execution,
-                events, snapshots, properties, clock, null, null, Objects.requireNonNull(operations));
-    }
-
-    private ArticleAiService(ArticleAiStore operations, ArticleJdbcStore articles, ArticleWritingService writing,
-                             AuthorizationService authorization, WorkspaceWriteGuard guard, JdbcTransactionRunner tx,
-                             ArticleAiExecutionContext contexts, ConversationService conversations, ChatService chat, AiActionService actions,
-                             BindingManager bindings, ExecutionReceiptService receipts, ExecutionControl execution,
-                             ExecutionEventService events, ContextService snapshots, AiProperties properties, Clock clock,
-                             ArticleCollectionService collections, ArticleGovernanceService governance, ReactiveOperations reactiveOperations) {
-        this.operations = operations;
-        this.articles = articles;
-        this.writing = writing;
-        this.collections = collections;
-        this.governance = governance;
-        this.authorization = authorization;
-        this.guard = guard;
-        this.tx = tx;
         this.contexts = contexts;
         this.conversations = conversations;
         this.chat = chat;
@@ -404,7 +311,7 @@ public final class ArticleAiService {
         this.snapshots = snapshots;
         this.properties = properties;
         this.clock = clock;
-        this.reactiveOperations = reactiveOperations;
+        this.reactiveOperations = Objects.requireNonNull(operations);
     }
 
     public Mono<ConversationLink> createConversation(TrustedActor actor, Authentication auth, CreateConversation request, String key) {
@@ -415,11 +322,7 @@ public final class ArticleAiService {
                 READ_TIMEOUT, null, properties.releaseRef(), aiKey, current ->
                         conversations.create("文章会话", request.chatProfile(), List.of(), current).flatMap(conversation -> {
                             sameActor(actor, current);
-                            var directoryLink = reactiveOperations == null ? database(() -> tx.required(() ->
-                                    guard.inCurrentTransaction(actor, List.of(read(target)), () -> {
-                                        operations.link(subject(actor), target, conversation.conversationId(), clock.instant());
-                                        return Boolean.TRUE;
-                                    }))).then() : reactiveOperations.link(actor, target, conversation.conversationId());
+                            var directoryLink = reactiveOperations.link(actor, target, conversation.conversationId());
                             return directoryLink.thenReturn(new ConversationLink(conversation.conversationId(), target, conversation.title(), conversation.chatProfile()));
                         })));
     }
@@ -433,33 +336,20 @@ public final class ArticleAiService {
                 READ_TIMEOUT, null, properties.releaseRef(), aiKey, current -> {
                     sameActor(actor, current);
                     String digest = CanonicalJson.digest(request);
-                    if (reactiveOperations != null) {
-                        if (!commands.supportsReactiveLinkedCreation()) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
-                        return commands.createLinkedReactive(request.title(), digest, request.settings(), session, current,
-                                        conversation -> reactiveOperations.link(actor, target, conversation.conversationId()))
-                                .map(conversation -> new ConversationLink(conversation.conversationId(), target, conversation.title(), null));
-                    }
-                    return commands.createLinked(request.title(), digest, request.settings(), session, current,
-                            conversation -> {
-                                operations.requireConversationTransaction();
-                                guard.inCurrentTransaction(actor, List.of(read(target)), () -> {
-                                    operations.link(subject(actor), target, conversation.conversationId(), clock.instant());
-                                    return Boolean.TRUE;
-                                });
-                            }).map(conversation -> new ConversationLink(conversation.conversationId(), target, conversation.title(), null));
+                    if (!commands.supportsReactiveLinkedCreation())
+                        return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+                    return commands.createLinkedReactive(request.title(), digest, request.settings(), session, current,
+                                    conversation -> reactiveOperations.link(actor, target, conversation.conversationId()))
+                            .map(conversation -> new ConversationLink(conversation.conversationId(), target, conversation.title(), null));
                 }));
     }
 
     public Mono<ConversationList.Window> publicWindow(TrustedActor actor, Authentication auth, ArticleChatDirectory.Window query) {
-        return directory(actor, auth, query.target(), () -> reactiveOperations == null
-                ? legacyDirectory(actor, query.target(), () -> operations.publicWindow(subject(actor), query))
-                : reactiveOperations.publicWindow(actor, query));
+        return directory(actor, auth, query.target(), () -> reactiveOperations.publicWindow(actor, query));
     }
 
     public Mono<ConversationList.Page> publicPage(TrustedActor actor, Authentication auth, ArticleChatDirectory.Page query) {
-        return directory(actor, auth, query.target(), () -> reactiveOperations == null
-                ? legacyDirectory(actor, query.target(), () -> operations.publicPage(subject(actor), query))
-                : reactiveOperations.publicPage(actor, query));
+        return directory(actor, auth, query.target(), () -> reactiveOperations.publicPage(actor, query));
     }
 
     private <T> Mono<T> directory(TrustedActor actor, Authentication auth, Target target, Supplier<Mono<T>> query) {
@@ -469,18 +359,8 @@ public final class ArticleAiService {
         });
     }
 
-    private <T> Mono<T> legacyDirectory(TrustedActor actor, Target target, Supplier<T> query) {
-        return database(() -> tx.readOnly(() -> {
-            authorization.require(actor, read(target));
-            return query.get();
-        }));
-    }
-
     public Mono<List<ConversationLink>> conversations(TrustedActor actor, Authentication auth, Target target) {
-        var linked = reactiveOperations == null ? database(() -> {
-            writing.get(actor, target);
-            return operations.conversations(subject(actor), target);
-        }) : reactiveOperations.conversationIds(actor, target);
+        var linked = reactiveOperations.conversationIds(actor, target);
         return linked.flatMap(ids -> readContext(auth, target, true, current -> {
             sameActor(actor, current);
             return Flux.fromIterable(ids).concatMap(id -> conversations.find(id, current)
@@ -492,15 +372,13 @@ public final class ArticleAiService {
 
     public Mono<ConversationLink> origin(TrustedActor actor, Authentication auth, Scope scope, String id) {
         ContractChecks.id(id, "conversationId");
-        var linked = reactiveOperations == null ? database(() -> operations.linkedArticle(subject(actor), scope, id, false).orElse(null))
-                : reactiveOperations.linkedArticle(actor, scope, id);
+        var linked = reactiveOperations.linkedArticle(actor, scope, id);
         return linked.flatMap(articleId -> {
                     Target target = new Target(scope, articleId);
                     return readContext(auth, target, true, current -> {
                         sameActor(actor, current);
                         return conversations.find(id, current).flatMap(conversation -> {
-                            var title = reactiveOperations == null ? database(() -> writing.get(actor, target).article().title())
-                                    : reactiveOperations.articleTitle(actor, target);
+                            var title = reactiveOperations.articleTitle(actor, target);
                             return title.map(value -> new ConversationLink(id, target, value, conversation.chatProfile()));
                         });
                     });
@@ -509,17 +387,11 @@ public final class ArticleAiService {
     }
 
     private Mono<Void> requireReadable(TrustedActor actor, Target target) {
-        return reactiveOperations == null ? database(() -> writing.get(actor, target)).then() : reactiveOperations.requireRead(actor, target);
+        return reactiveOperations.requireRead(actor, target);
     }
 
     public Mono<List<Operation>> recent(TrustedActor actor, Target target) {
-        if (reactiveOperations != null) {
-            return reactiveOperations.recent(actor, target).map(rows -> rows.stream().map(Row::view).toList());
-        }
-        return database(() -> {
-            writing.get(actor, target);
-            return operations.operations(subject(actor), target).stream().map(Row::view).toList();
-        });
+        return reactiveOperations.recent(actor, target).map(rows -> rows.stream().map(Row::view).toList());
     }
 
     public Mono<Operation> submit(TrustedActor actor, Authentication auth, Submit request, String key) {
@@ -547,21 +419,7 @@ public final class ArticleAiService {
 
     private Mono<Row> registerPrepared(TrustedActor actor, Submit request, String key, String digest) {
         requireNewPreparation(request.task());
-        if (reactiveOperations != null) return reactiveOperations.registerPrepared(actor, request, key, digest);
-        return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, taskAccess(request), () -> {
-            var existing = operations.operation(subject(actor), request.target().scope(), key, true);
-            if (existing.isPresent()) {
-                if (!existing.get().digest().equals(digest)) throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
-                return existing.get();
-            }
-            var plan = operations.preparation(subject(actor), request.target(), request.prepareId())
-                    .filter(value -> value.prepared().expiresAt().isAfter(clock.instant()))
-                    .orElseThrow(() -> new ArticleFailure(AI_OPERATION_EXPIRED));
-            if (!CanonicalJson.digest(plan.request()).equals(digest)) throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
-            requireBase(actor, plan, true);
-            operations.insert(subject(actor), key, digest, plan, clock.instant());
-            return new Row(key, digest, plan, null, null);
-        })));
+        return reactiveOperations.registerPrepared(actor, request, key, digest);
     }
 
     private Mono<Operation> prepare(TrustedActor actor, Authentication auth, Submit request, String key, String digest) {
@@ -584,33 +442,15 @@ public final class ArticleAiService {
     }
 
     private Mono<Row> register(TrustedActor actor, String key, String digest, Plan plan) {
-        if (reactiveOperations != null) return reactiveOperations.register(actor, key, digest, plan);
-        Target target = plan.request().target();
-        return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target)), () -> {
-            Optional<Row> existing = operations.operation(subject(actor), target.scope(), key, true);
-            if (existing.isPresent()) {
-                if (!existing.get().digest().equals(digest)) throw new ArticleFailure(IDEMPOTENCY_CONFLICT);
-                return existing.get();
-            }
-            operations.insert(subject(actor), key, digest, plan, clock.instant());
-            return new Row(key, digest, plan, null, null);
-        })));
+        return reactiveOperations.register(actor, key, digest, plan);
     }
 
     private Mono<Row> findOperation(TrustedActor actor, Target target, String key) {
-        if (reactiveOperations != null) return reactiveOperations.find(actor, target, key);
-        return database(() -> {
-            writing.get(actor, target);
-            return operations.operation(subject(actor), target.scope(), key, false).orElse(null);
-        });
+        return reactiveOperations.find(actor, target, key);
     }
 
     private Mono<Row> findInvocation(TrustedActor actor, Target target, String invocation) {
-        if (reactiveOperations != null) return reactiveOperations.invocation(actor, target, invocation);
-        return database(() -> {
-            writing.get(actor, target);
-            return operations.invocation(subject(actor), target, invocation).orElse(null);
-        });
+        return reactiveOperations.invocation(actor, target, invocation);
     }
 
     public Mono<Operation> lookup(TrustedActor actor, Authentication auth, Target target, String key) {
@@ -675,19 +515,10 @@ public final class ArticleAiService {
         }
         if (plan.prepared() != null) {
             requirePreparedActions();
-            if (templateSources != null && templateSources.hasReactiveSources()) {
-                return preparedActions.submitPreparedReactive(plan.prepared().prepareId(), current,
-                                () -> templateSources.requireCurrentTarget(plan.request(), plan.target(), current))
-                        .flatMap(accepted -> associate(actor, row, accepted));
-            }
-            if (reactiveOperations != null) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
-            return preparedActions.submitPrepared(plan.prepared().prepareId(), current, () -> {
-                tx.requireWritable();
-                guard.inCurrentTransaction(actor, taskAccess(plan.request()), () -> {
-                    requireBase(actor, plan, true);
-                    return null;
-                });
-            }).flatMap(accepted -> associate(actor, row, accepted));
+            if (templateSources == null) return Mono.error(new ArticleFailure(CAPABILITY_NOT_READY));
+            return preparedActions.submitPreparedReactive(plan.prepared().prepareId(), current,
+                            () -> templateSources.requireCurrentTarget(plan.request(), plan.target(), current))
+                    .flatMap(accepted -> associate(actor, row, accepted));
         }
         // 重算语义摘要以拒绝历史、政策或固定资料在原操作登记后变化。
         return requestDigest(plan, current).flatMap(digest -> {
@@ -702,12 +533,7 @@ public final class ArticleAiService {
     }
 
     private Mono<Operation> associate(TrustedActor actor, Row row, AcceptedExecution accepted) {
-        if (reactiveOperations != null) return reactiveOperations.associate(actor, row, accepted);
-        Target target = row.plan().request().target();
-        return database(() -> tx.required(() -> guard.inCurrentTransaction(actor, List.of(read(target)), () -> {
-            operations.associate(subject(actor), target.scope(), row.key(), accepted.executionId(), accepted.acceptedAt());
-            return new Row(row.key(), row.digest(), row.plan(), accepted.executionId(), accepted.acceptedAt()).view();
-        })));
+        return reactiveOperations.associate(actor, row, accepted);
     }
 
     private Mono<String> requestDigest(Plan plan, ExecutionContext current) {
@@ -770,51 +596,12 @@ public final class ArticleAiService {
      */
     private record Fixed(ResourceVersionRef target, List<ResourceVersionRef> references, String guidance,
                          ResourceVersionRef before, ResourceVersionRef after) {
-        private Fixed(ResourceVersionRef target, List<ResourceVersionRef> references) {
-            this(target, references, null, null, null);
-        }
     }
 
     private Mono<Fixed> selections(TrustedActor actor, Submit request, boolean prepared) {
-        if (reactiveOperations != null) {
-            return reactiveOperations.selectionInputs(actor, request.target(), request.selection(), request.conversationId(),
-                            request.collection(), request.references(), true, Boolean.TRUE.equals(request.usePreferences()))
-                    .map(input -> selection(request.target(), request.selection(), request.task(), prepared, input));
-        }
-        return database(() -> {
-            var fixed = selections(actor, request.target(), request.selection(), request.conversationId(), request.collection(),
-                    request.references(), request.task(), prepared);
-            return new Fixed(fixed.target(), fixed.references(), guidance(actor, request), fixed.before(), fixed.after());
-        });
-    }
-
-    private Fixed selections(TrustedActor actor, Target target, Selection selection, String conversationId,
-                             CollectionInput collection, List<Reference> references, Task task, boolean prepared) {
-        return tx.readOnly(() -> {
-            authorization.require(actor, read(target));
-            if (conversationId != null && operations.linkedArticle(subject(actor), target.scope(), conversationId, false)
-                    .filter(target.articleId()::equals).isEmpty()) {
-                throw new ArticleFailure(NOT_FOUND);
-            }
-            if (collection != null) {
-                if (collections == null) {
-                    throw new ArticleFailure(CAPABILITY_NOT_READY);
-                }
-                return new Fixed(null, ArticleCollectionQa.select(actor, target.scope(), collection, collections, articles, authorization));
-            }
-            ArrayList<ResourceVersionRef> refs = new ArrayList<>();
-            for (Reference reference : references) {
-                Target other = new Target(target.scope(), reference.articleId());
-                if (target.articleId().equals(other.articleId()) && selection.material() == Material.NONE) {
-                    throw new ArticleFailure(SOURCE_UNAVAILABLE);
-                }
-                authorization.require(actor, read(other));
-                ArticleJdbcStore.RevisionData revision = articles.revision(other, reference.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-                refs.add(new ResourceVersionRef(ARTICLE.value(), other.articleId(), Long.toString(reference.revisionNo()), null, null, revision.digest()));
-            }
-            String canonical = selection.material() == Material.NONE ? null : base(actor, target, selection.base(), false);
-            return selection(target, selection, task, prepared, new SelectionInputs(canonical, List.copyOf(refs), null));
-        });
+        return reactiveOperations.selectionInputs(actor, request.target(), request.selection(), request.conversationId(),
+                        request.collection(), request.references(), true, Boolean.TRUE.equals(request.usePreferences()))
+                .map(input -> selection(request.target(), request.selection(), request.task(), prepared, input));
     }
 
     private static Fixed selection(Target target, Selection selection, Task task, boolean prepared, SelectionInputs input) {
@@ -882,29 +669,6 @@ public final class ArticleAiService {
         if (before != null) withContext.add(before);
         if (after != null) withContext.add(after);
         return new Fixed(fixed, List.copyOf(withContext), input.guidance(), null, null);
-    }
-
-    String base(TrustedActor actor, Target target, Base base, boolean current) {
-        return base(articles, actor, target, base, current);
-    }
-
-    static String base(ArticleJdbcStore articles, TrustedActor actor, Target target, Base base, boolean current) {
-        if (base == null) {
-            throw new ArticleFailure(STALE_ANCHOR);
-        }
-        ArticleWriting.Summary head = articles.head(target.scope().tenantId(), target.articleId(), current)
-                .filter(value -> value.view().scope().equals(target.scope())).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view();
-        if ((current || base.draftId() == null) && (head.articleVersion() != base.articleVersion() || head.revisionNo() != base.revisionNo())) {
-            throw new ArticleFailure(VERSION_CONFLICT);
-        }
-        if (base.draftId() == null) {
-            return articles.revision(target, base.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND)).view().document().canonicalJson();
-        }
-        ArticleWriting.Draft draft = articles.draft(target, base.draftId(), subject(actor), current)
-                .filter(value -> "EDITING".equals(value.draft().state()) && value.draft().draftRevision() == base.draftRevision()
-                        && value.draft().baseArticleVersion() == base.articleVersion() && value.draft().baseRevision() == base.revisionNo())
-                .orElseThrow(() -> new ArticleFailure(DRAFT_CONFLICT));
-        return draft.document().canonicalJson();
     }
 
     /**
@@ -1077,24 +841,12 @@ public final class ArticleAiService {
             CollectionInput collection = request.collection();
             CollectionCoverage coverage = collection == null ? null : new CollectionCoverage(collection.membershipVersion(),
                     (int) snapshot.fragments().stream().map(fragment -> fragment.source().resource())
-                            .filter(ref -> collection.equals(ArticleCollectionQa.qualifier(ref.rangeRef())))
+                            .filter(ref -> collection.equals(ArticleAiContextAdapter.collectionQualifier(ref.rangeRef())))
                             .map(ResourceVersionRef::resourceId).distinct().count());
             Proposal proposal = new Proposal(id, value.version(), value.result().contentDigest(), text, originalText, request.selection(),
                     request.task(), snapshot.sources(), snapshot.truncations(), coverage);
             return new Evidence(proposal, row, current);
         });
-    }
-
-    private static List<AccessRequest> taskAccess(Submit request) {
-        var target = request.target();
-        return request.task().insertsAtCursor() ? List.of(read(target), new AccessRequest(target.scope(),
-                new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId()), ARTICLE_EDIT, "article-ai-writing"))
-                : List.of(read(target));
-    }
-
-    static AccessRequest read(Target target) {
-        return new AccessRequest(target.scope(), new ResourceRef(target.scope().tenantId(), ARTICLE, target.articleId()),
-                ARTICLE_READ, "article-ai-writing");
     }
 
     private static ResourceVersionRef reference(Target target, Base base, Range range, String digest) {
@@ -1119,17 +871,9 @@ public final class ArticleAiService {
         return ContentDigests.key("article-ai-operation", key);
     }
 
-    static String subject(TrustedActor actor) {
-        return actor.principal().subjectId();
-    }
-
     static void sameActor(TrustedActor actor, ExecutionContext current) {
-        if (!Objects.equals(subject(actor), current.authorization().principal().subjectId())) {
+        if (!actor.principal().subjectId().equals(current.authorization().principal().subjectId())) {
             throw new ArticleFailure(ACCESS_DENIED);
         }
-    }
-
-    static <T> Mono<T> database(Supplier<T> work) {
-        return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
     }
 }

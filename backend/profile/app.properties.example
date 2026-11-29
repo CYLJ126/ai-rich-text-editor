@@ -60,22 +60,18 @@ arte.platform.outbox.enabled=true
 # arte.platform.workspace.directory.max-batches=4
 # arte.platform.workspace.directory.max-work-time=1s
 # 工作空间随应用装配，公共标签表由新库初始化清单创建。
-# 安装文章表后，可启用新写作工作台。
+# 启用文章写作、组织、治理、协作和基础 SQL 检索。
 # 文章写作和 AI 总开关均开启时，开放文章 AI 和聊天提案。
 arte.article.writing.enabled=false
-# 在 AC0 表之后安装 AC2 DDL，再启用组织与共享。
-arte.article.organization.enabled=false
-arte.article.governance.enabled=false
-arte.article.automation.enabled=false
+# 启用 AI 自动化后，文章写作入口可使用工作流。
 arte.ai.automation.enabled=false
 arte.ai.automation.agent-enabled=false
-arte.article.collaboration.enabled=false
-arte.article.search.enabled=false
 # 文章写作、AI 和此开关均开启时，在 /arte/mcp 提供受权查询和编辑预检。
 arte.article.mcp.enabled=false
-arte.article.local-edit-tool.enabled=false
 arte.article.search.elasticsearch.enabled=false
-arte.article.search.elasticsearch.namespace=local
+# 按需在运行时覆盖索引命名空间及共享游标密钥。
+# ARTE_ARTICLE_SEARCH_ELASTICSEARCH_NAMESPACE=local
+# ARTE_ARTICLE_SEARCH_CURSOR_KEY=
 arte.article.search.semantic.enabled=false
 arte.article.attachments.storage=local
 arte.article.attachments.qiniu.access-key=
@@ -119,8 +115,5 @@ arte.ai-search.sync.generation=${ARTE_AI_SEARCH_GENERATION:conversation-search-v
 # 模型凭据需要部署注入 16 字节 SM4 密钥（Base64），可使用 ARTE_MODEL_CREDENTIAL_KEY。
 arte.ai-model-management.encryption-keys.primary=
 
-
-# AC11 第二批：先执行 arte-article-ac11-b2-canvas-ddl-mysql.sql，再分别开放白板和画布 AI。
+# 白板包含手绘。开启 AI 时也开放白板 AI。
 # arte.article.canvas.enabled=true
-# arte.article.canvas.handwriting.enabled=true
-# arte.article.canvas.ai.enabled=true

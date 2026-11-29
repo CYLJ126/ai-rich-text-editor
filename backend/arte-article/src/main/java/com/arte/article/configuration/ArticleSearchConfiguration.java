@@ -3,6 +3,7 @@ package com.arte.article.configuration;
 import com.arte.ai.spi.gateway.LocalEmbeddingModel;
 import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.application.ArticleSemanticProjection;
+import com.arte.article.application.ArticleSemanticSearchService;
 import com.arte.article.infrastructure.LocalArticleEmbedding;
 import com.arte.article.spi.*;
 import com.arte.article.transport.ArticlePublicSearchController;
@@ -24,7 +25,6 @@ import java.time.Clock;
  * 装配文章检索服务及可选的索引投影。
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.article.search", name = "enabled", havingValue = "true")
 @Import({ArticleSearchConfiguration.Semantic.class, ArticleSearchIndexConfiguration.class})
 class ArticleSearchConfiguration {
 
@@ -40,16 +40,24 @@ class ArticleSearchConfiguration {
 
         @Bean
         @ConditionalOnProperty(prefix = "arte.article.search.semantic", name = "enabled", havingValue = "true")
-        LocalArticleEmbedding localArticleEmbedding(LocalEmbeddingModel model, ResourceLoader resources,
+        LocalArticleEmbedding localArticleEmbedding(ObjectProvider<LocalEmbeddingModel> models, ResourceLoader resources,
                                                     @Value("${arte.ai-local-embedding.model-uri:}") String weights,
                                                     @Value("${arte.ai-local-embedding.tokenizer-uri:}") String tokenizer) throws IOException {
-            return new LocalArticleEmbedding(model, resources.getResource(weights), resources.getResource(tokenizer));
+            var model = models.getIfAvailable();
+            return model == null ? null : new LocalArticleEmbedding(model, resources.getResource(weights), resources.getResource(tokenizer));
         }
 
         @Bean
         ArticleSemanticProjection articleSemanticProjection(ObjectProvider<LocalArticleEmbedding> embedding, ArticleSemanticIndex index,
                                                             ArticleSemanticProjection.ReactiveState reactiveState) {
             return new ArticleSemanticProjection(embedding.getIfAvailable(), index, Clock.systemUTC(), reactiveState);
+        }
+
+        @Bean
+        ArticleSemanticSearchService articleSemanticSearchService(ArticleSemanticProjection projection, ArticleSemanticIndex index,
+                                                                  ArticleSearchIndex titles,
+                                                                  @Value("${arte.article.search.cursor-key:}") String cursorKey) {
+            return new ArticleSemanticSearchService(projection, index, titles, cursorKey);
         }
     }
 
@@ -64,7 +72,7 @@ class ArticleSearchConfiguration {
 
     @Bean
     ArticleSearchController articleSearchController(ArticleProjectionService projection, ArticleWritingQueries queries,
-                                                     ArticleRevisionCommands commands, ObjectProvider<ArticleSemanticProjection> semantic) {
+                                                    ArticleRevisionCommands commands, ObjectProvider<ArticleSemanticSearchService> semantic) {
         return new ArticleSearchController(projection, queries, commands, semantic.getIfAvailable() != null);
     }
 

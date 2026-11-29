@@ -67,7 +67,7 @@ class ArticleSemanticSearchTest {
         when(embedding.dimension()).thenReturn(3);
         when(embedding.modelVersion()).thenReturn("test-model");
         when(embedding.embed(endsWith(KEYWORD))).thenReturn(new float[]{1, 0, 0});
-        var projection = new ArticleSemanticProjection(embedding, index, store, articles, null, tx, Clock.systemUTC());
+        var projection = new ArticleSemanticProjection(embedding, index, Clock.systemUTC(), mock(ArticleSemanticProjection.ReactiveState.class));
         var semantic = new ArticleSemanticSearchService(projection, index, store, articles, authorization, tx, null);
         var service = new ArticleSearchService(articles, null, null, null, authorization, tx, null, null, semantic);
         var unconfigured = new ArticleSearchService(articles, null, null, null, authorization, tx, null);
@@ -98,7 +98,7 @@ class ArticleSemanticSearchTest {
         when(embedding.dimension()).thenReturn(3);
         when(embedding.modelVersion()).thenReturn("test-model");
         when(embedding.embed(endsWith(KEYWORD))).thenReturn(new float[]{1, 0, 0});
-        var projection = new ArticleSemanticProjection(embedding, index, store, articles, null, tx, Clock.systemUTC());
+        var projection = new ArticleSemanticProjection(embedding, index, Clock.systemUTC(), mock(ArticleSemanticProjection.ReactiveState.class));
         var service = new ArticleSemanticSearchService(projection, index, store, articles, authorization, tx, null);
         RevisionData revision = new RevisionData(new Revision(new RevisionSummary(2, "共享说明", "SAVE", "owner", NOW,
                 List.of()), new Metadata("", null, null), new DocumentInput(SCHEMA_VERSION, DOCUMENT)), "digest", "撤销文章共享");
@@ -151,7 +151,7 @@ class ArticleSemanticSearchTest {
         when(embedding.dimension()).thenReturn(3);
         when(embedding.modelVersion()).thenReturn("test-model");
         when(embedding.embed(endsWith(KEYWORD))).thenReturn(new float[]{1, 0, 0});
-        var projection = new ArticleSemanticProjection(embedding, index, store, articles, null, tx, Clock.systemUTC());
+        var projection = new ArticleSemanticProjection(embedding, index, Clock.systemUTC(), mock(ArticleSemanticProjection.ReactiveState.class));
         var search = new ArticleSemanticSearchService(projection, index, store, articles, authorization, tx, null);
         var service = new ArticleSearchService(articles, null, null, null, authorization, tx, null, null, search);
         RevisionData revision = new RevisionData(new Revision(new RevisionSummary(2, "共享说明", "SAVE", "owner", NOW,
@@ -208,7 +208,7 @@ class ArticleSemanticSearchTest {
         when(tx.readOnly(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
         when(embedding.dimension()).thenReturn(3);
         when(embedding.modelVersion()).thenReturn("test-model");
-        var projection = new ArticleSemanticProjection(embedding, chunks, null, null, null, tx, Clock.systemUTC());
+        var projection = new ArticleSemanticProjection(embedding, chunks, Clock.systemUTC(), mock(ArticleSemanticProjection.ReactiveState.class));
         var semantic = new ArticleSemanticSearchService(projection, chunks, null, null, null, tx, null, metadata, null);
         var service = new ArticleSearchService(articles, null, null, null, authorization, tx, metadata, null, semantic);
         var filters = new Filters("作者", "folder-1", 0, 100, null, null, null, null, null, null);

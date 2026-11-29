@@ -32,7 +32,7 @@ class ArticleKnowledgeMcpToolsTest {
         var context = mock(McpAsyncRequestContext.class, withSettings().mockMaker(MockMakers.PROXY));
         var auth = UsernamePasswordAuthenticationToken.authenticated("user", null, List.of());
         var scope = new Scope("tenant", "space");
-        var tools = new ArticleKnowledgeMcpTools(queries, sources, revisions, true, true);
+        var tools = new ArticleKnowledgeMcpTools(queries, sources, revisions);
         when(context.transportContext()).thenReturn(McpTransportContext.create(Map.of("authorization", "untrusted")));
         assertThrows(AccessDeniedException.class, () -> tools.search(context, scope, "测试", 3, null).block());
         verifyNoInteractions(queries, sources, revisions);
