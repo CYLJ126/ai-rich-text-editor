@@ -25,14 +25,14 @@ jwt:
   header: Authorization
   # 令牌前缀
   token-start-with: Bearer
-  # 必须使用最少88位的Base64对该令牌进行编码
+  # 令牌密钥使用 Base64 编码，编码后的字符串至少包含 88 个字符。
   base64-secret-key: YmEyOTE3YWJiOTdlNGRlMTllNzMwOTlmMGRkNzM0NjBkMDAyZjdhNGViNzE0NmU4OTk2YTEyNGFhZjE4YmE3Y2RkYWVlOGZkZDczMjRhMWM4ZDIwZmQ1ZDgzMDBiNGIw
   session-ttl: 2h
-  # 在线用户key
+  # 在线用户缓存键
   online-key: 'arte_online:'
   # 默认密码
   default-password: Aa111111
-# 登录相关配置
+# 登录配置
 login:
-  #  是否限制单用户登录
+  # 是否限制单用户登录
   single-login: true

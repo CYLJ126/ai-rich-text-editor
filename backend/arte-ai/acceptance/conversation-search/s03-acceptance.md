@@ -47,7 +47,7 @@ searchSessionId。Redis 清空或密钥更换会使旧历史游标失效，可�
 
 ## 配置、迁移与运行边界
 
-沿用 [conversation-search.properties](../../src/main/resources/ai/config/conversation-search.properties)
+沿用 [AI 配置模板](../../src/main/resources/ai/config/application.properties)中的会话搜索参数
 。启用查询前，需已配置的物理数据源、现有 RedissonClient、ElasticsearchClient，以及有效的具体索引／读 alias。查询不自动建索引、不自动切
 alias、不等扫描追平；后台三个开关可保持关闭。已存在同步数据的索引即可搜索。
 

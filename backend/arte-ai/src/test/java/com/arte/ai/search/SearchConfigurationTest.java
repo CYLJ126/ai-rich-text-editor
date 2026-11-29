@@ -81,7 +81,7 @@ public class SearchConfigurationTest {
     @Test
     public void shippedPropertiesEnableInitializationQueriesAndSynchronization() throws Exception {
         var properties = new java.util.Properties();
-        try (var stream = getClass().getResourceAsStream("/ai/config/conversation-search.properties")) {
+        try (var stream = getClass().getResourceAsStream("/ai/config/application.properties")) {
             properties.load(stream);
         }
         try (var c = context(Map.of("arte.ai.enabled", true))) {

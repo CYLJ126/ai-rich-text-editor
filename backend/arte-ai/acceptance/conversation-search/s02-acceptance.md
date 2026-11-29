@@ -41,7 +41,7 @@ S3／S4；默认开关全部关闭，未部署正式搜索。
 
 ## 参数与启用
 
-配置：[conversation-search.properties](../../src/main/resources/ai/config/conversation-search.properties)。
+会话搜索参数见 [AI 配置模板](../../src/main/resources/ai/config/application.properties)。
 
 | 参数                                                                      | 当前默认／语义                                                         |
 |---------------------------------------------------------------------------|------------------------------------------------------------------------|

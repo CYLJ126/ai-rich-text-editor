@@ -129,9 +129,12 @@ public class ProfileConfigurationTest {
     public void hostImportsRuntimeConfigurationWithoutLegacyProviderAutoConfiguration() throws Exception {
         var host = Files.readString(Path.of("src/main/resources/application.yml"));
         assertTrue(host.contains("classpath:" + RESOURCE));
-        assertTrue(host.contains("classpath:ai/config/local-embedding.properties"));
         assertFalse(new ClassPathResource("application-ai.yml").exists());
-        var runtime = new ClassPathResource(RESOURCE).getContentAsString(StandardCharsets.UTF_8);
+        var resource = new ClassPathResource(RESOURCE);
+        var configured = new PropertiesPropertySourceLoader().load("ai-runtime", resource).getFirst();
+        assertTrue(configured.containsProperty("arte.ai-search.sync.generation"));
+        assertTrue(configured.containsProperty("arte.ai-local-embedding.provider"));
+        var runtime = resource.getContentAsString(StandardCharsets.UTF_8);
         assertFalse(Pattern.compile("sk-[a-zA-Z0-9]{20,}").matcher(runtime).find(), "Credential values must not enter application resource");
     }
 }

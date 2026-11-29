@@ -47,7 +47,7 @@ Boot 配置的共享 `ConnectionFactory`、`DatabaseClient` 和 R2DBC 事务管�
 | 搜索      | 会话搜索分别控制查询、扫描、回填和校准。文章全文需相应索引与开关，语义检索还需本地推理、向量投影与目标数据回填         |
 | AI 控制面 | 数据库保存出口政策、连接、审核方案、实际模型发布、空间选型及预算。应用配置提供运行上限、连接和密钥等部署条件           |
 
-[AI 配置模板](../../backend/arte-ai/src/main/resources/ai/config/application.properties) · [会话搜索配置](../../backend/arte-ai/src/main/resources/ai/config/conversation-search.properties) · [文章搜索配置](../../backend/arte-article/AC7.md) · [数据库控制面](../../backend/arte-app/docs/ai/ai-database-only.md)
+[AI 与会话搜索配置模板](../../backend/arte-ai/src/main/resources/ai/config/application.properties) · [文章搜索配置](../../backend/arte-article/AC7.md) · [数据库控制面](../../backend/arte-app/docs/ai/ai-database-only.md)
 
 ## 持久化与恢复来源
 

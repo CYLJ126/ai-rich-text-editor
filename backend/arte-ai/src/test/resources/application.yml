@@ -36,7 +36,7 @@ spring:
         index-name: spring-ai-demo # 索引名称
         dimensions: 1536 # 向量维度
         similarity: cosine # 相似度算法
-        initialize-schema: true # 是否初始化 schema
+        initialize-schema: true # 是否初始化索引结构
         batch-size: 50 # 批量大小
 logging:
   level:

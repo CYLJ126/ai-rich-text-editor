@@ -1,4 +1,4 @@
-# Server 配置
+# 服务器配置
 server:
   port: @server.port@
 
@@ -6,7 +6,7 @@ server:
 logging:
   config: @logging.config@
   level:
-    # TOOL 阶段、生命周期点与AI HTTP 汇总日志。
+    # 工具执行阶段、生命周期节点和 AI HTTP 请求汇总日志。
     com.arte.core.diagnostics.OperationObservation: @logging.level.com.arte.core.diagnostics.OperationObservation@
     com.arte.app.diagnostics.AiHttpObservationWebFilter: @logging.level.com.arte.app.diagnostics.AiHttpObservationFilter@
 
@@ -16,8 +16,6 @@ spring:
     import:
       - classpath:platform/config/application.properties
       - classpath:ai/config/application.properties
-      - classpath:ai/config/conversation-search.properties
-      - classpath:ai/config/local-embedding.properties
       - classpath:mcp/config/application.properties
   profiles:
     include: core
@@ -75,7 +73,7 @@ http:
     host: @http.proxy.host@
     port: @http.proxy.port@
 
-# 安全配置 - SM2 密钥
+# SM2 密钥配置
 security:
   sm2:
     # 默认使用的 SM2 私钥和公钥
@@ -89,12 +87,11 @@ jwt:
   # 令牌前缀
   token-start-with: @jwt.token-start-with@
   base64-secret-key: "${JWT_BASE64_SECRET_KEY:}"
-  # 在线用户key
+  # 在线用户缓存键
   online-key: @jwt.online-key@
   default-password: "${JWT_DEFAULT_PASSWORD:}"
 
-# 富文本文件存储配置
-# 登录相关配置
+# 登录配置
 login:
-  #  是否限制单用户登录
+  # 是否限制单用户登录
   single-login: @login.single-login@

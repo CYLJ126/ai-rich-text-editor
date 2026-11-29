@@ -1,4 +1,4 @@
-#基本配置，在环境配置文件application-env.yml中通过spring.config.additional-location属性引入
+# 缓存基础配置，由 CacheAutoConfiguration 加载。
 cache:
   cache-type: @cache.cache-type@
   scan-packages: @cache.scan-packages@

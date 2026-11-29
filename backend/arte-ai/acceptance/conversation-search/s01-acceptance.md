@@ -29,7 +29,7 @@ S2～S4；本记录不代表完整搜索可用。
 | 临时索引                   | 随机 `arte-search-s1-<uuid>-g01`，2 主分片、0 副本，仅测试文档                                                                  |
 | 默认开关                   | master、query、scan、backfill、reconcile 全部 false                                                                             |
 
-配置位于 `src/main/resources/ai/config/conversation-search.properties`，由宿主应用配置导入。ES／Redisson 客户端复用 app
+会话搜索配置位于 `src/main/resources/ai/config/application.properties`，由宿主应用配置导入。ES／Redisson 客户端复用 app
 既有装配与凭据；搜索主开关开启才装配内部 ES 适配与专用有界调度器并要求两项依赖存在，装配不发探活或执行远端写入。S1
 的查询／扫描子开关为后续阶段预留，当前没有对应任务或端点。
 
