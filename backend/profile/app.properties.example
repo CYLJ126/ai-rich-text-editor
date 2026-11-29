@@ -46,16 +46,16 @@ spring.webflux.multipart.max-disk-usage-per-part=10MB
 # ============= 文件上传下载配置 end =============
 
 # ============= 日志配置 start =============
-# es 交互时的日志级别
+# 与 Elasticsearch 交互时的日志级别。
 logging.level.org.apache.hc.core5=INFO
 # ============= 日志配置 end =============
 
 # ============= AI HTTP / TOOL 观测配置 start =============
-# 接入 HTTP 指标、JDBC 统计、Reactor 上下文传播和持久化调度器观测；默认开启。
+# 接入 HTTP 指标、JDBC 统计、Reactor 上下文传播和持久化调度器观测。默认开启。
 arte.observability.ai-http.enabled=true
-# 输出阶段耗时 / SQL / 剩余期限和生命周期点：AI_TOOL_STAGE、AI_TOOL_POINT。
+# 输出阶段耗时、SQL、剩余期限和生命周期节点（AI_TOOL_STAGE、AI_TOOL_POINT）。
 logging.level.com.arte.core.diagnostics.OperationObservation=INFO
-# 输出AI 请求汇总：AI_HTTP_METRICS。
+# 输出 AI 请求汇总（AI_HTTP_METRICS）。
 logging.level.com.arte.app.diagnostics.AiHttpObservationFilter=INFO
 # ============= AI HTTP / TOOL 观测配置 end =============
 
@@ -106,7 +106,7 @@ arte.article.attachments.qiniu.domain=
 # ============= AI 数据库模式配置 start =============
 # Maven 将本段过滤到 classpath:ai/config/application.properties，由应用的 spring.config.import 导入。
 # 修改部署配置后重新构建运行资源。
-# 1. 启动前在 应用 R2DBC 连接使用的 MySQL 库安装AI 执行、控制面和模型表。
+# 1. 启动前在应用 R2DBC 连接使用的 MySQL 库中安装 AI 执行、控制面和模型表。
 #    依赖和安装顺序见 ../arte-app/docs/history/models/model-configuration-m5.md 的「新装和部署边界」。
 #    另执行 arte-ai-model-egress-policy-ddl-mysql.sql 和 arte-ai-model-egress-rbac-dml-mysql.sql。
 # 2. 显式授予平台安全人员 aiSecurity:manageEgress，并分配「环境配置」和「模型配置」菜单。
@@ -146,7 +146,7 @@ arte.ai-search.sync.generation=${ARTE_AI_SEARCH_GENERATION:conversation-search-v
 # ============= AI 本地 Embedding 配置 start =============
 # 本地 Embedding 按需配置。provider 可选 bge-small 或 bge-large。
 # arte.ai-local-embedding.provider=bge-small
-# 以下配置也可以启动配置项的方式设置，详见 common.properties 中同名属性
+# 以下参数也可在启动时设置，详见 common.properties 中的同名属性。
 # 选择 bge-large 时，填写可读的本地模型和分词器文件。
 # arte.ai-local-embedding.model-uri=file:/path/to/model.onnx
 # arte.ai-local-embedding.tokenizer-uri=file:/path/to/tokenizer.json
