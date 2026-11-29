@@ -49,7 +49,10 @@ public class R2dbcTransactionConfiguration {
     @Bean
     PublicTransactionRunner publicTransactionRunner(
             R2dbcTransactionManager manager,
-            @Value("${arte.platform.persistence.transaction-timeout-seconds:10}") int timeoutSeconds) {
+            @Value("${arte.platform.transaction.timeout-seconds:15}") int timeoutSeconds) {
+        if (timeoutSeconds < 1) {
+            throw new IllegalArgumentException("Platform transaction timeout must be positive");
+        }
         // MySQL's R2DBC driver applies READ_ONLY when it starts the transaction.
         return new R2dbcPublicTransactionRunner(manager, timeoutSeconds);
     }

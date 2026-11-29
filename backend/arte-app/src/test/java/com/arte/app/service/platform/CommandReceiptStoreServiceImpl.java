@@ -1,17 +1,16 @@
 package com.arte.app.service.platform;
 
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.app.platform.persistence.mapper.PlatformCommandQueries;
 import com.arte.app.platform.persistence.entity.PlatformCommandFixtureRow;
+import com.arte.app.platform.persistence.mapper.PlatformCommandQueries;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.spi.platform.CommandReceiptStore;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformTimePrecision;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Service;
 import org.springframework.boot.test.context.TestComponent;
+import org.springframework.stereotype.Service;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -26,7 +25,6 @@ import java.util.Optional;
  */
 @TestComponent
 @Service("commandReceiptStoreService")
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class CommandReceiptStoreServiceImpl extends PlatformStoreSupport<PlatformCommandQueries, PlatformCommandFixtureRow> implements CommandReceiptStore {
 
     private final PlatformJson json;

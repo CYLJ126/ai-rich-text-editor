@@ -152,7 +152,7 @@ class DatabaseAiControlIntegrationTest {
         return PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner())
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformIdentityConfiguration.class,
                         PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, DatabaseAiControlService.class, Stores.class, AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class)
-                .withPropertyValues("arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai.enabled=true")
+                .withPropertyValues("arte.platform.workspace.enabled=true", "arte.ai.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> source)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source)))
                 .withPropertyValues(seedProperties())

@@ -942,8 +942,7 @@ class ResourceAclIntegrationTest {
         context.getBeanFactory().registerSingleton("commandReceiptStore", stores.receipts());
         context.getBeanFactory().registerSingleton("publicOutboxStore", stores.outbox());
         context.getBeanFactory().registerSingleton("auditSink", stores.audit());
-        if (java.util.stream.Stream.of("arte.platform.persistence.enabled",
-                "arte.platform.workspace.enabled").allMatch(key -> context.getEnvironment().getProperty(key, Boolean.class, false))) {
+        if (context.getEnvironment().getProperty("arte.platform.workspace.enabled", Boolean.class, false)) {
             context.registerBean("appDataSource", javax.sql.DataSource.class, () -> source);
             context.registerBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> tx);
             context.registerBean("platformWorkspaceClock", Clock.class, () -> clock);
@@ -2020,7 +2019,7 @@ class ResourceAclIntegrationTest {
         ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         var switches = Map.<String, Object>of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true",
                 "arte.article.collaboration.enabled", "true", "arte.article.search.enabled", "true",
-                "arte.platform.persistence.enabled", "true", "arte.platform.workspace.enabled", "true");
+                "arte.platform.workspace.enabled", "true");
         return articleContext(switches, index, actor);
     }
 

@@ -1,6 +1,6 @@
 # 公共平台持久化与事务
 
-> 状态：现行 · 适用范围：宿主 R2DBC、当前读、回执以及 Redis 游标和投递 · 最后核对：2026-11-29
+> 状态：现行 · 适用范围：宿主 R2DBC、当前读、回执以及 Redis 游标和投递 · 最后核对：2026-11-30
 
 平台与 AI 共用应用的 MySQL R2DBC `ConnectionFactory`、`DatabaseClient`
 与响应式事务管理器。宿主通过 [R2dbcTransactionConfiguration](../../src/main/java/com/arte/app/config/R2dbcTransactionConfiguration.java)
@@ -25,6 +25,23 @@ MySQL 保存主体、租户、空间、成员、策略及写入结果。回执�
 
 Outbox 的就绪记录由数据库事务领取，发布前退出领取事务。临时租约和确认围栏防止旧消费者确认新租约。消息发布失败保留已提交的业务与事件。消费者按事件身份防重，经
 Redis 接收提示后可按业务版本重读权威状态。
+
+## 运行配置
+
+平台持久化随应用装配。事务、游标和投递配置分别用于以下行为。
+
+| 配置                                        | 默认值           | 用途                                          |
+|---------------------------------------------|------------------|-----------------------------------------------|
+| `arte.platform.transaction.timeout-seconds` | `15`             | 新开的公共 R2DBC 读写事务超时，单位秒。       |
+| `arte.platform.directory-cursor.ttl`        | `10m`            | 目录分页游标保留时间。                        |
+| `arte.platform.redis.key-prefix`            | `arte:platform:` | 目录游标、发布锁和事件流的公共 Redis 键前缀。 |
+| `arte.platform.outbox.enabled`              | `false`          | 启动后台投递器，并启用 RBAC 展示缓存。        |
+| `arte.platform.outbox.batch-size`           | `50`             | 每轮最多领取的事件数。                        |
+| `arte.platform.outbox.lease`                | `30s`            | 发布锁与已领取事件的租约。                    |
+| `arte.platform.outbox.poll-interval`        | `1s`             | 投递器轮询间隔。                              |
+| `arte.platform.outbox.retry-delay`          | `5s`             | 投递失败后再次可领取的等待时间。              |
+
+本地 profile 关闭投递，Compose 使用 `ARTE_PLATFORM_OUTBOX_ENABLED=true`。关闭投递时，业务事务仍保存事件，供投递器重新启用后领取。
 
 ## 部署与复验
 

@@ -3,14 +3,12 @@ package com.arte.app.service.platform;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.PlatformWorkspacePreferenceQueries;
 import com.arte.app.pojo.platform.PlatformWorkspacePreferenceDto;
-
 import com.arte.core.pojo.workspace.WorkspacePreference;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.PreferenceStore;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Service;
 import org.springframework.boot.test.context.TestComponent;
+import org.springframework.stereotype.Service;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -25,7 +23,6 @@ import java.util.Optional;
  */
 @TestComponent
 @Service("preferenceStoreService")
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class PreferenceStoreServiceImpl extends PlatformStoreSupport<PlatformWorkspacePreferenceQueries, PlatformWorkspacePreferenceDto> implements PreferenceStore {
 
     private final PlatformJson json;

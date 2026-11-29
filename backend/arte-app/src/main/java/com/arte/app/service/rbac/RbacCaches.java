@@ -24,15 +24,12 @@ import java.util.UUID;
 @Component
 public final class RbacCaches {
     private final CacheManager caches;
-    private final boolean persistenceEnabled;
     private final boolean cacheEnabled;
 
     public RbacCaches(CacheManager caches,
-                      @Value("${arte.platform.persistence.enabled:false}") boolean persistenceEnabled,
-                      @Value("${arte.platform.persistence.outbox-enabled:false}") boolean relayEnabled) {
+                      @Value("${arte.platform.outbox.enabled:false}") boolean relayEnabled) {
         this.caches = caches;
-        this.persistenceEnabled = persistenceEnabled;
-        this.cacheEnabled = persistenceEnabled && relayEnabled;
+        this.cacheEnabled = relayEnabled;
     }
 
     public <V> Mono<V> read(CacheTypeEnum type, String key, Class<V> valueType, Mono<V> source) {
@@ -42,7 +39,6 @@ public final class RbacCaches {
     }
 
     Mono<Void> record(PublicTransactionRunner runner, PublicOutboxStore store, CacheTypeEnum... types) {
-        if (!persistenceEnabled) return Mono.empty();
         return runner.resource(RbacCaches.class, () -> EnumSet.noneOf(CacheTypeEnum.class)).flatMap(recorded -> {
             Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
             return Flux.fromArray(types).concatMap(type -> recorded.add(type)

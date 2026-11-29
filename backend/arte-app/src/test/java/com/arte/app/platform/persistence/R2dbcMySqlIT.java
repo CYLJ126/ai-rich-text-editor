@@ -538,7 +538,7 @@ class R2dbcMySqlIT {
         ReflectionTestUtils.setField(menus, "databaseClient", db);
         ReflectionTestUtils.setField(menus, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(menus, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
-        ReflectionTestUtils.setField(menus, "caches", new RbacCaches(null, true, false));
+        ReflectionTestUtils.setField(menus, "caches", new RbacCaches(null, false));
         var create = new com.arte.app.pojo.rbac.MenuDto();
         create.setMenuCode(RUN);
         create.setMenuName("fixture menu");
@@ -574,7 +574,7 @@ class R2dbcMySqlIT {
             ReflectionTestUtils.setField(operations, "databaseClient", db);
             ReflectionTestUtils.setField(operations, "publicTransactionRunner", transactions);
             ReflectionTestUtils.setField(operations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
-            ReflectionTestUtils.setField(operations, "caches", new RbacCaches(null, true, false));
+            ReflectionTestUtils.setField(operations, "caches", new RbacCaches(null, false));
             ReflectionTestUtils.setField(menus, "menuOperationService", operations);
             var operation = new com.arte.app.pojo.rbac.MenuOperationDto();
             operation.setMenuCode(RUN);
@@ -617,7 +617,7 @@ class R2dbcMySqlIT {
         ReflectionTestUtils.setField(operations, "databaseClient", db);
         ReflectionTestUtils.setField(operations, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(operations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
-        ReflectionTestUtils.setField(operations, "caches", new RbacCaches(null, true, false));
+        ReflectionTestUtils.setField(operations, "caches", new RbacCaches(null, false));
         var create = new com.arte.app.pojo.rbac.MenuOperationDto();
         create.setMenuCode(RUN);
         create.setOperationCode("view");
@@ -659,7 +659,7 @@ class R2dbcMySqlIT {
         ReflectionTestUtils.setField(users, "databaseClient", db);
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(users, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
-        ReflectionTestUtils.setField(users, "caches", new RbacCaches(null, true, false));
+        ReflectionTestUtils.setField(users, "caches", new RbacCaches(null, false));
         String name = RUN + "-profile";
         try {
             insert(name, "9").block(DEADLINE);
@@ -693,7 +693,7 @@ class R2dbcMySqlIT {
     void reactiveAccountCreationInitializesDefaultsOnlyAfterCommit() {
         var users = new UserServiceImpl();
         var relations = new com.arte.app.service.rbac.RbacRelationServiceImpl();
-        var caches = new RbacCaches(null, true, false);
+        var caches = new RbacCaches(null, false);
         var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
         var security = new com.arte.app.config.bean.WebSecurityProperties();
         security.setDefaultPassword("rbac-test-default");
@@ -1035,7 +1035,7 @@ class R2dbcMySqlIT {
         ReflectionTestUtils.setField(users, "databaseClient", db);
         ReflectionTestUtils.setField(users, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(users, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
-        ReflectionTestUtils.setField(users, "caches", new RbacCaches(null, true, false));
+        ReflectionTestUtils.setField(users, "caches", new RbacCaches(null, false));
         ReflectionTestUtils.setField(users, "bCryptPasswordEncoder", encoder);
         String name = RUN + "-pwd";
         try {
@@ -1082,7 +1082,7 @@ class R2dbcMySqlIT {
         ReflectionTestUtils.setField(roles, "databaseClient", db);
         ReflectionTestUtils.setField(roles, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(roles, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
-        ReflectionTestUtils.setField(roles, "caches", new RbacCaches(null, true, false));
+        ReflectionTestUtils.setField(roles, "caches", new RbacCaches(null, false));
         var create = new com.arte.app.pojo.rbac.RoleDto();
         create.setRoleCode(ROLE);
         create.setRoleName(ROLE);
@@ -1126,7 +1126,7 @@ class R2dbcMySqlIT {
         ReflectionTestUtils.setField(relations, "databaseClient", db);
         ReflectionTestUtils.setField(relations, "publicTransactionRunner", transactions);
         ReflectionTestUtils.setField(relations, "publicOutboxStore", context.getBean(PublicOutboxStore.class));
-        ReflectionTestUtils.setField(relations, "caches", new RbacCaches(null, true, false));
+        ReflectionTestUtils.setField(relations, "caches", new RbacCaches(null, false));
         var userBinding = com.arte.app.common.enums.RbacRelationEnum.USER_TO_ROLE;
         var roleBinding = com.arte.app.common.enums.RbacRelationEnum.ROLE_TO_MENU;
         try {
@@ -1204,7 +1204,7 @@ class R2dbcMySqlIT {
         String activeRole = roleCode + "-2";
         String menuCode = RUN + "-menu";
         String otherMenuCode = menuCode + "-2";
-        var caches = new RbacCaches(null, false, false);
+        var caches = new RbacCaches(null, false);
         var roles = new RoleServiceImpl();
         ReflectionTestUtils.setField(roles, "databaseClient", db);
         ReflectionTestUtils.setField(roles, "caches", caches);
@@ -16224,7 +16224,6 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var tags = new com.arte.app.platform.tag.R2dbcResourceTagQueries(db, transactions, identities, json, Clock.systemUTC());
         var environment = new org.springframework.mock.env.MockEnvironment().withProperty("arte.article.writing.enabled", "true")
-                .withProperty("arte.platform.persistence.enabled", "true")
                 .withProperty("arte.platform.workspace.enabled", "true")
                 .withProperty("arte.article.organization.enabled", "true").withProperty("arte.article.search.enabled", "true");
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
@@ -18145,10 +18144,9 @@ class R2dbcMySqlIT {
             }
         };
         var cache = caches.getCache(CacheTypeEnum.USER.getCacheName(), String.class);
-        var settings = new PlatformPersistenceProperties(true, 1, 8, 5, 15, 2,
-                Duration.ofSeconds(5), Duration.ofSeconds(1), Duration.ZERO, Duration.ofMinutes(1), RUN + ":", true);
+        var settings = new PlatformOutboxProperties(true, 2, Duration.ofSeconds(5), Duration.ofSeconds(1), Duration.ZERO);
         try (var relay = new RedisOutboxPublisher(redis, new R2dbcPublicOutboxStore(db, transactions),
-                new PlatformJson(), settings, caches)) {
+                new PlatformJson(), settings, RUN + ":", caches)) {
             cache.put("profile", "stale").block(DEADLINE);
             transactions.required(() -> context.getBean(PublicOutboxStore.class).append(event)).block(DEADLINE);
             assertEquals(0, relay.drainOnce().block(DEADLINE));

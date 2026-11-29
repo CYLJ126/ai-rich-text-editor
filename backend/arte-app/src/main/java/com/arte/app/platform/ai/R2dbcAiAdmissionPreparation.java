@@ -49,7 +49,7 @@ import static com.arte.core.constant.platform.PlatformActions.*;
  * @since 2026/11/21 02:21 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthorizationResolver, ExecutionPreparationAuthorizationResolver, AiControlConfigurationSource {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

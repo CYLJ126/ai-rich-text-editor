@@ -51,7 +51,7 @@ import static com.arte.core.pojo.tag.ResourceTags.BINDINGS_RECEIPT;
  * @since 2026/11/20 11:09 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform", name = {"persistence.enabled", "workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcArticleTagBindings {
     private static final String SET_BINDINGS = "tag:bindings:set";
     private static final int BATCH = 100;

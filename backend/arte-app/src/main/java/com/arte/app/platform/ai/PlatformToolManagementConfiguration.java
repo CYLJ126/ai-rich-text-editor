@@ -20,9 +20,8 @@ public class PlatformToolManagementConfiguration {
     @Bean
     PlatformToolManagementAccess toolManagementAccess(R2dbcToolUseAuthorization authorization, @Qualifier("aiClock") Clock clock,
                                                       Environment environment) {
-        for (var module : java.util.List.of("persistence", "workspace")) {
-            if (!environment.getProperty("arte.platform." + module + ".enabled", Boolean.class, false))
-                throw new IllegalStateException("Tool management requires public " + module);
+        if (!environment.getProperty("arte.platform.workspace.enabled", Boolean.class, false)) {
+            throw new IllegalStateException("Tool management requires workspace services");
         }
         return new R2dbcToolManagementAccess(authorization, clock);
     }

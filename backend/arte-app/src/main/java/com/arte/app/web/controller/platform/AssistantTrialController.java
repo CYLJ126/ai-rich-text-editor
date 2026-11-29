@@ -39,7 +39,7 @@ import java.util.Set;
 @RequestMapping("/ai/assistant")
 @PreAuthorize("isAuthenticated()")
 @ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "ai-execution.enabled",
-        "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+        "platform.workspace.enabled"}, havingValue = "true")
 public class AssistantTrialController {
 
     private final AssistantTrialService trials;

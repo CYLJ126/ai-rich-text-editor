@@ -22,7 +22,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
-import java.util.*;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -31,28 +34,16 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class PlatformFixtureSqlConfigurationTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withUserConfiguration(Database.class, PlatformFixtureSqlConfiguration.class)
-            .withPropertyValues("arte.platform.persistence.enabled=true",
-                    "arte.platform.persistence.query-timeout-seconds=7");
+            .withUserConfiguration(Database.class, PlatformFixtureSqlConfiguration.class);
 
     @Test
-    void disabledDoesNotRequireDatasourceOrRegisterMappers() {
-        new ApplicationContextRunner().withUserConfiguration(PlatformFixtureSqlConfiguration.class)
-                .run(context -> {
-                    assertNull(context.getStartupFailure());
-                    assertEquals(0, context.getBeansOfType(PlatformTenantQueries.class).size());
-                    assertEquals(0, context.getBeansOfType(PlatformFixtureSql.class).size());
-                });
-    }
-
-    @Test
-    void fixturesUseTheConfiguredPhysicalDatabaseAndTimeout() {
+    void fixturesUseThePhysicalDatabaseAndFixtureTimeout() {
         runner.run(context -> {
             assertNull(context.getStartupFailure());
             var sql = context.getBean(PlatformFixtureSql.class);
             var jdbc = (JdbcTemplate) sql.sql().getJdbcOperations();
             assertSame(context.getBean("appDataSource"), jdbc.getDataSource());
-            assertEquals(7, jdbc.getQueryTimeout());
+            assertEquals(5, jdbc.getQueryTimeout());
             assertFalse(sql.mysql());
         });
     }

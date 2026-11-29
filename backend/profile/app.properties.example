@@ -78,14 +78,13 @@ spring.ai.mcp.server.disallow-delete=true
 # 安装公共身份和工作空间表，参见 ../arte-app/docs/platform/platform-persistence.md。
 # 平台主体在首次使用时创建，绑定保存在数据库中。
 
-arte.platform.persistence.enabled=true
 # 工作空间的日常读写可独立运行。需要 Redis Streams 或 Outbox 消费时开启事件投递。
-arte.platform.persistence.outbox-enabled=true
-# 高级持久化参数的默认值见 common.properties，可在部署文件中逐项覆盖。
+arte.platform.outbox.enabled=true
+# 事务、目录游标与 Outbox 投递参数的默认值见 common.properties。
 
 arte.platform.workspace.enabled=true
 # 工作空间模块包含公共标签，启动前执行 arte-platform-tag-ddl-mysql.sql。
-# 安装文章表并启用平台持久化与工作空间后，可启用新写作工作台。
+# 安装文章表并启用工作空间后，可启用新写作工作台。
 arte.article.writing.enabled=false
 # 在 AC0 表之后安装 AC2 DDL，再启用组织与共享。
 arte.article.organization.enabled=false

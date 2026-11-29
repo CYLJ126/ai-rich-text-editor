@@ -16,7 +16,7 @@ import reactor.core.publisher.Mono;
  * @since 2026/11/20 11:14 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.platform", name = {"persistence.enabled", "workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class PlatformTagConfiguration {
     @Bean
     ConnectionFactoryInitializer platformTagSchemaCheck(ConnectionFactory connectionFactory) {

@@ -2,20 +2,12 @@ package com.arte.app.platform.persistence;
 
 import com.arte.app.api.platform.OutboxDeliveryService.Delivery;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
-import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
-import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
-import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
-import com.arte.app.platform.workspace.R2dbcWorkspaceClosureService;
-import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
-import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
-import com.arte.app.platform.workspace.R2dbcWorkspacePolicyService;
-import com.arte.app.platform.workspace.R2dbcWorkspaceDirectoryService;
-import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
-import com.arte.core.api.access.AuthorizationService;
-import com.arte.core.api.workspace.PersonalWorkspaceService;
-import com.arte.core.api.platform.CommandReceiptQueryService;
 import com.arte.app.platform.persistence.mapper.PlatformOutboxQueries;
+import com.arte.app.platform.workspace.*;
 import com.arte.app.service.platform.*;
+import com.arte.core.api.access.AuthorizationService;
+import com.arte.core.api.platform.CommandReceiptQueryService;
+import com.arte.core.api.workspace.PersonalWorkspaceService;
 import com.arte.core.api.workspace.TenantGovernanceService;
 import com.arte.core.api.workspace.TenantQueryService;
 import com.arte.core.api.workspace.WorkspaceService;
@@ -32,9 +24,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-import static org.mockito.Mockito.mock;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
@@ -167,9 +159,7 @@ final class PlatformServiceTestFactory {
         this.tx = tx;
         this.json = json;
         this.cursors = cursors;
-        var properties = new PlatformPersistenceProperties(true, 1, 1, 5, 15, 0,
-                null, null, null, null, null, false);
-        this.session = config.platformFixtureSql(source, properties);
+        this.session = config.platformFixtureSql(source);
     }
 
     ModelAclScopeStoreServiceImpl aclScopes() {

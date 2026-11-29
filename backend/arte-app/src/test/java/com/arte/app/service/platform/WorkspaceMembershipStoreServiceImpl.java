@@ -9,9 +9,8 @@ import com.arte.core.pojo.workspace.WorkspaceMembership;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceMembershipStore;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Service;
 import org.springframework.boot.test.context.TestComponent;
+import org.springframework.stereotype.Service;
 
 import java.util.Optional;
 
@@ -25,7 +24,6 @@ import java.util.Optional;
  */
 @TestComponent
 @Service("workspaceMembershipStoreService")
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class WorkspaceMembershipStoreServiceImpl extends PlatformStoreSupport<PlatformWorkspaceMemberQueries, PlatformWorkspaceMemberDto> implements WorkspaceMembershipStore {
 
     public WorkspaceMembershipStoreServiceImpl(

@@ -271,7 +271,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformIdentityConfiguration.class,
                         PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, MembershipGovernanceController.class, Stores.class,
                         WorkspaceLifecycleConfiguration.class)
-                .withPropertyValues("arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
+                .withPropertyValues("arte.platform.workspace.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> fixture.source)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(fixture.source,
                         new RbacAccountTestConfiguration().accountQueries(fixture.source)))

@@ -37,7 +37,7 @@ import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
  * @since 2026/11/20 11:01 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform", name = {"persistence.enabled", "workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public final class R2dbcResourceTagCommands {
     private final DatabaseClient database;
     private final R2dbcResourceTagQueries queries;

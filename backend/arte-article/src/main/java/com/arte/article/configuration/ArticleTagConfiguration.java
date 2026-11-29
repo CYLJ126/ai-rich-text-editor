@@ -13,7 +13,7 @@ public final class ArticleTagConfiguration {
     private ArticleTagConfiguration() {}
 
     public static boolean enabled(Environment environment) {
-        return java.util.stream.Stream.of("arte.platform.persistence.enabled", "arte.platform.workspace.enabled", "arte.article.organization.enabled")
+        return java.util.stream.Stream.of("arte.platform.workspace.enabled", "arte.article.organization.enabled")
                 .allMatch(property -> environment.getProperty(property, Boolean.class, false));
     }
 }

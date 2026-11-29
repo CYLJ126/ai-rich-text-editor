@@ -55,7 +55,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 @RestController
 @RequestMapping("/resource/access")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class ResourceAccessController {
 
     private final PlatformAuthenticatedExecutor executor;

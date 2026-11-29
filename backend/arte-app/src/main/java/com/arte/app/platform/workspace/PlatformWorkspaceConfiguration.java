@@ -8,7 +8,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.env.Environment;
 
 import java.time.Clock;
 
@@ -25,12 +24,6 @@ import java.time.Clock;
 @EnableConfigurationProperties({PlatformWorkspaceProperties.class, TenantGovernanceProperties.class})
 public class PlatformWorkspaceConfiguration {
     static final String UPDATE_TENANT_PERMISSION = "EnvironmentTenants:update";
-
-    public PlatformWorkspaceConfiguration(Environment environment) {
-        if (!environment.getProperty("arte.platform.persistence.enabled", Boolean.class, false)) {
-            throw new IllegalStateException("Workspace services require arte.platform.persistence.enabled=true");
-        }
-    }
 
     /**
      * 提供空间服务使用的 UTC 系统时钟，用于业务时间、回执及变更事件的时间记录。

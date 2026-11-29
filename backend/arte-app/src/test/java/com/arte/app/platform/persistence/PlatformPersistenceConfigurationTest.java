@@ -1,7 +1,6 @@
 package com.arte.app.platform.persistence;
 
 import com.arte.app.service.platform.AuditSinkServiceImpl;
-import com.arte.app.service.platform.TenantStoreServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.ComponentScan;
@@ -17,22 +16,9 @@ class PlatformPersistenceConfigurationTest {
     }
 
     @Test
-    void disabledByDefaultDoesNotRegisterOrRequireRedisAndIdentity() {
+    void infrastructureRegistersStoresWithoutReplacingDefaultManager() {
         new ApplicationContextRunner()
                 .withUserConfiguration(PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, AuditServices.class)
-                .run(
-                        context -> {
-                            assertNull(context.getStartupFailure());
-                            assertEquals(0, context.getBeansOfType(TenantStoreServiceImpl.class).size());
-                            assertEquals(0, context.getBeansOfType(com.arte.core.spi.platform.AuditSink.class).size());
-                        });
-    }
-
-    @Test
-    void enabledInfrastructureRegistersStoresWithoutReplacingDefaultManager() {
-        new ApplicationContextRunner()
-                .withUserConfiguration(PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, AuditServices.class)
-                .withPropertyValues("arte.platform.persistence.enabled=true")
                 .withBean(
                         "appDataSource",
                         javax.sql.DataSource.class,
@@ -103,28 +89,14 @@ class PlatformPersistenceConfigurationTest {
     }
 
     @Test
-    void explicitlyDisabledDoesNotRegisterScannedAuditService() {
-        new ApplicationContextRunner()
-                .withUserConfiguration(PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, AuditServices.class)
-                .withPropertyValues("arte.platform.persistence.enabled=false")
-                .run(context -> {
-                    assertNull(context.getStartupFailure());
-                    assertFalse(context.containsBean("auditSinkService"));
-                    assertEquals(0, context.getBeansOfType(com.arte.core.spi.platform.AuditSink.class).size());
-                });
-    }
-
-    @Test
-    void rejectsUnsafeLimits() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () ->
-                        new PlatformPersistenceProperties(
-                                true, -1, 1, 5, 15, 10, null, null, null, null, null, false));
-        assertThrows(
-                IllegalArgumentException.class,
-                () ->
-                        new PlatformPersistenceProperties(
-                                true, 1, 1, 10, 5, 10, null, null, null, null, null, false));
+    void rejectsInvalidOutboxAndCursorSettings() {
+        var runner = new ApplicationContextRunner()
+                .withUserConfiguration(PlatformPersistenceConfiguration.class)
+                .withBean(org.redisson.api.RedissonClient.class,
+                        () -> org.mockito.Mockito.mock(org.redisson.api.RedissonClient.class));
+        for (String property : java.util.List.of("arte.platform.outbox.batch-size=101",
+                "arte.platform.outbox.lease=4s", "arte.platform.directory-cursor.ttl=0s")) {
+            runner.withPropertyValues(property).run(context -> assertNotNull(context.getStartupFailure()));
+        }
     }
 }

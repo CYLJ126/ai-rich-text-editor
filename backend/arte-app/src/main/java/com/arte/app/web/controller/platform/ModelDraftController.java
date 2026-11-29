@@ -53,7 +53,7 @@ import java.util.Locale;
 @RestController
 @RequestMapping("/ai/model-draft")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-model-management.enabled", "ai.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai-model-management.enabled", "ai.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class ModelDraftController {
 
     private final PlatformAuthenticatedExecutor executor;

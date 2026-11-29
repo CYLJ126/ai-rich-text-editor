@@ -1,6 +1,5 @@
 package com.arte.app.service.platform;
 
-import com.arte.ai.pojo.model.ModelPublication;
 import com.arte.ai.pojo.model.ModelResource;
 import com.arte.ai.pojo.model.ModelResourceVersion;
 import com.arte.ai.spi.model.ModelResourceStore;
@@ -18,9 +17,8 @@ import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Service;
 import org.springframework.boot.test.context.TestComponent;
+import org.springframework.stereotype.Service;
 
 import java.util.*;
 
@@ -34,7 +32,6 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
  */
 @TestComponent
 @Service
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class ModelResourceStoreServiceImpl extends PlatformStoreSupport<PlatformModelResourceQueries, PlatformModelResourceDto> implements ModelResourceStore {
 
     private final PlatformJson json;

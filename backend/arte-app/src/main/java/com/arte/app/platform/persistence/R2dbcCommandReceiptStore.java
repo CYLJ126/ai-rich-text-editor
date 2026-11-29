@@ -8,7 +8,6 @@ import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.platform.PlatformTimePrecision;
 import io.r2dbc.spi.Row;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
@@ -23,7 +22,6 @@ import java.util.List;
  * @since 2026/11/19 15:06 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public final class R2dbcCommandReceiptStore {
     private static final String SELECT = """
             SELECT operation_id, identity_digest, actor_id, tenant_id, workspace_id, command_type, operation_key,

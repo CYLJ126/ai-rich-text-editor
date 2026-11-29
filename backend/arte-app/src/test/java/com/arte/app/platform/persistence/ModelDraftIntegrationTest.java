@@ -114,7 +114,7 @@ class ModelDraftIntegrationTest {
             ScriptUtils.executeSqlScript(connection, new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         }
         var cfg = new PlatformFixtureSqlConfiguration();
-        var session = cfg.platformFixtureSql(f.f.source, new PlatformPersistenceProperties(true, 1, 1, 5, 15, 0, null, null, null, null, null, false));
+        var session = cfg.platformFixtureSql(f.f.source);
         store = new ModelDraftStoreServiceImpl(cfg.platformModelResourceQueries(session), cfg.platformModelDraftQueries(session), f.f.tx, f.f.json);
         cipher = new Sm4ModelCredentialCipher(new ModelManagementProperties(true, "primary",
                 "primary", Map.of("primary", Base64.getEncoder().encodeToString(new byte[16]))));

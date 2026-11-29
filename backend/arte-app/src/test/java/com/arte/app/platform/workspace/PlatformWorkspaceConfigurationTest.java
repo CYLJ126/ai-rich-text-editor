@@ -30,17 +30,8 @@ class PlatformWorkspaceConfigurationTest {
     }
 
     @Test
-    void incompletePrerequisitesFailExplicitly() {
-        runner.withPropertyValues("arte.platform.workspace.enabled=true").run(context -> {
-            assertNotNull(context.getStartupFailure());
-            assertTrue(root(context.getStartupFailure()).getMessage().contains("arte.platform.persistence.enabled=true"));
-        });
-    }
-
-    @Test
     void enabledUsesReactiveWorkspaceOperationsWithoutSynchronousWorkspaceServices() {
-        dependencies().withPropertyValues("arte.platform.workspace.enabled=true",
-                        "arte.platform.persistence.enabled=true")
+        dependencies().withPropertyValues("arte.platform.workspace.enabled=true")
                 .withBean("legacyAuthorizationService", com.arte.app.api.rbac.AuthorizationService.class,
                         () -> mock(com.arte.app.api.rbac.AuthorizationService.class))
                 .withBean("legacyClock", Clock.class, Clock::systemDefaultZone)
@@ -76,7 +67,6 @@ class PlatformWorkspaceConfigurationTest {
     void removedPolicyConfigurationAndUnknownPropertiesFailStartup() {
         for (String invalid : java.util.List.of("personal-policy.creation-types=article", "unknown-property=true")) {
             dependencies().withPropertyValues("arte.platform.workspace.enabled=true",
-                    "arte.platform.persistence.enabled=true",
                     "arte.platform.workspace." + invalid).run(context -> assertNotNull(context.getStartupFailure()));
         }
     }
@@ -97,18 +87,14 @@ class PlatformWorkspaceConfigurationTest {
 
     @Test
     void directoryBudgetsBindAndInvalidLimitsFailAtStartup() {
-        dependencies().withPropertyValues("arte.platform.workspace.enabled=true", "arte.platform.persistence.enabled=true", "arte.platform.workspace.directory.max-candidates=40",
+        dependencies().withPropertyValues("arte.platform.workspace.enabled=true", "arte.platform.workspace.directory.max-candidates=40",
                 "arte.platform.workspace.directory.batch-size=10", "arte.platform.workspace.directory.max-batches=4",
                 "arte.platform.workspace.directory.max-work-time=100ms").run(context -> {
             assertNull(context.getStartupFailure());
             assertEquals(40, context.getBean(PlatformWorkspaceProperties.class).directory().budget().maxCandidates());
         });
-        dependencies().withPropertyValues("arte.platform.workspace.enabled=true", "arte.platform.persistence.enabled=true", "arte.platform.workspace.directory.max-candidates=0")
+        dependencies().withPropertyValues("arte.platform.workspace.enabled=true", "arte.platform.workspace.directory.max-candidates=0")
                 .run(context -> assertNotNull(context.getStartupFailure()));
     }
 
-    private Throwable root(Throwable failure) {
-        while (failure.getCause() != null) failure = failure.getCause();
-        return failure;
-    }
 }

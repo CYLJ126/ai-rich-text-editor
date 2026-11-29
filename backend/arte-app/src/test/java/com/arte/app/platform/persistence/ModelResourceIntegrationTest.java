@@ -106,7 +106,7 @@ class ModelResourceIntegrationTest {
         scope = platform.personal().initialize(f.actor, meta("init-model-space")).value().workspace().scope();
         seed = seed("test-model");
         var cfg = new PlatformFixtureSqlConfiguration();
-        var session = cfg.platformFixtureSql(f.source, new PlatformPersistenceProperties(true, 1, 1, 5, 15, 0, null, null, null, null, null, false));
+        var session = cfg.platformFixtureSql(f.source);
         catalog = new PlatformAiControlMapperHandle(cfg.platformAiControlQueries(session));
         publications = new TestModelPublicationSource(seed, f.tx, identity, RbacToolPermissionFixture.reader(f.source));
         models = graph(stores.audit(), publications);
@@ -431,7 +431,7 @@ class ModelResourceIntegrationTest {
         var runner = PlatformServiceTestFactory.withReactiveWorkspaceDependencies(
                         new org.springframework.boot.test.context.runner.ApplicationContextRunner())
                 .withUserConfiguration(com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformModelResourceConfiguration.class, PlatformFixtureSqlConfiguration.class, ModelProperties.class)
-                .withPropertyValues("arte.ai.enabled=true", "arte.ai.release-ref=release-v1", "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
+                .withPropertyValues("arte.ai.enabled=true", "arte.ai.release-ref=release-v1", "arte.platform.workspace.enabled=true")
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.source)
                 .withBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> f.tx)
                 .withBean(RbacIdentityProvider.class, () -> identity)

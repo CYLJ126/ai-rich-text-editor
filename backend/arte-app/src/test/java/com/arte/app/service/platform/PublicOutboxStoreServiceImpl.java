@@ -8,9 +8,8 @@ import com.arte.core.spi.platform.JdbcOutboxStore;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformTimePrecision;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Service;
 import org.springframework.boot.test.context.TestComponent;
+import org.springframework.stereotype.Service;
 
 import java.util.Objects;
 
@@ -24,7 +23,6 @@ import java.util.Objects;
  */
 @TestComponent
 @Service("publicOutboxStoreService")
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class PublicOutboxStoreServiceImpl extends PlatformStoreSupport<PlatformOutboxQueries, PlatformOutboxDto> implements JdbcOutboxStore {
 
     private final PlatformJson json;

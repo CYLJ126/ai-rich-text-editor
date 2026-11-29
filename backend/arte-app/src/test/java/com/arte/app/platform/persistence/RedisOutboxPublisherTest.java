@@ -7,13 +7,14 @@ import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.redisson.misc.CompletableFutureWrapper;
 
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
 import static org.mockito.MockMakers.PROXY;
+import static org.mockito.Mockito.*;
 
 /**
  * 验证 Outbox 订阅取消后由原 owner 释放迟到授予的 Redis 锁。
@@ -38,9 +39,8 @@ class RedisOutboxPublisherTest {
                 });
         when(lock.unlockAsync(anyLong())).thenReturn(new CompletableFutureWrapper<>(
                 CompletableFuture.completedFuture(null)));
-        var config = new PlatformPersistenceProperties(true, 0, 0, 0, 0, 0,
-                null, null, null, null, null, true);
-        try (var publisher = new RedisOutboxPublisher(redis, outbox, new PlatformJson(), config,
+        var config = new PlatformOutboxProperties(true, 50, Duration.ofSeconds(30), Duration.ofSeconds(1), Duration.ofSeconds(5));
+        try (var publisher = new RedisOutboxPublisher(redis, outbox, new PlatformJson(), config, "arte:platform:",
                 mock(CacheManager.class, withSettings().mockMaker(PROXY)))) {
             var waiting = publisher.drainOnce().subscribe();
             waiting.dispose();

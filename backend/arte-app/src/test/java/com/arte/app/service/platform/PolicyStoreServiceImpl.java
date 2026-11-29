@@ -10,9 +10,8 @@ import com.arte.core.pojo.workspace.WorkspacePolicy;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.PolicyStore;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Service;
 import org.springframework.boot.test.context.TestComponent;
+import org.springframework.stereotype.Service;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -27,7 +26,6 @@ import java.util.Optional;
  */
 @TestComponent
 @Service("policyStoreService")
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class PolicyStoreServiceImpl extends PlatformStoreSupport<PlatformTenantPolicyQueries, PlatformTenantPolicyDto> implements PolicyStore {
 
     private final PlatformWorkspacePolicyQueries workspacePolicies;

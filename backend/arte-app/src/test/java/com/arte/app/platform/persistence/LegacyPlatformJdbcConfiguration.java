@@ -3,7 +3,6 @@ package com.arte.app.platform.persistence;
 import com.arte.app.platform.identity.RbacToolPermissionFixture;
 import com.arte.app.platform.identity.RbacToolPermissionReader;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -20,7 +19,6 @@ import javax.sql.DataSource;
  * @since 2026/11/21 21:26 ✾
  */
 @TestConfiguration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 @Import(PlatformFixtureSqlConfiguration.class)
 class LegacyPlatformJdbcConfiguration {
     @Bean
@@ -30,19 +28,18 @@ class LegacyPlatformJdbcConfiguration {
 
     @Bean
     JdbcPublicTransactionRunner platformTransactionRunner(
-            @Qualifier("appDataSource") DataSource s,
-            PlatformPersistenceProperties p) {
+            @Qualifier("appDataSource") DataSource s) {
         // Deliberately no second default transaction-manager bean; physical app transactions join
         // by
         // datasource.
         return new JdbcPublicTransactionRunner(
-                s, new DataSourceTransactionManager(s), p.transactionTimeoutSeconds());
+                s, new DataSourceTransactionManager(s), 15);
     }
 
     @Bean(destroyMethod = "dispose")
-    Scheduler platformPersistenceScheduler(PlatformPersistenceProperties p) {
+    Scheduler platformPersistenceScheduler() {
         return Schedulers.newBoundedElastic(
-                p.workers(), p.queueCapacity(), "platform-persistence", 60, true);
+                8, 128, "platform-persistence", 60, true);
     }
 
     @Bean

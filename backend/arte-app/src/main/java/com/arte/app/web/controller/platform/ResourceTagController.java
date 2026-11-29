@@ -31,8 +31,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/tags")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.platform", name = {"persistence.enabled",
-        "workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class ResourceTagController {
 
     private final R2dbcResourceTagQueries queries;

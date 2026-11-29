@@ -23,8 +23,7 @@ import java.time.Clock;
  * @since 2026/11/14 12:10 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.platform", name = {"persistence.enabled",
-        "workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.platform.workspace", name = "enabled", havingValue = "true")
 public class JdbcResourceTagFixtureConfiguration {
 
     @Bean

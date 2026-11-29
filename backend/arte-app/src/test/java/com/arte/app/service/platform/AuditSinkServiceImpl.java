@@ -7,9 +7,8 @@ import com.arte.core.spi.platform.AuditSink;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.utils.platform.PlatformTimePrecision;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Service;
 import org.springframework.boot.test.context.TestComponent;
+import org.springframework.stereotype.Service;
 
 import java.util.Objects;
 
@@ -24,7 +23,6 @@ import java.util.Objects;
  **/
 @TestComponent
 @Service("auditSinkService")
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class AuditSinkServiceImpl implements AuditSink {
 
     private final PlatformAuditQueries baseMapper;

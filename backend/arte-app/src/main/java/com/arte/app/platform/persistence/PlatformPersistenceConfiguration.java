@@ -12,14 +12,13 @@ import org.springframework.context.annotation.Configuration;
 import java.util.UUID;
 
 /**
- * Storage infrastructure only. Default services and HTTP are assembled in subsequent batches.
+ * 公共平台的持久化基础设施与可选的 Outbox 投递器。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 16:03 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
-@EnableConfigurationProperties(PlatformPersistenceProperties.class)
+@EnableConfigurationProperties({DirectoryCursorProperties.class, PlatformRedisProperties.class, PlatformOutboxProperties.class})
 public class PlatformPersistenceConfiguration {
     @Bean
     PlatformJson platformJson() {
@@ -33,21 +32,19 @@ public class PlatformPersistenceConfiguration {
 
     @Bean
     WorkspaceCursorStore workspaceCursorStore(
-            RedissonClient r, PlatformJson j, PlatformPersistenceProperties p) {
-        return new RedisWorkspaceCursorStore(r.reactive(), j, p.cursorTtl(), p.redisPrefix() + "cursor:v3:");
+            RedissonClient redis, PlatformJson json, DirectoryCursorProperties cursor, PlatformRedisProperties keys) {
+        return new RedisWorkspaceCursorStore(redis.reactive(), json, cursor.ttl(), keys.keyPrefix() + "cursor:v3:");
     }
 
     @Bean(initMethod = "start", destroyMethod = "close")
-    @ConditionalOnProperty(
-            prefix = "arte.platform.persistence",
-            name = "outbox-enabled",
-            havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.platform.outbox", name = "enabled", havingValue = "true")
     RedisOutboxPublisher platformOutboxPublisher(
-            RedissonClient r,
-            OutboxDeliveryService o,
-            PlatformJson j,
-            PlatformPersistenceProperties p,
+            RedissonClient redis,
+            OutboxDeliveryService outbox,
+            PlatformJson json,
+            PlatformOutboxProperties settings,
+            PlatformRedisProperties keys,
             CacheManager caches) {
-        return new RedisOutboxPublisher(r, o, j, p, caches);
+        return new RedisOutboxPublisher(redis, outbox, json, settings, keys.keyPrefix(), caches);
     }
 }

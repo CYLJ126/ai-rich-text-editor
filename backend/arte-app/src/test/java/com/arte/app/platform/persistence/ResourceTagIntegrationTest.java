@@ -82,7 +82,7 @@ class ResourceTagIntegrationTest {
 
         context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("tags", Map.of(
-                "arte.platform.persistence.enabled", "true", "arte.platform.workspace.enabled", "true")));
+                "arte.platform.workspace.enabled", "true")));
         context.registerBean("appDataSource", DataSource.class, () -> fixture.source);
         context.registerBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> fixture.tx);
         context.registerBean("platformAuthorizationService", AuthorizationService.class, fixture.services::authorization);

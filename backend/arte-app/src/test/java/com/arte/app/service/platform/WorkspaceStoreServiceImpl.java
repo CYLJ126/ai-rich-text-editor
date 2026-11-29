@@ -10,9 +10,8 @@ import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.WorkspaceStore;
 import com.arte.core.utils.platform.PlatformChecks;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Service;
 import org.springframework.boot.test.context.TestComponent;
+import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Optional;
@@ -27,7 +26,6 @@ import java.util.Optional;
  */
 @TestComponent
 @Service("workspaceStoreService")
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class WorkspaceStoreServiceImpl extends PlatformStoreSupport<PlatformWorkspaceQueries, PlatformWorkspaceDto> implements WorkspaceStore {
 
     public WorkspaceStoreServiceImpl(

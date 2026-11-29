@@ -137,7 +137,7 @@ class PersonalModelPublicationIntegrationTest {
                         DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class, AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class,
                         PlatformModelResourceConfiguration.class, PlatformModelAclConfiguration.class, JdbcModelManagementFixture.class)
                 .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(AiGenerationConfiguration.class))
-                .withPropertyValues("arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai-generation.enabled=true")
+                .withPropertyValues("arte.platform.workspace.enabled=true", "arte.ai-generation.enabled=true")
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.f.f.source)
                 .withBean(ControlConfiguration.class, () -> runtimeSeed == null ? f.f.seed() : runtimeSeed)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(f.f.f.source,

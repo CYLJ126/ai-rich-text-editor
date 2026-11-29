@@ -2,15 +2,13 @@ package com.arte.app.service.platform;
 
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.mapper.*;
-import com.arte.app.pojo.platform.PlatformWorkspaceDto;
 import com.arte.app.pojo.platform.PlatformWorkspacePreferenceDto;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.workspace.*;
 import com.arte.core.spi.workspace.WorkspaceAccessFactsStore;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Service;
 import org.springframework.boot.test.context.TestComponent;
+import org.springframework.stereotype.Service;
 
 import java.util.*;
 import java.util.function.Function;
@@ -25,7 +23,6 @@ import java.util.function.Function;
  */
 @TestComponent
 @Service("workspaceAccessFactsStoreService")
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class WorkspaceAccessFactsStoreServiceImpl implements WorkspaceAccessFactsStore {
 
     private final PlatformWorkspaceQueries baseMapper;

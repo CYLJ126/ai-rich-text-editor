@@ -15,8 +15,8 @@ import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-import java.util.Map;
 import java.util.Arrays;
+import java.util.Map;
 
 /**
  * At least once delivery. Consumers deduplicate by eventId; Redis is transport, not the durable
@@ -30,7 +30,8 @@ public final class RedisOutboxPublisher implements AutoCloseable {
     private final RedissonClient redis;
     private final OutboxDeliveryService outbox;
     private final PlatformJson json;
-    private final PlatformPersistenceProperties properties;
+    private final PlatformOutboxProperties properties;
+    private final String redisPrefix;
     private final CacheManager caches;
     private Disposable polling;
 
@@ -38,22 +39,24 @@ public final class RedisOutboxPublisher implements AutoCloseable {
             RedissonClient redis,
             OutboxDeliveryService outbox,
             PlatformJson json,
-            PlatformPersistenceProperties properties,
+            PlatformOutboxProperties properties,
+            String redisPrefix,
             CacheManager caches) {
         this.redis = redis;
         this.outbox = outbox;
         this.json = json;
         this.properties = properties;
+        this.redisPrefix = redisPrefix;
         this.caches = caches;
     }
 
     public Mono<Integer> drainOnce() {
-        return Mono.defer(() -> RedissonLease.tryUse(redis.getLock(properties.redisPrefix() + "outbox:publisher"),
+        return Mono.defer(() -> RedissonLease.tryUse(redis.getLock(redisPrefix + "outbox:publisher"),
                 properties.lease(), this::publishBatch)).defaultIfEmpty(0);
     }
 
     private Mono<Integer> publishBatch() {
-        return outbox.claim(properties.outboxBatchSize(), properties.lease())
+        return outbox.claim(properties.batchSize(), properties.lease())
                 .flatMapMany(Flux::fromIterable)
                 .concatMap(this::deliver, 1)
                 .reduce(0, Integer::sum);
@@ -91,7 +94,7 @@ public final class RedisOutboxPublisher implements AutoCloseable {
                     }
                     RStream<String, String> stream =
                             redis.getStream(
-                                    properties.redisPrefix() + "events", StringCodec.INSTANCE);
+                                    redisPrefix + "events", StringCodec.INSTANCE);
                     var attributes = Map.of("eventId", event.id(), "event", json.write(event));
                     var future = stream.addAsync(StreamAddArgs.entries(attributes));
                     return Mono.fromFuture(future.toCompletableFuture(), true)

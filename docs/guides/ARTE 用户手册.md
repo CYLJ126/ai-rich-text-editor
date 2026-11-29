@@ -92,23 +92,25 @@
   * 表 `arte_platform_personal_policy_template`：新个人租户默认政策的不可变历史修订；以模板 `version` 为主键。
   * 表 `arte_platform_personal_policy_template_head`：当前发布的个人政策模板指针；以固定 `id=1` 为主键，外键关联模板修订。两张模板表均须存在且发布指针有效。
   * 本人初始化还会写入工作空间、空间成员、空间政策及个人偏好表，具体表与索引见“工作空间管理与使用 → 运维”。不需要为已有文章、会话或模型执行自动归属回填。
-* Redis 要求：复用现有 Redisson 连接；以下键由应用运行时生成，无须人工预建。公共平台键前缀由 `arte.platform.persistence.redis-prefix` 控制，默认 `arte:platform:`；它与共享登录缓存前缀分别配置。租户、成员和政策的当前授权事实从数据库读取，不单独建立 Redis 授权结果缓存。
+* Redis 要求：复用现有 Redisson 连接；以下键由应用运行时生成，无须人工预建。公共平台键前缀由
+  `arte.platform.redis.key-prefix` 控制，默认 `arte:platform:`；它与共享登录缓存前缀分别配置。租户、成员和政策的当前授权事实从数据库读取，不单独建立
+  Redis 授权结果缓存。
 * 时间要求：应用库连接的 JDBC 时区与数据库连接会话时区统一为 UTC；仅在迁移脚本中设置时区不能代替连接池设置。
 * 环境变量：租户功能本身没有额外必填的专用环境变量；数据库、Redis 等连接信息沿用公共部署配置。个人政策模板保存在数据库中。
 
 **配置项**
 
 本地开发配置维护在 `../../backend/profile/app.properties`，参考 `../../backend/profile/app.properties.example`；构建后由
-`platform/config/application.properties` 导入。下表“默认值”为配置未显式提供时的值，仓库示例已显式开启平台持久化和工作空间，部署时应核对实际生效值。
+`platform/config/application.properties` 导入。下表“默认值”为配置未显式提供时的值，平台持久化随应用装配，仓库示例显式开启工作空间和
+Outbox。
 
-| 配置项 | 配置位置 | 用途 | 是否必填 | 默认值 | 生效方式 |
-| --- | --- | --- | --- | --- | --- |
-| `arte.platform.persistence.enabled` | 同上 | 启用公共数据库持久化与配套基础设施 | 是，设为 `true` | `false` | 同上 |
-| `arte.platform.workspace.enabled` | 同上 | 启用租户／空间服务及公共空间 HTTP 接口 | 是，设为 `true` | `false` | 同上 |
-| `arte.platform.persistence.outbox-enabled` | 同上 | 启用公共事件向 Redis 的投递 | 否 | `false` | 同上；关闭不阻止公共空间命令保存数据库事件 |
-| 个人租户政策模板及发布指针 | `arte_platform_personal_policy_template`、`arte_platform_personal_policy_template_head` | 决定新个人租户的初始政策 | 新建个人租户时必备 | 建表脚本提供保守的 v1 模板 | 发布后供后续新个人租户采用，无须重启 |
+| 配置项                            | 配置位置                                                                                | 用途                                   | 是否必填           | 默认值                     | 生效方式                                   |
+|-----------------------------------|-----------------------------------------------------------------------------------------|----------------------------------------|--------------------|----------------------------|--------------------------------------------|
+| `arte.platform.workspace.enabled` | 同上                                                                                    | 启用租户／空间服务及公共空间 HTTP 接口 | 是，设为 `true`    | `false`                    | 同上                                       |
+| `arte.platform.outbox.enabled`    | 同上                                                                                    | 启用公共事件向 Redis 的投递            | 否                 | `false`                    | 同上；关闭不阻止公共空间命令保存数据库事件 |
+| 个人租户政策模板及发布指针        | `arte_platform_personal_policy_template`、`arte_platform_personal_policy_template_head` | 决定新个人租户的初始政策               | 新建个人租户时必备 | 建表脚本提供保守的 v1 模板 | 发布后供后续新个人租户采用，无须重启       |
 
-工作空间依赖平台持久化，两项开关须同时开启。旧 `arte.platform.workspace.personal-policy.*` 配置已不再使用，应移除；保留这些未知配置可能导致启动失败。
+本地开发关闭 Outbox 投递，Compose 通过 `ARTE_PLATFORM_OUTBOX_ENABLED=true` 开启。
 
 **部署与验证步骤**
 
@@ -232,12 +234,11 @@
 
 公共平台开关及配置位置沿用“租户管理 → 运维”。以下为目录与持久化的常用补充项；配置资源生效方式同前述部署流程。
 
-| 配置项 | 配置位置 | 用途 | 是否必填 | 默认值 | 生效方式 |
-| --- | --- | --- | --- | --- | --- |
-| `arte.platform.persistence.cursor-ttl` | 公共平台部署配置 | 目录浏览状态有效期 | 否 | `10m` | 更新配置并重启 |
-| `arte.platform.persistence.redis-prefix` | 同上 | 区分 Redis 中的平台数据；同环境各实例保持一致，不同环境分开 | 否 | `arte:platform:` | 同上 |
-| `arte.platform.persistence.workers`、`queue-capacity` | 同上 | 限制公共数据库任务线程与每线程队列容量 | 否 | `8`、`128` | 同上 |
-| `arte.platform.persistence.query-timeout-seconds`、`transaction-timeout-seconds` | 同上 | 数据库查询与事务超时 | 否 | `5`、`15` 秒 | 同上；事务超时不得小于查询超时 |
+| 配置项                                      | 配置位置         | 用途                                                        | 是否必填 | 默认值           | 生效方式       |
+|---------------------------------------------|------------------|-------------------------------------------------------------|----------|------------------|----------------|
+| `arte.platform.directory-cursor.ttl`        | 公共平台部署配置 | 目录浏览状态有效期                                          | 否       | `10m`            | 更新配置并重启 |
+| `arte.platform.redis.key-prefix`            | 同上             | 区分 Redis 中的平台数据；同环境各实例保持一致，不同环境分开 | 否       | `arte:platform:` | 同上           |
+| `arte.platform.transaction.timeout-seconds` | 同上             | 公共 R2DBC 写事务与只读快照事务的超时                       | 否       | `15` 秒          | 同上           |
 
 **部署与验证步骤**
 

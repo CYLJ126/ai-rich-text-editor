@@ -368,7 +368,7 @@ class ModelManagementHttpIntegrationTest {
     @Test
     void coreAclHttpRemainsAvailableWhenAiIsDisabled() {
         new ApplicationContextRunner().withUserConfiguration(ResourceAccessController.class, ModelResourceController.class)
-                .withPropertyValues("arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai.enabled=false")
+                .withPropertyValues("arte.platform.workspace.enabled=true", "arte.ai.enabled=false")
                 .withBean(PlatformAuthenticatedExecutor.class, () -> org.mockito.Mockito.mock(PlatformAuthenticatedExecutor.class))
                 .withBean(com.arte.core.api.access.ResourceAccessService.class, () -> f.f.platform.resources())
                 .withBean("platformAuthorizationService", com.arte.core.api.access.AuthorizationService.class, () -> f.f.platform.authorization())

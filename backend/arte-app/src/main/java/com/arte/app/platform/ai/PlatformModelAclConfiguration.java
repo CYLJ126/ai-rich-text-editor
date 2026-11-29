@@ -23,7 +23,7 @@ import java.time.Clock;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/31 12:00 ✾
  */
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class PlatformModelAclConfiguration {
 
     @Bean

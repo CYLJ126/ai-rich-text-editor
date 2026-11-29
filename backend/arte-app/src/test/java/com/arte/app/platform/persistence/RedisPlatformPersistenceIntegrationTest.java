@@ -10,11 +10,7 @@ import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalKindEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.PublicEvent;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.TrustedActor;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.workspace.WorkspaceBrowseQuery;
 import com.arte.core.pojo.workspace.WorkspaceCandidateKey;
 import org.junit.jupiter.api.AfterEach;
@@ -45,7 +41,9 @@ class RedisPlatformPersistenceIntegrationTest {
     PlatformPersistenceIntegrationTest fixture;
     RedissonClient first, second;
     Scheduler scheduler;
-    PlatformPersistenceProperties properties;
+    private static final Duration CURSOR_TTL = Duration.ofMinutes(1);
+    PlatformOutboxProperties outboxProperties;
+    String redisPrefix;
 
     @BeforeEach
     void setup() throws Exception {
@@ -55,20 +53,8 @@ class RedisPlatformPersistenceIntegrationTest {
         first = client();
         second = client();
         scheduler = Schedulers.newBoundedElastic(2, 8, "redis-test-persistence");
-        properties =
-                new PlatformPersistenceProperties(
-                        true,
-                        2,
-                        8,
-                        5,
-                        15,
-                        10,
-                        Duration.ofSeconds(5),
-                        Duration.ofSeconds(1),
-                        Duration.ZERO,
-                        Duration.ofMinutes(1),
-                        "arte:test:" + UUID.randomUUID() + ":",
-                        false);
+        outboxProperties = new PlatformOutboxProperties(true, 10, Duration.ofSeconds(5), Duration.ofSeconds(1), Duration.ZERO);
+        redisPrefix = "arte:test:" + UUID.randomUUID() + ":";
     }
 
     RedissonClient client() {
@@ -111,14 +97,15 @@ class RedisPlatformPersistenceIntegrationTest {
                 redis,
                 delivery,
                 fixture.json,
-                properties,
+                outboxProperties,
+                redisPrefix,
                 caches);
     }
 
     @Test
     void twoInstancesShareOneHotKeyRefillWithoutSharingLoadersOrTokens() {
         var config = new CacheConfig();
-        config.setKeyPrefix(properties.redisPrefix());
+        config.setKeyPrefix(redisPrefix);
         var a = new RedissonCacheManager(first, config).getCache("coalesce", String.class);
         var b = new RedissonCacheManager(second, config).getCache("coalesce", String.class);
         var started = Sinks.<Boolean>one();
@@ -149,7 +136,7 @@ class RedisPlatformPersistenceIntegrationTest {
     @Test
     void cacheInvalidationOutboxVerifiesTheNamespaceAndAcknowledgesAfterClear() {
         var config = new CacheConfig();
-        config.setKeyPrefix(properties.redisPrefix());
+        config.setKeyPrefix(redisPrefix);
         var caches = new RedissonCacheManager(first, config);
         var users = caches.getCache(CacheTypeEnum.USER.getCacheName(), String.class);
         var roles = caches.getCache(CacheTypeEnum.ROLE.getCacheName(), String.class);
@@ -170,13 +157,13 @@ class RedisPlatformPersistenceIntegrationTest {
         assertNull(users.get("member").block(DEADLINE));
         assertEquals("unchanged", roles.get("member").block(DEADLINE));
         assertEquals(2, fixture.jdbc.queryForObject("SELECT COUNT(*) FROM arte_platform_outbox WHERE state=2", Integer.class));
-        assertEquals(1, second.getStream(properties.redisPrefix() + "events", StringCodec.INSTANCE).size());
+        assertEquals(1, second.getStream(redisPrefix + "events", StringCodec.INSTANCE).size());
     }
 
     @AfterEach
     void cleanup() {
         if (first != null && !first.isShutdown()) {
-            first.getKeys().deleteByPattern(properties.redisPrefix() + "*");
+            first.getKeys().deleteByPattern(redisPrefix + "*");
             first.shutdown();
         }
         if (second != null && !second.isShutdown()) second.shutdown();
@@ -193,7 +180,7 @@ class RedisPlatformPersistenceIntegrationTest {
             assertEquals(1, results.getT1() + results.getT2());
             assertEquals(
                     1,
-                    first.getStream(properties.redisPrefix() + "events", StringCodec.INSTANCE)
+                    first.getStream(redisPrefix + "events", StringCodec.INSTANCE)
                             .size());
             assertEquals(1, fixture.count("outbox"));
             assertEquals(
@@ -208,13 +195,13 @@ class RedisPlatformPersistenceIntegrationTest {
     @Test
     void redisCoordinationCannotBypassDatabaseLease() {
         fixture.tx.required(() -> fixture.outbox.claim(10, Duration.ofSeconds(30)));
-        first.getLock(properties.redisPrefix() + "outbox:publisher").forceUnlock();
+        first.getLock(redisPrefix + "outbox:publisher").forceUnlock();
         try (var pub = publisher(second)) {
             assertEquals(0, pub.drainOnce().block(Duration.ofSeconds(5)));
         }
         assertEquals(
                 0,
-                first.getStream(properties.redisPrefix() + "events", StringCodec.INSTANCE).size());
+                first.getStream(redisPrefix + "events", StringCodec.INSTANCE).size());
         fixture.jdbc.update(
                 "UPDATE arte_platform_outbox SET available_at=TIMESTAMP '2000-01-01 00:00:00'");
         try (var pub = publisher(second)) {
@@ -244,14 +231,14 @@ class RedisPlatformPersistenceIntegrationTest {
                 new RedisWorkspaceCursorStore(
                         first.reactive(),
                         fixture.json,
-                        properties.cursorTtl(),
-                        properties.redisPrefix() + "cursor:v3:");
+                        CURSOR_TTL,
+                        redisPrefix + "cursor:v3:");
         var b =
                 new RedisWorkspaceCursorStore(
                         second.reactive(),
                         fixture.json,
-                        properties.cursorTtl(),
-                        properties.redisPrefix() + "cursor:v3:");
+                        CURSOR_TTL,
+                        redisPrefix + "cursor:v3:");
         Scope scope =
                 fixture.preferences
                         .find(fixture.actor.principal().subjectId())
@@ -270,13 +257,13 @@ class RedisPlatformPersistenceIntegrationTest {
         assertEquals(PlatformErrorCodeEnum.CURSOR_EXPIRED,
                 assertThrows(PlatformException.class, () -> b.loadTenant(token).block(DEADLINE)).getCode());
         String oldToken = UUID.randomUUID().toString();
-        first.getBucket(properties.redisPrefix() + "cursor:v2:" + oldToken, StringCodec.INSTANCE)
-                .set(fixture.json.write(cursor).replace("\"version\":3", "\"version\":2"), properties.cursorTtl());
+        first.getBucket(redisPrefix + "cursor:v2:" + oldToken, StringCodec.INSTANCE)
+                .set(fixture.json.write(cursor).replace("\"version\":3", "\"version\":2"), CURSOR_TTL);
         assertEquals(PlatformErrorCodeEnum.CURSOR_EXPIRED,
                 assertThrows(PlatformException.class, () -> b.load(oldToken).block(DEADLINE)).getCode());
         // 即使旧状态误放在新前缀，也必须按结构版本拒绝。
-        first.getBucket(properties.redisPrefix() + "cursor:v3:" + oldToken, StringCodec.INSTANCE)
-                .set(fixture.json.write(cursor).replace("\"version\":3", "\"version\":2"), properties.cursorTtl());
+        first.getBucket(redisPrefix + "cursor:v3:" + oldToken, StringCodec.INSTANCE)
+                .set(fixture.json.write(cursor).replace("\"version\":3", "\"version\":2"), CURSOR_TTL);
         assertEquals(PlatformErrorCodeEnum.CURSOR_EXPIRED,
                 assertThrows(PlatformException.class, () -> b.load(oldToken).block(DEADLINE)).getCode());
         var browser = new WorkspaceDirectoryBrowser(PlatformServiceTestFactory.workspaceDirectoryFixture(fixture.services.workspaces(),
@@ -289,7 +276,7 @@ class RedisPlatformPersistenceIntegrationTest {
         assertThrows(IllegalArgumentException.class, () -> browser.browse(stranger, token,
                 new WorkspaceBrowseQuery(20, "")).block(DEADLINE));
         assertTrue(browser.browse(fixture.actor, token, new WorkspaceBrowseQuery(20, "")).block(DEADLINE).exhausted());
-        first.getBucket(properties.redisPrefix() + "cursor:v3:" + token).delete();
+        first.getBucket(redisPrefix + "cursor:v3:" + token).delete();
         assertEquals(PlatformErrorCodeEnum.CURSOR_EXPIRED,
                 assertThrows(PlatformException.class, () -> b.load(token).block(DEADLINE)).getCode());
     }

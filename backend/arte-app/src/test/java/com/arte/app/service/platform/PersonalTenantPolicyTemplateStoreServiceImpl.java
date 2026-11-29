@@ -7,15 +7,13 @@ import com.arte.core.pojo.workspace.PolicyRules;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.PersonalTenantPolicyTemplateStore;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Service;
 import org.springframework.boot.test.context.TestComponent;
+import org.springframework.stereotype.Service;
 
 import java.util.Optional;
 
 @TestComponent
 @Service
-@ConditionalOnProperty(prefix = "arte.platform.persistence", name = "enabled", havingValue = "true")
 public class PersonalTenantPolicyTemplateStoreServiceImpl implements PersonalTenantPolicyTemplateStore {
     private final PlatformPersonalPolicyTemplateQueries mapper;
     private final JdbcTransactionRunner transactions;

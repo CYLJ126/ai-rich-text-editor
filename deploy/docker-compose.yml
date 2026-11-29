@@ -94,7 +94,7 @@ services:
       SPRING_APPLICATION_NAME: AIRichTextEditor
       LOGGING_CONFIG: classpath:log4j2.xml
       ARTE_DB_R2DBC_URL: ${ARTE_DB_R2DBC_URL:-r2dbc:mysql://mysql:3306/arte?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true}
-      ARTE_PLATFORM_PERSISTENCE_OUTBOX_ENABLED: "true"
+      ARTE_PLATFORM_OUTBOX_ENABLED: "true"
       ARTE_DB_USERNAME: ${MYSQL_USER:-arte}
       ARTE_DB_PASSWORD: ${MYSQL_PASSWORD:-arte_mysql_2026}
       ELASTICSEARCH_URIS: http://elasticsearch:9200
