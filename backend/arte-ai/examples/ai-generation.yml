@@ -5,9 +5,6 @@ arte:
   ai:
     enabled: true
     release-ref: example-release-v1
-    persistence:
-      threads: 4
-      queued-tasks: 256
     limits:
       max-input-bytes: 65536
       max-output-tokens: 4096

@@ -5,16 +5,16 @@ import com.arte.ai.context.ExecutionContextFactory;
 import com.arte.ai.pojo.generation.ModelResult;
 import com.arte.ai.pojo.tool.ToolChatRun;
 import com.arte.ai.testing.TestAiConfiguration;
-import com.arte.ai.web.ConversationExceptionHandler;
 import com.arte.ai.web.AiHttpContext;
+import com.arte.ai.web.ConversationExceptionHandler;
 import com.arte.ai.web.controller.AiToolChatController;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
-import org.springframework.security.core.Authentication;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import reactor.core.publisher.Mono;
@@ -46,7 +46,7 @@ public class ToolChatHttpTest {
     public void setup() {
         c = new ToolChatHistoryStoreTest.Chat();
         c.accept();
-        var properties = new TestAiConfiguration(true, "test", "release", null, null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+        var properties = new TestAiConfiguration(true, "test", "release", null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var factory = new ExecutionContextFactory((name, tenant, space, scopes) -> {
             if (denied.get() || !name.equals("user") || !tenant.equals("tenant") || !space.equals("workspace"))
                 return Mono.error(new AccessDeniedException("Denied"));

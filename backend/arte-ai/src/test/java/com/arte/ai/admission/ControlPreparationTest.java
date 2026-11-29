@@ -172,7 +172,7 @@ public class ControlPreparationTest {
             var changed = new com.arte.ai.pojo.control.ResolvedBinding(binding.definition(), binding.capability(),
                     binding.connection(), "changed-model", binding.contextWindowTokens(), binding.rate());
             var p = source.properties;
-            source.configuration = new TestAiConfiguration(p.enabled(), p.releaseRef(), p.dataSourceBean(), p.persistence(), p.limits(),
+            source.configuration = new TestAiConfiguration(p.enabled(), p.releaseRef(), p.dataSourceBean(), p.limits(),
                     p.grants(), p.capabilities(), java.util.List.of(changed), p.connections(), p.rates(), p.budgets());
             var generation = new com.arte.ai.pojo.generation.GenerationRequest(java.util.List.of(
                     new com.arte.ai.pojo.generation.ChatMessage("message", com.arte.ai.pojo.generation.ChatMessage.Role.USER,

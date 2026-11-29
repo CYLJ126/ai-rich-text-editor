@@ -4,8 +4,9 @@ AI 应用服务通过数据库控制面获取授权、模型、连接、费率�
 
 ## 部署参数与控制快照
 
-- `AiProperties` 绑定 `arte.ai.enabled`、`release-ref`、`persistence`、`limits` 和 `automation`。应用通过 `spring.r2dbc.*`
-  配置共享数据库连接。
+- `AiProperties` 绑定 `arte.ai.enabled`、`release-ref`、`limits` 和 `automation`。输入快照有效期使用
+  `arte.ai.limits.snapshot-retention`。 应用通过 `spring.r2dbc.*` 配置共享数据库连接，AI 同步任务调度器最多使用 4
+  个线程，每个线程最多排队 256 个任务。
 - `ControlConfiguration` 是受信数据库来源产生的操作快照，包含当前授权、精确模型定义及预算；不绑定 Spring 部署属性，不接受客户端配置。
 - 数据库策略只能收紧部署上限。输入／输出限制、超时、上下文容量和快照有效期继续校验。
 - 每个启用的 AI 容器必须提供且只能提供一个 `AiControlConfigurationSource`，并显式提供当前授权解析器。来源缺失、多个来源（包括设置了

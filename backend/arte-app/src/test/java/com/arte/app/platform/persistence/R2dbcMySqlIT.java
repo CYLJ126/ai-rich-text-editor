@@ -7965,7 +7965,7 @@ class R2dbcMySqlIT {
         var beans = new StaticListableBeanFactory(models == null ? Map.of() : Map.of("modelAclOperations", models));
         return new com.arte.app.platform.ai.R2dbcWorkspaceAiGovernance(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), new JacksonExecutionRecordCodec(), new AiProperties(true, "fixture-release", null, null),
+                () -> UUID.randomUUID().toString(), new JacksonExecutionRecordCodec(), new AiProperties(true, "fixture-release", null),
                 beans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), models != null);
     }
 
@@ -7981,7 +7981,7 @@ class R2dbcMySqlIT {
         var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions, identities,
                 new R2dbcModelDispatchControl(db, transactions, identities, json, clock), governance,
                 modelBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), json,
-                new AiProperties(true, "fixture-release", null, null), true);
+                new AiProperties(true, "fixture-release", null), true);
         var reactiveAuthorization = new AdmissionAuthorization(admission, clock, admission, Schedulers.immediate(), null);
         var configurationReader = new com.arte.ai.infrastructure.control.ControlConfigurationReader(admission, Schedulers.immediate());
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
@@ -8337,7 +8337,7 @@ class R2dbcMySqlIT {
         var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions, identities,
                 new R2dbcModelDispatchControl(db, transactions, identities, json, clock),
                 workspaceAiGovernance(json, clock, identities), modelBeans.getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class),
-                json, new AiProperties(true, "fixture-release", null, null), false);
+                json, new AiProperties(true, "fixture-release", null), false);
         var authorization = new AdmissionAuthorization(admission, clock, admission, Schedulers.immediate(), null);
         var reader = new com.arte.ai.infrastructure.control.SourceControlReadAdapter(admission, Schedulers.immediate(), authorization);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -8377,7 +8377,7 @@ class R2dbcMySqlIT {
         var control = new R2dbcModelDispatchControl(db, transactions, identities, json, clock);
         var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions, identities, control, workspaceAiGovernance(json, clock, identities),
                 new StaticListableBeanFactory().getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), json,
-                new AiProperties(true, "fixture-release", null, null), false);
+                new AiProperties(true, "fixture-release", null), false);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-ai-read-tenant", RUN + "-ai-read-space");
@@ -8478,7 +8478,7 @@ class R2dbcMySqlIT {
         var legacy = org.mockito.Mockito.mock(DatabaseAiControlService.class);
         var beans = new StaticListableBeanFactory(Map.of("databaseClient", db, "legacyControl", legacy));
         var startup = new com.arte.app.platform.ai.DatabaseAiControlStartupSafety(beans.getBeanProvider(DatabaseAiControlService.class),
-                beans.getBeanProvider(DatabaseClient.class), json, new AiProperties(true, "fixture-release", null, null), new MockEnvironment());
+                beans.getBeanProvider(DatabaseClient.class), json, new AiProperties(true, "fixture-release", null), new MockEnvironment());
         var auth = authentication(actorCreatedAt, "user:list");
         var identities = new R2dbcRbacIdentityService(db, transactions);
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -8570,7 +8570,7 @@ class R2dbcMySqlIT {
         }
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, "fixture-release", null, null),
+                () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, "fixture-release", null),
                 new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class));
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -8706,7 +8706,7 @@ class R2dbcMySqlIT {
         var identities = new R2dbcRbacIdentityService(db, transactions);
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, "fixture-release", null, null),
+                () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, "fixture-release", null),
                 new StaticListableBeanFactory().getBeanProvider(ModelGateway.class));
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -8772,7 +8772,7 @@ class R2dbcMySqlIT {
         var identities = new R2dbcRbacIdentityService(db, transactions);
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, "fixture-release", null, null),
+                () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, "fixture-release", null),
                 new StaticListableBeanFactory().getBeanProvider(ModelGateway.class));
         var controller = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -8926,7 +8926,7 @@ class R2dbcMySqlIT {
                 () -> UUID.randomUUID().toString(), json, validationClock);
         var publisher = new com.arte.app.platform.ai.R2dbcModelPublicationCommands(db, transactions, identities, models, validations,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
-                () -> UUID.randomUUID().toString(), json, validationClock, new AiProperties(true, "fixture-release", null, null), gateways);
+                () -> UUID.randomUUID().toString(), json, validationClock, new AiProperties(true, "fixture-release", null), gateways);
         var publicationHttp = new com.arte.app.web.controller.platform.ModelPublicationController(models, publisher);
         var acceptProbe = validations.request(auth, new CommandMeta(RUN + "-validate-model", RUN), scope, ref, 1L, 2L, gateway)
                 .switchIfEmpty(Mono.error(new AssertionError("Missing validation acceptance receipt")));
@@ -9684,8 +9684,7 @@ class R2dbcMySqlIT {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var props = aiExecutionProperties();
         var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, new R2dbcExecutionOutboxStore(db, transactions, budgets, props), budgets, props);
-        var runtime = new AiProperties(true, actor.releaseRef(), null,
-                new AiProperties.Limits(65_536, 4096, 1_048_576, Duration.ofMinutes(10), Duration.ofMinutes(15)));
+        var runtime = new AiProperties(true, actor.releaseRef(), new AiProperties.Limits(65_536, 4096, 1_048_576, Duration.ofMinutes(10), Duration.ofMinutes(15)));
         var admission = new AdmissionAuthorization((name, tenant, workspace, scopes) ->
                 Mono.error(new AssertionError("Expected directly locked authority")), Clock.systemUTC(),
                 org.mockito.Mockito.mock(AiControlConfigurationSource.class), Schedulers.immediate(), null);
@@ -11296,7 +11295,7 @@ class R2dbcMySqlIT {
     private static void verifyNativeToolBindingManagement(ToolManagementAccess.Session session, TrustedActor actor, Scope scope,
                                                           ToolDefinition tool, R2dbcToolCatalogStore catalog, R2dbcToolReleaseStore releases,
                                                           JacksonExecutionRecordCodec codec, Clock clock, PlatformJson json) {
-        var runtime = new AiProperties(true, RUN, null, null);
+        var runtime = new AiProperties(true, RUN, null);
         var current = new R2dbcToolBindingCurrentReader(db, transactions, codec, catalog, releases, clock, runtime, Schedulers.boundedElastic());
         var bindings = new R2dbcToolBindingStore(db, transactions, codec, current, catalog, releases, clock);
         var owner = new ExecutionOwner(scope.tenantId(), scope.workspaceId(), actor.principal().subjectId());
@@ -11404,7 +11403,7 @@ class R2dbcMySqlIT {
         var now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         var catalog = new R2dbcToolCatalogStore(db, transactions, codec, clock);
         var releases = new R2dbcToolReleaseStore(db, transactions, catalog, codec, clock);
-        var runtime = new AiProperties(true, RUN, null, null);
+        var runtime = new AiProperties(true, RUN, null);
         var current = toolBindingReader(codec, clock, runtime, scheduler);
         var bindings = new R2dbcToolBindingStore(db, transactions, codec, current, catalog, releases, clock);
         var local = new LocalTextTools(clock);
@@ -11791,7 +11790,7 @@ class R2dbcMySqlIT {
                 json, () -> UUID.randomUUID().toString(), clock, DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
         var authorizations = new R2dbcToolUseAuthorization(db, transactions, identities, json, clock);
         var exec = aiExecutionProperties();
-        var runtime = new AiProperties(true, RUN, null, null);
+        var runtime = new AiProperties(true, RUN, null);
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, exec);
         var prep = new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, exec);

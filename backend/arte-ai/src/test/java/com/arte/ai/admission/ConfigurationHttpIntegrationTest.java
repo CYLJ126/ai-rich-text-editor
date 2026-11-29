@@ -27,8 +27,8 @@ import com.arte.ai.testing.TestAiConfiguration;
 import com.arte.ai.testing.TestAuthorizationResolver;
 import com.arte.ai.testing.TestAuthorizations;
 import com.arte.ai.testing.TestControlCatalog;
-import com.arte.ai.web.ConversationExceptionHandler;
 import com.arte.ai.web.AiHttpContext;
+import com.arte.ai.web.ConversationExceptionHandler;
 import com.arte.ai.web.controller.AiConfigurationController;
 import com.arte.ai.web.request.ConfigurationRequests;
 import com.arte.core.pojo.reference.DefinitionRef;
@@ -152,7 +152,7 @@ public class ConfigurationHttpIntegrationTest {
                                         List<CapabilityDescriptor> capabilities, List<ResolvedBinding> bindings,
                                             List<ConnectionDefinition> connections, List<ControlConfiguration.Rate> rates,
                                             List<ControlConfiguration.Budget> budgets, AiProperties.Limits limits) {
-        return new TestAiConfiguration(true, original.dataSourceBean(), original.releaseRef(), original.persistence(), limits,
+        return new TestAiConfiguration(true, original.dataSourceBean(), original.releaseRef(), limits,
                 grants, capabilities, bindings, connections, rates, budgets);
     }
 

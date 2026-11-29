@@ -11,22 +11,19 @@ import java.time.Duration;
  *
  * @param enabled AI 启用开关
  * @param releaseRef 部署发布标识
- * @param persistence 数据库调度资源上限
  * @param limits 执行限制的部署上限
  * @param automation 写作自动化开关
  */
 @ConfigurationProperties(prefix = "arte.ai", ignoreUnknownFields = false)
 public record AiProperties(boolean enabled, String releaseRef,
-                              Persistence persistence, Limits limits, Automation automation) {
+                           Limits limits, Automation automation) {
 
-    public AiProperties(boolean enabled, String releaseRef,
-                           Persistence persistence, Limits limits) {
-        this(enabled, releaseRef, persistence, limits, null);
+    public AiProperties(boolean enabled, String releaseRef, Limits limits) {
+        this(enabled, releaseRef, limits, null);
     }
 
     @ConstructorBinding
     public AiProperties {
-        persistence = persistence == null ? new Persistence(4, 256) : persistence;
         limits = limits == null ? defaultLimits() : limits;
         automation = automation == null ? new Automation(false, false) : automation;
         if (enabled) ContractChecks.id(releaseRef, "releaseRef");
@@ -43,19 +40,6 @@ public record AiProperties(boolean enabled, String releaseRef,
      * @param agentEnabled 是否启用证据审阅 Agent
      */
     public record Automation(boolean enabled, boolean agentEnabled) {
-    }
-
-    /**
-     * 配置 AI 数据库阻塞任务使用的有界调度器容量。
-     *
-     * @param threads     数据库调度器最多创建的线程数，默认 4
-     * @param queuedTasks 数据库调度器每个底层线程允许排队的任务数上限，默认 256
-     */
-    public record Persistence(int threads, int queuedTasks) {
-        public Persistence {
-            ContractChecks.range(threads, "threads", 1, 64);
-            ContractChecks.range(queuedTasks, "queuedTasks", 1, 10_000);
-        }
     }
 
     /**

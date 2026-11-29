@@ -16,7 +16,10 @@ import com.arte.core.pojo.reference.DefinitionRef;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Duration;
-import java.util.*;
+import java.util.Currency;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * 受信测试配置
@@ -76,7 +79,7 @@ public final class AdmissionFixture {
         var connection = new ConnectionDefinition(CONNECTION, "test-provider", new DefinitionRef("protocol", "http", "v1"),
                 URI.create("https://example.invalid/v1"), new DefinitionRef("secret", "test-credential", "v1"),
                 ConnectionDefinition.State.ENABLED, Duration.ofSeconds(5), TIMEOUT, 4096);
-        return new TestAiConfiguration(true, "appDataSource", "release-v1", new AiProperties.Persistence(4, 256),
+        return new TestAiConfiguration(true, "appDataSource", "release-v1",
                 new AiProperties.Limits(2048, 256, 4096, TIMEOUT, Duration.ofMinutes(15)), grants, List.of(capabilities),
                 List.of(new ResolvedBinding(BINDING, capabilities, CONNECTION, "test-model", 1024L, RATE)), List.of(connection),
                 List.of(new ControlConfiguration.Rate(RATE, money("1"), money("2"))),

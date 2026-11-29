@@ -13,13 +13,12 @@ import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.context.ChatHistoryLoader;
 import com.arte.ai.application.context.ResourceContexts;
 import com.arte.ai.application.context.TextContextService;
-import com.arte.ai.application.control.*;
+import com.arte.ai.application.control.BudgetAccountQueryService;
+import com.arte.ai.application.control.ChatConfigurationQueryService;
+import com.arte.ai.application.control.EntitledConnectionManager;
+import com.arte.ai.application.control.ModelControlService;
 import com.arte.ai.application.conversation.DefaultConversationService;
-import com.arte.ai.application.entry.ChatCommandService;
-import com.arte.ai.application.entry.DefaultAiActionService;
-import com.arte.ai.application.entry.DefaultChatService;
-import com.arte.ai.application.entry.DefaultChatResultEvidenceService;
-import com.arte.ai.application.entry.DefaultExecutionReceiptService;
+import com.arte.ai.application.entry.*;
 import com.arte.ai.application.execution.AdmissionInvocationCoordinator;
 import com.arte.ai.application.execution.LocalDispatchNotifier;
 import com.arte.ai.application.execution.LocalExecutionEventNotifier;
@@ -72,6 +71,8 @@ import java.util.List;
 @ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties({AiProperties.class, AiExecutionProperties.class, AiHttpProperties.class})
 public class AiAdmissionConfiguration {
+    private static final int PERSISTENCE_THREADS = 4;
+    private static final int PERSISTENCE_QUEUED_TASKS_PER_THREAD = 256;
 
     @Bean("aiControlSourceSafety")
     org.springframework.beans.factory.SmartInitializingSingleton controlSourceSafety(ObjectProvider<AiControlConfigurationSource> sources) {
@@ -94,11 +95,11 @@ public class AiAdmissionConfiguration {
 
     /**
      * 隔离同步授权和控制配置读取的有界调度器。
-     * 线程及排队容量由 persistence 配置限制；应用关闭时释放调度器资源。
+     * 最多使用 4 个线程，每个线程最多排队 256 个任务。应用关闭时释放调度器资源。
      */
     @Bean(name = "aiPersistenceScheduler", destroyMethod = "dispose")
-    Scheduler scheduler(AiProperties properties) {
-        return Schedulers.newBoundedElastic(properties.persistence().threads(), properties.persistence().queuedTasks(), "arte-ai-db");
+    Scheduler scheduler() {
+        return Schedulers.newBoundedElastic(PERSISTENCE_THREADS, PERSISTENCE_QUEUED_TASKS_PER_THREAD, "arte-ai-db");
     }
 
     /**

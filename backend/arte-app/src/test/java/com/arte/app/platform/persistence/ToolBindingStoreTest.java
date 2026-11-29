@@ -6,19 +6,17 @@ import com.arte.ai.application.tool.discovery.StaticToolRegistry;
 import com.arte.ai.application.tool.release.StaticToolPublicationValidator;
 import com.arte.ai.application.tool.release.ToolReleaseService;
 import com.arte.ai.application.tool.schema.ToolSchemaValidator;
-import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ai.config.AiProperties;
-import com.arte.app.platform.ai.R2dbcToolBindingCurrentReader;
-import com.arte.app.platform.ai.R2dbcToolBindingStore;
-import io.r2dbc.spi.ConnectionFactory;
-import io.r2dbc.spi.ConnectionFactoryMetadata;
-import com.arte.app.platform.ai.R2dbcToolCatalogStore;
-import com.arte.app.platform.ai.R2dbcToolReleaseStore;
+import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
 import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.execution.StoreOutcome;
 import com.arte.ai.pojo.tool.*;
 import com.arte.ai.spi.adapter.BusinessToolAdapter;
 import com.arte.ai.spi.adapter.StaticToolDefinitionSource;
+import com.arte.app.platform.ai.R2dbcToolBindingCurrentReader;
+import com.arte.app.platform.ai.R2dbcToolBindingStore;
+import com.arte.app.platform.ai.R2dbcToolCatalogStore;
+import com.arte.app.platform.ai.R2dbcToolReleaseStore;
 import com.arte.core.enums.platform.PrincipalKindEnum;
 import com.arte.core.enums.platform.PrincipalStatusEnum;
 import com.arte.core.pojo.platform.ExecutionOwner;
@@ -26,6 +24,8 @@ import com.arte.core.pojo.platform.Principal;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.pojo.reference.DefinitionRef;
 import com.arte.core.pojo.value.StructuredValue;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryMetadata;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -635,7 +635,7 @@ public class ToolBindingStoreTest {
     private static AiProperties properties(ToolExecutionPolicy policy) {
         var limits = new AiProperties.Limits(Math.toIntExact(policy.maxInputBytes()), 4096, policy.maxOutputBytes(),
                 policy.timeout(), Duration.ofHours(1));
-        return new AiProperties(true, "release", null, limits);
+        return new AiProperties(true, "release", limits);
     }
 
     private record Node(StaticToolRegistry registry, StaticToolDiscovery discovery, ToolReleaseService release,

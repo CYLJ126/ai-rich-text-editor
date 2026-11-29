@@ -7,8 +7,8 @@ import com.arte.ai.pojo.conversation.Turn;
 import com.arte.ai.pojo.execution.Attempt;
 import com.arte.ai.pojo.execution.Usage;
 import com.arte.ai.spi.conversation.ConversationContentVisibility;
-import com.arte.ai.testing.TestAuthorizations;
 import com.arte.ai.testing.TestAiConfiguration;
+import com.arte.ai.testing.TestAuthorizations;
 import com.arte.core.enums.ResultCodeEnum;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,7 +27,7 @@ public class SearchInvocationVisibilityTest {
     SearchQueryFixture q;
     DefaultExecutionEventService events;
     SearchExecutionTestStores stores;
-    private final TestAiConfiguration configuration = new TestAiConfiguration(true, "appDataSource", "release", null, null,
+    private final TestAiConfiguration configuration = new TestAiConfiguration(true, "appDataSource", "release", null,
             List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
 
     @BeforeEach

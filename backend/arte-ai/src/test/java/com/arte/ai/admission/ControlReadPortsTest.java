@@ -38,8 +38,7 @@ public class ControlReadPortsTest {
     }
 
     private TestAiConfiguration changedBudget() {
-        return new TestAiConfiguration(properties.enabled(), properties.dataSourceBean(), properties.releaseRef(),
-                properties.persistence(), properties.limits(), properties.grants(), properties.capabilities(), properties.bindings(),
+        return new TestAiConfiguration(properties.enabled(), properties.dataSourceBean(), properties.releaseRef(), properties.limits(), properties.grants(), properties.capabilities(), properties.bindings(),
                 properties.connections(), properties.rates(), List.of(new ControlConfiguration.Budget("alice-budget",
                 AdmissionFixture.owner("alice-id"), AdmissionFixture.money("200"), AdmissionFixture.RATE), properties.budgets().get(1)));
     }
@@ -152,7 +151,7 @@ public class ControlReadPortsTest {
         var grant = properties.grants().getFirst();
         var borrowed = new ControlConfiguration.Grant(grant.subjectName(), grant.subjectId(), grant.principalKind(), grant.tenantId(),
                 grant.workspaceId(), grant.grantRef(), true, grant.scopes(), grant.bindingIds(), Set.of("bob-budget"));
-        var wrongOwner = new TestAiConfiguration(false, properties.dataSourceBean(), properties.releaseRef(), properties.persistence(),
+        var wrongOwner = new TestAiConfiguration(false, properties.dataSourceBean(), properties.releaseRef(),
                 properties.limits(), List.of(borrowed), properties.capabilities(), properties.bindings(), properties.connections(), properties.rates(), properties.budgets());
         var adapter = new SourceControlReadAdapter(wrongOwner.source(), Schedulers.immediate(), authorization);
         assertTrue(adapter.available(context(AdmissionFixture.REGULAR), Operation.READ).block(WAIT).isEmpty());

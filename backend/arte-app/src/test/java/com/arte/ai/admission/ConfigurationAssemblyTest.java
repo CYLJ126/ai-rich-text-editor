@@ -1,7 +1,5 @@
 package com.arte.ai.admission;
 
-import com.arte.app.platform.persistence.AiReactiveTestStorageConfiguration;
-
 import com.arte.ai.api.control.BindingManager;
 import com.arte.ai.api.control.CapabilityCatalog;
 import com.arte.ai.api.control.ConnectionManager;
@@ -18,6 +16,7 @@ import com.arte.ai.testing.TestSources;
 import com.arte.ai.web.AiHttpContext;
 import com.arte.ai.web.controller.AiBudgetController;
 import com.arte.ai.web.controller.AiConfigurationController;
+import com.arte.app.platform.persistence.AiReactiveTestStorageConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -27,7 +26,10 @@ import org.springframework.jdbc.datasource.AbstractDataSource;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
-import java.util.*;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -141,20 +143,26 @@ public class ConfigurationAssemblyTest {
     }
 
     @Test
-    public void removedMetadataBackfillPropertyFailsStrictBinding() {
-        try (var context = new AnnotationConfigApplicationContext()) {
-            var values = new LinkedHashMap<String, Object>();
-            flatten("arte.ai", AdmissionFixture.properties(), values);
-            String key = "arte.ai.conversation-metadata-backfill.enabled";
-            values.put(key, "true");
-            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("removed-backfill-property", values));
-            context.registerBean("appDataSource", DataSource.class, () -> forbidden("invalid configuration datasource"));
-            NoSqlAssemblyDatabase.install(context);
-            context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class);
-            var error = assertThrows(org.springframework.beans.BeansException.class, context::refresh);
-            assertTrue(error.getMostSpecificCause() instanceof
-                    org.springframework.boot.context.properties.bind.UnboundConfigurationPropertiesException);
-            assertTrue(error.getMostSpecificCause().getMessage().contains(key));
+    public void removedDeploymentPropertiesFailStrictBinding() {
+        var removed = Map.of(
+                "arte.ai.conversation-metadata-backfill.enabled", "true",
+                "arte.ai.persistence.threads", "4",
+                "arte.ai.persistence.queued-tasks", "256");
+        for (var property : removed.entrySet()) {
+            try (var context = new AnnotationConfigApplicationContext()) {
+                var values = new LinkedHashMap<String, Object>();
+                flatten("arte.ai", AdmissionFixture.properties(), values);
+                values.put(property.getKey(), property.getValue());
+                context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("removed-deployment-property", values));
+                context.registerBean("appDataSource", DataSource.class, () -> forbidden("invalid configuration datasource"));
+                NoSqlAssemblyDatabase.install(context);
+                context.register(AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class);
+                TestSources.install(context);
+                var error = assertThrows(org.springframework.beans.BeansException.class, context::refresh);
+                assertTrue(error.getMostSpecificCause() instanceof
+                        org.springframework.boot.context.properties.bind.UnboundConfigurationPropertiesException);
+                assertTrue(error.getMostSpecificCause().getMessage().contains(property.getKey()));
+            }
         }
     }
 
@@ -181,6 +189,7 @@ public class ConfigurationAssemblyTest {
             context.refresh();
             AiProperties properties = context.getBean(AiProperties.class);
             assertEquals("example-release-v1", properties.releaseRef());
+            assertEquals(java.time.Duration.ofMinutes(15), properties.limits().snapshotRetention());
             assertFalse(properties.automation().enabled());
             assertFalse(properties.automation().agentEnabled());
             assertNotNull(context.getBean(ChatService.class));

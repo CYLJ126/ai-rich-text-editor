@@ -130,7 +130,7 @@ class DatabaseAiControlIntegrationTest {
 
     String[] seedProperties() {
         var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
-        var value = mapper.readValue(f.json.write(new AiProperties(true, seed().releaseRef(), null, seed().limits())), Map.class);
+        var value = mapper.readValue(f.json.write(new AiProperties(true, seed().releaseRef(), seed().limits())), Map.class);
         var values = new ArrayList<String>();
         flatten("arte.ai", value, values);
         return values.toArray(String[]::new);

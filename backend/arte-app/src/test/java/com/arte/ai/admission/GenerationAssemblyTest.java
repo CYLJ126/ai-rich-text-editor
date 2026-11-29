@@ -1,7 +1,5 @@
 package com.arte.ai.admission;
 
-import com.arte.app.platform.persistence.AiReactiveTestStorageConfiguration;
-
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.control.ChatConfigurationQueryService;
 import com.arte.ai.config.AiAdmissionConfiguration;
@@ -21,6 +19,7 @@ import com.arte.ai.spi.credential.ConnectionCredentialResolver;
 import com.arte.ai.spi.gateway.ModelGateway;
 import com.arte.ai.testing.TestAiConfiguration;
 import com.arte.ai.testing.TestSources;
+import com.arte.app.platform.persistence.AiReactiveTestStorageConfiguration;
 import com.arte.core.pojo.reference.DefinitionRef;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.YamlPropertySourceLoader;
@@ -59,7 +58,7 @@ public class GenerationAssemblyTest {
                 original.state(), original.connectTimeout(), original.responseTimeout(), original.maxResponseBytes());
         var old = data.bindings().getFirst();
         var binding = new ResolvedBinding(old.definition(), old.capability(), old.connection(), "deepseek-chat", old.contextWindowTokens(), old.rate());
-        return new TestAiConfiguration(data.enabled(), data.dataSourceBean(), data.releaseRef(), data.persistence(), data.limits(),
+        return new TestAiConfiguration(data.enabled(), data.dataSourceBean(), data.releaseRef(), data.limits(),
                 data.grants(), data.capabilities(), List.of(binding), List.of(connection), data.rates(), data.budgets());
     }
 

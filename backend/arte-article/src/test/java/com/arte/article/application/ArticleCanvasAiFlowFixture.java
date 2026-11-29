@@ -98,7 +98,7 @@ final class ArticleCanvasAiFlowFixture {
         when(invocation.state()).thenAnswer(call -> state.get());
         when(control.status(anyString(), any())).thenReturn(Mono.just(invocation));
         ArticleCanvasAiService service = new ArticleCanvasAiService(store, canvases, writing, mock(ArticleAiContextAdapter.class), commands, tx, contexts, platform, control,
-                new AiProperties(true, "release", null, null), clock, true);
+                new AiProperties(true, "release", null), clock, true);
         service.close(); // 本测试由读取原回执明确推进，后台线程不参与确定性断言。
         ArticleCanvasAi.Prepare input = new ArticleCanvasAi.Prepare(target, draftRef, "mindmap", "GENERATE", "生成采购流程", new ArticleCanvasAi.Basis("EMPTY", null, null),
                 new ArticleCanvasAi.Selection("WHOLE", null, List.of(), null), null, 0, null, new ArticleCanvasAi.History("NONE", null, 0), List.of(),
@@ -154,7 +154,7 @@ final class ArticleCanvasAiFlowFixture {
         ArticleCanvasAi.Operation running;
         try (ArticleCanvasAiService restarted = new ArticleCanvasAiService(new ArticleCanvasAiStore(persistence), canvases, writing,
                 mock(ArticleAiContextAdapter.class), commands, tx, contexts, platform, control,
-                new AiProperties(true, "release", null, null), clock, true)) {
+                new AiProperties(true, "release", null), clock, true)) {
             restarted.close();
             running = restarted.receipt(actor, null, query(target, "recover-original")).block();
         }

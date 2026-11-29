@@ -3,8 +3,8 @@ package com.arte.ai.search;
 import com.arte.ai.config.AiProperties;
 import com.arte.ai.context.ExecutionContextFactory;
 import com.arte.ai.testing.TestAiConfiguration;
-import com.arte.ai.web.ConversationExceptionHandler;
 import com.arte.ai.web.AiHttpContext;
+import com.arte.ai.web.ConversationExceptionHandler;
 import com.arte.ai.web.controller.AiConversationSearchController;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,8 +13,8 @@ import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.web.reactive.server.WebTestClient;
-import reactor.core.publisher.Mono;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
@@ -34,7 +34,7 @@ public class ConversationSearchHttpTest {
     @BeforeEach
     public void setup() {
         q = new SearchQueryFixture();
-        var properties = new TestAiConfiguration(true, "appDataSource", "release", new AiProperties.Persistence(2, 100), new AiProperties.Limits(1000, 1000, 10000, Duration.ofSeconds(30), Duration.ofMinutes(5)), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+        var properties = new TestAiConfiguration(true, "appDataSource", "release", new AiProperties.Limits(1000, 1000, 10000, Duration.ofSeconds(30), Duration.ofMinutes(5)), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         var controller = new AiConversationSearchController(q.service, new AiHttpContext(new ExecutionContextFactory(q.resolver, q.clock), properties.deployment()), properties.deployment());
         validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
