@@ -10,7 +10,8 @@
         <property name="LOG_PATTERN"
                   value="%clr{[%date{HH:mm:ss.SSS}]}{yellow} %clr{[%thread]}{blue} %clr{[%X{trace_id}]}{magenta} %clr{[%-5level]} %clr{[%c{1.}]}{cyan} [%line] - %msg%n"/>
         <!-- 定义日志存储的路径 -->
-        <property name="FILE_PATH" value="${env:ARTE_LOG_PATH:-@log.path@}"/>
+        <property name="DEFAULT_LOG_PATH" value="@log.path@"/>
+        <property name="FILE_PATH" value="${env:ARTE_LOG_PATH:-${DEFAULT_LOG_PATH}}"/>
         <property name="FILE_NAME" value="@log.fileName@"/>
     </Properties>
 
