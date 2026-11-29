@@ -1,46 +1,65 @@
-# ======================== 服务端配置 ========================
+# ============= 服务端配置 start =============
 server.port=12636
 spring.webflux.base-path=/arte
-# ======================== Redis 配置 ========================
+# ============= 服务端配置 end =============
+
+# ============= Redis 配置 start =============
 redis.singleServerConfig.address=redis://127.0.0.1:6379
 redis.singleServerConfig.password=
-# ======================== 应用数据库连接池配置 ========================
+# ============= Redis 配置 end =============
+
+# ============= 应用数据库连接配置 start =============
 # Maven dev 构建时载入。启动时 ARTE_DB_R2DBC_URL、ARTE_DB_USERNAME 和 ARTE_DB_PASSWORD 可覆盖。
 spring.r2dbc.url=r2dbc:mysql://127.0.0.1:3306/arte?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true
 spring.r2dbc.username=
 spring.r2dbc.password=
-# ======================== Elasticsearch 配置 ========================
+# ============= 应用数据库连接配置 end =============
+
+# ============= Elasticsearch 配置 start =============
 elasticsearch.uris=your-elasticsearch-uris-here
 elasticsearch.username=your-elasticsearch-username-here
 elasticsearch.password=your-elasticsearch-password-here
 # Elasticsearch 连接池与超时见 common.properties。
-# ======================== 安全配置 ========================
+# ============= Elasticsearch 配置 end =============
+
+# ============= 安全与 JWT 配置 start =============
 security.sm2.privateKey=your-sm2-private-key-here
 security.sm2.publicKey=your-sm2-public-key-here
 # 直接运行 JAR 时，在运行目录的 config/application.properties 配置以下运行时属性。
 # jwt.base64-secret-key 使用 openssl rand 64 | openssl base64 -A 生成，也可由 JWT_BASE64_SECRET_KEY 注入。
 # jwt.default-password 仅在创建新用户时需要，也可由 JWT_DEFAULT_PASSWORD 注入。
 # jwt.session-ttl 默认 2h，可在同一外置配置文件中覆盖。
-# ======================== 代理配置 ========================
+# ============= 安全与 JWT 配置 end =============
+
+# ============= 代理配置 start =============
 http.proxy.host=your-proxy-host-here
 http.proxy.port=your-proxy-port-here
-# ======================== 首页资讯网站配置 ========================
+# ============= 代理配置 end =============
+
+# ============= 首页资讯网站配置 start =============
 # 控制应用启动时是否加载首页资讯
 arte.homepage.website.loadWhenStart=true
-# ======================== 文件上传下载配置 ========================
+# ============= 首页资讯网站配置 end =============
+
+# ============= 文件上传下载配置 start =============
 spring.webflux.multipart.max-disk-usage-per-part=10MB
-# ======================== 日志配置 ========================
+# ============= 文件上传下载配置 end =============
+
+# ============= 日志配置 start =============
 # es 交互时的日志级别
 logging.level.org.apache.hc.core5=INFO
-# ======================== AI HTTP / TOOL 观测配置 ========================
+# ============= 日志配置 end =============
+
+# ============= AI HTTP / TOOL 观测配置 start =============
 # 接入 HTTP 指标、JDBC 统计、Reactor 上下文传播和持久化调度器观测；默认开启。
 arte.observability.ai-http.enabled=true
 # 输出阶段耗时 / SQL / 剩余期限和生命周期点：AI_TOOL_STAGE、AI_TOOL_POINT。
 logging.level.com.arte.core.diagnostics.OperationObservation=INFO
 # 输出AI 请求汇总：AI_HTTP_METRICS。
 logging.level.com.arte.app.diagnostics.AiHttpObservationFilter=INFO
+# ============= AI HTTP / TOOL 观测配置 end =============
 
-# ======================== 公共平台与工作空间配置 ========================
+# ============= 公共平台与工作空间配置 start =============
 # Maven 将本段过滤到 classpath:platform/config/application.properties，由 application.yml 导入。
 # 修改配置后重新构建 Maven 资源并重启应用。
 # 安装公共身份和工作空间表，参见 ../arte-app/docs/platform/platform-persistence.md。
@@ -51,27 +70,40 @@ arte.platform.outbox.enabled=true
 # 事务、Outbox 投递、目录游标与扫描预算见 common.properties。
 # 工作空间随应用装配，公共标签表由新库初始化清单创建。
 # 启用文章写作、组织、治理、协作和基础 SQL 检索。
+
+# 新个人租户的默认政策以版本形式保存在数据库，参见 ../arte-app/docs/platform/platform-workspace-policy.md。
+# 已有政策通过受权的治理操作修改。
+# ============= 公共平台与工作空间配置 end =============
+
+# ============= 文章写作与白板配置 start =============
 # 文章写作和 AI 总开关均开启时，开放文章 AI 和聊天提案。
 arte.article.writing.enabled=false
-# 启用 AI 自动化后，文章写作入口可使用工作流。
-arte.ai.automation.enabled=false
-arte.ai.automation.agent-enabled=false
+# 白板包含手绘。开启 AI 时也开放白板 AI。
+# arte.article.canvas.enabled=true
+# ============= 文章写作与白板配置 end =============
+
+# ============= 文章 MCP 配置 start =============
 # 文章写作、AI 和此开关均开启时，在 /arte/mcp 提供受权查询和编辑预检。
 arte.article.mcp.enabled=false
+# ============= 文章 MCP 配置 end =============
+
+# ============= 文章检索配置 start =============
 arte.article.search.elasticsearch.enabled=false
 # 按需在运行时覆盖索引命名空间及共享游标密钥。
 # ARTE_ARTICLE_SEARCH_ELASTICSEARCH_NAMESPACE=local
 # ARTE_ARTICLE_SEARCH_CURSOR_KEY=
 arte.article.search.semantic.enabled=false
+# ============= 文章检索配置 end =============
+
+# ============= 文章附件配置 start =============
 arte.article.attachments.storage=local
 arte.article.attachments.qiniu.access-key=
 arte.article.attachments.qiniu.secret-key=
 arte.article.attachments.qiniu.bucket=
 arte.article.attachments.qiniu.domain=
-# 新个人租户的默认政策以版本形式保存在数据库，参见 ../arte-app/docs/platform/platform-workspace-policy.md。
-# 已有政策通过受权的治理操作修改。
+# ============= 文章附件配置 end =============
 
-# ======================== 新版 AI 数据库模式配置 ========================
+# ============= AI 数据库模式配置 start =============
 # Maven 将本段过滤到 classpath:ai/config/application.properties，由应用的 spring.config.import 导入。
 # 修改部署配置后重新构建运行资源。
 # 1. 启动前在 应用 R2DBC 连接使用的 MySQL 库安装AI 执行、控制面和模型表。
@@ -85,11 +117,33 @@ arte.article.attachments.qiniu.domain=
 #    出口安装与授权详情见 ../arte-app/docs/platform/platform-ai-control.md 的「平台模型出口策略」。
 arte.ai.enabled=true
 arte.ai.release-ref=example-release-v1
+# ============= AI 数据库模式配置 end =============
 
+# ============= AI 自动化配置 start =============
+# 启用 AI 自动化后，文章写作入口可使用工作流。
+arte.ai.automation.enabled=false
+arte.ai.automation.agent-enabled=false
+# ============= AI 自动化配置 end =============
+
+# ============= AI 执行与 Worker 配置 start =============
+# AI 启动后自动运行 Worker。工具领取需要部署提供已审核的发现清单摘要。
+# 使用 ARTE_AI_EXECUTION_SCHEDULING_TOOL_MANIFEST 传入摘要。
+# ============= AI 执行与 Worker 配置 end =============
+
+# ============= AI 模型凭据配置 start =============
+# 模型凭据需要部署注入 16 字节 SM4 密钥（Base64），可使用 ARTE_MODEL_CREDENTIAL_KEY。
+arte.ai-model-management.encryption-keys.primary=
+# ============= AI 模型凭据配置 end =============
+
+# ============= AI 实时事件配置 start =============
 arte.ai-events.transport=${ARTE_AI_EVENTS_TRANSPORT:local}
+# ============= AI 实时事件配置 end =============
 
+# ============= AI 会话检索配置 start =============
 arte.ai-search.sync.generation=${ARTE_AI_SEARCH_GENERATION:conversation-search-v2-g01}
+# ============= AI 会话检索配置 end =============
 
+# ============= AI 本地 Embedding 配置 start =============
 # 本地 Embedding 按需配置。provider 可选 bge-small 或 bge-large。
 # arte.ai-local-embedding.provider=bge-small
 # 以下配置也可以启动配置项的方式设置，详见 common.properties 中同名属性
@@ -98,12 +152,4 @@ arte.ai-search.sync.generation=${ARTE_AI_SEARCH_GENERATION:conversation-search-v
 # arte.ai-local-embedding.tokenizer-uri=file:/path/to/tokenizer.json
 # bge-large 默认使用 CPU（-1）。使用 GPU 时填写设备编号，例如 0。
 # arte.ai-local-embedding.gpu-device-id=-1
-
-# AI 启动后自动运行 Worker。工具领取需要部署提供已审核的发现清单摘要。
-# 使用 ARTE_AI_EXECUTION_SCHEDULING_TOOL_MANIFEST 传入摘要。
-
-# 模型凭据需要部署注入 16 字节 SM4 密钥（Base64），可使用 ARTE_MODEL_CREDENTIAL_KEY。
-arte.ai-model-management.encryption-keys.primary=
-
-# 白板包含手绘。开启 AI 时也开放白板 AI。
-# arte.article.canvas.enabled=true
+# ============= AI 本地 Embedding 配置 end =============
