@@ -21,6 +21,10 @@ elasticsearch.pool.max-conn-per-route=20
 # ======================== 安全配置 ========================
 security.sm2.privateKey=your-sm2-private-key-here
 security.sm2.publicKey=your-sm2-public-key-here
+# 直接运行 JAR 时，在运行目录的 config/application.properties 配置以下运行时属性。
+# jwt.base64-secret-key 使用 openssl rand 64 | openssl base64 -A 生成，也可由 JWT_BASE64_SECRET_KEY 注入。
+# jwt.default-password 仅在创建新用户时需要，也可由 JWT_DEFAULT_PASSWORD 注入。
+# jwt.session-ttl 默认 2h，可在同一外置配置文件中覆盖。
 # ======================== 代理配置 ========================
 http.proxy.host=your-proxy-host-here
 http.proxy.port=your-proxy-port-here
@@ -32,10 +36,6 @@ spring.webflux.multipart.max-disk-usage-per-part=10MB
 # ======================== 日志配置 ========================
 # es 交互时的日志级别
 logging.level.org.apache.hc.core5=INFO
-# spring ai 包日志级别
-logging.level.org.springframework.ai=DEBUG
-# spring ai advisor 日志级别
-logging.level.org.springframework.ai.chat.client.advisor=DEBUG
 # ======================== AI HTTP / TOOL 观测配置 ========================
 # 接入 HTTP 指标、JDBC 统计、Reactor 上下文传播和持久化调度器观测；默认开启。
 arte.observability.ai-http.enabled=true

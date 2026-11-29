@@ -10,8 +10,8 @@ import com.arte.app.common.constant.RbacConstant;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
-import org.springframework.http.HttpHeaders;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
@@ -83,7 +83,20 @@ public class TokenServiceImpl extends AbstractSecurityService implements TokenSe
     @PostConstruct
     public void init() throws Exception {
         super.init();
-        this.key = Base64.getDecoder().decode(webSecurityProperties.getBase64SecretKey());
+        String secret = webSecurityProperties.getBase64SecretKey();
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("jwt.base64-secret-key is required");
+        }
+        byte[] decoded;
+        try {
+            decoded = Base64.getDecoder().decode(secret);
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalStateException("jwt.base64-secret-key must be valid Base64");
+        }
+        if (decoded.length < 64) {
+            throw new IllegalStateException("jwt.base64-secret-key must contain at least 64 bytes");
+        }
+        this.key = decoded;
     }
 
 }

@@ -25,6 +25,7 @@ public enum ResultCodeEnum {
     ADD_EXCEPTION("200002", "result.fail.add"),
     UPDATE_EXCEPTION("200003", "result.fail.update"),
     DELETE_EXCEPTION("200004", "result.fail.delete"),
+    INITIAL_PASSWORD_NOT_CONFIGURED("200005", "result.fail.initialPasswordMissing"),
     EXCEPTION("300000", "result.exception"),
     DB_EXCEPTION("300001", "result.exception.db"),
     RETRIEVAL_EXCEPTION("300002", "result.exception.retrieval"),

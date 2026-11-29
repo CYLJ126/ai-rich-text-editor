@@ -696,7 +696,6 @@ class R2dbcMySqlIT {
         var caches = new RbacCaches(null, false);
         var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
         var security = new com.arte.app.config.bean.WebSecurityProperties();
-        security.setDefaultPassword("rbac-test-default");
         for (var service : List.of(users, relations)) {
             ReflectionTestUtils.setField(service, "databaseClient", db);
             ReflectionTestUtils.setField(service, "publicTransactionRunner", transactions);
@@ -722,6 +721,11 @@ class R2dbcMySqlIT {
                         SELECT name FROM arte_base_tag WHERE create_by = :name AND update_by = :name ORDER BY order_id
                         """).bind("name", name).mapValue(String.class).all().collectList();
         try {
+            var unconfigured = assertThrows(com.arte.core.exception.BusinessException.class,
+                    () -> users.addUser(ACTOR, account).block(DEADLINE));
+            assertEquals(ResultCodeEnum.INITIAL_PASSWORD_NOT_CONFIGURED, unconfigured.getResultCode());
+            assertNull(users.getDisplayByName(name).block(DEADLINE));
+            security.setDefaultPassword("rbac-test-default");
             assertEquals("account rollback", assertThrows(IllegalStateException.class, () -> transactions.required(() ->
                     users.addUser(ACTOR, account).then(Mono.error(new IllegalStateException("account rollback"))))
                     .block(DEADLINE)).getMessage());
@@ -869,7 +873,7 @@ class R2dbcMySqlIT {
         properties.setOnlineKey(RUN + ":bearer:");
         properties.setHeader("Authorization");
         properties.setTokenStartWith("Bearer");
-        properties.setTokenValidityInSeconds(180L);
+        properties.setSessionTtl(Duration.ofMinutes(3));
         var sessions = new com.arte.app.service.rbac.ReactiveOnlineSessions(client.reactive(), properties);
         var online = new com.arte.app.service.rbac.OnlineServiceImpl();
         ReflectionTestUtils.setField(online, "userService", users);

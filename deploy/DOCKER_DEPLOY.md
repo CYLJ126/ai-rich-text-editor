@@ -23,7 +23,10 @@ The example file contains local-development service passwords. Replace the MySQL
 
 ## First login and initialization
 
-An empty database is seeded with the `admin` account (initial password: `Aa111111`), enabled roles and menus. Change this password immediately after first login. `JWT_DEFAULT_PASSWORD` controls the application's reset/new-user default; it does not change the password hash in the seed SQL.
+An empty database is seeded with the `admin` account (initial password: `Aa111111`), enabled roles and menus. Change
+this password immediately after first login. Set `JWT_DEFAULT_PASSWORD` in the deployment environment before creating
+users in the administration panel. It supplies the initial password for newly created users. Login sessions last two
+hours by default and are renewed after successful authentication.
 
 Fresh initialization uses base and RBAC seed files followed by `mysql/sql/arte-current-schema.sql`. That manifest
 sources the platform, AI and article module schemas in dependency order. The release bundle includes the referenced
@@ -42,6 +45,11 @@ attachments use the article storage configuration and authenticated API.
 Leave `SECURITY_SM2_PRIVATE_KEY`, `SECURITY_SM2_PUBLIC_KEY` and `JWT_BASE64_SECRET_KEY` empty. At first backend startup, the container generates an SM2 key pair and a random 64-byte JWT signing secret in the `backend-secrets` volume. Rebuilds, restarts and container recreation reuse them; each new installation gets independent keys. Private files are owner-readable only and are not baked into images or printed in logs.
 
 Existing explicit values in `.env` are still imported and persisted; upgrading does not silently rotate old keys. A private key alone is sufficient to derive its public key. When both are supplied, they must match. Back up `backend-secrets` together with the database. Deleting it without supplying the original keys rotates credentials and invalidates existing tokens; changing the Compose project name also selects different volumes.
+
+When running the JAR directly, set `jwt.base64-secret-key` in `config/application.properties` under the working
+directory or inject `JWT_BASE64_SECRET_KEY`. Use `openssl rand 64 | openssl base64 -A` to generate a single-line key for
+a fresh installation. To create users, supply `jwt.default-password` or `JWT_DEFAULT_PASSWORD`. Set `jwt.session-ttl` in
+the external configuration to override the default, for example with `2h`.
 
 ## HTTPS with your own certificate (HTTP remains available)
 

@@ -6,21 +6,24 @@ import com.arte.app.api.rbac.UserService;
 import com.arte.app.common.enums.RbacRelationEnum;
 import com.arte.app.common.enums.TagTypeEnum;
 import com.arte.app.config.bean.WebSecurityProperties;
-import com.arte.app.pojo.rbac.*;
+import com.arte.app.pojo.rbac.JwtUserDto;
+import com.arte.app.pojo.rbac.UserDto;
 import com.arte.app.pojo.rbac.param.UserParam;
 import com.arte.core.cache.CacheTypeEnum;
+import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.enums.StatusEnum;
+import com.arte.core.exception.BusinessException;
 import com.arte.core.pojo.PageView;
 import com.arte.core.pojo.UserOnlineInfo;
-import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.spi.platform.PublicOutboxStore;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.ReactiveUserDetailsService;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -64,6 +67,10 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
 
     @Override
     public Mono<Boolean> addUser(String actor, UserDto user) {
+        String initialPassword = webSecurityProperties.getDefaultPassword();
+        if (CharSequenceUtil.isBlank(initialPassword)) {
+            return Mono.error(new BusinessException(ResultCodeEnum.INITIAL_PASSWORD_NOT_CONFIGURED));
+        }
         String name = user.getUserName();
         var statement = databaseClient.sql("""
                         INSERT INTO arte_rbac_user (id, user_name, status, mobile, email, password, description,
@@ -75,7 +82,7 @@ public class UserServiceImpl implements UserService, ReactiveUserDetailsService 
         statement = user.getId() == null ? statement.bindNull("id", Long.class) : statement.bind("id", user.getId());
         var insert = user.getDescription() == null ? statement.bindNull("description", String.class)
                 : statement.bind("description", user.getDescription());
-        return Mono.fromCallable(() -> bCryptPasswordEncoder.encode(webSecurityProperties.getDefaultPassword()))
+        return Mono.fromCallable(() -> bCryptPasswordEncoder.encode(initialPassword))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(hash -> publicTransactionRunner.required(() -> insert.bind("password", hash).fetch().rowsUpdated()
                         .flatMap(written -> written != 1 ? Mono.just(false) : databaseClient.sql("""

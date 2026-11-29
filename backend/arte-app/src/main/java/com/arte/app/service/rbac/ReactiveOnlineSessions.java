@@ -9,7 +9,6 @@ import org.redisson.api.options.KeysScanOptions;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Objects;
 
@@ -37,7 +36,7 @@ public final class ReactiveOnlineSessions {
                 return Mono.error(new IllegalArgumentException("Verified account session required"));
             }
             UserOnlineInfo stored = BeanUtil.copyProperties(session, UserOnlineInfo.class, "password");
-            return bucket(key(token)).set(stored, ttl());
+            return bucket(key(token)).set(stored, properties.getSessionTtl());
         });
     }
 
@@ -46,7 +45,7 @@ public final class ReactiveOnlineSessions {
     }
 
     public Mono<Boolean> renew(String token) {
-        return Mono.defer(() -> hasToken(token) ? bucket(key(token)).expire(ttl()) : Mono.just(false));
+        return Mono.defer(() -> hasToken(token) ? bucket(key(token)).expire(properties.getSessionTtl()) : Mono.just(false));
     }
 
     public Mono<Boolean> revoke(String token) {
@@ -70,10 +69,6 @@ public final class ReactiveOnlineSessions {
                     }, 8, 1)
                     .then();
         });
-    }
-
-    private Duration ttl() {
-        return Duration.ofSeconds(properties.getTokenValidityInSeconds());
     }
 
     private String key(String token) {

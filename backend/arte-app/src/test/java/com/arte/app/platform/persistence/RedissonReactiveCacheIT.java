@@ -1,8 +1,8 @@
 package com.arte.app.platform.persistence;
 
+import com.arte.app.api.rbac.TokenService;
 import com.arte.app.common.constant.WebsiteNewsParamHandler;
 import com.arte.app.common.enums.WebsiteResolveTypeEnum;
-import com.arte.app.api.rbac.TokenService;
 import com.arte.app.config.bean.WebSecurityProperties;
 import com.arte.app.pojo.home.website.NewsVo;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
@@ -24,6 +24,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
+import org.mockito.MockMakers;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.codec.ByteArrayCodec;
@@ -47,17 +48,15 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Function;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 /**
  * 在隔离 Redis 验证 Redisson 4.8.0 的缓存记录、命名空间与过期语义。
@@ -282,7 +281,7 @@ class RedissonReactiveCacheIT {
         var controller = new AuthorizationController();
         var properties = new WebSecurityProperties();
         properties.setOnlineKey(PREFIX + ":online:");
-        var tokens = mock(TokenService.class);
+        var tokens = mock(TokenService.class, withSettings().mockMaker(MockMakers.PROXY));
         var request = new HttpHeaders();
         when(tokens.getToken(request)).thenReturn("token");
         var redis = client.reactive();
@@ -300,7 +299,8 @@ class RedissonReactiveCacheIT {
     void reactiveOnlineSessionsShareTheServletKeyAndSupportExpiryRenewalAndRevocation() {
         var properties = new WebSecurityProperties();
         properties.setOnlineKey(PREFIX + ":session:");
-        properties.setTokenValidityInSeconds(30L);
+        assertEquals(Duration.ofHours(2), properties.getSessionTtl());
+        properties.setSessionTtl(Duration.ofSeconds(30));
         var sessions = new ReactiveOnlineSessions(client.reactive(), properties);
         var birth = LocalDateTime.of(2026, 11, 19, 9, 0);
         var account = new UserOnlineInfo().setId(Long.MAX_VALUE).setUserName("alice")
@@ -316,10 +316,12 @@ class RedissonReactiveCacheIT {
         assertNull(legacyRead.getPassword());
         assertEquals("transient-password-hash", account.getPassword());
         assertEquals(List.of("reader"), sessions.find("current").block(DEADLINE).getRoles());
-        assertTrue(current.remainTimeToLive() > 0);
+        long ttl = current.remainTimeToLive();
+        assertTrue(ttl > 2_000 && ttl <= 30_000);
         current.expire(Duration.ofSeconds(2));
         assertTrue(sessions.renew("current").block(DEADLINE));
-        assertTrue(current.remainTimeToLive() > 2_000);
+        long renewedTtl = current.remainTimeToLive();
+        assertTrue(renewedTtl > 2_000 && renewedTtl <= 30_000);
 
         sessions.save("old", account).then(sessions.save("different-lifetime",
                 new UserOnlineInfo().setId(account.getId()).setUserName("alice").setAccountCreatedAt(birth.minusYears(1))))
