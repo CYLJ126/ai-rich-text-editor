@@ -724,9 +724,10 @@ core 的目标与可见性条件，文章当前可见性不足时跳过并提示
 
 ### 7.7 接入工作空间公共标签
 
-公共树、目录管理权限、平台表和接口以 [ARTE 顶层需求及设计详细设计第 6 节](../../architecture/ARTE%20顶层需求及设计.md#6-工作空间级公共标签管理)
-为准。文章是首批资源适配，继续校验实际 `Scope`、`article:read` 和 `article:edit`
+文章是首批资源适配，继续校验实际 `Scope`、`article:read` 和 `article:edit`
 。共享树在工作空间「标签管理」入口维护，文章页使用公共树选择器。只获得空间标签管理权限的用户无权读取私有文章或改绑其标签。
+公共树规则、平台表和 HTTP
+契约入口见 [工作空间级公共标签管理](../../../backend/arte-app/docs/platform/platform-workspace.md#工作空间级公共标签管理)。
 
 **文章侧栏。** 沿用「标签」Tab 的位置，复用工作空间标签树的样式、展开、折叠和搜索。候选标签按实际空间读取，已选项按稳定 `tagId`
 恢复并展开其可见路径。父子独立勾选。只读用户查看文章已绑定标签及可见祖先。已绑定的归档标签标记「已归档」，可移除或用于筛选。恢复后重新成为可选标签。
@@ -738,14 +739,14 @@ core 的目标与可见性条件，文章当前可见性不足时跳过并提示
 
 **版本和冲突。** 绑定提交使用完整 `tagIds` 和读标签时的 `articleVersion`。实际变更在同一事务推进 `articleVersion`
 ，登记搜索变更并写入回执，正文 `revisionNo`
-和修订历史保持原值。成功后同步编辑器版本并刷新主页筛选。若编辑器基准已落后，核验正文修订和当前文章版本后再同步。版本冲突时回读最新绑定，用户核对后可重新勾选。标签归档后禁止新增关联，已有绑定仍可移除。改名、移动、归档或恢复只改标签字典。
+和修订历史保持原值。成功后同步编辑器版本并刷新主页筛选。若编辑器基准已落后，核验正文修订和当前文章版本后再同步。版本冲突时回读最新绑定，用户核对后可重新勾选。标签归档后禁止新增关联，已有绑定仍可移除。标签改名、移动、归档和恢复保留原绑定及文章版本。
 
 **主页和搜索。** 从标签树或文章已选标签发起的筛选按 `scope + tagId` 持久化，保存视图回读当前名称、路径和状态。改名、移动、归档与恢复后继续使用同一
 ID
 筛选。筛选界面允许显式查找已归档标签，并标记状态。手工输入的名称按当前规范名匹配，在既定空间范围内查询有权读取的文章。旧名称无匹配时按无结果显示。标签已不可访问时明确提示筛选不可用，由用户决定是否清除。父标签默认匹配直接绑定，包含子标签由后续开放的显式条件控制。公开交付沿用公开字段和快照规则。
 
 SQL、搜索投影及最终回读使用同一绑定身份和范围。索引查询先按平台权威数据将名称解析为作用域内的标签
-ID，最终交付逐篇核对最新绑定和文章读取资格。启用索引时，文章模块消费标签字典事件，刷新索引中的标签名称等派生字段。改名后的筛选正确性以平台标签和当前文章绑定为准。
+ID，最终交付逐篇核对最新绑定和文章读取资格。启用文章检索时，标签改名在同一事务登记受影响文章的检索刷新任务，由后台更新索引。筛选以当前标签和文章绑定为准。
 
 ## 8. 评论、文件、公开发布与导入导出
 
@@ -1544,7 +1545,7 @@ article 纳入必需领域集合，不能仅以可选 List Bean 的偶然存在�
 | `location`                                        | article_id、folder_id（可空根目录）、rank、version                                                                                           | UNIQUE(scope,article_id)；INDEX(scope,folder_id,rank,article_id)                                                                                                      |
 | `collection`                                      | id、name、description、cover_ref、state、version、membership_version                                                                         | 文章模块持久化并映射 core 集合模型。UNIQUE(scope,id)，INDEX(scope,state,updated_at,id)。元信息及成员版本分别控制并发。                                                |
 | `collection_item`                                 | collection_id、article_id、rank、added_by、added_at、relation_generation、关系状态                                                           | 两端同 scope。按集合与文章约束有效关系唯一，按集合和位置稳定分页，并支持按文章反查。新代次与成员版本同事务更新。                                                      |
-| `arte_platform_tag`／`arte_platform_resource_tag` | 平台标签字典与资源关联，文章关系的 `resource_type=article`                                                                                   | 文章标签的权威数据。公共表约束见顶层设计详细设计第 6 节                                                                                                               |
+| `arte_platform_tag`／`arte_platform_resource_tag` | 平台标签字典与资源关联，文章关系的 `resource_type=article`                                                                                   | 文章标签的权威数据。公共表约束见顶层设计第 6 节所链接的标签 DDL                                                                                                       |
 | `comment_thread`                                  | id、article_id、anchor_snapshot、anchor_state、state、version                                                                                | UNIQUE(scope,article_id,id)；INDEX(scope,article_id,state,created_at,id)                                                                                              |
 | `comment`                                         | id、thread_id、article_id、author_subject_id、body、state、version                                                                           | 线程与文章一致；INDEX(scope,thread_id,created_at,id)；保留编辑审计                                                                                                    |
 | `attachment`                                      | id、subject_id、object_key、storage_kind、media_type、size、digest、state、version                                                           | UNIQUE(scope,id)；对象 key 不对外暴露；INDEX(scope,state,updated_at,id)                                                                                               |
@@ -1695,7 +1696,7 @@ PENDING；不得把二者混为同一状态机。
 | `search/status`、`search/rebuild`                                                                                                                 | 明确投影／任务 scope；重建独立管理权限与任务回执，不因主页聚合自动重建所有空间                                                                                  |
 | `imports/preview`、`imports/commit`、`exports/create`、`exports/download`                                                                         | 固定格式、内容／版本、附件清单、转换损失、任务身份；下载再次校验                                                                                                |
 | `reading/update`、`favorites/set`                                                                                                                 | 本人阅读及收藏                                                                                                                                                  |
-| `/arte/tags/tree/*`、`/arte/tags/bindings/*`                                                                                                      | 公共树与资源绑定接口。新版文章侧栏用实际 scope 和 article ResourceRef，按稳定标签 ID 提交。接口定义见顶层设计详细设计第 6 节                                    |
+| `/arte/tags/tree/*`、`/arte/tags/bindings/*`                                                                                                      | 公共树与资源绑定接口。新版文章侧栏用实际 scope 和 article ResourceRef，按稳定标签 ID 提交。接口定义见顶层设计第 6 节所链接的标签 HTTP                           |
 | `ai/preflight`、`ai/execute`、`ai/operation`、`ai/continue`                                                                                       | 文章写作任务的设计接口，接受任务版本、固定目标与资料、模型与预算和原操作键。普通聊天消息用 AI 公共预检、发送及回执接口。可信 owner 和执行 scopes 由服务端解析。 |
 | `ai/conversations/list`、`ai/conversations/link`、`ai/conversations/unlink`                                                                       | 文章实际 scope、articleId、本人会话身份、预期关联版本；列出受权关联，不删除／转交 AI 会话或复制其消息                                                           |
 | AI 会话配置读取、应用                                                                                                                             | 使用实际 scope、conversationId 和预期配置版本读取或应用默认助手与工具。应用返回确认版本，修改后仅影响后续发送。                                                 |

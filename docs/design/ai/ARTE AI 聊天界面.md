@@ -952,8 +952,8 @@ AI 授权模式，也不新增后端切换接口。
 ## 11. 资源与参考
 
 - 会话栏专项：[ARTE AI 会话列表需求及设计](ARTE%20AI%20会话列表.md)，统一维护该模块的功能、交互、视觉、字段、待决项及验收。
-- 平台规则：[ARTE 顶层需求及设计](../../architecture/ARTE%20顶层需求及设计.md)，重点参见“设计 3.1～3.3、6.1、16”、“详细设计”第
-  2～5 节及公共／控制面接口；权限矩阵、公共 API／SPI、事务与存储、撤权／后台收尾及 AI 动态接入在此统一维护，不在聊天页面另定义一套规则。
+- 平台规则见[顶层需求及设计第 2～5 节](../../architecture/ARTE%20顶层需求及设计.md#2-身份归属和授权)，公共
+  API、存储与模型控制契约从各节链接查阅。
 -
 
 聊天业务页面与共享视图：[Chat](../../../frontend/src/pages/AI/Chat/index.tsx)、[BusinessChatPanel](../../../frontend/src/features/ai/BusinessChatPanel.tsx)。

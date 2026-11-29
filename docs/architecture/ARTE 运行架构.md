@@ -1,93 +1,82 @@
-# Arte 运行架构
+# ARTE 运行架构
 
-> 状态：现行 · 适用范围：仓库的 Docker Compose 部署及后端运行配置 · 最后核对：2026-11-29
+仓库提供单套 Compose 部署基线，另支持接入已有 MySQL 和
+Elasticsearch。健康探针证明对应入口可以响应。多实例容量、故障切换、数据备份和恢复需在实际拓扑中验证。各能力的范围见 [架构总览](ARTE%20架构总览.md)
+，安装、HTTPS、发布及运维步骤见 [Docker 部署](../../deploy/readme.md)。
 
-本文说明服务的运行边界、持久化位置和验证入口。业务模块、授权及主要操作链路见 [架构总览](ARTE%20架构总览.md)
-。安装参数、HTTPS、镜像发布和具体运维命令见 [Docker 部署](../../deploy/readme.md)。
+## 部署拓扑与入口
 
-## 服务组成
+| 组件           | 仓库基线                                                             | 职责                                                           |
+|----------------|----------------------------------------------------------------------|----------------------------------------------------------------|
+| 前端与反向代理 | Node.js 22 构建，Nginx 1.27 运行，容器 HTTP 端口 `8080`              | 提供静态站点与路由回退，转发 API、SSE、WebSocket 和 Draw.io    |
+| 后端           | Java 21、Spring Boot 4.1.2、WebFlux、Reactor Netty，容器端口 `12636` | 装配公共平台、文章、AI、MCP 和各自配置启用的后台任务           |
+| MySQL          | MySQL 8.4，默认库 `arte`                                             | 保存源业务状态、授权、回执、耐久事件、费用和 Outbox            |
+| Redis          | Redis 7.4，应用使用 Redisson 4.8.0                                   | 提供登录在线状态、缓存、搜索会话和运行协调，按配置通知其他节点 |
+| Elasticsearch  | 仓库镜像以 ES 9.4.9 配同版本 IK 构建                                 | 提供全文及相关索引能力，保存文章与会话投影                     |
+| Draw.io        | 独立容器，默认镜像标签 `31.4.2`                                      | 经前端 `/drawio/` 提供画布编辑入口                             |
 
-| 组件           | 仓库部署基线                                                           | 主要职责                                                                         |
-|----------------|------------------------------------------------------------------------|----------------------------------------------------------------------------------|
-| 前端与反向代理 | Node.js 22 构建，Nginx 1.27 运行，容器 HTTP 端口 `8080`                | 提供静态页面和页面路由回退，转发后端 API、流式响应、WebSocket 与 Draw.io         |
-| 后端应用       | Java 21、Spring Boot 4.1.2、WebFlux 与 Reactor Netty，容器端口 `12636` | 处理身份、文章、AI、MCP 与公共平台请求，按配置启用后台任务                       |
-| MySQL          | MySQL 8.4，默认数据库 `arte`                                           | 保存业务状态、授权、受理回执、执行、预算和 Outbox，应用通过一个 R2DBC 连接池访问 |
-| Redis          | Redis 7.4，后端使用 Redisson 4.8.0                                     | 保存在线状态、缓存、搜索会话及运行协调数据，按配置承担跨节点事件通知             |
-| Elasticsearch  | 9.4.9 与同版本 IK，由仓库 Dockerfile 固定构建                          | 保存文章和会话检索投影，提供全文检索与搜索游标                                   |
-| Draw.io        | Docker Compose 中的独立容器                                            | 通过前端的 `/drawio/` 路径提供画布编辑服务                                       |
+版本以目标环境的 Compose
+渲染结果和已运行镜像为准。[前端 Dockerfile](../../deploy/frontend/Dockerfile) · [后端 Maven 基线](../../backend/pom.xml) · [ES Dockerfile](../../deploy/elasticsearch/Dockerfile)
 
-版本来自 [Maven 父配置](../../backend/pom.xml)、[前端 Dockerfile](../../deploy/frontend/Dockerfile)、[ES Dockerfile](../../deploy/elasticsearch/Dockerfile)
-及[部署 Compose](../../deploy/docker-compose.yml)。容器实际使用的镜像和端口以目标环境解析出的 Compose 配置为准。
+- **内置依赖部署**由主 Compose 启动上述组件。后端依赖 MySQL、Redis、Elasticsearch 健康。前端依赖后端健康及 Draw.io 已启动。宿主
+  HTTP 端口由 `ARTE_PORT` 指定，默认
+  `8000`。[主 Compose](../../deploy/docker-compose.yml) · [HTTPS 部署](../../deploy/readme.md#自带-https-证书同时保留-http)
+- **外部依赖部署**仍启动 Redis、Draw.io、后端和前端。外部 MySQL 须事先准备目标版本的表结构，应用从挂载配置取得
+  MySQL、Elasticsearch
+  地址及相关设置。[外部 Compose](../../deploy/docker-compose.external.yml) · [部署步骤](../../deploy/readme.md#使用现有-mysql-和-elasticsearch)
+- **镜像来源**由部署脚本及 Compose 选择。脚本默认用发布镜像，`--build-local` 从源码构建，后端 Dockerfile 使用仓库示例
+  profile 构建。[部署脚本](../../deploy/compose-up.sh) · [后端 Dockerfile](../../deploy/backend/Dockerfile)
 
-## 部署方式与入口
+浏览器通过 Nginx 进入站点，`/arte` 请求转到后端。`/arte/ai/` 的代理关闭响应缓冲、缓存与压缩，以便转发
+SSE。WebSocket、附件上传和流式下载各有匹配规则。[Nginx 模板](../../deploy/frontend/nginx.conf.template)
 
-- **随应用部署基础设施。** [主 Compose](../../deploy/docker-compose.yml) 启动
-  MySQL、Redis、Elasticsearch、Draw.io、后端与前端。后端启动依赖 MySQL、Redis 和 Elasticsearch 健康，前端由 Nginx 提供。宿主机的
-  HTTP 入口由 `ARTE_PORT` 决定，默认 `8000`。HTTPS 使用独立的 Compose
-  覆盖文件。参见 [HTTPS 部署](../../deploy/readme.md#自带-https-证书同时保留-http)。
-- **使用已有 MySQL 和 Elasticsearch。** [外部依赖 Compose](../../deploy/docker-compose.external.yml) 启动后端、前端、Redis
-  和 Draw.io。目标库需先准备当前表结构，后端从挂载的配置获取 MySQL 和 Elasticsearch
-  地址。参见 [外部依赖部署说明](../../deploy/readme.md#使用现有-mysql-和-elasticsearch)。
-- **构建方式。** 一键脚本默认使用发布镜像。使用 `--build-local`
-  从当前源码构建，适用的命令和覆盖文件统一在 [Docker 部署](../../deploy/readme.md) 维护。
+## 初始化与配置
 
-浏览器默认访问前端入口，Nginx 把 `/arte` 请求转给后端。AI 的 `/arte/ai/` 路径有单独的代理配置，关闭响应缓冲与缓存以支持
-SSE。前端路由、附件、WebSocket 和 Draw.io 的代理规则见 [Nginx 配置模板](../../deploy/frontend/nginx.conf.template)。
+空 MySQL 数据卷按挂载顺序执行基础表和种子，再按清单加载公共平台、AI、文章与菜单相关
+SQL。已有数据卷保留已有结构，升级按来源版本选择适用迁移。后端启动会校验若干已启用能力所需的存储条件，仍须核对应用实际配置与目标
+Schema。[初始化清单](../../deploy/mysql/sql/arte-current-schema.sql) · [启动检查入口](../../backend/arte-app/src/main/java/com/arte/app/config/R2dbcTransactionConfiguration.java)
 
-## 初始化、配置与状态保存
+Boot 配置的共享 `ConnectionFactory`、`DatabaseClient` 和 R2DBC 事务管理器支撑公共平台、文章与 AI 的同源事务。内置部署通过
+`ARTE_DB_R2DBC_URL`、`ARTE_DB_USERNAME`、`ARTE_DB_PASSWORD` 等传入连接设置，`ARTE_DB_R2DBC_MAX_SIZE`
+可调整默认池上限。[宿主应用配置](../../backend/arte-app/src/main/resources/application.yml)
 
-### 初始化与连接
+| 配置归属  | 核对内容                                                                                                               |
+|-----------|------------------------------------------------------------------------------------------------------------------------|
+| 部署配置  | 连接、池容量、发布标识、资源上限及各模块功能开关。查看生效属性和构建 profile。页面或接口的代码存在时，仍需核对对应开关 |
+| AI 执行   | 分别核对 AI、执行 Worker、工具和通知传输。SSE 支持 `local` 或 `redis`，跨节点通知需相应配置                            |
+| 搜索      | 会话搜索分别控制查询、扫描、回填和校准。文章全文需相应索引与开关，语义检索还需本地推理、向量投影与目标数据回填         |
+| AI 控制面 | 数据库保存出口政策、连接、审核方案、实际模型发布、空间选型及预算。应用配置提供运行上限、连接和密钥等部署条件           |
 
-空 MySQL 数据卷依次执行数据库、基础表、首页、RBAC 种子及当前模块 SQL 清单。初始化入口由 Compose 挂载，模块 SQL
-由 [当前清单](../../deploy/mysql/sql/arte-current-schema.sql) 按顺序加载。已有数据卷继续使用其现有结构，升级时按目标版本明确处理
-Schema。应用配置包含对部分已启用能力所需表结构的启动检查，例如 [AI 自动化存储检查](../../backend/arte-app/src/main/java/com/arte/app/config/R2dbcTransactionConfiguration.java)。
+[AI 配置模板](../../backend/arte-ai/src/main/resources/ai/config/application.properties) · [会话搜索配置](../../backend/arte-ai/src/main/resources/ai/config/conversation-search.properties) · [文章搜索配置](../../backend/arte-article/AC7.md) · [数据库控制面](../../backend/arte-app/docs/ai/ai-database-only.md)
 
-后端以响应式模式启动。Boot 装配的 `ConnectionFactory`、`DatabaseClient` 和响应式事务管理器共享 R2DBC 连接池，公共事务由
-`PublicTransactionRunner` 加入同一事务连接。连接地址和账号来自 `ARTE_DB_R2DBC_URL`、`ARTE_DB_USERNAME`、`ARTE_DB_PASSWORD`
-，可用 `ARTE_DB_R2DBC_MAX_SIZE`
-调整池上限。连接获取和创建超时由 [宿主应用配置](../../backend/arte-app/src/main/resources/application.yml) 定义。
+## 持久化与恢复来源
 
-### 配置归属
+| 位置                                | 内容与恢复关系                                                                                                               |
+|-------------------------------------|------------------------------------------------------------------------------------------------------------------------------|
+| `mysql-data` 或外部 MySQL           | 业务状态、授权、修订、受理回执、耐久事件、结果与账本。默认文章附件字节以分块保存在文章数据库。恢复时同时核对业务引用和原操作 |
+| 七牛私有桶                          | 启用七牛时，已完成迁移的文章附件分块依赖对应私有桶与 HTTPS 域名。元数据、权限和对象引用仍由 MySQL 管理                       |
+| `redis-data`                        | 登录在线状态、缓存、搜索会话和运行协调数据。Compose 开启 AOF。实时通知中断后可按接口回读已持久化的状态及事件                 |
+| `es-data` 或外部 Elasticsearch      | 按代次保存检索投影。根据各索引的初始化、回填和校准流程重建，并验证可查询范围与新鲜度                                         |
+| `backend-secrets` 与外部密钥配置    | 密钥卷保留登录使用的 JWT 签名与 SM2 材料。模型凭据加密密钥通过 `ARTE_MODEL_CREDENTIAL_KEY` 提供，恢复数据库时使用匹配的密钥  |
+| `backend-logs` 和 `backend-uploads` | 日志卷用于查询后端运行日志。Compose 另保留后端上传目录挂载，文章附件恢复按上表的 MySQL 或私有桶来源核对                      |
 
-| 配置类别                                           | 来源                                                                                                                                                                                               |
-|----------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 连接地址、池容量、运行开关和部署上限               | Compose 环境变量、挂载配置和 [宿主应用模板](../../backend/arte-app/src/main/resources/application.yml)                                                                                             |
-| AI 能力、执行和通知开关                            | [AI 配置模板](../../backend/arte-ai/src/main/resources/ai/config/application.properties)                                                                                                           |
-| 搜索读写开关、索引代际、轮询和校准                 | [会话搜索配置模板](../../backend/arte-ai/src/main/resources/ai/config/conversation-search.properties)与[索引初始化说明](../../backend/arte-ai/docs/runbooks/conversation-search-initialization.md) |
-| 模型连接、出口策略、发布版本、费率、空间选择及预算 | [数据库控制面](../../backend/arte-app/docs/ai/ai-database-only.md)，按平台和工作空间治理权限配置                                                                                                   |
+[文章附件存储](../../backend/arte-article/AC3.md) · [密钥持久化](../../deploy/DOCKER_DEPLOY.md#persistent-encryption-keys) · [更新与运维](../../deploy/readme.md#更新和运维)
 
-### 持久化与恢复来源
+## 后台执行与故障边界
 
-| 位置                                 | 保存内容与恢复关系                                                                                                                          |
-|--------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|
-| `mysql-data` 或外部 MySQL            | 业务状态、授权、受理回执、耐久事件、结算与检索源数据。应用通过原操作键、调用 ID 和事件序号恢复读取。                                        |
-| `redis-data`                         | 在线状态、缓存、搜索会话及协作协调数据，Compose 启用 AOF。流式显示和节点通知中断后，客户端可从耐久状态接口续读。                            |
-| `es-data` 或外部 Elasticsearch       | 检索索引和代际。按索引初始化、回填和校准流程恢复投影。                                                                                      |
-| `backend-uploads` 或所配置的对象存储 | 附件和文件内容。附件的引用、授权及业务记录随文章数据维护。                                                                                  |
-| `backend-secrets` 与部署密钥配置     | 自动生成的登录签名和加密材料由密钥卷持久保存。模型凭据的加密密钥通过 `ARTE_MODEL_CREDENTIAL_KEY` 提供，部署重建继续使用与数据库匹配的密钥。 |
-| `backend-logs`                       | 按 Log4j2 规则输出的后端日志，用于定位 HTTP、执行、调度和持久化问题。                                                                       |
+- **派发与结果确认。** 已启用的 Worker 从耐久记录领取工作，以租约或条件更新维持竞争安全。AI
+  外部调用在数据库事务之外执行，完成事实、费用和结果按对应契约登记。无法确认远端状态时按原调用核对。
+- **流中断与重启。** 实时预览随通知传输，连续恢复以现存的耐久事件、调用状态和结果为准。受理响应丢失用原操作键确认。客户端重连只恢复观察，已发出的供应商请求根据相应的调用与核对契约处理。
+- **投影滞后。** 已提交的业务状态与搜索可见性分开判断。检查查询开关、后台工作、索引代次、检查点及数据水位，再判断是否需要回填或重建。受保护的数据仍按当前授权交付。
 
-卷挂载和备份口径见 [部署更新与运维](../../deploy/readme.md#更新和运维)、[密钥持久化](../../deploy/DOCKER_DEPLOY.md#persistent-encryption-keys)
-及[文章附件说明](../../backend/arte-article/AC3.md)。
-
-## 后台执行与连接恢复
-
-- **AI 派发与确认。** 启用执行和 Worker
-  后，后台从耐久工作记录领取任务，按租约及版本推进。模型或工具调用发生在数据库事务之外，完成证据、执行状态和费用按持久化契约确认。无法确认远端结果时进入待核对流程。参见 [执行存储与预算事务](../../backend/arte-ai/docs/contracts/distributed-persistence.md)
-  和[AI 配置模板](../../backend/arte-ai/src/main/resources/ai/config/application.properties)。
-- **实时输出与耐久重放。** SSE 通知可以包含实时文本预览，耐久事件通过已持久化的序号定位。断线后以已有序号和原调用读取遗漏事件，等待受理的操作使用原操作键确认。通知传输支持进程内
-  `local` 和跨节点 `redis`，多实例设置见 [调用及事件接口](../../backend/arte-ai/docs/api/invocation-http-api.md)。
-- **索引投影。**
-  会话搜索查询和后台扫描有独立开关。扫描保持耐久检查点并分批推进，查询按当前可见性复核命中数据。服务健康、索引就绪和内容新鲜度分别验证。参见 [索引初始化与排障](../../backend/arte-ai/docs/runbooks/conversation-search-initialization.md)
-  及 [S5 验收](../../backend/arte-ai/acceptance/conversation-search/s05-acceptance.md)。
+[执行存储与预算事务](../../backend/arte-ai/docs/contracts/distributed-persistence.md) · [调用和事件契约](../../backend/arte-ai/docs/api/invocation-http-api.md) · [会话索引运行手册](../../backend/arte-ai/docs/runbooks/conversation-search-initialization.md)
 
 ## 验证入口
 
-| 检查范围       | 检查方式                                                                                                                                                                                                                                                                                                                              |
-|----------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 容器和代理入口 | 查看目标 Compose 项目的服务健康状态。后端探针向 `POST /arte/auth/getPubKey` 请求登录公钥，前端探针读取 Nginx 首页。                                                                                                                                                                                                                   |
-| 数据库及权限   | 用实际登录验证权限，核对正式 `Chat` 菜单、文章创建和目标空间访问。真实事务与 Redis 回归见 [R2dbcMySqlIT](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)和 [RedissonReactiveCacheIT](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/RedissonReactiveCacheIT.java)。 |
-| 搜索及投影     | 使用隔离 MySQL、Redis、ES 与仓库 [S5 验收脚本](../../backend/arte-ai/scripts/verify-conversation-search-s5.sh)。分别复核中文检索、分页、索引回填和新鲜度。                                                                                                                                                                            |
-| 真实模型与重启 | 在隔离环境配置允许的供应商、模型与预算，验证发送、重新生成、停止、结算及重启后读回原回执。现有结论见 [ARTE AI 部署验收](../verification/ARTE%20AI%20部署验收.md)。                                                                                                                                                                    |
-
-运行基线和各阶段技术证据可追溯至 [响应式改造记录](../archive/reactive-refactor/ARTE%20响应式改造记录.md)。
+| 检查项         | 可执行验证与已有证据                                                                                                                                                                                                                                                                                                                |
+|----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 服务入口       | 查看目标 Compose 的健康状态。后端探针向 `POST /arte/auth/getPubKey` 请求登录公钥，前端探针检查 Nginx 首页。再实际登录，复核菜单、空间身份和文章读写                                                                                                                                                                                 |
+| 数据与附件     | 确认初始化或迁移、R2DBC 事务及 Redis 运行状况。按所用附件模式核对上传、下载、权限和重启后的读回。[MySQL 集成测试](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java) · [Redis 集成测试](../../backend/arte-app/src/test/java/com/arte/app/platform/persistence/RedissonReactiveCacheIT.java) |
+| 搜索投影       | 分别核实查询就绪、回填和新鲜度。人工复核可见性及命中定位。[会话搜索 S5](../../backend/arte-ai/acceptance/conversation-search/s05-acceptance.md) · [文章搜索 AC7](../../backend/arte-article/AC7.md)                                                                                                                                 |
+| 真实模型与恢复 | 隔离环境已有 DeepSeek、Qwen 发送、重新生成、结算及重启后读回调用终态的证据。目标环境仍需独立验证重启后结果正文、在途工作、跨节点通知及实际用户入口。[AI 部署验收](../verification/ARTE%20AI%20部署验收.md)                                                                                                                          |
+| 生产运行       | 按目标拓扑验证备份恢复、故障切换、容量与长期稳定性，记录数据库、对象、密钥及索引恢复的依赖关系和耗时                                                                                                                                                                                                                                |
