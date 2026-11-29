@@ -125,7 +125,9 @@ cd deploy
 
 也支持本地源码构建、接入已有 MySQL/Elasticsearch、自备 HTTPS 证书及可选 Kibana，参数与配置见详细部署手册。
 
-## 许可证
+## 安全与许可证
+
+漏洞报告及部署凭据约定见 [安全政策](SECURITY.md)。
 
 除非文件或目录中另有说明，对于 ARTE 版权所有者有权授权的仓库内容，均采用
 [MIT License](LICENSE) 发布，第三方库、模型、素材和部署组件分别适用其各自许可证。
@@ -134,8 +136,7 @@ MIT License **不会**取代或覆盖第三方代码、依赖库、素材、模�
 署名要求。特别是，部分后端源文件保留了其上游项目的 Apache-2.0 声明，运行时依赖也继续 适用各自的许可证。前端 Tiptap
 编辑器的部分实现改编自采用 MIT License 的
 [tiptap-block-editor](https://github.com/phyohtetarkar/tiptap-block-editor)，并保留其原始
-版权与许可声明。详情请参阅 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和
-[LICENSES/](LICENSES/)。
+版权与许可声明。详情见 [第三方声明](THIRD_PARTY_NOTICES.md)和 [许可证索引](LICENSES/README.md)。
 
 发布构建产物前，应针对实际解析出的精确依赖版本重新生成并审核完整的依赖及许可证清单。
 仓库中的第三方声明是人工维护的摘要，不能替代发布时的正式审查。

@@ -1,82 +1,34 @@
-# ARTE Backend
+# ARTE 后端工程
+
+ARTE 后端使用 Java 21、Spring Boot WebFlux 和 R2DBC。`arte-app` 负责启动与装配，其他模块提供平台契约、AI
+与文章能力。[ARTE 运行架构](../docs/architecture/ARTE%20运行架构.md)
 
 ## 模块文档
 
-- [arte-ai](arte-ai/README.md) · 会话、执行、搜索、工具及预算契约和验收
-- [arte-app](arte-app/docs/README.md) · 宿主装配、平台、模型配置和运维
-- [arte-article](arte-article/README.md) · 文章 AC0–AC11 和验收证据
-- [arte-core](arte-core/PLATFORM_CONTRACTS.md) · 公共平台契约
+| 模块                                         | 查阅内容                                       |
+|----------------------------------------------|------------------------------------------------|
+| [arte-ai](arte-ai/README.md)                 | 会话、模型与工具执行、预算、搜索接口和专项验收 |
+| [arte-app](arte-app/docs/README.md)          | 宿主装配、身份和授权、环境配置与运维           |
+| [arte-article](arte-article/README.md)       | 文章 AC0–AC11、公共契约和验收证据              |
+| [arte-core](arte-core/PLATFORM_CONTRACTS.md) | 主体、作用域、授权和公共事务契约               |
 
-## 附录
+## 启动与配置
 
-### 启停脚本
+- 容器启动、初始化、健康检查、升级与回退见 [Docker 部署](../deploy/readme.md)。Compose 管理服务启停，首次启动生成并持久保存
+  SM2 和 JWT 密钥。[密钥持久化说明](../deploy/readme.md#sm2--jwt-密钥自动生成)
+- 本地源码调试使用 JDK 21 和 Maven。根据 [配置示例](profile/app.properties.example) 准备本地
+  `backend/profile/app.properties`，配置已初始化的 MySQL、Redis 和
+  Elasticsearch。全新数据库使用[当前初始化清单](../deploy/mysql/sql/arte-current-schema.sql)
+  ，运行参数见 [应用配置](arte-app/src/main/resources/application.yml)。
+- 从仓库根目录运行以下打包命令，制品位于 `backend/arte-app/target/arte-app-boot.jar`。调试配置经 Maven
+  过滤写入构建资源，本地制品按本机配置管理。发布镜像构建见 [Docker 源码构建](../deploy/readme.md#从当前源码构建)。
 
-**Linux 启动**
-
-```bash
-#!/bin/bash
-processId=`ps -ef|grep arte-app|grep -v 'grep'|awk '{print $2}'`
-for id in ${processId}
- do
- kill -9 $id
- echo "process killed, pid: ${id}"
-done
-sleep 3
-nohup java  -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=7500 -jar arte-app-boot.jar >> app.log &
+```sh
+mvn -f backend/pom.xml -pl arte-app -am -Pdev -DskipTests package
 ```
 
-**Linux 停止**
+## 验证入口
 
-```bash
-#!/bin/bash
-processId=`ps -ef|grep arte-app|grep -v 'grep'|awk '{print $2}'`
-for id in ${processId}
- do
- kill -9 $id
- echo "process killed, pid: ${id}"
-done
-```
-
-**Windows 启动**
-
-```cmd
-CHCP 65001
-"C:\Program Files\Java\jdk-21\bin\java.exe" -jar ./target/arte-app-boot.jar
-```
-
-**Windows 停止**
-
-```cmd
-@echo off
-REM 查找占用端口 12636 的进程 PID
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":12636" ^| findstr "LISTENING"') do (
-    set PID=%%a
-)
-
-REM 检查是否找到了 PID
-if "%PID%"=="" (
-    echo 没有找到占用端口 12636 的 Java 应用程序。
-) else (
-    echo 找到占用端口 12636 的进程，PID 为：%PID%
-    echo 正在终止该进程...
-    taskkill /PID %PID% /F
-    if %errorlevel% equ 0 (
-        echo 进程已成功终止。
-    ) else (
-        echo 终止进程时出错。
-    )
-)
-pause
-```
-
-### 密钥生成
-
-```bash
-# 生成一套 RSA 2048 密钥对，用于配置 security.sm2.privateKey/security.sm2.publicKey
-ssh-keygen -t rsa -b 2048 -C "your-email@example.com"
-```
-
-```bash
-# 生成一个对称密钥，用于配置 jwt.base64-secret-key
-openssl rand -base64 66
-```
+模块回归通过 Maven
+执行。MySQL、Redis、搜索及真实模型使用隔离服务，已有验证环境、结果和复跑入口见 [ARTE AI 部署验收](../docs/verification/ARTE%20AI%20部署验收.md)
+。专项用例和原件从各模块索引进入。

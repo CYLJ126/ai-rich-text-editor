@@ -127,7 +127,9 @@ operations, see the [detailed Docker deployment guide](deploy/DOCKER_DEPLOY.md).
 
 Source builds, existing MySQL/Elasticsearch services, user-provided HTTPS certificates, and optional Kibana are also supported. See the deployment guide for configuration and arguments.
 
-## License
+## Security and licensing
+
+See the [security policy](SECURITY.md) for vulnerability reporting and deployment credentials.
 
 Unless a file or directory says otherwise, the portions of this repository for
 which the ARTE copyright holders have the right to grant a license are available
@@ -141,7 +143,7 @@ their upstream project, and runtime dependencies remain under their respective l
 editor are adapted from the MIT-licensed
 [tiptap-block-editor](https://github.com/phyohtetarkar/tiptap-block-editor), with its original copyright and license
 notice preserved. See
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [LICENSES/](LICENSES/).
+[third-party notices](THIRD_PARTY_NOTICES.md) and the [license index](LICENSES/README.md).
 
 Before publishing a release artifact, regenerate and review a complete dependency
 and license inventory for the exact resolved versions. The checked-in notice is a

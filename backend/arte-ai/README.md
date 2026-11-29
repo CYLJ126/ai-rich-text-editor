@@ -69,6 +69,11 @@
 - [AI 工具 S2-09 集成验收与性能基线](acceptance/tools/tool-acceptance.md)
 - [AI TOOL 分阶段观测与基线（P01）](acceptance/tools/tool-performance.md)
 
+## 契约测试夹具
+
+- [身份与归属契约 v1 样本](src/test/resources/identity-contract-v1/README.md)
+- [公共契约 v1 样本](src/test/resources/public-contract-v1/README.md)
+
 ## 实施历史
 
 - [第一批公共契约迁移](docs/history/public-contracts-migration.md)

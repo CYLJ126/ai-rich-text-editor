@@ -2,11 +2,13 @@
 
 ## Project
 
-Ant Design Pro — React enterprise boilerplate on Umi Max v4, antd v6, ProComponents v3.
+ARTE frontend based on Ant Design Pro, using Umi Max v4, React, TypeScript, Ant Design v6, and Tiptap. See
+the [frontend project index](README.md) and [local development guide](README.zh-CN.md).
 
 ## Commands
 
-`npm start` (dev+mock), `npm run dev` (no mock), `npm run build` (utoopack), `npm run lint` (Biome+tsc), `npm run test` (Jest), `npx antd lint ./src` (antd-specific checks).
+`npm start` runs the development configuration. `npm run dev` disables Mock. `npm run build` builds the application.
+`npm run lint` runs Biome and TypeScript checks. `npm test` runs Vitest. `npx antd lint ./src` runs Ant Design checks.
 
 Other: `npm run openapi` (regenerate `src/services/`), `npm run simple` (**irreversible** — commit first), `npm run biome` (auto-fix), `npm run tsc` (type-check only).
 
@@ -22,11 +24,14 @@ Other: `npm run openapi` (regenerate `src/services/`), `npm run simple` (**irrev
 
 ## Architecture Essentials
 
-**Config**: `config/config.ts` (defineConfig), `config/routes.ts` (declarative routes). Route `name` → `menu.xxx` i18n key; `access` field gates visibility.
+**Config.** [config/config.ts](config/config.ts) configures Umi convention routes and route exclusions.
+The [application entry](src/app.tsx) builds navigation from the backend menu response. Backend APIs check authorization
+for business operations.
 
 **Convention files** (`src/`): `app.tsx` (runtime config + `getInitialState`), `access.ts` (permissions), `global.tsx` (side effects), `loading.tsx`, `typings.d.ts`.
 
-**Auth**: `getInitialState()` → `GET /api/currentUser`; 401 → redirect login. `access.ts`: `canAdmin = currentUser.access === 'admin'`. Mock creds: `admin`/`ant.design` or `user`/`ant.design`.
+**Auth.** `getInitialState()` reads the signed-in account through `POST /arte/auth/onlineInfo`. Authentication failures
+lead to login. [access.ts](src/access.ts) derives the frontend admin flag from returned role codes.
 
 **State**: `useModel('filename')` for global hooks (`src/models/`). `useModel('@@initialState')` for currentUser/settings. ProTable `request` prop for most data loading. `@tanstack/react-query` for complex server state.
 
@@ -42,7 +47,8 @@ Other: `npm run openapi` (regenerate `src/services/`), `npm run simple` (**irrev
 
 ## AI Skills
 
-This project ships with two built-in Claude Code Skills (`.claude/skills/`). If you already have these skills in your project, no installation is needed — just run them directly. To update to the latest skill definitions, run `npx skills add ant-design/ant-design-pro`.
+Local Claude Code environments may have `/pro-upgrade` and `/antd` under `.claude/skills/`. The repository tracks the
+frontend development commands in [package.json](package.json).
 
 ### `/pro-upgrade` — Project Upgrade
 

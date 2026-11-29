@@ -1,5 +1,7 @@
 # ARTE 文档索引
 
+项目入口见 [中文 README](../README.md)和 [English README](../README.en.md)。
+
 ## 使用 ARTE
 
 - [ARTE 简介](public/118-ARTE简介.md)、[全部特性](public/119-ARTE全部特性.md)和[如何开始](public/120-如何开始.md)
@@ -29,9 +31,7 @@
 - 后端入口与公共契约见 [后端工程](../backend/README.md)和 [arte-core](../backend/arte-core/PLATFORM_CONTRACTS.md)。
 - 模块契约、运维和验收见 [arte-ai](../backend/arte-ai/README.md)、[arte-app](../backend/arte-app/docs/README.md)
   和 [arte-article](../backend/arte-article/README.md)。
--
-前端实现与验收见 [聊天页](../frontend/src/pages/AI/Chat/README.md)、[工具管理页](../frontend/src/pages/AI/Tools/acceptance/README.md)
-和 [AI API 客户端](../frontend/src/services/arte-ai/README.md)。
+- 前端启动、页面、API 客户端和测试复跑见 [前端工程](../frontend/README.md)。
 
 ## 验收与历史
 
