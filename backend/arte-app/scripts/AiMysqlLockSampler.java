@@ -31,14 +31,13 @@ public class AiMysqlLockSampler {
         if (args.length < 1) throw new IllegalArgumentException("Output directory required");
         var folder = Path.of(args[0]);
         Files.createDirectories(folder);
-        var properties = new Properties();
-        for (var profile : List.of("backend/profile/common.properties", "backend/profile/app.properties"))
-            try (var input = Files.newBufferedReader(Path.of(profile))) {
-                properties.load(input);
-            }
+        String url = System.getenv("ARTE_PROBE_JDBC_URL");
+        if (url == null || !url.startsWith("jdbc:mysql:")) {
+            throw new IllegalArgumentException("ARTE_PROBE_JDBC_URL must be a MySQL JDBC URL");
+        }
         long deadline = System.nanoTime() + (args.length > 1 ? Long.parseLong(args[1]) : 600) * 1_000_000_000L;
-        try (var connection = DriverManager.getConnection(properties.getProperty("spring.datasource.druid.app.url"),
-                properties.getProperty("spring.datasource.druid.app.username"), properties.getProperty("spring.datasource.druid.app.password"));
+        try (var connection = DriverManager.getConnection(url, System.getenv("ARTE_PROBE_JDBC_USERNAME"),
+                System.getenv("ARTE_PROBE_JDBC_PASSWORD"));
              var writer = Files.newBufferedWriter(folder.resolve("mysql-lock-samples.jsonl"))) {
             connection.setReadOnly(true);
             boolean performanceSchema;

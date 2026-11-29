@@ -63,7 +63,8 @@ SQL／连接／排队为累计量；授权是包含这些阶段的墙钟区间�
 工具保存客户端 TTFB／总耗时／连接时间／下载字节、HTTP 状态、业务成功标记和 traceId；自动关联完整服务器指标，汇总样本数、业务成功数、trace
 匹配数、median/p95。 **HTTP 200 但业务失败不会计为成功**。临时响应内容随请求结束删除。必须使用新的输出目录，避免旧阶段标记污染组间锁等待边界。
 
-`backend/arte-app/scripts/AiMysqlLockSampler.java`：使用项目数据库配置做只读采样，以阶段标记／应答保证 SQL
+`backend/arte-app/scripts/AiMysqlLockSampler.java` 通过 `ARTE_PROBE_JDBC_URL`、`ARTE_PROBE_JDBC_USERNAME` 和 `ARTE_PROBE_JDBC_PASSWORD`
+指定采样数据库，以阶段标记和应答保证 SQL
 计数器读取发生在组开始之前、组结束之后。记录全局 `Innodb_row_lock_time`（毫秒）、`Innodb_row_lock_waits` 的差值，并尝试采样
 `information_schema.innodb_trx` 中的等待连接 ID。两组共用数据库；全局差值也包含其他实例的同期活动，不能未经连接／时间关联就归为本账号独有的等待。
 

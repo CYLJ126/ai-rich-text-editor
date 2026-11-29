@@ -41,7 +41,7 @@ class R2dbcDispatchLimitStoreTest {
         new ResourceDatabasePopulator(new ClassPathResource("arte-ai-ddl-mysql.sql")).populate(connections).block(WAIT);
         var fixture = AiR2dbcTestDatabase.connect(connections);
         database = fixture.client();
-        var settings = new AiExecutionProperties(true, false, 0, null, null, null, null);
+        var settings = new AiExecutionProperties(false, 0, null, null, null, null);
         var budgets = new R2dbcBudgetSettlementService(database, fixture.transactions(), new JacksonExecutionRecordCodec(),
                 new LocalExecutionEventNotifier());
         first = new R2dbcExecutionOutboxStore(database, fixture.transactions(), budgets, settings);

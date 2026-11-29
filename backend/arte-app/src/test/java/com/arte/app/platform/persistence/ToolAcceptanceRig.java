@@ -147,7 +147,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
                 @Override
                 public Object postProcessAfterInitialization(Object bean, String name) {
                     if (!(bean instanceof AiExecutionProperties properties)) return bean;
-                    return new AiExecutionProperties(true, false, properties.concurrency(), properties.pollInterval(),
+                    return new AiExecutionProperties(false, properties.concurrency(), properties.pollInterval(),
                             properties.outboxLease(), properties.attemptLease(), properties.reservationRetention(),
                             properties.dispatchLimits(), properties.retry(), properties.scheduling());
                 }

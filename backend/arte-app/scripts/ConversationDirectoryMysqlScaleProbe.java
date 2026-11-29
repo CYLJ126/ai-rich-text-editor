@@ -43,7 +43,7 @@ public class ConversationDirectoryMysqlScaleProbe {
             try (var file = Files.newBufferedReader(Path.of(args[0]))) {
                 config.load(file);
             }
-            String url = config.getProperty("spring.datasource.druid.app.url");
+            String url = config.getProperty("probe.jdbc.url", "");
             if (!(url.startsWith("jdbc:mysql://127.0.0.1:") || url.startsWith("jdbc:mysql://localhost:")))
                 throw new IllegalArgumentException("Dedicated loopback MySQL required");
             int samples = args.length > 2 ? Integer.parseInt(args[2]) : 30;
@@ -53,8 +53,8 @@ public class ConversationDirectoryMysqlScaleProbe {
             ddl = ddl.substring(start, ddl.indexOf(';', start));
             ddl = ddl.replace("create table arte_ai_conversation_metadata", "create temporary table " + TABLE);
             var cases = new ArrayList<String>();
-            try (var db = DriverManager.getConnection(url, config.getProperty("spring.datasource.druid.app.username"),
-                    config.getProperty("spring.datasource.druid.app.password"))) {
+            try (var db = DriverManager.getConnection(url, config.getProperty("probe.jdbc.username"),
+                    config.getProperty("probe.jdbc.password"))) {
                 try (var statement = db.createStatement()) {
                     statement.execute(ddl);
                 }

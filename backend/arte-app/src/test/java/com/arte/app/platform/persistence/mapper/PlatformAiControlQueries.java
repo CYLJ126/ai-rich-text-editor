@@ -208,12 +208,6 @@ public class PlatformAiControlQueries implements PlatformAiControlRows {
         return DataAccessUtils.singleResult(queries.sql().query(statement.toString(), args, queries.rows(PlatformAiControlRow.class)));
     }
 
-    public int rulesSafety() {
-        var args = new MapSqlParameterSource();
-        String statement = "SELECT COUNT(*) FROM arte_ai_workspace_budget_rule WHERE 1=0";
-        return DataAccessUtils.singleResult(queries.sql().query(statement, args, queries.scalar(Integer.class)));
-    }
-
     public List<PlatformAiControlRow> budgetsRead(String tenant, String workspace, String subject) {
         var args = new MapSqlParameterSource();
         args.addValue("tenant", queries.value(tenant));

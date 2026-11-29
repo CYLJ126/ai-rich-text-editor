@@ -75,7 +75,7 @@ public class ToolChatRunStoreTest {
             database = AiR2dbcTestDatabase.connect(source);
             budgets = new R2dbcBudgetSettlementService(database.client(), database.transactions(), codec, new LocalExecutionEventNotifier());
             outbox = new R2dbcExecutionOutboxStore(database.client(), database.transactions(), budgets,
-                    new AiExecutionProperties(true, false, 0, null, null, null, null));
+                    new AiExecutionProperties(false, 0, null, null, null, null));
             store = restart();
         }
 

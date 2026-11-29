@@ -18,7 +18,8 @@ python3 backend/arte-app/scripts/measure_conversation_directory.py \
   --auth-header-file /private/tmp/private-auth-header \
   --tenant-id '<测试租户>' --workspace-id '<测试空间>'
 
-# 两个Java脚本使用已安装的MySQL Connector/J；配置文件不要提交或输出密码。
+# 两个 Java 脚本使用已安装的 MySQL Connector/J 和各自的私有配置文件。
+# 私有文件使用 probe.jdbc.url、probe.jdbc.username 和 probe.jdbc.password。
 java --class-path '<mysql-connector-j.jar>' \
   backend/arte-app/scripts/ConversationDirectoryMysqlProbe.java '<只读基线配置文件>' 30
 java --class-path '<mysql-connector-j.jar>' \

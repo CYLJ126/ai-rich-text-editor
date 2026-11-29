@@ -33,7 +33,17 @@ SSE 心跳、空帧、状态提示或占位文本充当模型首字。
 
 重新启动本机环境：先执行 `docker start arte-ai-local-mysql-57370e8b`，再选择上述 `local-ai` IDEA 配置启动后端，前端使用原开发命令。
 切回云库：停止 `local-ai` 后端，启动原 `AIRichTextEditorApplication` 配置；前端仍代理 12636。保留本机数据卷与快照，以便单独核对或迁移本机新增数据。
-可提交的安全配置示例为 [ai-low-latency.example.properties](../../../../profile/ai-low-latency.example.properties)。
+
+历史压测使用以下属性覆盖本机数据源。复测时先恢复并校验隔离库，再用 `--spring.config.additional-location=file:...` 加载私有配置。密码由进程环境注入。
+
+```properties
+spring.r2dbc.url=${ARTE_AI_LOCAL_DB_URL:r2dbc:mysql://127.0.0.1:13306/arte?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true}
+spring.r2dbc.username=${ARTE_AI_LOCAL_DB_USER:arte}
+spring.r2dbc.password=${ARTE_AI_LOCAL_DB_PASSWORD}
+spring.r2dbc.pool.initial-size=5
+spring.r2dbc.pool.min-idle=5
+spring.r2dbc.pool.max-size=10
+```
 
 ## HTTP 热连接
 

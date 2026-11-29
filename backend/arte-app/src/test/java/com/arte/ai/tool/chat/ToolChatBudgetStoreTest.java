@@ -54,7 +54,7 @@ public class ToolChatBudgetStoreTest {
 
     static final class Rig implements AutoCloseable {
         final ToolChatRunStoreTest.Rig r = new ToolChatRunStoreTest.Rig();
-        final AiExecutionProperties settings = new AiExecutionProperties(true, false, 0, null, null, null, null);
+        final AiExecutionProperties settings = new AiExecutionProperties(false, 0, null, null, null, null);
         final R2dbcBudgetSettlementService first = r.budgets;
         final R2dbcBudgetSettlementService second = new R2dbcBudgetSettlementService(r.database.client(), r.database.transactions(),
                 r.codec, new com.arte.ai.application.execution.LocalExecutionEventNotifier());

@@ -54,11 +54,6 @@ public interface PlatformAiControlRows {
      */
     PlatformAiControlRow rules(String tenant, String workspace, boolean current);
 
-    /**
-     * 启动时校验安装表存在；不执行 DDL。
-     */
-    int rulesSafety();
-
     List<PlatformAiControlRow> budgetsRead(String tenant, String workspace, String subject);
 
     List<PlatformAiControlRow> budgets(String tenant, String workspace, String subject);

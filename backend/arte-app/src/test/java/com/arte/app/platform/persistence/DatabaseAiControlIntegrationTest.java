@@ -76,7 +76,7 @@ class DatabaseAiControlIntegrationTest {
         @Bean
         WorkspaceAiConfigurationController workspaceAiConfigurationController(DatabaseAiControlService service, RbacIdentityProvider identities,
                                                                                PlatformPersistenceExecutor executor, WorkspaceAiGovernanceService governance) {
-            return new WorkspaceAiConfigurationController(service, identities, executor, governance);
+            return WorkspaceAiHttpFixture.controller(service, identities, executor, governance);
         }
     }
 

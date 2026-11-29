@@ -360,10 +360,6 @@ public final class WorkspaceAiGovernanceService implements ModelSelectionSource 
         return List.copyOf(result);
     }
 
-    public void startupSafety() {
-        tx.readOnly(mapper::rulesSafety);
-    }
-
     BudgetRules rulesForConfiguration(Scope scope, boolean current, WorkspaceConfiguration configuration) {
         tx.requireActive();
         PlatformAiControlRow row = mapper.rules(scope.tenantId(), scope.workspaceId(), current);

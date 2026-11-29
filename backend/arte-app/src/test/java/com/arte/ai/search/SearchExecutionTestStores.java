@@ -22,7 +22,7 @@ record SearchExecutionTestStores(R2dbcConversationStateStore states, R2dbcExecut
     static SearchExecutionTestStores connect(AiR2dbcTestDatabase database, ExecutionRecordCodec codec) {
         var client = database.client();
         var transactions = database.transactions();
-        var properties = new AiExecutionProperties(true, false, 0, null, null, null, null);
+        var properties = new AiExecutionProperties(false, 0, null, null, null, null);
         var budgets = new R2dbcBudgetSettlementService(client, transactions, codec, new LocalExecutionEventNotifier());
         var outbox = new R2dbcExecutionOutboxStore(client, transactions, budgets, properties);
         var attempts = new R2dbcExecutionAttemptStore(client, transactions, codec, outbox, budgets, properties);

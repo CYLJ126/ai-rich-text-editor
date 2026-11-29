@@ -7735,7 +7735,7 @@ class R2dbcMySqlIT {
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions);
         var governance = workspaceAiGovernance(json, clock, identities);
-        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, governance);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -7783,7 +7783,7 @@ class R2dbcMySqlIT {
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions);
         var governance = workspaceAiGovernance(json, clock, identities);
-        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, governance);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -7856,7 +7856,7 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
         var identities = new R2dbcRbacIdentityService(db, transactions);
-        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null,
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null,
                 workspaceAiGovernance(json, clock, identities));
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
@@ -7990,7 +7990,7 @@ class R2dbcMySqlIT {
                 new AiProperties(true, "fixture-release", null), true);
         var reactiveAuthorization = new AdmissionAuthorization(admission, clock, admission, Schedulers.immediate(), null);
         var configurationReader = new com.arte.ai.infrastructure.control.ControlConfigurationReader(admission, Schedulers.immediate());
-        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, governance);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
         var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
@@ -8481,14 +8481,12 @@ class R2dbcMySqlIT {
     @Test
     void aiControlStartupReadsR2dbcHeadAndRejectsInvalidRevision() {
         var json = new PlatformJson();
-        var legacy = org.mockito.Mockito.mock(DatabaseAiControlService.class);
-        var beans = new StaticListableBeanFactory(Map.of("databaseClient", db, "legacyControl", legacy));
-        var startup = new com.arte.app.platform.ai.DatabaseAiControlStartupSafety(beans.getBeanProvider(DatabaseAiControlService.class),
-                beans.getBeanProvider(DatabaseClient.class), json, new AiProperties(true, "fixture-release", null), new MockEnvironment());
+        var startup = new com.arte.app.platform.ai.DatabaseAiControlStartupSafety(
+                db, json, new AiProperties(true, "fixture-release", null), new MockEnvironment());
         var auth = authentication(actorCreatedAt, "user:list");
         var identities = new R2dbcRbacIdentityService(db, transactions);
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
-        Mono<Void> check = ReflectionTestUtils.invokeMethod(startup, "verifyDatabase", db);
+        Mono<Void> check = ReflectionTestUtils.invokeMethod(startup, "verifyDatabase");
         assertNotNull(check);
         var head = db.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one();
         var invalid = json.write(Map.of("capabilities", List.of(), "bindings", List.of(), "connections", List.of(), "rates", List.of(),
@@ -8512,7 +8510,6 @@ class R2dbcMySqlIT {
                                         .bind("version", version).mapValue(String.class).one().doOnNext(payload -> assertEquals(invalid, payload))))
                         .then(Mono.error(new IllegalStateException("AI control startup fixture rollback")))).block(FIXTURE_DEADLINE));
         assertEquals("AI control startup fixture rollback", rollback.getMessage());
-        org.mockito.Mockito.verifyNoInteractions(legacy);
     }
 
     @Test
@@ -8578,7 +8575,7 @@ class R2dbcMySqlIT {
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, "fixture-release", null),
                 new StaticListableBeanFactory(Map.of("gateway", gateway)).getBeanProvider(ModelGateway.class));
-        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(service, null);
         var auth = authentication(actorCreatedAt, "user:list");
         var exchange = org.springframework.mock.web.server.MockServerWebExchange.from(
                 org.springframework.mock.http.server.reactive.MockServerHttpRequest.post("/verify"));
@@ -8714,7 +8711,7 @@ class R2dbcMySqlIT {
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, "fixture-release", null),
                 new StaticListableBeanFactory().getBeanProvider(ModelGateway.class));
-        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
+        var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(service, null);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -8780,7 +8777,7 @@ class R2dbcMySqlIT {
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, "fixture-release", null),
                 new StaticListableBeanFactory().getBeanProvider(ModelGateway.class));
-        var controller = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, service, null);
+        var controller = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(service, null);
         var auth = authentication(actorCreatedAt, "user:list");
         var locale = java.util.Locale.CHINA;
         var request = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController.CapabilitiesRequest();
@@ -11500,7 +11497,7 @@ class R2dbcMySqlIT {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var policy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
-        var props = new AiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var props = new AiExecutionProperties(false, policy.slots().total(), null, null, null, null, null, null, policy);
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, props);
         var attempts = new R2dbcExecutionAttemptStore(db, transactions, codec, outbox, budgets, props);
         var results = new R2dbcExecutionResultStore(db, transactions, codec, budgets);
@@ -11706,7 +11703,7 @@ class R2dbcMySqlIT {
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var policy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
-        var properties = new AiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var properties = new AiExecutionProperties(false, policy.slots().total(), null, null, null, null, null, null, policy);
         var dispatch = new LocalDispatchNotifier();
         var subscriptions = new AtomicInteger();
         var observer = dispatch.commits().subscribe(ignored -> subscriptions.incrementAndGet());
@@ -15188,7 +15185,7 @@ class R2dbcMySqlIT {
     }
 
     private static AiExecutionProperties aiExecutionProperties() {
-        return new AiExecutionProperties(true, false, 0, null, null, null, null);
+        return new AiExecutionProperties(false, 0, null, null, null, null);
     }
 
     private static R2dbcExecutionOutboxStore aiOutbox(AiExecutionProperties properties) {
@@ -15503,7 +15500,7 @@ class R2dbcMySqlIT {
         };
         var policy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "b".repeat(64));
-        var properties = new AiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var properties = new AiExecutionProperties(false, policy.slots().total(), null, null, null, null, null, null, policy);
         var registry = new ToolOutcomeQueryRegistry(List.of(adapter));
         var outbox = new R2dbcExecutionOutboxStore(db, transactions, budgets, properties);
         var registration = new R2dbcToolOutcomeRegistration(db, new R2dbcToolDispatchPreparation(db, transactions, codec, outbox, budgets, properties), registry);
@@ -15667,7 +15664,7 @@ class R2dbcMySqlIT {
     void aiExpiredQueueFencesKnownAttemptsAndReleasesCapacityAndConversationAtomically() {
         var policy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, "a".repeat(64));
-        var properties = new AiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var properties = new AiExecutionProperties(false, policy.slots().total(), null, null, null, null, null, null, policy);
         var owner = new ExecutionOwner(RUN + "-expire-tenant", RUN + "-expire-space", RUN + "-expire-actor");
         var outbox = aiOutbox(properties);
         var codec = new JacksonExecutionRecordCodec();
@@ -15790,7 +15787,7 @@ class R2dbcMySqlIT {
         String manifest = "a".repeat(64);
         var policy = new AiSchedulingProperties(true, new AiSchedulingProperties.Slots(2, 1, 1, 1),
                 2, 1, 1, 1, 1, 1, 20, 0, 0, 0, 0, 0, 0, null, null, null, manifest);
-        var properties = new AiExecutionProperties(true, false, policy.slots().total(), null, null, null, null, null, null, policy);
+        var properties = new AiExecutionProperties(false, policy.slots().total(), null, null, null, null, null, null, policy);
         var otherWorker = aiOutbox(properties);
         var nativeStore = aiOutbox(properties);
         var kind = OutboxMessage.WorkClass.GENERATION;

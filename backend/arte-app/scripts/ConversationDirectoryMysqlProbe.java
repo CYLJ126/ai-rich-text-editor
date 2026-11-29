@@ -12,8 +12,8 @@ import java.util.*;
 public class ConversationDirectoryMysqlProbe {
 
     private static String setting(Properties file, String suffix) {
-        return System.getenv().getOrDefault("SPRING_DATASOURCE_DRUID_APP_" + suffix.toUpperCase(Locale.ROOT),
-                file.getProperty("spring.datasource.druid.app." + suffix, ""));
+        return System.getenv().getOrDefault("ARTE_PROBE_JDBC_" + suffix.toUpperCase(Locale.ROOT),
+                file.getProperty("probe.jdbc." + suffix, ""));
     }
 
     private static String json(String value) {
@@ -41,8 +41,10 @@ public class ConversationDirectoryMysqlProbe {
     public static void main(String[] args) {
         try {
             var file = new Properties();
-            try (var reader = Files.newBufferedReader(Path.of(args.length > 0 ? args[0] : "profile/app.properties"))) {
-                file.load(reader);
+            if (args.length > 0) {
+                try (var reader = Files.newBufferedReader(Path.of(args[0]))) {
+                    file.load(reader);
+                }
             }
             int count = args.length > 1 ? Integer.parseInt(args[1]) : 30;
             if (count < 5 || count > 100) throw new IllegalArgumentException("sample count must be 5..100");

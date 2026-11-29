@@ -251,7 +251,7 @@ class WorkspaceAiGovernanceIntegrationTest {
     @Test
     void platformCapabilitiesFollowCurrentRbacWithoutScopeOrCatalogResponse() {
         f.context().run(c -> {
-            var controller = new WorkspaceAiConfigurationController(c.getBean(DatabaseAiControlService.class),
+            var controller = WorkspaceAiHttpFixture.controller(c.getBean(DatabaseAiControlService.class),
                     c.getBean(RbacIdentityProvider.class), c.getBean(PlatformPersistenceExecutor.class), governance(c));
             try (var http = new ManagementHttpHarness(controller)) {
                 String route = "/workspace/ai/getConfigurationCapabilities";
@@ -278,7 +278,7 @@ class WorkspaceAiGovernanceIntegrationTest {
         f.context().run(c -> {
             f.prepare(c);
             ModelResourceVersion version = publishOnly(c, "publish", 0, 1);
-            WorkspaceAiConfigurationController controller = new WorkspaceAiConfigurationController(c.getBean(DatabaseAiControlService.class), c.getBean(RbacIdentityProvider.class),
+            WorkspaceAiConfigurationController controller = WorkspaceAiHttpFixture.controller(c.getBean(DatabaseAiControlService.class), c.getBean(RbacIdentityProvider.class),
                     c.getBean(PlatformPersistenceExecutor.class), governance(c));
             try (ManagementHttpHarness http = new ManagementHttpHarness(controller)) {
                 org.springframework.security.core.Authentication login = ManagementHttpHarness.login(f.f.f.f.jdbc, 1, "alice");

@@ -797,10 +797,6 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
     /**
      * 只读空间配置；首次准备由独立的幂等治理命令显式执行。
      */
-    void workspaceSafety() {
-        legacyWorkspaceAi().startupSafety();
-    }
-
     public WorkspaceView get(TrustedActor actor, Scope scope) {
         return legacyWorkspaceAi().get(actor, scope);
     }
@@ -1040,10 +1036,6 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
 
     List<URI> modelOrigins(boolean lock) {
         return egressPolicy(lock).origins().stream().map(URI::create).map(HttpEgressPolicy::normalizeOrigin).toList();
-    }
-
-    void egressSafety() {
-        modelOrigins(false);
     }
 
     private void requireConnectionOrigin(URI endpoint) {

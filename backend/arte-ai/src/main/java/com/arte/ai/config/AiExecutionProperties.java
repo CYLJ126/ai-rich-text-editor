@@ -15,25 +15,19 @@ import java.time.Duration;
  * @since 2026/10/6 16:14 ✾
  */
 @ConfigurationProperties(prefix = "arte.ai-execution", ignoreUnknownFields = false)
-public record AiExecutionProperties(boolean enabled, boolean workerEnabled, int concurrency,
+public record AiExecutionProperties(boolean workerEnabled, int concurrency,
                                        Duration pollInterval, Duration outboxLease, Duration attemptLease,
                                        Duration reservationRetention, DispatchLimits dispatchLimits, Retry retry,
                                        AiSchedulingProperties scheduling) {
-    public AiExecutionProperties(boolean enabled, boolean workerEnabled, int concurrency,
+    public AiExecutionProperties(boolean workerEnabled, int concurrency,
                                     Duration pollInterval, Duration outboxLease, Duration attemptLease,
                                     Duration reservationRetention) {
-        this(enabled, workerEnabled, concurrency, pollInterval, outboxLease, attemptLease, reservationRetention, null, null);
-    }
-
-    public AiExecutionProperties(boolean enabled, boolean workerEnabled, int concurrency,
-                                    Duration pollInterval, Duration outboxLease, Duration attemptLease, Duration reservationRetention,
-                                    DispatchLimits dispatchLimits, Retry retry) {
-        this(enabled, workerEnabled, concurrency, pollInterval, outboxLease, attemptLease, reservationRetention, dispatchLimits, retry, null);
+        this(workerEnabled, concurrency, pollInterval, outboxLease, attemptLease, reservationRetention, null, null, null);
     }
 
     @ConstructorBinding
     public AiExecutionProperties(DispatchLimits dispatchLimits, AiSchedulingProperties scheduling) {
-        this(true, true, classified(scheduling).slots().total(), null, null, null, null,
+        this(true, classified(scheduling).slots().total(), null, null, null, null,
                 dispatchLimits, null, classified(scheduling));
     }
 
@@ -59,7 +53,6 @@ public record AiExecutionProperties(boolean enabled, boolean workerEnabled, int 
         reservationRetention = reservationRetention == null ? Duration.ofDays(1) : reservationRetention;
         ContractChecks.require(reservationRetention.compareTo(Duration.ofSeconds(1)) >= 0
                 && reservationRetention.compareTo(Duration.ofDays(30)) <= 0, "Invalid budget retention");
-        ContractChecks.require(!workerEnabled || enabled, "Worker requires execution to be enabled");
     }
 
     /**

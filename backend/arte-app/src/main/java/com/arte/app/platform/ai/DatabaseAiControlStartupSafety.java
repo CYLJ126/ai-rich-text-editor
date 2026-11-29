@@ -2,7 +2,6 @@ package com.arte.app.platform.ai;
 
 import com.arte.ai.config.AiProperties;
 import com.arte.app.platform.persistence.PlatformJson;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.env.Environment;
@@ -23,16 +22,14 @@ import java.time.Duration;
 @ConditionalOnProperty(prefix = "arte.ai", name = "enabled", havingValue = "true")
 public final class DatabaseAiControlStartupSafety implements SmartInitializingSingleton {
 
-    private final ObjectProvider<DatabaseAiControlService> legacy;
-    private final ObjectProvider<DatabaseClient> databases;
+    private final DatabaseClient database;
     private final PlatformJson json;
     private final AiProperties properties;
     private final Environment environment;
 
-    public DatabaseAiControlStartupSafety(ObjectProvider<DatabaseAiControlService> legacy, ObjectProvider<DatabaseClient> databases,
+    public DatabaseAiControlStartupSafety(DatabaseClient database,
                                           PlatformJson json, AiProperties properties, Environment environment) {
-        this.legacy = legacy;
-        this.databases = databases;
+        this.database = database;
         this.json = json;
         this.properties = properties;
         this.environment = environment;
@@ -43,18 +40,10 @@ public final class DatabaseAiControlStartupSafety implements SmartInitializingSi
         if (environment.acceptsProfiles(Profiles.of("ai-fixed"))) {
             throw new IllegalStateException("DATABASE mode must not load the ai-fixed file definitions profile");
         }
-        var database = databases.getIfAvailable();
-        if (database != null) {
-            verifyDatabase(database).block(Duration.ofSeconds(30));
-            return;
-        }
-        var source = legacy.getObject();
-        source.definitions();
-        source.workspaceSafety();
-        source.egressSafety();
+        verifyDatabase().block(Duration.ofSeconds(30));
     }
 
-    Mono<Void> verifyDatabase(DatabaseClient database) {
+    Mono<Void> verifyDatabase() {
         return database.sql("SELECT version FROM arte_ai_control_head WHERE id = 1").mapValue(Long.class).one()
                 .flatMap(version -> version == 0 ? Mono.just(AiControlData.Catalog.empty())
                         : database.sql("SELECT payload FROM arte_ai_control_revision WHERE version = :version")
