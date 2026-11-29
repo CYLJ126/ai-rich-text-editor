@@ -13,11 +13,7 @@ spring.r2dbc.password=
 elasticsearch.uris=your-elasticsearch-uris-here
 elasticsearch.username=your-elasticsearch-username-here
 elasticsearch.password=your-elasticsearch-password-here
-elasticsearch.connect-timeout=10s
-elasticsearch.socket-timeout=60s
-elasticsearch.connection-request-timeout=10s
-elasticsearch.pool.max-conn-total=40
-elasticsearch.pool.max-conn-per-route=20
+# Elasticsearch 连接池与超时见 common.properties。
 # ======================== 安全配置 ========================
 security.sm2.privateKey=your-sm2-private-key-here
 security.sm2.publicKey=your-sm2-public-key-here
@@ -52,13 +48,7 @@ logging.level.com.arte.app.diagnostics.AiHttpObservationFilter=INFO
 
 # 工作空间的日常读写可独立运行。需要 Redis Streams 或 Outbox 消费时开启事件投递。
 arte.platform.outbox.enabled=true
-# 事务、目录游标与 Outbox 投递参数的默认值见 common.properties。
-
-# 租户和工作空间目录共用扫描预算。需要覆盖 common.properties 的默认值时取消注释。
-# arte.platform.workspace.directory.batch-size=100
-# arte.platform.workspace.directory.max-candidates=200
-# arte.platform.workspace.directory.max-batches=4
-# arte.platform.workspace.directory.max-work-time=1s
+# 事务、Outbox 投递、目录游标与扫描预算见 common.properties。
 # 工作空间随应用装配，公共标签表由新库初始化清单创建。
 # 启用文章写作、组织、治理、协作和基础 SQL 检索。
 # 文章写作和 AI 总开关均开启时，开放文章 AI 和聊天提案。
