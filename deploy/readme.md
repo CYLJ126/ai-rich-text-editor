@@ -3,8 +3,8 @@
 全新数据库先执行基础和 RBAC 初始化，再由 `mysql/sql/arte-current-schema.sql` 按依赖顺序加载平台、AI 和 article
 Schema。发布包同时包含该清单引用的 `backend/arte-*/scripts` SQL，解压时保留与 deploy 相邻的目录结构。SQL 出错会停止初始化。
 
-本地嵌入默认关闭，启用 `ARTE_AI_LOCAL_EMBEDDING_ENABLED` 后通过 AI 使用打包的 BGE
-Small。聊天模型通过当前模型管理流程配置连接、发布、空间启用和本人预算。验收范围和实测结果见 [ARTE AI 部署验收](../docs/verification/ARTE%20AI%20部署验收.md)。
+Compose 默认使用镜像自带的 BGE Small，开启 AI 时装配本地 Embedding。
+聊天模型通过当前模型管理流程配置连接、发布、空间启用和本人预算。验收范围和实测结果见 [ARTE AI 部署验收](../docs/verification/ARTE%20AI%20部署验收.md)。
 
 这套部署采用成熟开源项目常见的“CI 构建镜像，Compose 只负责运行”模式：
 
@@ -16,7 +16,7 @@ Small。聊天模型通过当前模型管理流程配置连接、发布、空间
 ## 一键启动
 
 首次启动前，在 `deploy` 目录将 `.env.example` 复制为 `.env`。默认开启 AI，请在 `.env` 中填写
-`ARTE_MODEL_CREDENTIAL_KEY`，使用 `openssl rand -base64 16` 生成 16 字节 SM4 密钥的 Base64 字符串。将密钥保存在部署密钥库中，后端重启或容器重建时继续使用同一个值。仅部署基础功能时，可设置 `ARTE_AI_ENABLED=false`。
+`ARTE_MODEL_CREDENTIAL_KEY`。全新库可用 `openssl rand -base64 16` 生成密钥，已有库需使用其原密钥。后端入口会校验它能否解码为 16 字节 SM4 密钥。需要 Worker 领取工具任务时，在同一个 `.env` 填写已审核的 `ARTE_AI_EXECUTION_SCHEDULING_TOOL_MANIFEST`。仅部署基础功能时，可设置 `ARTE_AI_ENABLED=false`。
 
 准备好 `.env` 后，在 `deploy` 目录运行以下命令。
 
@@ -32,6 +32,9 @@ Small。聊天模型通过当前模型管理流程配置连接、发布、空间
 
 .env.example 中的数据库等服务密码是本机验证默认值，部署到公网前必须修改 MySQL、Elasticsearch 及可选 Kibana 的密码。SM2 和 JWT 密钥无需手工编写，首次启动自动生成并持久化。
 
+标准版和外部依赖版默认开启 AI、文章工作台、白板、MCP、Elasticsearch 投影、语义检索、AI 自动化及 Agent。
+附件默认使用 `local`，首页为 `/Article`。各开关的依赖和覆盖方式见 [配置参考](#compose-env-reference)。
+
 ## 初始化与首次登录
 
 全新数据库会导入管理员 `admin`，初始密码为 `Aa111111`，以及启用状态的角色和菜单。首次登录后请立即修改密码。通过后台管理创建新用户前，在部署环境设置
@@ -39,6 +42,7 @@ Small。聊天模型通过当前模型管理流程配置连接、发布、空间
 
 全新初始化按当前平台、AI 与 article Schema 建表，模型和文章内容通过现行应用入口创建。初始化仅在空 MySQL
 数据卷执行，脚本出错立即停止。已有数据库由使用者按自己的数据处置方案准备，应用启动不会删除数据或自动导入历史内容。
+内置 MySQL 从 `MYSQL_DATABASE` 和 `MYSQL_USER` 创建数据库和应用账号，后端默认使用同一组值连接。
 
 首次配置模型时，通过角色管理为负责人员分配模型目录操作 `aiConfiguration:manage` 和模型出口策略操作 `aiSecurity:manageEgress`。
 
@@ -88,7 +92,15 @@ HTTPS 使用 TLS 1.2/1.3，网页、接口和 WebSocket 共用同一个 Nginx �
 
 ## 使用现有 MySQL 和 Elasticsearch
 
-外部依赖模式启动后端、前端、Redis 和 Draw.io。请先在外部 MySQL 执行当前初始化清单，并准备可访问的 Elasticsearch。后端默认从源码仓库的 `backend/profile/app.properties` 读取 `spring.r2dbc.*` 和 `elasticsearch.*`，其余容器配置由 Compose 管理。
+外部依赖模式启动后端、前端、Redis 和 Draw.io。先用 MySQL 客户端向已创建的空数据库导入基础、RBAC 和各模块表。在
+`deploy` 目录运行下方命令。`arte` 为目标库名，连接参数由 MySQL 客户端读取。
+
+    sh ./mysql/init-external.sh arte --host=db.example.com --user=deploy_admin --password --ssl-mode=REQUIRED
+
+执行命令的环境需有 `sh` 和 `mysql`，Windows 可使用 WSL。用于导入的账号需有目标库的建表等权限。准备可访问的
+Elasticsearch 后再启动应用。默认开启的文章投影和检索需要外部 Elasticsearch 安装与自身版本匹配的 `analysis-ik`。
+后端默认从源码仓库的 `backend/profile/app.properties` 读取 `spring.r2dbc.*`
+和 `elasticsearch.*`，其余容器配置由 Compose 管理。
 
     .\compose-up.ps1 -External
     ./compose-up.sh --external
@@ -111,6 +123,100 @@ Kibana 默认只监听 127.0.0.1:5601。Compose 会自动设置 kibana_system �
 本地源码构建并同时启动 Kibana：
 
     .\compose-up.ps1 -BuildLocal -Observability
+
+<a id="compose-env-reference"></a>
+
+## `.env` 配置参考
+
+下表覆盖 [`.env.example`](.env.example) 中的 51 项。默认值是从示例复制后的值，标为“留空”时仍按各行的条件生效。
+标为“注释”的两项按用途启用。密码和 Kibana 密钥的示例值用于本地验证，正式部署应为每套环境设置独立值。
+修改 `.env` 后重新运行对应模式的启动脚本，让 Compose 应用新配置。
+
+### 镜像、端口与运行资源
+
+| 配置 | 默认值 | 用途与生效条件 |
+| --- | --- | --- |
+| `ARTE_REGISTRY` | `ghcr.io/cylj126` | 发布镜像的 registry 和命名空间。使用发布镜像时生效。 |
+| `ARTE_IMAGE_NAME` | `ai-rich-text-editor` | 发布镜像的名称前缀。Compose 为后端、前端和 Elasticsearch 自动追加服务后缀。 |
+| `ARTE_VERSION` | `latest` | ARTE 发布镜像标签。固定部署版本时，填入三种镜像对应的已发布标签。 |
+| `ARTE_BIND_ADDRESS` | `0.0.0.0` | 前端映射到宿主机时的监听地址，适用于 HTTP 和可选 HTTPS。仅供本机访问时用 `127.0.0.1`。 |
+| `ARTE_PORT` | `8000` | 宿主机 HTTP 端口，映射到前端容器的 `8080`。 |
+| `ARTE_HTTPS_PORT` | `8443` | 宿主机 HTTPS 端口。加载 HTTPS 覆盖文件时映射到前端容器的 `8443`。 |
+| `ARTE_TLS_CERT_FILE` | `./certs/fullchain.pem` | PEM 完整证书链的宿主机路径。仅 HTTPS 模式使用，相对路径以 `deploy` 为基准。 |
+| `ARTE_TLS_KEY_FILE` | `./certs/privkey.pem` | 与证书匹配的未加密 PEM 私钥路径。仅 HTTPS 模式使用，相对路径以 `deploy` 为基准。 |
+| `TZ` | `Asia/Shanghai` | 后端、前端等接收此变量的容器使用的时区。数据库会话时区由 MySQL 和 R2DBC 连接参数控制。 |
+| `JAVA_OPTS` | `-Xms512m -Xmx2g` | 两种 Compose 模式的后端 JVM 参数，可在内存参数后追加 JVM 系统属性。 |
+| `ES_JAVA_OPTS` | `-Xms1g -Xmx1g` | 内置 Elasticsearch 的 JVM 参数。连接外部 Elasticsearch 时在其自身部署中调节。 |
+
+### 数据库与平台
+
+| 配置 | 默认值 | 用途与生效条件 |
+| --- | --- | --- |
+| `ARTE_BACKEND_CONFIG_FILE` | 注释 | 外部依赖模式使用的宿主机配置文件。省略时使用源码中的 `../backend/profile/app.properties`。Release 部署包需提供自己的文件，入口从中读取 `spring.r2dbc.*` 和 `elasticsearch.*`。 |
+| `MYSQL_DATABASE` | `arte` | 内置 MySQL 在空数据卷首启时创建的数据库，也是后端默认 R2DBC URL 的库名。 |
+| `MYSQL_ROOT_PASSWORD` | `arte_root_2026` | 内置 MySQL 的 root 密码。在空数据卷首启时设置，后续健康检查使用此值。 |
+| `MYSQL_USER` | `arte` | 内置 MySQL 在空数据卷首启时创建的应用账号，标准版后端也以此账号连接。 |
+| `MYSQL_PASSWORD` | `arte_mysql_2026` | 内置 MySQL 的应用账号密码。在空数据卷首启时设置，标准版后端也用它认证。已有库修改密码时，两边需同步。 |
+| `ARTE_DB_R2DBC_MAX_SIZE` | `12` | 每个后端实例的 R2DBC 连接池上限，API 与后台 Worker 共用。两种模式均传入，外部文件可用 `spring.r2dbc.pool.max-size` 直接覆盖。 |
+| `ARTE_DB_R2DBC_URL` | 注释 | 标准版后端的 R2DBC URL。省略时连接 `mysql:3306` 的 `MYSQL_DATABASE`，启用 TLS 并使用 `Asia/Shanghai` 会话时区。外部依赖版使用外置文件的 `spring.r2dbc.url`。 |
+| `ARTE_PLATFORM_OUTBOX_ENABLED` | `true` | 平台 Outbox 投递开关。两种模式均生效，按平台事件消费者的需要设置。 |
+
+### Elasticsearch 与 Kibana
+
+| 配置 | 默认值 | 用途与生效条件 |
+| --- | --- | --- |
+| `ELASTIC_PASSWORD` | `arte_elastic_2026` | 内置 Elasticsearch 的 `elastic` 用户密码。标准版后端和 Kibana 初始化服务用它访问 Elasticsearch，外部版的连接凭据来自外置文件。 |
+| `KIBANA_PASSWORD` | `arte_kibana_2026` | `kibana_system` 服务账号的密码。仅标准版启用 `observability` profile 时用于初始化并连接 Elasticsearch。 |
+| `KB_ENC_KEY` | `arte-encrypted-saved-objects-key-2026` | Kibana 保存对象的加密密钥。启用 `observability` 时生效，同一部署应持续使用同一个值。 |
+| `KB_REPORTING_KEY` | `arte-reporting-encryption-key-2026` | Kibana 报表任务的加密密钥。启用 `observability` 时生效，同一部署应持续使用同一个值。 |
+| `KB_SEC_KEY` | `arte-security-encryption-key-2026` | Kibana 安全会话的加密密钥。启用 `observability` 时生效，同一部署应持续使用同一个值。 |
+| `KIBANA_BIND_ADDRESS` | `127.0.0.1` | Kibana 在宿主机的监听地址。仅启用 `observability` 时使用。 |
+| `KIBANA_PORT` | `5601` | Kibana 的宿主机端口，映射到容器的 `5601`。仅启用 `observability` 时使用。 |
+
+### 文章与 AI 功能
+
+| 配置 | 默认值 | 用途与生效条件 |
+| --- | --- | --- |
+| `ARTE_AI_ENABLED` | `true` | AI 总开关。开启时后端入口要求提供 `ARTE_MODEL_CREDENTIAL_KEY`。基础文章写作由独立开关控制。 |
+| `ARTE_ARTICLE_WRITING_ENABLED` | `true` | 启用文章工作台及基础 SQL 检索。文章 AI 还需要 `ARTE_AI_ENABLED=true`。 |
+| `ARTE_ARTICLE_CANVAS_ENABLED` | `true` | 启用文章白板和手绘，需要文章写作开启。白板 AI 还需要 AI 开启。 |
+| `ARTE_ARTICLE_MCP_ENABLED` | `true` | 启用 `/arte/mcp` 上的文章 MCP 服务和工具。文章写作与 AI 均需开启。 |
+| `ARTE_ARTICLE_SEARCH_ELASTICSEARCH_ENABLED` | `true` | 启用文章 Elasticsearch 索引投影和相关检索，需要文章写作开启且 Elasticsearch 可访问。 |
+| `ARTE_ARTICLE_SEARCH_SEMANTIC_ENABLED` | `true` | 启用文章语义检索，需要文章写作、Elasticsearch 投影、AI 和可用的本地 Embedding provider。 |
+| `ARTE_AI_AUTOMATION_ENABLED` | `true` | 启用 AI 工作流运行时，需要 AI 开启。文章工作台中的工作流入口还需要文章写作开启。 |
+| `ARTE_AI_AUTOMATION_AGENT_ENABLED` | `true` | 启用证据审阅 Agent，需要 AI 和 AI 自动化均开启。 |
+
+### AI 事件、Embedding 与 Worker
+
+| 配置 | 默认值 | 用途与生效条件 |
+| --- | --- | --- |
+| `ARTE_AI_EVENTS_TRANSPORT` | `local` | AI 事件通知方式。`local` 在当前进程内发布，`redis` 复用应用的 Redis 客户端跨实例传输。AI 开启时生效。 |
+| `ARTE_AI_LOCAL_EMBEDDING_PROVIDER` | `bge-small` | AI 开启时使用镜像自带的 BGE Small。可显式设为空以关闭，或选 `bge-large` 使用挂载的模型和分词器。 |
+| `ARTE_AI_LOCAL_EMBEDDING_MODEL_URI` | 留空 | `bge-large` 的模型权重 URI。使用容器可读的本地文件，例如挂载后的 `file:/app/models/model.onnx`。 |
+| `ARTE_AI_LOCAL_EMBEDDING_TOKENIZER_URI` | 留空 | `bge-large` 的分词器 URI。使用容器可读的本地文件，例如挂载后的 `file:/app/models/tokenizer.json`。 |
+| `ARTE_AI_LOCAL_EMBEDDING_GPU_DEVICE_ID` | `-1` | `bge-large` 的计算设备。`-1` 使用 CPU，支持 GPU 的运行环境可填设备编号，例如 `0`。 |
+| `ARTE_AI_EXECUTION_SCHEDULING_TOOL_MANIFEST` | 留空 | 已审核的工具发现清单 SHA-256 摘要。AI Worker 领取工具任务时需要此值与当前节点的发现摘要一致。 |
+
+### 登录与模型凭据
+
+| 配置 | 默认值 | 用途与生效条件 |
+| --- | --- | --- |
+| `ARTE_MODEL_CREDENTIAL_KEY` | 留空 | 数据库中模型供应商凭据的加密密钥。开启 AI 时必填，值为 Base64 编码的 16 字节 SM4 密钥。已有库须使用保存凭据时的原密钥。 |
+| `JWT_BASE64_SECRET_KEY` | 留空 | JWT 签名密钥。留空时后端首次启动生成 64 字节随机值并保存在 `backend-secrets`。显式提供时须是至少 64 字节的 Base64 编码值。 |
+| `JWT_DEFAULT_PASSWORD` | 留空 | 后台创建新用户时采用的初始密码。只在使用该管理操作前填写。 |
+| `SECURITY_SM2_PRIVATE_KEY` | 留空 | 登录用 SM2 私钥。留空时后端首次启动生成密钥对并持久化。显式指定十六进制私钥时可从它推导公钥。 |
+| `SECURITY_SM2_PUBLIC_KEY` | 留空 | 登录用 SM2 公钥。通常留空并由私钥推导。显式填写时必须与实际使用的私钥配对。 |
+
+### Nginx 与资讯出站代理
+
+| 配置 | 默认值 | 用途与生效条件 |
+| --- | --- | --- |
+| `NGINX_SERVER_NAME` | `_` | 前端 Nginx 的 `server_name`。按访问域名调整，适用于 HTTP 和可选 HTTPS。 |
+| `NGINX_CLIENT_MAX_BODY_SIZE` | `50m` | Nginx 的通用请求体大小上限。附件 `completeUpload` 路由单独固定为 `512m`，上传还受外层代理和应用限制。 |
+| `NGINX_ROOT_REDIRECT` | `/Article` | 访问前端根路径 `/` 时返回的重定向目标。 |
+| `NGINX_SPA_FALLBACK` | `/Welcome/index.html` | 前端路由找不到对应静态文件时加载的镜像内 HTML 路径。 |
+| `HTTP_PROXY_HOST` | 留空 | 后端资讯抓取使用的 HTTP 代理主机。需要代理的资讯站点应填写容器可访问的主机并配套设置端口。 |
+| `HTTP_PROXY_PORT` | `0` | 后端资讯抓取使用的 HTTP 代理端口。配置代理时设为 `1` 至 `65535`。 |
 
 ## 更新和运维
 

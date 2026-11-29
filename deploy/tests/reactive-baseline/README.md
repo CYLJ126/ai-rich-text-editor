@@ -12,7 +12,7 @@
 | Elasticsearch | ES 9.4.9 官方镜像与同版本 IK 通过固定摘要构建。插件列表显示 analysis-ik 9.4.9，ik_smart 产生“响应、式、文章、检索”，article-metadata-v2 和 article-chunks-v3 的现有 mapping 均创建成功 |
 | 功能验证环境 | Docker Desktop 29.9.2，Docker VM 8 CPU、8,319,770,624 字节内存。ES 验证节点堆 512 MiB，处理器设置为 2 |
 
-空库入口沿用 [部署 Compose](../../docker-compose.yml) 的挂载顺序及 [模块 SQL 清单](../../mysql/sql/arte-current-schema.sql)。初始化只创建 arte，MySQL 客户端 SOURCE 命令逐条占一行。当前清单中名称含 migration 的成员均可从空库顺序执行。以全新 Compose 项目和卷复验，已初始化的数据卷再次启动时由 Docker MySQL 入口检测并跳过初始化。
+空库入口沿用 [部署 Compose](../../docker-compose.yml) 的挂载顺序及 [模块 SQL 清单](../../mysql/sql/arte-current-schema.sql)。测试初始化默认使用 arte，MySQL 客户端 SOURCE 命令逐条占一行。当前清单中名称含 migration 的成员均可从空库顺序执行。以全新 Compose 项目和卷复验，已初始化的数据卷再次启动时由 Docker MySQL 入口检测并跳过初始化。
 
 [表清单](mysql-tables.tsv) 记录每张表的引擎、主键与唯一键、SQL 外键、定义文件和源码引用。DDL 为列类型、精度、可空性、默认值和约束的依据。主键生成方式、定点金额、JSON、逻辑删除和业务归属沿用原定义。各链改造时以 DDL 和实际 Mapper/ResultSet 对照逐列冻结时间、枚举及空值映射。
 

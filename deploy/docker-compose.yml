@@ -16,7 +16,6 @@ services:
       - --default-time-zone=+08:00
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./mysql/init/00-create-databases.sql:/docker-entrypoint-initdb.d/00-create-databases.sql:ro
       - ./mysql/sql/arte-base-ddl-mysql.sql:/docker-entrypoint-initdb.d/10-arte-base-ddl-mysql.sql:ro
       - ./mysql/sql/arte-home-ddl-mysql.sql:/docker-entrypoint-initdb.d/20-arte-home-ddl-mysql.sql:ro
       - ./mysql/sql/arte-home-dml-mysql.sql:/docker-entrypoint-initdb.d/30-arte-home-dml-mysql.sql:ro
@@ -93,8 +92,8 @@ services:
       SPRING_WEBFLUX_BASE_PATH: /arte
       SPRING_APPLICATION_NAME: AIRichTextEditor
       LOGGING_CONFIG: classpath:log4j2.xml
-      ARTE_DB_R2DBC_URL: ${ARTE_DB_R2DBC_URL:-r2dbc:mysql://mysql:3306/arte?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true}
-      ARTE_PLATFORM_OUTBOX_ENABLED: "true"
+      ARTE_DB_R2DBC_URL: ${ARTE_DB_R2DBC_URL:-r2dbc:mysql://mysql:3306/${MYSQL_DATABASE:-arte}?sslMode=REQUIRED&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true}
+      ARTE_PLATFORM_OUTBOX_ENABLED: ${ARTE_PLATFORM_OUTBOX_ENABLED:-true}
       ARTE_DB_R2DBC_MAX_SIZE: ${ARTE_DB_R2DBC_MAX_SIZE:-12}
       ARTE_DB_USERNAME: ${MYSQL_USER:-arte}
       ARTE_DB_PASSWORD: ${MYSQL_PASSWORD:-arte_mysql_2026}
@@ -104,8 +103,15 @@ services:
       REDIS_ADDRESS: redis://redis:6379
       REDIS_PASSWORD: ""
       ARTE_AI_ENABLED: ${ARTE_AI_ENABLED:-true}
+      ARTE_ARTICLE_WRITING_ENABLED: ${ARTE_ARTICLE_WRITING_ENABLED:-true}
+      ARTE_ARTICLE_CANVAS_ENABLED: ${ARTE_ARTICLE_CANVAS_ENABLED:-true}
+      ARTE_ARTICLE_MCP_ENABLED: ${ARTE_ARTICLE_MCP_ENABLED:-true}
+      ARTE_ARTICLE_SEARCH_ELASTICSEARCH_ENABLED: ${ARTE_ARTICLE_SEARCH_ELASTICSEARCH_ENABLED:-true}
+      ARTE_ARTICLE_SEARCH_SEMANTIC_ENABLED: ${ARTE_ARTICLE_SEARCH_SEMANTIC_ENABLED:-true}
+      ARTE_AI_AUTOMATION_ENABLED: ${ARTE_AI_AUTOMATION_ENABLED:-true}
+      ARTE_AI_AUTOMATION_AGENT_ENABLED: ${ARTE_AI_AUTOMATION_AGENT_ENABLED:-true}
       ARTE_AI_EVENTS_TRANSPORT: ${ARTE_AI_EVENTS_TRANSPORT:-local}
-      ARTE_AI_LOCAL_EMBEDDING_PROVIDER: ${ARTE_AI_LOCAL_EMBEDDING_PROVIDER:-}
+      ARTE_AI_LOCAL_EMBEDDING_PROVIDER: ${ARTE_AI_LOCAL_EMBEDDING_PROVIDER-bge-small}
       ARTE_AI_LOCAL_EMBEDDING_MODEL_URI: ${ARTE_AI_LOCAL_EMBEDDING_MODEL_URI:-}
       ARTE_AI_LOCAL_EMBEDDING_GPU_DEVICE_ID: ${ARTE_AI_LOCAL_EMBEDDING_GPU_DEVICE_ID:--1}
       ARTE_AI_LOCAL_EMBEDDING_TOKENIZER_URI: ${ARTE_AI_LOCAL_EMBEDDING_TOKENIZER_URI:-}
@@ -142,7 +148,7 @@ services:
       NGINX_CLIENT_MAX_BODY_SIZE: ${NGINX_CLIENT_MAX_BODY_SIZE:-50m}
       NGINX_BACKEND_UPSTREAM: http://backend:12636
       NGINX_DRAWIO_UPSTREAM: http://drawio:8080
-      NGINX_ROOT_REDIRECT: ${NGINX_ROOT_REDIRECT:-/Writing/BasicWriting}
+      NGINX_ROOT_REDIRECT: ${NGINX_ROOT_REDIRECT:-/Article}
       NGINX_SPA_FALLBACK: ${NGINX_SPA_FALLBACK:-/Welcome/index.html}
     ports:
       - "${ARTE_BIND_ADDRESS:-0.0.0.0}:${ARTE_PORT:-8000}:8080"

@@ -13,6 +13,7 @@ import org.bouncycastle.asn1.gm.GMNamedCurves;
 /** Generates deployment credentials once; never needs a running Spring application. */
 public class DeploymentSecrets {
     public static void main(String[] args) throws Exception {
+        validateModelCredentialKey();
         Path directory = Path.of(args[0]);
         Files.createDirectories(directory);
         Path file = directory.resolve("security.properties");
@@ -72,5 +73,22 @@ public class DeploymentSecrets {
             environment.append("export ").append(key).append("='").append(effective.getProperty(key)).append("'\n");
         }
         Files.writeString(Path.of(args[1]), environment);
+    }
+
+    private static void validateModelCredentialKey() {
+        if (!"true".equalsIgnoreCase(System.getenv("ARTE_AI_ENABLED"))) {
+            return;
+        }
+        String key = System.getenv("ARTE_MODEL_CREDENTIAL_KEY");
+        try {
+            if (key != null && Base64.getDecoder().decode(key).length == 16) {
+                return;
+            }
+        } catch (IllegalArgumentException ignored) {
+            // An invalid Base64 value uses the same deployment error as an invalid length.
+        }
+        throw new IllegalArgumentException(
+                "ARTE_MODEL_CREDENTIAL_KEY must be a Base64-encoded 16-byte SM4 key when ARTE_AI_ENABLED=true. "
+                        + "Reuse the original key for an existing database.");
     }
 }

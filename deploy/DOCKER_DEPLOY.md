@@ -17,9 +17,17 @@ Run from the deploy directory:
     # Linux / macOS
     ./compose-up.sh
 
-Before the first launch, copy `.env.example` to `.env` and set `ARTE_MODEL_CREDENTIAL_KEY` to the output of `openssl rand -base64 16`. Keep this key in the environment secret store and reuse it when recreating containers. The script returns success after the database, Redis, Elasticsearch, backend and frontend are healthy. Open http://localhost:8000.
+Before the first launch, copy `.env.example` to `.env`. For a fresh database, use `openssl rand -base64 16` to generate
+`ARTE_MODEL_CREDENTIAL_KEY`. For an existing database, supply its original key. The backend entrypoint validates the
+Base64-encoded 16-byte SM4 key when `ARTE_AI_ENABLED=true`. To let workers claim tool tasks, set the reviewed
+`ARTE_AI_EXECUTION_SCHEDULING_TOOL_MANIFEST` in the same `.env`. Set `ARTE_AI_ENABLED=false` to run the basic features alone.
+The script returns success after the database, Redis, Elasticsearch, backend and frontend are healthy. Open http://localhost:8000.
 
 The example file contains local-development service passwords. Replace the MySQL, Elasticsearch and optional Kibana passwords before exposing the service publicly.
+
+Both Compose variants enable AI, article writing, canvas, MCP, Elasticsearch indexing, semantic search, automation and
+the agent by default. The homepage is `/Article` and attachments use `local` storage. See the
+[configuration reference](#compose-env-reference) for dependencies and overrides.
 
 ## First login and initialization
 
@@ -31,12 +39,13 @@ hours by default and are renewed after successful authentication.
 Fresh initialization uses base and RBAC seed files followed by `mysql/sql/arte-current-schema.sql`. That manifest
 sources the platform, AI and article module schemas in dependency order. The release bundle includes the referenced
 SQL under its adjacent `backend/arte-*/scripts` paths. Preserve that layout when extracting or copying a deployment
-bundle. SQL errors stop initialization.
+bundle. SQL errors stop initialization. The bundled MySQL service creates the database and application user from
+`MYSQL_DATABASE` and `MYSQL_USER`. The backend connection uses the same defaults.
 
 Assign `aiConfiguration:manage` to model catalog operators and `aiSecurity:manageEgress` to model egress policy operators before configuring models.
 
-Local embedding is disabled by default. Enable the packaged BGE Small model through
-`ARTE_AI_LOCAL_EMBEDDING_ENABLED` and `ARTE_AI_LOCAL_EMBEDDING_PROVIDER`. Chat model connections, credentials,
+Compose uses the packaged BGE Small model for local embeddings when AI is enabled.
+Chat model connections, credentials,
 publication, space enablement and user budgets are configured through the current model-management flow. Article
 attachments use the article storage configuration and authenticated API.
 
@@ -85,7 +94,16 @@ docker-compose.build.yml replaces the published images with multi-stage source b
 
 ## Existing MySQL and Elasticsearch
 
-External dependency mode starts the backend, frontend, Redis, and Draw.io. Prepare the external MySQL database with the current initialization scripts and provide a reachable Elasticsearch instance. The backend imports `spring.r2dbc.*` and `elasticsearch.*` from `backend/profile/app.properties` in a source checkout by default. Compose manages container secrets and storage paths.
+External dependency mode starts the backend, frontend, Redis, and Draw.io. Import the base, RBAC and module schemas
+into an existing empty MySQL database. Run the following from `deploy`, with `sh` and the `mysql` client available.
+On Windows, WSL can provide the shell and client.
+
+    sh ./mysql/init-external.sh arte --host=db.example.com --user=deploy_admin --password --ssl-mode=REQUIRED
+
+Replace `arte` with the target database and use an account with permission to initialize its schema. Provide a reachable
+Elasticsearch instance before starting the stack. Article indexing and search are enabled by default and require
+`analysis-ik` matching the external Elasticsearch version. The backend imports `spring.r2dbc.*` and `elasticsearch.*` from
+`backend/profile/app.properties` in a source checkout by default. Compose manages container secrets and storage paths.
 
     .\compose-up.ps1 -External
     ./compose-up.sh --external
@@ -109,6 +127,101 @@ Use both flags to build locally and start Kibana:
 
     .\compose-up.ps1 -BuildLocal -Observability
 
+<a id="compose-env-reference"></a>
+
+## `.env` reference
+
+The tables cover all 51 entries in [`.env.example`](.env.example). Defaults are the values in a copy of the example file.
+Blank values follow the behavior listed in their rows. Uncomment the two optional entries only when needed.
+The example passwords and Kibana keys are for local testing. Set distinct values for each production deployment.
+After editing `.env`, rerun the startup script for your deployment mode to apply the changes.
+
+### Images, ports and runtime resources
+
+| Variable | Default | Purpose and when it applies |
+| --- | --- | --- |
+| `ARTE_REGISTRY` | `ghcr.io/cylj126` | Registry and namespace for published images. Used when running published images. |
+| `ARTE_IMAGE_NAME` | `ai-rich-text-editor` | Prefix for published image names. Compose appends the backend, frontend or Elasticsearch suffix. |
+| `ARTE_VERSION` | `latest` | Tag for published ARTE images. Pin a published tag that exists for the ARTE images used by the stack. |
+| `ARTE_BIND_ADDRESS` | `0.0.0.0` | Host bind address for the frontend HTTP port and optional HTTPS port. Use `127.0.0.1` for local-only access. |
+| `ARTE_PORT` | `8000` | Host HTTP port mapped to port `8080` in the frontend container. |
+| `ARTE_HTTPS_PORT` | `8443` | Host HTTPS port mapped to frontend port `8443` when the HTTPS overlay is loaded. |
+| `ARTE_TLS_CERT_FILE` | `./certs/fullchain.pem` | Host path to the full PEM certificate chain. Used with HTTPS only. Relative paths are resolved from `deploy`. |
+| `ARTE_TLS_KEY_FILE` | `./certs/privkey.pem` | Host path to the unencrypted PEM private key matching the certificate. Used with HTTPS only. Relative paths are resolved from `deploy`. |
+| `TZ` | `Asia/Shanghai` | Time zone for containers that receive this variable, such as the backend and frontend. MySQL and the R2DBC connection settings control the database session time zone. |
+| `JAVA_OPTS` | `-Xms512m -Xmx2g` | Backend JVM options in both Compose modes. JVM system properties can follow the heap options. |
+| `ES_JAVA_OPTS` | `-Xms1g -Xmx1g` | JVM options for bundled Elasticsearch. Tune an external Elasticsearch instance in its own deployment. |
+
+### Database and platform
+
+| Variable | Default | Purpose and when it applies |
+| --- | --- | --- |
+| `ARTE_BACKEND_CONFIG_FILE` | Commented out | Host configuration file for external dependency mode. Defaults to `../backend/profile/app.properties` in a source checkout. Release bundles require your own file. The entrypoint imports `spring.r2dbc.*` and `elasticsearch.*` from it. |
+| `MYSQL_DATABASE` | `arte` | Database created when bundled MySQL starts with an empty volume. The default backend R2DBC URL uses the same name. |
+| `MYSQL_ROOT_PASSWORD` | `arte_root_2026` | Root password for bundled MySQL. Set on the first start with an empty volume and used by health checks. |
+| `MYSQL_USER` | `arte` | Application user created on the first start of bundled MySQL with an empty volume. The standard backend connects as this user. |
+| `MYSQL_PASSWORD` | `arte_mysql_2026` | Password for the bundled MySQL application user. Set on the first start with an empty volume and used by the standard backend. Keep it in sync with the actual account password for an existing database. |
+| `ARTE_DB_R2DBC_MAX_SIZE` | `12` | Maximum R2DBC connections per backend instance, shared by the API and background workers. Both modes pass this setting. The external file can override it directly with `spring.r2dbc.pool.max-size`. |
+| `ARTE_DB_R2DBC_URL` | Commented out | R2DBC URL for the standard backend. When omitted, it connects to `MYSQL_DATABASE` at `mysql:3306`, requires TLS and uses the `Asia/Shanghai` session time zone. External dependency mode uses `spring.r2dbc.url` from the external file. |
+| `ARTE_PLATFORM_OUTBOX_ENABLED` | `true` | Enables delivery from the platform Outbox in both modes. Set it according to the platform event consumers you use. |
+
+### Elasticsearch and Kibana
+
+| Variable | Default | Purpose and when it applies |
+| --- | --- | --- |
+| `ELASTIC_PASSWORD` | `arte_elastic_2026` | Password for the `elastic` user in bundled Elasticsearch. Used by the standard backend and Kibana setup service. External dependency mode reads its Elasticsearch credentials from the external file. |
+| `KIBANA_PASSWORD` | `arte_kibana_2026` | Password for the `kibana_system` service account. Used to initialize the account and connect to Elasticsearch when the standard stack runs the `observability` profile. |
+| `KB_ENC_KEY` | `arte-encrypted-saved-objects-key-2026` | Kibana encryption key for saved objects. Used with the `observability` profile. Keep it stable for the deployment. |
+| `KB_REPORTING_KEY` | `arte-reporting-encryption-key-2026` | Kibana encryption key for reporting jobs. Used with the `observability` profile. Keep it stable for the deployment. |
+| `KB_SEC_KEY` | `arte-security-encryption-key-2026` | Kibana encryption key for security sessions. Used with the `observability` profile. Keep it stable for the deployment. |
+| `KIBANA_BIND_ADDRESS` | `127.0.0.1` | Host bind address for Kibana. Used only with the `observability` profile. |
+| `KIBANA_PORT` | `5601` | Host port mapped to port `5601` in the Kibana container. Used only with the `observability` profile. |
+
+### Article and AI features
+
+| Variable | Default | Purpose and when it applies |
+| --- | --- | --- |
+| `ARTE_AI_ENABLED` | `true` | Main AI switch. The backend entrypoint requires `ARTE_MODEL_CREDENTIAL_KEY` when enabled. Basic article writing has its own switch. |
+| `ARTE_ARTICLE_WRITING_ENABLED` | `true` | Enables the article workspace and basic SQL search. Article AI also requires `ARTE_AI_ENABLED=true`. |
+| `ARTE_ARTICLE_CANVAS_ENABLED` | `true` | Enables article canvas and handwriting when article writing is enabled. Canvas AI also requires AI to be enabled. |
+| `ARTE_ARTICLE_MCP_ENABLED` | `true` | Enables the article MCP service and tools at `/arte/mcp`. Requires article writing and AI. |
+| `ARTE_ARTICLE_SEARCH_ELASTICSEARCH_ENABLED` | `true` | Enables Elasticsearch indexing and related article search. Requires article writing and a reachable Elasticsearch instance. |
+| `ARTE_ARTICLE_SEARCH_SEMANTIC_ENABLED` | `true` | Enables semantic article search. Requires article writing, Elasticsearch indexing, AI and a working local embedding provider. |
+| `ARTE_AI_AUTOMATION_ENABLED` | `true` | Enables the AI workflow runtime when AI is enabled. The workflow entry in the article workspace also requires article writing. |
+| `ARTE_AI_AUTOMATION_AGENT_ENABLED` | `true` | Enables the evidence review agent. Requires AI and AI automation. |
+
+### AI events, embeddings and workers
+
+| Variable | Default | Purpose and when it applies |
+| --- | --- | --- |
+| `ARTE_AI_EVENTS_TRANSPORT` | `local` | AI event notification transport. `local` publishes within a process. `redis` reuses the application's Redis client for delivery across instances. Used when AI is enabled. |
+| `ARTE_AI_LOCAL_EMBEDDING_PROVIDER` | `bge-small` | Uses the packaged BGE Small model when AI is enabled. Set it to an empty value to disable local embeddings, or select `bge-large` for a mounted model and tokenizer. |
+| `ARTE_AI_LOCAL_EMBEDDING_MODEL_URI` | Blank | URI for `bge-large` model weights. Use a local file readable in the container, such as `file:/app/models/model.onnx` after mounting it. |
+| `ARTE_AI_LOCAL_EMBEDDING_TOKENIZER_URI` | Blank | URI for the `bge-large` tokenizer. Use a local file readable in the container, such as `file:/app/models/tokenizer.json` after mounting it. |
+| `ARTE_AI_LOCAL_EMBEDDING_GPU_DEVICE_ID` | `-1` | Compute device for `bge-large`. `-1` selects the CPU. A GPU-capable runtime can use a device index such as `0`. |
+| `ARTE_AI_EXECUTION_SCHEDULING_TOOL_MANIFEST` | Blank | Reviewed SHA-256 digest of the tool discovery manifest. An AI worker can claim tool tasks when this value matches its discovery digest. |
+
+### Login and model credentials
+
+| Variable | Default | Purpose and when it applies |
+| --- | --- | --- |
+| `ARTE_MODEL_CREDENTIAL_KEY` | Blank | Encryption key for model provider credentials in the database. Required with AI enabled. Supply a Base64-encoded 16-byte SM4 key and keep the original key for an existing database. |
+| `JWT_BASE64_SECRET_KEY` | Blank | JWT signing key. When left blank, the backend generates a random 64-byte key on first start and saves it in `backend-secrets`. An explicit value must encode at least 64 bytes in Base64. |
+| `JWT_DEFAULT_PASSWORD` | Blank | Initial password used when administrators create new users. Set it before using that operation. |
+| `SECURITY_SM2_PRIVATE_KEY` | Blank | SM2 private key for login. When left blank, the backend generates and persists a key pair on first start. An explicit hexadecimal private key can be used to derive the public key. |
+| `SECURITY_SM2_PUBLIC_KEY` | Blank | SM2 public key for login. Leave it blank to derive it from the private key. An explicit value must match the private key in use. |
+
+### Nginx and news outbound proxy
+
+| Variable | Default | Purpose and when it applies |
+| --- | --- | --- |
+| `NGINX_SERVER_NAME` | `_` | The frontend Nginx `server_name`. Set it for the domain used to access the frontend over HTTP or HTTPS. |
+| `NGINX_CLIENT_MAX_BODY_SIZE` | `50m` | General Nginx request body limit. The attachment `completeUpload` route has its own `512m` limit. Outer proxies and the application can impose additional limits. |
+| `NGINX_ROOT_REDIRECT` | `/Article` | Redirect target returned by the frontend for `/`. |
+| `NGINX_SPA_FALLBACK` | `/Welcome/index.html` | HTML path inside the frontend image used when a route has no matching static file. |
+| `HTTP_PROXY_HOST` | Blank | HTTP proxy host for the backend news fetcher. Set a host reachable from the container and a matching port for news sources that require a proxy. |
+| `HTTP_PROXY_PORT` | `0` | HTTP proxy port for the backend news fetcher. Use a port from `1` through `65535` when configuring a proxy. |
+
 ## Upgrade and operate
 
     docker compose pull
@@ -119,7 +232,7 @@ Use both flags to build locally and start Kibana:
 
 docker compose down -v permanently removes the database, indexes, uploaded files and generated security keys.
 
-MySQL initializes the single arte database when mysql-data is empty.
+On its first start with an empty mysql-data volume, MySQL initializes the database named by `MYSQL_DATABASE`.
 
 For article attachments, the bundled Nginx template accepts up to 512 MiB on `/arte/article/attachments/completeUpload`
 and streams `/arte/article/attachments/read` with response buffering disabled. Apply the same route settings on any
