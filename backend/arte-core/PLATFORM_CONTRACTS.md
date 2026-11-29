@@ -39,8 +39,8 @@
   `DomainAccessConditionProvider` 收紧，不能覆盖公共拒绝。
 - `ResourceAccessService`：授权列表、授予、撤销及可见模式更新，内部仍调用统一判定器。
 - `ResourceRegistrationService`：受信领域创建事务登记 ACL 及初始授权，不能开放为客户端自报归属的初始化 HTTP。
-- `WorkspaceLifecycleService`：归档、取消归档、关闭预检、受理和进度查询。app
-  已实现持久化关闭协调、保留检查和受限的文章后台收尾。必需检查通过后完成保留型软删除。详见[关闭协调与收尾端口](#关闭协调与收尾端口)。
+- `WorkspaceLifecycleService`：定义归档、取消归档、关闭预检、受理和进度查询，并有 core 默认实现。生产 HTTP 使用宿主的 R2DBC
+  服务。详见[关闭协调与收尾端口](#关闭协调与收尾端口)。
 - `CommandReceiptQueryService`：原操作主体按当前可见资格读取回执，不能读取存储信封或恢复已撤销授权。
 
 批量授予资源权限时逐项返回结果，并提供本次变更后的 ACL 版本。授权管理在已核验的当前范围内执行。
@@ -117,7 +117,8 @@ ACL 的正文、模型配置或凭据仍不放行。
 归档和关闭中的空间通过专用范围处理存量费用核对。核对按当前成员资格、具体账户权限和证据独立办理，提交还需费用操作授权。空间软删除后关闭该核对入口。
 
 **已有端口。** `WorkspaceClosureInspector` 定义只读保留检查。`WorkspaceClosureParticipant` 与
-`CleanupAuthorizationVerifier` 定义通用领域收尾和内部授权契约。调用时应在实际收尾事务内核验服务身份、工作项、固定目标、动作、版本及有效期。当前生产关闭使用宿主协调逻辑，通用端口尚未接入该链路。
+`CleanupAuthorizationVerifier`
+定义领域收尾和内部授权契约。使用通用收尾端口时，须在实际收尾事务内核验服务身份、工作项、固定目标、动作、版本及有效期。生产协调器按宿主预置的领域分支执行检查。注册新的检查器只登记领域标识，新领域的实际保留检查与收尾仍需宿主接入。
 
 后续设计和待验收范围见[撤权、关闭与后台收尾](../arte-app/docs/platform/platform-workspace.md#撤权关闭与后台收尾)。
 

@@ -51,16 +51,17 @@ SPI，相应领域负责提供可信的资源事实和扩展能力。文章负�
 
 ### 1.3 公共机制与实现边界
 
-| 接口族                                                                               | 状态   | 主要操作与边界                                                                                                                                       |
-|--------------------------------------------------------------------------------------|--------|------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `PersonalWorkspaceService`、`WorkspaceService`、`MembershipService`、`TenantService` | 已实现 | 个人空间初始化、空间查询及管理、邀请与成员治理。登录身份和目标范围由可信适配验证。                                                                   |
-| `AuthorizationService`、`ResourceAccessService`、`ResourceRegistrationService`       | 已实现 | 通用动作判断、授予与撤销、领域资源及初始授权登记。领域条件可收紧通用许可。                                                                           |
-| `WorkspacePreferenceService`、`WorkspacePolicyService`                               | 已实现 | 分别维护导航偏好与治理策略。策略变更按目标范围和治理资格办理。                                                                                       |
-| `WorkspaceLifecycleService`、`WorkspaceClosureInspector`                             | 已实现 | 空间支持正常、归档、关闭中和软删除四种状态。宿主装配关闭协调与只读领域检查，提供归档、取消归档、关闭预检、受理和进度。检查尚未完成时保留关闭中状态。 |
-| `CommandReceiptQueryService`、`PublicTransactionRunner`、审计与 Outbox               | 已实现 | 对支持独立回执查询的公共命令，原操作者凭操作 ID 按当前权限查询。公共事务、审计和事件按操作契约协调。AI 派发、租约和账本由 AI 管理。                  |
-| 跨领域变更路由、统一后台调度                                                         | 规划   | 原设计中的 `ChangeSetService`、`JobScheduler` 表达目标职责。现有文章采纳和后台工作使用各自的领域命令、持久工作项和执行契约。                         |
+| 接口族                                                                               | 状态     | 主要操作与边界                                                                                                                                                                                         |
+|--------------------------------------------------------------------------------------|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `PersonalWorkspaceService`、`WorkspaceService`、`MembershipService`、`TenantService` | 已实现   | 个人空间初始化、空间查询及管理、邀请与成员治理。登录身份和目标范围由可信适配验证。                                                                                                                     |
+| `AuthorizationService`、`ResourceAccessService`、`ResourceRegistrationService`       | 已实现   | 通用动作判断、授予与撤销、领域资源及初始授权登记。领域条件可收紧通用许可。                                                                                                                             |
+| `WorkspacePreferenceService`、`WorkspacePolicyService`                               | 已实现   | 分别维护导航偏好与治理策略。策略变更按目标范围和治理资格办理。                                                                                                                                         |
+| 空间归档与关闭                                                                       | 已实现   | 生产 HTTP 由宿主的 R2DBC 服务处理归档、取消归档、关闭预检、受理和进度。协调器执行资源、AI 及按配置启用的文章保留检查，必需检查通过后完成软删除。                                                       |
+| 生命周期与关闭扩展端口                                                               | 已有端口 | core 提供 `WorkspaceLifecycleService` 及默认实现。生产入口使用宿主服务。通用保留检查与收尾端口的生产接入范围见[关闭协调与收尾端口](../../backend/arte-core/PLATFORM_CONTRACTS.md#关闭协调与收尾端口)。 |
+| `CommandReceiptQueryService`、`PublicTransactionRunner`、审计与 Outbox               | 已实现   | 对支持独立回执查询的公共命令，原操作者凭操作 ID 按当前权限查询。公共事务、审计和事件按操作契约协调。AI 派发、租约和账本由 AI 管理。                                                                    |
+| 跨领域变更路由、统一后台调度                                                         | 规划     | 原设计中的 `ChangeSetService`、`JobScheduler` 表达目标职责。现有文章采纳和后台工作使用各自的领域命令、持久工作项和执行契约。                                                                           |
 
-关闭检查、软删除后的访问和保留范围见空间专项。缓存、实时通知和索引用于辅助发现及刷新。授权、写入和执行结果按对应权威记录核对。[工作空间 HTTP](../../backend/arte-app/docs/platform/platform-workspace-http.md) · [工作空间关闭入口](../../backend/arte-app/src/main/java/com/arte/app/web/controller/platform/WorkspaceLifecycleController.java) · [资源 ACL](../../backend/arte-app/docs/platform/platform-resource-acl.md)
+缓存、实时通知和索引用于辅助发现及刷新。授权、写入和执行结果按对应权威记录核对。 [关闭协调与保留规则](../../backend/arte-app/docs/platform/platform-workspace.md#撤权关闭与后台收尾) · [工作空间 HTTP](../../backend/arte-app/docs/platform/platform-workspace-http.md) · [资源 ACL](../../backend/arte-app/docs/platform/platform-resource-acl.md)
 
 ### 1.4 共用协议约定
 
@@ -238,9 +239,11 @@ AI 组合入口准备领域数据，并调用 AI
 
 1. **文章核验范围，AI 固定实际输入。** 文章按可信身份和资源真实归属确定操作空间，核验所选资料的读取及适用的外发资格。适配器提供正式修订、已同步草稿或选区的固定来源。AI
    组装上下文，并记录实际使用的资料及裁剪。
-2. **AI 交付固定结果，文章准备可核对的提案。** AI 提供完整可读的结果及来源引用。文章核对目标修订、草稿或节点范围，生成预览。能读取的结果仍须通过目标编辑资格和来源传播规则才能用于写入。
-3. **用户确认，文章提交。**
-   文章在写事务中复核当前权限、固定证据、来源及目标基准。应用到编辑分支、保存私有草稿与提交正式修订分别确认。正式提交按领域命令保存正文、版本及相应采纳与工作项，返回文章写入回执。响应丢失时按原采纳操作键核对。
+2. **AI 交付固定结果，文章准备可核对的提案。** AI 提供完整可读的结果及来源引用。文章核对目标修订、草稿或节点范围，并按操作方式提供预览。写入另须通过目标编辑资格和来源传播规则。
+3. **用户授权本次写入，文章提交。**
+   用户可在预览后确认写入，也可发起时选择快捷翻译的写入动作。文章在原写事务内复核权限、固定证据、来源及目标基准。快捷翻译通过校验后，写入当前私有草稿或提交正式修订。正式写入将正文、修订、采纳记录、回执和适用的投影工作项在同一事务提交。实际落点以文章回执为准，响应丢失时按原采纳操作键核对。
+
+写作任务和聊天提案各自判断可采纳范围。写入另一篇已有文章的写作结果须无来源引用。聊天提案可写回关联文章或在同空间另存，带来源的候选限符合传播条件的同篇正式来源。实际写回或另存仍按目标权限核验。
 
 [资料与来源契约](../../backend/arte-article/AC5.md) · [文章 AI 与采纳](../../backend/arte-article/AC6.md) · [聊天结果证据 API](../../backend/arte-ai/src/main/java/com/arte/ai/api/entry/ChatResultEvidenceService.java) · [文章采纳事务](../../backend/arte-app/src/main/java/com/arte/app/platform/article/R2dbcArticleAiOperations.java) · [显式编辑应用入口](../../backend/arte-article/src/main/java/com/arte/article/transport/ArticleKnowledgeController.java)
 
