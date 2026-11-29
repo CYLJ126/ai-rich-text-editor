@@ -10,14 +10,6 @@ logging:
     com.arte.core.diagnostics.OperationObservation: @logging.level.com.arte.core.diagnostics.OperationObservation@
     com.arte.app.diagnostics.AiHttpObservationWebFilter: @logging.level.com.arte.app.diagnostics.AiHttpObservationFilter@
 
-# 业务线程池配置
-threadPool:
-  business: # 业务线程池
-    coreSize: @threadPool.business.coreSize@
-    maxSize: @threadPool.business.maxSize@
-    keepAliveTime: @threadPool.business.keepAliveTime@
-    queueSize: @threadPool.business.queueSize@
-
 # Spring 应用配置
 spring:
   config:

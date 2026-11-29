@@ -4,12 +4,6 @@ server:
     context-path: /arte
 logging:
   config: classpath:log4j2.xml
-threadPool:
-  business: # 业务线程池
-    coreSize: 5
-    maxSize: 10
-    keepAliveTime: 300
-    queueSize: 200
 spring:
   application:
     name: arte
