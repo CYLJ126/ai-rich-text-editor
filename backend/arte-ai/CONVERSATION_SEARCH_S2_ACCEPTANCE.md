@@ -5,7 +5,7 @@ S3／S4；默认开关全部关闭，未部署正式搜索。
 
 ## 实现与边界
 
-- `MybatisConversationSearchSource` 只读既有 Conversation／当前标题元数据、Turn、Invocation 和已提交 ResultRef
+- `R2dbcConversationSearchSource` 只读既有 Conversation／当前标题元数据、Turn、Invocation 和已提交 ResultRef
   对应的耐久结果。每个用户问题及所有可见候选各有固定身份，包含 partial；不使用流式预览、工具载荷、内部指令、结构化输出或附件正文。助手保留真实结果引用，生成时间无法恢复时写
   null。
 - 权威表没有统一、可索引且涵盖改名和候选变化的变更序号。当前采用 C／T／I
@@ -30,8 +30,7 @@ S3／S4；默认开关全部关闭，未部署正式搜索。
 
 ## 迁移与当前环境
 
-独立迁移：[arte-ai-new-search-sync-migration.sql](scripts/arte-ai-new-search-sync-migration.sql)。仅作为测试资源打包，不进入应用运行时
-classpath；应用不执行 DDL。新安装的搜索后台同样需要此脚本，原有新 AI 基础 DDL没有代替它。
+后台表定义见 [搜索 SQL](scripts/arte-ai-search-sync-migration.sql)，全新部署按 [初始化清单](../../deploy/mysql/sql/arte-current-schema.sql) 安装。应用运行时只读取和写入业务数据。
 
 **项目当前配置的业务库未执行本次迁移，也未为它创建备份；业务消息、Outbox 和已有表结构未改。** 验证只在本地隔离 MySQL 8.4
 容器中创建随机临时数据库，执行基础 DDL 和本次迁移后运行测试，结束删除。ES 同样只创建随机前缀的临时索引，结束按具体名称删除。
@@ -41,7 +40,7 @@ classpath；应用不执行 DDL。新安装的搜索后台同样需要此脚本�
 
 ## 参数与启用
 
-配置：[conversation-search.properties](src/main/resources/ainew/config/conversation-search.properties)。
+配置：[conversation-search.properties](src/main/resources/ai/config/conversation-search.properties)。
 
 | 参数                                                                      | 当前默认／语义                                                         |
 |---------------------------------------------------------------------------|------------------------------------------------------------------------|

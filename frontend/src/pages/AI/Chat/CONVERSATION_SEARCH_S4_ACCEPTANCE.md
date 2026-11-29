@@ -24,9 +24,9 @@ S5。
 
 代码入口：
 
-- [搜索生命周期](../../../features/ainew/useConversationSearch.ts)、[结果窗口](../../../features/ainew/ConversationSearchResults.tsx)、[独立结果行](../../../features/ainew/ConversationSearchItem.tsx)、[安全文本与字形截取](../../../features/ainew/searchText.tsx)。
-- [定位准备](../../../features/ainew/searchNavigation.ts)、[独立历史窗口](../../../features/ainew/useLocatedHistory.ts)、[消息渲染与锚点](../../../features/ainew/BusinessChatPanel.tsx)。
-- [目录窗口与临时行](../../../features/ainew/useConversationDirectory.ts)、[页面保护与提交](index.tsx)。
+- [搜索生命周期](../../../features/ai/useConversationSearch.ts)、[结果窗口](../../../features/ai/ConversationSearchResults.tsx)、[独立结果行](../../../features/ai/ConversationSearchItem.tsx)、[安全文本与字形截取](../../../features/ai/searchText.tsx)。
+- [定位准备](../../../features/ai/searchNavigation.ts)、[独立历史窗口](../../../features/ai/useLocatedHistory.ts)、[消息渲染与锚点](../../../features/ai/BusinessChatPanel.tsx)。
+- [目录窗口与临时行](../../../features/ai/useConversationDirectory.ts)、[页面保护与提交](index.tsx)。
 
 下方入口复用普通 getConversation，原详情路径缺少归档资格检查。本阶段让 DefaultConversationService.find 接入既有
 ConversationArchiveReader，生产装配使用其可替换默认空读；真实读取失败不能回退为可见。该检查不依赖查询开关开启。未新增归档写入、目录归档过滤、归档管理或专门检索，未来归档专项仍需按设计补齐其余入口。
@@ -35,7 +35,7 @@ ConversationArchiveReader，生产装配使用其可替换默认空读；真实�
 
 - **前端 11 个测试文件，159 项全部通过**：搜索状态／字形、定位准备与历史浏览、普通目录／恢复、布局、Chat 页面与工作空间、既有
   API／共享读取。覆盖旧关键词迟到、同词合并、空输入、100 行回收、空页、过期、撤权、候选失效、历史输出锚点、失败不切换、临时行去重、配置保护及读取期间新增配置草稿。
-- **后端 43 项全部通过**：普通详情归档资格及失败不降级、新旧会话 HTTP、搜索 HTTP、默认关闭配置及装配回归，使用 H2 隔离测试库。
+- **后端 43 项全部通过**：普通详情归档资格及失败不降级、会话 HTTP、搜索 HTTP、默认关闭配置及装配回归，使用 H2 隔离测试库。
 - **前端生产构建、arte-app 集成编译通过**，包含聊天页静态路由产物。
 - 全量 TypeScript 检查仍有 **106 项既有错误**；与原基线按文件及诊断内容比较无新增。未声称全仓类型检查通过，也未运行全仓全部测试。
 - 本次浏览器使用真实 Chat／Ant Design／Markdown 组件、隔离模拟 HTTP，验证宽屏及 375px 真实视口；没有使用业务账号、真实模型或启用正式搜索索引。S3

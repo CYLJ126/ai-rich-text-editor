@@ -37,63 +37,30 @@ Secret／无网络条件；新增工具必须独立接入资源授权和费用�
 和网关执行边界重新检查；稳定身份仍映射到现有 RBAC 账户，当前账户主键／名称／创建时间、租户／空间／成员／政策、AI 开关和 aiTool:
 invoke 都须有效。
 
-## 2. 业务环境部署前准备
+## 2. 部署和授权
 
-本轮没有连接或改动 app.properties 指定的业务数据库、业务 Redis，没有执行正式授权或菜单授予。
+1. 使用 [当前部署清单](../../deploy/mysql/sql/arte-current-schema.sql) 初始化空库。工具目录、发布、绑定、审批、执行和预算表随部署创建。
+2. 为实际使用角色授予工具菜单及 `aiTool:list`、`aiTool:invoke`。发布管理员还需 `aiTool:manage` 和 `aiConfiguration:manage`。
+3. 在目标工作空间启用 AI，并确认成员和空间策略允许调用。免费本地工具可以独立调用。
 
-1. 先备份并核对现有结构。全新 New-AI 库使用 `scripts/arte-ai-new-ddl-mysql.sql`，不要再重复执行 TOOL 增量。
-2. 已有库按实际版本补齐：S1-04 `arte-ai-tool-catalog-migration.sql` → S1-06 `arte-ai-tool-release-migration.sql` → S1-07
-   `arte-ai-tool-binding-migration.sql` → S1-08 `arte-ai-tool-management-migration.sql` → S2-03
-   `arte-ai-tool-admission-migration.sql` → S2-06 `arte-ai-dispatch-scheduling-migration.sql`。此前的 New-AI
-   平台、受理、身份、空间、AI 控制及 dispatch-limits 基础仍须已部署；不能以 TOOL 脚本代替。客户端遇错停止，禁止 `--force`。
-3. S2-06 前停止新受理和全部旧消费者，完成／核对并排空未确认 DISPATCH；脚本自带拒绝未排空的检查。所有消费者统一版本、槽位、分类限额和清单，不能混跑旧模式。
-4. 以既有 RBAC 流程登记 TOOL 操作及菜单：arte-app/scripts 下 `arte-ai-tool-rbac-dml-mysql.sql`、
-   `arte-ai-tool-menu-dml-mysql.sql`。脚本不自动授予用户／角色；核对已有同码／同路径及停用状态后，再显式授予 `/AI/Tools`
-   菜单、aiTool:list／invoke。发布管理员还需 aiTool:manage 和 aiConfiguration:manage。
-5. 使用真实本人工作空间，在现有平台配置中启用 AI 使用资格；免费文本工具不要求为此新增模型、费率或预算。admin 同样不能绕过真实账户、空间和
-   AI 资格。
+## 3. 应用配置
 
-## 3. app.properties 配置
+使用 [AI 应用配置模板](src/main/resources/ai/config/application.properties) 核对开关、发现和派发参数。启用工具发现和调用时配置
+`arte.ai.enabled`、`arte.ai-tool.enabled` 与 `arte.ai-execution.enabled`，需要处理任务的节点还应开启 `arte.ai-execution.worker-enabled`。
 
-```properties
-arte.ai-new.enabled=true
-arte.ai-new.data-source-bean=appDataSource
-arte.ai-new-tool.enabled=true
-arte.ai-new-tool.discovery.source-timeout=10s
-arte.ai-new-tool.discovery.refresh-on-startup=true
-arte.ai-new-execution.enabled=true
-arte.ai-new-execution.worker-enabled=true
-arte.ai-new-execution.concurrency=6
-arte.ai-new-execution.scheduling.enabled=true
-arte.ai-new-execution.scheduling.slots.generation=2
-arte.ai-new-execution.scheduling.slots.tool-short=2
-arte.ai-new-execution.scheduling.slots.tool-long=1
-arte.ai-new-execution.scheduling.slots.outcome-check=1
-arte.ai-new-execution.scheduling.tool-manifest=a6bb1c11e6f08fd0088d121a7cf6e5a6c7e755c1fc03cad73d252a5dacfea92a
-```
-
-上述摘要仅适用于本版唯一的正式文本工具完整清单；增加／更改固定来源后须重新评审和计算，不能照抄旧值或填写工具
-ID、revision、任意字符串。`LocalTextTools.manifest()` 与实际发现共用唯一算法，健康刷新回执 nodeChecksum 应与其一致。身份／空间／AI
-配置模式沿用现有项目配置，不为 TOOL 新建身份系统。当前本机被忽略的 app.properties
-已填入启动发现开关和此清单；common.properties／app.properties.example 的 TOOL、启动发现和分类调度默认仍关闭。
-
-**不再需要先启动取值再填值重启**：本版预期值已知，可先配置再启动。显式启动发现由 SmartLifecycle 在 Worker 之前执行，最多等待
-30 秒，发现失败终止启动；只写不可变部署事实及本节点健康视图，不执行 DDL、不自动发布／建绑／授权、不伪造管理员命令回执。所有
-Worker 节点都需健康发现，不能只刷新负载均衡命中的一个节点。关闭启动发现时仍可使用显式管理刷新，但须逐节点完成并核对。
-
-分类池已有固定配置记录时，改变策略或清单须停受理、停消费者并排空工作／预留／许可，按 §14 运维流程处理 pool
-固定记录后统一重启；应用不自动清表或降低资格。多节点事件传输继续按既有方式配置 Redis；单机可使用 local。工具调用本身不依赖
-Redis 计费，也不自动更改聊天配置。
+启用分类调度时按节点分配槽位，并用 [工具清单计算测试](../arte-app/src/test/java/com/arte/app/platform/ai/ToolManifestCalculatorTest.java)
+计算所选正式工具的 `arte.ai-execution.scheduling.tool-manifest`。所有 Worker 应和各自的配置清单一致。启动发现登记候选，正式工具另行发布。
+多节点事件传输可使用 Redis，单节点可选择本地传输。
 
 ## 4. 首次发现、发布和试用
 
 启动发现成功只表示发现事实已登记，工具尚未发布。当前 `/AI/Tools` 页面用于目录、个人配置和调用，发布仍使用管理 API。
 
-以真实管理员会话调用 `POST /arte/ai-new/tool/refreshLocalCatalog`，正文
+以真实管理员会话调用 `POST /arte/ai/tool/refreshLocalCatalog`，正文
 `{ "scope": { "tenantId": "实际租户", "workspaceId": "实际空间" }, "reason": "核对本次部署清单" }`，请求头使用独立
-Idempotency-Key。应看到 nodeDiscoveryHealthy=true、nodeChecksum 与上值一致。多节点按节点管理地址核对；手动刷新额外有真实管理授权、审计和幂等回执。
+Idempotency-Key。应看到 nodeDiscoveryHealthy=true、nodeChecksum 与当前配置的清单一致。多节点按节点管理地址核对；手动刷新额外有真实管理授权、审计和幂等回执。
 
-首次未发布时调用 `POST /arte/ai-new/tool/publishTool`，使用独立 Idempotency-Key，正文：
+首次未发布时调用 `POST /arte/ai/tool/publishTool`，使用独立 Idempotency-Key，正文：
 
 ```json
 {
@@ -166,47 +133,16 @@ poll-interval；包含领取／工具／提交及一次状态查询。端到端�
 PF-01／02 正式通过。未准备 1000 工具、30 万调用、100 万事件、30 分钟负载或参考环境两台应用节点；两 Worker 只是在同 JVM 下使用独立
 workerId／存储适配实例共享物理库。
 
-### 复现命令
+### 当前版本复测
 
-仅在独立临时 MySQL／Redis 执行，勿指向业务环境。测试使用 root／platform-test 的一次性容器凭据，随机创建 platform_test_*
-库并在结束时删除。JDK 21；以下端口替换成临时容器实际 loopback 映射：
-
-```sh
-mvn -o -f backend/pom.xml -pl arte-app -am -Pdev,workspace-baseline \
-  -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
-  '-Dtest=PlatformToolExecutionIntegrationTest,ToolMySqlMigrationAcceptance,ToolLocalBaseline' \
-  '-Dplatform.test.mysql=jdbc:mysql://127.0.0.1:49739/mysql?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC' \
-  -Dsurefire.failIfNoSpecifiedTests=false test
-```
-
-基线原始 JSON 写入 arte-app/target/tool-s209-baseline.json。兼容回归沿用实施记录 §13，排除已知基线
-ProfileConfigurationTest 四项及显式 ToolRunBrowserAcceptanceTest 页面桥，追加平台身份和 S2-09 集成测试；设置
-`-Darte.ai-new.test.redis-address=redis://127.0.0.1:64872` 覆盖隔离 Redis 项，最终后端选定兼容集 858 项通过、零跳过，详见实施记录
-§17。没有运行全仓测试。
-
-浏览器桥仅显式启动，15 分钟有界，独立 MySQL 数据随结束清理：
-
-```sh
-mvn -o -f backend/pom.xml -pl arte-app -am -Pdev,workspace-baseline \
-  -Dmaven.compiler.proc=full -Dmaven.compiler.release=21 \
-  '-Dtest=ToolPlatformBrowserAcceptance#browserBridge' \
-  '-Dplatform.test.mysql=jdbc:mysql://127.0.0.1:49739/mysql?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC' \
-  -Dsurefire.failIfNoSpecifiedTests=false test
-# 第二个终端在 frontend：
-node scripts/tool-s209-browser/server.mjs
-# 浏览器 http://127.0.0.1:5219；结束后在仓库根停止桥，再停止 Vite：
-touch backend/arte-app/target/tool-platform-browser-stop
-```
-
-桥只监听 127.0.0.1:15219，限定允许的 TOOL／Invocation 路由并注入固定测试会话；不在默认测试集启动。前端仅替换宿主认证传输，使用实际
-ToolWorkspace／ToolRunPanel；运行时从桥读取随机测试
-scope，避免伪造固定业务空间。截图见 [页面验收](../../frontend/src/pages/AI/Tools/ACCEPTANCE.md)。
+在隔离 MySQL 和 Redis 中使用 [R2DBC MySQL 用例](../arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)
+回归工具发布、授权、受理、并发派发和结算。浏览器从当前应用的工具管理及聊天入口验证。上节统计记录 S2-09 当时的测试环境。
 
 ## 6. 未通过项与后续工作
 
 - **正式性能／容量待验**：按需求 §14.5 固定资源、数据规模、双应用进程和 30 分钟 W1—W4，保留 JVM、SQL
   索引、连接池、资源余量及逐窗口分位数；若尾延迟不达标，先定位事务／授权／领取／提交／网络分项，再调整，不降低原门槛。
-- **正式部署待办**：业务环境备份、增量、RBAC／菜单显式授予、空间 AI 资格、统一节点配置、真实登录页面试用及回退演练。本轮容器测试不替用户执行业务环境发布。
+- **正式部署待办**：初始化独立数据卷、RBAC／菜单显式授予、空间 AI 资格、统一节点配置、真实登录页面试用及回退演练。本轮容器测试不替用户执行业务环境发布。
 - **完整故障演练待验**：两独立应用进程的强杀、重连、租约到期、数据库／Redis 暂停／分区和持续恢复；同时确认原 GENERATION
   事件和预算路径。
 - 审批、写操作、远端、付费工具及聊天编排仍按 S3／S4／S5 独立实现，不在本批通过范围。文本工具明确 FREE，不建立第二套预算；付费和

@@ -1,5 +1,7 @@
 # 只读授权与写门控重构（2026-10-13）
 
+> 2026-10-13 历史验收记录。测量环境、日志和命令对应当时的构建。当前部署见 [部署说明](../../../deploy/readme.md)。
+
 已实现只读资格快照、写门控内治理事实复用，以及新 AI 读接口的一次授权操作。
 
 - `DatabaseAiControlService.readSnapshot` 在独立只读、REPEATABLE_READ 事务中调用公共 `batchCheck`；使用非锁定配置／预算

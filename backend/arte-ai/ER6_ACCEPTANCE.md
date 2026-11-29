@@ -51,13 +51,13 @@ Worker 使用真实 3 秒 Attempt 租约和 3 秒 Outbox 租约，按两者较�
 
 ## ER-AC01～ER-AC38 证据映射
 
-下表的“通过”只表示本轮列出的隔离自动化技术证据，不代替五人无解释任务成功率或完整部署联调。源文件别名：
+下表的“通过”只表示本轮列出的隔离自动化技术证据，不代替五人无解释任务成功率或完整部署联调。下列别名对应本次历史样本。
 
-- D：[DispatchIntegrationTest](src/test/java/com/arte/ainew/admission/DispatchIntegrationTest.java)，真实本机供应商协议与账本闭环。
-- P：[MybatisExecutionPersistenceTest](src/test/java/com/arte/ainew/persistence/MybatisExecutionPersistenceTest.java)
+- D：`DispatchIntegrationTest`，真实本机供应商协议与账本闭环。
+- P：`MybatisExecutionPersistenceTest`
   ，真实事务、双实例及并发。
 -
-R：[RegenerationReconciliationIntegrationTest](src/test/java/com/arte/ainew/admission/RegenerationReconciliationIntegrationTest.java)
+R：`RegenerationReconciliationIntegrationTest`
 ，历史、快照、重新生成和核对。
 -
 A：[BudgetAccountAccessIntegrationTest](../arte-app/src/test/java/com/arte/app/platform/persistence/BudgetAccountAccessIntegrationTest.java)
@@ -112,26 +112,21 @@ F：[recovery.test.tsx](../../frontend/src/features/ai/recovery.test.tsx)、[cha
 前端相关回归（在 `frontend`）：
 
 ```bash
-npm test -- src/services/arte-ai src/services/platform/budgetAccount.test.ts src/features/ai src/features/ai/recovery.test.tsx src/pages/AI/Chat/configurationSelection.test.tsx --exclude src/features/ai/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
+npm test -- src/services/arte-ai src/services/platform/budgetAccount.test.ts src/features/ai src/features/ai/recovery.test.tsx src/pages/AI/Chat/workspaceIntegration.test.tsx --exclude src/features/ai/ChatWorkspaceLayout.test.tsx --maxWorkers=2 --reporter=dot
 node tests/er6/run.mjs
 npm run tsc
 ```
 
-后端使用 JDK 21 和 Mockito Java agent，从根目录运行；`MOCKITO_AGENT_JAR` 为本机 Mockito core agent 的真实绝对路径：
+当前后端使用 JDK 21 和独立 MySQL／Redis。用 [R2dbcMySqlIT](../arte-app/src/test/java/com/arte/app/platform/persistence/R2dbcMySqlIT.java)
+复测原子受理、并发派发、重新生成、核对及事务回滚。用例通过 `ARTE_R2_TEST_R2DBC_URL`、`ARTE_R2_TEST_MYSQL_USER`、
+`ARTE_R2_TEST_MYSQL_PASSWORD` 和 `ARTE_R3_TEST_REDIS_URL` 访问隔离服务。
 
-```bash
+```sh
 mvn -o -f backend/pom.xml -pl arte-app -am \
-  "-DargLine=-javaagent:$MOCKITO_AGENT_JAR" \
-  -Dtest=MybatisExecutionPersistenceTest,RegenerationReconciliationIntegrationTest,AdmissionIntegrationTest,ChatHttpIntegrationTest,ConversationExecutionPolicyTest,ConversationHttpIntegrationTest,InvocationHttpIntegrationTest,DispatchIntegrationTest,DispatchWorkerIntegrationTest,DispatchPreparationIntegrationTest,FreeDispatchPreparationIntegrationTest,ToolChatHistoryStoreTest,ToolChatLoopTest,ToolChatBudgetStoreTest,ToolInvocationIntegrationTest,ToolSubmissionExecutionTest,ToolSchedulingIntegrationTest,BudgetHttpIntegrationTest,BudgetAccountAccessIntegrationTest,ResourceAclIntegrationTest,DatabaseAiControlIntegrationTest \
-  -Darte.ai-new.test.redis-address=redis://127.0.0.1:ISOLATED_TEST_PORT \
-  -Darte.ai-new.test.er6-report=/private/tmp/er6-worker.json \
+  -Dtest=R2dbcMySqlIT,ConversationExecutionPolicyTest \
   -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
-需要允许监听本机端口和一个全新、无业务数据的 Redis 实例。省略 Redis 属性会明确跳过三项跨实例通知测试，不算该部分已通过。切勿指向已有业务
-Redis。
+## 用户试用
 
-## 仍待完成
-
-五名普通用户任务试用及其误解复测（含三身份协作核对）仍待完成。并发与重启恢复目前分别由同库双实例、适配器重建及组件重挂测试提供技术证据，没有执行两个真实浏览器标签同时操作或完整服务进程重启联调；这些范围不能从分层测试结果外推。生产数据库／真实账单验证和上线也不属于本轮已执行事实。ER-6
-的用户试用退出条件尚未满足，不能据此将整体异常恢复标记为正式交付。
+五名普通用户任务试用及三身份协作核对仍待完成。隔离部署已验证服务进程重启后读回原回执与结果。当前部署结果见 [AI 实施与验收](../../ARTE%20AI%20实施与验收.md)。

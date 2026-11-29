@@ -9,7 +9,7 @@ S3 已实现搜索后端及前端类型化调用封装。查询、扫描等开�
 
 | 能力       | 当前行为                                                                                                                                                              |
 |------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 搜索 HTTP  | `POST /arte/ai-new/conversation/searchConversations`、`closeSearch`、`queryTurnsAround`；新 AI、搜索总开关及 query-enabled 同时开启才装配                             |
+| 搜索 HTTP  | `POST /arte/ai/conversation/searchConversations`、`closeSearch`、`queryTurnsAround`；AI 模块、搜索总开关及 query-enabled 同时开启才装配                             |
 | 搜索会话   | Redis Lua 原子占位、租约、活动时间和关闭；默认空闲 10 分钟、硬截止 30 分钟，每 tenant＋subject 跨 workspace 最多 3 个，不驱逐已有搜索、无心跳                         |
 | 翻页       | 固定物理代际 PIT、最新 PIT ID、HMAC 签名的完整原始 sort；前后翻页、同 PIT 首页、同游标重试，不在 Redis 累积历史页书签                                                 |
 | 补查与失败 | 默认每页最多 20 条、检查 100 个候选、最多 5 次 ES 查询、总预算 3 秒；空页保留继续边界。不完整 ES 响应整页失败，不发布暂存记录或新游标                                 |
@@ -19,7 +19,7 @@ S3 已实现搜索后端及前端类型化调用封装。查询、扫描等开�
 | 候选正文   | 沿用前端 getInvocationSnapshot 辅助函数，实际 HTTP 为 invocation/getInvocationSnapshots；快照／单结果读取在 S3 开启时也复核父会话与当前候选关系，已知结果版本不能绕过 |
 | 范围       | 无新增 MySQL 表、业务事务内通知或模型调用；groupIds 传空，非空明确拒绝；归档仍为可替换空读／未开放写命令，不提供归档管理                                              |
 
-实现入口：[应用服务](src/main/java/com/arte/ainew/application/search/DefaultConversationSearchService.java)、[Redis 协调](src/main/java/com/arte/ainew/infrastructure/search/RedisConversationSearchSessions.java)、[当前资格与历史窗口](src/main/java/com/arte/ainew/persistence/mybatis/MybatisConversationSearchReads.java)、[HTTP](src/main/java/com/arte/ainew/web/controller/NewAiConversationSearchController.java)、[查询装配](src/main/java/com/arte/ainew/config/NewAiSearchQueryConfiguration.java)、[前端封装](../../frontend/src/services/arte-ai/conversation-search.ts)
+实现入口：[应用服务](src/main/java/com/arte/ai/application/search/DefaultConversationSearchService.java)、[Redis 协调](src/main/java/com/arte/ai/infrastructure/search/RedisConversationSearchSessions.java)、[当前资格与历史窗口](../arte-app/src/main/java/com/arte/app/platform/ai/R2dbcConversationSearchReads.java)、[HTTP](src/main/java/com/arte/ai/web/controller/AiConversationSearchController.java)、[查询装配](src/main/java/com/arte/ai/config/AiSearchQueryConfiguration.java)、[前端封装](../../frontend/src/services/arte-ai/conversation-search.ts)
 。closeSearch 允许统一成功包装中的空 data，其他有数据接口继续校验 data。
 
 ## 生命周期与错误
@@ -47,7 +47,7 @@ searchSessionId。Redis 清空或密钥更换会使旧历史游标失效，可�
 
 ## 配置、迁移与运行边界
 
-沿用 [conversation-search.properties](src/main/resources/ainew/config/conversation-search.properties)
+沿用 [conversation-search.properties](src/main/resources/ai/config/conversation-search.properties)
 。启用查询前，需已配置的物理数据源、现有 RedissonClient、ElasticsearchClient，以及有效的具体索引／读 alias。查询不自动建索引、不自动切
 alias、不等扫描追平；后台三个开关可保持关闭。已存在同步数据的索引即可搜索。
 

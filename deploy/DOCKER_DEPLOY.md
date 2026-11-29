@@ -30,6 +30,8 @@ sources the platform, AI and article module schemas in dependency order. The rel
 SQL under its adjacent `backend/arte-*/scripts` paths. Preserve that layout when extracting or copying a deployment
 bundle. SQL errors stop initialization.
 
+Assign `aiConfiguration:manage` to model catalog operators and `aiSecurity:manageEgress` to model egress policy operators before configuring models.
+
 Local embedding is disabled by default. Enable the packaged BGE Small model through
 `ARTE_AI_LOCAL_EMBEDDING_ENABLED` and `ARTE_AI_LOCAL_EMBEDDING_PROVIDER`. Chat model connections, credentials,
 publication, space enablement and user budgets are configured through the current model-management flow. Article

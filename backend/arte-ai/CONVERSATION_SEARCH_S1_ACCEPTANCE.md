@@ -29,7 +29,7 @@ S2～S4；本记录不代表完整搜索可用。
 | 临时索引                   | 随机 `arte-search-s1-<uuid>-g01`，2 主分片、0 副本，仅测试文档                                                                  |
 | 默认开关                   | master、query、scan、backfill、reconcile 全部 false                                                                             |
 
-配置位于 `src/main/resources/ainew/config/conversation-search.properties`，由现有 `application-ai.yml` 导入。ES／Redisson
+配置位于 `src/main/resources/ai/config/conversation-search.properties`，由宿主应用配置导入。ES／Redisson
 客户端复用 app 既有装配与凭据；搜索主开关开启才装配内部 ES 适配与专用有界调度器并要求两项依赖存在，装配不发探活或执行远端写入。S1
 的查询／扫描子开关为后续阶段预留，当前没有对应任务或端点。
 
@@ -47,14 +47,14 @@ namespace／alias。
 | SearchConfigurationTest             |    6 | 默认关闭及零远端装配、归档替换、实际配置资源绑定、非法版本／数值拒绝                                                         |
 | SearchInfrastructureIntegrationTest |    2 | 真实 ES＋IK 和 Redis，环境变量显式启用                                                                                       |
 | ConversationHttpIntegrationTest     |   17 | 既有会话 HTTP、命名及目录能力回归                                                                                            |
-| ConfigurationAssemblyTest           |    9 | 既有新 AI 装配回归                                                                                                           |
+| ConfigurationAssemblyTest           |    9 | AI 模块装配回归                                                                                                           |
 
 真实 ES 验证：10,025 条同会话消息命中，完整前向遍历无重复／遗漏；从最后一条之前反向遍历 10,024
 条，顺序与前向结果严格互逆。覆盖同分、相同／缺失时间、两分片、原边界重读、PIT 创建后新增记录不混入、重新创建 PIT
 可检索新记录、纯标题／空会话、主体隔离、单消息 AND、不跨消息拼 AND、中英大小写／代码编号、历史候选与部分回答、空组及预留组过滤。主动关闭后的
 PIT 读取返回 SEARCH_EXPIRED，重复关闭成功。原型不累计业务去重集合、不使用 collapse。
 
-Redis 验证只使用随机 `arte:ai-new:conversation-search:s1-proof:<uuid>` 键，完成写／读／TTL／删除。测试的临时索引和键在
+Redis 验证只使用随机 `arte:ai:conversation-search:s1-proof:<uuid>` 键，完成写／读／TTL／删除。测试的临时索引和键在
 finally 清理；本次已检查无残留。ES 原型验证不是当前 MySQL 权限矩阵、完整同步链路或生产容量证明。
 
 JDK 21 下 `mvn -o -f backend/pom.xml -pl arte-app -am -DskipTests compile` 通过。新增前端契约的独立类型检查通过：

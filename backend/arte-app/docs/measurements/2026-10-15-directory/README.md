@@ -9,12 +9,12 @@
 
 同一数据集的冷／热状态及并发不同，不能跨环境相减耗时或把SQL规模结果当作真实HTTP容量证明。完整解释见[第三阶段验收记录](../../../../../frontend/src/pages/AI/Chat/LAYOUT_INTEGRATION_ACCEPTANCE.md)。
 
-可复验脚本：
+当前代码可使用同一脚本重新采样。以下命令采用正式接口和当前 SQL 文件。
 
 ```sh
 # 认证头由操作者在私有文件中提供，权限必须0600；禁止将令牌写进命令行或提交仓库。
 python3 backend/arte-app/scripts/measure_conversation_directory.py \
-  --base-url http://localhost:8080/arte/ai-new \
+  --base-url http://localhost:8080/arte/ai \
   --auth-header-file /private/tmp/private-auth-header \
   --tenant-id '<测试租户>' --workspace-id '<测试空间>'
 
@@ -23,7 +23,7 @@ java --class-path '<mysql-connector-j.jar>' \
   backend/arte-app/scripts/ConversationDirectoryMysqlProbe.java '<只读基线配置文件>' 30
 java --class-path '<mysql-connector-j.jar>' \
   backend/arte-app/scripts/ConversationDirectoryMysqlScaleProbe.java '<专用本机MySQL配置文件>' \
-  backend/arte-ai/scripts/arte-ai-new-conversation-metadata-migration.sql 30
+  backend/arte-ai/scripts/arte-ai-conversation-metadata-migration.sql 30
 ```
 
 第三阶段联调另外发送过1次真实模型请求，供应商超时进入UNKNOWN；不属于这些只读性能采样，也不应计为模型成功。

@@ -384,7 +384,7 @@ ER-1～ER-5 已完成，ER-6 本轮技术证据已补齐、用户任务试用待
 | 阶段                                 | 主要落点                                                                               | 修改内容与退出条件                                                                         |
 |--------------------------------------|----------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------|
 | ER-1（已完成）                       | `Invocation`、会话判定组件、`InvocationStatusResponse`、会话级占用只读接口、前端类型   | 集中资格／占用规则及一致性读取，完成普通文本／工具子调用、同版本占用变化与迟到读取测试     |
-| ER-2（已完成）                       | `MybatisExecutionPersistence.completeLocked/stopExpired/acceptLocked`、会话受理事务    | 所有合格终止路径正常释放，只放宽合法重新生成来源；事务和并发测试通过                       |
+| ER-2（已完成）                       | R2DBC 执行完成、租约恢复及会话受理事务    | 所有合格终止路径正常释放，只放宽合法重新生成来源；事务和并发测试通过                       |
 | ER-3（已完成）                       | `ChatHistoryLoader.completed`、`DefaultChatService.regenerate/regenerationSubmission`  | 跳过无完整候选的失败轮；复用原快照和新候选流程；不因旧费用改变上下文                       |
 | ER-4（已完成）                       | `useChatSession.ts`、`BusinessChatPanel.tsx`、浏览器恢复记录、多语言文案               | 分开三类状态；补充复制草稿、损坏信息分流／隔离、上下文标记及有限自动读取                   |
 | ER-5（已完成）                       | 公共账户资源授权、预算核对应用服务、管理核对接口、`ReconciliationPanel.tsx` 和预算展示 | 补齐责任指派与目标账户核对，不模拟 owner；本人／责任人／治理人权限及证据不可得路径通过验证 |
@@ -480,11 +480,7 @@ ER-1～ER-5 已完成，ER-6 本轮技术证据已补齐、用户任务试用待
 | 全量 TypeScript    | 107 项诊断，均不在本次修改的文件中；本阶段修改文件无诊断，不能据此宣布全仓类型检查通过 |
 | 差异检查           | `git diff --check` 通过                                                                |
 
-后端使用 JDK 21，从 `backend` 执行：
-
-```sh
-mvn -o -pl arte-ai -am -Dtest=ConversationExecutionPolicyTest,ConversationHttpIntegrationTest,InvocationHttpIntegrationTest,ToolChatHistoryStoreTest,ToolSubmissionExecutionTest,ToolInvocationIntegrationTest,MybatisExecutionPersistenceTest -Dsurefire.failIfNoSpecifiedTests=false test
-```
+后端复测使用 [当前 R2DBC 与会话恢复用例](backend/arte-ai/ER6_ACCEPTANCE.md#复测方式)。
 
 前端从 `frontend` 执行：
 
@@ -498,7 +494,7 @@ npm run tsc
 
 ### 9.3 ER-2 实施记录（V1.3，2026-11-08）
 
-- `MybatisExecutionPersistence.releaseConversationIfUnblocked` 在原物理事务内复用 ER-1 判定；普通完成、Worker
+- 执行存储在同一 R2DBC 事务内按会话占用资格判定是否释放；普通完成、Worker
   租约失效、取消、Attempt 前终止、排队终止／过期及旧费用核对收尾共用本入口。合格普通文本 UNKNOWN 正常释放，状态、部分结果及预留仍保留。
 - UNKNOWN 的会话／owner／类型化候选缺失或不匹配时保守保留占用；工具声明、工具调用／响应、结构化输出、非生成能力及编排子调用不取得本期放开资格。子调用不释放父
   Run。
@@ -524,11 +520,7 @@ npm run tsc
 | 本机模拟 HTTP/SSE | 36 项通过，仅使用 127.0.0.1 隔离模拟供应商；沙箱端口限制下的初次环境失败已在允许本机绑定后复测通过 |
 | 差异检查 | `git diff --check` 通过 |
 
-使用 JDK 21，在仓库根目录执行：
-
-```sh
-mvn -o -f backend/pom.xml -pl arte-ai -am -Dtest=MybatisExecutionPersistenceTest,RegenerationReconciliationIntegrationTest,ConversationExecutionPolicyTest,ConversationHttpIntegrationTest,InvocationHttpIntegrationTest,DispatchIntegrationTest,DispatchWorkerIntegrationTest,DispatchPreparationIntegrationTest,FreeDispatchPreparationIntegrationTest,ToolChatHistoryStoreTest,ToolChatLoopTest,ToolChatBudgetStoreTest,ToolInvocationIntegrationTest,ToolSubmissionExecutionTest,ToolSchedulingIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false test
-```
+后端复测使用 [当前 R2DBC 与会话恢复用例](backend/arte-ai/ER6_ACCEPTANCE.md#复测方式)。
 
 ER-2 本轮为隔离 H2、同库双实例和本机模拟供应商验证；未使用真实供应商、用户数据库或真实账单，未执行数据迁移、部署或浏览器端到端验收。当时未修改前端业务代码及历史加载，ER-1
 的前端／TypeScript 记录保留为历史证据。ER-3 后续实施见第 9.4 节，整体 38 项验收仍待完成。
@@ -561,11 +553,7 @@ ER-2 本轮为隔离 H2、同库双实例和本机模拟供应商验证；未使
 | 本机模拟 HTTP/SSE | 36 项通过；显式新问题只新增一次独立模型请求，原 UNKNOWN 不自动重试，旧费用预留保留 |
 | 差异检查 | `git diff --check` 通过 |
 
-使用 JDK 21，在仓库根目录执行：
-
-```sh
-mvn -o -f backend/pom.xml -pl arte-ai -am -Dtest=MybatisExecutionPersistenceTest,RegenerationReconciliationIntegrationTest,AdmissionIntegrationTest,ChatHttpIntegrationTest,ConversationExecutionPolicyTest,ConversationHttpIntegrationTest,InvocationHttpIntegrationTest,DispatchIntegrationTest,DispatchWorkerIntegrationTest,DispatchPreparationIntegrationTest,FreeDispatchPreparationIntegrationTest,ToolChatHistoryStoreTest,ToolChatLoopTest,ToolChatBudgetStoreTest,ToolInvocationIntegrationTest,ToolSubmissionExecutionTest,ToolSchedulingIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false test
-```
+后端复测使用 [当前 R2DBC 与会话恢复用例](backend/arte-ai/ER6_ACCEPTANCE.md#复测方式)。
 
 本轮使用新建隔离 H2、同库双实例和仅监听 127.0.0.1 的模拟供应商，未使用真实模型、用户数据库或真实账单。没有新增表、配置开关、历史迁移、部署或浏览器端到端验收；前端代码及
 TypeScript 未在本阶段修改或重测，既有记录不冒充本阶段证据。ER-4～ER-6、恢复时延、用户任务试用和整体 38 项验收仍待完成。

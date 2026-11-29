@@ -2036,14 +2036,12 @@ subjectId、expectedPreferenceVersion 和可访问目标为键，不能更新他
 | WorkspaceWriteGuard                        | 在领域受理事务内锁定授权门控、读取当前资格并执行最终判定；不能在另一个事务返回永久 permit            |
 | ClosureWorkStore／DomainClosureParticipant | 登记关闭操作与领域进度，预检／处理固定操作，版本与租约条件更新；参与者不可用时保留阻塞               |
 
-领域创建资源与初始授权在一个本地事务提交，app 装配相同 DataSource 和事务管理器；公共命令发现已有事务时加入，不另开事务或切换线程。AI
-的现有 MybatisExecutionPersistence 自建事务并使用调度线程，不能通过在 Controller 外包一个事务让它自动加入；需要在其受理／派发事务回调内部调用同步
-WorkspaceWriteGuard，或提供同线程事务内协作端口。不得把两个已提交事务描述成原子受理。
+领域创建资源与初始授权在同一 R2DBC 事务提交。AI 受理和派发存储在响应式事务中复核 `WorkspaceWriteGuard`，并按执行阶段写入会话占用、执行状态及 Outbox。公共命令加入当前事务并共享事务绑定的连接。
 
 #### 3.4 首版表结构与唯一约束
 
 本节新增公共管理表统一采用 `arte_platform_` 前缀，表达租户、工作空间、成员关系与跨业务资源授权的平台公共模块归属。前缀按逻辑模块划分，不按
-Java 包或部署位置划分：公共领域／API／规则／SPI 位于 arte-core，数据实体／Mapper 及数据库适配位于 arte-app，公共领域只见
+Java 包或部署位置划分：公共领域／API／规则／SPI 位于 arte-core，R2DBC 数据库适配位于 arte-app，公共领域只见
 SPI。以下为逻辑字段及约束，DDL 在编码交付中按此生成。所有范围关联须校验同租户；数据库可表达的关系使用联合唯一键／外键约束，其余在持锁事务内检查。
 
 现有 `arte_rbac_` 表继续承载账户、登录及原菜单／功能权限；`arte_platform_principal_identity` 只提供对现有用户的稳定主体映射，复用

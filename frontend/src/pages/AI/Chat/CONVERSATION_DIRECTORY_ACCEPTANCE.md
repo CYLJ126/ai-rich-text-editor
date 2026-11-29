@@ -10,9 +10,9 @@ Drawer、工作空间与会话设置 Tabs、Logo 和顶部完整工具区属于�
 
 ## 代码与状态边界
 
-- [useConversationDirectory](../../../features/ainew/useConversationDirectory.ts)：目录窗口、编辑及原命令状态；只保留置顶＋普通最多
+- [useConversationDirectory](../../../features/ai/useConversationDirectory.ts)：目录窗口、编辑及原命令状态；只保留置顶＋普通最多
   100 个真实会话，独立于当前聊天详情。
-- [ConversationDirectoryList](../../../features/ainew/ConversationDirectoryList.tsx)：两区共用行组件、名称输入、日期／轮数、菜单、一个滚动容器及滚动锚点。
+- [ConversationDirectoryList](../../../features/ai/ConversationDirectoryList.tsx)：两区共用行组件、名称输入、日期／轮数、菜单、一个滚动容器及滚动锚点。
 - [接口封装](../../../services/arte-ai/conversation.ts)
   和[响应校验](../../../services/arte-ai/conversationDirectorySchema.ts)：使用第一阶段的新接口；校验过滤、目标、版本、分页信封和原命令回执。
 - 旧 `useConversations` 保留默认页码行为，新页仅复用详情选择和旧创建请求的恢复；关闭它的旧列表读取，避免两份目录或 N+1

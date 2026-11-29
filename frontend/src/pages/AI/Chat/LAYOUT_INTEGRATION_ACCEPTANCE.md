@@ -17,7 +17,7 @@
 - 临时会话与分组菜单明确未开放；分组／归档／删除不执行业务动作，搜索不发检索请求。独立的平台配置、费用及核对面板仍保持各自既有呈现，不属于本次工作空间／会话设置
   Drawer 的替换范围。
 
-关键实现：[布局状态](../../../features/ainew/useChatLayout.ts)、[Splitter](../../../features/ainew/ChatWorkspaceLayout.tsx)、[目录顶部](../../../features/ainew/ConversationDirectoryHeader.tsx)、[快捷空间](../../../features/workspace/WorkspaceQuickSelect.tsx)、[页面](index.tsx)。
+关键实现：[布局状态](../../../features/ai/useChatLayout.ts)、[Splitter](../../../features/ai/ChatWorkspaceLayout.tsx)、[目录顶部](../../../features/ai/ConversationDirectoryHeader.tsx)、[快捷空间](../../../features/workspace/WorkspaceQuickSelect.tsx)、[页面](index.tsx)。
 
 浏览器检查修复了两处实际问题：背景包装层缺少 flex／min-height 约束会撑高列表，导致后台连读；隐藏侧栏或程序化锚点补偿产生的
 scroll 不得触发续页。最终列表拥有独立且有界的滚动高度。
