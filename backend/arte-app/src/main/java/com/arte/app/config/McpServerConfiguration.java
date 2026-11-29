@@ -27,7 +27,7 @@ import java.util.Map;
  **/
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
-@ConditionalOnProperty(name = {"arte.article.mcp.enabled", "spring.ai.mcp.server.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "spring.ai.mcp.server.enabled", havingValue = "true")
 public class McpServerConfiguration {
 
     @Bean

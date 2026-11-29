@@ -35,7 +35,7 @@ import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
  * @since 2026/11/12 16:59 ✾
  */
 @Service
-@ConditionalOnProperty(name = {"arte.article.mcp.enabled", "arte.article.writing.enabled", "arte.ai.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "spring.ai.mcp.server.enabled", havingValue = "true")
 public class ArticleKnowledgeMcpTools {
 
     private final ArticleWritingQueries queries;

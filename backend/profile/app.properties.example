@@ -43,15 +43,6 @@ arte.observability.ai-http.enabled=true
 logging.level.com.arte.core.diagnostics.OperationObservation=INFO
 # 输出AI 请求汇总：AI_HTTP_METRICS。
 logging.level.com.arte.app.diagnostics.AiHttpObservationFilter=INFO
-# 重要，防止输入长度不一致报错
-# ======================== Spring AI 配置 ========================
-# 旧版 Spring AI 从应用进程的环境变量读取密钥，构建资源只保存变量引用。
-# ======================== MCP 客户端配置 ========================
-# ======================== MCP 服务端配置 ========================
-spring.ai.mcp.server.name=arte-mcp-server
-# 配置路径为 项目根路径加端点路径，如 http://localhost:8000/arte/mcp
-spring.ai.mcp.server.endpoint=/mcp
-spring.ai.mcp.server.disallow-delete=true
 
 # ======================== 公共平台与工作空间配置 ========================
 # Maven 将本段过滤到 classpath:platform/config/application.properties，由 application.yml 导入。
@@ -80,7 +71,7 @@ arte.ai.automation.enabled=false
 arte.ai.automation.agent-enabled=false
 arte.article.collaboration.enabled=false
 arte.article.search.enabled=false
-# 新文章受权 MCP 查询和编辑预检
+# 文章写作、AI 和此开关均开启时，在 /arte/mcp 提供受权查询和编辑预检。
 arte.article.mcp.enabled=false
 arte.article.local-edit-tool.enabled=false
 arte.article.search.elasticsearch.enabled=false
