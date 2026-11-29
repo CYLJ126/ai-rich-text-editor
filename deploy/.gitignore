@@ -4,5 +4,6 @@ backend/artifacts/
 frontend/artifacts/
 .idea
 certs/
+models/
 validation.local/
 docker-compose.zsc.yml

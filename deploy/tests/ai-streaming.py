@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""隔离验证官方 Nginx 镜像的 SSE 首段交付及 HTTP 上游连接复用，不调用业务服务。"""
+"""隔离验证 Nginx 的 AI 和 MCP SSE 首段交付及 HTTP 上游连接复用。"""
 import http.client
 import http.server
 import json
@@ -29,16 +29,27 @@ for origin, authority in [('https://backend', 'backend:443'), ('http://backend',
     assert result.stdout.decode() == authority, '上游默认端口错误'
 
 ports, encodings = [], []
+mcp_first_frame = threading.Event()
+mcp_stream_open = []
+mcp_headers = []
 
 class Provider(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def log_message(self, *_): pass
     def do_GET(self):
+        if self.path == '/arte/mcp':
+            mcp_headers.extend(self.headers.get(key) for key in
+                               ('Mcp-Session-Id', 'MCP-Protocol-Version', 'Last-Event-ID', 'Authorization'))
+            self.stream()
+            return
         self.send_response(200); self.send_header('Content-Length', '2'); self.end_headers()
         self.wfile.write(b'ok'); self.wfile.flush()
     def do_POST(self):
         self.rfile.read(int(self.headers.get('Content-Length', 0)))
         ports.append(self.client_address[1]); encodings.append(self.headers.get('Accept-Encoding'))
+        self.stream()
+
+    def stream(self):
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.send_header('Transfer-Encoding', 'chunked')
@@ -46,7 +57,10 @@ class Provider(http.server.BaseHTTPRequestHandler):
         def chunk(body):
             self.wfile.write(f'{len(body):x}\r\n'.encode() + body + b'\r\n'); self.wfile.flush()
         chunk(b'data: first\n\n')
-        time.sleep(1.5)
+        if self.path == '/arte/mcp':
+            mcp_stream_open.append(mcp_first_frame.wait(4))
+        else:
+            time.sleep(1.5)
         chunk(b'data: last\n\n')
         self.wfile.write(b'0\r\n\r\n'); self.wfile.flush()
 
@@ -92,8 +106,21 @@ try:
         measurements.append({'firstFrameMs': round(first, 2), 'totalMs': round((time.monotonic() - began) * 1000, 2)})
     assert len(ports) == 2 and ports[0] == ports[1], '上游 TCP 未复用'
     assert encodings == ['identity', 'identity']
+    session_headers = {'Mcp-Session-Id': 'session-fixture', 'MCP-Protocol-Version': '2025-06-18',
+                       'Last-Event-ID': 'event-fixture', 'Authorization': 'Bearer test-token'}
+    client.request('GET', '/arte/mcp', headers={'Accept': 'text/event-stream',
+                   'Accept-Encoding': 'gzip', **session_headers})
+    response = client.getresponse()
+    assert response.status == 200 and response.getheader('Content-Type') == 'text/event-stream'
+    assert response.getheader('Content-Encoding') is None
+    assert response.read(len(b'data: first\n\n')) == b'data: first\n\n'
+    mcp_first_frame.set()
+    assert response.read() == b'data: last\n\n'
+    assert mcp_stream_open == [True], 'MCP 首帧未在上游结束前到达'
+    assert mcp_headers == list(session_headers.values()), 'MCP 会话或认证请求头未转发'
     print(json.dumps({'proxy': 'nginx:1.27-alpine', 'syntheticTailDelayMs': 1500,
-                      'upstreamTcpReused': True, 'gzipDisabled': True, 'samples': measurements}))
+                      'upstreamTcpReused': True, 'gzipDisabled': True, 'mcpStreaming': True,
+                      'samples': measurements}))
 except Exception:
     if container:
         logs = subprocess.run(['docker', 'logs', '--tail', '20', container], capture_output=True, text=True)

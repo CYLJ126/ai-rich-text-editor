@@ -61,7 +61,6 @@ services:
       HTTP_PROXY_PORT: ${HTTP_PROXY_PORT:-0}
     volumes:
       - backend-logs:/usr/local/data/log/AIRichTextEditor
-      - backend-uploads:/app/data/uploads
       - backend-secrets:/app/secrets
       - type: bind
         source: ${ARTE_BACKEND_CONFIG_FILE:-../backend/profile/app.properties}
@@ -103,5 +102,4 @@ services:
 volumes:
   redis-data:
   backend-logs:
-  backend-uploads:
   backend-secrets:

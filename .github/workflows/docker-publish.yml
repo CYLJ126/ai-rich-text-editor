@@ -30,6 +30,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -54,6 +56,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
             type=sha,prefix=sha-
+            type=raw,value=sha-${{ github.sha }}
 
       - name: Build and push
         uses: docker/build-push-action@v7
@@ -79,20 +82,37 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
 
       - name: Package deployment files
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
+          IMAGE_VERSION: sha-${{ github.sha }}
         run: |
           zip -r "ai-rich-text-editor-deploy-${RELEASE_TAG}.zip" deploy \
             -x "deploy/backend/artifacts/*" "deploy/frontend/artifacts/*" \
-               "deploy/.env" "deploy/certs/*" "deploy/validation.local/*"
+               "deploy/.env" "deploy/certs/*" "deploy/models/*" "deploy/validation.local/*" \
+               "deploy/.env.example" "deploy/docker-compose.yml" "deploy/docker-compose.external.yml"
           python3 - <<'PYTHON'
           import os
           from pathlib import Path
           from zipfile import ZipFile
           archive = f"ai-rich-text-editor-deploy-{os.environ['RELEASE_TAG']}.zip"
+          version = os.environ["IMAGE_VERSION"]
+          compose_default = "${ARTE_VERSION:-latest}"
+          release_default = "${ARTE_VERSION:-" + version + "}"
+          pinned_files = (
+              ("deploy/.env.example", "ARTE_VERSION=latest", "ARTE_VERSION=" + version),
+              ("deploy/docker-compose.yml", compose_default, release_default),
+              ("deploy/docker-compose.external.yml", compose_default, release_default),
+          )
           with ZipFile(archive, "a") as bundle:
+              for path, source, target in pinned_files:
+                  template = Path(path).read_text(encoding="utf-8")
+                  if source not in template:
+                      raise ValueError(f"Missing image version placeholder in {path}")
+                  bundle.writestr(path, template.replace(source, target))
               for line in Path("deploy/mysql/sql/arte-current-schema.sql").read_text().splitlines():
                   if line.startswith("SOURCE "):
                       module, name = line.removeprefix("SOURCE /arte-schema/").removesuffix(";").split("/", 1)

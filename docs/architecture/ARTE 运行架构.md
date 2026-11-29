@@ -58,7 +58,7 @@ Boot 配置的共享 `ConnectionFactory`、`DatabaseClient` 和 R2DBC 事务管�
 | `redis-data`                        | 登录在线状态、缓存、搜索会话和运行协调数据。Compose 开启 AOF。实时通知中断后可按接口回读已持久化的状态及事件                 |
 | `es-data` 或外部 Elasticsearch      | 按代次保存检索投影。根据各索引的初始化、回填和校准流程重建，并验证可查询范围与新鲜度                                         |
 | `backend-secrets` 与外部密钥配置    | 密钥卷保留登录使用的 JWT 签名与 SM2 材料。模型凭据加密密钥通过 `ARTE_MODEL_CREDENTIAL_KEY` 提供，恢复数据库时使用匹配的密钥  |
-| `backend-logs` 和 `backend-uploads` | 日志卷用于查询后端运行日志。Compose 另保留后端上传目录挂载，文章附件恢复按上表的 MySQL 或私有桶来源核对                      |
+| `backend-logs`                      | 持久化后端运行日志，便于排查和回溯                                                                                         |
 
 [文章附件存储](../../backend/arte-article/AC3.md) · [密钥持久化](../../deploy/DOCKER_DEPLOY.md#persistent-encryption-keys) · [更新与运维](../../deploy/readme.md#更新和运维)
 

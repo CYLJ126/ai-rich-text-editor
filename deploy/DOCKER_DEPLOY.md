@@ -28,6 +28,8 @@ The example file contains local-development service passwords. Replace the MySQL
 Both Compose variants enable AI, article writing, canvas, MCP, Elasticsearch indexing, semantic search, automation and
 the agent by default. The homepage is `/Article` and attachments use `local` storage. See the
 [configuration reference](#compose-env-reference) for dependencies and overrides.
+The bundled Nginx streams `/arte/mcp` responses. Disable response buffering and compression for the same route
+on any additional reverse proxy.
 
 ## First login and initialization
 
@@ -127,12 +129,28 @@ Use both flags to build locally and start Kibana:
 
     .\compose-up.ps1 -BuildLocal -Observability
 
+## Mount a BGE Large model
+
+Place the ONNX weights and tokenizer in the same host directory, such as `deploy/models`. Use their actual filenames in `.env`.
+
+```dotenv
+ARTE_AI_LOCAL_EMBEDDING_PROVIDER=bge-large
+ARTE_AI_LOCAL_EMBEDDING_MODEL_DIR=./models
+ARTE_AI_LOCAL_EMBEDDING_MODEL_URI=file:/app/models/model.onnx
+ARTE_AI_LOCAL_EMBEDDING_TOKENIZER_URI=file:/app/models/tokenizer.json
+```
+
+Run `./compose-up.sh --embedding-models` on Linux or macOS or `.\compose-up.ps1 -EmbeddingModels` on Windows.
+The option mounts an existing host directory read-only at `/app/models`. It works with external dependency,
+local build and HTTPS options. When invoking Compose directly, append `-f docker-compose.embedding.yml`
+after the applicable base file.
+
 <a id="compose-env-reference"></a>
 
 ## `.env` reference
 
-The tables cover all 51 entries in [`.env.example`](.env.example). Defaults are the values in a copy of the example file.
-Blank values follow the behavior listed in their rows. Uncomment the two optional entries only when needed.
+The tables cover all 52 entries in [`.env.example`](.env.example). Defaults are the values in the source checkout example.
+Blank values follow the behavior listed in their rows. Uncomment the three optional entries when needed.
 The example passwords and Kibana keys are for local testing. Set distinct values for each production deployment.
 After editing `.env`, rerun the startup script for your deployment mode to apply the changes.
 
@@ -142,7 +160,7 @@ After editing `.env`, rerun the startup script for your deployment mode to apply
 | --- | --- | --- |
 | `ARTE_REGISTRY` | `ghcr.io/cylj126` | Registry and namespace for published images. Used when running published images. |
 | `ARTE_IMAGE_NAME` | `ai-rich-text-editor` | Prefix for published image names. Compose appends the backend, frontend or Elasticsearch suffix. |
-| `ARTE_VERSION` | `latest` | Tag for published ARTE images. Pin a published tag that exists for the ARTE images used by the stack. |
+| `ARTE_VERSION` | `latest` | Tag for published ARTE images. A release bundle defaults to its own `sha-<full commit SHA>` tag. To override it, use a published tag available for the images in the stack. |
 | `ARTE_BIND_ADDRESS` | `0.0.0.0` | Host bind address for the frontend HTTP port and optional HTTPS port. Use `127.0.0.1` for local-only access. |
 | `ARTE_PORT` | `8000` | Host HTTP port mapped to port `8080` in the frontend container. |
 | `ARTE_HTTPS_PORT` | `8443` | Host HTTPS port mapped to frontend port `8443` when the HTTPS overlay is loaded. |
@@ -196,6 +214,7 @@ After editing `.env`, rerun the startup script for your deployment mode to apply
 | --- | --- | --- |
 | `ARTE_AI_EVENTS_TRANSPORT` | `local` | AI event notification transport. `local` publishes within a process. `redis` reuses the application's Redis client for delivery across instances. Used when AI is enabled. |
 | `ARTE_AI_LOCAL_EMBEDDING_PROVIDER` | `bge-small` | Uses the packaged BGE Small model when AI is enabled. Set it to an empty value to disable local embeddings, or select `bge-large` for a mounted model and tokenizer. |
+| `ARTE_AI_LOCAL_EMBEDDING_MODEL_DIR` | Commented out | Host directory used by the Embedding overlay. Defaults to `./models` relative to `deploy` and mounts read-only at `/app/models`. |
 | `ARTE_AI_LOCAL_EMBEDDING_MODEL_URI` | Blank | URI for `bge-large` model weights. Use a local file readable in the container, such as `file:/app/models/model.onnx` after mounting it. |
 | `ARTE_AI_LOCAL_EMBEDDING_TOKENIZER_URI` | Blank | URI for the `bge-large` tokenizer. Use a local file readable in the container, such as `file:/app/models/tokenizer.json` after mounting it. |
 | `ARTE_AI_LOCAL_EMBEDDING_GPU_DEVICE_ID` | `-1` | Compute device for `bge-large`. `-1` selects the CPU. A GPU-capable runtime can use a device index such as `0`. |
@@ -230,7 +249,7 @@ After editing `.env`, rerun the startup script for your deployment mode to apply
     docker compose logs -f backend
     docker compose down
 
-docker compose down -v permanently removes the database, indexes, uploaded files and generated security keys.
+docker compose down -v permanently removes the database (including local attachments), indexes and generated security keys.
 
 On its first start with an empty mysql-data volume, MySQL initializes the database named by `MYSQL_DATABASE`.
 

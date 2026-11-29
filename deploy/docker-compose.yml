@@ -125,7 +125,6 @@ services:
       HTTP_PROXY_PORT: ${HTTP_PROXY_PORT:-0}
     volumes:
       - backend-logs:/usr/local/data/log/AIRichTextEditor
-      - backend-uploads:/app/data/uploads
       - backend-secrets:/app/secrets
     healthcheck:
       test: ["CMD", "curl", "-fsS", "--max-time", "3", "-X", "POST", "-H", "Connection: close", "-o", "/dev/null", "http://127.0.0.1:12636/arte/auth/getPubKey"]
@@ -205,5 +204,4 @@ volumes:
   redis-data:
   es-data:
   backend-logs:
-  backend-uploads:
   backend-secrets:

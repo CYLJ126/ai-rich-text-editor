@@ -6,4 +6,8 @@
 !deploy/backend/**
 backend/profile/app.properties
 backend/**/target/
+backend/**/log/
+backend/**/logs/
+backend/**/@log.path@/
+backend/**/*.log
 deploy/backend/artifacts/

@@ -34,6 +34,7 @@ Compose 默认使用镜像自带的 BGE Small，开启 AI 时装配本地 Embedd
 
 标准版和外部依赖版默认开启 AI、文章工作台、白板、MCP、Elasticsearch 投影、语义检索、AI 自动化及 Agent。
 附件默认使用 `local`，首页为 `/Article`。各开关的依赖和覆盖方式见 [配置参考](#compose-env-reference)。
+内置 Nginx 在 `/arte/mcp` 按流式 HTTP 转发。部署额外的反向代理时，同样关闭该路径的响应缓冲和压缩。
 
 ## 初始化与首次登录
 
@@ -124,12 +125,27 @@ Kibana 默认只监听 127.0.0.1:5601。Compose 会自动设置 kibana_system �
 
     .\compose-up.ps1 -BuildLocal -Observability
 
+## 挂载 BGE Large 模型
+
+把 ONNX 权重和分词器放在宿主机同一个目录下，例如 `deploy/models`。按实际文件名设置 `.env`。
+
+```dotenv
+ARTE_AI_LOCAL_EMBEDDING_PROVIDER=bge-large
+ARTE_AI_LOCAL_EMBEDDING_MODEL_DIR=./models
+ARTE_AI_LOCAL_EMBEDDING_MODEL_URI=file:/app/models/model.onnx
+ARTE_AI_LOCAL_EMBEDDING_TOKENIZER_URI=file:/app/models/tokenizer.json
+```
+
+Linux 或 macOS 用 `./compose-up.sh --embedding-models`，Windows 用 `.\compose-up.ps1 -EmbeddingModels`。
+该选项把已有的宿主机目录只读挂载到 `/app/models`，可与外部依赖、源码构建和 HTTPS 选项叠加。
+直接调用 Compose 时，在对应的基础文件后追加 `-f docker-compose.embedding.yml`。
+
 <a id="compose-env-reference"></a>
 
 ## `.env` 配置参考
 
-下表覆盖 [`.env.example`](.env.example) 中的 51 项。默认值是从示例复制后的值，标为“留空”时仍按各行的条件生效。
-标为“注释”的两项按用途启用。密码和 Kibana 密钥的示例值用于本地验证，正式部署应为每套环境设置独立值。
+下表覆盖 [`.env.example`](.env.example) 中的 52 项。默认值是源码示例中的值，标为“留空”时仍按各行的条件生效。
+标为“注释”的三项按用途启用。密码和 Kibana 密钥的示例值用于本地验证，正式部署应为每套环境设置独立值。
 修改 `.env` 后重新运行对应模式的启动脚本，让 Compose 应用新配置。
 
 ### 镜像、端口与运行资源
@@ -138,7 +154,7 @@ Kibana 默认只监听 127.0.0.1:5601。Compose 会自动设置 kibana_system �
 | --- | --- | --- |
 | `ARTE_REGISTRY` | `ghcr.io/cylj126` | 发布镜像的 registry 和命名空间。使用发布镜像时生效。 |
 | `ARTE_IMAGE_NAME` | `ai-rich-text-editor` | 发布镜像的名称前缀。Compose 为后端、前端和 Elasticsearch 自动追加服务后缀。 |
-| `ARTE_VERSION` | `latest` | ARTE 发布镜像标签。固定部署版本时，填入三种镜像对应的已发布标签。 |
+| `ARTE_VERSION` | `latest` | ARTE 发布镜像标签。Release 部署包默认使用同次发布的 `sha-<完整提交 SHA>` 标签。可显式设置为对应镜像的其他已发布标签。 |
 | `ARTE_BIND_ADDRESS` | `0.0.0.0` | 前端映射到宿主机时的监听地址，适用于 HTTP 和可选 HTTPS。仅供本机访问时用 `127.0.0.1`。 |
 | `ARTE_PORT` | `8000` | 宿主机 HTTP 端口，映射到前端容器的 `8080`。 |
 | `ARTE_HTTPS_PORT` | `8443` | 宿主机 HTTPS 端口。加载 HTTPS 覆盖文件时映射到前端容器的 `8443`。 |
@@ -192,6 +208,7 @@ Kibana 默认只监听 127.0.0.1:5601。Compose 会自动设置 kibana_system �
 | --- | --- | --- |
 | `ARTE_AI_EVENTS_TRANSPORT` | `local` | AI 事件通知方式。`local` 在当前进程内发布，`redis` 复用应用的 Redis 客户端跨实例传输。AI 开启时生效。 |
 | `ARTE_AI_LOCAL_EMBEDDING_PROVIDER` | `bge-small` | AI 开启时使用镜像自带的 BGE Small。可显式设为空以关闭，或选 `bge-large` 使用挂载的模型和分词器。 |
+| `ARTE_AI_LOCAL_EMBEDDING_MODEL_DIR` | 注释 | 加载 Embedding 挂载覆盖文件时使用的宿主机目录，默认 `./models`，相对路径以 `deploy` 为基准。只读挂载到 `/app/models`。 |
 | `ARTE_AI_LOCAL_EMBEDDING_MODEL_URI` | 留空 | `bge-large` 的模型权重 URI。使用容器可读的本地文件，例如挂载后的 `file:/app/models/model.onnx`。 |
 | `ARTE_AI_LOCAL_EMBEDDING_TOKENIZER_URI` | 留空 | `bge-large` 的分词器 URI。使用容器可读的本地文件，例如挂载后的 `file:/app/models/tokenizer.json`。 |
 | `ARTE_AI_LOCAL_EMBEDDING_GPU_DEVICE_ID` | `-1` | `bge-large` 的计算设备。`-1` 使用 CPU，支持 GPU 的运行环境可填设备编号，例如 `0`。 |
@@ -234,7 +251,7 @@ Kibana 默认只监听 127.0.0.1:5601。Compose 会自动设置 kibana_system �
 
     docker compose down
 
-删除数据卷会永久删除数据库、索引、上传文件和自动生成的密钥：
+删除数据卷会永久删除数据库（含本地附件）、索引和自动生成的密钥：
 
     docker compose down -v
 
@@ -248,7 +265,9 @@ MySQL 初始化 SQL 只会在全新 mysql-data volume 上运行。部署采用�
 - ghcr.io/cylj126/ai-rich-text-editor-frontend
 - ghcr.io/cylj126/ai-rich-text-editor-elasticsearch
 
-标签包含完整版本、主次版本、latest 和提交 SHA，并附带 SBOM 与 provenance。首次发布后，需要在 GitHub Packages 设置中把三个包改为 Public，匿名用户才能直接拉取。
+镜像包含版本标签和提交 SHA 标签，并附带 SBOM 与 provenance。正式 Release 还会更新 `latest`。
+每个 Release 部署包中的示例和 Compose 默认值固定为同次发布的完整提交 SHA 标签，使初始化 SQL 和镜像来自同一次发布。
+首次发布后，需要在 GitHub Packages 设置中把三个包改为 Public，匿名用户才能直接拉取。
 
 ## 常见问题
 

@@ -8,11 +8,16 @@ build_local=false
 external=false
 observability=false
 https=false
+embedding_models=false
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --https)
       https=true
+      shift
+      ;;
+    --embedding-models)
+      embedding_models=true
       shift
       ;;
     --build-local)
@@ -58,6 +63,7 @@ fi
 compose() {
   if [ "$observability" = true ]; then set -- --profile observability "$@"; fi
   if [ "$https" = true ]; then set -- -f docker-compose.https.yml "$@"; fi
+  if [ "$embedding_models" = true ]; then set -- -f docker-compose.embedding.yml "$@"; fi
   if [ "$build_local" = true ]; then set -- -f "$build_compose_file" "$@"; fi
   docker compose -f "$base_compose_file" "$@"
 }

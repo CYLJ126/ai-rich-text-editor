@@ -3,6 +3,7 @@ param(
   [switch]$External,
   [switch]$Observability,
   [switch]$Https,
+  [switch]$EmbeddingModels,
   [Parameter(ValueFromRemainingArguments = $true)]
   [string[]]$ComposeArgs
 )
@@ -21,6 +22,9 @@ $composeFiles = @('-f', $baseComposeFile)
 if ($BuildLocal) {
   $buildComposeFile = if ($External) { 'docker-compose.external.build.yml' } else { 'docker-compose.build.yml' }
   $composeFiles += @('-f', $buildComposeFile)
+}
+if ($EmbeddingModels) {
+  $composeFiles += @('-f', 'docker-compose.embedding.yml')
 }
 if ($Https) {
   $composeFiles += @('-f', 'docker-compose.https.yml')

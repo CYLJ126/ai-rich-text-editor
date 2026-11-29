@@ -1,0 +1,9 @@
+services:
+  backend:
+    volumes:
+      - type: bind
+        source: ${ARTE_AI_LOCAL_EMBEDDING_MODEL_DIR:-./models}
+        target: /app/models
+        read_only: true
+        bind:
+          create_host_path: false
