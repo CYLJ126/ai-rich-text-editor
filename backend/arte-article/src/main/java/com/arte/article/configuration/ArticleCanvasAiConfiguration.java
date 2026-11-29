@@ -33,7 +33,7 @@ import java.util.Map;
  * @since 2026/11/18 13:26 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = {"arte.article.ai-context.enabled", "arte.ai.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 class ArticleCanvasAiConfiguration {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final boolean newCalls;

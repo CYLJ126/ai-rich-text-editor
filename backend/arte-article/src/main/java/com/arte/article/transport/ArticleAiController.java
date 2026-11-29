@@ -8,7 +8,6 @@ import com.arte.article.application.ArticleAiService;
 import com.arte.article.contract.ArticleAi.*;
 import com.arte.article.contract.ArticleChatDirectory;
 import com.arte.article.contract.ArticleChatProposal;
-import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.core.pojo.ResultContext;
@@ -38,10 +37,6 @@ public class ArticleAiController {
     private final ChatCommandService publicChat;
     private final ToolManagementAccess tools;
 
-    public ArticleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors) {
-        this(service, adoption, actors, null, null);
-    }
-
     public ArticleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors,
                                ChatCommandService publicChat, ToolManagementAccess tools) {
         this.service = service;
@@ -52,19 +47,13 @@ public class ArticleAiController {
     }
 
     public boolean sharedChatAvailable() {
-        return publicChat != null && publicChat.sendsEnabled();
-    }
-
-    private void requirePublicChat() {
-        if (publicChat == null)
-            throw new ArticleFailure(com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY);
+        return publicChat.sendsEnabled();
     }
 
     @PreAuthorize("isAuthenticated()")
     @PostMapping("/conversations/public-create")
     public Mono<ResultContext<ConversationLink>> createPublic(Authentication auth, @RequestBody ArticleChatDirectory.Create body,
                                                               @RequestHeader("Idempotency-Key") String key) {
-        requirePublicChat();
         return actors.resolve(auth)
                 .flatMap(actor -> service.createPublicConversation(actor, auth, body, key, publicChat,
                         tools == null ? null : tools.capture(auth)))
@@ -74,7 +63,6 @@ public class ArticleAiController {
     @PreAuthorize("isAuthenticated()")
     @PostMapping("/conversations/window")
     public Mono<ResultContext<ConversationList.Window>> window(Authentication auth, @RequestBody ArticleChatDirectory.Window body) {
-        requirePublicChat();
         return actors.resolve(auth)
                 .flatMap(actor -> service.publicWindow(actor, auth, body))
                 .map(ResultContext::success);
@@ -83,7 +71,6 @@ public class ArticleAiController {
     @PreAuthorize("isAuthenticated()")
     @PostMapping("/conversations/page")
     public Mono<ResultContext<ConversationList.Page>> page(Authentication auth, @RequestBody ArticleChatDirectory.Page body) {
-        requirePublicChat();
         return actors.resolve(auth)
                 .flatMap(actor -> service.publicPage(actor, auth, body))
                 .map(ResultContext::success);

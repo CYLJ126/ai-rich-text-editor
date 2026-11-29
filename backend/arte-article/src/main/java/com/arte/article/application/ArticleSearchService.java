@@ -1,6 +1,5 @@
 package com.arte.article.application;
 
-import com.arte.ai.spi.adapter.ResourceRetrievalProvider;
 import com.arte.article.contract.ArticleCollaboration;
 import com.arte.article.contract.ArticleFailure;
 import com.arte.article.contract.ArticleSearch;
@@ -22,7 +21,6 @@ import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
 
 import java.time.Instant;
@@ -32,7 +30,8 @@ import java.util.stream.Collectors;
 
 import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.article.contract.ArticleOrganization.FeedView.ALL;
-import static com.arte.core.constant.platform.PlatformActions.*;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_FOLDER_READ;
+import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
 
@@ -88,7 +87,7 @@ public final class ArticleSearchService {
             tx.readOnly(() -> requireSearchableFolder(actor, query.workspaceFilters(), query.filters().catalogId()));
         }
         if (query.keyword().isEmpty()) {
-            return tx.readOnly(() -> query(actor, query, Mode.SQL, false));
+            return tx.readOnly(() -> query(actor, query, Mode.SQL));
         }
         if (query.mode() == Mode.SEMANTIC || query.mode() == Mode.HYBRID) {
             if (semantic == null || !semantic.semanticAvailable()) throw new ArticleFailure(INDEX_NOT_READY);
@@ -99,9 +98,9 @@ public final class ArticleSearchService {
         }
         Mode mode = index == null || query.titleOnly() ? Mode.SQL : query.mode();
         try {
-            return tx.readOnly(() -> query(actor, query, mode, false));
+            return tx.readOnly(() -> query(actor, query, mode));
         } catch (IndexUnavailable failure) {
-            return tx.readOnly(() -> query(actor, query, Mode.SQL, false));
+            return tx.readOnly(() -> query(actor, query, Mode.SQL));
         }
     }
 
@@ -168,27 +167,7 @@ public final class ArticleSearchService {
         }
     }
 
-    ResourceRetrievalProvider.Candidates aiCandidates(TrustedActor actor, Scope scope, ResourceRetrievalProvider.Query request) {
-        Query query = new Query(List.of(scope), request.keyword(), null, request.limit(), Mode.SQL, null, null);
-        return tx.readOnly(() -> {
-            Results matches = query(actor, query, Mode.SQL, true);
-            List<ResourceRetrievalProvider.Candidate> candidates = new ArrayList<>();
-            long watermark = 0;
-            for (Match match : matches.items()) {
-                Summary article = match.article();
-                Target source = target(article);
-                ArticleJdbcStore.RevisionData revision = articles.revision(source, article.revisionNo()).orElseThrow(() -> new ArticleFailure(NOT_FOUND));
-                ResourceVersionRef reference = new ResourceVersionRef(ARTICLE.value(), article.articleId(),
-                        Long.toString(article.revisionNo()), null, null, revision.digest());
-                candidates.add(new ResourceRetrievalProvider.Candidate(reference, candidates.size() + 1));
-                watermark = Math.max(watermark, search.latestNotice(source));
-            }
-            return new ResourceRetrievalProvider.Candidates(candidates, "article-sql-v1", watermark,
-                    matches.scanLimited() || matches.nextCursor() != null);
-        });
-    }
-
-    private Results query(TrustedActor actor, Query query, Mode mode, boolean requireEgress) {
+    private Results query(TrustedActor actor, Query query, Mode mode) {
         ArticleTagAdapter.requireFilter(articles, authorization, actor, query.tagSelection());
         String subject = actor.principal().subjectId();
         List<Scope> scopes = query.workspaceFilters();
@@ -207,11 +186,8 @@ public final class ArticleSearchService {
             List<Summary> candidates = rows.stream().map(row -> row.head().view()).toList();
             List<Summary> allowed = new ArrayList<>();
             List<AccessDecision> decisions = authorization.batchCheck(actor, candidates.stream().map(article -> access(target(article))).toList());
-            List<AccessDecision> egress = requireEgress ? authorization.batchCheck(actor, candidates.stream().map(article ->
-                    new AccessRequest(article.scope(), new ResourceRef(article.scope().tenantId(), ARTICLE, article.articleId()),
-                            ARTICLE_EGRESS, "article-ai-retrieval")).toList()) : List.of();
             for (int i = 0; i < candidates.size(); i++) {
-                if (decisions.get(i).allowed() && (!requireEgress || egress.get(i).allowed())) {
+                if (decisions.get(i).allowed()) {
                     allowed.add(candidates.get(i));
                 }
             }

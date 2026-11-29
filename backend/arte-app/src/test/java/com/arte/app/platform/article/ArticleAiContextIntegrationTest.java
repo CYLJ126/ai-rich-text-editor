@@ -28,7 +28,6 @@ import com.arte.ai.pojo.generation.GenerationOptions;
 import com.arte.ai.pojo.generation.GenerationRequest;
 import com.arte.ai.pojo.generation.ModelResult;
 import com.arte.ai.spi.adapter.ResourceContextAdapter;
-import com.arte.ai.spi.adapter.ResourceRetrievalProvider;
 import com.arte.ai.spi.auth.ExecutionPreparationAuthorizationResolver;
 import com.arte.ai.spi.auth.ExecutionReadAuthorizationResolver;
 import com.arte.app.platform.persistence.JdbcPublicTransactionRunner;
@@ -104,7 +103,6 @@ class ArticleAiContextIntegrationTest {
     private Connection schemaConnection;
     private JdbcPublicTransactionRunner transactions;
     private ArticleAiContextAdapter adapter;
-    private ArticleAiRetrievalProvider retrieval;
     private ArticleJdbcStore articles;
     private ArticleAiStore aiStore;
     private AuthorizationService authorization;
@@ -127,7 +125,6 @@ class ArticleAiContextIntegrationTest {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         String schema = (Files.readString(Path.of("../arte-article/scripts/arte-article-ac0-ddl-mysql.sql")) + "\n"
                 + Files.readString(Path.of("../arte-article/scripts/arte-article-ac6-ddl-mysql.sql")) + "\n"
-                + Files.readString(Path.of("../arte-article/scripts/arte-article-ac12-chat-proposal-migration.sql")) + "\n"
                 + Files.readString(Path.of("../arte-article/scripts/arte-article-ai-preparation-migration-mysql.sql")))
                 .replace(" character set ascii collate ascii_bin", "")
                 .replaceAll("(?im)^\\h*engine\\h*=.*\\R", "")
@@ -172,8 +169,6 @@ class ArticleAiContextIntegrationTest {
             }
         };
         adapter = new ArticleAiContextAdapter(articles, authorization, guard, identities, transactions, Clock.systemUTC());
-        retrieval = new ArticleAiRetrievalProvider(new ArticleSearchService(articles, null, null, notices, authorization,
-                transactions, null), adapter);
         codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
         document = codec.validate(new DocumentInput("article-tiptap-v1", JSON));
         transactions.required(() -> {
@@ -536,19 +531,6 @@ class ArticleAiContextIntegrationTest {
         jdbc.update("""
                 INSERT INTO arte_ai_conversation_metadata VALUES (?,?,?,?,true,0,?,true,true,NULL,0,NULL,?,?,true)
                 """, key, owner, id, title, pinned, time, time);
-    }
-
-    @Test
-    void sqlRetrievalReturnsAuthorizedFixedCandidatesAndActualRevisionWatermark() {
-        var context = context("alice", SCOPE);
-        var query = new ResourceRetrievalProvider.Query("开始", 10);
-        var matches = retrieval.retrieve(query, context).block(WAIT);
-        assertEquals("article-sql-v1", matches.indexVersion());
-        assertEquals(jdbc.queryForObject("SELECT MAX(sequence_no) FROM arte_article_notice", Long.class), matches.watermark());
-        assertEquals(List.of(new ResourceRetrievalProvider.Candidate(reference("article-a", null, null, document.digest()), 1)),
-                matches.items());
-        egress = false;
-        assertTrue(retrieval.retrieve(query, context).block(WAIT).items().isEmpty());
     }
 
     @ParameterizedTest

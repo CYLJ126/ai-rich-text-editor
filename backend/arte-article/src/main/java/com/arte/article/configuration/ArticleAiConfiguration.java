@@ -46,7 +46,7 @@ import static com.arte.ai.api.entry.ActionPresetDefinition.Kind.*;
  */
 @Configuration(proxyBeanMethods = false)
 @Import(ArticleKnowledgeMcpTools.class)
-@ConditionalOnProperty(name = {"arte.article.ai-writing.enabled", "arte.article.ai-context.enabled", "arte.ai.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
 class ArticleAiConfiguration {
 
     @Bean
@@ -154,20 +154,13 @@ class ArticleAiConfiguration {
 
     @Bean
     ArticleAiAdoptionService articleAiAdoptionService(ArticleAiService ai, ArticleAiAdoptionService.ReactiveAdoptions adoptions,
-                                                      ObjectProvider<ChatResultEvidenceService> chatResults,
-                                                      ObjectProvider<ChatCommandService> chatCommands,
-                                                      @org.springframework.beans.factory.annotation.Value("${arte.article.ai-chat-proposal.enabled:false}") boolean publicChat) {
-        var adoption = new ArticleAiAdoptionService(ai, adoptions);
-        return publicChat && chatCommands.getIfAvailable() != null ? adoption.publicChat(chatResults.getObject(), Clock.systemUTC()) : adoption;
+                                                      ChatResultEvidenceService chatResults) {
+        return new ArticleAiAdoptionService(ai, adoptions).publicChat(chatResults, Clock.systemUTC());
     }
 
     @Bean
     ArticleAiController articleAiController(ArticleAiService service, ArticleAiAdoptionService adoption, ArticleActorResolver actors,
-                                            ObjectProvider<ChatCommandService> commands, ObjectProvider<ToolManagementAccess> tools,
-                                            @org.springframework.beans.factory.annotation.Value("${arte.article.ai-chat-proposal.enabled:false}") boolean enabled) {
-        if (!enabled) return new ArticleAiController(service, adoption, actors);
-        var chatCommands = commands.getIfAvailable();
-        if (chatCommands == null) return new ArticleAiController(service, adoption, actors);
+                                            ChatCommandService chatCommands, ObjectProvider<ToolManagementAccess> tools) {
         if (!chatCommands.supportsReactiveLinkedCreation()) {
             throw new IllegalStateException("Article AI directory and conversation initialization require reactive linked creation");
         }

@@ -1,4 +1,4 @@
--- 在启用公共聊天提案（arte.article.ai-chat-proposal.enabled）前执行本脚本。
+-- 历史升级脚本。全新部署由 AC6 初始化脚本建表。
 
 create table if not exists arte_article_chat_proposal
 (

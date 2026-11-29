@@ -1,53 +1,18 @@
 package com.arte.article.spi;
 
-import com.arte.ai.common.execution.ExecutionContext;
-import com.arte.ai.spi.adapter.ResourceRetrievalProvider;
-import com.arte.article.contract.ArticleCanvas;
 import com.arte.article.application.ArticleDeliveryService.DeliveryOption;
-import com.arte.article.application.ArticleKnowledgeService.SearchResults;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.application.ArticleDeliveryService.Preview;
-import com.arte.article.application.ArticleSharingService.JoinPreview;
 import com.arte.article.application.ArticleFileExchangeService.ExportSelection;
+import com.arte.article.application.ArticleKnowledgeService.SearchResults;
+import com.arte.article.application.ArticleSharingService.JoinPreview;
 import com.arte.article.application.ArticleSharingService.RuleStatus;
-import com.arte.article.contract.ArticleCollaboration.Binary;
-import com.arte.article.contract.ArticleCollaboration.Comment;
-import com.arte.article.contract.ArticleCollaboration.Discussion;
-import com.arte.article.contract.ArticleCollaboration.Delivery;
-import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
-import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
-import com.arte.article.contract.ArticleCollaboration.ItemSelection;
-import com.arte.article.contract.ArticleCollaboration.Export;
+import com.arte.article.contract.ArticleCanvas;
+import com.arte.article.contract.ArticleCollaboration.*;
 import com.arte.article.contract.ArticleContracts.HomeQuery;
-import com.arte.article.contract.ArticleOrganization.FeedView;
-import com.arte.article.contract.ArticleOrganization.DetachedCatalogPage;
-import com.arte.article.contract.ArticleOrganization.Personal;
-import com.arte.article.contract.ArticleOrganization.Folder;
-import com.arte.article.contract.ArticleOrganization.FolderContents;
-import com.arte.article.contract.ArticleOrganization.Position;
-import com.arte.article.contract.ArticleOrganization.Restriction;
-import com.arte.article.contract.ArticleOrganization.ShareRule;
-import com.arte.article.contract.ArticleOrganization.SharePreview;
-import com.arte.article.contract.ArticleOrganization.Recipient;
-import com.arte.article.contract.ArticleOrganization.Tags;
-import com.arte.article.contract.ArticleOrganization.CollectionView;
-import com.arte.article.contract.ArticleOrganization.Container;
-import com.arte.article.contract.ArticleWriting.Draft;
-import com.arte.article.contract.ArticleWriting.Detail;
-import com.arte.article.contract.ArticleWriting.Feed;
-import com.arte.article.contract.ArticleWriting.DraftSummary;
-import com.arte.article.contract.ArticleWriting.FolderOptions;
-import com.arte.article.contract.ArticleWriting.Revision;
-import com.arte.article.contract.ArticleWriting.RevisionSummary;
-import com.arte.article.contract.ArticleWriting.Summary;
-import com.arte.article.contract.ArticleSearch.AuthorOptions;
-import com.arte.article.contract.ArticleSearch.AuthorsQuery;
-import com.arte.article.contract.ArticleSearch.Notices;
-import com.arte.article.contract.ArticleSearch.Query;
-import com.arte.article.contract.ArticleSearch.Results;
-import com.arte.article.contract.ArticleSearch.Status;
-import com.arte.article.contract.ArticleSearch.TagSelection;
-import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.contract.ArticleOrganization.*;
+import com.arte.article.contract.ArticleSearch.*;
+import com.arte.article.contract.ArticleWriting.*;
 import com.arte.core.api.collection.ResourceCollectionService.MemberPage;
 import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
@@ -81,8 +46,6 @@ public interface ArticleWritingQueries {
     Mono<Results> searchIndexed(Authentication authentication, Query query);
 
     Mono<SearchResults> knowledgeSearch(Authentication authentication, Scope scope, String keyword, String cursor, int limit);
-
-    Mono<ResourceRetrievalProvider.Candidates> retrieveAiSources(ResourceRetrievalProvider.Query query, ExecutionContext context);
 
     Mono<DetachedCatalogPage> detachedCatalog(Authentication authentication, String cursor, int limit);
 

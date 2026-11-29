@@ -70,6 +70,7 @@ arte.platform.outbox.enabled=true
 # arte.platform.workspace.directory.max-work-time=1s
 # 工作空间随应用装配，公共标签表由新库初始化清单创建。
 # 安装文章表后，可启用新写作工作台。
+# 文章写作和 AI 总开关均开启时，开放文章 AI 和聊天提案。
 arte.article.writing.enabled=false
 # 在 AC0 表之后安装 AC2 DDL，再启用组织与共享。
 arte.article.organization.enabled=false
@@ -79,12 +80,6 @@ arte.ai.automation.enabled=false
 arte.ai.automation.agent-enabled=false
 arte.article.collaboration.enabled=false
 arte.article.search.enabled=false
-# AC5 固定文章资料适配。启用前确认空间政策、资料授权和同库事务。
-arte.article.ai-context.enabled=false
-# 安装 AC6 表并启用 AI 执行和固定文章资料后再开放文章 AI 面板。
-arte.article.ai-writing.enabled=false
-# AC12 的聊天提案随文章 AI 启用。已有库先执行 arte-article-ac12-chat-proposal-migration.sql。
-arte.article.ai-chat-proposal.enabled=true
 # 新文章受权 MCP 查询和编辑预检
 arte.article.mcp.enabled=false
 arte.article.local-edit-tool.enabled=false

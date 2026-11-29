@@ -12,7 +12,6 @@ import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
-import com.arte.article.application.ArticleAiAdoptionService.*;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiService.Evidence;
 import com.arte.article.application.ArticleAiService.Proposal;
@@ -71,6 +70,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import static com.arte.article.application.ArticleAiAdoptionService.*;
 import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
@@ -83,7 +83,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
  * @since 2026/11/21 03:48 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-writing.enabled", "arte.article.ai-context.enabled", "arte.ai.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.ai.enabled"}, havingValue = "true")
 public final class R2dbcArticleAiOperations implements ReactiveOperations, ReactiveAdoptions, ArticleAutomationDrafts.ReactiveWrite {
     private static final int COLLECTION_MEMBER_PAGE_SIZE = 100;
     private static final int COLLECTION_REFERENCE_LIMIT = 8;

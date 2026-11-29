@@ -9833,13 +9833,6 @@ class R2dbcMySqlIT {
         var json = new PlatformJson();
         var authorization = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, Clock.systemUTC(), false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.application.ArticleCanvasAiService.ReactiveHistory.class));
-        var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
-        var revisionCommands = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json, () -> UUID.randomUUID().toString(),
-                context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), Clock.systemUTC(),
-                true, true, false, false, false, false, false,
-                new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
-        var readingQueries = new R2dbcArticleWritingQueries(db, transactions, identities, receipts, revisionCommands, json, false);
-        var retrieval = new com.arte.article.application.ArticleAiRetrievalProvider(readingQueries::retrieveAiSources);
         var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
         var principal = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
         var subject = principal.subjectId();
@@ -9901,12 +9894,6 @@ class R2dbcMySqlIT {
             assertEquals("固定", authorization.content(pinned, actor).block(DEADLINE));
             assertThrows(AccessDeniedException.class, () -> authorization.content(mismatched, actor).block(DEADLINE));
             transactions.readOnly(() -> authorization.check(List.of(pinned), Purpose.CONVERSATION, actor)).block(DEADLINE);
-            var recall = new com.arte.ai.spi.adapter.ResourceRetrievalProvider.Query("source", 5);
-            var candidates = retrieval.retrieve(recall, actor).block(DEADLINE);
-            assertEquals("article-sql-v1", candidates.indexVersion());
-            assertEquals(List.of(new com.arte.ai.spi.adapter.ResourceRetrievalProvider.Candidate(fixed, 1)), candidates.items());
-            assertTrue(candidates.watermark() > 0);
-            assertFalse(candidates.coverageLimited());
             authorization.check(List.of(fixed), Purpose.DISPATCH, actor).block(DEADLINE);
             assertThrows(IllegalStateException.class, () ->
                     authorization.requireInReactiveTransaction(List.of(fixed), Purpose.DISPATCH, actor).block(DEADLINE));
@@ -9940,7 +9927,6 @@ class R2dbcMySqlIT {
                     db.sql("DELETE FROM arte_platform_resource_grant WHERE id = :id").bind("id", egress.id()).then()
                             .then(authorization.check(List.of(fixed), Purpose.REPLAY, actor))
                             .then(Mono.fromRunnable(() -> replayAllowed.set(true)))
-                            .then(retrieval.retrieve(recall, actor).doOnNext(hidden -> assertTrue(hidden.items().isEmpty())))
                             .then(authorization.pin(selection, actor))).block(DEADLINE));
             assertTrue(replayAllowed.get());
         } finally {

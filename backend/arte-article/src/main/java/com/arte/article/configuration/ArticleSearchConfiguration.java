@@ -3,13 +3,8 @@ package com.arte.article.configuration;
 import com.arte.ai.spi.gateway.LocalEmbeddingModel;
 import com.arte.article.application.ArticleProjectionService;
 import com.arte.article.application.ArticleSemanticProjection;
-import com.arte.article.application.ArticleAiRetrievalProvider;
 import com.arte.article.infrastructure.LocalArticleEmbedding;
-import com.arte.article.spi.ArticlePublicDeliveryQueries;
-import com.arte.article.spi.ArticleSearchIndex;
-import com.arte.article.spi.ArticleRevisionCommands;
-import com.arte.article.spi.ArticleSemanticIndex;
-import com.arte.article.spi.ArticleWritingQueries;
+import com.arte.article.spi.*;
 import com.arte.article.transport.ArticlePublicSearchController;
 import com.arte.article.transport.ArticleSearchController;
 import org.springframework.beans.factory.ObjectProvider;
@@ -56,12 +51,6 @@ class ArticleSearchConfiguration {
                                                             ArticleSemanticProjection.ReactiveState reactiveState) {
             return new ArticleSemanticProjection(embedding.getIfAvailable(), index, Clock.systemUTC(), reactiveState);
         }
-    }
-
-    @Bean
-    @ConditionalOnProperty(prefix = "arte.article.ai-context", name = "enabled", havingValue = "true")
-    ArticleAiRetrievalProvider articleAiRetrievalProvider(ArticleWritingQueries queries) {
-        return new ArticleAiRetrievalProvider(queries::retrieveAiSources);
     }
 
     @Bean

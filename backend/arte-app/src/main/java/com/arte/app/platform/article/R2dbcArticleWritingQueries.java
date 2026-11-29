@@ -1,103 +1,41 @@
 package com.arte.app.platform.article;
 
-import com.arte.ai.common.execution.ExecutionContext;
-import com.arte.ai.spi.adapter.ResourceRetrievalProvider;
-import com.arte.ai.spi.adapter.ResourceRetrievalProvider.Candidate;
-import com.arte.ai.spi.adapter.ResourceRetrievalProvider.Candidates;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
-import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.PlatformJson;
-import com.arte.article.application.ArticleDocumentCodec;
-import com.arte.article.application.ArticleKnowledgeService.SearchHit;
-import com.arte.article.application.ArticleKnowledgeService.SearchResults;
-import com.arte.article.application.ArticleAnchors;
-import com.arte.article.application.ArticleCanvasDocument;
-import com.arte.article.application.ArticleCanvasService;
+import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
+import com.arte.article.application.*;
 import com.arte.article.application.ArticleDeliveryService.DeliveryOption;
 import com.arte.article.application.ArticleDeliveryService.PolicyView;
 import com.arte.article.application.ArticleDeliveryService.Preview;
-import com.arte.article.application.ArticleFileExchangeService;
-import com.arte.article.application.ArticleFileExchangeService.ExportSelection;
-import com.arte.article.application.ArticleFeedCursor;
-import com.arte.article.application.ArticleFeedCursor.CatalogCursor;
-import com.arte.article.application.ArticleOrganizationService;
-import com.arte.article.application.ArticleSearchService;
 import com.arte.article.application.ArticleDocumentCodec.Document;
-import com.arte.article.application.ArticleSemanticSearchService;
+import com.arte.article.application.ArticleFeedCursor.CatalogCursor;
+import com.arte.article.application.ArticleFileExchangeService.ExportSelection;
+import com.arte.article.application.ArticleKnowledgeService.SearchHit;
+import com.arte.article.application.ArticleKnowledgeService.SearchResults;
 import com.arte.article.application.ArticleSemanticSearchService.IndexedFacts;
 import com.arte.article.application.ArticleSemanticSearchService.IndexedRevision;
 import com.arte.article.application.ArticleSemanticSearchService.VerifiedIndex;
-import com.arte.article.infrastructure.ArticleSearchStore;
-import com.arte.article.infrastructure.ArticleSemanticStore.Applied;
-import com.arte.article.spi.ArticleSearchIndex;
-import com.arte.article.spi.ArticleSearchIndex.Ref;
-import com.arte.article.contract.ArticleSearch.Kind;
-import org.springframework.beans.factory.ObjectProvider;
-import com.arte.article.application.ArticleTagAdapter;
-import com.arte.article.application.ArticleSharingService;
 import com.arte.article.application.ArticleSharingService.JoinPreview;
 import com.arte.article.application.ArticleSharingService.RuleStatus;
-import com.arte.article.application.ArticleWhiteboardSource;
-import com.arte.article.application.ArticleWritingService;
 import com.arte.article.configuration.ArticleTagConfiguration;
 import com.arte.article.contract.ArticleCanvas;
-import com.arte.article.contract.ArticleCollaboration.Binary;
-import com.arte.article.contract.ArticleCollaboration.Anchor;
-import com.arte.article.contract.ArticleCollaboration.Comment;
-import com.arte.article.contract.ArticleCollaboration.Discussion;
-import com.arte.article.contract.ArticleCollaboration.Delivery;
-import com.arte.article.contract.ArticleCollaboration.DeliveryKind;
-import com.arte.article.contract.ArticleCollaboration.DeliveryMode;
-import com.arte.article.contract.ArticleCollaboration.ItemSelection;
-import com.arte.article.contract.ArticleCollaboration.Export;
-import com.arte.article.contract.ArticleCollaboration.ExportFormat;
-import com.arte.article.contract.ArticleCollaboration.ThreadView;
-import com.arte.article.contract.ArticleSearch.AuthorOption;
-import com.arte.article.contract.ArticleSearch.AuthorOptions;
-import com.arte.article.contract.ArticleSearch.AuthorsQuery;
-import com.arte.article.contract.ArticleSearch.Filters;
-import com.arte.article.contract.ArticleSearch.Match;
-import com.arte.article.contract.ArticleSearch.Mode;
-import com.arte.article.contract.ArticleSearch.Notice;
-import com.arte.article.contract.ArticleSearch.Notices;
-import com.arte.article.contract.ArticleSearch.Query;
-import com.arte.article.contract.ArticleSearch.Results;
-import com.arte.article.contract.ArticleSearch.Status;
-import com.arte.article.contract.ArticleSearch.TagSelection;
+import com.arte.article.contract.ArticleCollaboration.*;
 import com.arte.article.contract.ArticleContracts;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleContracts.HomeQuery;
 import com.arte.article.contract.ArticleContracts.SaveReceipt;
 import com.arte.article.contract.ArticleEditPlan;
 import com.arte.article.contract.ArticleFailure;
-import com.arte.article.contract.ArticleOrganization.FeedView;
-import com.arte.article.contract.ArticleOrganization.DetachedCatalogPage;
-import com.arte.article.contract.ArticleOrganization.Personal;
-import com.arte.article.contract.ArticleOrganization.Folder;
-import com.arte.article.contract.ArticleOrganization.FolderContents;
-import com.arte.article.contract.ArticleOrganization.Position;
-import com.arte.article.contract.ArticleOrganization.Restriction;
-import com.arte.article.contract.ArticleOrganization.ShareRule;
-import com.arte.article.contract.ArticleOrganization.SharePreview;
-import com.arte.article.contract.ArticleOrganization.Recipient;
-import com.arte.article.contract.ArticleOrganization.Tags;
-import com.arte.article.contract.ArticleOrganization.CollectionView;
-import com.arte.article.contract.ArticleOrganization.Container;
-import com.arte.article.contract.ArticleWriting.Checkpoint;
-import com.arte.article.contract.ArticleWriting.Detail;
-import com.arte.article.contract.ArticleWriting.Feed;
-import com.arte.article.contract.ArticleWriting.Draft;
-import com.arte.article.contract.ArticleWriting.DraftReceipt;
-import com.arte.article.contract.ArticleWriting.DraftSummary;
-import com.arte.article.contract.ArticleWriting.FolderOption;
-import com.arte.article.contract.ArticleWriting.FolderOptions;
-import com.arte.article.contract.ArticleWriting.Revision;
-import com.arte.article.contract.ArticleWriting.RevisionSummary;
-import com.arte.article.contract.ArticleWriting.Summary;
-import com.arte.article.contract.ArticleWriting.Target;
+import com.arte.article.contract.ArticleOrganization.*;
+import com.arte.article.contract.ArticleSearch.*;
+import com.arte.article.contract.ArticleWriting.*;
+import com.arte.article.infrastructure.ArticleCanvasStore;
 import com.arte.article.infrastructure.ArticleJdbcStore;
 import com.arte.article.infrastructure.ArticleOrganizationStore.CatalogCandidate;
-import com.arte.article.infrastructure.ArticleCanvasStore;
+import com.arte.article.infrastructure.ArticleSearchStore;
+import com.arte.article.infrastructure.ArticleSemanticStore.Applied;
+import com.arte.article.spi.ArticleSearchIndex;
+import com.arte.article.spi.ArticleSearchIndex.Ref;
 import com.arte.article.spi.ArticleWritingQueries;
 import com.arte.core.api.collection.ResourceCollectionService.MemberPage;
 import com.arte.core.application.access.DefaultRolePermissions;
@@ -106,24 +44,18 @@ import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnaps
 import com.arte.core.enums.access.AccessReasonEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.PageQuery;
-import com.arte.core.pojo.platform.PageResult;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
 import com.arte.core.pojo.access.Action;
-import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
+import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.collection.ResourceCollection;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.reference.ResourceVersionRef;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import com.arte.core.utils.platform.PlatformChecks;
 import io.r2dbc.spi.Row;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -139,34 +71,15 @@ import reactor.core.scheduler.Schedulers;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Function;
 import java.util.function.LongFunction;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
-import static com.arte.article.contract.ArticleErrorCode.AUTHORITY_UNAVAILABLE;
-import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
-import static com.arte.article.contract.ArticleErrorCode.CAPABILITY_NOT_READY;
-import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
-import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
-import static com.arte.article.contract.ArticleErrorCode.INDEX_NOT_READY;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_COMMENT;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_DELETE;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EXPORT;
-import static com.arte.core.constant.platform.PlatformActions.ARTICLE_SHARE;
-import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
-import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
-import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
-import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
+import static com.arte.article.contract.ArticleErrorCode.*;
+import static com.arte.core.constant.platform.PlatformActions.*;
+import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 /**
  * 以同源 R2DBC 事务读取修订、私有草稿及历史回执，沿用文章的当前权限门控。
@@ -305,16 +218,11 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     }
 
     private Flux<FeedCandidate> readableFeed(Principal principal, List<FeedCandidate> rows) {
-        return readableFeed(principal, rows, false);
-    }
-
-    private Flux<FeedCandidate> readableFeed(Principal principal, List<FeedCandidate> rows, boolean requireEgress) {
         var scopes = rows.stream().map(row -> row.summary().scope()).collect(Collectors.toUnmodifiableSet());
         return articles.displayWorkspaces(principal, scopes).flatMapMany(snapshots -> Flux.fromIterable(rows).concatMap(row -> {
             var target = new Target(row.summary().scope(), row.summary().articleId());
             return snapshots.getOrDefault(target.scope(), Mono.empty())
-                    .flatMap(snapshot -> (requireEgress ? articles.requireRetrievalInSnapshot(principal, target, snapshot)
-                            : articles.requireReadInSnapshot(principal, target, snapshot)).thenReturn(row))
+                    .flatMap(snapshot -> articles.requireReadInSnapshot(principal, target, snapshot).thenReturn(row))
                     .onErrorResume(PlatformException.class, ignored -> Mono.empty());
         }, 1));
     }
@@ -454,7 +362,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
 
     @Override
     public Mono<Results> searchSql(Authentication authentication, Query query) {
-        return displayRead(authentication, principal -> searchSql(principal, query, false));
+        return displayRead(authentication, principal -> searchSql(principal, query));
     }
 
     @Override
@@ -485,12 +393,12 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
             if (semantic != null) return semantic.queryIndexed(principal.subjectId(), query, new CurrentIndexFacts(principal, query));
             if (query.mode() != Mode.INDEXED) return Mono.error(new ArticleFailure(INDEX_NOT_READY));
             var index = searchIndexes == null ? null : searchIndexes.getIfAvailable();
-            if (index == null || query.titleOnly()) return snapshot(principal, () -> searchSql(principal, query, false));
+            if (index == null || query.titleOnly()) return snapshot(principal, () -> searchSql(principal, query));
             var binding = searchBinding(principal, query);
             var cursor = searchCursors.decode(query.cursor(), binding, query.workspaceFilters());
             return indexedPage(principal, query, index, binding, cursor, 0, new ArrayList<>())
                     .onErrorResume(ArticleFailure.class, failure -> failure.code() == INDEX_NOT_READY
-                            ? snapshot(principal, () -> searchSql(principal, query, false)) : Mono.error(failure));
+                            ? snapshot(principal, () -> searchSql(principal, query)) : Mono.error(failure));
         });
     }
 
@@ -687,12 +595,12 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
     private record ScopeBatch(List<String> ids, ArticleJdbcStore.Cursor next) {
     }
 
-    private Mono<Results> searchSql(Principal principal, Query query, boolean requireEgress) {
+    private Mono<Results> searchSql(Principal principal, Query query) {
         var binding = searchBinding(principal, query);
         var tag = normalizedTag(query);
         return requireSearchFilters(principal, query).then(Mono.defer(() -> {
             var after = searchCursors.decode(query.cursor(), binding, query.workspaceFilters());
-            return searchPage(principal, query, tag, binding, requireEgress, after, 0, new ArrayList<>());
+            return searchPage(principal, query, tag, binding, after, 0, new ArrayList<>());
         }));
     }
 
@@ -715,41 +623,13 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
         return folder.then(requireFeedTag(principal, query.tagSelection()));
     }
 
-    @Override
-    public Mono<Candidates> retrieveAiSources(ResourceRetrievalProvider.Query request, ExecutionContext context) {
-        return Mono.defer(() -> {
-            var authorization = context.authorization();
-            var scope = new Scope(authorization.tenantId(), authorization.workspaceId());
-            var query = new Query(List.of(scope), request.keyword(), null, request.limit(), Mode.SQL, null, null);
-            Supplier<Mono<Candidates>> read = () -> identities.requireExecutionPrincipalInSnapshot(authorization.principal())
-                    .flatMap(principal -> searchSql(principal, query, true)).flatMap(this::toRetrievalCandidates);
-            return transactions.isTransactionActive().flatMap(active -> active ? read.get() : transactions.readOnly(read));
-        });
-    }
-
-    private Mono<Candidates> toRetrievalCandidates(Results results) {
-        return Flux.range(0, results.items().size()).concatMap(index -> {
-            var article = results.items().get(index).article();
-            return scoped(new Target(article.scope(), article.articleId()), """
-                            SELECT r.content_digest, (SELECT COALESCE(MAX(n.sequence_no), 0) FROM arte_article_notice n
-                              WHERE n.tenant_id = r.tenant_id AND n.workspace_id = r.workspace_id AND n.article_id = r.article_id) AS watermark
-                            FROM arte_article_revision r
-                            WHERE r.tenant_id = :tenant AND r.workspace_id = :space AND r.article_id = :article AND r.revision_no = :revision
-                            """).bind("revision", article.revisionNo())
-                    .map((row, metadata) -> Map.entry(new Candidate(new ResourceVersionRef(ARTICLE.value(), article.articleId(),
-                                    Long.toString(article.revisionNo()), null, null, row.get("content_digest", String.class)), index + 1),
-                            row.get("watermark", Long.class))).one().switchIfEmpty(Mono.error(() -> new ArticleFailure(NOT_FOUND)));
-        }, 1).collectList().map(verified -> new Candidates(verified.stream().map(Map.Entry::getKey).toList(), "article-sql-v1",
-                verified.stream().mapToLong(Map.Entry::getValue).max().orElse(0), results.scanLimited() || results.nextCursor() != null));
-    }
-
-    private Mono<Results> searchPage(Principal principal, Query query, String tag, String binding, boolean requireEgress, ArticleJdbcStore.Cursor after,
+    private Mono<Results> searchPage(Principal principal, Query query, String tag, String binding, ArticleJdbcStore.Cursor after,
                                      int batch, List<Match> selected) {
         var scopes = query.workspaceFilters();
         return feedCandidates(scopes, query.view(), principal.subjectId(), tag, query.tagSelection(), query.filters(), after, SEARCH_BATCH)
                 .flatMap(rows -> {
                     if (rows.isEmpty()) return Mono.just(new Results(List.copyOf(selected), null, false, Mode.SQL));
-                    return readableFeed(principal, rows, requireEgress).collectList().flatMap(readable -> searchKeywordMatches(readable, query)
+                    return readableFeed(principal, rows).collectList().flatMap(readable -> searchKeywordMatches(readable, query)
                             .flatMapMany(ids -> Flux.fromIterable(readable).filter(row -> ids.contains(row.summary().articleId()))
                                     .concatMap(row -> renderSearchMatch(row.summary(), query, true).map(match -> Map.entry(row, match)), 1))
                             .take(query.limit() - selected.size()).collectList()).flatMap(matches -> {
@@ -759,7 +639,7 @@ public final class R2dbcArticleWritingQueries implements ArticleWritingQueries {
                         var last = filled ? matches.getLast().getKey() : rows.getLast();
                         var next = new ArticleJdbcStore.Cursor(last.time(), last.summary().articleId());
                         if (!filled && fullBatch && batch + 1 < SEARCH_SCAN_BATCHES) {
-                            return searchPage(principal, query, tag, binding, requireEgress, next, batch + 1, selected);
+                            return searchPage(principal, query, tag, binding, next, batch + 1, selected);
                         }
                         boolean hasMore = fullBatch || filled && !last.equals(rows.getLast());
                         return Mono.just(new Results(List.copyOf(selected), hasMore ? searchCursors.encode(next, binding, scopes) : null,

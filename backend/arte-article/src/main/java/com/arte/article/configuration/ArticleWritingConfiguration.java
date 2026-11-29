@@ -46,13 +46,13 @@ class ArticleWritingConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "arte.article.ai-context", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
     ArticleAiContextAdapter articleAiContextAdapter(ArticleAiContextAdapter.ReactiveSources sources) {
         return new ArticleAiContextAdapter(sources);
     }
 
     @Bean
-    @ConditionalOnProperty(name = {"arte.article.ai-context.enabled", "arte.ai.enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = "arte.ai.enabled", havingValue = "true")
     ArticleAiExecutionContext articleAiExecutionContext(ExecutionContextFactory factory) {
         return new ArticleAiExecutionContext(factory);
     }

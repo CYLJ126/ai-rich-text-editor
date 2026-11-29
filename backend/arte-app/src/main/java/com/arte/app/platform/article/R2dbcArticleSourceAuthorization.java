@@ -4,20 +4,20 @@ import com.arte.ai.application.context.ResourceContexts;
 import com.arte.ai.common.execution.ExecutionContext;
 import com.arte.ai.pojo.context.ResourceSelection;
 import com.arte.ai.spi.adapter.ResourceContextAdapter.Purpose;
+import com.arte.app.platform.article.R2dbcArticleCanvasWriteStore.CanvasDraft;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
-import com.arte.app.platform.article.R2dbcArticleCanvasWriteStore.CanvasDraft;
-import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.application.ArticleAiContextAdapter;
 import com.arte.article.application.ArticleAiContextAdapter.Excerpt;
 import com.arte.article.application.ArticleCanvasAiService;
 import com.arte.article.application.ArticleCanvasDocument;
+import com.arte.article.application.ArticleDocumentCodec;
 import com.arte.article.contract.ArticleAi;
-import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.contract.ArticleCanvasAi;
 import com.arte.article.contract.ArticleContracts.DocumentInput;
 import com.arte.article.contract.ArticleFailure;
+import com.arte.article.contract.ArticleWriting.Target;
 import com.arte.article.infrastructure.ArticleCanvasAiStore;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Material;
 import com.arte.article.infrastructure.ArticleCanvasAiStore.Work;
@@ -41,22 +41,11 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
-import static com.arte.article.contract.ArticleErrorCode.ACCESS_DENIED;
-import static com.arte.article.contract.ArticleErrorCode.CANVAS_AI_BASE_CHANGED;
-import static com.arte.article.contract.ArticleErrorCode.CANVAS_CONFLICT;
-import static com.arte.article.contract.ArticleErrorCode.DRAFT_CONFLICT;
-import static com.arte.article.contract.ArticleErrorCode.NOT_FOUND;
-import static com.arte.article.contract.ArticleErrorCode.OPERATION_PENDING;
-import static com.arte.article.contract.ArticleErrorCode.STALE_ANCHOR;
-import static com.arte.article.contract.ArticleErrorCode.VERSION_CONFLICT;
+import static com.arte.article.contract.ArticleErrorCode.*;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
 
@@ -67,7 +56,7 @@ import static com.arte.core.constant.platform.PlatformActions.ARTICLE_READ;
  * @since 2026/11/19 22:01 ✾
  */
 @Component
-@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.article.ai-context.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"arte.article.writing.enabled", "arte.ai.enabled"}, havingValue = "true")
 public final class R2dbcArticleSourceAuthorization implements ArticleAiContextAdapter.ReactiveSources {
     private static final String CANVAS_MATERIAL = "canvas-material-";
     private static final Comparator<ResourceVersionRef> SOURCE_ORDER = Comparator.comparing(ResourceVersionRef::resourceId)
