@@ -256,8 +256,8 @@ Attempt、固定模型绑定和连接／凭据引用。每份明文和同一 Run
 检查点、目标执行身份以及旧轮次的权威成功事实，再按顺序认证解密并配对原助手消息。存储层以数据库时间判定 Run
 到期。过期材料立即失去读取资格，物理清理和备份保留周期在组合开放前接入运维流程。
 
-独立配置 `arte.ai-continuation.enabled` 默认关闭。启用时通过部署环境注入 `active-key-id` 和 `keys.<版本>`，密钥为 16 字节的
-Base64 表示。轮换时保留仍处于有效 Run 内的旧密钥。
+AI 开启且配置 `arte.ai-continuation.active-key-id` 时装配加密续传存储。通过 `arte.ai-continuation.keys.<版本>` 提供对应的 16 字节
+Base64 密钥。轮换时保留仍处于有效 Run 内的旧密钥。
 
 第 3 步将续传引用写入已有 Run 步骤快照。模型轮次取得已成功的权威结果后，先认证解密所需材料，并核对原
 Attempt、轮次及助手消息摘要。提交工具计划时，在租约、版本及当前授权保护下再次核验材料。材料与模型结果先提交，工具计划和稳定子执行
@@ -281,13 +281,12 @@ SSE，读取时复核原 Run、会话候选、固定模型步骤以及当前助�
 1 MiB，单次请求的 `max_tokens` 为 512。64 KiB SSE 响应体上限在 V4 Pro 验收中触发过限制。Chrome 使用实际 Chat 和文章页面组件及隔离
 HTTP 夹具，覆盖断线补读、审批暂停、正文预览、终态折叠、390px 侧栏和撤权清除。
 
-模型发现、预检和发送共同依赖显式开关、加密续传存储和精确 DeepSeek 路由。开发环境可按下例启用。密钥值通过环境注入。无新增表字段。
+模型发现、预检和发送共同依赖 AI 总开关、加密续传存储和精确 DeepSeek 路由。部署时可使用以下 Spring Boot 运行时属性，密钥值通过环境变量注入。
 
 ```properties
-arte.ai-continuation.enabled=true
+arte.ai.enabled=true
 arte.ai-continuation.active-key-id=v1
 arte.ai-continuation.keys.v1=${ARTE_AI_CONTINUATION_KEY_V1}
-arte.ai-tool-chat.deepseek-thinking-enabled=true
 ```
 
 ### 8.6 百炼千问固定模型

@@ -1,50 +1,29 @@
 # 会话搜索启动初始化
 
-MySQL 四表迁移需先执行；应用不执行 SQL DDL。用户已确认执行该脚本，本轮未复核业务库。当前部署配置默认开启初始化、查询和后台同步，重新构建并启动后生效；本次配置修改未重启业务实例。
+全新部署先执行 MySQL 初始化清单，创建会话检索所需的表。应用启动后负责 Elasticsearch 索引初始化。 [当前部署清单](../../../../deploy/mysql/sql/arte-current-schema.sql)
 
 ## 首次初始化
 
-`backend/profile/app.properties` 和 `.example` 已默认开启搜索主开关、启动初始化、查询、扫描、历史回填和定期校准，默认物理代际为
-`conversation-search-v2-g01`；修改后需重新构建资源并启动应用。以下环境变量可覆盖部署配置：
-
-```bash
-export ARTE_AI_SEARCH_ENABLED=true
-export ARTE_AI_SEARCH_INITIALIZE_ON_STARTUP=true
-export ARTE_AI_SEARCH_QUERY_ENABLED=true
-export ARTE_AI_SEARCH_SCAN_ENABLED=true
-export ARTE_AI_SEARCH_BACKFILL_ENABLED=true
-export ARTE_AI_SEARCH_RECONCILE_ENABLED=true
-export ARTE_AI_SEARCH_GENERATION=conversation-search-v2-g01
-```
-
-AI 主开关 `arte.ai.enabled` 也须已开启；依赖使用现有的 ElasticsearchClient、RedissonClient 和配置指定的物理数据源。Java
-配置类型不自动生成代际名，部署模板已指定上述默认物理名，可按环境覆盖；已有代际名不得当作丢失索引的重建名称。
-
-对应配置：
+`arte.ai.enabled=true` 时装配会话检索，自动启动索引初始化、查询和后台同步。依赖复用应用的 R2DBC、Elasticsearch 和 Redisson 客户端。
+默认物理代际为 `conversation-search-v2-g01`。按环境调整代际名时，可设置以下 Spring Boot 运行时属性。
 
 ```properties
-arte.ai-search.enabled=true
-arte.ai-search.initialize-on-startup=true
+arte.ai.enabled=true
 arte.ai-search.sync.generation=conversation-search-v2-g01
-arte.ai-search.query-enabled=true
-arte.ai-search.scan-enabled=true
-arte.ai-search.backfill-enabled=true
-arte.ai-search.reconcile-enabled=true
 ```
+
+由示例配置构建时，也可将 `ARTE_AI_SEARCH_GENERATION` 传给后端进程来设置物理代际。
 
 ApplicationReady 后后台依次核验／创建索引、登记 MySQL 代际和检查点、补齐别名。成功日志为
 `AI search initialization ready generation=...`；这表示索引可用，不表示历史回填已完成。索引定义唯一来源为
 `SearchIndexSchema.create`，无需另行执行 ES JSON 脚本。初始化自身不写入会话正文。
 
-默认读别名 `conversation-search-read`，写别名 `conversation-search-write`
-；首次绑定到指定物理索引。重启只核验兼容性，不改映射、不重置扫描进度、不替换已有别名、不删除旧代际。ES／IK 默认版本均为 9.4.2，规则
-v2；部署应按实际固定版本配置。副本数可由运维调整，不作为自动改写或重建依据。
+默认读别名为 `conversation-search-read`，写别名为 `conversation-search-write`，首次绑定到指定物理索引。重启只核验兼容性，不改映射、不重置扫描进度、不替换已有别名、不删除旧代际。
+Elasticsearch 与 IK 的预期版本默认均为 9.4.9，规则为 v2。副本数可由运维调整。
 
 ## 初始化后
 
-当前默认通过 `scan-enabled=true` 和 `reconcile-enabled=true` 持续同步；如仅做一次历史回填，可关闭扫描和校准并单独开启
-`backfill-enabled=true`，完成后自动停止。初始化先完成，扫描才启动。查询开关单独控制，开放前按 S5
-部署交接验证灰度范围、权限及新鲜度；搜索不等待全历史回填。
+初始化完成后，后台开始持续扫描、历史回填和周期校准。查询在索引就绪时开放，可以检索已经同步的数据。正式开放前按 S5 部署交接验证范围、权限和索引新鲜度。
 
 已有活动别名时，如果 `sync.generation` 指向另一个代际，该目标必须已显式创建且兼容。初始化只核验和登记目标，保持读／写别名原指向。升级与回退仍使用
 `ConversationSearchMaintenance.create / prepareActivation / activate` 流程，不以重启替代校准和切换。
@@ -59,8 +38,8 @@ arte.ai-search.diagnostics.sql-enabled=false
 arte.ai-search.diagnostics.slow-sql-threshold=500ms
 ```
 
-环境变量分别为 `ARTE_AI_SEARCH_SQL_ENABLED` 和 `ARTE_AI_SEARCH_SLOW_SQL_THRESHOLD`；开启逐条日志还需要
-`ExecutionSqlDiagnostics` 的日志级别允许 DEBUG。阈值允许 1ms～1m，失败日志不受这两个参数抑制。配置在构建并启动后生效，无需数据库迁移。
+通过上述 Spring Boot 运行时属性调整诊断行为。开启逐条日志还需要 `ExecutionSqlDiagnostics` 的日志级别允许 DEBUG。
+阈值范围为 1ms～1m，失败日志始终保留。
 
 `AI search scan` 在首次成功 tick 后输出摘要，之后约每分钟汇总自上次摘要以来的成功 tick：`ticks` 为轮询次数，`leaseSkips`
 为未取得租约次数，
@@ -95,13 +74,13 @@ arte.ai-search.sync.tick=250ms
 arte.ai-search.sync.idle-max=5s
 ```
 
-环境变量 `ARTE_AI_SEARCH_IDLE_MAX` 可覆盖上限；范围为 `sync.tick` 到 1m。若全部已知扫描尚未到期（例如只开启周期校准，或一次回填仅剩退避任务），
+通过 `arte.ai-search.sync.idle-max` 可覆盖上限，范围为 `sync.tick` 到 1m。若全部已知扫描尚未到期，
 无需重新扫描来证明空闲，也会逐步延长等待。每轮从持久任务队列取得最早 `next_at`，包含尚未到期的重试；等待受该时间及已知未来扫描时间约束，必要时可以短于活跃间隔。
 到期积压继续按活跃间隔排空，不因退避被跳过。查询条件对应现有 `idx_search_pending` 索引，无需新增索引。
 
 未取得租约时丢弃跨轮观察，使用活跃间隔到其两倍之间的随机等待，上限不超过 `idle-max`。初始化或扫描轮次失败按已有
 `retry-initial`／`retry-max`
-参数指数退避，恢复成功后重新观察。调度只在 Worker 完成并释放租约后等待，不让空闲睡眠占用数据库事务或租约；单次回填完成后仍自动停止。
+参数指数退避，恢复成功后重新观察。调度在 Worker 完成并释放租约后等待，空闲时释放数据库事务和租约。
 摘要中的 `nextDelayMs`／`nextRunAt` 使用实际选定的等待计划。测试采用 H2 和虚拟定时器，覆盖完整轮次、积压、未来重试、变化恢复、竞争租约和停止；未实测生产
 MySQL／ES。 5s 是最大空闲等待配置，不是新消息入索引的延迟承诺；实际新鲜度还受数据规模、整轮扫描耗时及 ES refresh 影响，部署后需单独测量。
 
@@ -130,8 +109,7 @@ MySQL／ES。 5s 是最大空闲等待配置，不是新消息入索引的延迟
   `sync.retry-max`（默认 5m）退避重试。
 - ES 权限须覆盖版本与节点插件信息读取、索引定义读取、创建索引及维护别名；MySQL 账号需能使用命名锁并读写已迁移的四表。初始化不执行表结构迁移。
 
-部署文件中的主／初始化开关现已默认开启，可由对应环境变量覆盖；Java
-配置类型的缺省值仍为关闭。查询和后台同步开关独立配置，部署默认开启；本轮未重启正式实例，代码变更和隔离验证不等于正式部署或搜索灰度完成。
+部署时以 `arte.ai.enabled` 控制会话检索的装配和启动，目标代际和轮询参数可以按环境调整。
 
 ## 验证入口
 

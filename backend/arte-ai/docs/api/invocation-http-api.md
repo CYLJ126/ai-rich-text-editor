@@ -278,8 +278,7 @@ HTTP 结果覆盖预览。
 - 前端断线／连接不可用时每 10 秒查询一次并尝试重连，45 秒没有心跳则主动结束旧连接；401/403 停止自动请求。 410
   先读取权威状态、结果和历史，然后对该调用采用低频 HTTP，避免不断重连同一已过期游标。
 
-运行开关仍是 `arte.ai-execution.worker-enabled=true`，同时启用 DISPATCH 和 EVENT 发布器，无新增 DDL 或凭据。 测试中关闭自动
-Worker 时，可分别手动调用两个 Worker 的 pollOnce。
+`arte.ai.enabled=true` 时自动启动 DISPATCH Worker 和 EVENT 发布器。测试可分别手动调用两个 Worker 的 `pollOnce`。
 
 ### 预算变更与 Redis 跨实例广播
 
@@ -287,18 +286,15 @@ Worker 时，可分别手动调用两个 Worker 的 pollOnce。
 `{state,reservationVersion,accountVersion}`。预算 SSE 通知只传指针。回滚不通知；幂等重放不重复写事件、不重复扣费。
 终态提交和账本结算独立，通知序号也独立于 Invocation.version；历史读取无需等到扣费结束。
 
-配置在 `backend/profile/app.properties`，构建过滤到 AI application.properties：
+可在 `backend/profile/app.properties` 配置传输方式，构建时写入 AI 配置。
 
 ```properties
 arte.ai-events.transport=redis
-arte.ai-events.channel=arte:ai:events:v1
-arte.ai-events.publish-timeout=3s
 ```
 
 默认 `local` 为进程内通知；多实例选 `redis`，复用现有 `RedissonClient` 与 Redis 连接配置，无新增凭据或依赖。
-共享数据库的所有节点必须使用相同 transport/channel；不同环境应隔离 channel。Redis 模式缺少客户端会明确启动失败。
-publish-timeout 限制为 100ms～30s，且必须短于 Outbox 租约。 所有 Redis 模式实例都订阅，包括关闭执行 Worker 的 HTTP 节点；开启
-Worker 的节点领取 EVENT，发布成功后才 ACK。 广播仅传 `{schemaVersion,owner,invocationId,sequence}`，显式
+共享数据库的节点须使用相同传输方式和通道。通道默认 `arte:ai:events:v1`，可通过 Spring Boot 运行时属性 `arte.ai-events.channel` 按环境隔离。Redis 模式需要可用的 Redis 客户端。
+发布超时为 3 秒。所有 Redis 模式实例都订阅，Worker 领取 EVENT 并在发布成功后 ACK。广播仅传 `{schemaVersion,owner,invocationId,sequence}`，显式
 StringCodec，不发送正文、金额或凭据。
 
 实时文字另外使用同一 Topic 的 `live-text-v2:` 格式，包含 senderId 和 delta（owner/executionId/attemptId/offset/text）。

@@ -15,7 +15,10 @@ Small。聊天模型通过当前模型管理流程配置连接、发布、空间
 
 ## 一键启动
 
-在 deploy 目录运行：
+首次启动前，在 `deploy` 目录将 `.env.example` 复制为 `.env`。默认开启 AI，请在 `.env` 中填写
+`ARTE_MODEL_CREDENTIAL_KEY`，使用 `openssl rand -base64 16` 生成 16 字节 SM4 密钥的 Base64 字符串。将密钥保存在部署密钥库中，后端重启或容器重建时继续使用同一个值。仅部署基础功能时，可设置 `ARTE_AI_ENABLED=false`。
+
+准备好 `.env` 后，在 `deploy` 目录运行以下命令。
 
     # Windows PowerShell
     .\compose-up.ps1
@@ -23,7 +26,7 @@ Small。聊天模型通过当前模型管理流程配置连接、发布、空间
     # Linux / macOS
     ./compose-up.sh
 
-脚本第一次运行会把 .env.example 复制为 .env，等待 MySQL、Redis、Elasticsearch、后端和前端全部健康后才返回成功。访问：
+脚本等待 MySQL、Redis、Elasticsearch、后端和前端全部健康后返回成功。随后访问以下地址。
 
     http://localhost:8000
 

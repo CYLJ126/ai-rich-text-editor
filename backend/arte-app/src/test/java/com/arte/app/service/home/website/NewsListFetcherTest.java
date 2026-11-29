@@ -10,9 +10,17 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class NewsListFetcherTest {
+
+    @Test
+    void configuredWebsiteRejectsMissingProxyAddressBeforeSending() {
+        var failure = assertThrows(IllegalArgumentException.class, () -> NewsListFetcher.buildHttpRequest(
+                HttpRequestTypeEnum.GET, "http://127.0.0.1", "", "", true, "", 0, 1000));
+        assertTrue(failure.getMessage().contains("http.proxy.host 和 http.proxy.port"));
+    }
 
     @Test
     public void fetchNews() throws Exception {

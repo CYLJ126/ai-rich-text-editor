@@ -70,7 +70,7 @@ arte:
 # 代理配置
 http:
   proxy:
-    host: @http.proxy.host@
+    host: "@http.proxy.host@"
     port: @http.proxy.port@
 
 # SM2 密钥配置

@@ -28,25 +28,20 @@ S3-02：已新增当前资格下的本人确认／独立审批与待办，WAITIN
 S2-02 提供内部本地只读网关；S2-08 新增独立调用预览与可靠提交，详见本文末节。没有绕过耐久受理的同步执行路由。
 网关装配及后续接线边界见 [实施记录 §10](../history/tools/tool-implementation.md#10-s2-02本地只读-tool-网关)。
 
-仅当 `arte.ai.enabled=true` 和 `arte.ai-tool.enabled=true` 时注册。复用现有认证、语言和 `ResultContext`； 外部路径前缀为
-`/arte/ai/tool`，Controller 路径不包含应用上下文 `/arte`。 启用前须具备现有公共身份／持久化／空间基础、同一物理
-`appDataSource` 及相应表，缺少管理授权时装配失败，缺少显式执行授权时新调用不可用。 本次未连接或部署业务数据库，TOOL
-共享默认仍关闭；arte-app
-已显式登记正式文本计数工具和执行授权，前端提供目录、配置和调用页面。首次发布和配置见 [AI 工具部署与首次使用](../runbooks/tool-deployment.md)
-，历史验证见 [S2-09 集成验收](../../acceptance/tools/tool-acceptance.md)。
+`arte.ai.enabled=true` 时注册工具接口，复用现有认证、语言和 `ResultContext`。外部路径前缀为
+`/arte/ai/tool`。工具使用公共身份、空间授权和应用的 R2DBC 数据源及相应表，新调用要求宿主提供显式执行授权。
+arte-app 已登记正式文本计数工具，前端提供目录、配置和调用页面。 [AI 工具部署与首次使用](../runbooks/tool-deployment.md) · [S2-09 集成验收](../../acceptance/tools/tool-acceptance.md)
 
 S2-03 的内部 `ToolAdmissionService` 已由 S2-04 接入 TOOL Worker 链路：同库可靠受理 → 原固定快照／当前资格 → FREE
 原子准备 → ToolGateway → 结果字节 → 终态／事件 → Worker ACK。通用协调器按权威 kind 路由，原生成 submit 语义不扩展为 TOOL。
-`arte.ai.enabled`、`arte.ai-tool.enabled`、`arte.ai-execution.enabled` 三开关及显式宿主 `ToolAdmissionAccess`、
-`ToolExecutionAccess` 齐备时才装配；只启用 TOOL 不需要模型网关／费率／预算配置。worker-enabled 仍独立控制自动消费。 公开 TOOL
+工具执行随 `arte.ai.enabled=true` 启动，并依赖宿主提供 `ToolAdmissionAccess` 和 `ToolExecutionAccess`。公开 TOOL
 预览／提交已由 S2-08 提供；S2-05 查询／快照／事件复用通用 Invocation HTTP，新增 `/ai/tool/cancelToolInvocation`。
 ToolInvocationAccess 复核当前读取／控制资格，公共平台已有稳定身份／空间／RBAC 适配；缺端口时拒绝工具访问。
 新调用的真实受理／资源权限及领域适配仍须由组合模块提供，不能直接绑定客户端 ExecutionContext。 本批不部署数据库或开启
 TOOL。范围与验证见 [TOOL 实施记录 §13](../history/tools/tool-implementation.md#13-s2-05查询取消与本地恢复)。
 
-S2-06 实施同步：分类调度默认关闭。显式部署 `scripts/arte-ai-dispatch-scheduling-migration.sql`，停止旧受理／消费者并排空旧
-DISPATCH 后， 统一启用 `arte.ai-execution.scheduling.enabled`，并使 concurrency 与类别槽位总数一致。生产新增 TOOL 受理要求该门槛，
-Worker 按类别／空间轮转领取，并在数据库仲裁类别、空间和提供者许可；原生成预算／模型限流保持。
+分类调度随 AI 启动。全新部署由当前初始化清单创建调度表。工具任务领取要求审核摘要与部署节点的工具发现清单一致。
+Worker 按类别和空间轮转领取，并通过数据库仲裁类别、空间和提供者许可。生成预算和模型限流仍参与领取决策。
 队列准入、原排队期限、取消／终态释放及同构清单门控已接入，OUTCOME_CHECK 仅保留槽位，不冒充已有业务核对。
 详见 [TOOL 实施记录 §14](../history/tools/tool-implementation.md#14-s2-06分类容量与排队)。未执行业务数据库部署、真实多节点或生产性能验收。
 

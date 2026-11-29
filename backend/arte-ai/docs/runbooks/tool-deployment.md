@@ -1,6 +1,6 @@
 # AI 工具部署与首次使用
 
-> 状态：现行 · 适用范围：工具初始化、授权和首次本地文本工具调用 · 最后核对：2026-11-29
+> 状态：现行 · 适用范围：工具初始化、授权和首次本地文本工具调用 · 最后核对：2026-11-30
 
 首次验证可以使用 `text.countCodePoints@v1`。这个本地免费工具按 Unicode 码点计数。`A😀中` 返回 `{"codePoints":3}`，预算状态为
 `NOT_RESERVED`。工具固定最多 30 秒、1
@@ -14,10 +14,10 @@
    。首次发布工具使用同时具备 `aiTool:manage` 和 `aiConfiguration:manage` 的账号。
 3. 为目标工作空间开启 AI，并核对当前成员、空间政策和调用资格。可查看 [工具 HTTP 接口](../api/tool-http-api.md#当前权限)
    中的权限矩阵。
-4. 在 [AI 配置模板](../../src/main/resources/ai/config/application.properties)核对 `arte.ai.enabled`、
-   `arte.ai-tool.enabled`、`arte.ai-execution.enabled`。有执行职责的节点还需启用 `arte.ai-execution.worker-enabled`
-   。使用分类调度时，从 [工具清单计算测试](../../../arte-app/src/test/java/com/arte/app/platform/ai/ToolManifestCalculatorTest.java)
-   取得所选工具的 manifest，按目标节点设置 `arte.ai-execution.scheduling.tool-manifest`。跨实例事件按实际部署配置 Redis。
+4. 设置 `arte.ai.enabled=true`，工具服务和执行 Worker 随 AI 自动启动。工具任务领取要求节点上配置的审核摘要与实际发现清单一致。
+   从 [工具清单计算测试](../../../arte-app/src/test/java/com/arte/app/platform/ai/ToolManifestCalculatorTest.java)取得摘要，
+   按目标节点设置 `arte.ai-execution.scheduling.tool-manifest`，或使用环境变量 `ARTE_AI_EXECUTION_SCHEDULING_TOOL_MANIFEST`。
+   多实例部署时，可通过 `arte.ai-events.transport=redis` 跨实例传递事件。 [AI 配置模板](../../src/main/resources/ai/config/application.properties)
 
 ## 首次发现、发布和试用
 

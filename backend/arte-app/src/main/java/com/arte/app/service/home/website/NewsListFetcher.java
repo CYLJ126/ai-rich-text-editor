@@ -70,6 +70,9 @@ public class NewsListFetcher {
         httpRequest.setFollowRedirects(true);
         // 设置代理
         if (isProxy) {
+            if (CharSequenceUtil.isBlank(proxyHost) || proxyPort < 1 || proxyPort > 65535) {
+                throw new IllegalArgumentException("资讯站点要求使用代理，请配置 http.proxy.host 和 http.proxy.port（1–65535）");
+            }
             httpRequest.setHttpProxy(proxyHost, proxyPort);
         }
         // 设置超时（保底 10 秒）

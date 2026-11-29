@@ -32,8 +32,9 @@ security.sm2.publicKey=your-sm2-public-key-here
 # ============= 安全与 JWT 配置 end =============
 
 # ============= 代理配置 start =============
-http.proxy.host=your-proxy-host-here
-http.proxy.port=your-proxy-port-here
+# 资讯站点需要代理时，填写代理主机和端口。
+http.proxy.host=
+http.proxy.port=0
 # ============= 代理配置 end =============
 
 # ============= 首页资讯网站配置 start =============
