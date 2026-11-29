@@ -57,7 +57,7 @@ SPI，相应领域负责提供可信的资源事实和扩展能力。文章负�
 | `AuthorizationService`、`ResourceAccessService`、`ResourceRegistrationService`       | 已实现 | 通用动作判断、授予与撤销、领域资源及初始授权登记。领域条件可收紧通用许可。                                                                           |
 | `WorkspacePreferenceService`、`WorkspacePolicyService`                               | 已实现 | 分别维护导航偏好与治理策略。策略变更按目标范围和治理资格办理。                                                                                       |
 | `WorkspaceLifecycleService`、`WorkspaceClosureInspector`                             | 已实现 | 空间支持正常、归档、关闭中和软删除四种状态。宿主装配关闭协调与只读领域检查，提供归档、取消归档、关闭预检、受理和进度。检查尚未完成时保留关闭中状态。 |
-| `CommandReceiptQueryService`、`PublicTransactionRunner`、审计与 Outbox               | 已实现 | 命令按原键查回执，回读继续核验权限。公共事务、审计和事件按操作契约协调。AI 调用派发、执行租约及费用账本由 AI 管理。                                  |
+| `CommandReceiptQueryService`、`PublicTransactionRunner`、审计与 Outbox               | 已实现 | 对支持独立回执查询的公共命令，原操作者凭操作 ID 按当前权限查询。公共事务、审计和事件按操作契约协调。AI 派发、租约和账本由 AI 管理。                  |
 | 跨领域变更路由、统一后台调度                                                         | 规划   | 原设计中的 `ChangeSetService`、`JobScheduler` 表达目标职责。现有文章采纳和后台工作使用各自的领域命令、持久工作项和执行契约。                         |
 
 关闭检查、软删除后的访问和保留范围见空间专项。缓存、实时通知和索引用于辅助发现及刷新。授权、写入和执行结果按对应权威记录核对。[工作空间 HTTP](../../backend/arte-app/docs/platform/platform-workspace-http.md) · [工作空间关闭入口](../../backend/arte-app/src/main/java/com/arte/app/web/controller/platform/WorkspaceLifecycleController.java) · [资源 ACL](../../backend/arte-app/docs/platform/platform-resource-acl.md)
@@ -67,7 +67,9 @@ SPI，相应领域负责提供可信的资源事实和扩展能力。文章负�
 - **授权。** 登录态入口从当前认证解析主体，再验证目标范围和动作。公开发布和免登录链接按各自的交付策略、会话或链接资格检查。
 - **版本与防重。** 写命令提交适用的基准版本及操作键。原键重放核对可信主体、范围、动作及请求摘要，输入变化时明确提交新操作。
 - **回执。** AI 受理响应确认执行记录与可恢复派发依据已提交。调用终态、结果可用、费用结算和文章写入各有权威记录。停止命令受理、停止终态和远端结果未知分别交付。
-- **查询与恢复。** 订阅、重放和结果读取继续核验权限。事件游标只定位已有记录。请求响应丢失时按原操作键查回执，执行待核对时按原调用处理。
+- **查询与恢复。** 订阅、重放和结果读取继续核验权限。事件游标只定位已有记录。公共写操作响应丢失且操作 ID
+  未知时，按原键和完整原请求重放。已知操作 ID
+  时，可按接口覆盖范围查询回执。执行待核对时按原调用处理。 [公共空间回执](../../backend/arte-app/docs/platform/platform-workspace-http.md#命令回执查询)
 
 [调用、事件与停止 HTTP](../../backend/arte-ai/docs/api/invocation-http-api.md) · [文章契约基线](../../backend/arte-article/AC0.md) · [公开与免登录交付](../../backend/arte-article/AC3.md)
 
@@ -163,7 +165,7 @@ Attempt。供应商增量、耐久事件和最终结果分别交付。未知结�
 | `ExecutionControl`、`ExecutionEventService`                              | 已实现   | 查询调用状态、请求停止、游标订阅和重放，按调用与预算事实提供结果。文章自动化任务另有任务推进及停止入口。                                               |
 | 执行存储、`ExecutionEventStore`、`ExecutionOutboxStore`、`BudgetService` | 已实现   | 保存调用、尝试、事件、租约及预算事实。Worker 按版本和租约领取或提交，预算预留、结算及核对各自确认。                                                    |
 | `EvaluationService`                                                      | 已有端口 | 场景质量评估的占位声明，现有验收使用各专项验证入口。                                                                                                   |
-| 任务扩展                                                                 | 规划     | 文章 Agent 接入通用工具及审批、后台自动推进，以及团队 Skill 共享和脚本执行。                                                                           |
+| 任务扩展                                                                 | 规划     | 用户自定义流程及试运行、文章 Agent 接入通用工具及审批、后台自动推进，以及团队 Skill 共享和脚本执行。                                                   |
 
 有界自动化受相应开关和版本约束，实际发布按 AC10
 验收。[有界自动化与放行边界](../../backend/arte-article/AC10.md) · [AI 存储与恢复](../../backend/arte-ai/docs/contracts/distributed-persistence.md)
