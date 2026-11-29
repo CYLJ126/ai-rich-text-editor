@@ -1,6 +1,5 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ai.persistence.r2dbc.R2dbcToolObservationStore;
 import com.arte.ai.api.control.BindingManager;
 import com.arte.ai.api.control.CapabilityCatalog;
 import com.arte.ai.api.control.ConnectionManager;
@@ -40,6 +39,7 @@ import com.arte.ai.infrastructure.search.ElasticsearchConversationSearchIndex;
 import com.arte.ai.infrastructure.search.ElasticsearchConversationSearchWriter;
 import com.arte.ai.infrastructure.search.SearchIndexSchema;
 import com.arte.ai.persistence.codec.JacksonExecutionRecordCodec;
+import com.arte.ai.persistence.r2dbc.R2dbcToolObservationStore;
 import com.arte.ai.pojo.assistant.Assistants.Content;
 import com.arte.ai.pojo.assistant.Assistants.Draft;
 import com.arte.ai.pojo.automation.Automation;
@@ -84,7 +84,9 @@ import com.arte.app.platform.ai.tool.*;
 import com.arte.app.platform.article.*;
 import com.arte.app.platform.assistant.R2dbcAssistantDispatchAccess;
 import com.arte.app.platform.assistant.R2dbcAssistantTrialStore;
-import com.arte.app.platform.identity.*;
+import com.arte.app.platform.identity.R2dbcCurrentOperations;
+import com.arte.app.platform.identity.R2dbcRbacAccountService;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.workspace.*;
 import com.arte.app.pojo.base.SummaryDto;
 import com.arte.app.pojo.home.website.WebsiteInfoDto;
@@ -159,7 +161,6 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
@@ -1703,8 +1704,7 @@ class R2dbcMySqlIT {
     void privateArticleIndexesRecheckCurrentAclGenerationAndSemanticFence() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var auth = authentication(actorCreatedAt, "user:list");
         var subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-private-search-tenant", RUN + "-private-search-space");
@@ -1900,8 +1900,7 @@ class R2dbcMySqlIT {
         schema.afterPropertiesSet();
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var articles = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
@@ -2220,8 +2219,7 @@ class R2dbcMySqlIT {
     void articleDiscussionCommitsThreadReplyAndAuthorizedNoticesTogether() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults());
         var service = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json, () -> UUID.randomUUID().toString(),
@@ -2980,9 +2978,7 @@ class R2dbcMySqlIT {
 
     @Test
     void articleCreationCommitsInitialAclFolderRulesAndRevisionTogether() {
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class),
@@ -3558,9 +3554,7 @@ class R2dbcMySqlIT {
     void reactiveAttachmentPasteChecksBothSpacesAndCopiesBytesAtomically() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
@@ -3671,9 +3665,7 @@ class R2dbcMySqlIT {
     void reactiveRemoteImageRequiresCurrentPoliciesAndCommitsPrivateAttachment() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
@@ -3758,9 +3750,7 @@ class R2dbcMySqlIT {
         Instant now = Instant.parse("2026-11-20T00:00:00Z");
         var clock = Clock.fixed(now, java.time.ZoneOffset.UTC);
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
@@ -3962,9 +3952,7 @@ class R2dbcMySqlIT {
     void reactiveArticleExportCreatesGeneratesAndReadsFixedFiles() throws java.io.IOException {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
@@ -4107,9 +4095,7 @@ class R2dbcMySqlIT {
         Instant now = Instant.parse("2026-11-20T00:00:00Z");
         var clock = Clock.fixed(now, java.time.ZoneOffset.UTC);
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
@@ -4248,9 +4234,7 @@ class R2dbcMySqlIT {
     void reactiveDeliveryWritesPublishAndReplaceAuthorizedSnapshots() throws java.io.IOException {
         var clock = Clock.fixed(Instant.parse("2026-11-20T00:00:00Z"), java.time.ZoneOffset.UTC);
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
@@ -4402,9 +4386,7 @@ class R2dbcMySqlIT {
     void reactiveDeliveryFollowerAppliesCurrentCandidateAndRejectsRetiredSubmitter() {
         var clock = Clock.fixed(Instant.parse("2026-11-20T00:00:00Z"), java.time.ZoneOffset.UTC);
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
@@ -4501,9 +4483,7 @@ class R2dbcMySqlIT {
     void reactiveMarkdownBatchExportUsesRequestedOrderAndFixedRevisions() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
@@ -4569,9 +4549,7 @@ class R2dbcMySqlIT {
     void reactiveArticleImportRemapsPackagedAttachmentsAndRollsBackTogether() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
@@ -4654,9 +4632,7 @@ class R2dbcMySqlIT {
     void reactiveMarkdownArchiveImportsFoldersAndPrivateAttachmentsAtomically() throws Exception {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
@@ -4738,9 +4714,7 @@ class R2dbcMySqlIT {
     void reactivePublicCopyUsesFixedPublicContentAndDestinationPrivateAssets() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults(), true), clock,
@@ -4861,9 +4835,7 @@ class R2dbcMySqlIT {
     void reactiveArticleEditPlansKeepFormalAndDraftBasesAndConfirmations() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
@@ -4982,9 +4954,7 @@ class R2dbcMySqlIT {
     void canvasPreparedTargetLocksLeaseTurnAndDraftInCallerTransaction() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var beans = new StaticListableBeanFactory();
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, false,
                 beans.getBeanProvider(com.arte.article.application.ArticleCanvasAiService.ReactiveHistory.class));
@@ -5079,8 +5049,7 @@ class R2dbcMySqlIT {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
         var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults(), true);
-        var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identities, new R2dbcCommandReceiptStore(db, transactions, json),
                 json, () -> UUID.randomUUID().toString(), context.getBean(PublicOutboxStore.class), codec, clock,
                 true, true, false, false, true, false, false, new StaticListableBeanFactory().getBeanProvider(com.arte.article.spi.ArticlePrivateObjectStore.class));
@@ -5375,9 +5344,7 @@ class R2dbcMySqlIT {
     void canvasAiMaterialPreparationPersistsOnceAndRollsBack() {
         var clock = Clock.fixed(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS), java.time.ZoneOffset.UTC);
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var beans = new StaticListableBeanFactory();
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, true,
                 beans.getBeanProvider(com.arte.article.application.ArticleCanvasAiService.ReactiveHistory.class));
@@ -5590,9 +5557,7 @@ class R2dbcMySqlIT {
     void articleAiOperationsKeepPreparedPlanIdempotencyReceiptAndRollback() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var beans = new StaticListableBeanFactory();
         var sources = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, clock, false,
                 beans.getBeanProvider(com.arte.article.application.ArticleCanvasAiService.ReactiveHistory.class));
@@ -6580,9 +6545,7 @@ class R2dbcMySqlIT {
     void reactiveDeliveryPolicyKeepsTenantCeilingAndAtomicAudit() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
@@ -6737,9 +6700,7 @@ class R2dbcMySqlIT {
     void attachmentTicketAndRetirementCommitPrivateAclAndStorageEffectsTogether() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var service = new R2dbcArticleRevisionCommands(db, transactions, identity, receipts, json, () -> UUID.randomUUID().toString(),
                 context.getBean(PublicOutboxStore.class), new ArticleDocumentCodec(ArticleContentLimits.defaults()), clock,
@@ -6876,9 +6837,7 @@ class R2dbcMySqlIT {
 
     @Test
     void articleFolderCreationAndDetailRecheckPolicyAndParentVisibility() {
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identities = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var revisions = new R2dbcArticleRevisionCommands(db, transactions, identities, receipts, json,
@@ -7126,9 +7085,7 @@ class R2dbcMySqlIT {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void modelDispatchReadsCurrentBudgetRulesAndDefinitionsInCallerTransaction(boolean paidTool) {
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var control = new R2dbcModelDispatchControl(db, transactions, identities, json, Clock.systemUTC());
         var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
@@ -7235,9 +7192,7 @@ class R2dbcMySqlIT {
     void modelDisplayAccessChecksUseOneSnapshotAndPreserveBatchOrder() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-model-check-t", RUN + "-model-check-w");
@@ -7302,9 +7257,7 @@ class R2dbcMySqlIT {
 
     @Test
     void modelDispatchRechecksPublicationCredentialAndAclInCallerTransaction() {
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var control = new R2dbcModelDispatchControl(db, transactions, identities, json, Clock.systemUTC());
         var gateway = org.mockito.Mockito.mock(ModelGateway.class, org.mockito.Mockito.CALLS_REAL_METHODS);
@@ -7649,8 +7602,7 @@ class R2dbcMySqlIT {
     @Test
     void modelManagementCreatesPrivateAclAndTenantSharingAtomically() {
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var queries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
@@ -7775,8 +7727,7 @@ class R2dbcMySqlIT {
     void aiPolicyOptionsApplyTenantCeilingToWorkspaceAndCurrentEgress() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var governance = workspaceAiGovernance(json, clock, identities);
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -7824,8 +7775,7 @@ class R2dbcMySqlIT {
     void aiBudgetRulesExposeFrozenCapsAndCurrentRateCursor() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var governance = workspaceAiGovernance(json, clock, identities);
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null, governance);
         var auth = authentication(actorCreatedAt, "user:list");
@@ -7899,8 +7849,7 @@ class R2dbcMySqlIT {
     void aiBudgetRuleWritePreservesLedgerAndReplaysWithinWorkspaceTransaction() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var http = new com.arte.app.web.controller.platform.WorkspaceAiConfigurationController(null, null, null, null, null,
                 workspaceAiGovernance(json, clock, identities));
         var auth = authentication(actorCreatedAt, "user:list");
@@ -8024,8 +7973,7 @@ class R2dbcMySqlIT {
     void aiPersonalModelUsageChecksRespectCurrentAuthorityAndBudgetPrivacy() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var models = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
         var governance = workspaceAiGovernance(json, clock, identities, models);
@@ -8384,8 +8332,7 @@ class R2dbcMySqlIT {
     void aiHistoricalSettlementRateUsesExactR2dbcRevisionWithoutCurrentActorScope() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var modelBeans = new StaticListableBeanFactory();
         var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions, identities,
                 new R2dbcModelDispatchControl(db, transactions, identities, json, clock),
@@ -8426,8 +8373,7 @@ class R2dbcMySqlIT {
     void aiReadAuthorizationSnapshotReadsCommittedWorkspaceWithConfigurationOptional() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var control = new R2dbcModelDispatchControl(db, transactions, identities, json, clock);
         var admission = new com.arte.app.platform.ai.R2dbcAiAdmissionPreparation(db, transactions, identities, control, workspaceAiGovernance(json, clock, identities),
                 new StaticListableBeanFactory().getBeanProvider(com.arte.app.platform.ai.R2dbcModelAclOperations.class), json,
@@ -8460,8 +8406,6 @@ class R2dbcMySqlIT {
     @Test
     void articleAiActorUsesTheSuppliedActiveSessionAfterSubscription() {
         try (var article = new AnnotationConfigApplicationContext()) {
-            org.springframework.boot.test.util.TestPropertyValues.of("arte.platform.identity.enabled=true",
-                    "arte.platform.identity.legacy-user-id-ceiling=0").applyTo(article);
             article.registerBean(DatabaseClient.class, () -> db);
             article.registerBean(PublicTransactionRunner.class, () -> transactions);
             article.register(R2dbcRbacIdentityService.class, com.arte.app.platform.article.ArticleIdentityConfiguration.class);
@@ -8481,8 +8425,7 @@ class R2dbcMySqlIT {
     void aiExecutionAuthorizationUsesCurrentR2dbcWorkspaceAndNamedAccount() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var control = new R2dbcModelDispatchControl(db, transactions, identities, json, clock);
         var auth = authentication(actorCreatedAt, "user:list");
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
@@ -8537,8 +8480,7 @@ class R2dbcMySqlIT {
         var startup = new com.arte.app.platform.ai.DatabaseAiControlStartupSafety(beans.getBeanProvider(DatabaseAiControlService.class),
                 beans.getBeanProvider(DatabaseClient.class), json, new AiProperties(true, "fixture-release", null, null), new MockEnvironment());
         var auth = authentication(actorCreatedAt, "user:list");
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC()));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         String subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         Mono<Void> check = ReflectionTestUtils.invokeMethod(startup, "verifyDatabase", db);
         assertNotNull(check);
@@ -8612,8 +8554,7 @@ class R2dbcMySqlIT {
     void aiCatalogCommandsPublishImmutableRevisionsAndReplay(boolean qwen4Max) {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         ModelGateway gateway;
         if (qwen4Max) {
             var mapper = GenerationJson.mapper(65_536);
@@ -8762,8 +8703,7 @@ class R2dbcMySqlIT {
     void aiCatalogAdministrationReadsCurrentRevisionAndRedactsCredentials() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, "fixture-release", null, null),
@@ -8829,8 +8769,7 @@ class R2dbcMySqlIT {
     void modelEgressAdministrationRechecksCurrentPermissionAndWritesGlobalReceipt() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var service = new com.arte.app.platform.ai.R2dbcAiConfigurationService(db, transactions, identities,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class),
                 () -> UUID.randomUUID().toString(), json, clock, new AiProperties(true, "fixture-release", null, null),
@@ -8894,8 +8833,7 @@ class R2dbcMySqlIT {
     void modelNetworkOriginPreflightReadsCurrentMySqlPolicy() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var subject = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var subject = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
         var models = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, subject, json, clock, receipts, outbox,
@@ -8920,8 +8858,7 @@ class R2dbcMySqlIT {
     void modelManagementPreservesApprovedEvidenceAndAtomicPublication() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var models = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
         var http = new com.arte.app.web.controller.platform.ModelDraftController(null, models, null, null, null, false);
@@ -9263,8 +9200,7 @@ class R2dbcMySqlIT {
     void modelCredentialRevocationRemainsAvailableToFormerMemberAndIsAtomic() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var service = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
         var http = new com.arte.app.web.controller.platform.ModelDraftController(null, service, null, null, null, false);
@@ -9331,8 +9267,7 @@ class R2dbcMySqlIT {
     void modelManagementListKeepsSignedCursorAndFiltersUnauthorizedCandidates() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var service = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
         var cipher = org.mockito.Mockito.mock(ModelCredentialCipher.class);
@@ -9398,8 +9333,7 @@ class R2dbcMySqlIT {
     void modelDraftReadUsesCurrentPermissionAndMaskedCredentialAndReleaseVersions() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var queries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
         var controller = new com.arte.app.web.controller.platform.ModelDraftController(null, queries, null, null, null, true);
@@ -9593,8 +9527,7 @@ class R2dbcMySqlIT {
     @Test
     void modelSharingConsumersUseCurrentCredentialAndMembershipGeneration() {
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var queries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), true);
@@ -9681,8 +9614,7 @@ class R2dbcMySqlIT {
     @Test
     void modelManagementDisablesWithAtomicAuditAndReceipt() {
         var clock = Clock.systemUTC();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var queries = new com.arte.app.platform.ai.R2dbcModelAclOperations(db, transactions, identities, json, clock,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), () -> UUID.randomUUID().toString(), false);
@@ -9894,9 +9826,7 @@ class R2dbcMySqlIT {
 
     @Test
     void modelDispatchArticleSourceJoinsCallerTransactionAndRejectsRevokedEgress() {
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var authorization = new R2dbcArticleSourceAuthorization(db, transactions, identities, json, Clock.systemUTC(), false,
                 new StaticListableBeanFactory().getBeanProvider(com.arte.article.application.ArticleCanvasAiService.ReactiveHistory.class));
@@ -10022,9 +9952,7 @@ class R2dbcMySqlIT {
 
     @Test
     void articleRevisionsKeepAclBindingsProjectionsAndReceiptsAtomic() throws Exception {
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var codec = new ArticleDocumentCodec(ArticleContentLimits.defaults(), true);
         var imageBuffer = new java.io.ByteArrayOutputStream();
@@ -10576,9 +10504,7 @@ class R2dbcMySqlIT {
 
     @Test
     void articleWritingSettingsKeepExistingJsonAndEnforceVersionPermissionAndRollback() {
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var settings = new R2dbcArticleWritingSettingsCommands(db, transactions, identity,
                 new R2dbcCommandReceiptStore(db, transactions, json), json, () -> UUID.randomUUID().toString(), Clock.systemUTC(), false,
@@ -11268,8 +11194,7 @@ class R2dbcMySqlIT {
         var discovery = new R2dbcToolDiscoveryManagementStore(db, transactions, catalog, codec, clock);
         var releases = new R2dbcToolReleaseStore(db, transactions, catalog, codec, clock);
         var json = new PlatformJson();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var access = new R2dbcToolManagementAccess(new R2dbcToolUseAuthorization(db, transactions, identities, json, clock), clock);
         var login = authentication(actorCreatedAt, "aiTool:manage");
         var actor = transactions.required(() -> identities.requireCurrentActor(login)).block(DEADLINE).actor();
@@ -11860,8 +11785,7 @@ class R2dbcMySqlIT {
         var codec = new JacksonExecutionRecordCodec();
         var scheduler = Schedulers.boundedElastic();
         var properties = new LocalToolWriteProperties(true);
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var workspaces = new R2dbcWorkspaceWriteService(db, transactions, identities, receipts, context.getBean(PublicOutboxStore.class),
                 json, () -> UUID.randomUUID().toString(), clock, DefaultWorkspacePolicies.conservativePersonalDefaults(), List.of());
@@ -12193,8 +12117,7 @@ class R2dbcMySqlIT {
     void assistantManagementCreatesAclAndReplaysCurrentAuthorization() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var identities = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var auth = authentication(actorCreatedAt, "user:list");
         var subject = transactions.required(() -> identities.requireCurrentActor(auth)).block(DEADLINE).actor().principal().subjectId();
         var scope = new Scope(RUN + "-assistant-mgmt-tenant", RUN + "-assistant-mgmt-space");
@@ -12279,9 +12202,7 @@ class R2dbcMySqlIT {
 
     @Test
     void assistantTrialFreezesDraftSnapshotAndIdempotencyInTheSameTransaction() {
-        var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()),
-                List::of, Clock.systemUTC());
-        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var current = transactions.required(() -> identities.requireCurrentActor(authentication(actorCreatedAt, "user:list"))).block(DEADLINE);
         var principal = ExecutionPrincipal.from(current.actor().principal(), ACTOR);
         var scope = new Scope(RUN + "-trial-tenant", RUN + "-trial-space");
@@ -12498,8 +12419,7 @@ class R2dbcMySqlIT {
     void remoteToolConnectionRechecksCurrentWorkspaceAndPermissionBeforeSend(String protocol) {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var actor = transactions.required(() -> identity.requireCurrentActor(authentication(actorCreatedAt, "aiTool:invoke"))).block(DEADLINE);
         var scope = new Scope(RUN + "-remote-tool-" + protocol, RUN + "-remote-workspace");
         var auth = new ExecutionAuthorization(ExecutionPrincipal.from(actor.actor().principal(), ACTOR), scope.tenantId(), scope.workspaceId(), Set.of("ai:invoke"), RUN);
@@ -12548,9 +12468,7 @@ class R2dbcMySqlIT {
 
     @Test
     void toolCancellationRechecksWorkspaceAndCurrentPermissionInCallerTransaction() {
-        var provider = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()),
-                List::of, Clock.systemUTC());
-        var identities = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
         var workspaces = new R2dbcWorkspaceAccessStore(db, transactions, json, clock);
@@ -13417,8 +13335,7 @@ class R2dbcMySqlIT {
         var reads = new R2dbcExecutionReadStore(db, transactions, codec);
         var budgets = new R2dbcBudgetSettlementService(db, transactions, codec, new LocalExecutionEventNotifier());
         var clock = Clock.systemUTC();
-        var rules = new RbacIdentityProvider(null, null, null, new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var components = new StaticListableBeanFactory();
         var authorization = new R2dbcBudgetReviewAuthorization(db, transactions, identity, budgets, clock,
                 new R2dbcCommandReceiptStore(db, transactions, new PlatformJson()), context.getBean(PublicOutboxStore.class),
@@ -16072,9 +15989,7 @@ class R2dbcMySqlIT {
     void workspaceListAndCountScanMultipleBatchesAndCountOnlyCurrentMembers() {
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var directory = new R2dbcWorkspaceDirectoryService(db, transactions, identity, json, clock,
                 new PlatformWorkspaceProperties(true, new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1))));
         var auth = authentication(actorCreatedAt, "user:list");
@@ -16117,9 +16032,7 @@ class R2dbcMySqlIT {
         var redis = Redisson.create(config);
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var properties = new PlatformWorkspaceProperties(true, new WorkspaceDirectoryProperties(2, 2, 1, Duration.ofSeconds(1)));
         var directory = new R2dbcWorkspaceDirectoryService(db, transactions, identity, json, clock, properties);
         var cursorPrefix = RUN + ":workspace-directory:";
@@ -16178,9 +16091,7 @@ class R2dbcMySqlIT {
     void workspaceDisplayChecksPreserveBatchOrderAndCurrentAuthority() {
         var clock = Clock.systemUTC();
         var json = new PlatformJson();
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var display = new R2dbcWorkspaceDisplayAccess(db, transactions, json, identity, clock);
         var auth = authentication(actorCreatedAt, "EnvironmentTenants:update");
         String subject = transactions.required(() -> identity.requireCurrentActor(auth))
@@ -16264,9 +16175,7 @@ class R2dbcMySqlIT {
         var redis = Redisson.create(config);
         var json = new PlatformJson();
         var clock = Clock.systemUTC();
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var governance = new R2dbcTenantGovernanceService(db, transactions, identity,
                 new R2dbcCommandReceiptStore(db, transactions, json), context.getBean(PublicOutboxStore.class), json,
                 () -> UUID.randomUUID().toString(), clock, false, null);
@@ -16311,13 +16220,11 @@ class R2dbcMySqlIT {
 
     @Test
     void resourceTagTreeReadsPathsAndRevalidatesArchiveAuthorization() {
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identities = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identities = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var tags = new com.arte.app.platform.tag.R2dbcResourceTagQueries(db, transactions, identities, json, Clock.systemUTC());
         var environment = new org.springframework.mock.env.MockEnvironment().withProperty("arte.article.writing.enabled", "true")
-                .withProperty("arte.platform.identity.enabled", "true").withProperty("arte.platform.persistence.enabled", "true")
+                .withProperty("arte.platform.persistence.enabled", "true")
                 .withProperty("arte.platform.workspace.enabled", "true")
                 .withProperty("arte.article.organization.enabled", "true").withProperty("arte.article.search.enabled", "true");
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
@@ -16518,13 +16425,8 @@ class R2dbcMySqlIT {
 
     @Test
     void tenantGovernanceLocksPermissionsAndCommitsTenantAuditOutboxAndReceiptTogether() {
-        var source = context.getBean(DataSource.class);
-        var accounts = new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source));
-        var legacy = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts),
-                new TransactionTemplate(new DataSourceTransactionManager(source)),
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
         var json = new PlatformJson();
-        var identity = new R2dbcRbacIdentityService(db, transactions, legacy);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
         var template = new OrganizationTenantPolicyTemplate(7L,
@@ -16562,7 +16464,8 @@ class R2dbcMySqlIT {
             assertEquals(CommandDeliveryEnum.REPLAYED, creationReceipt.delivery());
             assertEquals(first.value(), creationReceipt.value());
             assertEquals(first.acceptedAt(), creationReceipt.acceptedAt());
-            String subject = legacy.actor(auth).principal().subjectId();
+            String subject = transactions.required(() -> identity.requireCurrentActor(auth))
+                    .block(DEADLINE).actor().principal().subjectId();
             assertEquals(subject, db.sql("SELECT created_by FROM arte_platform_tenant WHERE id = :tenant")
                     .bind("tenant", first.value().id()).mapValue(String.class).one().block(DEADLINE));
             assertEquals(1L, countOrganizationRows("arte_platform_tenant", "created_by", subject));
@@ -16685,9 +16588,7 @@ class R2dbcMySqlIT {
 
     @Test
     void personalInitializationCommitsDefaultScopeAndRechecksSavedPreferenceReferences() {
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
@@ -16820,9 +16721,7 @@ class R2dbcMySqlIT {
 
     @Test
     void workspacePolicyUpdatesCeilingVersionsAndReceiptInTheSameTransaction() {
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
@@ -16890,9 +16789,7 @@ class R2dbcMySqlIT {
 
     @Test
     void workspaceCreationCommitsOwnerInheritedPolicyAndProvisioningTogether() {
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
@@ -16993,9 +16890,7 @@ class R2dbcMySqlIT {
 
     @Test
     void invitedSubjectCanDeclineBothScopesWithoutMembershipAndFailuresRollback() {
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
                 context.getBean(PublicOutboxStore.class), json, () -> UUID.randomUUID().toString(), Clock.systemUTC(),
@@ -17052,9 +16947,7 @@ class R2dbcMySqlIT {
 
     @Test
     void ownershipTransfersAndMembershipRemovalsPreserveScopeAndAtomicity() {
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
@@ -17158,9 +17051,7 @@ class R2dbcMySqlIT {
 
     @Test
     void memberRoleChangesPreserveGenerationsAndEnforceCurrentGovernance() {
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
@@ -17277,9 +17168,7 @@ class R2dbcMySqlIT {
 
     @Test
     void invitationAcceptanceKeepsMembershipVersionsAndRevalidatesTheIssuer() {
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
@@ -17412,9 +17301,7 @@ class R2dbcMySqlIT {
 
     @Test
     void invitationIssueLocksBothSubjectsAndPreservesExpiryAndReplayRules() {
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
@@ -17497,9 +17384,7 @@ class R2dbcMySqlIT {
 
     @Test
     void invitationRevocationRechecksCurrentManagersAndRollsBackWithCaller() {
-        var provider = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, provider);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var writes = new R2dbcWorkspaceWriteService(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
                 context.getBean(PublicOutboxStore.class), json, () -> UUID.randomUUID().toString(), Clock.systemUTC(),
@@ -17589,9 +17474,7 @@ class R2dbcMySqlIT {
 
     @Test
     void workspaceLeaveRevokesPendingInvitationsAndReplaysOnlyWhileMembershipRemainsRevoked() {
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var service = new R2dbcWorkspaceWriteService(db, transactions, identity, new R2dbcCommandReceiptStore(db, transactions, json),
                 context.getBean(PublicOutboxStore.class), json, () -> UUID.randomUUID().toString(), Clock.systemUTC(),
@@ -17655,9 +17538,7 @@ class R2dbcMySqlIT {
 
     @Test
     void workspaceRenameReauthorizesReplayAndCommitsOrRollsBackAllWrites() {
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
-        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
@@ -17742,9 +17623,7 @@ class R2dbcMySqlIT {
     @Test
     void workspaceArchiveAndRestoreValidateGovernanceAndCommitStateEpochAndReceiptTogether() {
         var clock = Clock.systemUTC();
-        var rules = new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock);
-        var identity = new R2dbcRbacIdentityService(db, transactions, rules);
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var receipts = new R2dbcCommandReceiptStore(db, transactions, json);
         var outbox = context.getBean(PublicOutboxStore.class);
@@ -17813,8 +17692,7 @@ class R2dbcMySqlIT {
     @Test
     void workspaceClosureReadsPersistedWorkAndAppliesCurrentScopeAndPagination() {
         var clock = Clock.systemUTC();
-        var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var retention = new R2dbcWorkspaceRetentionChecks(db, json, new MockEnvironment(), List.of());
         var service = workspaceClosureService(identity, json, clock, retention);
@@ -17867,8 +17745,7 @@ class R2dbcMySqlIT {
     @Test
     void workspaceClosurePreviewReadsRetentionAndFailsClosedWhenArticleAuthorityIsMissing() {
         var clock = Clock.systemUTC();
-        var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var environment = closureArticleEnvironment();
         var retention = new R2dbcWorkspaceRetentionChecks(db, json, environment, List.of());
@@ -17919,8 +17796,7 @@ class R2dbcMySqlIT {
     @Test
     void workspaceClosureSubmissionCommitsInvitationsWorkItemsAndReceiptTogether() {
         var clock = Clock.systemUTC();
-        var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var service = workspaceClosureService(identity, json, clock,
                 new R2dbcWorkspaceRetentionChecks(db, json, new MockEnvironment(), List.of()));
@@ -17993,8 +17869,7 @@ class R2dbcMySqlIT {
         Instant now = Instant.parse("2026-11-19T12:30:00Z");
         var clock = Clock.fixed(now, java.time.ZoneOffset.UTC);
         var later = Clock.offset(clock, Duration.ofMinutes(1));
-        var identity = new R2dbcRbacIdentityService(db, transactions, new RbacIdentityProvider(null, null, null,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, clock));
+        var identity = new R2dbcRbacIdentityService(db, transactions);
         var json = new PlatformJson();
         var retention = new R2dbcWorkspaceRetentionChecks(db, json, closureArticleEnvironment(), List.of());
         var original = workspaceClosureService(identity, json, clock, retention);

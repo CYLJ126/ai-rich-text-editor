@@ -18,10 +18,10 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.reference.DefinitionRef;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
-import org.springframework.security.core.Authentication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 
@@ -39,7 +39,7 @@ import java.util.Set;
 @RequestMapping("/ai/assistant")
 @PreAuthorize("isAuthenticated()")
 @ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "ai-execution.enabled",
-        "platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+        "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class AssistantTrialController {
 
     private final AssistantTrialService trials;

@@ -1,10 +1,10 @@
 package com.arte.app.web.controller.platform;
 
-import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.ai.R2dbcBudgetReviewAuthorization;
-import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
+import com.arte.app.platform.ai.R2dbcModelAclOperations;
 import com.arte.app.platform.article.R2dbcArticleRevisionCommands;
 import com.arte.app.platform.assistant.R2dbcAssistantAclOperations;
+import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.app.web.platform.PlatformHttpViews;
@@ -21,28 +21,19 @@ import com.arte.core.enums.access.ResourceVisibilityEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.ResultContext;
-import com.arte.core.pojo.access.AccessDecision;
-import com.arte.core.pojo.access.Action;
-import com.arte.core.pojo.access.AccessRequest;
-import com.arte.core.pojo.access.ResourceAccessCommands;
-import com.arte.core.pojo.access.ResourceAccessViews;
+import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
-import com.arte.core.pojo.access.ResourceRef;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.PageQuery;
-import com.arte.core.pojo.platform.PageResult;
-import com.arte.core.pojo.platform.Scope;
-import org.springframework.web.server.ServerWebExchange;
+import com.arte.core.pojo.platform.*;
 import jakarta.validation.Valid;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
@@ -52,13 +43,7 @@ import java.util.Set;
 
 import static com.arte.core.constant.platform.PlatformActions.ASSISTANT_SHARE;
 import static com.arte.core.constant.platform.PlatformActions.RESOURCE_ACCESS_MANAGE;
-import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
-import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_ATTACHMENT;
-import static com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;
-import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE_FOLDER;
-import static com.arte.core.constant.platform.PlatformResourceTypes.BUDGET_ACCOUNT;
-import static com.arte.core.constant.platform.PlatformResourceTypes.COLLECTION;
-import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
+import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 
 /**
  * 公共资源 ACL 查询、授权及展示检查；复用公共应用服务，不实现另一套权限算法。
@@ -70,7 +55,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 @RestController
 @RequestMapping("/resource/access")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class ResourceAccessController {
 
     private final PlatformAuthenticatedExecutor executor;

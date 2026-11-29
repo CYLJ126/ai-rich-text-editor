@@ -22,7 +22,6 @@ import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
-import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +30,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -53,8 +53,7 @@ import java.util.Locale;
 @RestController
 @RequestMapping("/ai/model-draft")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai-model-management.enabled", "ai.enabled", "platform.identity.enabled",
-        "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai-model-management.enabled", "ai.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class ModelDraftController {
 
     private final PlatformAuthenticatedExecutor executor;

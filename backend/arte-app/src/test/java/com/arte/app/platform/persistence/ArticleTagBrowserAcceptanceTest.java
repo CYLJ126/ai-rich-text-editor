@@ -99,7 +99,7 @@ class ArticleTagBrowserAcceptanceTest {
                 var accounts = new RbacAccountReader(fixture.source, new RbacAccountTestConfiguration().accountQueries(fixture.source));
                 var identity = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(fixture.source, accounts),
                         new TransactionTemplate(new DataSourceTransactionManager(fixture.source)),
-                        new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+                        Clock.systemUTC());
                 var scheduler = Schedulers.newBoundedElastic(4, 32, "tag-browser");
                 try {
                     var executor = new PlatformAuthenticatedExecutor(identity, new PlatformPersistenceExecutor(scheduler, fixture.tx));

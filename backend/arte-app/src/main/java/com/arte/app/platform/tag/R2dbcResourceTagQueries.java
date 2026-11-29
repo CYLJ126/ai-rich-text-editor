@@ -29,21 +29,13 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
 import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_TAG_MANAGE;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.ACCESS_DENIED;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.NOT_FOUND;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.SPACE_READ_ONLY;
+import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
 
 /**
  * 在同一响应式事务中核验工作区权限并读取公共标签树与节点路径。
@@ -52,7 +44,7 @@ import static com.arte.core.enums.platform.PlatformErrorCodeEnum.SPACE_READ_ONLY
  * @since 2026/11/20 10:57 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform", name = {"identity.enabled", "persistence.enabled", "workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.platform", name = {"persistence.enabled", "workspace.enabled"}, havingValue = "true")
 public final class R2dbcResourceTagQueries {
     private static final String SCOPE = " t.tenant_id = :tenant AND t.workspace_id = :workspace";
     private static final String SELECT = """

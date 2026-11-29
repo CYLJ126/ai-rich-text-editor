@@ -8,19 +8,9 @@ import com.arte.core.enums.platform.CommandDeliveryEnum;
 import com.arte.core.enums.platform.CommandStatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.PublicEvent;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.tag.ResourceTags;
-import com.arte.core.pojo.tag.ResourceTags.BranchChange;
-import com.arte.core.pojo.tag.ResourceTags.Move;
-import com.arte.core.pojo.tag.ResourceTags.Node;
-import com.arte.core.pojo.tag.ResourceTags.Placement;
-import com.arte.core.pojo.tag.ResourceTags.State;
+import com.arte.core.pojo.tag.ResourceTags.*;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.utils.platform.PlatformChecks;
@@ -30,28 +20,15 @@ import org.springframework.core.env.Environment;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
-import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.Arrays;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.function.BiFunction;
 
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.TAG_HAS_ACTIVE_CHILDREN;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.TAG_INVALID_PARENT;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.TAG_NAME_CONFLICT;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.VERSION_CONFLICT;
-import static com.arte.core.pojo.tag.ResourceTags.TAG_RECEIPT;
+import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
 
 /**
  * 在同一 R2DBC 事务内变更公共标签树，并原子保存父节点状态、审计、Outbox 和回执。
@@ -60,7 +37,7 @@ import static com.arte.core.pojo.tag.ResourceTags.TAG_RECEIPT;
  * @since 2026/11/20 11:01 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform", name = {"identity.enabled", "persistence.enabled", "workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.platform", name = {"persistence.enabled", "workspace.enabled"}, havingValue = "true")
 public final class R2dbcResourceTagCommands {
     private final DatabaseClient database;
     private final R2dbcResourceTagQueries queries;

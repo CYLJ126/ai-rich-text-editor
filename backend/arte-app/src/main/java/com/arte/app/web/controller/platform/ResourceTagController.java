@@ -1,8 +1,8 @@
 package com.arte.app.web.controller.platform;
 
 import com.arte.app.platform.article.R2dbcArticleTagBindings;
-import com.arte.app.platform.tag.R2dbcResourceTagQueries;
 import com.arte.app.platform.tag.R2dbcResourceTagCommands;
+import com.arte.app.platform.tag.R2dbcResourceTagQueries;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.core.pojo.ResultContext;
 import com.arte.core.pojo.access.ResourceRef;
@@ -11,13 +11,13 @@ import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.tag.ResourceTags.*;
 import com.arte.core.utils.platform.PlatformChecks;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -31,7 +31,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/tags")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte.platform", name = {"identity.enabled", "persistence.enabled",
+@ConditionalOnProperty(prefix = "arte.platform", name = {"persistence.enabled",
         "workspace.enabled"}, havingValue = "true")
 public class ResourceTagController {
 

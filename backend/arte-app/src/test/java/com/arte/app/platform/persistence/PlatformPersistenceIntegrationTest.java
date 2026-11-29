@@ -1,6 +1,9 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.platform.identity.*;
+import com.arte.app.platform.identity.JdbcPrincipalIdentityStore;
+import com.arte.app.platform.identity.RbacAccountReader;
+import com.arte.app.platform.identity.RbacAccountTestConfiguration;
+import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.service.platform.*;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
@@ -129,8 +132,6 @@ class PlatformPersistenceIntegrationTest {
                         accounts,
                         identities,
                         new TransactionTemplate(new DataSourceTransactionManager(source)),
-                        new PlatformIdentityProperties(true, 0L, List.of()),
-                        List::of,
                         Clock.systemUTC());
         actor =
                 new TrustedActor(
@@ -264,8 +265,6 @@ class PlatformPersistenceIntegrationTest {
                         accounts,
                         new JdbcPrincipalIdentityStore(ds, accounts),
                         new TransactionTemplate(new DataSourceTransactionManager(ds)),
-                        new PlatformIdentityProperties(true, 0L, List.of()),
-                        List::of,
                         Clock.systemUTC());
         var runner = new JdbcPublicTransactionRunner(ds, new DataSourceTransactionManager(ds), 15);
         var factory = new PlatformServiceTestFactory(ds, runner, json, new Cursors());
@@ -356,8 +355,6 @@ class PlatformPersistenceIntegrationTest {
                         accounts,
                         new JdbcPrincipalIdentityStore(source, accounts),
                         new TransactionTemplate(new DataSourceTransactionManager(source)),
-                        new PlatformIdentityProperties(true, 0L, List.of()),
-                        List::of,
                         Clock.systemUTC());
         var failing =
                 services(
@@ -380,7 +377,7 @@ class PlatformPersistenceIntegrationTest {
         var accounts = new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source));
         var provider = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts),
                 new TransactionTemplate(new DataSourceTransactionManager(source)),
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+                Clock.systemUTC());
         var failing = services(provider, outbox, e -> {
             throw new IllegalStateException("Injected policy audit failure");
         });

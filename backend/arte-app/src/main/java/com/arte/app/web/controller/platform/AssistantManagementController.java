@@ -3,8 +3,8 @@ package com.arte.app.web.controller.platform;
 import com.arte.ai.api.control.AssistantManager;
 import com.arte.ai.application.assistant.DefaultAssistantManager;
 import com.arte.ai.pojo.assistant.Assistants.*;
-import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.assistant.R2dbcAssistantManagement;
+import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.web.platform.PlatformHttpContext;
 import com.arte.core.enums.ResultCodeEnum;
 import com.arte.core.pojo.ResultContext;
@@ -12,7 +12,6 @@ import com.arte.core.pojo.platform.CommandMeta;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.Scope;
 import com.arte.core.pojo.platform.TrustedActor;
-import org.springframework.web.server.ServerWebExchange;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +19,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.util.Locale;
@@ -34,8 +34,7 @@ import java.util.function.Function;
 @RestController
 @RequestMapping("/ai/assistant")
 @PreAuthorize("isAuthenticated()")
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.identity.enabled",
-        "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class AssistantManagementController {
 
     private final PlatformAuthenticatedExecutor executor;

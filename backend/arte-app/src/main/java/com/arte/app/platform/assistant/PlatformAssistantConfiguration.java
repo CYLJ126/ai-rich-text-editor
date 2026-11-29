@@ -17,8 +17,7 @@ import org.springframework.context.annotation.Configuration;
  * @since 2026/11/7 00:09 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.identity.enabled",
-        "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class PlatformAssistantConfiguration {
 
     @Bean

@@ -1,27 +1,5 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.ai.persistence.r2dbc.R2dbcToolObservationStore;
-import com.arte.ai.spi.persistence.ToolObservationStore;
-import com.arte.ai.spi.persistence.ToolDiscoveryManagementStore;
-import com.arte.app.platform.ai.R2dbcToolManagementAccess;
-import com.arte.app.platform.ai.R2dbcToolCatalogStore;
-import com.arte.app.platform.ai.R2dbcToolDiscoveryManagementStore;
-import com.arte.app.platform.ai.R2dbcToolUseAuthorization;
-import com.arte.app.platform.identity.R2dbcRbacIdentityService;
-import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.core.pojo.platform.ExecutionOwner;
-import com.arte.core.pojo.platform.TrustedActor;
-import org.springframework.security.access.AccessDeniedException;
-import reactor.core.publisher.Mono;
-import java.util.Set;
-import io.r2dbc.h2.H2ConnectionConfiguration;
-import io.r2dbc.h2.H2ConnectionFactory;
-import io.r2dbc.spi.ConnectionFactories;
-import io.r2dbc.spi.ConnectionFactory;
-import io.r2dbc.spi.ConnectionFactoryOptions;
-import org.springframework.r2dbc.connection.R2dbcTransactionManager;
-import org.springframework.r2dbc.core.DatabaseClient;
-import org.springframework.r2dbc.core.ExecuteFunction;
 import com.arte.ai.api.execution.ExecutionControl;
 import com.arte.ai.api.execution.ExecutionEventService;
 import com.arte.ai.application.execution.InvocationBudgetStatusResolver;
@@ -30,25 +8,39 @@ import com.arte.ai.application.tool.approval.ToolApprovalService;
 import com.arte.ai.application.tool.management.ToolManagementService;
 import com.arte.ai.config.*;
 import com.arte.ai.context.ExecutionContextFactory;
+import com.arte.ai.persistence.r2dbc.R2dbcToolObservationStore;
 import com.arte.ai.spi.auth.ToolManagementAccess;
-import com.arte.ai.web.ConversationExceptionHandler;
+import com.arte.ai.spi.persistence.ToolDiscoveryManagementStore;
+import com.arte.ai.spi.persistence.ToolObservationStore;
 import com.arte.ai.web.AiHttpContext;
+import com.arte.ai.web.ConversationExceptionHandler;
 import com.arte.ai.web.ToolManagementExceptionHandler;
 import com.arte.ai.web.controller.*;
-import com.arte.app.platform.ai.AiControlData;
-import com.arte.app.platform.ai.PlatformToolExecutionConfiguration;
-import com.arte.app.platform.ai.ToolAuthorizationJdbcFixtures;
+import com.arte.app.platform.ai.*;
 import com.arte.app.platform.ai.tool.LocalTextTools;
+import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.core.i18n.MessageUtils;
+import com.arte.core.pojo.platform.ExecutionOwner;
 import com.arte.core.pojo.platform.Scope;
+import com.arte.core.pojo.platform.TrustedActor;
+import io.r2dbc.h2.H2ConnectionConfiguration;
+import io.r2dbc.h2.H2ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactories;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryOptions;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.r2dbc.connection.R2dbcTransactionManager;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.r2dbc.core.ExecuteFunction;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -59,10 +51,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -196,8 +185,7 @@ final class ToolAcceptanceRig implements AutoCloseable {
     private ToolManagementAccess managementAccess(ApplicationContext context) {
         var jdbcAccess = context.getBean(ToolManagementAccess.class);
         var database = context.getBean(AiR2dbcTestDatabase.class);
-        var identities = new R2dbcRbacIdentityService(database.client(), database.transactions(),
-                context.getBean(RbacIdentityProvider.class));
+        var identities = new R2dbcRbacIdentityService(database.client(), database.transactions());
         var discoveryAccess = new R2dbcToolManagementAccess(new R2dbcToolUseAuthorization(
                 database.client(), database.transactions(), identities, base.f.json, Clock.systemUTC()), Clock.systemUTC());
         return login -> {

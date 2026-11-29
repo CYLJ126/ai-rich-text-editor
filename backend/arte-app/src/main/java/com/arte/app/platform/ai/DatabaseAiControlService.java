@@ -167,7 +167,7 @@ public class DatabaseAiControlService implements ExecutionReadAuthorizationResol
                                     JdbcOutboxStore outbox, AuditSink audit, PlatformIdGenerator ids, CommandReceiptStore receipts,
                                     PreferenceStore preferences, @Qualifier("platformAuthorizationService") ObjectProvider<com.arte.core.api.access.AuthorizationService> authorizationService, Environment environment,
                                     @Qualifier("appDataSource") javax.sql.DataSource source, RbacToolPermissionReader.Factory permissionReaders) {
-        for (String key : List.of("identity", "persistence", "workspace")) {
+        for (String key : List.of("persistence", "workspace")) {
             if (!environment.getProperty("arte.platform." + key + ".enabled", Boolean.class, false))
                 throw new IllegalStateException("Database AI requires public identity, persistence and workspace services");
         }

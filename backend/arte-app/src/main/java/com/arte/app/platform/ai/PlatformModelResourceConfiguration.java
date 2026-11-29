@@ -14,7 +14,7 @@ import org.springframework.context.annotation.Bean;
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/30 22:40 ✾
  */
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class PlatformModelResourceConfiguration {
 
     @Bean

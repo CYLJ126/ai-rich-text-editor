@@ -1,7 +1,5 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.platform.identity.RbacToolPermissionFixture;
-
 import com.arte.ai.api.model.ModelResourceService;
 import com.arte.ai.application.model.DefaultModelResourceService;
 import com.arte.ai.pojo.budget.Money;
@@ -98,7 +96,7 @@ class ModelResourceIntegrationTest {
         f.jdbc.update("INSERT INTO arte_rbac_relation VALUES('alice','user_to_operation','aiConfiguration:manage')");
         var accounts = new RbacAccountReader(f.source, new RbacAccountTestConfiguration().accountQueries(f.source));
         identity = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(f.source, accounts), new TransactionTemplate(new DataSourceTransactionManager(f.source)),
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, CLOCK);
+                CLOCK);
         stores = new PlatformServiceTestFactory(f.source, f.tx, f.json, null);
         store = stores.models();
         var adapter = new ModelResourceAccessAdapter(store, f.tx);
@@ -433,7 +431,7 @@ class ModelResourceIntegrationTest {
         var runner = PlatformServiceTestFactory.withReactiveWorkspaceDependencies(
                         new org.springframework.boot.test.context.runner.ApplicationContextRunner())
                 .withUserConfiguration(com.arte.app.platform.workspace.PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformModelResourceConfiguration.class, PlatformFixtureSqlConfiguration.class, ModelProperties.class)
-                .withPropertyValues("arte.ai.enabled=true", "arte.ai.release-ref=release-v1", "arte.platform.identity.enabled=true", "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
+                .withPropertyValues("arte.ai.enabled=true", "arte.ai.release-ref=release-v1", "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.source)
                 .withBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> f.tx)
                 .withBean(RbacIdentityProvider.class, () -> identity)

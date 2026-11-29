@@ -1,7 +1,10 @@
 package com.arte.app.platform.persistence;
 
 import com.alibaba.druid.pool.DruidDataSource;
-import com.arte.app.platform.identity.*;
+import com.arte.app.platform.identity.JdbcPrincipalIdentityStore;
+import com.arte.app.platform.identity.RbacAccountReader;
+import com.arte.app.platform.identity.RbacAccountTestConfiguration;
+import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.pojo.platform.PageQuery;
@@ -77,7 +80,7 @@ class WorkspaceDirectoryBaselineTest {
                 var accounts = new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source));
                 var provider = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts),
                         new TransactionTemplate(new DataSourceTransactionManager(source)),
-                        new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+                        Clock.systemUTC());
                 var delegate = new RedisWorkspaceCursorStore(redis.reactive(), fixture.json, Duration.ofMinutes(10), prefix);
                 var cursors = new WorkspaceCursorStore() {
                     public reactor.core.publisher.Mono<String> saveTenant(TenantCursor cursor) {

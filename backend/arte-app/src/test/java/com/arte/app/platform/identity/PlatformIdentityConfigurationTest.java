@@ -18,36 +18,13 @@ class PlatformIdentityConfigurationTest {
             .withUserConfiguration(Database.class, PlatformIdentityConfiguration.class);
 
     @Test
-    void disabledIdentityDoesNotRegisterMappingOrChangeAiResolver() {
+    void identityAssemblesWithoutConfigurationOrReplacingTransactionManager() {
         runner.run(context -> {
             assertNull(context.getStartupFailure());
-            assertTrue(context.getBeansOfType(IdentityProvider.class).isEmpty());
+            assertInstanceOf(RbacIdentityProvider.class, context.getBean(IdentityProvider.class));
             assertTrue(context.getBeansOfType(ExecutionAuthorizationResolver.class).isEmpty());
+            assertTrue(context.getBeansOfType(org.springframework.transaction.PlatformTransactionManager.class).isEmpty());
         });
-    }
-
-    @Test
-    void enabledIdentityAssemblesWithoutCreatingTablesOrReplacingTransactionManager() {
-        runner.withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0")
-                .run(context -> {
-                    assertNull(context.getStartupFailure());
-                    assertInstanceOf(RbacIdentityProvider.class, context.getBean(IdentityProvider.class));
-                    assertTrue(context.getBeansOfType(org.springframework.transaction.PlatformTransactionManager.class).isEmpty());
-                });
-    }
-
-    @Test
-    void configurationBindsFullLongAccountIdsWithoutTruncation() {
-        runner.withPropertyValues("arte.platform.identity.enabled=true",
-                        "arte.platform.identity.legacy-user-id-ceiling=" + Long.MAX_VALUE,
-                        "arte.platform.identity.bindings[0].user-id=" + Long.MAX_VALUE,
-                        "arte.platform.identity.bindings[0].subject-id=reviewed-large-subject")
-                .run(context -> {
-                    assertNull(context.getStartupFailure());
-                    var properties = context.getBean(PlatformIdentityProperties.class);
-                    assertEquals(Long.MAX_VALUE, properties.legacyUserIdCeiling());
-                    assertEquals(Long.MAX_VALUE, properties.bindings().getFirst().userId());
-                });
     }
 
     @Configuration(proxyBeanMethods = false)

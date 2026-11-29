@@ -79,7 +79,7 @@ class RbacAuthorizationReadsTest {
         var accounts = new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source));
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
         provider = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(source, accounts), tx,
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+                Clock.systemUTC());
         permissions = RbacToolPermissionFixture.reader(source);
         subject = provider.resolveAuthenticatedName("alice").orElseThrow().subjectId();
         login = UsernamePasswordAuthenticationToken.authenticated(new JwtUserDto(new UserOnlineInfo().setId(1L).setUserName("alice")

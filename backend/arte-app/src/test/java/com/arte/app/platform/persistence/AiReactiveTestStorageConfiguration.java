@@ -1,38 +1,10 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.platform.ai.R2dbcBudgetSettlementService;
-import com.arte.app.platform.ai.R2dbcContextSnapshotStore;
-import com.arte.app.platform.ai.R2dbcConversationStateStore;
-import com.arte.app.platform.ai.R2dbcExecutionAttemptStore;
-import com.arte.app.platform.ai.R2dbcExecutionCompletionStore;
-import com.arte.app.platform.ai.R2dbcExecutionEventStore;
-import com.arte.app.platform.ai.R2dbcExecutionOutboxStore;
-import com.arte.app.platform.ai.R2dbcExecutionReadStore;
-import com.arte.app.platform.ai.R2dbcExecutionRecoveryStore;
-import com.arte.app.platform.ai.R2dbcExecutionResultStore;
-import com.arte.app.platform.ai.R2dbcGenerationAdmissionStore;
-import com.arte.app.platform.ai.R2dbcInvocationControlStore;
-import com.arte.app.platform.ai.R2dbcReconciliationStore;
-import com.arte.app.platform.ai.R2dbcToolAdmissionStore;
-import com.arte.app.platform.ai.R2dbcToolApprovalDecisionStore;
-import com.arte.app.platform.ai.R2dbcToolApprovalExpiryStore;
-import com.arte.app.platform.ai.R2dbcToolApprovalReadStore;
-import com.arte.app.platform.ai.R2dbcToolBindingCurrentReader;
-import com.arte.app.platform.ai.R2dbcToolBindingStore;
-import com.arte.app.platform.ai.R2dbcToolCatalogStore;
-import com.arte.app.platform.ai.R2dbcToolChatRunStore;
-import com.arte.app.platform.ai.R2dbcToolDispatchPreparation;
-import com.arte.app.platform.ai.R2dbcToolOutcomeClaimStore;
-import com.arte.app.platform.ai.R2dbcToolOutcomeRegistration;
-import com.arte.app.platform.ai.R2dbcToolOutcomeEvidenceStore;
-import com.arte.app.platform.ai.R2dbcToolReconciliationStore;
-import com.arte.app.platform.ai.R2dbcToolReleaseStore;
-import com.arte.app.platform.ai.R2dbcToolRecovery;
-import com.arte.app.platform.ai.R2dbcToolUseAuthorization;
+import com.arte.app.platform.ai.*;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.core.spi.platform.PublicTransactionRunner;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -69,7 +41,7 @@ public class AiReactiveTestStorageConfiguration {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
-    @ConditionalOnProperty(prefix = "arte.platform.identity", name = "enabled", havingValue = "true")
+    @ConditionalOnProperty(prefix = "arte.ai-tool", name = "enabled", havingValue = "true")
     @Import({R2dbcToolAdmissionStore.class, R2dbcToolApprovalDecisionStore.class, R2dbcToolApprovalExpiryStore.class,
             R2dbcToolApprovalReadStore.class, R2dbcToolBindingCurrentReader.class, R2dbcToolBindingStore.class,
             R2dbcToolCatalogStore.class, R2dbcToolChatRunStore.class, R2dbcToolDispatchPreparation.class,

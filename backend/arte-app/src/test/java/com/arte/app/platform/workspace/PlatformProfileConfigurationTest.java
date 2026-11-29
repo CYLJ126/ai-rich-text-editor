@@ -1,7 +1,5 @@
 package com.arte.app.platform.workspace;
 
-import com.arte.app.platform.identity.PlatformIdentityConfiguration;
-import com.arte.app.platform.identity.PlatformIdentityProperties;
 import com.arte.app.platform.persistence.PlatformPersistenceConfiguration;
 import com.arte.app.platform.persistence.PlatformPersistenceProperties;
 import com.arte.app.web.controller.platform.WorkspaceAccessController;
@@ -25,19 +23,17 @@ class PlatformProfileConfigurationTest {
                     .getCodeSource().getLocation().toExternalForm() + "application.yml");
 
     @Test
-    void disabledPlatformImportsConfigurationWithoutRequiringDatabaseOrReviewedIdentity() {
-        runner.withPropertyValues("arte.platform.identity.enabled=false", "arte.platform.persistence.enabled=false",
+    void disabledWorkspaceImportsConfigurationWithoutRequiringDatabase() {
+        runner.withPropertyValues("arte.platform.persistence.enabled=false",
                         "arte.platform.workspace.enabled=false")
-                .withUserConfiguration(PlatformIdentityConfiguration.class, PlatformPersistenceConfiguration.class,
+                .withUserConfiguration(PlatformPersistenceConfiguration.class,
                         PlatformWorkspaceConfiguration.class, WorkspaceController.class, WorkspaceAccessController.class)
                 .run(context -> {
                     assertNull(context.getStartupFailure());
                     assertTrue(context.getEnvironment().getPropertySources().stream()
                             .anyMatch(source -> source.getName().contains("platform/config/application.properties")));
                     assertNotNull(context.getEnvironment().getProperty("arte.platform.persistence.workers", Integer.class));
-                    assertNotNull(context.getEnvironment().getProperty("arte.platform.identity.bindings[0].subject-id"));
                     assertTrue(context.getBeansOfType(WorkspaceController.class).isEmpty());
-                    assertTrue(context.getBeansOfType(PlatformIdentityProperties.class).isEmpty());
                 });
     }
 
@@ -53,19 +49,11 @@ class PlatformProfileConfigurationTest {
     }
 
     @Test
-    void reviewedTestOverridesBindAllLimitsPoliciesAndTheReviewedSubject() {
+    void bindsPersistenceLimitsAndWorkspaceSwitch() {
         runner.withUserConfiguration(BindingConfiguration.class)
-                .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.persistence.enabled=true",
-                        "arte.platform.workspace.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=123",
-                        "arte.platform.identity.bindings[0].user-id=42",
-                        // Spring replaces a list per property source; keep both binding fields in the test override.
-                        "arte.platform.identity.bindings[0].subject-id=reviewed-subject")
+                .withPropertyValues("arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
                 .run(context -> {
                     assertNull(context.getStartupFailure());
-                    var identity = context.getBean(PlatformIdentityProperties.class);
-                    assertEquals(123L, identity.legacyUserIdCeiling());
-                    assertEquals(42L, identity.bindings().getFirst().userId());
-                    assertEquals("reviewed-subject", identity.bindings().getFirst().subjectId());
                     var persistence = context.getBean(PlatformPersistenceProperties.class);
                     assertTrue(persistence.workers() > 0);
                     assertTrue(persistence.transactionTimeoutSeconds() >= persistence.queryTimeoutSeconds());
@@ -75,16 +63,8 @@ class PlatformProfileConfigurationTest {
                 });
     }
 
-    @Test
-    void enablingIdentityWithoutReviewedFieldsFailsInsteadOfInventingAnAccountMapping() {
-        runner.withUserConfiguration(BindingConfiguration.class)
-                .withPropertyValues("arte.platform.identity.enabled=true",
-                        "arte.platform.identity.legacy-user-id-ceiling=", "arte.platform.identity.bindings[0].user-id=")
-                .run(context -> assertNotNull(context.getStartupFailure()));
-    }
-
     @Configuration(proxyBeanMethods = false)
-    @EnableConfigurationProperties({PlatformIdentityProperties.class, PlatformPersistenceProperties.class,
+    @EnableConfigurationProperties({PlatformPersistenceProperties.class,
             PlatformWorkspaceProperties.class})
     static class BindingConfiguration {
     }

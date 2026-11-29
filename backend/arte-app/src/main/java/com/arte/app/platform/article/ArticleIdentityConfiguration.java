@@ -3,7 +3,6 @@ package com.arte.app.platform.article;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.article.spi.ArticleActorResolver;
 import com.arte.core.spi.platform.PublicTransactionRunner;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -14,7 +13,6 @@ import org.springframework.context.annotation.Configuration;
  * @since 2026/11/11 19:50 ✾
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(prefix = "arte.platform.identity", name = "enabled", havingValue = "true")
 public class ArticleIdentityConfiguration {
 
     @Bean("articleActorResolver")

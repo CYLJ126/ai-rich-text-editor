@@ -17,14 +17,8 @@ import com.arte.core.enums.access.GrantStateEnum;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.access.AccessDecision;
-import com.arte.core.pojo.access.AccessRequest;
-import com.arte.core.pojo.access.Action;
-import com.arte.core.pojo.access.ResourceAccess;
+import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant;
-import com.arte.core.pojo.access.ResourceDescriptor;
-import com.arte.core.pojo.access.ResourceOwnership;
-import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.platform.CommandIdentity;
 import com.arte.core.pojo.platform.CommandReceipt;
 import com.arte.core.pojo.platform.CommandScope;
@@ -52,8 +46,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RESOURCE
  * @since 2026/11/21 12:55 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.identity.enabled",
-        "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public final class R2dbcAssistantAclOperations {
     private final DatabaseClient database;
     private final R2dbcRbacIdentityService identities;

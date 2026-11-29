@@ -14,15 +14,8 @@ import com.arte.article.contract.*;
 import com.arte.article.contract.ArticleOrganization.*;
 import com.arte.article.infrastructure.*;
 import com.arte.article.pojo.ArticleContentLimits;
-import com.arte.article.spi.ArticleActorResolver;
+import com.arte.article.spi.*;
 import com.arte.article.spi.ArticleDeliveryPolicy.LinkRules;
-import com.arte.article.spi.ArticlePrivateObjectStore;
-import com.arte.article.spi.ArticlePublicDeliveryQueries;
-import com.arte.article.spi.ArticleReadSessionExchange;
-import com.arte.article.spi.ArticleWritingSettingsCommands;
-import com.arte.article.spi.ArticleWritingQueries;
-import com.arte.article.spi.ArticleRevisionCommands;
-import com.arte.article.spi.ArticleSearchIndex;
 import com.arte.article.transport.*;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.collection.ResourceCollectionService;
@@ -54,8 +47,8 @@ import com.arte.core.spi.access.ResourceDescriptorProvider;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.AuditSink;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.utils.ContentDigests;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -87,9 +80,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.*;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -951,7 +942,7 @@ class ResourceAclIntegrationTest {
         context.getBeanFactory().registerSingleton("commandReceiptStore", stores.receipts());
         context.getBeanFactory().registerSingleton("publicOutboxStore", stores.outbox());
         context.getBeanFactory().registerSingleton("auditSink", stores.audit());
-        if (java.util.stream.Stream.of("arte.platform.identity.enabled", "arte.platform.persistence.enabled",
+        if (java.util.stream.Stream.of("arte.platform.persistence.enabled",
                 "arte.platform.workspace.enabled").allMatch(key -> context.getEnvironment().getProperty(key, Boolean.class, false))) {
             context.registerBean("appDataSource", javax.sql.DataSource.class, () -> source);
             context.registerBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> tx);
@@ -2029,7 +2020,6 @@ class ResourceAclIntegrationTest {
         ScriptUtils.executeSqlScript(articleSchemaSession, new ByteArrayResource(ddl.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         var switches = Map.<String, Object>of("arte.article.writing.enabled", "true", "arte.article.organization.enabled", "true",
                 "arte.article.collaboration.enabled", "true", "arte.article.search.enabled", "true",
-                "arte.platform.identity.enabled", "true",
                 "arte.platform.persistence.enabled", "true", "arte.platform.workspace.enabled", "true");
         return articleContext(switches, index, actor);
     }

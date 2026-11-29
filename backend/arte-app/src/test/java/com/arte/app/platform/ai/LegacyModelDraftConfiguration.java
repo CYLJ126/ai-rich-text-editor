@@ -14,8 +14,8 @@ import com.arte.core.spi.workspace.PolicyStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Bean;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 
 import java.util.List;
@@ -28,7 +28,7 @@ import java.util.List;
  */
 @TestConfiguration(proxyBeanMethods = false)
 @Import(PlatformModelDraftConfiguration.class)
-@ConditionalOnProperty(prefix = "arte", name = {"ai-model-management.enabled", "ai.enabled", "platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai-model-management.enabled", "ai.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public class LegacyModelDraftConfiguration {
 
     @Bean

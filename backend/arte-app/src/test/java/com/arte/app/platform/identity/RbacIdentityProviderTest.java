@@ -1,7 +1,6 @@
 package com.arte.app.platform.identity;
 
 import com.arte.ai.common.execution.ExecutionPrincipal;
-import com.arte.ai.pojo.control.ControlConfiguration;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.enums.StatusEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
@@ -20,7 +19,6 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -39,7 +37,6 @@ class RbacIdentityProviderTest {
     private RbacAccountReader accounts;
     private JdbcPrincipalIdentityStore store;
     private RbacIdentityProvider provider;
-    private List<ControlConfiguration.Grant> grants = List.of();
 
     @BeforeEach
     void setup() {
@@ -52,12 +49,8 @@ class RbacIdentityProviderTest {
         accounts = new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source));
         store = new JdbcPrincipalIdentityStore(source, accounts);
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
-        provider = create(0, List.of());
+        provider = new RbacIdentityProvider(accounts, store, tx, Clock.systemUTC());
         add(1, "alice");
-    }
-
-    private RbacIdentityProvider create(long ceiling, List<PlatformIdentityProperties.Binding> bindings) {
-        return new RbacIdentityProvider(accounts, store, tx, new PlatformIdentityProperties(true, ceiling, bindings), () -> grants, Clock.systemUTC());
     }
 
     private void add(long id, String name) {
@@ -69,20 +62,19 @@ class RbacIdentityProviderTest {
     }
 
     @Test
-    void fullLongAccountIdPreservesReviewedSubjectAndCurrentRead() {
+    void fullLongAccountIdPreservesDatabaseSubjectAndCurrentRead() {
         long accountId = Long.MAX_VALUE;
         add(accountId, "large-account");
-        provider = create(accountId, List.of(new PlatformIdentityProperties.Binding(accountId, "reviewed-large-subject")));
-        assertEquals("reviewed-large-subject", provider.resolveAuthenticatedName("large-account").orElseThrow().subjectId());
-        assertEquals(Long.toString(accountId), store.findBySubjectId("reviewed-large-subject").orElseThrow().externalUserId());
+        String subjectId = provider.resolveAuthenticatedName("large-account").orElseThrow().subjectId();
+        assertEquals(Long.toString(accountId), store.findBySubjectId(subjectId).orElseThrow().externalUserId());
         var session = new JwtUserDto(new UserOnlineInfo().setId(accountId).setUserName("large-account")
                 .setStatus(StatusEnum.DOING).setAccountCreatedAt(accounts.findById(accountId).orElseThrow().createdAt()));
-        assertEquals("reviewed-large-subject", provider.actor(new UsernamePasswordAuthenticationToken(session, null, List.of()))
+        assertEquals(subjectId, provider.actor(new UsernamePasswordAuthenticationToken(session, null, List.of()))
                 .principal().subjectId());
         tx.executeWithoutResult(status -> assertEquals(PrincipalStatusEnum.ACTIVE,
-                provider.findCurrentBySubjectId("reviewed-large-subject").orElseThrow().status()));
+                provider.findCurrentBySubjectId(subjectId).orElseThrow().status()));
         jdbc.update("UPDATE arte_rbac_user SET status=3 WHERE id=?", accountId);
-        assertEquals(PrincipalStatusEnum.SUSPENDED, provider.findBySubjectId("reviewed-large-subject").orElseThrow().status());
+        assertEquals(PrincipalStatusEnum.SUSPENDED, provider.findBySubjectId(subjectId).orElseThrow().status());
     }
 
     @Test
@@ -169,50 +161,6 @@ class RbacIdentityProviderTest {
     }
 
     @Test
-    void reviewedBindingPreservesOriginalAiSubjectAndScope() {
-        grants = List.of(grant("alice", "old-ai-subject"));
-        provider = create(1, List.of(new PlatformIdentityProperties.Binding(1, "old-ai-subject")));
-        assertEquals("old-ai-subject", subject());
-        assertEquals("old-ai-subject", grants.getFirst().subjectId());
-        assertEquals("old-tenant", grants.getFirst().tenantId());
-        assertEquals("old-space", grants.getFirst().workspaceId());
-    }
-
-    @Test
-    void preexistingAccountNeedsReviewedBindingEvenIfGrantWasRemoved() {
-        provider = create(1, List.of());
-        assertEquals(PlatformErrorCodeEnum.IDENTITY_CONFLICT, assertThrows(PlatformException.class, this::subject).getCode());
-    }
-
-    @Test
-    void namedAiGrantCannotBeAutomaticallyBoundToAnAccount() {
-        grants = List.of(grant("alice", "old-ai-subject"));
-        assertEquals(PlatformErrorCodeEnum.IDENTITY_CONFLICT, assertThrows(PlatformException.class, this::subject).getCode());
-    }
-
-    @Test
-    void conflictingGrantsOrPersistedBindingsDoNotOverwriteMapping() {
-        String original = subject();
-        provider = create(1, List.of(new PlatformIdentityProperties.Binding(1, "different")));
-        assertEquals(PlatformErrorCodeEnum.IDENTITY_CONFLICT, assertThrows(PlatformException.class, this::subject).getCode());
-        provider = create(0, List.of());
-        grants = List.of(grant("alice", "different"));
-        assertThrows(PlatformException.class, this::subject);
-        assertEquals(original, store.findByExternalIdentity("arte-rbac", "1").orElseThrow().subjectId());
-    }
-
-    @Test
-    void subjectUniqueConstraintCannotTransferAnotherAccountsMapping() {
-        provider = create(1, List.of(new PlatformIdentityProperties.Binding(1, "original")));
-        subject();
-        add(2, "bob");
-        provider = create(2, List.of(new PlatformIdentityProperties.Binding(2, "original")));
-        assertEquals(PlatformErrorCodeEnum.IDENTITY_CONFLICT,
-                assertThrows(PlatformException.class, () -> provider.resolveAuthenticatedName("bob")).getCode());
-        assertEquals("1", store.findBySubjectId("original").orElseThrow().externalUserId());
-    }
-
-    @Test
     void httpActorRequiresAuthenticatedSessionPrimaryKeyAndName() {
         var session = new JwtUserDto(new UserOnlineInfo().setId(1L).setUserName("alice").setStatus(StatusEnum.DOING)
                 .setAccountCreatedAt(accounts.findById(1L).orElseThrow().createdAt()));
@@ -223,19 +171,6 @@ class RbacIdentityProviderTest {
         add(2, "alice");
         assertEquals(PlatformErrorCodeEnum.UNAUTHENTICATED, assertThrows(PlatformException.class, () -> provider.actor(auth)).getCode());
     }
-
-    @Test
-    void configurationRejectsUnreviewedCutoffAndDuplicateBindings() {
-        assertThrows(IllegalArgumentException.class, () -> new PlatformIdentityProperties(true, null, List.of()));
-        assertThrows(IllegalArgumentException.class, () -> create(2, List.of(new PlatformIdentityProperties.Binding(1, "same"),
-                new PlatformIdentityProperties.Binding(2, "same"))));
-    }
-
-    private ControlConfiguration.Grant grant(String name, String subject) {
-        return new ControlConfiguration.Grant(name, subject, ExecutionPrincipal.Kind.USER, "old-tenant", "old-space", "grant", true,
-                Set.of("chat"), Set.of(), Set.of());
-    }
-
 
     @Test
     void executionSnapshotKeepsStableIdentityButRenameRequiresTheCurrentAuthenticatedName() {

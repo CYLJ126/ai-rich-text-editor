@@ -15,16 +15,7 @@ import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
 import com.arte.core.pojo.access.ResourceType;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.PageQuery;
-import com.arte.core.pojo.platform.PageResult;
-import com.arte.core.pojo.platform.Principal;
-import com.arte.core.pojo.platform.PublicEvent;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.pojo.tag.ResourceTags;
 import com.arte.core.pojo.tag.ResourceTags.Bindings;
 import com.arte.core.pojo.tag.ResourceTags.Node;
@@ -45,21 +36,12 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.TreeSet;
+import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.arte.core.constant.platform.PlatformActions.ARTICLE_EDIT;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.AUTHORITY_UNAVAILABLE;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.IDEMPOTENCY_CONFLICT;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.INVALID_ARGUMENT;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.NOT_FOUND;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.TAG_ARCHIVED;
-import static com.arte.core.enums.platform.PlatformErrorCodeEnum.VERSION_CONFLICT;
+import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
 import static com.arte.core.pojo.tag.ResourceTags.BINDINGS_RECEIPT;
 
 /**
@@ -69,7 +51,7 @@ import static com.arte.core.pojo.tag.ResourceTags.BINDINGS_RECEIPT;
  * @since 2026/11/20 11:09 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte.platform", name = {"identity.enabled", "persistence.enabled", "workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte.platform", name = {"persistence.enabled", "workspace.enabled"}, havingValue = "true")
 public final class R2dbcArticleTagBindings {
     private static final String SET_BINDINGS = "tag:bindings:set";
     private static final int BATCH = 100;

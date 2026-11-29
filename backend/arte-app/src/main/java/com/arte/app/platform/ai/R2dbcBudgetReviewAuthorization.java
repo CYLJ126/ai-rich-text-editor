@@ -14,8 +14,8 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.R2dbcCommandReceiptStore;
 import com.arte.app.platform.persistence.R2dbcResourceAcl;
 import com.arte.app.platform.workspace.R2dbcWorkspaceAccessStore;
-import com.arte.core.application.access.ResourceAclSupport;
 import com.arte.core.application.access.DefaultResourceAccessService;
+import com.arte.core.application.access.ResourceAclSupport;
 import com.arte.core.application.platform.DefaultCommandExecutor;
 import com.arte.core.application.platform.PlatformTimes;
 import com.arte.core.application.workspace.WorkspaceAccessSupport.WorkspaceSnapshot;
@@ -25,30 +25,16 @@ import com.arte.core.enums.access.GrantStateEnum;
 import com.arte.core.enums.access.ResourceOwnershipTypeEnum;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.exception.platform.PlatformException;
-import com.arte.core.pojo.access.ResourceAccess;
-import com.arte.core.pojo.access.AccessDecision;
-import com.arte.core.pojo.access.AccessRequest;
-import com.arte.core.pojo.access.Action;
-import com.arte.core.pojo.access.GrantRecipient;
+import com.arte.core.pojo.access.*;
 import com.arte.core.pojo.access.ResourceAccessCommands.GrantResource;
 import com.arte.core.pojo.access.ResourceAccessCommands.RevokeGrant;
 import com.arte.core.pojo.access.ResourceAccessViews.AccessView;
-import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
 import com.arte.core.pojo.access.ResourceAccessViews.GrantResult;
-import com.arte.core.pojo.access.GrantTarget;
-import com.arte.core.pojo.access.ResourceDescriptor;
-import com.arte.core.pojo.access.ResourceGrant;
-import com.arte.core.pojo.access.ResourceOwnership;
-import com.arte.core.pojo.access.ResourceRef;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.PageQuery;
-import com.arte.core.pojo.platform.PageResult;
-import com.arte.core.spi.platform.PublicTransactionRunner;
+import com.arte.core.pojo.access.ResourceAccessViews.GrantView;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
+import com.arte.core.spi.platform.PublicTransactionRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
@@ -61,18 +47,14 @@ import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 import java.util.function.BiFunction;
 
 import static com.arte.app.platform.ai.R2dbcBudgetSettlementService.writeOne;
 import static com.arte.app.platform.persistence.PlatformJson.resourceGrantSourceKey;
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
-import static com.arte.core.constant.platform.PlatformActions.BUDGET_ACCOUNT_RECONCILE;
 import static com.arte.core.constant.platform.PlatformActions.BUDGET_ACCOUNT_ASSIGN_RECONCILER;
+import static com.arte.core.constant.platform.PlatformActions.BUDGET_ACCOUNT_RECONCILE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.BUDGET_ACCOUNT;
 
 /**
@@ -83,7 +65,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.BUDGET_ACCOU
  */
 @Component
 @Primary
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.identity.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public final class R2dbcBudgetReviewAuthorization implements BudgetReconciliationAccess {
     private static final int MAX_GRANTS = 10_000;
     private final DatabaseClient database;

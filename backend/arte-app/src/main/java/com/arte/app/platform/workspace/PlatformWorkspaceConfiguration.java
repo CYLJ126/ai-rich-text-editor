@@ -4,7 +4,6 @@ import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.app.platform.persistence.WorkspaceCursorStore;
 import com.arte.core.application.workspace.DefaultWorkspacePolicies;
 import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -28,9 +27,8 @@ public class PlatformWorkspaceConfiguration {
     static final String UPDATE_TENANT_PERMISSION = "EnvironmentTenants:update";
 
     public PlatformWorkspaceConfiguration(Environment environment) {
-        if (!environment.getProperty("arte.platform.identity.enabled", Boolean.class, false)
-                || !environment.getProperty("arte.platform.persistence.enabled", Boolean.class, false)) {
-            throw new IllegalStateException("Workspace services require arte.platform.identity.enabled=true and arte.platform.persistence.enabled=true");
+        if (!environment.getProperty("arte.platform.persistence.enabled", Boolean.class, false)) {
+            throw new IllegalStateException("Workspace services require arte.platform.persistence.enabled=true");
         }
     }
 

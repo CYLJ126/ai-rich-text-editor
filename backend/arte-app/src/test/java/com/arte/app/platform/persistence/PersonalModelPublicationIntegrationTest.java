@@ -7,14 +7,16 @@ import com.arte.ai.api.model.ModelPublicationService;
 import com.arte.ai.api.model.ModelResourceService;
 import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.control.ChatConfigurationQueryService;
-import com.arte.ai.common.execution.*;
+import com.arte.ai.common.execution.AcceptedExecution;
+import com.arte.ai.common.execution.ExecutionAuthorization;
+import com.arte.ai.common.execution.ExecutionContext;
+import com.arte.ai.common.execution.ExecutionOwners;
 import com.arte.ai.config.AiAdmissionConfiguration;
 import com.arte.ai.config.AiGenerationConfiguration;
 import com.arte.ai.pojo.context.ContextBudget;
 import com.arte.ai.pojo.context.ContextRequest;
 import com.arte.ai.pojo.context.ContextSnapshot;
 import com.arte.ai.pojo.control.AiEntitlement;
-import com.arte.ai.pojo.control.CapabilityDescriptor;
 import com.arte.ai.pojo.control.ChatConfigurationOptions;
 import com.arte.ai.pojo.control.ControlConfiguration;
 import com.arte.ai.pojo.entry.EntryRequests;
@@ -29,13 +31,12 @@ import com.arte.ai.pojo.model.ModelDrafts.ValidationState;
 import com.arte.ai.pojo.model.*;
 import com.arte.ai.spi.auth.AiAdmissionAuthorizationGuard;
 import com.arte.ai.spi.control.AiResourceEntitlementService;
-import com.arte.ai.spi.credential.ConnectionCredentialResolver;
 import com.arte.ai.spi.model.ModelConnectionValidator;
 import com.arte.app.platform.ai.*;
 import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
 import com.arte.app.platform.identity.PlatformIdentityConfiguration;
-import com.arte.app.platform.identity.RbacAccountTestConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
+import com.arte.app.platform.identity.RbacAccountTestConfiguration;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.web.controller.platform.ModelPublicationController;
 import com.arte.core.application.workspace.WorkspaceGovernanceLocks;
@@ -136,8 +137,7 @@ class PersonalModelPublicationIntegrationTest {
                         DatabaseAiControlService.class, DatabaseAiControlIntegrationTest.Stores.class, AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class,
                         PlatformModelResourceConfiguration.class, PlatformModelAclConfiguration.class, JdbcModelManagementFixture.class)
                 .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(AiGenerationConfiguration.class))
-                .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
-                        "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai-generation.enabled=true")
+                .withPropertyValues("arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai-generation.enabled=true")
                 .withBean("appDataSource", javax.sql.DataSource.class, () -> f.f.f.source)
                 .withBean(ControlConfiguration.class, () -> runtimeSeed == null ? f.f.seed() : runtimeSeed)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(f.f.f.source,

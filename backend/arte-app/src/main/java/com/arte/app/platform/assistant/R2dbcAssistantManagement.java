@@ -23,12 +23,7 @@ import com.arte.core.pojo.access.Action;
 import com.arte.core.pojo.access.GrantTarget;
 import com.arte.core.pojo.access.ResourceAccess;
 import com.arte.core.pojo.access.ResourceGrant;
-import com.arte.core.pojo.platform.CommandIdentity;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.platform.StoredCommandReceipt;
+import com.arte.core.pojo.platform.*;
 import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.PublicOutboxStore;
 import com.arte.core.spi.platform.PublicTransactionRunner;
@@ -48,20 +43,11 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
-import static com.arte.ai.application.assistant.DefaultAssistantManager.RECEIPT_SCHEMA;
-import static com.arte.ai.application.assistant.DefaultAssistantManager.contentDigest;
-import static com.arte.ai.application.assistant.DefaultAssistantManager.contentFields;
-import static com.arte.ai.application.assistant.DefaultAssistantManager.requireComplete;
-import static com.arte.ai.application.assistant.DefaultAssistantManager.requireId;
-import static com.arte.ai.application.assistant.DefaultAssistantManager.requireValidDraft;
+import static com.arte.ai.application.assistant.DefaultAssistantManager.*;
 import static com.arte.app.platform.persistence.PlatformJson.resourceKey;
 import static com.arte.core.constant.platform.PlatformActions.*;
 import static com.arte.core.constant.platform.PlatformResourceTypes.ASSISTANT;
@@ -74,8 +60,7 @@ import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
  * @since 2026/11/21 13:10 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.identity.enabled",
-        "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "ai-assistant.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public final class R2dbcAssistantManagement {
     private static final int SCAN_SIZE = 100;
     private final DatabaseClient database;

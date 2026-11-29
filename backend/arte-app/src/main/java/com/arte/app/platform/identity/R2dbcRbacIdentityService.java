@@ -11,9 +11,6 @@ import com.arte.core.pojo.platform.PrincipalIdentity;
 import com.arte.core.pojo.platform.TrustedActor;
 import com.arte.core.spi.platform.PublicTransactionRunner;
 import io.r2dbc.spi.Row;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.access.AccessDeniedException;
@@ -25,11 +22,7 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
 import java.util.function.Function;
 
 /**
@@ -39,12 +32,9 @@ import java.util.function.Function;
  * @since 2026/11/19 15:06 ✾
  */
 @Component
-@EnableConfigurationProperties(PlatformIdentityProperties.class)
-@ConditionalOnProperty(prefix = "arte.platform.identity", name = "enabled", havingValue = "true")
 public final class R2dbcRbacIdentityService {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;
-    private final RbacIdentityRules rules;
     private final Clock clock;
 
     private static final String ACCOUNT_SELECT = "SELECT id, user_name, status, create_time FROM arte_rbac_user WHERE id = :id";
@@ -53,19 +43,9 @@ public final class R2dbcRbacIdentityService {
             FROM arte_platform_principal_identity WHERE provider = :provider
             """;
 
-    @Autowired
-    public R2dbcRbacIdentityService(DatabaseClient database, PublicTransactionRunner transactions, PlatformIdentityProperties properties) {
-        this(database, transactions, new RbacIdentityRules(properties, List::of));
-    }
-
-    public R2dbcRbacIdentityService(DatabaseClient database, PublicTransactionRunner transactions, RbacIdentityProvider provider) {
-        this(database, transactions, provider.rules());
-    }
-
-    private R2dbcRbacIdentityService(DatabaseClient database, PublicTransactionRunner transactions, RbacIdentityRules rules) {
+    public R2dbcRbacIdentityService(DatabaseClient database, PublicTransactionRunner transactions) {
         this.database = database;
         this.transactions = transactions;
-        this.rules = rules;
         this.clock = Clock.systemUTC();
     }
 
@@ -88,7 +68,7 @@ public final class R2dbcRbacIdentityService {
     public Mono<CurrentActor> findAuthenticatedActorInSnapshot(String name) {
         return transactions.requireActive().then(account(name, false)).flatMap(account ->
                 accountBinding(account.id(), false).map(binding -> {
-                    rules.validateBinding(binding, account);
+                    RbacIdentityRules.validateBinding(binding, account);
                     return actor(binding.identity(), account);
                 })).filter(current -> current.actor().principal().status() == PrincipalStatusEnum.ACTIVE);
     }
@@ -135,7 +115,7 @@ public final class R2dbcRbacIdentityService {
     private Mono<String> observedSubject(Authentication snapshot) {
         return transactions.requireWritable().then(authenticatedAccount(snapshot, false))
                 .flatMap(account -> accountBinding(account.id(), false).map(binding -> binding.identity().subjectId())
-                        .switchIfEmpty(Mono.fromSupplier(() -> rules.candidate(account))));
+                        .switchIfEmpty(Mono.fromSupplier(() -> UUID.randomUUID().toString())));
     }
 
     private Mono<Map<String, Principal>> lockRelatedSubjects(List<String> subjects) {
@@ -191,7 +171,7 @@ public final class R2dbcRbacIdentityService {
 
     private Mono<CurrentActor> resolveLocked(RbacAccountReader.Account account, String expectedSubject) {
         return accountBinding(account.id(), true).map(binding -> {
-                    rules.validateBinding(binding, account);
+                    RbacIdentityRules.validateBinding(binding, account);
                     if (expectedSubject != null && !expectedSubject.equals(binding.identity().subjectId())) {
                         throw RbacIdentityProvider.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
                     }
@@ -246,7 +226,7 @@ public final class R2dbcRbacIdentityService {
                 .mapValue(String.class).one().flatMap(external -> account(Long.parseLong(external), lock))
                 .filter(account -> accountName == null || accountName.equals(account.name()))
                 .flatMap(account -> accountBinding(account.id(), lock).map(binding -> {
-                    rules.validateBinding(binding, account);
+                    RbacIdentityRules.validateBinding(binding, account);
                     if (!subject.equals(binding.identity().subjectId())) {
                         throw RbacIdentityProvider.failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
                     }
@@ -255,7 +235,7 @@ public final class R2dbcRbacIdentityService {
     }
 
     private Mono<CurrentActor> bindLocked(RbacAccountReader.Account account, String expectedSubject) {
-        String subject = expectedSubject == null ? rules.candidate(account) : expectedSubject;
+        String subject = expectedSubject == null ? UUID.randomUUID().toString() : expectedSubject;
         var identity = new PrincipalIdentity(subject, RbacIdentityRules.PROVIDER,
                 Long.toString(account.id()), clock.instant(), null, 0);
         return database.sql("""

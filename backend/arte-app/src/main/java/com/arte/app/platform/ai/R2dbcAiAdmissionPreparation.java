@@ -12,8 +12,6 @@ import com.arte.ai.pojo.model.ModelSelection;
 import com.arte.ai.spi.auth.AiControlConfigurationSource;
 import com.arte.ai.spi.auth.ExecutionPreparationAuthorizationResolver;
 import com.arte.ai.spi.auth.ExecutionReadAuthorizationResolver;
-import com.arte.ai.spi.auth.ExecutionPreparationAuthorizationResolver.Preparation;
-import com.arte.ai.spi.auth.ExecutionReadAuthorizationResolver.Snapshot;
 import com.arte.app.platform.identity.R2dbcRbacIdentityService;
 import com.arte.app.platform.persistence.PlatformJson;
 import com.arte.core.application.access.DefaultRolePermissions;
@@ -41,14 +39,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import static com.arte.ai.application.auth.AdmissionAuthorization.BUDGET_ADMIN;
-import static com.arte.ai.application.auth.AdmissionAuthorization.CONVERSATION;
-import static com.arte.ai.application.auth.AdmissionAuthorization.INVOKE;
-import static com.arte.ai.application.auth.AdmissionAuthorization.READ;
-import static com.arte.ai.application.auth.AdmissionAuthorization.RECONCILIATION;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RECONCILE;
+import static com.arte.ai.application.auth.AdmissionAuthorization.*;
+import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**
  * 在同一 R2DBC 事务冻结 AI 准入所需的当前授权、审核目录、精确发布与兼容预算定义。
@@ -57,8 +49,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RECONCIL
  * @since 2026/11/21 02:21 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.identity.enabled",
-        "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public final class R2dbcAiAdmissionPreparation implements ExecutionReadAuthorizationResolver, ExecutionPreparationAuthorizationResolver, AiControlConfigurationSource {
     private final DatabaseClient database;
     private final PublicTransactionRunner transactions;

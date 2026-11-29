@@ -1,6 +1,5 @@
 package com.arte.app.platform.ai;
 
-import com.arte.ai.application.auth.AdmissionAuthorization;
 import com.arte.ai.application.support.AdmissionException;
 import com.arte.ai.common.execution.ExecutionAuthorization;
 import com.arte.ai.common.execution.ExecutionContext;
@@ -38,14 +37,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import static com.arte.ai.application.auth.AdmissionAuthorization.BUDGET_ADMIN;
-import static com.arte.ai.application.auth.AdmissionAuthorization.CONVERSATION;
-import static com.arte.ai.application.auth.AdmissionAuthorization.INVOKE;
-import static com.arte.ai.application.auth.AdmissionAuthorization.READ;
-import static com.arte.ai.application.auth.AdmissionAuthorization.RECONCILIATION;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_AI_USE;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_READ;
-import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RECONCILE;
+import static com.arte.ai.application.auth.AdmissionAuthorization.*;
+import static com.arte.core.constant.platform.PlatformActions.*;
 
 /**
  * 在模型派发写事务中锁定当前执行主体、工作区 AI 设置、预算定义、精确费率规则与审核目录指针。
@@ -54,8 +47,7 @@ import static com.arte.core.constant.platform.PlatformActions.WORKSPACE_RECONCIL
  * @since 2026/11/19 22:06 ✾
  */
 @Component
-@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.identity.enabled",
-        "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "arte", name = {"ai.enabled", "platform.persistence.enabled", "platform.workspace.enabled"}, havingValue = "true")
 public final class R2dbcModelDispatchControl {
     private static final Set<String> EXECUTION_SCOPES = Set.of(INVOKE, CONVERSATION, READ, BUDGET_ADMIN);
     private static final Set<String> ADMISSION_SCOPES = Set.of(INVOKE, CONVERSATION, READ, BUDGET_ADMIN, RECONCILIATION);

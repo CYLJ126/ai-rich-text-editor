@@ -1,10 +1,10 @@
 package com.arte.app.platform.persistence;
 
-import com.arte.app.platform.identity.*;
 import com.arte.app.platform.article.R2dbcArticleTagBindings;
+import com.arte.app.platform.identity.*;
 import com.arte.app.platform.tag.JdbcResourceTagFixtureConfiguration;
-import com.arte.app.platform.tag.R2dbcResourceTagQueries;
 import com.arte.app.platform.tag.R2dbcResourceTagCommands;
+import com.arte.app.platform.tag.R2dbcResourceTagQueries;
 import com.arte.app.web.controller.platform.ResourceTagController;
 import com.arte.core.api.access.AuthorizationService;
 import com.arte.core.api.tag.ResourceTagService;
@@ -23,8 +23,8 @@ import com.arte.core.pojo.workspace.WorkspaceCommands;
 import com.arte.core.serialize.SerializerFactory;
 import com.arte.core.spi.access.WorkspaceWriteGuard;
 import com.arte.core.spi.platform.IdentityProvider;
-import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.spi.platform.PlatformIdGenerator;
 import com.arte.core.spi.tag.ResourceTagAdapter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,7 +42,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -54,9 +53,7 @@ import static com.arte.core.constant.platform.PlatformResourceTypes.ARTICLE;
 import static com.arte.core.constant.platform.PlatformResourceTypes.MODEL;
 import static com.arte.core.enums.platform.PlatformErrorCodeEnum.*;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -85,7 +82,6 @@ class ResourceTagIntegrationTest {
 
         context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("tags", Map.of(
-                "arte.platform.identity.enabled", "true",
                 "arte.platform.persistence.enabled", "true", "arte.platform.workspace.enabled", "true")));
         context.registerBean("appDataSource", DataSource.class, () -> fixture.source);
         context.registerBean("platformTransactionRunner", JdbcTransactionRunner.class, () -> fixture.tx);
@@ -312,7 +308,7 @@ class ResourceTagIntegrationTest {
         var accounts = new RbacAccountReader(fixture.source, new RbacAccountTestConfiguration().accountQueries(fixture.source));
         var identities = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(fixture.source, accounts),
                 new TransactionTemplate(new DataSourceTransactionManager(fixture.source)),
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, fixture.clock);
+                fixture.clock);
         try (var scheduler = new TestScheduler(); var webContext = new AnnotationConfigApplicationContext()) {
             var executor = new PlatformAuthenticatedExecutor(identities, new PlatformPersistenceExecutor(scheduler.delegate, fixture.tx));
             webContext.setParent(context);

@@ -19,8 +19,8 @@ import com.arte.app.platform.ai.AiControlData;
 import com.arte.app.platform.ai.DatabaseAiControlService;
 import com.arte.app.platform.ai.WorkspaceAiGovernanceService;
 import com.arte.app.platform.identity.PlatformIdentityConfiguration;
-import com.arte.app.platform.identity.RbacAccountTestConfiguration;
 import com.arte.app.platform.identity.RbacAccountReader;
+import com.arte.app.platform.identity.RbacAccountTestConfiguration;
 import com.arte.app.platform.identity.RbacIdentityProvider;
 import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
 import com.arte.app.service.platform.AuditSinkServiceImpl;
@@ -152,8 +152,7 @@ class DatabaseAiControlIntegrationTest {
         return PlatformServiceTestFactory.withReactiveWorkspaceDependencies(new ApplicationContextRunner())
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformIdentityConfiguration.class,
                         PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, DatabaseAiControlService.class, Stores.class, AiAdmissionConfiguration.class, AiReactiveTestStorageConfiguration.class)
-                .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
-                        "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai.enabled=true")
+                .withPropertyValues("arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true", "arte.ai.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> source)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(source, new RbacAccountTestConfiguration().accountQueries(source)))
                 .withPropertyValues(seedProperties())

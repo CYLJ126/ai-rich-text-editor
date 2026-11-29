@@ -20,7 +20,7 @@ public class PlatformToolManagementConfiguration {
     @Bean
     PlatformToolManagementAccess toolManagementAccess(R2dbcToolUseAuthorization authorization, @Qualifier("aiClock") Clock clock,
                                                       Environment environment) {
-        for (var module : java.util.List.of("identity", "persistence", "workspace")) {
+        for (var module : java.util.List.of("persistence", "workspace")) {
             if (!environment.getProperty("arte.platform." + module + ".enabled", Boolean.class, false))
                 throw new IllegalStateException("Tool management requires public " + module);
         }

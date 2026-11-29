@@ -1,56 +1,32 @@
 package com.arte.app.platform.persistence;
 
 import cn.hutool.json.JSONObject;
-import com.arte.app.platform.identity.PlatformAuthenticatedExecutor;
-import com.arte.app.platform.identity.PlatformIdentityConfiguration;
-import com.arte.app.platform.identity.RbacAccountTestConfiguration;
-import com.arte.app.platform.identity.RbacAccountReader;
-import com.arte.app.platform.identity.RbacIdentityProvider;
-import com.arte.app.platform.workspace.PlatformWorkspaceConfiguration;
-import com.arte.app.platform.workspace.WorkspaceLifecycleConfiguration;
-import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
-import com.arte.app.platform.workspace.R2dbcTenantGovernanceService;
-import com.arte.app.platform.workspace.R2dbcWorkspaceWriteService;
-import com.arte.app.platform.workspace.R2dbcWorkspaceClosureService;
-import com.arte.app.platform.workspace.R2dbcWorkspaceDirectoryService;
-import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
-import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
+import com.arte.app.platform.identity.*;
+import com.arte.app.platform.workspace.*;
 import com.arte.app.platform.workspace.R2dbcMembershipManagementService.InvitationRow;
-import com.arte.app.platform.workspace.R2dbcPersonalWorkspaceService;
-import com.arte.app.platform.workspace.R2dbcWorkspacePolicyService;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.service.platform.AuditSinkServiceImpl;
 import com.arte.app.web.controller.platform.MembershipGovernanceController;
 import com.arte.app.web.controller.platform.TenantDirectoryController;
 import com.arte.app.web.controller.platform.WorkspaceController;
-import com.arte.core.api.workspace.TenantGovernanceService;
 import com.arte.core.api.workspace.PersonalWorkspaceService;
+import com.arte.core.api.workspace.TenantGovernanceService;
 import com.arte.core.api.workspace.TenantQueryService;
 import com.arte.core.api.workspace.WorkspaceService;
-import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.application.workspace.DefaultMembershipGovernanceService;
-import com.arte.core.spi.platform.JdbcTransactionRunner;
+import com.arte.core.application.workspace.DefaultWorkspaceServices;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
-import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.enums.workspace.InvitationStateEnum;
+import com.arte.core.enums.workspace.MembershipStateEnum;
 import com.arte.core.enums.workspace.TenantRoleEnum;
 import com.arte.core.enums.workspace.WorkspaceRoleEnum;
 import com.arte.core.exception.platform.PlatformException;
 import com.arte.core.pojo.UserOnlineInfo;
 import com.arte.core.pojo.access.AccessRequest;
 import com.arte.core.pojo.access.ResourceRef;
-import com.arte.core.pojo.platform.CommandMeta;
-import com.arte.core.pojo.platform.CommandReceipt;
-import com.arte.core.pojo.platform.CommandScope;
-import com.arte.core.pojo.platform.PageQuery;
-import com.arte.core.pojo.platform.Scope;
-import com.arte.core.pojo.workspace.OrganizationTenantPolicyTemplate;
-import com.arte.core.pojo.workspace.PolicyRules;
-import com.arte.core.pojo.workspace.TenantInvitation;
-import com.arte.core.pojo.workspace.WorkspaceInvitation;
-import com.arte.core.pojo.workspace.Workspace;
-import com.arte.core.pojo.workspace.WorkspaceCommands;
-import com.arte.core.pojo.workspace.WorkspaceViews;
+import com.arte.core.pojo.platform.*;
+import com.arte.core.pojo.workspace.*;
+import com.arte.core.spi.platform.JdbcTransactionRunner;
 import com.arte.core.spi.workspace.InvitationStore;
 import com.arte.core.spi.workspace.TenantInvitationStore;
 import com.arte.core.spi.workspace.TenantStore;
@@ -64,9 +40,9 @@ import org.redisson.config.Config;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import reactor.core.publisher.Mono;
@@ -295,8 +271,7 @@ class PlatformWorkspaceAssemblyIntegrationTest {
                 .withUserConfiguration(PlatformWorkspaceConfiguration.class, LegacyWorkspaceFixtureConfiguration.class, PlatformIdentityConfiguration.class,
                         PlatformPersistenceConfiguration.class, LegacyPlatformJdbcConfiguration.class, MembershipGovernanceController.class, Stores.class,
                         WorkspaceLifecycleConfiguration.class)
-                .withPropertyValues("arte.platform.identity.enabled=true", "arte.platform.identity.legacy-user-id-ceiling=0",
-                        "arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
+                .withPropertyValues("arte.platform.persistence.enabled=true", "arte.platform.workspace.enabled=true")
                 .withBean("appDataSource", DataSource.class, () -> fixture.source)
                 .withBean(RbacAccountReader.class, () -> new RbacAccountReader(fixture.source,
                         new RbacAccountTestConfiguration().accountQueries(fixture.source)))

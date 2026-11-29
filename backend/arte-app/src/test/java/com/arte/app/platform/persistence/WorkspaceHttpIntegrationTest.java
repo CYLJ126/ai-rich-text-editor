@@ -3,13 +3,7 @@ package com.arte.app.platform.persistence;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.arte.app.platform.identity.*;
-import com.arte.app.platform.workspace.R2dbcMembershipAcceptanceService;
-import com.arte.app.platform.workspace.R2dbcMembershipManagementService;
-import com.arte.app.platform.workspace.ReactiveTenantQueries;
-import com.arte.app.platform.workspace.ReactiveWorkspaceOperations;
-import com.arte.app.platform.workspace.R2dbcWorkspaceDisplayAccess;
-import com.arte.app.platform.workspace.TenantDirectoryBrowser;
-import com.arte.app.platform.workspace.WorkspaceDirectoryBrowser;
+import com.arte.app.platform.workspace.*;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.app.web.advice.GlobalExceptionHandler;
 import com.arte.app.web.advice.PlatformExceptionHandler;
@@ -74,7 +68,7 @@ class WorkspaceHttpIntegrationTest {
                 new RbacAccountTestConfiguration().accountQueries(fixture.source));
         var identities = new RbacIdentityProvider(accounts, new JdbcPrincipalIdentityStore(fixture.source, accounts),
                 new TransactionTemplate(new DataSourceTransactionManager(fixture.source)),
-                new PlatformIdentityProperties(true, 0L, List.of()), List::of, Clock.systemUTC());
+                Clock.systemUTC());
         scheduler = Schedulers.newBoundedElastic(2, 16, "workspace-http");
         var services = fixture.services;
         var executor = new PlatformPersistenceExecutor(scheduler, fixture.tx);

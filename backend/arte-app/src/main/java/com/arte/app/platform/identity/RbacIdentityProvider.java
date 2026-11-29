@@ -1,7 +1,6 @@
 package com.arte.app.platform.identity;
 
 import com.arte.ai.common.execution.ExecutionPrincipal;
-import com.arte.ai.pojo.control.ControlConfiguration;
 import com.arte.app.pojo.rbac.JwtUserDto;
 import com.arte.core.enums.platform.PlatformErrorCodeEnum;
 import com.arte.core.enums.platform.PrincipalKindEnum;
@@ -17,13 +16,12 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
- * 登录账户是状态权威，公共映射是主体标识权威；固定 AI 授权不在此改写。
+ * 登录账户提供账号状态，数据库身份映射提供稳定主体标识。
  *
  * @author CYLJ126 ≧◔◡◔≦
  * @since 2026/10/10 13:35 ✾
@@ -41,16 +39,13 @@ public final class RbacIdentityProvider implements IdentityProvider {
 
     private final IdentityBindings identities;
     private final TransactionTemplate transactions;
-    private final RbacIdentityRules rules;
     private final Clock clock;
 
     public RbacIdentityProvider(RbacAccountReader accounts, IdentityBindings identities,
-                                TransactionTemplate transactions, PlatformIdentityProperties properties,
-                                Supplier<List<ControlConfiguration.Grant>> legacyGrants, Clock clock) {
+                                TransactionTemplate transactions, Clock clock) {
         this.accounts = accounts;
         this.identities = identities;
         this.transactions = transactions;
-        this.rules = new RbacIdentityRules(properties, legacyGrants);
         this.clock = clock;
     }
 
@@ -151,7 +146,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
                 throw failure(PlatformErrorCodeEnum.IDENTITY_CONFLICT);
             }
             return accounts.findCurrentById(userId).filter(account -> account.name().equals(expected.subjectName())).map(account -> {
-                rules.validateBinding(binding, account);
+                RbacIdentityRules.validateBinding(binding, account);
                 return principal(binding.identity(), account);
             }).filter(expected::sameIdentityAs);
         });
@@ -172,7 +167,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
     private Principal resolve(RbacAccountReader.Account account, boolean currentRead) {
         var existing = identities.findAccountBindingByExternalId(String.valueOf(account.id()), currentRead);
         if (existing.isPresent()) {
-            rules.validateBinding(existing.get(), account);
+            RbacIdentityRules.validateBinding(existing.get(), account);
             return principal(existing.get().identity(), account);
         }
         if (!account.active()) {
@@ -187,10 +182,10 @@ public final class RbacIdentityProvider implements IdentityProvider {
                     .orElseThrow(() -> failure(PlatformErrorCodeEnum.UNAUTHENTICATED));
             var winner = identities.findAccountBindingByExternalId(String.valueOf(current.id()), false);
             if (winner.isPresent()) {
-                rules.validateBinding(winner.get(), current);
+                RbacIdentityRules.validateBinding(winner.get(), current);
                 return principal(winner.get().identity(), current);
             }
-            String subjectId = rules.candidate(current);
+            String subjectId = UUID.randomUUID().toString();
             var identity = new PrincipalIdentity(subjectId, RbacIdentityRules.PROVIDER,
                     String.valueOf(current.id()), clock.instant(), null, 0);
             if (!identities.insertIfAbsent(identity)) {
@@ -198,10 +193,6 @@ public final class RbacIdentityProvider implements IdentityProvider {
             }
             return new Principal(subjectId, PrincipalKindEnum.USER, PrincipalStatusEnum.ACTIVE);
         });
-    }
-
-    RbacIdentityRules rules() {
-        return rules;
     }
 
     private Principal principal(RbacIdentityRules.AccountBinding binding, boolean currentRead) {
@@ -222,7 +213,7 @@ public final class RbacIdentityProvider implements IdentityProvider {
         if (account.isEmpty()) {
             return new Principal(identity.subjectId(), PrincipalKindEnum.USER, PrincipalStatusEnum.DELETED);
         }
-        rules.validateBinding(binding, account.get());
+        RbacIdentityRules.validateBinding(binding, account.get());
         return principal(identity, account.get());
     }
 
